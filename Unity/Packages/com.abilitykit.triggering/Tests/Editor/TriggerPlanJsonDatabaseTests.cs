@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Blackboard;
@@ -6,12 +11,242 @@ using AbilityKit.Triggering.Runtime.Config;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using AbilityKit.Triggering.Validation;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace AbilityKit.Triggering.Tests
 {
     public sealed class TriggerPlanJsonDatabaseTests
     {
+        private const string RuntimeRevisionSource = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":4100,\"EventName\":\"test:revision\"}]}";
+
+        [Test]
+        public void RuntimeRevisionCache_ReusesDigestButReadsLatestTextAndBuildsIndependentCues()
+        {
+            var cache = new TriggerPlanJsonDatabase.RuntimeContentRevisionCache();
+            var source = new RevisionTextLoader { Text = RuntimeRevisionSource };
+            var first = new TriggerPlanJsonDatabase { CueFactory = new RevisionCueFactory() };
+            var second = new TriggerPlanJsonDatabase { CueFactory = new RevisionCueFactory() };
+            var reference = new TriggerPlanJsonDatabase();
+            first.Load(source, "aggregate", cache);
+            var original = first.ContentRevision;
+            reference.Load(source, "aggregate");
+            source.Text = new string(RuntimeRevisionSource.ToCharArray());
+            second.Load(source, "aggregate", cache);
+            Assert.That(second.ContentRevision, Is.SameAs(original).And.EqualTo(reference.ContentRevision));
+            Assert.That(first.Records.Single().Plan.Cue, Is.Not.SameAs(second.Records.Single().Plan.Cue));
+
+            source.Text = RuntimeRevisionSource.Replace("4100", "4200");
+            reference.Load(source, "aggregate");
+            second.Load(source, "aggregate", cache);
+            Assert.That(second.Records.Single().TriggerId, Is.EqualTo(4200));
+            Assert.That(second.ContentRevision, Is.EqualTo(reference.ContentRevision).And.Not.EqualTo(original));
+            source.Text = RuntimeRevisionSource;
+            second.Load(source, "aggregate", cache);
+            Assert.That(second.ContentRevision, Is.EqualTo(original).And.Not.SameAs(original));
+            Assert.That(source.Reads, Is.EqualTo(6));
+        }
+
+        [Test]
+        public void RuntimeRevisionCache_DoesNotPublishOrReplaceOnFailedLoad()
+        {
+            var cache = new TriggerPlanJsonDatabase.RuntimeContentRevisionCache();
+            var source = new RevisionTextLoader { Text = RuntimeRevisionSource };
+            var factory = new RevisionCueFactory();
+            var database = new TriggerPlanJsonDatabase { CueFactory = factory };
+            database.Load(source, "aggregate", cache);
+            var revision = database.ContentRevision;
+            var mutation = database.MutationVersion;
+            factory.Fail = true;
+            Assert.Throws<InvalidOperationException>(() => database.Load(source, "aggregate", cache));
+            source.Text = RuntimeRevisionSource.Replace("4100", "4200");
+            Assert.Throws<InvalidOperationException>(() => database.Load(source, "aggregate", cache));
+            source.Text = "{malformed";
+            Assert.Throws<InvalidOperationException>(() => database.Load(source, "aggregate", cache));
+            Assert.That(database.ContentRevision, Is.SameAs(revision));
+            Assert.That(database.MutationVersion, Is.EqualTo(mutation));
+            Assert.That(database.Records.Single().TriggerId, Is.EqualTo(4100));
+            factory.Fail = false;
+            source.Text = RuntimeRevisionSource;
+            database.Load(source, "aggregate", cache);
+            Assert.That(database.ContentRevision, Is.SameAs(revision));
+        }
+
+        [Test]
+        public void RuntimeRevisionCache_BypassesOversizedOrSourceDocumentsAndCustomSettings()
+        {
+            var cache = new TriggerPlanJsonDatabase.RuntimeContentRevisionCache();
+            var source = new RevisionTextLoader { Text = RuntimeRevisionSource };
+            var database = new TriggerPlanJsonDatabase();
+            database.Load(source, "aggregate", cache);
+            var original = database.ContentRevision;
+
+            var previousSettings = JsonConvert.DefaultSettings;
+            try
+            {
+                JsonConvert.DefaultSettings = () => new JsonSerializerSettings();
+                database.Load(source, "aggregate", cache);
+                Assert.That(database.ContentRevision, Is.EqualTo(original).And.Not.SameAs(original));
+            }
+            finally { JsonConvert.DefaultSettings = previousSettings; }
+
+            AssertBypassed(new string(' ', TriggerPlanJsonDatabase.RuntimeContentRevisionCache.MaxSourceLength) + RuntimeRevisionSource);
+            AssertBypassed("{\"format\":\"source\",\"triggers\":[]}");
+            source.Text = RuntimeRevisionSource;
+            database.Load(source, "aggregate", cache);
+            Assert.That(database.ContentRevision, Is.SameAs(original));
+
+            void AssertBypassed(string text)
+            {
+                source.Text = text;
+                database.Load(source, "aggregate", cache);
+                var revision = database.ContentRevision;
+                database.Load(source, "aggregate", cache);
+                Assert.That(database.ContentRevision, Is.EqualTo(revision).And.Not.SameAs(revision));
+            }
+        }
+
+        private sealed class RevisionTextLoader : TriggerPlanJsonDatabase.ITextLoader
+        {
+            public string Text;
+            public int Reads;
+
+            public bool TryLoad(string id, out string text)
+            {
+                Reads++;
+                text = Text;
+                return true;
+            }
+        }
+
+        private sealed class RevisionCueFactory : TriggerPlanJsonDatabase.ICueFactory
+        {
+            public bool Fail;
+
+            public ITriggerCue Create(in TriggerCueDescriptor descriptor) => Fail
+                ? throw new InvalidOperationException("Cue construction failed") : new RevisionCue();
+        }
+
+        private sealed class RevisionCue : ITriggerCue
+        {
+            public void OnConditionPassed(in TriggerCueContext context) { }
+            public void OnConditionFailed(in TriggerCueContext context) { }
+            public void OnBeforeAction(in TriggerCueContext context, int actionIndex) { }
+            public void OnExecuted(in TriggerCueContext context) { }
+            public void OnInterrupted(in TriggerCueContext context) { }
+            public void OnSkipped(in TriggerCueContext context) { }
+        }
+
+        [Test]
+        public void CanonicalRevision_PreservesLegacyRendering()
+        {
+            var values = new JArray(JValue.CreateNull(), "文本😃\u2028\u2029\r\n\t\"\\", true,
+                new JValue(1.125m), new JValue(-0.0d), new JValue(double.PositiveInfinity),
+                new JValue(new DateTimeOffset(2026, 11, 29, 22, 0, 0, TimeSpan.FromHours(8))),
+                new JRaw("{\"z\":0,\"a\":1}"));
+            var first = new JObject
+            {
+                ["文\""] = values,
+                ["a"] = new JObject { ["z"] = 2, ["Z"] = 1 },
+                ["A"] = new JArray(1, 2)
+            };
+            var second = new JObject
+            {
+                ["A"] = new JArray(1, 2),
+                ["a"] = new JObject { ["Z"] = 1, ["z"] = 2 },
+                ["文\""] = values.DeepClone()
+            };
+
+            var expected = CanonicalizeLegacy(first).ToString(Formatting.None);
+            Assert.That(TriggerPlanJsonDatabase.RenderCanonicalRevision(first), Is.EqualTo(expected));
+            Assert.That(TriggerPlanJsonDatabase.RenderCanonicalRevision(second), Is.EqualTo(expected));
+            second["A"] = new JArray(2, 1);
+            var reordered = TriggerPlanJsonDatabase.RenderCanonicalRevision(second);
+            Assert.That(reordered, Is.EqualTo(CanonicalizeLegacy(second).ToString(Formatting.None)));
+            Assert.That(reordered, Is.Not.EqualTo(expected));
+        }
+
+        [Test]
+        public void ContentRevision_LoadFromJsonMatchesLegacyDigest()
+        {
+            const string json = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":4100,\"EventName\":\"test:revision\"}]," +
+                "\"Strings\":{\"9\":null,\"8\":\"文本\\\"\\n\"}}";
+            var parsed = new TriggerPlanJsonParser().Parse(json, "revision-test");
+            Assert.That(parsed.Success, Is.True);
+            var database = new TriggerPlanJsonDatabase();
+            database.LoadFromJson(json, "revision-test");
+            Assert.That(database.ContentRevision, Is.EqualTo(LegacyRevision(JToken.FromObject(parsed.Dto, new JsonSerializer()))));
+        }
+
+        [Test]
+        public void ContentRevision_DirectoryAndMutationsMatchLegacyDigest()
+        {
+            var source = new OrderedRevisionRules();
+            var loader = new TriggerPlanDirectoryLoader(source);
+            var first = loader.LoadDirectory("rules");
+            var firstRevision = LegacyRulesRevision("first");
+            Assert.That(first.ContentRevision, Is.EqualTo(firstRevision));
+            Assert.That(first.TryGetString(4100, out var firstValue), Is.True);
+            Assert.That(firstValue, Is.EqualTo("first"));
+
+            source.Reverse = true;
+            var second = loader.LoadDirectory("rules");
+            var secondRevision = LegacyRulesRevision("last");
+            Assert.That(second.ContentRevision, Is.EqualTo(secondRevision).And.Not.EqualTo(firstRevision));
+            Assert.That(second.TryGetString(4100, out var secondValue), Is.True);
+            Assert.That(secondValue, Is.EqualTo("last"));
+
+            var keep = loader.LoadDirectory("rules");
+            keep.MergeFrom(first, replaceExisting: false);
+            Assert.That(keep.ContentRevision, Is.EqualTo(LegacyRevision(new JArray(secondRevision, firstRevision, false))));
+            var replaceRevision = LegacyRevision(new JArray(secondRevision, firstRevision, true));
+            second.MergeFrom(first, replaceExisting: true);
+            Assert.That(second.ContentRevision, Is.EqualTo(replaceRevision));
+            second.AddString(4100, "文本\"\n");
+            Assert.That(second.ContentRevision, Is.EqualTo(LegacyRevision(new JArray(replaceRevision, 4100, "文本\"\n", true))));
+        }
+
+        private static string LegacyRulesRevision(string value) => LegacyRevision(JToken.FromObject(
+            new TriggerPlanJsonDatabase.TriggerPlanDatabaseDto
+            {
+                FormatVersion = 1,
+                Triggers = new List<TriggerPlanJsonDatabase.TriggerPlanDto>(),
+                Strings = new Dictionary<int, string> { [4100] = value },
+                Blackboards = new List<BlackboardInitializationPlan>()
+            }, new JsonSerializer()));
+
+        private static string LegacyRevision(JToken value)
+        {
+            using var hash = SHA256.Create();
+            var bytes = Encoding.UTF8.GetBytes(CanonicalizeLegacy(value).ToString(Formatting.None));
+            return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", string.Empty);
+        }
+
+        private static JToken CanonicalizeLegacy(JToken value)
+        {
+            if (value is JObject obj)
+                return new JObject(obj.Properties().OrderBy(property => property.Name, StringComparer.Ordinal)
+                    .Select(property => new JProperty(property.Name, CanonicalizeLegacy(property.Value))));
+            if (value is JArray array) return new JArray(array.Select(CanonicalizeLegacy));
+            return value;
+        }
+
+        private sealed class OrderedRevisionRules : IFileSystemTextLoader
+        {
+            public bool Reverse { get; set; }
+
+            public IEnumerable<string> GetFiles(string directory, string pattern) =>
+                Reverse ? new[] { "a.json", "z.json" } : new[] { "z.json", "a.json" };
+
+            public bool TryLoad(string id, out string text)
+            {
+                text = id == "a.json" ? "{\"FormatVersion\":1,\"Triggers\":[],\"Strings\":{\"4100\":\"first\"}}"
+                    : "{\"FormatVersion\":1,\"Triggers\":[],\"Strings\":{\"4100\":\"last\"}}";
+                return true;
+            }
+        }
+
         /// <summary>
         /// 加载不执行语义校验；宿主在提交候选前显式检查执行根。
         /// </summary>

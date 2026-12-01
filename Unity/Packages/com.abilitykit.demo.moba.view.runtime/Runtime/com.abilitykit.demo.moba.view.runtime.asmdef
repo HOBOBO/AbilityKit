@@ -42,6 +42,7 @@
         "AbilityKit.World.FrameSync",
         "AbilityKit.World.StateSync",
         "AbilityKit.Combat.Motion",
+        "AbilityKit.Continuous",
         "AbilityKit.Record",
         "AbilityKit.World.Snapshot",
         "AbilityKit.World.NetworkFragments",

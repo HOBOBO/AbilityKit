@@ -3,7 +3,16 @@
     "Id": 30020002,
     "Name": "Jinx - Pow-Pow Basic Attack",
     "PipelineContinuousTagTemplateId": 0,
-    "BasicAttack": {},
+    "BasicAttack": {
+      "CadenceStacks": {
+        "StackKey": 19030,
+        "DecayStepMs": 2500,
+        "LevelSlot": 1,
+        "FirstStackPercentByLevel": [15, 27.5, 40, 52.5, 65],
+        "StackWeights": [1, 0.5, 0.5],
+        "AddStackOnLaunch": true
+      }
+    },
     "Phases": [
       {
         "Type": 2,

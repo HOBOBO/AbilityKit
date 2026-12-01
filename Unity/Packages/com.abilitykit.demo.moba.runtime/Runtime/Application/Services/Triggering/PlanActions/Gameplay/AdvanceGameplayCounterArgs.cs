@@ -17,6 +17,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly bool PreserveThreshold;
         public readonly double HfsmValueScale;
         public readonly double HfsmValueOffset;
+        public readonly int ReadyPresentationTemplateId;
 
         public AdvanceGameplayCounterArgs(
             [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "key_id", "keyid", "id", DisplayName = "key_id")] int keyId,
@@ -29,7 +30,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "clear_hfsm_source_on_threshold", "clearHfsmSourceOnThreshold", DisplayName = "clear_hfsm_source_on_threshold")] bool clearHfsmSourceOnThreshold = false,
             [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "preserve_threshold", "preserveThreshold", DisplayName = "preserve_threshold")] bool preserveThreshold = false,
             [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1d, false, "hfsm_value_scale")] double hfsmValueScale = 1d,
-            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0d, false, "hfsm_value_offset")] double hfsmValueOffset = 0d)
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0d, false, "hfsm_value_offset")] double hfsmValueOffset = 0d,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, false, "ready_presentation_template_id")] int readyPresentationTemplateId = 0)
         {
             KeyId = keyId;
             ScopePayloadFieldId = scopePayloadFieldId;
@@ -45,6 +47,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 throw new ArgumentOutOfRangeException(nameof(hfsmValueScale));
             HfsmValueScale = hfsmValueScale;
             HfsmValueOffset = hfsmValueOffset;
+            ReadyPresentationTemplateId = readyPresentationTemplateId;
         }
 
         public int ResolveScopedKey(int scopeValue)

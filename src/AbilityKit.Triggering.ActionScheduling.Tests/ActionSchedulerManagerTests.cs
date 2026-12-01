@@ -40,7 +40,57 @@ public sealed class ActionSchedulerManagerTests
         .ToArray();
 
     private static readonly ActionCallPlan Delayed = new(
-        default, 0, default, default, null, EActionScheduleMode.Delayed, 100f, 1, true, EActionExecutionPolicy.Immediate);
+        default, 0, default, default, null!, EActionScheduleMode.Delayed, 100f, 1, true, EActionExecutionPolicy.Immediate);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Missing_payload_and_dispatcher_context_are_forwarded_to_bound_callbacks(bool pooled)
+    {
+        using var pools = pooled ? new ActionSchedulerPools() : null;
+        var manager = new ActionSchedulerManager(pools);
+        var scheduler = manager.GetOrCreateScheduler(10);
+        var observed = new List<(string Callback, object? Payload, ITriggerDispatcherContext? Context)>();
+        scheduler.RegisterPlannedOrReplace(0, in Delayed,
+            (payload, context) => observed.Add(("动作", payload, context)),
+            (payload, context) =>
+            {
+                observed.Add(("条件", payload, context));
+                return true;
+            }, boundArgs: null);
+
+        manager.Update(100f, context: null);
+        manager.Update(0f, context: null);
+
+        Assert.Equal(new (string, object?, ITriggerDispatcherContext?)[] { ("条件", null, null), ("动作", null, null) }, observed);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
+
+    [Theory]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void Invalid_delta_is_rejected_before_reading_context_and_preserves_pending_time(float deltaTimeMs)
+    {
+        var manager = new ActionSchedulerManager();
+        var scheduler = manager.GetOrCreateScheduler(10);
+        var calls = 0;
+        var instance = scheduler.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, null!, null!);
+        manager.Update(40f, null!);
+
+        Assert.Throws<ArgumentOutOfRangeException>("deltaTimeMs", () => manager.Update(deltaTimeMs, new FailingDispatcherContext()));
+        Assert.Equal(40f, instance.ElapsedMs);
+        Assert.Equal(0, calls);
+        Assert.Equal(1, manager.TotalActionCount);
+
+        manager.Update(59f, null!);
+        Assert.Equal(0, calls);
+        manager.Update(1f, null!);
+        Assert.Equal(1, calls);
+        manager.Update(0f, null!);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
 
     [Fact]
     public void Prewarming_a_scheduler_pool_does_not_touch_another_scope_with_the_same_name()
@@ -103,11 +153,11 @@ public sealed class ActionSchedulerManagerTests
         Assert.Equal(0, manager.TotalActionCount);
 
         var calls = 0;
-        first.Register(Delayed, (_, _) => calls++, null, null, null);
-        second.RegisterOrReplace(0, Delayed, (_, _) => calls++, null, null, null);
+        first.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, null!, null!);
+        second.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, null!, null!);
         Assert.Equal(2, manager.TotalActionCount);
 
-        second.RegisterOrReplace(0, Delayed, (_, _) => calls++, null, null, null);
+        second.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, null!, null!);
         Assert.Equal(2, manager.TotalActionCount);
 
         manager.Update(1f, null);
@@ -123,7 +173,7 @@ public sealed class ActionSchedulerManagerTests
         var manager = new ActionSchedulerManager();
         var scheduler = manager.GetOrCreateScheduler(10);
         var plan = new ActionCallPlan(default);
-        var instance = scheduler.Register(plan, (_, _) => { }, null, null, null);
+        var instance = scheduler.RegisterPlannedOrReplace(0, in plan, (_, _) => { }, null!, null!);
 
         if (interrupt)
             instance.RequestInterrupt("测试中断");
@@ -143,8 +193,8 @@ public sealed class ActionSchedulerManagerTests
     public void Total_reflects_remove_and_clear_without_waiting_for_update()
     {
         var manager = new ActionSchedulerManager();
-        manager.GetOrCreateScheduler(10).Register(Delayed, (_, _) => { }, null, null, null);
-        manager.GetOrCreateScheduler(20).Register(Delayed, (_, _) => { }, null, null, null);
+        manager.GetOrCreateScheduler(10).RegisterPlannedOrReplace(0, in Delayed, (_, _) => { }, null!, null!);
+        manager.GetOrCreateScheduler(20).RegisterPlannedOrReplace(0, in Delayed, (_, _) => { }, null!, null!);
         manager.Update(1f, null);
 
         Assert.True(manager.RemoveScheduler(10));
@@ -165,9 +215,9 @@ public sealed class ActionSchedulerManagerTests
         var nested = new List<Exception?>();
         RuntimeActionScheduler? queried = null;
 
-        first.Register(plan, (_, _) => order.Add(1), null!, null!, null!);
-        second.Register(plan, (_, _) => order.Add(2), null!, null!, null!);
-        var rejected = second.Register(plan, (_, _) =>
+        first.RegisterPlannedOrReplace(0, in plan, (_, _) => order.Add(1), null!, null!);
+        second.RegisterPlannedOrReplace(0, in plan, (_, _) => order.Add(2), null!, null!);
+        var rejected = second.RegisterPlannedOrReplace(1, in plan, (_, _) =>
         {
             if (order.Contains(3)) return;
             order.Add(3);
@@ -176,7 +226,7 @@ public sealed class ActionSchedulerManagerTests
             nested.Add(Record.Exception(() => { manager.GetOrCreateScheduler(30); }));
             nested.Add(Record.Exception(() => { manager.RemoveScheduler(10); }));
             manager.Clear();
-        }, null!, null!, null!);
+        }, null!, null!);
 
         manager.Update(1f, null!);
 
@@ -194,7 +244,7 @@ public sealed class ActionSchedulerManagerTests
         Assert.Equal(0, manager.TotalActionCount);
         Assert.Equal(0, manager.SchedulerCount);
 
-        manager.GetOrCreateScheduler(30).Register(plan, (_, _) => order.Add(4), null!, null!, null!);
+        manager.GetOrCreateScheduler(30).RegisterPlannedOrReplace(0, in plan, (_, _) => order.Add(4), null!, null!);
         manager.Update(1f, null!);
         Assert.Equal(new[] { 3, 2, 1, 4 }, order);
         manager.Clear();
@@ -212,13 +262,13 @@ public sealed class ActionSchedulerManagerTests
         var plan = new ActionCallPlan(default);
         Exception? rejection = null;
         var calls = 0;
-        var original = scheduler.RegisterOrReplace(0, plan, (_, _) =>
+        var original = scheduler.RegisterPlannedOrReplace(0, in plan, (_, _) =>
         {
             rejection = Record.Exception(() =>
             {
-                scheduler.RegisterOrReplace(0, plan, (_, _) => calls++, null!, null!, null!);
+                ((IFlatActionScheduleGroup)scheduler).RegisterOrReplace(0, in plan, (_, _) => calls++, null!, null!);
             });
-        }, null!, null!, null!);
+        }, null!, null!);
         var originalId = original.InstanceId;
 
         manager.Update(1f, null!);
@@ -228,7 +278,7 @@ public sealed class ActionSchedulerManagerTests
         Assert.Null(original.InterruptReason);
         Assert.Equal(1, scheduler.ActionCount);
 
-        var replacement = scheduler.RegisterOrReplace(0, plan, (_, _) => calls++, null!, null!, null!);
+        var replacement = scheduler.RegisterPlannedOrReplace(0, in plan, (_, _) => calls++, null!, null!);
         Assert.Equal(originalId + 1, replacement.InstanceId);
         Assert.Equal(1, scheduler.ActionCount);
 
@@ -251,25 +301,24 @@ public sealed class ActionSchedulerManagerTests
         var nested = new List<Exception?>();
         var entered = false;
         Action<object, ITriggerDispatcherContext> noop = (_, _) => { };
-        first.Register(plan, noop, null!, null!, null!);
-        last.Register(plan, noop, null!, null!, null!);
-        var instance = scheduler.Register(plan, (_, _) =>
+        first.RegisterPlannedOrReplace(0, in plan, noop, null!, null!);
+        last.RegisterPlannedOrReplace(0, in plan, noop, null!, null!);
+        var instance = scheduler.RegisterPlannedOrReplace(0, in plan, (_, _) =>
         {
             if (entered) return;
             entered = true;
             nested.Add(Record.Exception(() => scheduler.Update(500f, default)));
-            nested.Add(Record.Exception(() => { scheduler.Register(plan, noop, null!, null!, null!); }));
             nested.Add(Record.Exception(() => ((IFlatActionScheduleGroup)scheduler).RegisterOrReplace(
                 1, in plan, noop, null!, 0)));
             nested.Add(Record.Exception(() => { manager.RemoveScheduler(20); }));
             nested.Add(Record.Exception(() => manager.Clear()));
             nested.Add(Record.Exception(() => manager.Update(500f, null!)));
             nested.Add(Record.Exception(() => scheduler.Dispose()));
-        }, null!, null!, null!);
+        }, null!, null!);
 
         scheduler.Update(1f, default);
 
-        Assert.Equal(7, nested.Count);
+        Assert.Equal(6, nested.Count);
         Assert.All(nested, error => Assert.IsType<InvalidOperationException>(error));
         Assert.Equal(EActionInstanceState.Completed, instance.State);
         Assert.Equal(1f, scheduler.ElapsedMs);
@@ -318,39 +367,114 @@ public sealed class ActionSchedulerManagerTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Planned_replacement_returns_rentals_and_keeps_old_instance_on_pool_failure(bool failOnActionInstance)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Planned_replacement_preserves_prepare_and_cleanup_failures_without_resetting_old_slot(
+        bool failOnActionInstance, bool failOnReturn)
     {
         using var pools = new ActionSchedulerPools();
-        var failure = new InvalidOperationException("测试池租借失败");
+        var failure = new InvalidOperationException("测试装配时的池租借失败");
+        var returnFailure = new InvalidOperationException("测试未提交执行器归还失败");
         var fail = false;
+        var returns = 0;
         var instances = pools.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance(),
             onGet: _ => { if (fail && failOnActionInstance) throw failure; });
-        var defaults = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor());
+        var defaults = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor(),
+            onRelease: _ =>
+            {
+                returns++;
+                if (fail && failOnReturn) throw returnFailure;
+            });
         var retries = pools.Scope.GetPool(new PoolKey("triggering.action-executor.retry"), () => new RetryActionExecutor(),
             onGet: _ => { if (fail && !failOnActionInstance) throw failure; });
         var scheduler = new RuntimeActionScheduler(10, pools);
         var calls = 0;
         var original = scheduler.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, null!, null!);
-        var retry = new ActionCallPlan(default, 0, default, default, null!, EActionScheduleMode.Delayed, 100f, 1, true, EActionExecutionPolicy.WithRetry);
+        scheduler.Update(40f, default);
+        var retry = Delayed.WithRetry();
+        var replacementCalls = 0;
         fail = true;
 
         var thrown = Record.Exception(() => ((IFlatActionScheduleGroup)scheduler).RegisterOrReplace(
-            0, in retry, (_, _) => { }, null!, 0));
+            0, in retry, (_, _) => replacementCalls++, null!, 0));
+        fail = false;
 
-        Assert.Same(failure, thrown);
+        if (failOnReturn)
+        {
+            Assert.Collection(Assert.IsType<AggregateException>(thrown).InnerExceptions,
+                error => Assert.Same(failure, error), error => Assert.Same(returnFailure, error));
+        }
+        else
+        {
+            Assert.Same(failure, thrown);
+        }
+
+        Assert.Equal(1, returns);
         Assert.Null(original.InterruptReason);
+        Assert.Equal(EActionInstanceState.WaitingDelay, original.State);
+        Assert.Equal(40d, original.ElapsedMs);
         Assert.Equal(1, scheduler.ActionCount);
-        Assert.Equal(1, defaults.ActiveCount);
+        Assert.Equal(failOnReturn ? 0 : 1, defaults.InactiveCount);
         Assert.Equal(0, retries.ActiveCount);
         Assert.Equal(1, instances.ActiveCount);
 
-        scheduler.Update(100f, default);
-        Assert.Equal(1, calls);
+        scheduler.Update(59f, default);
+        Assert.Equal(0, calls);
         scheduler.Update(1f, default);
-        Assert.Equal(0, defaults.ActiveCount);
+        Assert.Equal(1, calls);
+        scheduler.Update(0f, default);
+        Assert.Equal(0, replacementCalls);
+        Assert.Equal(2, returns);
+        Assert.Equal(failOnReturn ? 1 : 2, defaults.InactiveCount);
         Assert.Equal(0, instances.ActiveCount);
+    }
+
+    [Fact]
+    public void Invalid_executor_bindings_are_rejected_before_renting_from_the_pool()
+    {
+        using var pools = new ActionSchedulerPools();
+        var defaults = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor());
+        var queues = pools.Scope.GetPool(new PoolKey("triggering.action-executor.queued"), () => new QueuedActionExecutor());
+        var retries = pools.Scope.GetPool(new PoolKey("triggering.action-executor.retry"), () => new RetryActionExecutor());
+        var inner = new DefaultActionExecutor((_, _) => { });
+
+        Assert.Throws<ArgumentNullException>("action", () => pools.RentDefaultActionExecutor(null!));
+        Assert.Throws<ArgumentNullException>("inner", () => pools.RentQueuedActionExecutor(null!));
+        Assert.Throws<ArgumentNullException>("inner", () => pools.RentRetryActionExecutor(null!));
+        Assert.Throws<ArgumentOutOfRangeException>("maxRetries", () => pools.RentRetryActionExecutor(inner, maxRetries: -1));
+        Assert.Throws<ArgumentOutOfRangeException>("retryDelayMs", () => pools.RentRetryActionExecutor(inner, retryDelayMs: -1f));
+
+        Assert.Equal(0, defaults.ActiveCount);
+        Assert.Equal(0, queues.ActiveCount);
+        Assert.Equal(0, retries.ActiveCount);
+    }
+
+    [Theory]
+    [InlineData(EActionExecutionPolicy.Immediate)]
+    [InlineData(EActionExecutionPolicy.WithRetry)]
+    [InlineData(EActionExecutionPolicy.Queued)]
+    public void Reused_executor_runs_only_the_new_binding_after_cancellation(EActionExecutionPolicy policy)
+    {
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
+        var plan = Delayed.WithExecutionPolicy(policy);
+        var scheduler = manager.GetOrCreateScheduler(10);
+        var oldCalls = 0;
+        var retired = scheduler.RegisterPlannedOrReplace(0, in plan, (_, _) => oldCalls++, null!, null!).Executor;
+        Assert.True(manager.RemoveScheduler(10));
+
+        var newCalls = 0;
+        var next = manager.GetOrCreateScheduler(10);
+        var current = next.RegisterPlannedOrReplace(0, in plan, (_, _) => newCalls++, null!, null!).Executor;
+        Assert.Same(retired, current);
+
+        manager.Update(100f, null!);
+        manager.Update(0f, null!);
+        Assert.Equal(0, oldCalls);
+        Assert.Equal(1, newCalls);
+        Assert.Equal(0, manager.SchedulerCount);
     }
 
     [Fact]
@@ -375,33 +499,90 @@ public sealed class ActionSchedulerManagerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Old_cancel_failure_does_not_remove_committed_replacement(bool pooled)
+    public void Old_pool_return_failure_does_not_remove_committed_replacement(bool failInstanceReturn)
     {
-        using var pools = pooled ? new ActionSchedulerPools() : null;
-        var manager = new ActionSchedulerManager(pools!);
-        var scheduler = manager.GetOrCreateScheduler(10);
-        var failure = new InvalidOperationException("测试旧任务取消失败");
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
+        var group = ((IFlatActionScheduler)manager).BindPlan(10, new object(), new[] { Delayed });
+        var failure = new InvalidOperationException("测试旧实例归还失败");
+        var fail = true;
+        var oldCalls = 0;
+        var replacementCalls = 0;
+        var heldDuringReturn = -1;
         Exception? reentrantClear = null;
-        var heldDuringCancel = -1;
-        var previous = new CallbackExecutor(() =>
+
+        void FailFirstReturn()
         {
-            heldDuringCancel = manager.TotalActionCount;
+            if (!fail) return;
+            fail = false;
+            heldDuringReturn = manager.TotalActionCount;
             reentrantClear = Record.Exception(manager.Clear);
             throw failure;
-        });
-        scheduler.RegisterOrReplace(0, Delayed, null!, null!, null!, previous);
-        var calls = 0;
+        }
 
-        var group = (IFlatActionScheduleGroup)scheduler;
-        var thrown = Record.Exception(() => group.RegisterOrReplace(0, in Delayed, (_, _) => calls++, null!, null!));
+        var instances = pools.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance(),
+            onRelease: _ => { if (failInstanceReturn) FailFirstReturn(); });
+        var executors = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor(),
+            onRelease: _ => { if (!failInstanceReturn) FailFirstReturn(); });
+        group.RegisterOrReplace(0, in Delayed, (_, _) => oldCalls++, null!, null!);
 
-        Assert.Same(failure, thrown);
+        Assert.Same(failure, Record.Exception(() => group.RegisterOrReplace(0, in Delayed, (_, _) => replacementCalls++, null!, null!)));
         Assert.IsType<InvalidOperationException>(reentrantClear);
-        Assert.Equal(1, heldDuringCancel);
+        Assert.Equal(1, heldDuringReturn);
         Assert.Equal(1, manager.TotalActionCount);
+        Assert.Equal(1, failInstanceReturn ? executors.InactiveCount : instances.InactiveCount);
         manager.Update(100f, null!);
-        Assert.Equal(1, calls);
+        Assert.Equal(0, oldCalls);
+        Assert.Equal(1, replacementCalls);
         manager.Clear();
+        Assert.Equal(2, failInstanceReturn ? executors.InactiveCount : instances.InactiveCount);
+        Assert.Equal(1, failInstanceReturn ? instances.InactiveCount : executors.InactiveCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Replacement_keeps_interrupt_and_return_failures_after_committing_the_new_slot(bool failReturn)
+    {
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
+        var calls = new List<string>();
+        var interruptFailure = new InvalidOperationException("测试旧实例中断失败");
+        var returnFailure = new InvalidOperationException("测试旧实例归还失败");
+        var instances = pools.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance(),
+            onRelease: _ =>
+            {
+                calls.Add("归还");
+                if (failReturn && calls.Count == 2) throw returnFailure;
+            });
+        var scheduler = manager.GetOrCreateScheduler(10);
+        var original = scheduler.RegisterPlannedOrReplace(0, in Delayed, (_, _) => { }, null!, null!);
+        pools.ReleaseActionExecutor(original.Executor);
+        var originalExecutor = new InterruptFailureExecutor(interruptFailure, calls);
+        original.Initialize(original.InstanceId, original.TriggerId, in Delayed, originalExecutor, null!, original.CreatedAtMs);
+
+        var thrown = Record.Exception(() => scheduler.RegisterPlannedOrReplace(0, in Delayed,
+            (_, _) => calls.Add("新动作"), null!, null!));
+
+        if (failReturn)
+        {
+            Assert.Collection(Assert.IsType<AggregateException>(thrown).InnerExceptions,
+                error => Assert.Same(interruptFailure, error), error => Assert.Same(returnFailure, error));
+        }
+        else
+        {
+            Assert.Same(interruptFailure, thrown);
+        }
+
+        Assert.Equal(new[] { "中断", "归还" }, calls);
+        Assert.Equal(failReturn ? 0 : 1, instances.InactiveCount);
+        Assert.Equal(1, manager.TotalActionCount);
+        manager.Update(99f, null!);
+        Assert.Equal(new[] { "中断", "归还" }, calls);
+        manager.Update(1f, null!);
+        manager.Update(0f, null!);
+        Assert.Equal(new[] { "中断", "归还", "新动作", "归还" }, calls);
+        Assert.Equal(0, manager.SchedulerCount);
     }
 
     [Theory]
@@ -409,47 +590,37 @@ public sealed class ActionSchedulerManagerTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public void Update_failure_keeps_order_and_cleanup_timing_even_when_cancel_throws(bool pooled, bool cleanupThrows)
+    public void Plan_callback_failure_keeps_order_and_cleanup_timing(bool pooled, bool conditionThrows)
     {
         using var pools = pooled ? new ActionSchedulerPools() : null;
         var manager = new ActionSchedulerManager(pools!);
         var earlierGroup = manager.GetOrCreateScheduler(10);
         var laterGroup = manager.GetOrCreateScheduler(20);
         var plan = new ActionCallPlan(default);
-        var executionError = new InvalidOperationException("测试动作执行失败");
-        var cleanupError = new InvalidOperationException("测试失败清理异常");
+        var executionError = new InvalidOperationException("测试计划回调失败");
         var calls = new List<string>();
-        var executor = new CallbackExecutor(
-            onCancel: () =>
-            {
-                calls.Add("失败清理");
-                if (cleanupThrows) throw cleanupError;
-            },
-            onExecute: () =>
-            {
-                calls.Add("失败动作");
-                throw executionError;
-            });
 
-        earlierGroup.Register(plan, (_, _) => calls.Add("其他分组"), null!, null!, null!);
-        laterGroup.Register(plan, (_, _) => calls.Add("同组动作"), null!, null!, null!);
-        var failedAction = laterGroup.Register(plan, null!, null!, null!, executor);
+        earlierGroup.RegisterPlannedOrReplace(0, in plan, (_, _) => calls.Add("其他分组"), null!, null!);
+        laterGroup.RegisterPlannedOrReplace(0, in plan, (_, _) => calls.Add("同组动作"), null!, null!);
+        var failedAction = laterGroup.RegisterPlannedOrReplace(1, in plan,
+            (_, _) =>
+            {
+                calls.Add("动作");
+                throw executionError;
+            },
+            (_, _) =>
+            {
+                calls.Add("条件");
+                if (conditionThrows) throw executionError;
+                return true;
+            }, null!);
 
         manager.Update(1f, null!);
 
-        var expectedOrder = new[] { "失败动作", "失败清理", "同组动作", "其他分组" };
+        var expectedOrder = conditionThrows ? new[] { "条件", "同组动作", "其他分组" } : new[] { "条件", "动作", "同组动作", "其他分组" };
         Assert.Equal(expectedOrder, calls);
         Assert.Equal(EActionInstanceState.Failed, failedAction.State);
-        if (cleanupThrows)
-        {
-            Assert.StartsWith(executionError.Message, failedAction.InterruptReason);
-            Assert.Contains(cleanupError.Message, failedAction.InterruptReason);
-        }
-        else
-        {
-            Assert.Equal(executionError.Message, failedAction.InterruptReason);
-        }
-
+        if (conditionThrows) Assert.Equal(executionError.Message, failedAction.InterruptReason);
         Assert.Equal(3, manager.TotalActionCount);
 
         manager.Update(1f, null!);
@@ -459,130 +630,224 @@ public sealed class ActionSchedulerManagerTests
         Assert.Equal(0, manager.SchedulerCount);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Dispose_cancels_active_interruptible_actions_and_cleans_up_after_error(bool pooled)
+    [Fact]
+    public void Dispose_interrupts_only_live_interruptible_plan_actions()
     {
-        using var pools = pooled ? new ActionSchedulerPools() : null;
-        var instancePool = pools?.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance());
-        var scheduler = new RuntimeActionScheduler(10, pools!);
-        var calls = new List<string>();
-        var failure = new InvalidOperationException("测试销毁取消失败");
+        var scheduler = new RuntimeActionScheduler(10);
+        var calls = 0;
         var nonInterruptible = new ActionCallPlan(default, 0, default, default, null!,
             EActionScheduleMode.Delayed, 100f, 1, false, EActionExecutionPolicy.Immediate);
-        scheduler.RegisterOrReplace(0, Delayed, null!, null!, null!,
-            new CallbackExecutor(() => calls.Add("活跃")));
-        scheduler.RegisterOrReplace(1, Delayed, null!, null!, null!, new CallbackExecutor(() =>
-        {
-            calls.Add("取消失败");
-            throw failure;
-        }));
-        scheduler.Register(nonInterruptible, null!, null!, null!, new CallbackExecutor(() => calls.Add("不可中断")));
-        scheduler.Register(new ActionCallPlan(default), null!, null!, null!, new CallbackExecutor(() => calls.Add("已完成")));
+        var immediate = new ActionCallPlan(default);
+        var live = scheduler.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, null!, null!);
+        var fixedAction = scheduler.RegisterPlannedOrReplace(1, in nonInterruptible, (_, _) => calls++, null!, null!);
+        var completed = scheduler.RegisterPlannedOrReplace(2, in immediate, (_, _) => calls++, null!, null!);
         scheduler.Update(1f, default);
-        var interrupted = scheduler.Register(Delayed, null!, null!, null!, new CallbackExecutor(() => calls.Add("显式中断")));
+        var interrupted = scheduler.RegisterPlannedOrReplace(3, in Delayed, (_, _) => calls++, null!, null!);
         interrupted.RequestInterrupt("测试中断");
 
-        Assert.Same(failure, Record.Exception(scheduler.Dispose));
+        scheduler.Dispose();
 
-        var expected = new[] { "显式中断", "取消失败", "活跃" };
-        Assert.Equal(expected, calls);
+        Assert.Equal(EActionInstanceState.Interrupted, live.State);
+        Assert.Equal(EActionInstanceState.WaitingDelay, fixedAction.State);
+        Assert.Equal(EActionInstanceState.Completed, completed.State);
+        Assert.Equal("测试中断", interrupted.InterruptReason);
+        Assert.Equal(1, calls);
         Assert.Equal(0, scheduler.ActionCount);
         Assert.Throws<InvalidOperationException>(() => ((IFlatActionScheduleGroup)scheduler).RegisterOrReplace(
             0, in Delayed, (_, _) => { }, null!, null!));
-        if (instancePool != null) Assert.Equal(0, instancePool.ActiveCount);
         scheduler.Dispose();
-        Assert.Equal(expected, calls);
+        Assert.Equal(1, calls);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Clear_cleans_all_groups_before_reporting_multiple_failures(bool pooled)
+    public void Clear_cleans_all_groups_before_reporting_multiple_pool_failures(bool failInstanceReturn)
     {
-        using var pools = pooled ? new ActionSchedulerPools() : null;
-        var manager = new ActionSchedulerManager(pools!);
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
         var failureA = new InvalidOperationException("测试分组 A 清理失败");
         var failureB = new InvalidOperationException("测试分组 B 清理失败");
-        var calls = new List<int>();
+        var returns = 0;
+        var actionCalls = 0;
         Exception? reentrantCreate = null;
-        var first = manager.GetOrCreateScheduler(10);
-        var second = manager.GetOrCreateScheduler(20);
-        var third = manager.GetOrCreateScheduler(30);
-        first.Register(Delayed, null!, null!, null!, new CallbackExecutor(() =>
+        void OnReturn()
         {
-            calls.Add(10);
-            reentrantCreate = Record.Exception(() => { manager.GetOrCreateScheduler(40); });
-            throw failureA;
-        }));
-        second.Register(Delayed, null!, null!, null!, new CallbackExecutor(() =>
+            switch (++returns)
+            {
+                case 1:
+                    reentrantCreate = Record.Exception(() => ((IFlatActionScheduler)manager).BindPlan(40, new object(), new[] { Delayed }));
+                    throw failureA;
+                case 2:
+                    throw failureB;
+            }
+        }
+
+        var instances = pools.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance(),
+            onRelease: _ => { if (failInstanceReturn) OnReturn(); });
+        var executors = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor(),
+            onRelease: _ => { if (!failInstanceReturn) OnReturn(); });
+        foreach (var triggerId in new[] { 10, 20, 30 })
         {
-            calls.Add(20);
-            throw failureB;
-        }));
-        third.Register(Delayed, null!, null!, null!, new CallbackExecutor(() => calls.Add(30)));
-        manager.Update(1f, null!);
+            var group = ((IFlatActionScheduler)manager).BindPlan(triggerId, new object(), new[] { Delayed });
+            group.RegisterOrReplace(0, in Delayed, (_, _) => actionCalls++, null!, null!);
+        }
 
         var thrown = Assert.Throws<AggregateException>(manager.Clear);
 
         Assert.Collection(thrown.InnerExceptions, error => Assert.Same(failureA, error), error => Assert.Same(failureB, error));
         Assert.IsType<InvalidOperationException>(reentrantCreate);
-        Assert.Equal(new[] { 10, 20, 30 }, calls);
-        Assert.Equal(0, first.ActionCount);
-        Assert.Equal(0, second.ActionCount);
-        Assert.Equal(0, third.ActionCount);
+        Assert.Equal(3, returns);
+        Assert.Equal(0, actionCalls);
         Assert.Equal(0, manager.SchedulerCount);
         Assert.Equal(0, manager.TotalActionCount);
-        Assert.NotSame(first, manager.GetOrCreateScheduler(10));
+        Assert.Equal(3, failInstanceReturn ? executors.InactiveCount : instances.InactiveCount);
+        Assert.Equal(1, failInstanceReturn ? instances.InactiveCount : executors.InactiveCount);
         manager.Clear();
+    }
+
+    [Fact]
+    public void Clear_reports_both_instance_and_executor_return_failures()
+    {
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
+        var instanceFailure = new InvalidOperationException("测试实例归还失败");
+        var executorFailure = new InvalidOperationException("测试执行器归还失败");
+        pools.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance(),
+            onRelease: _ => throw instanceFailure);
+        pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor(),
+            onRelease: _ => throw executorFailure);
+        var group = ((IFlatActionScheduler)manager).BindPlan(10, new object(), new[] { Delayed });
+        group.RegisterOrReplace(0, in Delayed, (_, _) => { }, null!, null!);
+
+        var thrown = Assert.Throws<AggregateException>(manager.Clear);
+
+        Assert.Collection(thrown.InnerExceptions, error => Assert.Same(instanceFailure, error), error => Assert.Same(executorFailure, error));
+        Assert.Equal(0, manager.TotalActionCount);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
+
+    [Theory]
+    [InlineData(EActionExecutionPolicy.WithRetry, true, false)]
+    [InlineData(EActionExecutionPolicy.WithRetry, false, true)]
+    [InlineData(EActionExecutionPolicy.WithRetry, true, true)]
+    [InlineData(EActionExecutionPolicy.Queued, true, false)]
+    [InlineData(EActionExecutionPolicy.Queued, false, true)]
+    [InlineData(EActionExecutionPolicy.Queued, true, true)]
+    public void Clear_attempts_both_executor_returns_and_preserves_failures(
+        EActionExecutionPolicy policy, bool failWrapper, bool failInner)
+    {
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
+        var returns = new List<string>();
+        var wrapperFailure = new InvalidOperationException("测试包装执行器归还失败");
+        var innerFailure = new InvalidOperationException("测试内部执行器归还失败");
+        void ReleaseWrapper()
+        {
+            returns.Add("包装器");
+            if (failWrapper) throw wrapperFailure;
+        }
+
+        if (policy == EActionExecutionPolicy.WithRetry)
+        {
+            pools.Scope.GetPool(new PoolKey("triggering.action-executor.retry"), () => new RetryActionExecutor(),
+                onRelease: _ => ReleaseWrapper());
+        }
+        else
+        {
+            pools.Scope.GetPool(new PoolKey("triggering.action-executor.queued"), () => new QueuedActionExecutor(),
+                onRelease: _ => ReleaseWrapper());
+        }
+
+        var defaults = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor(),
+            onRelease: _ =>
+            {
+                returns.Add("内部执行器");
+                if (failInner) throw innerFailure;
+            });
+        var plan = Delayed.WithExecutionPolicy(policy);
+        var scheduler = manager.GetOrCreateScheduler(10);
+        scheduler.RegisterPlannedOrReplace(0, in plan, (_, _) => { }, null!, null!);
+
+        var thrown = Record.Exception(manager.Clear);
+
+        if (failWrapper && failInner)
+        {
+            Assert.Collection(Assert.IsType<AggregateException>(thrown).InnerExceptions,
+                error => Assert.Same(wrapperFailure, error), error => Assert.Same(innerFailure, error));
+        }
+        else
+        {
+            Assert.Same(failWrapper ? wrapperFailure : innerFailure, thrown);
+        }
+
+        Assert.Equal(failInner ? 0 : 1, defaults.InactiveCount);
+        Assert.Equal(0, manager.TotalActionCount);
+        Assert.Equal(0, manager.SchedulerCount);
+        manager.Clear();
+        Assert.Equal(new[] { "包装器", "内部执行器" }, returns);
     }
 
     [Fact]
     public void Remove_scheduler_detaches_failed_group_and_keeps_other_groups()
     {
-        var manager = new ActionSchedulerManager();
-        var removed = manager.GetOrCreateScheduler(10);
-        var survivor = manager.GetOrCreateScheduler(20);
+        using var pools = new ActionSchedulerPools();
+        var manager = new ActionSchedulerManager(pools);
         var failure = new InvalidOperationException("测试移除分组失败");
-        removed.Register(Delayed, null!, null!, null!, new CallbackExecutor(() => throw failure));
-        int calls = 0;
-        survivor.Register(new ActionCallPlan(default), (_, _) => calls++, null!, null!, null!);
+        var returns = 0;
+        pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor(),
+            onRelease: _ => { if (++returns == 1) throw failure; });
+        var removed = manager.GetOrCreateScheduler(10);
+        var removedCalls = 0;
+        removed.RegisterPlannedOrReplace(0, in Delayed, (_, _) => removedCalls++, null!, null!);
+        var survivor = manager.GetOrCreateScheduler(20);
+        var immediate = new ActionCallPlan(default);
+        var calls = 0;
+        survivor.RegisterPlannedOrReplace(0, in immediate, (_, _) => calls++, null!, null!);
 
         Assert.Same(failure, Record.Exception(() => { manager.RemoveScheduler(10); }));
-
         Assert.Null(manager.GetScheduler(10));
         Assert.Equal(0, removed.ActionCount);
         Assert.False(manager.RemoveScheduler(10));
         Assert.Same(survivor, manager.GetScheduler(20));
-        manager.Update(1f, null!);
+        manager.Update(100f, null!);
         Assert.Equal(1, calls);
+        Assert.Equal(0, removedCalls);
+        manager.Clear();
     }
 
     [Fact]
-    public void Returning_action_instance_to_pool_does_not_invoke_executor()
+    public void Returning_plan_instance_to_pool_clears_bindings_and_executor()
     {
         using var pools = new ActionSchedulerPools();
         var calls = 0;
-        var executor = new CallbackExecutor(() => calls++);
-        var instance = pools.RentActionInstance(1, 10, in Delayed, executor, null!, 0f, ownsExecutor: false);
+        var scheduler = new RuntimeActionScheduler(10, pools);
+        var instance = scheduler.RegisterPlannedOrReplace(0, in Delayed, (_, _) => calls++, (_, _) => true, new object());
+        var executors = pools.Scope.GetPool(new PoolKey("triggering.action-executor.default"), () => new DefaultActionExecutor());
 
-        pools.ReleaseActionInstance(instance);
+        scheduler.Dispose();
 
         Assert.Equal(0, calls);
         Assert.Null(instance.Executor);
+        Assert.Null(instance.ConditionDelegate);
+        Assert.Null(instance.BoundArgs);
+        Assert.Equal(0, executors.ActiveCount);
     }
 
-    private sealed class CallbackExecutor(Action onCancel, Action? onExecute = null) : IActionExecutor
+    private sealed class InterruptFailureExecutor(Exception failure, List<string> calls) : IActionExecutor
     {
-        public bool TryExecute(ActionExecutionContext ctx, out ExecutionResult result)
+        public bool TryExecute(ActionExecutionContext context, out ExecutionResult result)
         {
-            onExecute?.Invoke();
+            calls.Add("旧动作");
             result = ExecutionResult.Success();
             return true;
         }
 
-        public void Cancel(string reason) => onCancel();
+        public void Cancel(string reason)
+        {
+            calls.Add("中断");
+            throw failure;
+        }
     }
 
     private sealed class FailingDispatcherContext : ITriggerDispatcherContext

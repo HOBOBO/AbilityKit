@@ -68,7 +68,7 @@ namespace AbilityKit.Pipeline.Editor
         private GUIStyle? _graphNodeStatusStyle;
         private GUIStyle? _graphEdgeLabelStyle;
 
-        [MenuItem("Window/AbilityKit/Pipeline Runtime Debugger")]
+        [MenuItem("Window/AbilityKit/流水线运行时调试器")]
         public static void Open()
         {
             var window = GetWindow<PipelineRuntimeDebuggerWindow>();

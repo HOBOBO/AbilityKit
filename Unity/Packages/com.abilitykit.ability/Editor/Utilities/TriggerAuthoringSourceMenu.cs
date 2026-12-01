@@ -14,12 +14,12 @@ namespace AbilityKit.Ability.Editor.Utilities
 {
     internal static class TriggerAuthoringSourceMenu
     {
-        private const string ExportMenu = "Assets/AbilityKit/触发器编辑/导出 Source JSON";
-        private const string ExportRuntimeMenu = "Assets/AbilityKit/触发器编辑/导出 Runtime Plan JSON";
-        private const string ImportMenu = "Assets/AbilityKit/触发器编辑/导入 Source JSON";
+        private const string ExportMenu = "Assets/AbilityKit/触发器编辑/导出源 JSON";
+        private const string ExportRuntimeMenu = "Assets/AbilityKit/触发器编辑/导出运行时计划 JSON";
+        private const string ImportMenu = "Assets/AbilityKit/触发器编辑/导入源 JSON";
         private const string ValidateMenu = "Assets/AbilityKit/触发器编辑/校验";
-        private const string ExportProjectRuntimeMenu = "Assets/AbilityKit/触发器编辑/导出项目 Runtime Plan";
-        private const string ExportSchemasMenu = "Tools/AbilityKit/触发器编辑/导出 Source Schema";
+        private const string ExportProjectRuntimeMenu = "Assets/AbilityKit/触发器编辑/导出项目运行时计划";
+        private const string ExportSchemasMenu = "Tools/AbilityKit/触发器编辑/导出源结构定义";
         private const string Benchmark1000Menu = "Tools/AbilityKit/触发器编辑/规模基准/1000 条";
         private const string Benchmark5000Menu = "Tools/AbilityKit/触发器编辑/规模基准/5000 条";
 
@@ -135,12 +135,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
             var project = Selection.activeObject as TriggerAuthoringProjectAsset;
             if (project == null) return;
-            var result = TriggerAuthoringProjectExport.ExportAll(project);
-            var message = "[TriggerAuthoring] Project runtime export " +
-                          (result.Success ? "succeeded. " : "failed. ") + result.BuildMessage();
-            if (result.Success) Debug.Log(message, project);
-            else Debug.LogError(message, project);
-            EditorUtility.DisplayDialog("项目运行时导出", result.BuildMessage(), "确定");
+            TriggerAuthoringProjectExportPreviewWindow.Run(project);
         }
 
         [MenuItem(ExportProjectRuntimeMenu, true)]

@@ -92,31 +92,37 @@ MonoBehaviour:
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
-      Data: 9
+      Data: 10
     - Name: 
       Entry: 7
       Data: 6|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
-      Data: 101
+      Data: 30040021
     - Name: Name
       Entry: 1
-      Data: "Buff101-\u6DFB\u52A0\u65F6\u65E5\u5FD7"
+      Data: Veigar passive growth presentation
     - Name: GroupPath
       Entry: 1
-      Data: trigger_buff101_add
+      Data: veigar/passive_growth
     - Name: Tags
       Entry: 7
       Data: 7|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
     - Name: 
       Entry: 12
-      Data: 2
+      Data: 4
     - Name: 
       Entry: 1
       Data: moba
     - Name: 
       Entry: 1
+      Data: veigar
+    - Name: 
+      Entry: 1
       Data: buffs
+    - Name: 
+      Entry: 1
+      Data: presentation
     - Name: 
       Entry: 13
       Data: 
@@ -125,13 +131,13 @@ MonoBehaviour:
       Data: 
     - Name: Enabled
       Entry: 5
-      Data: false
+      Data: true
     - Name: EntryMode
       Entry: 3
-      Data: 0
+      Data: 1
     - Name: Event
       Entry: 1
-      Data: on_buff_added
+      Data: 
     - Name: Phase
       Entry: 1
       Data: immediate
@@ -209,7 +215,7 @@ MonoBehaviour:
       Data: 11|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
-      Data: node_lb8b95376dc861c3a
+      Data: node_f3de7198a5ba49cc9bfa543ebe69a738
     - Name: Enabled
       Entry: 5
       Data: true
@@ -221,7 +227,7 @@ MonoBehaviour:
       Data: 
     - Name: Type
       Entry: 1
-      Data: debug_log
+      Data: play_presentation
     - Name: Note
       Entry: 6
       Data: 
@@ -237,7 +243,7 @@ MonoBehaviour:
       Data: 13|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: message
+      Data: template_id
     - Name: Value
       Entry: 7
       Data: 14|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -246,10 +252,10 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 4
+      Data: 1
     - Name: IntegerValue
       Entry: 3
-      Data: 0
+      Data: 90034021
     - Name: NumberValue
       Entry: 4
       Data: 0
@@ -257,8 +263,8 @@ MonoBehaviour:
       Entry: 5
       Data: false
     - Name: StringValue
-      Entry: 1
-      Data: "Buff101 \u5DF2\u6DFB\u52A0\uFF01\u5F00\u59CB\u6BCF\u79D2\u6263\u8840\uFF01"
+      Entry: 6
+      Data: 
     - Name: IntegerListValue
       Entry: 7
       Data: 15|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
@@ -316,7 +322,7 @@ MonoBehaviour:
       Data: 18|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: dump_args
+      Data: target_mode
     - Name: Value
       Entry: 7
       Data: 19|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -325,10 +331,10 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 3
+      Data: 1
     - Name: IntegerValue
       Entry: 3
-      Data: 0
+      Data: 3
     - Name: NumberValue
       Entry: 4
       Data: 0
@@ -446,7 +452,8 @@ MonoBehaviour:
       Data: 
     - Name: Note
       Entry: 1
-      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_buff101_add.json
+      Data: One-shot showcase PS_AP_Up played by the growth Buff add effect on its
+        recipient.
     - Name: 
       Entry: 8
       Data: 
@@ -455,13 +462,13 @@ MonoBehaviour:
       Data: 26|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
-      Data: 10101
+      Data: 101
     - Name: Name
       Entry: 1
-      Data: "\u6301\u7EED\u6389\u8840\u89E6\u53D1\u5668"
+      Data: "Buff101-\u6DFB\u52A0\u65F6\u65E5\u5FD7"
     - Name: GroupPath
       Entry: 1
-      Data: trigger_10101
+      Data: trigger_buff101_add
     - Name: Tags
       Entry: 7
       Data: 27|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
@@ -482,13 +489,13 @@ MonoBehaviour:
       Data: 
     - Name: Enabled
       Entry: 5
-      Data: true
+      Data: false
     - Name: EntryMode
       Entry: 3
-      Data: 1
+      Data: 0
     - Name: Event
       Entry: 1
-      Data: 
+      Data: on_buff_added
     - Name: Phase
       Entry: 1
       Data: immediate
@@ -566,51 +573,7 @@ MonoBehaviour:
       Data: 31|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
-      Data: node_l2ba48c16a34c9e0a
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: Kind
-      Entry: 3
-      Data: 1
-    - Name: GroupReference
-      Entry: 6
-      Data: 
-    - Name: Type
-      Entry: 1
-      Data: seq
-    - Name: Note
-      Entry: 6
-      Data: 
-    - Name: Arguments
-      Entry: 7
-      Data: 32|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Children
-      Entry: 7
-      Data: 33|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 2
-    - Name: 
-      Entry: 7
-      Data: 34|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
-    - Name: NodeId
-      Entry: 1
-      Data: node_ld2ac83d9a23ba0b9
+      Data: node_lb8b95376dc861c3a
     - Name: Enabled
       Entry: 5
       Data: true
@@ -628,20 +591,20 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 35|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 32|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 2
     - Name: 
       Entry: 7
-      Data: 36|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 33|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: message
     - Name: Value
       Entry: 7
-      Data: 37|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 34|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -659,10 +622,10 @@ MonoBehaviour:
       Data: false
     - Name: StringValue
       Entry: 1
-      Data: "\u89E6\u53D1\u5668\u6267\u884C\uFF1A\u6301\u7EED\u6263\u884010\u70B9\uFF01"
+      Data: "Buff101 \u5DF2\u6DFB\u52A0\uFF01\u5F00\u59CB\u6BCF\u79D2\u6263\u8840\uFF01"
     - Name: IntegerListValue
       Entry: 7
-      Data: 38|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 35|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -674,7 +637,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 39|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 36|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -689,7 +652,7 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 40|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 37|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -714,13 +677,13 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 41|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 38|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: dump_args
     - Name: Value
       Entry: 7
-      Data: 42|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 39|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -741,7 +704,7 @@ MonoBehaviour:
       Data: 
     - Name: IntegerListValue
       Entry: 7
-      Data: 43|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 40|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -753,7 +716,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 44|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 41|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -768,7 +731,7 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 45|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 42|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -802,7 +765,7 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 46|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 43|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -815,7 +778,408 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 47|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 44|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Blackboard
+      Entry: 7
+      Data: 45|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: CallableParameters
+      Entry: 6
+      Data: 
+    - Name: Note
+      Entry: 1
+      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_buff101_add.json
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 46|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
+    - Name: Id
+      Entry: 3
+      Data: 10101
+    - Name: Name
+      Entry: 1
+      Data: "\u6301\u7EED\u6389\u8840\u89E6\u53D1\u5668"
+    - Name: GroupPath
+      Entry: 1
+      Data: trigger_10101
+    - Name: Tags
+      Entry: 7
+      Data: 47|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 2
+    - Name: 
+      Entry: 1
+      Data: moba
+    - Name: 
+      Entry: 1
+      Data: buffs
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: EntryMode
+      Entry: 3
+      Data: 1
+    - Name: Event
+      Entry: 1
+      Data: 
+    - Name: Phase
+      Entry: 1
+      Data: immediate
+    - Name: Priority
+      Entry: 3
+      Data: 50
+    - Name: InterruptPriority
+      Entry: 3
+      Data: 0
+    - Name: Scope
+      Entry: 1
+      Data: global
+    - Name: AllowExternal
+      Entry: 5
+      Data: false
+    - Name: Schedule
+      Entry: 7
+      Data: 48|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
+    - Name: Mode
+      Entry: 1
+      Data: transient
+    - Name: DelayMilliseconds
+      Entry: 3
+      Data: 0
+    - Name: IntervalMilliseconds
+      Entry: 3
+      Data: 0
+    - Name: RepeatCount
+      Entry: 3
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Cue
+      Entry: 7
+      Data: 49|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
+    - Name: CueId
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ExecutionControl
+      Entry: 7
+      Data: 50|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData, AbilityKit.Ability
+    - Name: Mode
+      Entry: 6
+      Data: 
+    - Name: MaxExecutions
+      Entry: 3
+      Data: 0
+    - Name: CooldownMilliseconds
+      Entry: 4
+      Data: 0
+    - Name: InterruptPolicy
+      Entry: 1
+      Data: none
+    - Name: StopPropagationOnSuccess
+      Entry: 5
+      Data: false
+    - Name: StopPropagationOnFailure
+      Entry: 5
+      Data: false
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Template
+      Entry: 6
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Actions
+      Entry: 7
+      Data: 51|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+    - Name: NodeId
+      Entry: 1
+      Data: node_l2ba48c16a34c9e0a
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: Kind
+      Entry: 3
+      Data: 1
+    - Name: GroupReference
+      Entry: 6
+      Data: 
+    - Name: Type
+      Entry: 1
+      Data: seq
+    - Name: Note
+      Entry: 6
+      Data: 
+    - Name: Arguments
+      Entry: 7
+      Data: 52|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Children
+      Entry: 7
+      Data: 53|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 2
+    - Name: 
+      Entry: 7
+      Data: 54|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+    - Name: NodeId
+      Entry: 1
+      Data: node_ld2ac83d9a23ba0b9
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: Kind
+      Entry: 3
+      Data: 1
+    - Name: GroupReference
+      Entry: 6
+      Data: 
+    - Name: Type
+      Entry: 1
+      Data: debug_log
+    - Name: Note
+      Entry: 6
+      Data: 
+    - Name: Arguments
+      Entry: 7
+      Data: 55|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 2
+    - Name: 
+      Entry: 7
+      Data: 56|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: message
+    - Name: Value
+      Entry: 7
+      Data: 57|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 4
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 1
+      Data: "\u89E6\u53D1\u5668\u6267\u884C\uFF1A\u6301\u7EED\u6263\u884010\u70B9\uFF01"
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 58|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 59|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 60|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 61|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: dump_args
+    - Name: Value
+      Entry: 7
+      Data: 62|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 3
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 63|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 64|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 65|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Children
+      Entry: 7
+      Data: 66|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ElseChildren
+      Entry: 7
+      Data: 67|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -831,7 +1195,7 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 48|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+      Data: 68|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
       Data: node_ld2a91dd9a238bd90
@@ -852,333 +1216,17 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 49|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 69|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 5
     - Name: 
       Entry: 7
-      Data: 50|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: damage_type
-    - Name: Value
-      Entry: 7
-      Data: 51|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 1
-    - Name: IntegerValue
-      Entry: 3
-      Data: 1
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 52|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 53|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 54|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 55|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: damage_value
-    - Name: Value
-      Entry: 7
-      Data: 56|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 2
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 10
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 57|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 58|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 59|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 60|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: source_attack_ratio
-    - Name: Value
-      Entry: 7
-      Data: 61|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 2
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 62|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 63|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 64|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 65|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: formulaType
-    - Name: Value
-      Entry: 7
-      Data: 66|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 1
-    - Name: IntegerValue
-      Entry: 3
-      Data: 1
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 67|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 68|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 69|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
       Data: 70|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: attrTypeId
+      Data: damage_type
     - Name: Value
       Entry: 7
       Data: 71|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -1190,7 +1238,7 @@ MonoBehaviour:
       Data: 1
     - Name: IntegerValue
       Entry: 3
-      Data: 0
+      Data: 1
     - Name: NumberValue
       Entry: 4
       Data: 0
@@ -1253,6 +1301,322 @@ MonoBehaviour:
       Entry: 8
       Data: 
     - Name: 
+      Entry: 7
+      Data: 75|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: damage_value
+    - Name: Value
+      Entry: 7
+      Data: 76|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 2
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 10
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 77|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 78|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 79|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 80|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: source_attack_ratio
+    - Name: Value
+      Entry: 7
+      Data: 81|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 2
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 82|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 83|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 84|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 85|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: formulaType
+    - Name: Value
+      Entry: 7
+      Data: 86|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 1
+    - Name: IntegerValue
+      Entry: 3
+      Data: 1
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 87|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 88|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 89|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 90|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: attrTypeId
+    - Name: Value
+      Entry: 7
+      Data: 91|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 1
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 92|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 93|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 94|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
       Entry: 13
       Data: 
     - Name: 
@@ -1263,7 +1627,7 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 75|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 95|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -1276,7 +1640,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 76|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 96|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -1298,7 +1662,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 77|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 97|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -1314,7 +1678,7 @@ MonoBehaviour:
       Data: 
     - Name: Blackboard
       Entry: 7
-      Data: 78|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+      Data: 98|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -1336,7 +1700,7 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 79|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
+      Data: 99|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
       Data: 20001
@@ -1348,7 +1712,7 @@ MonoBehaviour:
       Data: trigger_20001
     - Name: Tags
       Entry: 7
-      Data: 80|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
+      Data: 100|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 2
@@ -1390,7 +1754,7 @@ MonoBehaviour:
       Data: false
     - Name: Schedule
       Entry: 7
-      Data: 81|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
+      Data: 101|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
     - Name: Mode
       Entry: 1
       Data: transient
@@ -1408,7 +1772,7 @@ MonoBehaviour:
       Data: 
     - Name: Cue
       Entry: 7
-      Data: 82|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
+      Data: 102|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
     - Name: CueId
       Entry: 6
       Data: 
@@ -1417,575 +1781,7 @@ MonoBehaviour:
       Data: 
     - Name: ExecutionControl
       Entry: 7
-      Data: 83|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData, AbilityKit.Ability
-    - Name: Mode
-      Entry: 6
-      Data: 
-    - Name: MaxExecutions
-      Entry: 3
-      Data: 0
-    - Name: CooldownMilliseconds
-      Entry: 4
-      Data: 0
-    - Name: InterruptPolicy
-      Entry: 1
-      Data: none
-    - Name: StopPropagationOnSuccess
-      Entry: 5
-      Data: false
-    - Name: StopPropagationOnFailure
-      Entry: 5
-      Data: false
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Template
-      Entry: 6
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Actions
-      Entry: 7
-      Data: 84|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
-    - Name: NodeId
-      Entry: 1
-      Data: node_l0f23b4912d8d4273
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: Kind
-      Entry: 3
-      Data: 1
-    - Name: GroupReference
-      Entry: 6
-      Data: 
-    - Name: Type
-      Entry: 1
-      Data: seq
-    - Name: Note
-      Entry: 6
-      Data: 
-    - Name: Arguments
-      Entry: 7
-      Data: 85|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Children
-      Entry: 7
-      Data: 86|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 2
-    - Name: 
-      Entry: 7
-      Data: 87|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
-    - Name: NodeId
-      Entry: 1
-      Data: node_lcd810ca7e846d798
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: Kind
-      Entry: 3
-      Data: 1
-    - Name: GroupReference
-      Entry: 6
-      Data: 
-    - Name: Type
-      Entry: 1
-      Data: debug_log
-    - Name: Note
-      Entry: 6
-      Data: 
-    - Name: Arguments
-      Entry: 7
-      Data: 88|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 2
-    - Name: 
-      Entry: 7
-      Data: 89|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: message
-    - Name: Value
-      Entry: 7
-      Data: 90|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 4
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 1
-      Data: "\u91CA\u653E\u6280\u80FD\u5B8C\u6210\u65E5\u5FD7\u8F93\u51FA11111"
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 91|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 92|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 93|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 94|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: dump_args
-    - Name: Value
-      Entry: 7
-      Data: 95|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 3
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 96|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 97|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 98|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Children
-      Entry: 7
-      Data: 99|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: ElseChildren
-      Entry: 7
-      Data: 100|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 101|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
-    - Name: NodeId
-      Entry: 1
-      Data: node_lcd8472a7e849bac1
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: Kind
-      Entry: 3
-      Data: 1
-    - Name: GroupReference
-      Entry: 6
-      Data: 
-    - Name: Type
-      Entry: 1
-      Data: emit
-    - Name: Note
-      Entry: 6
-      Data: 
-    - Name: Arguments
-      Entry: 7
-      Data: 102|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 1
-    - Name: 
-      Entry: 7
-      Data: 103|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: emitter_id
-    - Name: Value
-      Entry: 7
-      Data: 104|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 1
-    - Name: IntegerValue
-      Entry: 3
-      Data: 400001
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 105|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 106|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 107|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Children
-      Entry: 7
-      Data: 108|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: ElseChildren
-      Entry: 7
-      Data: 109|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: ElseChildren
-      Entry: 7
-      Data: 110|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Blackboard
-      Entry: 7
-      Data: 111|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: CallableParameters
-      Entry: 6
-      Data: 
-    - Name: Note
-      Entry: 1
-      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20001.json
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 112|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
-    - Name: Id
-      Entry: 3
-      Data: 20002
-    - Name: Name
-      Entry: 1
-      Data: Trigger_20002
-    - Name: GroupPath
-      Entry: 1
-      Data: trigger_20002
-    - Name: Tags
-      Entry: 7
-      Data: 113|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 2
-    - Name: 
-      Entry: 1
-      Data: moba
-    - Name: 
-      Entry: 1
-      Data: buffs
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: EntryMode
-      Entry: 3
-      Data: 0
-    - Name: Event
-      Entry: 1
-      Data: skill.cast.complete
-    - Name: Phase
-      Entry: 1
-      Data: immediate
-    - Name: Priority
-      Entry: 3
-      Data: 50
-    - Name: InterruptPriority
-      Entry: 3
-      Data: 0
-    - Name: Scope
-      Entry: 1
-      Data: global
-    - Name: AllowExternal
-      Entry: 5
-      Data: true
-    - Name: Schedule
-      Entry: 7
-      Data: 114|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
-    - Name: Mode
-      Entry: 1
-      Data: transient
-    - Name: DelayMilliseconds
-      Entry: 3
-      Data: 0
-    - Name: IntervalMilliseconds
-      Entry: 3
-      Data: 0
-    - Name: RepeatCount
-      Entry: 3
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Cue
-      Entry: 7
-      Data: 115|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
-    - Name: CueId
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: ExecutionControl
-      Entry: 7
-      Data: 116|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
+      Data: 103|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
         AbilityKit.Ability
     - Name: Mode
       Entry: 6
@@ -2016,10 +1812,54 @@ MonoBehaviour:
       Data: 
     - Name: Actions
       Entry: 7
-      Data: 117|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+      Data: 104|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
-      Data: node_la26bd58aef0bad41
+      Data: node_l0f23b4912d8d4273
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: Kind
+      Entry: 3
+      Data: 1
+    - Name: GroupReference
+      Entry: 6
+      Data: 
+    - Name: Type
+      Entry: 1
+      Data: seq
+    - Name: Note
+      Entry: 6
+      Data: 
+    - Name: Arguments
+      Entry: 7
+      Data: 105|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Children
+      Entry: 7
+      Data: 106|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 2
+    - Name: 
+      Entry: 7
+      Data: 107|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+    - Name: NodeId
+      Entry: 1
+      Data: node_lcd810ca7e846d798
     - Name: Enabled
       Entry: 5
       Data: true
@@ -2037,20 +1877,20 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 118|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 108|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 2
     - Name: 
       Entry: 7
-      Data: 119|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 109|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: message
     - Name: Value
       Entry: 7
-      Data: 120|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 110|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -2068,10 +1908,10 @@ MonoBehaviour:
       Data: false
     - Name: StringValue
       Entry: 1
-      Data: "\u76D1\u542C\u522B\u4EBA\u91CA\u653E\u6280\u80FD\u5B8C\u6210\u65E5\u5FD7\u8F93\u51FA22222"
+      Data: "\u91CA\u653E\u6280\u80FD\u5B8C\u6210\u65E5\u5FD7\u8F93\u51FA11111"
     - Name: IntegerListValue
       Entry: 7
-      Data: 121|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 111|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -2083,7 +1923,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 122|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 112|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -2098,7 +1938,7 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 123|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 113|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -2123,13 +1963,13 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 124|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 114|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: dump_args
     - Name: Value
       Entry: 7
-      Data: 125|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 115|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -2150,7 +1990,7 @@ MonoBehaviour:
       Data: 
     - Name: IntegerListValue
       Entry: 7
-      Data: 126|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 116|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -2162,7 +2002,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 127|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 117|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -2177,7 +2017,7 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 128|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 118|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -2211,11 +2051,178 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
+      Data: 119|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ElseChildren
+      Entry: 7
+      Data: 120|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 121|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+    - Name: NodeId
+      Entry: 1
+      Data: node_lcd8472a7e849bac1
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: Kind
+      Entry: 3
+      Data: 1
+    - Name: GroupReference
+      Entry: 6
+      Data: 
+    - Name: Type
+      Entry: 1
+      Data: emit
+    - Name: Note
+      Entry: 6
+      Data: 
+    - Name: Arguments
+      Entry: 7
+      Data: 122|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 1
+    - Name: 
+      Entry: 7
+      Data: 123|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: emitter_id
+    - Name: Value
+      Entry: 7
+      Data: 124|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 1
+    - Name: IntegerValue
+      Entry: 3
+      Data: 400001
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 125|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 126|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 127|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Children
+      Entry: 7
+      Data: 128|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ElseChildren
+      Entry: 7
       Data: 129|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
     - Name: 
       Entry: 13
       Data: 
@@ -2256,7 +2263,7 @@ MonoBehaviour:
       Data: 
     - Name: Note
       Entry: 1
-      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20002.json
+      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20001.json
     - Name: 
       Entry: 8
       Data: 
@@ -2265,13 +2272,13 @@ MonoBehaviour:
       Data: 132|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
-      Data: 20003
+      Data: 20002
     - Name: Name
       Entry: 1
-      Data: Trigger_20003
+      Data: Trigger_20002
     - Name: GroupPath
       Entry: 1
-      Data: trigger_20003
+      Data: trigger_20002
     - Name: Tags
       Entry: 7
       Data: 133|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
@@ -2295,10 +2302,10 @@ MonoBehaviour:
       Data: true
     - Name: EntryMode
       Entry: 3
-      Data: 1
+      Data: 0
     - Name: Event
       Entry: 1
-      Data: 
+      Data: skill.cast.complete
     - Name: Phase
       Entry: 1
       Data: immediate
@@ -2313,7 +2320,7 @@ MonoBehaviour:
       Data: global
     - Name: AllowExternal
       Entry: 5
-      Data: false
+      Data: true
     - Name: Schedule
       Entry: 7
       Data: 134|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
@@ -2377,7 +2384,7 @@ MonoBehaviour:
       Data: 137|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
-      Data: node_ld7bfec460bdc9577
+      Data: node_la26bd58aef0bad41
     - Name: Enabled
       Entry: 5
       Data: true
@@ -2389,7 +2396,7 @@ MonoBehaviour:
       Data: 
     - Name: Type
       Entry: 1
-      Data: add_buff
+      Data: debug_log
     - Name: Note
       Entry: 6
       Data: 
@@ -2399,13 +2406,13 @@ MonoBehaviour:
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
-      Data: 1
+      Data: 2
     - Name: 
       Entry: 7
       Data: 139|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: buff_ids
+      Data: message
     - Name: Value
       Entry: 7
       Data: 140|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -2414,7 +2421,7 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 7
+      Data: 4
     - Name: IntegerValue
       Entry: 3
       Data: 0
@@ -2425,17 +2432,14 @@ MonoBehaviour:
       Entry: 5
       Data: false
     - Name: StringValue
-      Entry: 6
-      Data: 
+      Entry: 1
+      Data: "\u76D1\u542C\u522B\u4EBA\u91CA\u653E\u6280\u80FD\u5B8C\u6210\u65E5\u5FD7\u8F93\u51FA22222"
     - Name: IntegerListValue
       Entry: 7
       Data: 141|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
-      Data: 1
-    - Name: 
-      Entry: 3
-      Data: 1
+      Data: 0
     - Name: 
       Entry: 13
       Data: 
@@ -2483,6 +2487,85 @@ MonoBehaviour:
       Entry: 8
       Data: 
     - Name: 
+      Entry: 7
+      Data: 144|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: dump_args
+    - Name: Value
+      Entry: 7
+      Data: 145|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 3
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 146|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 147|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 148|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
       Entry: 13
       Data: 
     - Name: 
@@ -2493,7 +2576,7 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 144|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 149|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -2506,7 +2589,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 145|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 150|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -2522,7 +2605,7 @@ MonoBehaviour:
       Data: 
     - Name: Blackboard
       Entry: 7
-      Data: 146|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+      Data: 151|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -2538,25 +2621,25 @@ MonoBehaviour:
       Data: 
     - Name: Note
       Entry: 1
-      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20003.json
+      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20002.json
     - Name: 
       Entry: 8
       Data: 
     - Name: 
       Entry: 7
-      Data: 147|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
+      Data: 152|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
-      Data: 20004
+      Data: 20003
     - Name: Name
       Entry: 1
-      Data: Trigger_20004
+      Data: Trigger_20003
     - Name: GroupPath
       Entry: 1
-      Data: trigger_20004
+      Data: trigger_20003
     - Name: Tags
       Entry: 7
-      Data: 148|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
+      Data: 153|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 2
@@ -2598,7 +2681,7 @@ MonoBehaviour:
       Data: false
     - Name: Schedule
       Entry: 7
-      Data: 149|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
+      Data: 154|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
     - Name: Mode
       Entry: 1
       Data: transient
@@ -2616,7 +2699,7 @@ MonoBehaviour:
       Data: 
     - Name: Cue
       Entry: 7
-      Data: 150|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
+      Data: 155|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
     - Name: CueId
       Entry: 6
       Data: 
@@ -2625,7 +2708,7 @@ MonoBehaviour:
       Data: 
     - Name: ExecutionControl
       Entry: 7
-      Data: 151|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
+      Data: 156|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
         AbilityKit.Ability
     - Name: Mode
       Entry: 6
@@ -2656,10 +2739,10 @@ MonoBehaviour:
       Data: 
     - Name: Actions
       Entry: 7
-      Data: 152|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+      Data: 157|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
-      Data: node_l93bb3a4186074ea1
+      Data: node_ld7bfec460bdc9577
     - Name: Enabled
       Entry: 5
       Data: true
@@ -2671,102 +2754,23 @@ MonoBehaviour:
       Data: 
     - Name: Type
       Entry: 1
-      Data: debug_log
+      Data: add_buff
     - Name: Note
       Entry: 6
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 153|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 2
-    - Name: 
-      Entry: 7
-      Data: 154|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: message
-    - Name: Value
-      Entry: 7
-      Data: 155|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 4
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 1
-      Data: "\u88AB\u52A8\u65E5\u5FD7\u8F93\u51FA11111"
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 156|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 157|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
       Data: 158|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
+      Data: 1
     - Name: 
       Entry: 7
       Data: 159|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: dump_args
+      Data: buff_ids
     - Name: Value
       Entry: 7
       Data: 160|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -2775,7 +2779,7 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 3
+      Data: 7
     - Name: IntegerValue
       Entry: 3
       Data: 0
@@ -2793,7 +2797,10 @@ MonoBehaviour:
       Data: 161|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
-      Data: 0
+      Data: 1
+    - Name: 
+      Entry: 3
+      Data: 1
     - Name: 
       Entry: 13
       Data: 
@@ -2896,7 +2903,7 @@ MonoBehaviour:
       Data: 
     - Name: Note
       Entry: 1
-      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20004.json
+      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20003.json
     - Name: 
       Entry: 8
       Data: 
@@ -2905,13 +2912,13 @@ MonoBehaviour:
       Data: 167|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
-      Data: 20005
+      Data: 20004
     - Name: Name
       Entry: 1
-      Data: Trigger_20005
+      Data: Trigger_20004
     - Name: GroupPath
       Entry: 1
-      Data: trigger_20005
+      Data: trigger_20004
     - Name: Tags
       Entry: 7
       Data: 168|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
@@ -3017,6 +3024,364 @@ MonoBehaviour:
       Data: 172|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
+      Data: node_l93bb3a4186074ea1
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: Kind
+      Entry: 3
+      Data: 1
+    - Name: GroupReference
+      Entry: 6
+      Data: 
+    - Name: Type
+      Entry: 1
+      Data: debug_log
+    - Name: Note
+      Entry: 6
+      Data: 
+    - Name: Arguments
+      Entry: 7
+      Data: 173|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 2
+    - Name: 
+      Entry: 7
+      Data: 174|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: message
+    - Name: Value
+      Entry: 7
+      Data: 175|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 4
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 1
+      Data: "\u88AB\u52A8\u65E5\u5FD7\u8F93\u51FA11111"
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 176|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 177|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 178|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 179|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: dump_args
+    - Name: Value
+      Entry: 7
+      Data: 180|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 3
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 181|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 182|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 183|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Children
+      Entry: 7
+      Data: 184|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ElseChildren
+      Entry: 7
+      Data: 185|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Blackboard
+      Entry: 7
+      Data: 186|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: CallableParameters
+      Entry: 6
+      Data: 
+    - Name: Note
+      Entry: 1
+      Data: Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/buffs/trigger_20004.json
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 187|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
+    - Name: Id
+      Entry: 3
+      Data: 20005
+    - Name: Name
+      Entry: 1
+      Data: Trigger_20005
+    - Name: GroupPath
+      Entry: 1
+      Data: trigger_20005
+    - Name: Tags
+      Entry: 7
+      Data: 188|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 2
+    - Name: 
+      Entry: 1
+      Data: moba
+    - Name: 
+      Entry: 1
+      Data: buffs
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: EntryMode
+      Entry: 3
+      Data: 1
+    - Name: Event
+      Entry: 1
+      Data: 
+    - Name: Phase
+      Entry: 1
+      Data: immediate
+    - Name: Priority
+      Entry: 3
+      Data: 50
+    - Name: InterruptPriority
+      Entry: 3
+      Data: 0
+    - Name: Scope
+      Entry: 1
+      Data: global
+    - Name: AllowExternal
+      Entry: 5
+      Data: false
+    - Name: Schedule
+      Entry: 7
+      Data: 189|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
+    - Name: Mode
+      Entry: 1
+      Data: transient
+    - Name: DelayMilliseconds
+      Entry: 3
+      Data: 0
+    - Name: IntervalMilliseconds
+      Entry: 3
+      Data: 0
+    - Name: RepeatCount
+      Entry: 3
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Cue
+      Entry: 7
+      Data: 190|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
+    - Name: CueId
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ExecutionControl
+      Entry: 7
+      Data: 191|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
+        AbilityKit.Ability
+    - Name: Mode
+      Entry: 6
+      Data: 
+    - Name: MaxExecutions
+      Entry: 3
+      Data: 0
+    - Name: CooldownMilliseconds
+      Entry: 4
+      Data: 0
+    - Name: InterruptPolicy
+      Entry: 1
+      Data: none
+    - Name: StopPropagationOnSuccess
+      Entry: 5
+      Data: false
+    - Name: StopPropagationOnFailure
+      Entry: 5
+      Data: false
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Template
+      Entry: 6
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Actions
+      Entry: 7
+      Data: 192|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+    - Name: NodeId
+      Entry: 1
       Data: node_l4377a748a2aa71f3
     - Name: Enabled
       Entry: 5
@@ -3035,7 +3400,7 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 173|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 193|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3051,14 +3416,14 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 174|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 194|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 2
     - Name: 
       Entry: 7
-      Data: 175|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+      Data: 195|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
       Data: node_l709e80f47c7c4b18
@@ -3079,20 +3444,20 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 176|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 196|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 2
     - Name: 
       Entry: 7
-      Data: 177|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 197|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: message
     - Name: Value
       Entry: 7
-      Data: 178|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 198|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -3113,7 +3478,7 @@ MonoBehaviour:
       Data: "\u78B0\u649E\u56DE\u8C03\u65E5\u5FD7"
     - Name: IntegerListValue
       Entry: 7
-      Data: 179|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 199|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -3125,7 +3490,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 180|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 200|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -3140,7 +3505,7 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 181|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 201|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3165,13 +3530,13 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 182|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 202|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: dump_args
     - Name: Value
       Entry: 7
-      Data: 183|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 203|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -3192,7 +3557,7 @@ MonoBehaviour:
       Data: 
     - Name: IntegerListValue
       Entry: 7
-      Data: 184|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 204|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -3204,7 +3569,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 185|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 205|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -3219,7 +3584,7 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 186|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 206|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3253,7 +3618,7 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 187|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 207|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3266,7 +3631,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 188|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 208|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3282,7 +3647,7 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 189|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+      Data: 209|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
       Data: node_l70a1e6f47c7f2e41
@@ -3303,333 +3668,17 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 190|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 210|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 7
     - Name: 
       Entry: 7
-      Data: 191|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: damage_type
-    - Name: Value
-      Entry: 7
-      Data: 192|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 1
-    - Name: IntegerValue
-      Entry: 3
-      Data: 1
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 193|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 194|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 195|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 196|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: reason_param
-    - Name: Value
-      Entry: 7
-      Data: 197|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 1
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 198|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 199|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 200|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 201|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: query_template_id
-    - Name: Value
-      Entry: 7
-      Data: 202|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 1
-    - Name: IntegerValue
-      Entry: 3
-      Data: 1
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 203|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 204|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 205|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 206|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: damage_value
-    - Name: Value
-      Entry: 7
-      Data: 207|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 2
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 50
-    - Name: BooleanValue
-      Entry: 5
-      Data: false
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 208|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 209|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 210|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
       Data: 211|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: log
+      Data: damage_type
     - Name: Value
       Entry: 7
       Data: 212|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -3638,16 +3687,16 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 3
+      Data: 1
     - Name: IntegerValue
       Entry: 3
-      Data: 0
+      Data: 1
     - Name: NumberValue
       Entry: 4
       Data: 0
     - Name: BooleanValue
       Entry: 5
-      Data: true
+      Data: false
     - Name: StringValue
       Entry: 6
       Data: 
@@ -3708,7 +3757,7 @@ MonoBehaviour:
       Data: 216|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: crit
+      Data: reason_param
     - Name: Value
       Entry: 7
       Data: 217|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -3787,7 +3836,7 @@ MonoBehaviour:
       Data: 221|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: reason_kind
+      Data: query_template_id
     - Name: Value
       Entry: 7
       Data: 222|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -3862,6 +3911,322 @@ MonoBehaviour:
       Entry: 8
       Data: 
     - Name: 
+      Entry: 7
+      Data: 226|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: damage_value
+    - Name: Value
+      Entry: 7
+      Data: 227|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 2
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 50
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 228|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 229|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 230|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 231|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: log
+    - Name: Value
+      Entry: 7
+      Data: 232|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 3
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: true
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 233|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 234|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 235|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 236|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: crit
+    - Name: Value
+      Entry: 7
+      Data: 237|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 1
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 238|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 239|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 240|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 241|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: reason_kind
+    - Name: Value
+      Entry: 7
+      Data: 242|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 1
+    - Name: IntegerValue
+      Entry: 3
+      Data: 1
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 243|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 244|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 245|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
       Entry: 13
       Data: 
     - Name: 
@@ -3872,7 +4237,7 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 226|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 246|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3885,7 +4250,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 227|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 247|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3907,7 +4272,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 228|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 248|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3923,7 +4288,7 @@ MonoBehaviour:
       Data: 
     - Name: Blackboard
       Entry: 7
-      Data: 229|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+      Data: 249|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -3945,7 +4310,7 @@ MonoBehaviour:
       Data: 
     - Name: 
       Entry: 7
-      Data: 230|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
+      Data: 250|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 3
       Data: 30020102
@@ -3957,7 +4322,7 @@ MonoBehaviour:
       Data: trigger_30020102
     - Name: Tags
       Entry: 7
-      Data: 231|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
+      Data: 251|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 3
@@ -4002,7 +4367,7 @@ MonoBehaviour:
       Data: false
     - Name: Schedule
       Entry: 7
-      Data: 232|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
+      Data: 252|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
     - Name: Mode
       Entry: 1
       Data: transient
@@ -4020,7 +4385,7 @@ MonoBehaviour:
       Data: 
     - Name: Cue
       Entry: 7
-      Data: 233|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
+      Data: 253|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
     - Name: CueId
       Entry: 6
       Data: 
@@ -4029,7 +4394,7 @@ MonoBehaviour:
       Data: 
     - Name: ExecutionControl
       Entry: 7
-      Data: 234|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
+      Data: 254|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
         AbilityKit.Ability
     - Name: Mode
       Entry: 6
@@ -4060,7 +4425,7 @@ MonoBehaviour:
       Data: 
     - Name: Actions
       Entry: 7
-      Data: 235|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+      Data: 255|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
     - Name: NodeId
       Entry: 1
       Data: node_df6c2a86a3ff4ff98ee623d8ea0a44e5
@@ -4081,20 +4446,20 @@ MonoBehaviour:
       Data: 
     - Name: Arguments
       Entry: 7
-      Data: 236|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 256|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
       Data: 3
     - Name: 
       Entry: 7
-      Data: 237|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 257|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
       Data: buff_id
     - Name: Value
       Entry: 7
-      Data: 238|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 258|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -4115,7 +4480,7 @@ MonoBehaviour:
       Data: 
     - Name: IntegerListValue
       Entry: 7
-      Data: 239|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 259|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -4127,7 +4492,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 240|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 260|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -4141,398 +4506,36 @@ MonoBehaviour:
       Entry: 8
       Data: 
     - Name: Fields
-      Entry: 7
-      Data: 241|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 242|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: target_self
-    - Name: Value
-      Entry: 7
-      Data: 243|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 3
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: true
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 244|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 245|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 246|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 247|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
-    - Name: Name
-      Entry: 1
-      Data: remove_all
-    - Name: Value
-      Entry: 7
-      Data: 248|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
-    - Name: Source
-      Entry: 3
-      Data: 0
-    - Name: Type
-      Entry: 3
-      Data: 3
-    - Name: IntegerValue
-      Entry: 3
-      Data: 0
-    - Name: NumberValue
-      Entry: 4
-      Data: 0
-    - Name: BooleanValue
-      Entry: 5
-      Data: true
-    - Name: StringValue
-      Entry: 6
-      Data: 
-    - Name: IntegerListValue
-      Entry: 7
-      Data: 249|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Vector3Value
-      Entry: 7
-      Data: 250|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
-    - Name: X
-      Entry: 4
-      Data: 0
-    - Name: Y
-      Entry: 4
-      Data: 0
-    - Name: Z
-      Entry: 4
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Fields
-      Entry: 7
-      Data: 251|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Path
-      Entry: 6
-      Data: 
-    - Name: Expression
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Children
-      Entry: 7
-      Data: 252|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: ElseChildren
-      Entry: 7
-      Data: 253|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Blackboard
-      Entry: 7
-      Data: 254|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: CallableParameters
-      Entry: 6
-      Data: 
-    - Name: Note
-      Entry: 1
-      Data: On adding Buff 30020011, remove opposite mode Buff 30020012; this leaves
-        one WeaponMode Modifier source.
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 255|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
-    - Name: Id
-      Entry: 3
-      Data: 30020103
-    - Name: Name
-      Entry: 1
-      Data: Jinx Fishbones mode removes Pow-Pow mode
-    - Name: GroupPath
-      Entry: 1
-      Data: trigger_30020103
-    - Name: Tags
-      Entry: 7
-      Data: 256|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 3
-    - Name: 
-      Entry: 1
-      Data: moba
-    - Name: 
-      Entry: 1
-      Data: jinx
-    - Name: 
-      Entry: 1
-      Data: buffs
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: EntryMode
-      Entry: 3
-      Data: 1
-    - Name: Event
-      Entry: 1
-      Data: 
-    - Name: Phase
-      Entry: 1
-      Data: immediate
-    - Name: Priority
-      Entry: 3
-      Data: 50
-    - Name: InterruptPriority
-      Entry: 3
-      Data: 0
-    - Name: Scope
-      Entry: 1
-      Data: global
-    - Name: AllowExternal
-      Entry: 5
-      Data: false
-    - Name: Schedule
-      Entry: 7
-      Data: 257|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
-    - Name: Mode
-      Entry: 1
-      Data: transient
-    - Name: DelayMilliseconds
-      Entry: 3
-      Data: 0
-    - Name: IntervalMilliseconds
-      Entry: 3
-      Data: 0
-    - Name: RepeatCount
-      Entry: 3
-      Data: 0
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Cue
-      Entry: 7
-      Data: 258|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
-    - Name: CueId
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: ExecutionControl
-      Entry: 7
-      Data: 259|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
-        AbilityKit.Ability
-    - Name: Mode
-      Entry: 6
-      Data: 
-    - Name: MaxExecutions
-      Entry: 3
-      Data: 0
-    - Name: CooldownMilliseconds
-      Entry: 4
-      Data: 0
-    - Name: InterruptPolicy
-      Entry: 1
-      Data: none
-    - Name: StopPropagationOnSuccess
-      Entry: 5
-      Data: false
-    - Name: StopPropagationOnFailure
-      Entry: 5
-      Data: false
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: Template
-      Entry: 6
-      Data: 
-    - Name: Condition
-      Entry: 6
-      Data: 
-    - Name: Actions
-      Entry: 7
-      Data: 260|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
-    - Name: NodeId
-      Entry: 1
-      Data: node_5a921d48ac03467d9f52a7b953e1a908
-    - Name: Enabled
-      Entry: 5
-      Data: true
-    - Name: Kind
-      Entry: 3
-      Data: 1
-    - Name: GroupReference
-      Entry: 6
-      Data: 
-    - Name: Type
-      Entry: 1
-      Data: remove_buff
-    - Name: Note
-      Entry: 6
-      Data: 
-    - Name: Arguments
       Entry: 7
       Data: 261|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
-      Data: 3
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
     - Name: 
       Entry: 7
       Data: 262|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: buff_id
+      Data: target_self
     - Name: Value
       Entry: 7
       Data: 263|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -4541,16 +4544,16 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 1
+      Data: 3
     - Name: IntegerValue
       Entry: 3
-      Data: 30020011
+      Data: 0
     - Name: NumberValue
       Entry: 4
       Data: 0
     - Name: BooleanValue
       Entry: 5
-      Data: false
+      Data: true
     - Name: StringValue
       Entry: 6
       Data: 
@@ -4611,7 +4614,7 @@ MonoBehaviour:
       Data: 267|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
     - Name: Name
       Entry: 1
-      Data: target_self
+      Data: remove_all
     - Name: Value
       Entry: 7
       Data: 268|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
@@ -4686,14 +4689,297 @@ MonoBehaviour:
       Entry: 8
       Data: 
     - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Children
       Entry: 7
-      Data: 272|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+      Data: 272|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ElseChildren
+      Entry: 7
+      Data: 273|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Blackboard
+      Entry: 7
+      Data: 274|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: CallableParameters
+      Entry: 6
+      Data: 
+    - Name: Note
+      Entry: 1
+      Data: On adding Buff 30020011, remove opposite mode Buff 30020012; this leaves
+        one WeaponMode Modifier source.
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 275|AbilityKit.Ability.Config.Authoring.TriggerDefinitionData, AbilityKit.Ability
+    - Name: Id
+      Entry: 3
+      Data: 30020103
     - Name: Name
       Entry: 1
-      Data: remove_all
+      Data: Jinx Fishbones mode removes Pow-Pow mode
+    - Name: GroupPath
+      Entry: 1
+      Data: trigger_30020103
+    - Name: Tags
+      Entry: 7
+      Data: 276|System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 3
+    - Name: 
+      Entry: 1
+      Data: moba
+    - Name: 
+      Entry: 1
+      Data: jinx
+    - Name: 
+      Entry: 1
+      Data: buffs
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: EntryMode
+      Entry: 3
+      Data: 1
+    - Name: Event
+      Entry: 1
+      Data: 
+    - Name: Phase
+      Entry: 1
+      Data: immediate
+    - Name: Priority
+      Entry: 3
+      Data: 50
+    - Name: InterruptPriority
+      Entry: 3
+      Data: 0
+    - Name: Scope
+      Entry: 1
+      Data: global
+    - Name: AllowExternal
+      Entry: 5
+      Data: false
+    - Name: Schedule
+      Entry: 7
+      Data: 277|AbilityKit.Ability.Config.Authoring.TriggerScheduleData, AbilityKit.Ability
+    - Name: Mode
+      Entry: 1
+      Data: transient
+    - Name: DelayMilliseconds
+      Entry: 3
+      Data: 0
+    - Name: IntervalMilliseconds
+      Entry: 3
+      Data: 0
+    - Name: RepeatCount
+      Entry: 3
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Cue
+      Entry: 7
+      Data: 278|AbilityKit.Ability.Config.Authoring.TriggerCueData, AbilityKit.Ability
+    - Name: CueId
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: ExecutionControl
+      Entry: 7
+      Data: 279|AbilityKit.Ability.Config.Authoring.TriggerExecutionControlData,
+        AbilityKit.Ability
+    - Name: Mode
+      Entry: 6
+      Data: 
+    - Name: MaxExecutions
+      Entry: 3
+      Data: 0
+    - Name: CooldownMilliseconds
+      Entry: 4
+      Data: 0
+    - Name: InterruptPolicy
+      Entry: 1
+      Data: none
+    - Name: StopPropagationOnSuccess
+      Entry: 5
+      Data: false
+    - Name: StopPropagationOnFailure
+      Entry: 5
+      Data: false
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Template
+      Entry: 6
+      Data: 
+    - Name: Condition
+      Entry: 6
+      Data: 
+    - Name: Actions
+      Entry: 7
+      Data: 280|AbilityKit.Ability.Config.Authoring.TriggerNodeData, AbilityKit.Ability
+    - Name: NodeId
+      Entry: 1
+      Data: node_5a921d48ac03467d9f52a7b953e1a908
+    - Name: Enabled
+      Entry: 5
+      Data: true
+    - Name: Kind
+      Entry: 3
+      Data: 1
+    - Name: GroupReference
+      Entry: 6
+      Data: 
+    - Name: Type
+      Entry: 1
+      Data: remove_buff
+    - Name: Note
+      Entry: 6
+      Data: 
+    - Name: Arguments
+      Entry: 7
+      Data: 281|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 3
+    - Name: 
+      Entry: 7
+      Data: 282|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: buff_id
     - Name: Value
       Entry: 7
-      Data: 273|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+      Data: 283|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 1
+    - Name: IntegerValue
+      Entry: 3
+      Data: 30020011
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: false
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 284|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 285|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 286|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 287|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: target_self
+    - Name: Value
+      Entry: 7
+      Data: 288|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
     - Name: Source
       Entry: 3
       Data: 0
@@ -4714,7 +5000,7 @@ MonoBehaviour:
       Data: 
     - Name: IntegerListValue
       Entry: 7
-      Data: 274|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+      Data: 289|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
     - Name: 
       Entry: 12
       Data: 0
@@ -4726,7 +5012,7 @@ MonoBehaviour:
       Data: 
     - Name: Vector3Value
       Entry: 7
-      Data: 275|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+      Data: 290|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
     - Name: X
       Entry: 4
       Data: 0
@@ -4741,7 +5027,86 @@ MonoBehaviour:
       Data: 
     - Name: Fields
       Entry: 7
-      Data: 276|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+      Data: 291|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
+        AbilityKit.Ability]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Path
+      Entry: 6
+      Data: 
+    - Name: Expression
+      Entry: 6
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: 
+      Entry: 7
+      Data: 292|AbilityKit.Ability.Config.Authoring.TriggerArgumentData, AbilityKit.Ability
+    - Name: Name
+      Entry: 1
+      Data: remove_all
+    - Name: Value
+      Entry: 7
+      Data: 293|AbilityKit.Ability.Config.Authoring.TriggerValueRefData, AbilityKit.Ability
+    - Name: Source
+      Entry: 3
+      Data: 0
+    - Name: Type
+      Entry: 3
+      Data: 3
+    - Name: IntegerValue
+      Entry: 3
+      Data: 0
+    - Name: NumberValue
+      Entry: 4
+      Data: 0
+    - Name: BooleanValue
+      Entry: 5
+      Data: true
+    - Name: StringValue
+      Entry: 6
+      Data: 
+    - Name: IntegerListValue
+      Entry: 7
+      Data: 294|System.Collections.Generic.List`1[[System.Int64, mscorlib]], mscorlib
+    - Name: 
+      Entry: 12
+      Data: 0
+    - Name: 
+      Entry: 13
+      Data: 
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Vector3Value
+      Entry: 7
+      Data: 295|AbilityKit.Ability.Config.Authoring.TriggerVector3Data, AbilityKit.Ability
+    - Name: X
+      Entry: 4
+      Data: 0
+    - Name: Y
+      Entry: 4
+      Data: 0
+    - Name: Z
+      Entry: 4
+      Data: 0
+    - Name: 
+      Entry: 8
+      Data: 
+    - Name: Fields
+      Entry: 7
+      Data: 296|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerArgumentData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -4775,7 +5140,7 @@ MonoBehaviour:
       Data: 
     - Name: Children
       Entry: 7
-      Data: 277|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 297|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -4788,7 +5153,7 @@ MonoBehaviour:
       Data: 
     - Name: ElseChildren
       Entry: 7
-      Data: 278|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
+      Data: 298|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerNodeData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -4804,7 +5169,7 @@ MonoBehaviour:
       Data: 
     - Name: Blackboard
       Entry: 7
-      Data: 279|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
+      Data: 299|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerBlackboardVariableData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
@@ -4844,4 +5209,4 @@ MonoBehaviour:
     - buffs
     - migrated
   _sourceJsonPath: Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Sources/moba-buffs.trigger.json
-  _lastSynchronizedHash: d90db34db2c9f97a79403a186ec1dfe0d0c596375250f601cab963b058455ff2
+  _lastSynchronizedHash: c6189f7ab33e9f04a88601d94f36f337bd3d01da3214af333fcafbed05f7df98

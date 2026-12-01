@@ -23,7 +23,8 @@ namespace AbilityKit.BehaviorTree.Editor.Bootstrap
         public const string CreateMenuId = ModuleId + ".menu.create";
         public const string ObservationPanelId = ModuleId + ".panel.observation";
         public const string CreatePanelId = ModuleId + ".panel.create";
-        private const string ObservationMenuPath = "Window/AbilityKit/行为树运行时观察";
+        internal const string MenuRoot = "Tools/AbilityKit/框架/行为树/";
+        private const string ObservationMenuPath = MenuRoot + "运行时观察";
 
         private readonly List<IDisposable> _registrations = new();
 

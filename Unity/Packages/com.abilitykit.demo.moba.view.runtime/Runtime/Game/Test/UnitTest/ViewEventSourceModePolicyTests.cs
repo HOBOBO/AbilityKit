@@ -52,6 +52,14 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
+        public void StateSyncTriggerOnly_CannotPresentUnconfirmedDamage()
+        {
+            Assert.IsTrue(BattleDamagePresentationSourcePolicy.ShouldPresentTrigger(BattleViewEventSourceMode.TriggerOnly));
+            Assert.IsFalse(BattleDamagePresentationSourcePolicy.ShouldPresentTrigger(
+                BattleViewEventSourceMode.TriggerOnly, usesStateSyncAuthority: true));
+        }
+
+        [Test]
         public void TriggerAdapter_RebindsWhenSessionSourceChanges()
         {
             var context = new BattleContext

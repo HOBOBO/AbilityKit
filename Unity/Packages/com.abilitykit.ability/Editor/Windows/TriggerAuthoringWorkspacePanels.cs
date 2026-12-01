@@ -8,6 +8,7 @@ using AbilityKit.Ability.Editor.Utilities;
 using AbilityKit.Editor.Platform.Commands;
 using AbilityKit.Editor.Platform.Diagnostics;
 using AbilityKit.Editor.Platform.UI;
+using Sirenix.OdinInspector.Editor;
 using Sirenix.Utilities.Editor;
 using UnityEditor;
 using UnityEngine;
@@ -1131,6 +1132,16 @@ namespace AbilityKit.Ability.Editor.Windows
         private TriggerAuthoringTemplateAsset _target;
         private UnityEditor.Editor _editor;
 
+        /// <summary>
+        /// 将诊断位置转发给当前模板编辑器进行滚动定位。
+        /// </summary>
+        internal void FocusDiagnostic(TriggerAuthoringTemplateAsset template, string path)
+        {
+            if (template == null || string.IsNullOrEmpty(path)) return;
+            EnsureEditor(template);
+            if (_editor is TriggerAuthoringTemplateAssetEditor editor) editor.FocusDiagnostic(path);
+        }
+
         internal void Draw(TriggerAuthoringTemplateAsset selectedTemplate)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
@@ -1217,22 +1228,35 @@ namespace AbilityKit.Ability.Editor.Windows
         }
     }
 
-    internal sealed class TriggerAuthoringProjectValidationPanel
+    internal sealed class TriggerAuthoringProjectValidationPanel : IDisposable
     {
+        private TriggerGlobalBlackboardCatalogAsset _blackboardTarget;
+        private PropertyTree _blackboardTree;
+
+        /// <summary>
+        /// 释放当前目录条目的绘制状态。
+        /// </summary>
+        public void Dispose()
+        {
+            (_blackboardTree as IDisposable)?.Dispose();
+            _blackboardTree = null;
+            _blackboardTarget = null;
+        }
+
         internal void Draw(
-            TriggerAuthoringModuleAsset selectedModule,
-            TriggerAuthoringProjectValidationResult validation,
+            TriggerAuthoringProjectAsset project,
+            string summary,
             TriggerAuthoringProjectAsset validationProject,
             EditorDiagnosticCollection diagnostics,
+            TriggerAuthoringProjectDiagnosticLocation location,
             EditorCommandRegistry commands,
             UnityEngine.Object commandOwner)
         {
-            SirenixEditorGUI.BeginBox("项目校验");
-            var project = selectedModule != null ? selectedModule.Project : null;
+            SirenixEditorGUI.BeginBox("项目检查与导出");
             if (project == null)
             {
                 EditorGUILayout.HelpBox(
-                    "所选模块尚未注册到项目。",
+                    "请先选择已加入项目的模块或模板。",
                     MessageType.Warning);
                 SirenixEditorGUI.EndBox();
                 return;
@@ -1240,7 +1264,9 @@ namespace AbilityKit.Ability.Editor.Windows
 
             EditorGUILayout.LabelField(project.name, EditorStyles.miniBoldLabel);
             EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button(TriggerAuthoringEditorIntegration.T("validate"), EditorStyles.miniButtonLeft))
+            if (GUILayout.Button(validationProject == project
+                    ? "重新校验项目"
+                    : TriggerAuthoringEditorIntegration.T("validate"), EditorStyles.miniButtonLeft))
                 commands.Execute(
                     TriggerAuthoringCommandIds.ValidateProject,
                     new EditorCommandContext(commandOwner, project));
@@ -1250,12 +1276,11 @@ namespace AbilityKit.Ability.Editor.Windows
                     new EditorCommandContext(commandOwner, project));
             EditorGUILayout.EndHorizontal();
 
-            if (validation != null && validationProject == project)
+            if (validationProject == project)
             {
-                EditorGUILayout.LabelField(
-                    $"{validation.ModuleCount} 个模块，{validation.TemplateCount} 个模板  " +
-                    $"（错误 {diagnostics.ErrorCount}，警告 {diagnostics.WarningCount}）",
-                    EditorStyles.miniLabel);
+                DrawFocusedCatalogItem(location);
+                EditorGUILayout.HelpBox(summary + $"\n错误 {diagnostics.ErrorCount}，警告 {diagnostics.WarningCount}",
+                    diagnostics.ErrorCount > 0 ? MessageType.Error : MessageType.Info);
                 for (var i = 0; i < diagnostics.Items.Count; i++)
                 {
                     var diagnostic = diagnostics.Items[i];
@@ -1267,7 +1292,7 @@ namespace AbilityKit.Ability.Editor.Windows
                     var content = new GUIContent(
                         diagnostic.Code + " " + diagnostic.Path + "\n" + diagnostic.Message,
                         icon != null ? icon.image : null,
-                        diagnostic.Locate != null ? "定位相关资产" : string.Empty);
+                        diagnostic.Locate != null ? "定位问题；原位置变化后请重新校验" : string.Empty);
                     using (new EditorGUI.DisabledScope(diagnostic.Locate == null))
                     {
                         if (GUILayout.Button(content, EditorStyles.helpBox, GUILayout.MinHeight(38f)))
@@ -1281,6 +1306,57 @@ namespace AbilityKit.Ability.Editor.Windows
             }
 
             SirenixEditorGUI.EndBox();
+        }
+
+        private void DrawFocusedCatalogItem(TriggerAuthoringProjectDiagnosticLocation location)
+        {
+            if (location.ItemIndex < 0 || string.IsNullOrEmpty(location.DetailPath)) return;
+
+            if (location.Asset is TriggerGlobalBlackboardCatalogAsset blackboard)
+            {
+                if (blackboard.Keys == null || location.ItemIndex >= blackboard.Keys.Count) return;
+                if (_blackboardTree == null || _blackboardTarget != blackboard)
+                {
+                    Dispose();
+                    _blackboardTarget = blackboard;
+                    _blackboardTree = PropertyTree.Create(blackboard);
+                }
+
+                EditorGUILayout.LabelField($"全局黑板：第 {location.ItemIndex + 1} 项", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(location.DetailPath, EditorStyles.miniLabel);
+                InspectorUtilities.BeginDrawPropertyTree(_blackboardTree, true);
+                try
+                {
+                    var entries = _blackboardTree.GetPropertyAtPath(nameof(blackboard.Keys));
+                    if (entries == null || location.ItemIndex >= entries.Children.Count) return;
+                    var row = entries.Children[location.ItemIndex];
+                    if (!TriggerAuthoringProjectDiagnosticLocation.TryReadItem(location.DetailPath,
+                            "project.globalBlackboardCatalog.keys[", out _, out var fieldPath)) return;
+                    var field = fieldPath switch
+                    {
+                        "key" => nameof(TriggerGlobalBlackboardKeyData.Key),
+                        "domain" => nameof(TriggerGlobalBlackboardKeyData.Domain),
+                        "type" => nameof(TriggerGlobalBlackboardKeyData.Type),
+                        "defaultValue" or "defaultValue.type" => nameof(TriggerGlobalBlackboardKeyData.DefaultValue),
+                        _ => null
+                    };
+                    var property = field != null ? row?.Children[field] : null;
+                    (property ?? row)?.Draw();
+                }
+                finally
+                {
+                    InspectorUtilities.EndDrawPropertyTree(_blackboardTree);
+                }
+            }
+            else if (location.Asset is TriggerAuthoringTemplateCatalogAsset templates)
+            {
+                var serializedCatalog = new SerializedObject(templates);
+                var entries = serializedCatalog.FindProperty(nameof(templates.Templates));
+                if (entries == null || location.ItemIndex >= entries.arraySize) return;
+                EditorGUILayout.PropertyField(entries.GetArrayElementAtIndex(location.ItemIndex),
+                    new GUIContent($"模板目录：第 {location.ItemIndex + 1} 项"));
+                serializedCatalog.ApplyModifiedProperties();
+            }
         }
     }
 }

@@ -10,7 +10,7 @@ namespace AbilityKit.Triggering.Editor.Diagnostics
     {
         private const string ReportPath = "Temp/AbilityKit.Triggering.Diagnostics.md";
 
-        [MenuItem("Tools/AbilityKit/Framework/Triggering/Diagnostics/Write Runtime Report")]
+        [MenuItem("Tools/AbilityKit/框架/触发器/诊断/生成运行时报告")]
         public static void WriteRuntimeReport()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(ReportPath));

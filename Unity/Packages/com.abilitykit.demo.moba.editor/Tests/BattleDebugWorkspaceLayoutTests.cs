@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Game.Editor;
@@ -9,6 +10,65 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
 {
     public sealed class BattleDebugWorkspaceLayoutTests
     {
+        [Test]
+        public void BattleAnalysisExecution_CompletionReleasesSubmitWithoutWaitingForItsPage()
+        {
+            var coordinator = new BattleAnalysisExecution();
+            var directory = Path.Combine(Path.GetTempPath(), "latest-evidence");
+            var pending = new TaskCompletionSource<MobaBattleScenarioRunner.LatestEvidenceExecution>();
+            var result = new MobaBattleScenarioRunner.LatestEvidenceExecution();
+            var batch = new MobaBattleScenarioRunner.ArchiveBatchExecution { RunId = "batch-id" };
+            Assert.That(coordinator.TryStartLatest(directory, () => pending.Task), Is.True);
+            Assert.That(coordinator.RunningMode, Is.EqualTo(BattleAnalysisExecution.Mode.LatestEvidence));
+            Assert.That(coordinator.TryStartBatch(directory, () => throw new InvalidOperationException("must not launch")), Is.False);
+            Assert.That(coordinator.Poll(), Is.False);
+
+            pending.SetResult(result);
+            Assert.That(coordinator.Poll(), Is.True);
+            Assert.That(coordinator.IsRunning, Is.False);
+            Assert.That(coordinator.TryStartBatch(directory, () => Task.FromResult(batch)), Is.True);
+            Assert.That(coordinator.Poll(), Is.True);
+            Assert.That(coordinator.LastBatch.Result, Is.SameAs(batch));
+            Assert.That(coordinator.LastLatest.Result, Is.SameAs(result));
+            Assert.That(coordinator.Poll(), Is.False);
+            Assert.That(coordinator.LastLatest.IsForDirectory(directory + Path.DirectorySeparatorChar), Is.True);
+            Assert.That(coordinator.LastLatest.IsForDirectory(Path.Combine(directory, "other")), Is.False);
+        }
+
+        [Test]
+        public void BattleAnalysisExecution_FaultReplacesOldResultAndReleasesSubmit()
+        {
+            var coordinator = new BattleAnalysisExecution();
+            var directory = Path.GetTempPath();
+            var result = new MobaBattleScenarioRunner.ArchiveBatchExecution { RunId = "old-batch" };
+            Assert.That(coordinator.TryStartBatch(directory, () => Task.FromResult(result)), Is.True);
+            Assert.That(coordinator.Poll(), Is.True);
+            Assert.That(coordinator.LastBatch.Result, Is.SameAs(result));
+
+            var error = new IOException("no result receipt");
+            Assert.Throws<IOException>(() => coordinator.TryStartBatch(directory, () => throw error));
+            Assert.That(coordinator.IsRunning, Is.False);
+            Assert.That(coordinator.TryStartBatch(directory, () =>
+                Task.FromException<MobaBattleScenarioRunner.ArchiveBatchExecution>(error)), Is.True);
+            Assert.That(coordinator.LastBatch, Is.Null);
+            Assert.That(coordinator.Poll(), Is.True);
+            Assert.That(coordinator.IsRunning, Is.False);
+            Assert.That(coordinator.LastBatch.IsForDirectory(directory), Is.True);
+            Assert.That(coordinator.LastBatch.Result, Is.Null);
+            Assert.That(coordinator.LastBatch.Error, Is.EqualTo(error.Message));
+        }
+
+        [Test]
+        public void LatestScenarioEvidence_UsesDistinctFilenamesAcrossSourceFolders()
+        {
+            var first = Path.Combine("Presets A", "annie-q.battlescenario");
+            var second = Path.Combine("Presets B", "jax-q.battlescenario");
+            var conflict = Path.Combine("Presets B", "ANNIE-Q.battlescenario");
+            Assert.That(BattleDebugLatestEvidence.FindConflictingName(new[] { first }), Is.Null);
+            Assert.That(BattleDebugLatestEvidence.FindConflictingName(new[] { first, second }), Is.Null);
+            Assert.That(BattleDebugLatestEvidence.FindConflictingName(new[] { first, conflict }), Is.EqualTo("annie-q"));
+        }
+
         [Test]
         public void ScenarioRunCatalog_ListsPublishedBatchesWithoutOpeningEvidence()
         {

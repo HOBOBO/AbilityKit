@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AbilityKit.BehaviorTree.Authoring;
+using AbilityKit.BehaviorTree.Editor.Bootstrap;
 using AbilityKit.Editor.Platform.UI;
 using UnityEditor;
 using UnityEngine;
@@ -250,7 +251,7 @@ namespace AbilityKit.BehaviorTree.Editor
     /// <summary>行为树统一入口：项目选择、树列表以及常用创建和导出操作。</summary>
     public sealed class AuthoringHubWindow : EditorWindow
     {
-        internal const string MainMenuPath = "Window/AbilityKit/行为树编辑器";
+        internal const string MainMenuPath = EditorModule.MenuRoot + "编辑器";
 
         private List<AuthoringProjectAsset> _projects = new();
         private List<AuthoringAsset> _unregisteredTrees = new();

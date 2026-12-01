@@ -102,6 +102,27 @@ public sealed class ComputeBackendChainTests
     }
 
     [Fact]
+    public void Execute_UsesRegisteredIdEvenWhenBackendIdGetterLaterFails()
+    {
+        var backend = new MutableIdBackend();
+        var observer = new RecordingObserver();
+        var chain = new ComputeBackendChain(new IComputeBackend[] { backend, new ManagedSequentialComputeBackend() }, observer);
+        backend.ReadId = () => throw new InvalidOperationException("id read during execution");
+        var outputs = new Output[1];
+
+        var result = chain.Execute(
+            new DoubleKernel(), new[] { new Input(5) }, outputs, 1,
+            new ComputeExecutionOptions("tests.registered-id"));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.AttemptCount);
+        Assert.Equal(10, outputs[0].Value);
+        Assert.Equal(1, backend.IdReads);
+        Assert.Equal(new[] { ComputeAttemptOutcome.Faulted, ComputeAttemptOutcome.Succeeded }, observer.Outcomes);
+        Assert.Equal(new[] { MutableIdBackend.RegisteredId, ManagedSequentialComputeBackend.DefaultId }, observer.BackendIds);
+    }
+
+    [Fact]
     public void Execute_DoesNotInventAnImplicitBackend()
     {
         var chain = new ComputeBackendChain(Array.Empty<IComputeBackend>());
@@ -165,6 +186,33 @@ public sealed class ComputeBackendChainTests
         Assert.All(observer.Outcomes, outcome => Assert.Equal(ComputeAttemptOutcome.InvalidOutput, outcome));
     }
 
+    [Fact]
+    public void Execute_ObserverExceptionDoesNotPreventFallbackOrSuccess()
+    {
+        var observer = new ThrowingObserver();
+        var chain = new ComputeBackendChain(
+            new IComputeBackend[]
+            {
+                new StubBackend(ComputeAttemptOutcome.Declined),
+                new ManagedSequentialComputeBackend()
+            },
+            observer);
+        var outputs = new Output[1];
+
+        var result = chain.Execute(
+            new DoubleKernel(),
+            new[] { new Input(5) },
+            outputs,
+            1,
+            new ComputeExecutionOptions("tests.observer-failure"));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.AttemptCount);
+        Assert.Equal(ManagedSequentialComputeBackend.DefaultId, result.BackendId);
+        Assert.Equal(10, outputs[0].Value);
+        Assert.Equal(new[] { ComputeAttemptOutcome.Declined, ComputeAttemptOutcome.Succeeded }, observer.Outcomes);
+    }
+
     private readonly struct Input(int value)
     {
         public int Value { get; } = value;
@@ -215,6 +263,37 @@ public sealed class ComputeBackendChainTests
         }
     }
 
+    private sealed class MutableIdBackend : IComputeBackend
+    {
+        public const string RegisteredId = "tests.initial-id";
+        public Func<string> ReadId { get; set; } = () => RegisteredId;
+        public int IdReads { get; private set; }
+
+        public string Id
+        {
+            get
+            {
+                IdReads++;
+                return ReadId();
+            }
+        }
+
+        public bool IsAvailable => true;
+
+        public ComputeAttempt Execute<TKernel, TInput, TOutput>(
+            TKernel kernel,
+            TInput[] inputs,
+            TOutput[] outputs,
+            int count,
+            in ComputeExecutionOptions options)
+            where TKernel : struct, IComputeKernel<TInput, TOutput>
+            where TInput : unmanaged
+            where TOutput : unmanaged
+        {
+            return ComputeAttempt.Success("tests.inconsistent-id");
+        }
+    }
+
     private sealed class ThrowingBackend : IComputeBackend
     {
         private readonly Exception? _probeError;
@@ -255,10 +334,23 @@ public sealed class ComputeBackendChainTests
     private sealed class RecordingObserver : IComputeObserver
     {
         public List<ComputeAttemptOutcome> Outcomes { get; } = new();
+        public List<string> BackendIds { get; } = new();
 
         public void OnAttempt(string operationId, int itemCount, in ComputeAttempt attempt)
         {
             Outcomes.Add(attempt.Outcome);
+            BackendIds.Add(attempt.BackendId);
+        }
+    }
+
+    private sealed class ThrowingObserver : IComputeObserver
+    {
+        public List<ComputeAttemptOutcome> Outcomes { get; } = new();
+
+        public void OnAttempt(string operationId, int itemCount, in ComputeAttempt attempt)
+        {
+            Outcomes.Add(attempt.Outcome);
+            throw new InvalidOperationException("observer failure");
         }
     }
 

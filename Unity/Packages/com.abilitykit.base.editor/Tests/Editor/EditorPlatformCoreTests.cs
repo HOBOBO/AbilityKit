@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using AbilityKit.Editor.Platform.Commands;
 using AbilityKit.Editor.Platform.Core;
 using AbilityKit.Editor.Platform.Diagnostics;
@@ -12,6 +13,7 @@ using AbilityKit.Editor.Platform.Synchronization;
 using AbilityKit.Editor.Platform.State;
 using AbilityKit.Editor.Platform.UI;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine.UIElements;
 
 namespace AbilityKit.Editor.Platform.Tests
@@ -40,7 +42,7 @@ namespace AbilityKit.Editor.Platform.Tests
         [Test]
         public void MenuDiscovery_SupportsExcludingAnExplicitNavigationPath()
         {
-            const string hubPath = "Window/AbilityKit/Hub";
+            const string hubPath = "Window/AbilityKit/工具中心";
             var inventory = EditorMenuItemDiscovery.Discover(
                 new[] { typeof(EditorHubWindow).Assembly }, EditorMenuItemDiscovery.DefaultRoots);
             Assert.That(inventory, Has.Some.Matches<EditorMenuItemInfo>(item => item.Path == hubPath));
@@ -73,7 +75,7 @@ namespace AbilityKit.Editor.Platform.Tests
             var handle = registry.Register(module);
 
             Assert.That(module.RegisterCount, Is.EqualTo(1));
-            Assert.That(registry.Modules, Has.Count.EqualTo(1));
+            Assert.That(registry.Modules.Count, Is.EqualTo(1));
 
             handle.Dispose();
             handle.Dispose();
@@ -139,8 +141,8 @@ namespace AbilityKit.Editor.Platform.Tests
             Assert.That(diagnostics.ErrorCount, Is.EqualTo(1));
             Assert.That(diagnostics.WarningCount, Is.EqualTo(1));
             Assert.That(diagnostics.HasErrors, Is.True);
-            Assert.That(diagnostics.Filter(EditorDiagnosticSeverity.Warning), Has.Count.EqualTo(2));
-            Assert.That(diagnostics.Filter(EditorDiagnosticSeverity.Info, "label"), Has.Count.EqualTo(1));
+            Assert.That(diagnostics.Filter(EditorDiagnosticSeverity.Warning).Count, Is.EqualTo(2));
+            Assert.That(diagnostics.Filter(EditorDiagnosticSeverity.Info, "label").Count, Is.EqualTo(1));
         }
 
         [Test]
@@ -164,6 +166,44 @@ namespace AbilityKit.Editor.Platform.Tests
 
             handle.Dispose();
             Assert.That(registry.TryGet(command.Id, out _), Is.False);
+        }
+
+        [Test]
+        public void UserPreferences_UsesExistingKeysWithoutMergingScopes()
+        {
+            var namespaceRoot = "AbilityKit.Tests." + Guid.NewGuid().ToString("N");
+            var liveNamespace = namespaceRoot + ".Debug";
+            var analysisNamespace = namespaceRoot + ".Analysis";
+            var liveKey = liveNamespace + ".PaneWidth";
+            var analysisKey = analysisNamespace + ".PaneWidth";
+            var projectKey = "Root.C:/Workspace/Example/Assets";
+            var directoryKey = analysisNamespace + "." + projectKey;
+            var defaultKey = "AbilityKit.Editor.Platform." + namespaceRoot + ".default.PaneWidth";
+            try
+            {
+                EditorPrefs.SetFloat(liveKey, 260f);
+                EditorPrefs.SetString(directoryKey, "C:/Evidence");
+                var live = EditorPrefsUserStateStore.ForExistingNamespace(liveNamespace);
+                var analysis = EditorPrefsUserStateStore.ForExistingNamespace(analysisNamespace);
+
+                Assert.That(live.GetFloat("PaneWidth"), Is.EqualTo(260f));
+                Assert.That(analysis.GetString(projectKey), Is.EqualTo("C:/Evidence"));
+                Assert.That(analysis.HasKey("PaneWidth"), Is.False);
+                analysis.SetFloat("PaneWidth", 350f);
+
+                Assert.That(EditorPrefs.GetFloat(analysisKey), Is.EqualTo(350f));
+                Assert.That(EditorPrefs.GetFloat(liveKey), Is.EqualTo(260f));
+
+                new EditorPrefsUserStateStore(namespaceRoot).SetFloat("PaneWidth", 440f);
+                Assert.That(EditorPrefs.GetFloat(defaultKey), Is.EqualTo(440f));
+            }
+            finally
+            {
+                EditorPrefs.DeleteKey(liveKey);
+                EditorPrefs.DeleteKey(analysisKey);
+                EditorPrefs.DeleteKey(directoryKey);
+                EditorPrefs.DeleteKey(defaultKey);
+            }
         }
 
         [Test]
@@ -605,7 +645,7 @@ namespace AbilityKit.Editor.Platform.Tests
             Assert.That(report.UnchangedCount, Is.EqualTo(1));
             Assert.That(report.SkippedCount, Is.EqualTo(1));
             Assert.That(report.FailedCount, Is.Zero);
-            Assert.That(report.Artifacts, Has.Count.EqualTo(2));
+            Assert.That(report.Artifacts.Count(), Is.EqualTo(2));
             Assert.That(report.Messages, Is.EquivalentTo(new[] { "No export target." }));
         }
 

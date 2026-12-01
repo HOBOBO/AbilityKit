@@ -9,6 +9,10 @@
                },
     "dependencies":  {
                          "com.abilitykit.thirdparty.actioneditor":  "0.0.1",
-                         "com.abilitykit.actionschema":  "0.1.0"
+                         "com.abilitykit.actionschema":  "0.1.0",
+                         "com.unity.modules.animation": "1.0.0",
+                         "com.unity.modules.audio": "1.0.0",
+                         "com.unity.modules.particlesystem": "1.0.0",
+                         "com.unity.ugui": "1.0.0"
                      }
 }

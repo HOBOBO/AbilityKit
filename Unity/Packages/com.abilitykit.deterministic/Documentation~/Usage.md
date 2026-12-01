@@ -42,9 +42,9 @@
 
 ## 随机流与哈希
 
-`DeterministicRandom` 使用 SplitMix64 初始化 xoroshiro128+ 状态。相同算法、种子、状态和调用顺序才会重现同一序列；宿主负责实例生命周期与同步访问。
+`DeterministicRandom` 使用 SplitMix64 初始化 xoroshiro128+ 状态。随机算法所需的无符号算术和原始抽样计数按模 `2^64` 回绕，不依赖编译器默认的溢出检查设置。相同算法、种子、状态和调用顺序才会重现同一序列；宿主负责实例生命周期与同步访问。
 
-- `SetSeed` 重置 Seed 和 Sequence。`NextFixed01()` 返回 `[0, 1)` 的定点值；`NextInt32(min, max)` 要求 `min < max`，使用拒绝采样，可能消耗多次原始抽样。
+- `SetSeed` 重置 `Seed` 和 `Sequence`，不分配初始化对象。`NextFixed01()` 返回 `[0, 1)` 的定点值；`NextInt32(min, max)` 要求 `min < max`，使用拒绝采样，所有消耗的原始抽样都计入 `Sequence`。
 - 回滚用 `CaptureState(out s0, out s1, out sequence)` 与 `RestoreState` 恢复推进状态；仅保存种子不能直接恢复中途位置。`RestoreState` 不修改 `Seed` 属性，若还需要保留原始种子元信息，应由宿主另行保存。
 - `NextFixed(min, max)` 经定点减、乘、加计算，范围跨度也可能溢出；不能将所有有序端点组合视为安全输入。
 - 多个业务域可通过 `DeriveSeed(rootSeed, scope)` 派生流种子；域标识与调用顺序由项目稳定定义。该算法不用于密码学或安全随机。

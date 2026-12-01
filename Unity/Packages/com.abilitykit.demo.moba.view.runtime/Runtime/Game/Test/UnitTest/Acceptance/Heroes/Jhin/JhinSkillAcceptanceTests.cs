@@ -2262,7 +2262,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
                 Assert.IsFalse(cast.Success,
                     "An explicit target outside R's fixed sector must be rejected.");
-                Assert.AreEqual("skill.cast.targetMissing", cast.Failure.Code,
+                Assert.AreEqual("skill.cast.noEligibleTarget", cast.Failure.Code,
                     "Sector rejection should be reported as an invalid required target.");
             }
         }
@@ -2291,7 +2291,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
                 Assert.IsFalse(cast.Success,
                     "An explicit target beyond R's 30-unit range must be rejected.");
-                Assert.AreEqual("skill.cast.targetMissing", cast.Failure.Code,
+                Assert.AreEqual("skill.cast.noEligibleTarget", cast.Failure.Code,
                     "Range rejection should be reported as an invalid required target.");
             }
         }

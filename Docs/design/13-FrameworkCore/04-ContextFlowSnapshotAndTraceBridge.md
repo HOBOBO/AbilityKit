@@ -9,7 +9,7 @@
 
 本包的安装、完整示例、Flow 清理、精确实时引用与受管快照操作统一由 [Context 使用指南](../../../Unity/Packages/com.abilitykit.context/Documentation~/Usage.md)维护；本篇负责 Context、Trace、项目生命周期和恢复之间的交接，不复制第二份 API 手册。
 
-`TraceContextProperty` 实际由 [Trace 包](../../../Unity/Packages/com.abilitykit.trace/Runtime/TraceContextProperty.cs)持有，Context 不引用 Trace。MOBA 的[战斗执行上下文](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Docs/MobaCombatContextDesignGuide.md)与[运行时快照](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Document/RuntimeContext运行时值与快照设计文档.md)属于项目适配，不能当基础包默认。原包设计中的跨包链接转由这里导航，旧文件路径保留。
+`TraceContextProperty` 实际由 [Trace 包](../../../Unity/Packages/com.abilitykit.trace/Runtime/Context/TraceContextProperty.cs)持有，Context 不引用 Trace。MOBA 的[战斗执行上下文](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Docs/MobaCombatContextDesignGuide.md)与[运行时快照](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Document/RuntimeContext运行时值与快照设计文档.md)属于项目适配，不能当基础包默认。原包设计中的跨包链接转由这里导航，旧文档路径保留。
 
 2026-11-25 通过 `core-stability` 的 `Context tests` SingleStep（Release / NoRestore，38/38）及从包指南提取的完整本地示例。该结果为 E0 与局部 E3；没有执行完整 gate、Unity、独立安装或完整世界恢复，不替代帧同步输入检查点/重演与状态同步快照重建/导入的分别验收。[D4 记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#13-d4-上下文数据流与战斗查询核校记录2026-11-25)保存命令、边界和未覆盖项。
 

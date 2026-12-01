@@ -18,7 +18,7 @@ namespace AbilityKit.HFSM.Samples.CompleteHfsmShowcase.Editor
         private const string RuntimeFolder = Root + "/Runtime";
         private const string ScenePath = Root + "/HfsmShowcase.unity";
 
-        [MenuItem("AbilityKit/HFSM/Samples/Create Complete Showcase Scene")]
+        [MenuItem("AbilityKit/HFSM/示例/创建完整展示场景")]
         public static void CreateShowcase()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;

@@ -10,12 +10,18 @@ namespace AbilityKit.Battle.SearchTarget.Rules
     {
         private readonly ITargetRule[] _rules;
 
+        /// <summary>
+        /// 复制非空子规则数组，不复制子规则实例。
+        /// </summary>
         public AndRule(params ITargetRule[] rules)
         {
             if (rules == null) throw new ArgumentNullException(nameof(rules));
             _rules = Copy(rules);
         }
 
+        /// <summary>
+        /// 按数组顺序检查非空子规则，遇到拒绝立即返回失败。
+        /// </summary>
         public bool IsMatch(in SearchQuery query, SearchContext context, EntityId candidate)
         {
             for (int i = 0; i < _rules.Length; i++)
@@ -44,12 +50,18 @@ namespace AbilityKit.Battle.SearchTarget.Rules
     {
         private readonly ITargetRule[] _rules;
 
+        /// <summary>
+        /// 复制非空子规则数组，不复制子规则实例。
+        /// </summary>
         public OrRule(params ITargetRule[] rules)
         {
             if (rules == null) throw new ArgumentNullException(nameof(rules));
             _rules = Copy(rules);
         }
 
+        /// <summary>
+        /// 按数组顺序检查非空子规则，遇到通过立即返回成功。
+        /// </summary>
         public bool IsMatch(in SearchQuery query, SearchContext context, EntityId candidate)
         {
             for (int i = 0; i < _rules.Length; i++)
@@ -77,11 +89,17 @@ namespace AbilityKit.Battle.SearchTarget.Rules
     {
         private readonly ITargetRule _rule;
 
+        /// <summary>
+        /// 保存待取反的非空子规则引用。
+        /// </summary>
         public NotRule(ITargetRule rule)
         {
             _rule = rule ?? throw new ArgumentNullException(nameof(rule));
         }
 
+        /// <summary>
+        /// 同步调用子规则一次并反转返回值，子规则异常照常传播。
+        /// </summary>
         public bool IsMatch(in SearchQuery query, SearchContext context, EntityId candidate)
         {
             return !_rule.IsMatch(in query, context, candidate);

@@ -180,6 +180,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
         }
 
         private static void RestoreKey<TKey>(KeyedEntityIndex<TKey, int> index, int actorId, bool hadKey, TKey oldKey)
+            where TKey : notnull
         {
             if (hadKey)
             {

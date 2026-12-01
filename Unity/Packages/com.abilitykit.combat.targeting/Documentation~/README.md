@@ -56,7 +56,7 @@
 | `TargetSearchEngine` | 查找引擎，协调整个流程 |
 | `SearchQuery` | 查询配置，定义查找条件 |
 | `SearchContext` | 查找上下文；普通实例 Dispose 只清理自身并可重新配置，池化实例归还后公开访问抛 `ObjectDisposedException` |
-| `SearchResult` | 池化查询结果；重复释放幂等，归还后公开访问抛 `ObjectDisposedException`，`Ids` 视图仅在当前租约内有效 |
+| `SearchResult` | 池化查询结果；`Ids` 是租约内的只读视图。归还后不要读取或再次释放旧引用，需要留存时先 `CopyTo` |
 | `TargetingPool` | 目标查找模块统一对象池入口 |
 | `TargetQueryDatabase` | query id 到查询工厂的并发安全目录；单操作受锁保护，Factory 构建和查询执行在锁外完成 |
 | `SearchHit` | 命中结果结构 |

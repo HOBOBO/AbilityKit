@@ -14,7 +14,7 @@ namespace AbilityKit.Game.Editor
 {
     public static class DemoGameplayCompositionBuilder
     {
-        internal const string MenuPath = "Tools/AbilityKit/Demos/Build Package-Owned Gameplay Composition";
+        internal const string MenuPath = "Tools/AbilityKit/示例/生成包内玩法装配";
         private const string StarterScenePath = "Assets/Scenes/" + DemoSceneRoutes.Starter + ".unity";
         private const string LegacyCompositionRoot = "Assets/DemoComposition";
         private const string LegacyPrefabDirectory = LegacyCompositionRoot + "/Prefabs";

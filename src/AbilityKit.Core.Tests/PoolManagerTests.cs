@@ -1,6 +1,7 @@
 using AbilityKit.Core.Pooling;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,6 +36,70 @@ public sealed class PoolManagerTests
         {
             PoolConfigCenter.ClearProviders();
         }
+    }
+
+    [Fact]
+    public void Pool_config_queries_agree_on_winner_and_provider_order()
+    {
+        var request = new PoolConfigRequest("config-priority-test", typeof(PoolItem));
+        var calls = new List<string>();
+        using var first = Register("first", PoolItemConfig.Default(), priority: 10);
+        using var disabled = Register("disabled", PoolItemConfig.Disabled, priority: 10);
+        using var lower = Register("lower", PoolItemConfig.Default(), priority: 1);
+        using var unspecified = Register("unspecified", PoolItemConfig.Unspecified, priority: 20);
+        using var unhandled = Register("unhandled", PoolItemConfig.Default(), priority: 30, handles: false);
+        var expectedOrder = new[] { "first", "disabled", "lower", "unspecified", "unhandled" };
+
+        Assert.True(PoolConfigCenter.TryGetConfig(request, out var config));
+        Assert.True(config.IsSpecified);
+        Assert.False(config.Enabled);
+        Assert.Equal(expectedOrder, calls);
+        calls.Clear();
+
+        Assert.True(PoolConfigCenter.TryGetConfigSnapshot(request, out var snapshot));
+        Assert.Equal(disabled.Info.RegistrationOrder, snapshot.Provider.RegistrationOrder);
+        Assert.Equal(config, snapshot.Config);
+        Assert.Equal(expectedOrder, calls);
+        calls.Clear();
+
+        Assert.True(PoolConfigCenter.TryGetConfigReport(request, out var report));
+        Assert.True(report.HasWinner);
+        Assert.Equal(new[] { "first", "disabled", "lower" }, report.Matches.Select(match => match.Provider.Name));
+        var markedWinner = Assert.Single(report.Matches, match => match.IsWinner);
+        Assert.Equal(disabled.Info.RegistrationOrder, markedWinner.Provider.RegistrationOrder);
+        Assert.Equal(snapshot.Config, markedWinner.Config);
+        Assert.Equal(markedWinner, report.Winner);
+        Assert.Equal(expectedOrder, calls);
+
+        PoolConfigRegistration Register(string name, PoolItemConfig candidate, int priority, bool handles = true)
+        {
+            return PoolConfigCenter.RegisterProvider(
+                new TestPoolConfigProvider(request, candidate, () => calls.Add(name), handles), name, priority: priority);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Pool_config_and_snapshot_queries_do_not_allocate_a_report(bool hasMatch)
+    {
+        var request = new PoolConfigRequest("config-allocation-test", typeof(PoolItem));
+        var candidate = hasMatch ? PoolItemConfig.Default() : PoolItemConfig.Unspecified;
+        using var registration = PoolConfigCenter.RegisterProvider(new TestPoolConfigProvider(request, candidate));
+        Assert.Equal(hasMatch, PoolConfigCenter.TryGetConfig(request, out _));
+        Assert.Equal(hasMatch, PoolConfigCenter.TryGetConfigSnapshot(request, out _));
+
+        var hitCount = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var query = 0; query < 64; query++)
+        {
+            if (PoolConfigCenter.TryGetConfig(request, out _)) hitCount++;
+            if (PoolConfigCenter.TryGetConfigSnapshot(request, out _)) hitCount++;
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(hasMatch ? 128 : 0, hitCount);
+        Assert.Equal(0L, allocated);
     }
 
     [Fact]
@@ -232,6 +297,31 @@ public sealed class PoolManagerTests
         {
             config = PoolItemConfig.Unspecified;
             return false;
+        }
+    }
+
+    private sealed class TestPoolConfigProvider : IPoolConfigProvider
+    {
+        private readonly PoolConfigRequest _request;
+        private readonly PoolItemConfig _candidate;
+        private readonly Action? _onQuery;
+        private readonly bool _handles;
+
+        public TestPoolConfigProvider(PoolConfigRequest request, PoolItemConfig candidate, Action? onQuery = null, bool handles = true)
+        {
+            _request = request;
+            _candidate = candidate;
+            _onQuery = onQuery;
+            _handles = handles;
+        }
+
+        public bool TryGetConfig(PoolConfigRequest request, out PoolItemConfig config)
+        {
+            config = PoolItemConfig.Unspecified;
+            if (!_request.Equals(request)) return false;
+            _onQuery?.Invoke();
+            config = _candidate;
+            return _handles;
         }
     }
 }

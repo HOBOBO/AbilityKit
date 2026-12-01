@@ -216,20 +216,109 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsFalse(harness.HasActorBuff(outside, debuffId));
         }
 
-        [TestCase(1,30060201,42060201,90036006)]
-        [TestCase(1,30060201,42060202,90036008)]
-        [TestCase(2,30060301,42060301,90036015)]
-        public void Real_area_cues_create_and_release_the_owned_vfx(int slot,int skill,int area,int vfx)
+        [Test]
+        public void Q_warning_precedes_damage_and_explosion_replaces_it_at_the_same_point()
         {
-            using(var h=MobaSkillConfigTestHarness.CreateForSinglePlayer(new[]{30060201,30060301,30060401,30060501},worldId:"karthus_area_"+area,heroId:3006,attributeTemplateId:3006))
+            const int warningArea = 42060201;
+            const int explosionArea = 42060202;
+            using var harness = MobaSkillConfigTestHarness.CreateForSinglePlayer(
+                new[] { 30060201, 30060301, 30060401, 30060501 },
+                worldId: "karthus_q_warning_and_explosion", heroId: 3006, attributeTemplateId: 3006);
+            harness.EnterGameAndWarmup();
+            var caster = harness.AssertPlayerActorBound();
+            var target = HeroSkillHeadlessContract.SpawnEnemyHero(harness, x: 6f, z: 0f);
+            var initialHp = harness.GetActorHp(target);
+            var world = new EntityWorld();
+            var root = world.Create("karthus-q-view");
+            var query = new BattleEntityQuery(world, new BattleEntityLookup());
+            var manager = new BattleVfxManager(BattleViewFactory.GetOrLoadVfxDb());
+            var handler = new BattlePresentationCueViewEventHandler(world, query, manager, root);
+            var starts = new Dictionary<int, int>();
+            var stops = new Dictionary<int, int>();
+            var snapshots = new List<WorldStateSnapshot>();
+            var damageFrame = -1;
+            try
+            {
+                var cast = harness.World.Services.Resolve<SkillCastCoordinator>()
+                    .TryCastBySlot(caster, 1, new Vec3(6, 0, 0), Vec3.Right, 0);
+                Assert.IsTrue(cast.Success, cast.FailReason);
+                var provider = harness.World.Services.Resolve<IWorldStateSnapshotBatchProvider>();
+                for (var tick = 0; tick < 100; tick++)
+                {
+                    harness.Tick(1);
+                    var frame = harness.FrameTime.Frame.Value;
+                    if (damageFrame < 0 && harness.GetActorHp(target) < initialHp)
+                        damageFrame = frame;
+
+                    snapshots.Clear();
+                    provider.CollectSnapshots(harness.FrameTime.Frame, snapshots, 32);
+                    var startedVfx = 0;
+                    foreach (var snapshot in snapshots)
+                    {
+                        if (snapshot.OpCode != MobaOpCodes.Snapshot.PresentationCue) continue;
+                        foreach (var entry in MobaPresentationCueSnapshotCodec.Deserialize(snapshot.Payload))
+                        {
+                            if (entry.TemplateId != warningArea && entry.TemplateId != explosionArea) continue;
+                            var cue = PresentationCueSnapshotMapper.Map(in entry);
+                            handler.HandleSnapshot(new[] { cue }, snapshotFrame: frame);
+                            if (cue.Stage == PresentationCueStage.Started)
+                            {
+                                Assert.IsFalse(starts.ContainsKey(entry.TemplateId), "The area cue started twice.");
+                                starts.Add(entry.TemplateId, frame);
+                                startedVfx = entry.TemplateId == warningArea ? 90036006 : 90036008;
+                                handler.HandleSnapshot(new[] { cue }, snapshotFrame: frame);
+                            }
+                            else if (BattlePresentationCueResolver.ShouldStop(cue.Stage))
+                            {
+                                Assert.IsFalse(stops.ContainsKey(entry.TemplateId), "The area cue stopped twice.");
+                                stops.Add(entry.TemplateId, frame);
+                            }
+                        }
+                    }
+
+                    if (startedVfx == 0) continue;
+                    Assert.AreEqual(1, root.ChildCount, "Only the current Q phase should be visible.");
+                    var entity = root.GetChild(0);
+                    Assert.IsTrue(entity.TryGetRef(out BattleVfxComponent effect));
+                    Assert.AreEqual(startedVfx, effect.VfxId);
+                    Assert.IsTrue(entity.TryGetRef(out BattleViewGameObjectComponent visual));
+                    Assert.IsNotNull(visual.GameObject);
+                    Assert.That(Vector3.Distance(new Vector3(6, 0, 0), visual.GameObject.transform.position), Is.LessThan(.05f));
+                }
+
+                Assert.That(starts.Count, Is.EqualTo(2));
+                Assert.That(stops.Count, Is.EqualTo(2));
+                Assert.That(damageFrame, Is.GreaterThan(starts[warningArea]));
+                Assert.That(starts[explosionArea], Is.EqualTo(damageFrame));
+                Assert.That(stops[warningArea], Is.EqualTo(damageFrame));
+                Assert.That(stops[explosionArea], Is.GreaterThan(damageFrame));
+                Assert.That(root.ChildCount, Is.Zero);
+            }
+            finally
+            {
+                handler.Clear();
+                manager.Clear(root);
+                if (root.IsValid) root.Destroy();
+            }
+        }
+
+        [TestCase(1, 8f)]
+        [TestCase(5, 12f)]
+        public void Wall_area_cue_plays_the_source_rise_at_the_ranked_length_and_cleans_up(int rank, float length)
+        {
+            const int area = 42060301;
+            var point = new Vector3(0, 0, 6);
+            using(var h=MobaSkillConfigTestHarness.CreateForSinglePlayer(new[]{30060201,30060301,30060401,30060501},worldId:"karthus_wall_visual_"+rank,heroId:3006,attributeTemplateId:3006))
             {
                 h.EnterGameAndWarmup();var actor=h.AssertPlayerActorBound();
+                h.AssertActorEntity(actor).skillLoadout.ActiveSkills[1].Level = rank;
                 var world=new EntityWorld();var root=world.Create("karthus-area-view");
                 var query=new BattleEntityQuery(world,new BattleEntityLookup());var manager=new BattleVfxManager(BattleViewFactory.GetOrLoadVfxDb());
                 var handler=new BattlePresentationCueViewEventHandler(world,query,manager,root);var started=false;var ended=false;
                 try
                 {
-                    Assert.IsTrue(h.World.Services.Resolve<SkillCastCoordinator>().TryCastBySlot(actor,slot,new Vec3(6,0,0),Vec3.Right,0).Success);
+                    var cast = h.World.Services.Resolve<SkillCastCoordinator>().TryCastBySlot(actor, 2, new Vec3(0, 0, 6), Vec3.Forward, 0);
+                    Assert.IsTrue(cast.Success, cast.FailReason);
                     for(var t=0;t<210&&!ended;t++)
                     {
                         h.Tick(1);var snapshots=new List<WorldStateSnapshot>();
@@ -243,9 +332,23 @@ namespace AbilityKit.Game.Test.UnitTest
                                 if(cue.Stage==PresentationCueStage.Started)
                                 {
                                     started=true;Assert.AreEqual(1,root.ChildCount);var entity=root.GetChild(0);
-                                    Assert.IsTrue(entity.TryGetRef(out BattleVfxComponent effect));Assert.AreEqual(vfx,effect.VfxId);
+                                    Assert.IsTrue(entity.TryGetRef(out BattleVfxComponent effect));Assert.AreEqual(90036015,effect.VfxId);
                                     Assert.IsTrue(entity.TryGetRef(out BattleViewGameObjectComponent visual));Assert.IsNotNull(visual.GameObject);
-                                    Assert.Less(Vector3.Distance(new Vector3(6,0,0),visual.GameObject.transform.position),.05f);
+                                    Assert.Less(Vector3.Distance(point,visual.GameObject.transform.position),.05f);
+                                    var animator = visual.GameObject.GetComponentInChildren<Animator>(true);
+                                    Assert.IsNotNull(animator);
+                                    var axis = animator.transform.TransformVector(Vector3.forward);
+                                    Assert.That(Mathf.Abs(Vector3.Dot(axis.normalized, Vector3.right)), Is.GreaterThan(.999f));
+                                    Assert.That(axis.magnitude * 10.007997f, Is.EqualTo(length).Within(.01f));
+                                    var rise = System.Array.Find(animator.runtimeAnimatorController.animationClips,
+                                        clip => clip.name == "Karthus_VFX_W_Wall");
+                                    Assert.IsNotNull(rise);
+                                    var wall = animator.transform.Find("Wall");
+                                    Assert.IsNotNull(wall);
+                                    rise.SampleAnimation(animator.gameObject, 0f);
+                                    var buriedY = wall.position.y;
+                                    rise.SampleAnimation(animator.gameObject, 1f);
+                                    Assert.That(wall.position.y, Is.GreaterThan(buriedY + 2f));
                                     handler.HandleSnapshot(new[]{cue});Assert.AreEqual(1,root.ChildCount);
                                 }
                                 else if(BattlePresentationCueResolver.ShouldStop(cue.Stage))ended=true;

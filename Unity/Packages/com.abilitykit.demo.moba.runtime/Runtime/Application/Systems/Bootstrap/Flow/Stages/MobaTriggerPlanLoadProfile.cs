@@ -4,10 +4,12 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
 {
     public sealed class MobaTriggerPlanLoadProfile
     {
+        internal const string PublishedAggregatePath = "ability/ability_trigger_plans.json";
+
         public static readonly MobaTriggerPlanLoadProfile Default = new MobaTriggerPlanLoadProfile(
             new[]
             {
-                TriggerPlanLoadEntry.File("Main trigger plans", "ability/ability_trigger_plans.json"),
+                TriggerPlanLoadEntry.File("Main trigger plans", PublishedAggregatePath),
                 TriggerPlanLoadEntry.Directory("Ability rules", "ability/rules", "**/*.json"),
             },
             failFastOnDirectoryLoad: true);

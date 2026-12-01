@@ -1,6 +1,8 @@
 # 5.2 对象池：Pools、PoolScope、ObjectPool 与配置化复用
 
 > 本文从源码解释 AbilityKit Core 对象池。它不是简单的 `Rent/Return` 包装，而是一套包含全局门面、命名作用域、类型+Key 分池、弱表反向归还、生命周期钩子、配置仲裁和调试统计的复用体系。
+>
+> 文档类型：Canonical 设计 · 2026-11-27 部分核校：归还路径、锁与回调、批量清理、作用域关闭；其他配置与生产消费者证据未重验。独立接入见 [Core 包池化契约](../../../Unity/Packages/com.abilitykit.core/Documentation~/Pooling.md)。
 
 ---
 
@@ -131,43 +133,28 @@ var evt = rented.Value;
 evt.Value = damage;
 ```
 
-`PooledObject<T>` 是 `readonly struct`，`Dispose()` 直接调用创建它的 `ObjectPool<T>.Release(Value)`。它没有已归还标记，也不会清空 `Value`；复制 struct、手动重复 `Dispose()` 或把副本传出作用域都可能重复归还同一对象。它适合局部、不可复制的 `using` 用法，不是幂等所有权句柄。
+`PooledObject<T>` 是 `readonly struct`，`Dispose()` 直接调用创建它的 `ObjectPool<T>.Release(Value)`。它没有已归还标记、租借代次，也不会清空 `Value`。使用单一局部 `using`，不要复制后分别释放或混用手动归还；参见[第 8 节](#8-poolmanager-的反向归还)。
 
 ---
 
 ## 4. Get 流程
 
-`ObjectPool<T>` 内部使用 `Stack<T>` 保存未激活对象，并用 `_syncRoot` 保护单池状态。`createFunc`、`IPoolable.OnPoolGet()` 和 `onGet` 都在该锁内执行；因此这里的锁只说明单个池的字段访问被串行化，不代表整个 PoolRegistry/PoolManager 体系线程安全，也不代表用户回调位于锁外。
+`ObjectPool<T>` 用 `_syncRoot` 保护空闲栈、计数和引用标记。工厂及生命周期回调在池锁外同步执行；锁保护单池状态，不串行化业务回调。
 
 ```mermaid
 flowchart TB
-    Start["ObjectPool<T>.Get"] --> Lock["lock _syncRoot"]
-    Lock --> Inc["_getTotal++"]
-    Inc --> Has{"_stack.Count > 0?"}
-    Has -->|是| Pop["Pop inactive object"]
-    Pop --> Hit["_hitCount++"]
-    Hit --> InactiveRemove["collectionCheck: inactiveSet.Remove"]
-    InactiveRemove --> Peak["UpdatePeakActiveCount"]
-    Has -->|否| Miss["_missCount++"]
-    Miss --> Create["createFunc"]
-    Create --> Null{created == null?}
-    Null -->|是| Throw["throw InvalidOperationException"]
-    Null -->|否| Created["_createdTotal++"]
-    Created --> Peak
-    Peak --> PoolGet["TryOnPoolGet"]
-    PoolGet --> OnGet["onGet?.Invoke"]
-    OnGet --> Return["return object"]
+    Start["锁内记获取尝试"] --> Has{有空闲对象?}
+    Has -->|是| Pop["锁内弹栈、记命中并标记转换"]
+    Has -->|否| Miss["锁内记未命中"]
+    Miss --> Create["锁外调用工厂；失败或空值则抛出"]
+    Create --> Created["锁内记创建并标记转换"]
+    Pop --> Get["锁外依次调用 OnPoolGet / onGet"]
+    Created --> Get
+    Get -->|成功| Return["解除转换并返回"]
+    Get -->|失败| Destroy["销毁对象，传播原异常或聚合清理异常"]
 ```
 
-调用顺序非常明确：
-
-1. 在锁内先递增 get、hit/miss、created 和峰值等统计。
-2. 从池里取出或调用 `createFunc` 创建对象。
-3. 如果对象实现 `IPoolable`，调用 `OnPoolGet()`。
-4. 调用创建池时传入的 `onGet` 委托。
-5. 返回对象给调用方。
-
-这些步骤不是事务。对象从 stack 弹出后，`OnPoolGet()` 或 `onGet` 抛异常会直接传播，对象不会自动重新入栈；统计也不会回滚。`createFunc` 和生命周期回调都在 monitor 内，同线程可以重入同一池，但重入会改变 stack 和统计的观察顺序，跨池锁嵌套还需要调用方自行避免锁顺序问题。
+获取回调失败时，池不会把半初始化对象压回空闲栈，也不会交付给调用方。销毁失败会和获取异常一起传播，已记录的尝试、创建和销毁统计不会回滚。
 
 ---
 
@@ -177,30 +164,14 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    Start["ObjectPool<T>.Release"] --> Null{element == null?}
-    Null -->|是| ThrowNull["ArgumentNullException"]
-    Null -->|否| Lock["lock _syncRoot"]
-    Lock --> Inc["_releaseTotal++"]
-    Inc --> Check{collectionCheck?}
-    Check -->|重复归还| ThrowDouble["InvalidOperationException"]
-    Check -->|通过| PoolRelease["TryOnPoolRelease"]
-    PoolRelease --> OnRelease["onRelease?.Invoke"]
-    OnRelease --> Full{"_stack.Count >= _maxSize?"}
-    Full -->|是| Destroy["DestroyElementUnsafe"]
-    Destroy --> Overflow["_overflowDestroyCount++"]
-    Full -->|否| Push["_stack.Push"]
-    Push --> InactiveAdd["collectionCheck: inactiveSet.Add"]
+    Start["拒绝空值；锁内检查并标记转换"] --> Release["锁外依次调用 OnPoolRelease / onRelease"]
+    Release -->|失败| Retry["撤销转换标记，归还责任仍在调用方"]
+    Release -->|成功| Full{空闲加预留已达上限?}
+    Full -->|是| Destroy["锁内提交溢出计数，锁外销毁"]
+    Full -->|否| Push["锁内入栈并解除转换"]
 ```
 
-这条顺序决定了一个重要约束：对象状态清理发生在是否溢出销毁之前。即使池已满，对象也会先走 `OnPoolRelease()` 和 `onRelease`，再走销毁逻辑。release 生命周期和销毁生命周期同样全部位于单池锁内。
-
-生命周期异常不会被捕获。`OnPoolRelease()` 或 `onRelease` 抛异常时，对象可能既没有重新入栈，也没有执行销毁；已递增的 release 统计不会回滚。该路径不是事务，调用方需要让清理回调可重复、短小且尽量不抛异常。
-
-`DestroyElementUnsafe` 会先递增 `_destroyedTotal`，再调用销毁钩子：
-
-1. `_destroyedTotal++`。
-2. `element.TryOnPoolDestroy()`，即 `IPoolable.OnPoolDestroy()`。
-3. `_onDestroy?.Invoke(element)`。
+区分两个失败阶段：归还清理抛错时，不入栈、不销毁，调用方仍负责对象；溢出销毁抛错时，销毁已提交，不应重试归还。`OnPoolDestroy()` 与选项 `onDestroy` 都会获得执行机会；两者均抛错时会聚合。销毁计数表示池已提交移除或销毁，不证明外部资源都已释放。
 
 ---
 
@@ -236,7 +207,7 @@ sequenceDiagram
     end
 ```
 
-`Prewarm` 也不是单纯 `create + push`：它会在锁内创建对象，执行 `OnPoolRelease()` 和 `onRelease`，再放入 inactive stack。预热回调抛异常时，构造池或显式预热会失败，已创建对象和统计不会事务回滚。
+`Prewarm` 在锁内预留空闲槽位，在锁外调用工厂及归还回调，再提交空闲对象。显式预热失败会释放未完成预留、销毁当前初始化失败对象，并保留之前成功入栈的对象；构造预热失败还会清理此前已经入栈的批次。
 
 推荐分工：
 
@@ -312,12 +283,15 @@ sequenceDiagram
 
 这就是 `Pools.TryRelease(object)` 能工作的基础。事件系统发布后自动释放事件参数时，会调用 `Pools.TryRelease(boxed)`。只要对象是从已注册池里取出的，弱表里通常能找到对应池的归还句柄。
 
-需要注意两个所有权边界：
+三种入口的路由不同，不能混作归还权证明：
 
-- `PoolManager.Remove`、manager `ClearAll` 或 scope 销毁不会遍历并清除 `ConditionalWeakTable` 中的旧句柄。仍被业务持有的旧对象之后可能继续归还到已经从 manager 映射移除的旧池实例。
-- 相同 `(Type, PoolKey)` 后续创建新池时，旧对象的句柄仍指向旧池；只有对象再次从某个已注册池 `Get` 时，句柄才会被替换。
+| 入口 | 目标池 | 注销或关闭后的边界 |
+| --- | --- | --- |
+| 原池 `Release(T)` / `PooledObject<T>.Dispose()` | 调用者持有或句柄捕获的具体池 | 注销不撤销原池引用。句柄不会查新池，也不记录是否已归还。 |
+| `scope.Release<T>(key, item)` | 当前 `(T, key)` 映射 | 注销后找不到池；同键重建后会命中新池，不应把旧租约交给它。 |
+| `scope.TryRelease(object)` | 本管理器最近一次获取时登记的池 | 删除映射不删除弱表条目，仍开着的 scope 可能路由到旧池；scope 已释放时，包装入口先抛 `ObjectDisposedException`。 |
 
-这也解释了为什么不要把“自己 new 出来的对象”直接交给 `Pools.TryRelease`：没有归还句柄时它会返回 `false`。弱表不延长对象本身的生命周期，但它也不等价于 scope 已销毁后旧租约自动失效。
+弱表登记不随归还消耗，不证明实例仍借出。引用检查只覆盖当前空闲及转换成员；同一实例被再次借出后，旧副本也可能通过检查并错误归还他人正在使用的对象。项目必须自己守住单次归还和关闭边界。
 
 ---
 
@@ -449,25 +423,29 @@ flowchart TB
 
 | 边界 | 当前事实 |
 |------|----------|
-| 单池并发 | `ObjectPool<T>` 的栈、统计和容量操作受 `_syncRoot` 保护，但所有用户生命周期回调也在锁内执行 |
-| 管理层并发 | `PoolManager.GetOrCreate` 使用 `_gate`，但 `TryGet`、`Remove`、`RegisterForObjectRelease` 等路径没有统一锁住同一批字典/集合，不能声明 manager/registry 整体线程安全 |
-| 回调重入 | monitor 允许同线程重入；回调再次 Get/Release 会改变当前操作期间的 stack 和统计，跨池调用还可能形成锁顺序问题 |
+| 单池并发 | 栈、统计、容量预留和引用标记受 `_syncRoot` 保护；用户工厂与生命周期回调在池锁外执行，可能并发 |
+| 管理层并发 | `PoolManager` 锁保护池登记，延迟构造及批量回调在管理器锁外执行；`PoolScope` 的使用与释放须由宿主协调，不承诺关闭屏障 |
+| 回调重入 | 可以操作其他对象，但会改变之后可见的栈和统计；启用引用检查时，同一对象在获取、归还或销毁转换中不能再次归还 |
 | 异常传播 | create、get/release/destroy、config provider 异常通常直接传播；对象位置与统计不会事务回滚 |
-| 重复归还检查 | `CollectionCheck=true` 时所有构建都会维护 inactive set，并按引用身份拒绝重复归还；关闭检查后不提供该保护 |
+| 重复归还检查 | `CollectionCheck=true` 时所有构建都会按引用身份检查空闲和转换集合；不识别历史租约代次、归还者或对象来源 |
 
 默认工程策略应是按世界或主线程串行操作管理层，把回调写成短小、可重复且不抛异常的状态重置逻辑。需要跨线程租借时，应在外层建立明确的调度和所有权协议，并单独验证 manager 与 scope 生命周期，而不能只依据 `ObjectPool<T>` 内部存在锁。
 
-失败后的状态需要按具体入口判断，不能统称为“操作失败所以池未变化”：
+### 13.1 批量清理的提交边界
 
-| 失败点 | 异常时已经发生的状态变化 | 调用方风险 |
-|--------|--------------------------|------------|
-| `Get` 的 `TryOnPoolGet/onGet` | get/hit 或 miss 统计已增加；inactive 对象已弹栈，创建对象的 created 统计已增加 | 对象不会自动压回，调用方又拿不到返回值，形成租约和统计缺口 |
-| `Release` 的 release hook | release 统计已增加，但对象尚未入栈，也不会自动 destroy | 调用方仍持有对象，却不能依据统计判断归还成功 |
-| `Prewarm` 的 release hook | created 统计已增加，对象尚未入栈 | 构造池或预热中途失败会留下不可达对象；此前成功项仍在池中 |
-| `Clear/Trim` 的 destroy hook | 当前对象已弹栈、destroyed 统计先增加；循环在异常处停止 | 当前池只完成部分清理，剩余 inactive 对象保留 |
-| `PoolScope.Dispose` 的 `ClearAll` | scope 在清理前先写 `_disposed=true` | 某个池销毁失败后 scope 已不可再操作，剩余池无法通过该 scope 补清理 |
+| 范围 | 先提交什么 | 遇错如何推进 |
+| --- | --- | --- |
+| 单池 `Clear(true)` / `Trim` / `ForceTrim` | 锁内摘除整批选定的空闲对象，标记转换并更新计数；锁外按摘除顺序销毁 | 尝试该批全部对象。销毁回调中新归还的其他对象不属于本批，不强制回收借出对象 |
+| `PoolManager.ClearAll` / `TrimAll` / `ForceTrimAll` | 锁内取池登记快照；只有 `ClearAll` 会同时移除映射 | 锁外尝试该批全部登记，再传播异常；回调中新登记的池不被纳入本批 |
+| `PoolRegistry.ClearAll` | 快照命名作用域（可排除 `Global`），不注销或关闭它们 | 跳过已释放的作用域；某个作用域清理失败不会阻止尝试其他作用域 |
 
-`PoolManager.ClearAll/TrimAll/ForceTrimAll` 在 manager 锁内顺序遍历池，没有逐池异常隔离；一个池回调失败会跳过后续池。`PoolRegistry.ClearAll` 虽先复制 scope 列表以避免 registry 枚举失效，但同样不会隔离单个 scope 的异常。需要释放外部资源的对象不能只依赖批量清理，项目应让销毁回调幂等、无异常，并在 scope 外保留必要的兜底所有权。
+每层完成遍历后传播唯一异常或聚合多个异常，不撤销已提交的移除；销毁异常不是“没有清理”的信号。`Clear(false)` 只丢弃空闲引用，不调用销毁回调。
+
+### 13.2 作用域关闭不是池失效
+
+`PoolScope.Dispose()` 先标记关闭，再按构造选项清理；即使清理失败，`IsDisposed` 仍为真，第二次 `Dispose()` 不重做清理。已有 `ObjectPool<T>` 引用仍能直接 Get/Release，已借出对象不会被收回。重建同名作用域或同键池不会转移旧归还责任。
+
+宿主应先停止新借出并协调活动使用方，再通过原路径归还，最后释放作用域并丢弃旧引用。若旧池仍有晚到归还，不能假设它已被关闭，也不能交给新池；需由宿主为旧池和资源定义收尾策略。独立接入和排错见 [Core 包的关闭顺序](../../../Unity/Packages/com.abilitykit.core/Documentation~/Pooling.md#关闭顺序与晚到归还)。
 
 ---
 
@@ -475,7 +453,7 @@ flowchart TB
 
 ### 14.1 以为 `Pools.Release(obj)` 可以归还任何对象
 
-不一定。对象必须来自对应池，否则 `PoolScope.Release(object)` 会找不到归还句柄并抛异常，`TryRelease` 则返回 `false`。
+`PoolScope.Release(object)` 查本 scope 的弱表；没有记录时抛异常，`TryRelease(object)` 返回 `false`。`Try` 只表示查找失败可用布尔值处理，目标池校验或回调异常仍传播。泛型版本按当前键路由，不检查对象是否来自目标池。
 
 ### 14.2 只清字段，不清引用
 
@@ -487,7 +465,7 @@ flowchart TB
 
 ### 14.4 忽略作用域
 
-全局池适合跨场景复用的底层对象。战斗、UI、场景对象更适合命名 scope，结束时统一销毁，避免残留。
+全局池适合跨场景复用的底层对象。战斗、UI、场景可采用隔离 scope 管理空闲对象；宿主仍需先结束对象使用并收回租约，释放作用域不能代替业务退出。
 
 ### 14.5 配了 prewarmCount 却以为它独立于 defaultCapacity
 
@@ -495,11 +473,11 @@ flowchart TB
 
 ### 14.6 把 `PooledObject<T>` 当作可复制的幂等句柄
 
-它是没有 disposed 状态的 readonly struct。每个副本都会对同一 `Value` 调用 `Release`；启用 collection check 时第二次归还会抛异常，关闭检查时仍可能把同一引用多次压入栈。应限制为单一局部变量的 `using` 生命周期，不手动重复释放，也不复制或装箱后传递。
+每个副本都可对同一 `Value` 调用 `Release`。引用检查只能拒绝仍空闲或正在转换的对象，不能防止旧副本在对象再次借出后误还；关闭检查时还可能重复入栈。使用单一局部 `using`，不要把副本当独立租约。
 
 ### 14.7 认为移除池会让旧对象无法归还
 
-manager 映射被移除不代表旧 weak-table release handle 被撤销。旧租约可能回到旧池实例，而不是同 key 的新池。scope 销毁前应先收回租约；如果无法做到，业务层应让过期对象显式失效，而不是依赖 registry 删除映射。
+manager 映射被移除不撤销旧池引用或弱表登记；释放 scope 则会关闭 scope 包装入口。按[第 8 节的路由表](#8-poolmanager-的反向归还)判断旧租约应由谁收尾，不要用同键查找代替原池归还。
 
 ---
 
@@ -514,7 +492,7 @@ manager 映射被移除不代表旧 weak-table release handle 被撤销。旧租
 | `PoolConfigSample.cs` | 覆盖配置 module、override provider、snapshot/report 和命名 scope，可作为配置链样例证据 |
 | `ObjectPoolTests.cs` | 2026-08-16 聚焦执行 4/4 通过；直接覆盖 get/release 生命周期和复用、所有构建中的重复归还拒绝、引用身份比较及 max-size 溢出销毁；属于 E3 Core 契约证据 |
 
-仍需补测：回调异常后的统计/对象位置、`PooledObject<T>` 副本、PoolManager/Scope 生命周期、并发 GetOrCreate/Remove/Register、scope 销毁后的旧 release handle、同 key 配置首次创建固化，以及 provider 异常与同优先级后注册覆盖。
+2026-11-27 重跑 `core-stability` → `Core tests and Public API compatibility` 单步，Core 工程共 538 项通过。池化断言覆盖归还失败后重试、单池和跨池清理遇错继续、回调中新归还不纳入批次，以及 `PoolScope.Dispose` 抛错仍关闭包装入口且不补清；不把 538 项全视为池化用例。并发关闭、跨线程业务所有权、Unity/IL2CPP 与真实项目收尾未验。
 
 ---
 
@@ -537,6 +515,6 @@ manager 映射被移除不代表旧 weak-table release handle 被撤销。旧租
 
 ---
 
-文档类型：Canonical 设计 | 事实基线：2026-08-16 | 证据等级：E0 源码、E2 多模块生产消费者、E3 ObjectPool 契约测试；未达到管理层 E3 或 E4/E5
+文档类型：Canonical 设计 | 事实基线：2026-11-27 局部核校，范围见篇首 | 证据等级：E0 源码、E3 本轮 .NET 局部契约；历史 E2 见第 15 节，未新增 E4/E5
 
-*文档版本：v3.2 | 最后更新：2026-08-16*
+*文档版本：v3.3 | 最后更新：2026-11-27*

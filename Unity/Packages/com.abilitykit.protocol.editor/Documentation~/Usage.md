@@ -2,28 +2,35 @@
 
 > 文档类型：使用指南
 > 适用范围：`com.abilitykit.protocol.editor` 0.1.0；2026-11-25 仓库工作区源码
-> 核校状态：部分核校；窗口、编译器桥接和冻结迁移的 E0 契约已对照源码，局部 .NET E3 见第 6 节
-> 事实基线：2026-11-25；未进行 Unity GUI 操作或独立安装验收
+> 核校状态：部分核校；源码、局部 .NET 回归和 Unity 隔离编译证据见第 6 节
 
 ## 1. 环境与能力边界
 
 本工具编辑仓库自有协议的 YAML 源文件，复用正式编译器解析、校验、写回和导出。运行时收发、连接、消息路由、serializer 安装和业务处理属于消费者。旧 ScriptableObject 仅为迁移保留。
 
-版本与声明依赖以 [package.json](../package.json) 为准。当前[Editor 程序集](../Editor/com.abilitykit.protocol.editor.asmdef)还引用 `AbilityKit.Editor.Platform`、`AbilityKit.World.Snapshot`、`AbilityKit.World.NetworkFragments`；这些引用没有全部列入 package 依赖，不能据此声明独立 UPM 依赖闭包已完整。
+版本与声明依赖以 [package.json](../package.json) 为准。[Editor 程序集](../Editor/com.abilitykit.protocol.editor.asmdef)仅直接引用 `com.abilitykit.base.editor` 提供的 `AbilityKit.Editor.Platform`，用于诊断和界面绘制。运行时协议包不由本编辑器隐式安装，应由生成产物的消费者按需声明。
 
 现有桥接按 Unity `Application.dataPath` 上两级定位仓库根，并读取根下的 `Protocols/Catalogs`、`Protocols/WireSchemas` 和 `tools/AbilityKit.Protocol.CatalogCompiler`。执行 `dotnet run --no-restore`，因此需事先安装匹配编译器工程的 .NET SDK、恢复依赖并使 `dotnet` 可从 PATH 调用；目录编译按钮另依赖 Windows `powershell.exe`。在其他项目中仅安装此包、移动 Unity 工程，或在未验证平台运行，均不能假定这些条件成立。
 
 ## 2. 操作步骤与写入边界
 
-打开 `Tools/AbilityKit/Framework/Protocol/Protocol Workspace`。窗口启用时加载 YAML，界面分为“协议目录”“线协议结构”“导出”。加载成功后应看到项目、目录和类型，并检查诊断列表；进程退出成功不代表诊断为空。
+打开 `Tools/AbilityKit/框架/协议/协议工作台`。窗口启用时加载 YAML，界面分为「协议目录」「线协议结构」「生成代码」。编辑前可按消息名、操作码、载荷类型或分组搜索；消息页的「定位载荷结构」跳到已有的结构定义。加载成功后应检查诊断列表；进程退出成功不代表诊断为空。
+
+推荐流程：**编辑 → 预览 YAML → 对照加载时原文 → 保存到源文件或另存 YAML 副本**。要快速写回，可以直接用「保存 YAML」；它使用相同的编译器校验。预览会展示规范化后的整个文档（不是只显示当前类型），可能包含格式调整；如果磁盘文件已被外部改动，窗口不会覆盖，但仍可另存草稿。副本只能写到协议源目录之外，不会替代权威 YAML，也不会生成代码。
+
+- **协议目录**：左栏按项目折叠目录；选中目录后，消息列表按业务组显示，可按组名搜索。Room 目录默认分为认证、房间管理、加载、状态同步和帧同步。其他消息优先用同名载荷的现有分组作为导航提示，没有合适归属时放在「未分组」。
+- **自定义分组**：在消息详情输入「自定义分组」，按回车保存到本机。去掉 `.request`、`.response`、`.push` 或 `.event` 后同名的消息共用设置；清空恢复默认。不写协议 YAML，不会改变协商或线上协议身份。
+- **线协议结构**：按「项目 → YAML 分组 → 类型」浏览。搜索会展开匹配分支，从消息详情定位载荷时会带入类型搜索。给选中分组添加类型与新建 YAML 分组仍是两个操作。
 
 | 操作 | 输入与预期结果 | 文件副作用 |
 | --- | --- | --- |
 | 打开或重新加载 | 编译器产生工作区投影，窗口显示目录/类型/诊断 | 写 `Unity/Library/AbilityKit/ProtocolEditor/workspace.json` 及编译缓存，不改 YAML；重载未保存编辑前有丢弃确认 |
+| 预览 YAML | 编译器验证当前文档；可切换「待保存 YAML」「加载时原文」 | 只使用 `Unity/Library/AbilityKit/ProtocolEditor` 中的临时文件，保持源文件不变 |
+| 另存 YAML 副本 | 输出预览中已经校验的 YAML，包括同组其他类型 | 写入所选副本，不修改协议源文件 |
 | 保存所选目录 | 校验当前目录，规范化写回后重载 | 覆盖该目录的 `sourcePath` YAML；不是保存全部未提交文件 |
 | 保存所选类型 | 校验字段与保留 ID，更新所属分组文档后重载 | 写该类型的 `sourcePath` YAML，保留组内其他类型及分组归属 |
 | 编译协议目录 | 要求先保存未保存编辑，调用仓库正式编译脚本 | 更新仓库配置的 manifest、catalog、metadata/API 等生成物；这不是只读诊断按钮 |
-| 导出单个项目 | 选择项目、输出目录和 catalog 命名空间，导出 MemoryPack DTO 与目录源码 | 写所选输出目录，默认 `local/ProtocolExports`；读取磁盘上的 YAML，应先保存编辑 |
+| 生成代码和清单 | 选择项目、输出目录和协议目录命名空间，生成 MemoryPack DTO、目录源码和清单 | 写所选输出目录，默认 `local/ProtocolExports`；读取磁盘上的 YAML，应先保存编辑 |
 
 保存的中间 JSON 也在 `Unity/Library/AbilityKit/ProtocolEditor`。编译/导出后会刷新 AssetDatabase；输出目录若位于 Unity 导入范围，会触发相应导入。导出成功不能代替目标程序集编译和兼容验证。桥接同步等待子进程结束，当前没有后台取消或超时保证，大型工作区操作可能阻塞窗口。
 
@@ -43,7 +50,7 @@
 
 `ProtocolDefinition` 路径为 **FROZEN / superseded**，无 CreateAssetMenu，类型带 `[Obsolete]`。旧代码生成器与快照路由导入器已删除。不要新建旧资产或恢复旧生成路径。
 
-使用 `Tools/AbilityKit/Framework/Protocol/Migrate Legacy ProtocolDefinition (one-time)`，选择既有资产并填写项目、目录和领域信息，再选择 YAML 输出位置。迁移窗口只读取旧资产，通过同一编译器写目录 YAML；它不生成 DTO、操作码或路由胶水，也不自动完成所有 wire schema 和业务装配。
+使用 `Tools/AbilityKit/框架/协议/迁移旧协议定义（一次性）`，选择既有资产并填写项目、目录和领域信息，再选择 YAML 输出位置。迁移窗口只读取旧资产，通过同一编译器写目录 YAML；它不生成 DTO、操作码或路由胶水，也不自动完成所有 wire schema 和业务装配。
 
 迁移后在正式工作区检查目录、补齐所需 wire schema，并校验消费者与生成差异；确认没有资产引用依赖后再删除旧资产。可从版本管理回退源文件和生成物，迁移窗口不会替调用者清理引用。
 
@@ -62,4 +69,6 @@
 
 本指南对照同一个[窗口与桥接实现](../Editor/ProtocolEditor/UI/ProtocolEditorWindow.cs)和[冻结 Schema](../Editor/ProtocolEditor/Schema/ProtocolDefinition.cs)。2026-11-25 的本地工作区投影加载 4 个目录和 62 个展开类型，零诊断；Protocol 测试 171/171（含冻结守护 6/6）通过；编译器测试 103/104 通过，当前协议源与已提交兼容基线的一致性断言失败。本批没有更新基线来消除失败。证据限于这些局部 E3，命令和原始结果由宿主仓库批次记录维护。
 
-这些检查没有启动 Unity 窗口、写入真实协议 YAML、导出正式入库产物，或验证独立包安装、跨平台进程调用、协议跨版本和真实收发。历史资料见[冻结设计文档](../Document/ProtocolEditor协议编辑器模块开发设计文档.md)，其旧生成 API 仅作背景。
+2026-11-29 在 Windows Unity 2022.3.62f1 的空白工程中，经本地注册表仅直接安装本包。Unity 解析并编译了声明的依赖闭包，批处理确认工作台、冻结定义和共享诊断 UI 来自预期包。协议序列化测试 173/173 通过。
+
+隔离验证不打开工作台，也不调用仓库编译器；未验证 GUI 操作、真实协议 YAML 写入、正式产物导出、正式发布源、跨平台进程调用或真实收发。历史资料见[冻结设计文档](../Document/ProtocolEditor协议编辑器模块开发设计文档.md)，其旧生成 API 仅作背景。

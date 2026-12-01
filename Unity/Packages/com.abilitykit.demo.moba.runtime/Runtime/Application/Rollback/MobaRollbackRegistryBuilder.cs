@@ -260,13 +260,16 @@ namespace AbilityKit.Demo.Moba.Rollback
                 }
             }
 
-            // ProjectileWorld owns the authoritative kinematic state for projectiles and areas.
-            // Register it separately from actor transforms so a rollback cannot be overwritten by
-            // the projectile tick system on the next frame.
+            /*
+             * 帧回滚注册独立的物理状态入口，避免下一步模拟以未恢复的状态覆盖 Actor 表示。
+             */
             var projectileRollbackEnabled =
                 world.Services.TryResolve<IProjectileService>(out var projectiles) && projectiles != null;
             if (projectileRollbackEnabled)
-                registry.Register(new ProjectileRollbackProvider(projectiles));
+            {
+                world.Services.TryResolve<IProjectileRollbackState>(out var projectileState);
+                registry.Register(new ProjectileRollbackProvider(projectileState ?? projectiles));
+            }
 
             if (projectileRollbackEnabled &&
                 world.Services.TryResolve<MobaProjectileLinkService>(out var projectileLinks) && projectileLinks != null &&

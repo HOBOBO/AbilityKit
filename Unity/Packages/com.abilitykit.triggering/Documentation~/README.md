@@ -1,11 +1,12 @@
 # Triggering 文档索引
 
 > 文档类型：包内使用与维护导航
-> 核校状态：2026-11-25 核对当前包声明、主线样例与正式边界清单；并非本轮对所有兼容入口逐项复验。
+> 核校状态：2026-11-27 局部核对注册分发、观察者与作用域；其他页面以各自核校范围为准。
 
 包内指南统一放在 `Documentation~/`，不作为 Unity 资产导入。
 
 - [`Overview.md`](Overview.md)：包定位、正式主线和扩展方式。
+- [分发与作用域](Overview.md#七分发与作用域)：排序、注册句柄、通知异常和动作清理。
 - [`StageClosureGuide.md`](StageClosureGuide.md)：接入路径、对象池建议与后续测试流程。
 - [`FormalApiBoundary.md`](FormalApiBoundary.md)：正式、兼容与待删除入口的权威清单。
 - [`SourceLayout.md`](SourceLayout.md)：当前源码落点、运行器内部职责与后续目录整理顺序。

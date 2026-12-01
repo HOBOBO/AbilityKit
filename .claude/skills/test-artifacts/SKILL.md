@@ -16,6 +16,8 @@ description: AbilityKit 运行产物与测试门禁指引。用于运行测试�
 
 **本地运行报告统一放 `local/Logs/`，不要写在仓库根、`Unity/` 根或源码目录。** 已有测试 gate 优先用 `tools/run_test_gate.ps1`（默认 `local/Logs/test-gates`）。直接执行测试、构建或 Unity 批处理时，启动前建好带时间戳的运行目录，显式指定日志和结果路径。正式发布物、构建缓存与被测试消费的夹具不随日志迁移。
 
+**回归不保存截图。** 战斗测试用例、技能预览与预测回滚用结构化断言、渲染状态检查和日志验收；不要配置截图输出环境变量（如 `ABILITYKIT_SKILL_PREVIEW_SCREENSHOTS`），也不要把 GUI 截图写盘。只有用户在当次任务明确要求保存截图时才例外；已有历史截图不主动删除。
+
 提交前用 `python -X utf8 tools/check_repo_structure.py --strict --staged-outputs` 检查暂存内容。报告不应暂存；发现问题时只撤销对应文件的暂存，再按[归档规则](../repo-structure-governance/SKILL.md)处理。未改动的历史日志只提示，不因这次检查删除。
 
 CI 如有接线，应显式指定并上传 `artifacts/test-gates/` 下对应的任务目录。是否已接线、如何校验参见[测试门禁与批量回归规范](../../../Docs/AbilityKit测试门禁与批量回归规范.md#8-ci-接入与静态校验)，不要把 CI 目录作为本地默认路径。

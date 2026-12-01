@@ -1,4 +1,5 @@
 using AbilityKit.Game.Battle.Entity;
+using UnityEngine;
 
 namespace AbilityKit.Game.Flow
 {
@@ -42,6 +43,19 @@ namespace AbilityKit.Game.Flow
         public void Destroy(BattleViewHandle handle, bool immediate)
         {
             _destroyer.Destroy(handle, immediate);
+        }
+
+        public GameObject Detach(BattleViewHandle handle)
+        {
+            _handleBinder.Unbind(handle);
+            var shell = handle.GameObject;
+            handle.GameObject = null;
+            return shell;
+        }
+
+        public void ReleaseDetached(GameObject shell, int modelId)
+        {
+            _destroyer.ReturnToPoolOrDestroy(shell, modelId);
         }
     }
 }

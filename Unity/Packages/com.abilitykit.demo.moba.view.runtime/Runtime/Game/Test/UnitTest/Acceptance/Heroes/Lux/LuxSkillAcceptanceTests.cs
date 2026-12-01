@@ -205,6 +205,98 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void IlluminationCue_OnlyConsumedMarkPlaysImpact(bool letMarkExpire)
+        {
+            const int markVfx = 90037008;
+            const int hitVfx = 90037007;
+            using var harness = MobaSkillConfigTestHarness.CreateForSinglePlayer(
+                new[] { 30070201, 30070301, 30070401, 30070501 }, worldId: "lux_illumination_preview",
+                heroId: 3007, attributeTemplateId: 3007);
+            harness.EnterGameAndWarmup();
+            var caster = harness.AssertPlayerActorBound();
+            var target = HeroSkillHeadlessContract.SpawnEnemyHero(harness, x: 4f);
+            var world = new EntityWorld();
+            var root = world.Create("lux-illumination-view");
+            var manager = new BattleVfxManager(BattleViewFactory.GetOrLoadVfxDb());
+            var handler = new BattlePresentationCueViewEventHandler(world,
+                new BattleEntityQuery(world, new BattleEntityLookup()), manager, root);
+            var provider = harness.World.Services.Resolve<IWorldStateSnapshotBatchProvider>();
+            var snapshots = new List<WorldStateSnapshot>();
+            var markStarts = 0;
+            var hitStarts = 0;
+            var markExpired = false;
+            var markEnded = false;
+            try
+            {
+                var casts = harness.World.Services.Resolve<SkillCastCoordinator>();
+                Assert.IsTrue(casts.TryCastBySlot(caster, 1, new Vec3(4, 0, 0), Vec3.Right, target).Success);
+                Advance(harness.TickRate * (letMarkExpire ? 8 : 2));
+                Assert.AreEqual(1, markStarts);
+                Assert.AreEqual(0, hitStarts);
+                Assert.AreEqual(letMarkExpire, markExpired);
+                Assert.AreEqual(letMarkExpire ? 0 : 1, root.ChildCount);
+
+                var hpBeforeAttack = harness.GetActorHp(target);
+                Assert.IsTrue(casts.TryCastBySlot(caster, 5, new Vec3(4, 0, 0), Vec3.Right, target).Success);
+                Advance(harness.TickRate * 4);
+                Assert.Less(harness.GetActorHp(target), hpBeforeAttack, "The basic attack must actually land in both branches.");
+                Assert.IsTrue(markEnded);
+                Assert.AreEqual(letMarkExpire ? 0 : 1, hitStarts);
+            }
+            finally
+            {
+                handler.Clear();
+                manager.Clear(root);
+                if (root.IsValid) root.Destroy();
+            }
+
+            void Advance(int count)
+            {
+                for (var tick = 0; tick < count; tick++)
+                {
+                    harness.Tick(1);
+                    snapshots.Clear();
+                    provider.CollectSnapshots(harness.FrameTime.Frame, snapshots, 32);
+                    foreach (var snapshot in snapshots)
+                    {
+                        if (snapshot.OpCode != MobaOpCodes.Snapshot.PresentationCue) continue;
+                        foreach (var entry in MobaPresentationCueSnapshotCodec.Deserialize(snapshot.Payload))
+                        {
+                            if (entry.TemplateId != markVfx && entry.TemplateId != hitVfx) continue;
+                            var cue = PresentationCueSnapshotMapper.Map(in entry);
+                            Assert.AreEqual(target, cue.TargetActorId);
+                            var childrenBefore = root.ChildCount;
+                            handler.HandleSnapshot(new[] { cue });
+                            if (cue.TemplateId == hitVfx && cue.Stage == PresentationCueStage.Executed)
+                            {
+                                hitStarts++;
+                                Assert.AreEqual(childrenBefore + 1, root.ChildCount);
+                                Assert.IsTrue(root.GetChild(childrenBefore).TryGetRef(out BattleViewGameObjectComponent burst));
+                                Assert.IsNotEmpty(burst.GameObject.GetComponentsInChildren<ParticleSystem>(true));
+                            }
+                            else if (cue.TemplateId == markVfx && cue.Stage == PresentationCueStage.Started)
+                            {
+                                markStarts++;
+                                var key = BattlePresentationCueRequestKey.From(in cue);
+                                Assert.IsTrue(handler.TryGetActiveEntityId(key, out var entityId));
+                                Assert.IsTrue(world.Wrap(entityId).TryGetRef(out BattleViewGameObjectComponent visual));
+                                Assert.IsNotEmpty(visual.GameObject.GetComponentsInChildren<ParticleSystem>(true));
+                            }
+                            else if (cue.TemplateId == markVfx && BattlePresentationCueResolver.ShouldStop(cue.Stage))
+                            {
+                                markEnded = true;
+                                markExpired |= cue.Stage == PresentationCueStage.Expired;
+                                var key = BattlePresentationCueRequestKey.From(in cue);
+                                Assert.IsFalse(handler.TryGetActiveEntityId(key, out _));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         [UnityTest] public IEnumerator Q_actual_timeline_plays_complete_clip_and_restores_idle()=>CastAnimation(1,30070201,"SpellQ",1.25f);
         [UnityTest] public IEnumerator W_actual_timeline_plays_complete_clip_and_restores_idle()=>CastAnimation(2,30070301,"SpellW",5.041667f);
         [UnityTest] public IEnumerator E_actual_timeline_plays_complete_clip_and_restores_idle()=>CastAnimation(3,30070401,"SpellE",1.25f);

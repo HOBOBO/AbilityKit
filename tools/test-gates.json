@@ -443,6 +443,7 @@
         "attributes",
         "modifiers",
         "dataflow",
+        "combat-skilllibrary",
         "hotreload",
         "unity-package-dependencies",
         "allocation-contracts"
@@ -575,6 +576,11 @@
           "name": "Pipeline runtime tests",
           "kind": "dotnet-test",
           "project": "src/AbilityKit.Pipeline.Tests/AbilityKit.Pipeline.Tests.csproj"
+        },
+        {
+          "name": "Combat skill library index tests",
+          "kind": "dotnet-test",
+          "project": "src/AbilityKit.Combat.SkillLibrary.Tests/AbilityKit.Combat.SkillLibrary.Tests.csproj"
         },
         {
           "name": "Triggering tests",

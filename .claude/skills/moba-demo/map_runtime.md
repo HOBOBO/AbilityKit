@@ -51,7 +51,7 @@
 
 ## 场景可视化
 
-地图工具统一从 `Tools/AbilityKit/Demos/Moba/Map` 进入，不与 Demo 场景装配或战斗调试混用：
+地图工具统一从 `Tools/AbilityKit/示例/MOBA/地图` 进入，不与 Demo 场景装配或战斗调试混用：
 
 - 「校验地图与兵线（Map 1）」只读已发布的地图和兵线，不校验建筑、不刷新资源。
 - 「预检并刷新地图 Prefab（Map 1）」读取已发布地图、兵线和建筑，确认后写 `Assets/Generated/Moba/BattleMap_1.prefab`，替换活动场景的 `GeneratedBattleMap` 根对象，不自动保存场景。

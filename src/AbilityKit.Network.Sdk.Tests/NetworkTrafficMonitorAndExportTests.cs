@@ -33,6 +33,53 @@ public sealed class NetworkTrafficMonitorAndExportTests
     }
 
     [Fact]
+    public void SnapshotIfChanged_PreservesEventIdentityAndTracksSameCountChanges()
+    {
+        var monitor = new NetworkTrafficMonitor(2, CreateCatalogs(), new ProtocolPayloadDecoderRegistry());
+        var probe = CreateProbe(monitor, "room", "project.room");
+        long? revision = null;
+        Assert.Empty(monitor.SnapshotIfChanged(ref revision)!);
+        Assert.Null(monitor.SnapshotIfChanged(ref revision));
+
+        Emit(probe, 1);
+        Emit(probe, 2);
+        var first = monitor.SnapshotIfChanged(ref revision)!;
+        Emit(probe, 3);
+        var overwritten = monitor.SnapshotIfChanged(ref revision)!;
+        Assert.Equal(new uint[] { 2, 3 }, overwritten.Select(traffic => traffic.Sequence));
+        Assert.Same(first[1], overwritten[0]);
+        Assert.Null(monitor.SnapshotIfChanged(ref revision));
+
+        monitor.Clear();
+        Emit(probe, 4);
+        Emit(probe, 5);
+        Assert.Equal(new uint[] { 4, 5 }, monitor.SnapshotIfChanged(ref revision)!.Select(traffic => traffic.Sequence));
+        monitor.Clear();
+        Assert.Empty(monitor.SnapshotIfChanged(ref revision)!);
+    }
+
+    [Fact]
+    public void InspectDeferred_OnlyDecodesRequestedRows_AndCachesEachResult()
+    {
+        var catalogs = CreateCatalogs();
+        var decoders = new ProtocolPayloadDecoderRegistry();
+        var calls = 0;
+        decoders.Register("project.room", "login.request", _ => ++calls);
+        var monitor = new NetworkTrafficMonitor(4, catalogs, decoders);
+        var probe = CreateProbe(monitor, "room", "project.room");
+        Emit(probe, 1);
+        Emit(probe, 2);
+
+        var rows = new NetworkTrafficInspector(catalogs, decoders).InspectDeferred(monitor.Snapshot());
+        Assert.All(rows, row => Assert.Equal("login.request", row.Message?.Id));
+        Assert.Equal(0, calls);
+        Assert.Equal(1, Assert.IsType<int>(rows[1].Decode.Value));
+        Assert.Equal(1, Assert.IsType<int>(rows[1].Decode.Value));
+        Assert.Equal(1, calls);
+        Assert.Equal(2, Assert.IsType<int>(rows[0].Decode.Value));
+    }
+
+    [Fact]
     public void Export_RedactsSensitiveFieldsRecursivelyAndOmitsRawPreviewByDefault()
     {
         var catalogs = CreateCatalogs();

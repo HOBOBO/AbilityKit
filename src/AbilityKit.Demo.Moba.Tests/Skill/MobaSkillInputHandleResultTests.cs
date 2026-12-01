@@ -13,6 +13,8 @@ public sealed class MobaSkillInputHandleResultTests
     [InlineData("Input", "skill.input.invalidActor", MobaFrameInputDisposition.Unknown)]
     [InlineData("Cast", "skill.input.noRunningForHold", MobaFrameInputDisposition.Unknown)]
     [InlineData("Cast", "skill.start.alreadyRunning", MobaFrameInputDisposition.Unknown)]
+    [InlineData("Preparation", "skill.cast.noEligibleTarget", MobaFrameInputDisposition.Unknown)]
+    [InlineData("Preparation", "skill.cast.targetMissing", MobaFrameInputDisposition.Unknown)]
     [InlineData("Pipeline", "skill.pipeline.failed", MobaFrameInputDisposition.Unknown)]
     public void State_sync_only_terminates_known_input_rejections(string source, string code,
         MobaFrameInputDisposition expected)

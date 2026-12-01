@@ -12,13 +12,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         public static void Publish()
         {
             Adapt("ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_E", "MobaVfx/Jhin/E_Trap", "Trap_1");
-            Adapt("ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_E", "MobaVfx/Jhin/E_Charge", "FX_E_Charge");
+            Adapt("ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_E", "MobaVfx/Jhin/E_Charge", "FX_E_Charge",
+                modelScale: ("FX_E_Charge/Trap_1", 0.2109375f));
             VeigarLivePresentationSync.PublishAreaResources();
             AssetDatabase.SaveAssets();
             Debug.Log("[MobaAreaPresentationResourceSync] Area anchor resources published.");
         }
 
-        private static void Adapt(string source, string destination, string retainedBranch = null)
+        private static void Adapt(string source, string destination, string retainedBranch = null,
+            (string Path, float LocalScale)? modelScale = null)
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ResourcesRoot + source + ".prefab")
                 ?? throw new InvalidDataException("Missing area source: " + source);
@@ -42,6 +44,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     // Preserve imported units, model proportions and authored height.
                     branch.localPosition = new Vector3(0f, branch.localPosition.y, 0f);
                     branch.gameObject.SetActive(true);
+                }
+                if (modelScale is { } scale)
+                {
+                    var model = instance.transform.Find(scale.Path)
+                        ?? throw new InvalidDataException("Missing area model branch: " + source + "/" + scale.Path);
+                    model.localScale = Vector3.one * scale.LocalScale;
                 }
                 foreach (var renderer in instance.GetComponentsInChildren<Renderer>(true)) renderer.enabled = true;
                 foreach (var particles in instance.GetComponentsInChildren<ParticleSystem>(true))

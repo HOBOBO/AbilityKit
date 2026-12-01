@@ -9,6 +9,7 @@ using AbilityKit.Demo.Moba.Services.Buffs.Runtime;
 using AbilityKit.Demo.Moba.Services.Buffs.Triggering;
 using AbilityKit.Demo.Moba.Triggering;
 using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Protocol.Moba.StateSync;
 
 namespace AbilityKit.Demo.Moba.Services.Buffs.Presentation {
     /// <summary>
@@ -75,10 +76,32 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Presentation {
             BuffRuntime runtime,
             MobaExecutionEndReason reason)
         {
-            if (buff == null) return;
-            if (runtime == null) return;
-            if (buff.PresentationTemplateId <= 0) return;
-            if (!TryResolveTemplate(buff.PresentationTemplateId, out var template) || template == null) return;
+            if (!TryPrepare(buff, sourceActorId, targetActorId, runtime, reason)) return;
+            var draft = CueDraft.Create(PresentationCueDomain.Buff, stage);
+            draft.Class = PresentationCueClass.Lifecycle | PresentationCueClass.Placement;
+            Emit(ref draft);
+        }
+
+        /// <summary>
+        /// 从已验证的计时 Buff 读取正式 HUD 投影，不上报事件或创建表现对象。
+        /// </summary>
+        internal bool TryDescribeTimedHud(BuffMO buff, BuffContinuousRuntime continuous, out MobaPresentationCueSnapshotEntry entry)
+        {
+            entry = default;
+            if (!TryPrepare(buff, continuous.SourceActorId, continuous.TargetActorId, continuous.Runtime,
+                    MobaExecutionEndReason.None) || _template.AssetId != 0 || _template.Follow ||
+                _template.AttachMode != 0 || !string.IsNullOrEmpty(_template.Socket) || _template.Radius != 0f)
+                return false;
+            var draft = CueDraft.Create(PresentationCueDomain.Buff, MobaPresentationCueStage.Started);
+            draft.Class = PresentationCueClass.Lifecycle | PresentationCueClass.Placement;
+            return TryBuildEntry(ref draft, out entry);
+        }
+
+        private bool TryPrepare(BuffMO buff, int sourceActorId, int targetActorId, BuffRuntime runtime,
+            MobaExecutionEndReason reason)
+        {
+            if (buff == null || runtime == null || buff.PresentationTemplateId <= 0 ||
+                !TryResolveTemplate(buff.PresentationTemplateId, out var template) || template == null) return false;
 
             _buff = buff;
             _sourceActorId = sourceActorId;
@@ -87,9 +110,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Presentation {
             _reason = reason;
             _template = template;
 
-            var draft = CueDraft.Create(PresentationCueDomain.Buff, stage);
-            draft.Class = PresentationCueClass.Lifecycle | PresentationCueClass.Placement;
-            Emit(ref draft);
+            return true;
         }
 
         protected override void Populate(ref CueDraft draft)

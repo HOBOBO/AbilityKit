@@ -4,7 +4,7 @@
 
 > **【已冻结 / SUPERSEDED（2026-08）】**
 > 本文档描述的 ScriptableObject 协议定义 + 代码生成双轨入口已被 **YAML Protocol Workspace** 取代
-> （`Tools/AbilityKit/Framework/Protocol/Protocol Workspace`，设计见仓库 `Docs/design/` 协议目录）。
+> （`Tools/AbilityKit/框架/协议/协议工作台`，设计见仓库 `Docs/design/` 协议目录）。
 > 冻结内容：
 >
 > - `ProtocolDefinition` 的 `[CreateAssetMenu]` 已移除，类型标记 `[Obsolete]`，仅保留**只读**能力供既有 `.asset` 反序列化与一次性迁移。

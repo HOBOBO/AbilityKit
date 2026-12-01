@@ -106,7 +106,7 @@ namespace AbilityKit.Core.Pooling
         }
 
         /// <summary>
-        /// 查询最终生效的对象池配置。
+        /// 查询最终生效的对象池配置，不构建冲突报告。
         /// </summary>
         /// <param name="request">配置查询请求。</param>
         /// <param name="config">命中的最终配置。</param>
@@ -124,25 +124,28 @@ namespace AbilityKit.Core.Pooling
         }
 
         /// <summary>
-        /// 查询最终生效的配置快照，包含命中配置及其提供者来源。
+        /// 查询最终生效的配置快照，包含命中配置及其提供者来源，但不保存其他候选。
         /// </summary>
         /// <param name="request">配置查询请求。</param>
         /// <param name="snapshot">最终命中的配置快照。</param>
         /// <returns>如果存在生效配置，则返回 <c>true</c>。</returns>
         public static bool TryGetConfigSnapshot(PoolConfigRequest request, out PoolConfigSnapshot snapshot)
         {
-            if (TryGetConfigReport(request, out var report) && report.HasWinner)
+            lock (SyncRoot)
             {
-                snapshot = new PoolConfigSnapshot(request, report.Winner.Config, report.Winner.Provider);
-                return true;
-            }
+                if (TryResolveLocked(request, null, out var winner))
+                {
+                    snapshot = new PoolConfigSnapshot(request, winner.Config, winner.Provider);
+                    return true;
+                }
 
-            snapshot = default;
-            return false;
+                snapshot = default;
+                return false;
+            }
         }
 
         /// <summary>
-        /// 查询对象池配置冲突报告，报告会列出所有匹配候选以及最终胜出的配置。
+        /// 按注册顺序列出匹配候选；胜出项在列表和报告的 Winner 中均标记为胜出。
         /// </summary>
         /// <param name="request">配置查询请求。</param>
         /// <param name="report">配置冲突诊断报告。</param>
@@ -151,42 +154,11 @@ namespace AbilityKit.Core.Pooling
         {
             lock (SyncRoot)
             {
-                PoolConfigMatch winner = default;
-                var hasWinner = false;
                 var matches = new List<PoolConfigMatch>();
-
-                for (var i = 0; i < Providers.Count; i++)
-                {
-                    var entry = Providers[i];
-                    if (entry.Provider == null || !entry.Provider.TryGetConfig(request, out var config) || !config.IsSpecified)
-                    {
-                        continue;
-                    }
-
-                    var candidate = new PoolConfigMatch(request, config, entry.Info, isWinner: false);
-                    matches.Add(candidate);
-
-                    if (!hasWinner || ShouldOverride(winner.Provider, entry.Info))
-                    {
-                        winner = candidate;
-                        hasWinner = true;
-                    }
-                }
-
-                if (!hasWinner)
+                if (!TryResolveLocked(request, matches, out var winner))
                 {
                     report = default;
                     return false;
-                }
-
-                for (var i = 0; i < matches.Count; i++)
-                {
-                    var match = matches[i];
-                    if (match.Provider.RegistrationOrder == winner.Provider.RegistrationOrder)
-                    {
-                        matches[i] = new PoolConfigMatch(match.Request, match.Config, match.Provider, isWinner: true);
-                        break;
-                    }
                 }
 
                 report = new PoolConfigReport(request, matches, winner);
@@ -221,6 +193,36 @@ namespace AbilityKit.Core.Pooling
         public static PoolItemConfig GetConfigOrDefault(PoolConfigRequest request, PoolItemConfig fallback = default)
         {
             return TryGetConfig(request, out var config) ? config : fallback;
+        }
+
+        private static bool TryResolveLocked(PoolConfigRequest request, List<PoolConfigMatch>? matches, out PoolConfigMatch winner)
+        {
+            winner = default;
+            var winnerIndex = -1;
+
+            for (var providerIndex = 0; providerIndex < Providers.Count; providerIndex++)
+            {
+                var entry = Providers[providerIndex];
+                if (entry.Provider == null || !entry.Provider.TryGetConfig(request, out var config) || !config.IsSpecified)
+                {
+                    continue;
+                }
+
+                if (!winner.IsWinner || ShouldOverride(winner.Provider, entry.Info))
+                {
+                    winner = new PoolConfigMatch(request, config, entry.Info, isWinner: true);
+                    winnerIndex = matches?.Count ?? -1;
+                }
+
+                matches?.Add(new PoolConfigMatch(request, config, entry.Info, isWinner: false));
+            }
+
+            if (matches != null && winnerIndex >= 0)
+            {
+                matches[winnerIndex] = winner;
+            }
+
+            return winner.IsWinner;
         }
 
         private static bool ShouldOverride(PoolConfigProviderInfo current, PoolConfigProviderInfo candidate)

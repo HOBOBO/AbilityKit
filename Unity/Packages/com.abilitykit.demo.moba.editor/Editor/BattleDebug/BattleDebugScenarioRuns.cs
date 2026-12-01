@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
+using AbilityKit.BattleScenario;
+using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.EnvironmentModel;
+using AbilityKit.Editor.Platform.State;
+using AbilityKit.Editor.Platform.UI;
 using Newtonsoft.Json;
 using UnityEditor;
 using UnityEngine;
@@ -89,67 +92,89 @@ namespace AbilityKit.Game.Editor
     /// </summary>
     internal sealed class BattleDebugScenarioRuns
     {
-        private const string PreferencesPrefix = "AbilityKit.BattleDebug.ScenarioAnalysis.";
-        private static readonly string[] Filters = { "全部", "需排查", "断言通过", "无断言" };
+        private static readonly IEditorUserStateStore Preferences =
+            EditorPrefsUserStateStore.ForExistingNamespace("AbilityKit.BattleDebug.ScenarioAnalysis");
         private static readonly string[] EvidenceModes = { "failed", "none", "all" };
         private static readonly string[] EvidenceLabels = { "失败留证", "仅判定", "全量留证" };
-        private static Task<MobaBattleScenarioRunner.ArchiveBatchExecution> _execution;
+        private readonly BattleAnalysisExecution _execution;
+        private BattleAnalysisExecution.Completion<MobaBattleScenarioRunner.ArchiveBatchExecution> _appliedCompletion;
         private readonly BattleDebugScenarioRunCatalog _catalog = new BattleDebugScenarioRunCatalog();
         private readonly HashSet<string> _selectedCases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string _root;
         private string _presetDirectory;
-        private string[] _caseFiles = Array.Empty<string>();
+        private readonly Dictionary<string, BattleScenarioCaseEntry> _presets = new Dictionary<string, BattleScenarioCaseEntry>(StringComparer.Ordinal);
+        private string _presetSearch = string.Empty;
         private string _presetError;
         private string _executionMessage;
         private string _executionLog;
         private bool _allCases = true;
+        private bool _showRunSettings;
         private int _evidence;
         private string _message;
         private string _detail;
-        private string _search = string.Empty;
-        private int _filter;
+        private string _detailError;
+        private readonly EditorSearchState _search = new EditorSearchState();
+        private CaseFilter _filter;
         private MobaScenarioRunIndex _run;
         private MobaScenarioRunIndex.Case _entry;
+        private Vector2 _pageScroll;
         private Vector2 _scroll;
+        private Vector2 _detailScroll;
         private Vector2 _caseScroll;
+
+        private enum CaseFilter { All, Attention, Passed, Failed, Error, NoAssertions }
+
+        internal BattleDebugScenarioRuns(BattleAnalysisExecution execution) => _execution = execution;
 
         internal static string DefaultAnalysisRoot() => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AbilityKit", "BattleAnalysis", "MOBA", "runs");
 
-        public void Draw(Action<string, string> openArtifact)
+        public void Draw(float width, Action<string, string, string, string> openArtifact)
+        {
+            if (width >= 720f)
+            {
+                DrawPage(width, true, openArtifact);
+                return;
+            }
+
+            using var scroll = new EditorGUILayout.ScrollViewScope(_pageScroll);
+            _pageScroll = scroll.scrollPosition;
+            DrawPage(width, false, openArtifact);
+        }
+
+        private void DrawPage(float width, bool wide, Action<string, string, string, string> openArtifact)
         {
             if (_root == null)
             {
-                _root = EditorPrefs.GetString(PreferenceKey("Root"), DefaultAnalysisRoot());
-                _presetDirectory = EditorPrefs.GetString(PreferenceKey("Presets"), MobaBattleScenarioRunner.DefaultArchivePresetDirectory());
+                _root = Preferences.GetString(PreferenceKey("Root"), DefaultAnalysisRoot());
+                _presetDirectory = Preferences.GetString(PreferenceKey("Presets"), MobaBattleScenarioRunner.DefaultArchivePresetDirectory());
                 ReloadPresets();
                 Refresh();
+                _showRunSettings = _catalog.Runs.Count == 0;
+                ApplyCompletion();
             }
 
-            EditorGUILayout.LabelField("Console 场景批次", EditorStyles.boldLabel);
-            using (new EditorGUI.DisabledScope(_execution != null))
+            BattleAnalysisVisuals.DrawHeading("批次历史");
+            using (new EditorGUI.DisabledScope(_execution.RunningMode == BattleAnalysisExecution.Mode.BatchHistory))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (DrawDirectory("分析库", ref _root, "Root"))
+                    if (BattleAnalysisDirectoryField.TryDraw("分析库", "选择分析库", _root, out var chosen))
                     {
+                        _root = chosen;
+                        Preferences.SetString(PreferenceKey("Root"), _root);
                         _executionMessage = null;
                         Refresh();
                     }
-                    if (GUILayout.Button("刷新批次", GUILayout.Width(74))) Refresh();
-                }
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    if (DrawDirectory("预设目录", ref _presetDirectory, "Presets"))
+                    if (GUILayout.Button("刷新批次", GUILayout.Width(74)))
                     {
-                        _selectedCases.Clear();
                         ReloadPresets();
+                        Refresh();
                     }
-                    if (GUILayout.Button("刷新预设", GUILayout.Width(74))) ReloadPresets();
                 }
-                DrawExecutionControls();
             }
-            if (_execution != null) EditorGUILayout.HelpBox("正在后台执行 .NET Console 批次，完成后将定位本次结果。", MessageType.Info);
+            _showRunSettings = EditorGUILayout.Foldout(_showRunSettings, "新建 Console 批次", true);
+            if (_showRunSettings) DrawRunSettings();
             if (_executionMessage != null)
             {
                 EditorGUILayout.HelpBox(_executionMessage, MessageType.Info);
@@ -159,6 +184,41 @@ namespace AbilityKit.Game.Editor
             if (!string.IsNullOrEmpty(_message)) EditorGUILayout.HelpBox(_message, MessageType.Info);
             if (_catalog.Runs.Count == 0) return;
 
+            DrawRunOverview();
+            if (wide)
+            {
+                using var columns = new EditorGUILayout.HorizontalScope(GUILayout.ExpandHeight(true));
+                DrawCaseList(GUILayout.Width(Mathf.Clamp(width * 0.43f, 300f, 480f)), GUILayout.ExpandHeight(true));
+                DrawSelectedCase(true, openArtifact);
+            }
+            else
+            {
+                DrawCaseList(GUILayout.MaxHeight(155f));
+                DrawSelectedCase(false, openArtifact);
+            }
+        }
+
+        private void DrawRunSettings()
+        {
+            using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+            using var disabled = new EditorGUI.DisabledScope(_execution.RunningMode == BattleAnalysisExecution.Mode.BatchHistory);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (BattleAnalysisDirectoryField.TryDraw("预设目录", "选择预设目录", _presetDirectory, out var chosen))
+                {
+                    _presetDirectory = chosen;
+                    Preferences.SetString(PreferenceKey("Presets"), _presetDirectory);
+                    _selectedCases.Clear();
+                    ReloadPresets();
+                }
+                if (GUILayout.Button("刷新预设", GUILayout.Width(74))) ReloadPresets();
+            }
+            DrawExecutionControls();
+        }
+
+        private void DrawRunOverview()
+        {
+            using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
             var runIndex = 0;
             var labels = new string[_catalog.Runs.Count];
             for (var index = 0; index < labels.Length; index++)
@@ -170,83 +230,138 @@ namespace AbilityKit.Game.Editor
             var selected = _catalog.Runs[EditorGUILayout.Popup("批次", runIndex, labels)];
             if (!ReferenceEquals(selected, _run)) SelectRun(selected);
             var counts = _run.counts;
-            EditorGUILayout.LabelField($"通过 {counts.passed} · 失败 {counts.failed} · 错误 {counts.errors} · 无断言 {counts.noAssertions}",
-                EditorStyles.wordWrappedLabel);
-            if (!string.IsNullOrEmpty(_run.evidenceMode))
-                EditorGUILayout.LabelField($"留证策略：{_run.evidenceMode} · 批次耗时 {_run.durationMs / 1000d:F1} s", EditorStyles.miniLabel);
             using (new EditorGUILayout.HorizontalScope())
             {
-                _filter = EditorGUILayout.Popup(_filter, Filters, GUILayout.Width(92));
-                _search = EditorGUILayout.TextField(_search);
+                GUILayout.Label("批次验收", EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                if (counts.failed + counts.errors > 0)
+                    BattleAnalysisVisuals.DrawTag($"{counts.failed + counts.errors} 场需排查", BattleAnalysisVisuals.Tone.Attention);
             }
-
-            using (var scroll = new EditorGUILayout.ScrollViewScope(_scroll))
+            BattleAnalysisVisuals.DrawOutcomeBar(counts.total, counts.passed, counts.failed, counts.errors, counts.noAssertions);
+            using (new EditorGUILayout.HorizontalScope())
             {
-                _scroll = scroll.scrollPosition;
-                var visible = 0;
-                foreach (var entry in _run.cases)
-                {
-                    if (entry == null || !Matches(entry)) continue;
-                    visible++;
-                    var label = $"{Status(entry.status)} · {entry.caseId} · 证据：{Evidence(entry.evidenceStatus)}";
-                    if (GUILayout.Button(label, ReferenceEquals(entry, _entry) ? EditorStyles.miniButtonMid : EditorStyles.miniButton))
-                    {
-                        _entry = entry;
-                        _detail = null;
-                    }
-                    if (!ReferenceEquals(entry, _entry)) continue;
-                    EditorGUILayout.LabelField(entry.scenario, EditorStyles.miniLabel);
-                    EditorGUILayout.LabelField(entry.summary, EditorStyles.wordWrappedLabel);
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        if (GUILayout.Button("验收明细")) ReadDetail();
-                        using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(entry.diagnosticUri)))
-                        {
-                            if (GUILayout.Button("打开单场证据"))
-                            {
-                                try
-                                {
-                                    var file = _catalog.ResolveFile(_run, entry.diagnosticUri);
-                                    openArtifact(File.ReadAllText(file), file);
-                                }
-                                catch (Exception error) { _detail = "打开证据失败：" + error.Message; }
-                            }
-                        }
-                    }
-                    if (_detail != null) EditorGUILayout.LabelField(_detail, EditorStyles.wordWrappedLabel);
-                }
-                if (visible == 0) EditorGUILayout.HelpBox("没有匹配的用例，试试切换到「全部」。", MessageType.Info);
+                DrawFilter(CaseFilter.All, "全部", counts.total);
+                DrawFilter(CaseFilter.Attention, "需排查", counts.failed + counts.errors);
+                DrawFilter(CaseFilter.Passed, "通过", counts.passed);
+                DrawFilter(CaseFilter.Failed, "失败", counts.failed);
+                DrawFilter(CaseFilter.Error, "错误", counts.errors);
+                DrawFilter(CaseFilter.NoAssertions, "无断言", counts.noAssertions);
+            }
+            var mode = Array.IndexOf(EvidenceModes, _run.evidenceMode);
+            var evidencePolicy = mode >= 0 ? EvidenceLabels[mode] : "未标明";
+            EditorGUILayout.LabelField($"{evidencePolicy} · 批次耗时 {_run.durationMs / 1000d:F1} s", EditorStyles.miniLabel);
+        }
+
+        private void DrawFilter(CaseFilter filter, string label, int count)
+        {
+            if (GUILayout.Toggle(_filter == filter, $"{label} {count}", EditorStyles.miniButton, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true)) &&
+                _filter != filter)
+            {
+                _filter = filter;
+                _scroll = Vector2.zero;
             }
         }
 
-        private static string PreferenceKey(string name) => PreferencesPrefix + name + "." + Application.dataPath;
-
-        private static bool DrawDirectory(string label, ref string value, string preference)
+        private void DrawCaseList(params GUILayoutOption[] options)
         {
-            GUILayout.Label(label, GUILayout.Width(62));
-            EditorGUILayout.SelectableLabel(value, EditorStyles.textField, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-            if (!GUILayout.Button("选择…", GUILayout.Width(64))) return false;
-            var chosen = EditorUtility.OpenFolderPanel("选择" + label, Directory.Exists(value) ? value : string.Empty, string.Empty);
-            if (string.IsNullOrEmpty(chosen)) return false;
-            value = Path.GetFullPath(chosen);
-            EditorPrefs.SetString(PreferenceKey(preference), value);
-            return true;
+            using var panel = new EditorGUILayout.VerticalScope(EditorStyles.helpBox, options);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var search = BattleScenarioCaseLibraryView.DrawSearch(_search.Text);
+                if (search != _search.Text) _scroll = Vector2.zero;
+                _search.Text = search;
+            }
+            var query = BattleScenarioCaseEntry.SplitQuery(_search.Text);
+            var visible = _run.cases.Where(entry => entry != null && Matches(entry, query)).ToArray();
+            EditorGUILayout.LabelField($"显示 {visible.Length} / {_run.cases.Length} 项", EditorStyles.miniLabel);
+            using var scroll = new EditorGUILayout.ScrollViewScope(_scroll);
+            _scroll = scroll.scrollPosition;
+            foreach (var entry in visible)
+            {
+                using var row = new EditorGUILayout.HorizontalScope();
+                var tooltip = $"{BattleAnalysisVisuals.Status(entry.status)} · {Evidence(entry.evidenceStatus)}\n{entry.scenario}";
+                var selected = ReferenceEquals(entry, _entry);
+                BattleAnalysisVisuals.DrawMarker(selected ? BattleAnalysisVisuals.Tone.Focus : BattleAnalysisVisuals.StatusTone(entry.status));
+                if (BattleScenarioCaseLibraryView.DrawRow(FindPreset(entry)?.Label ?? entry.caseId, entry.caseId, tooltip, selected) && !selected)
+                    SelectCase(entry);
+                GUILayout.Label(BattleAnalysisVisuals.Status(entry.status), EditorStyles.miniLabel, GUILayout.Width(56f));
+            }
+            if (visible.Length == 0) EditorGUILayout.HelpBox("没有匹配的用例。清除搜索或切换到「全部」。", MessageType.Info);
         }
+
+        private void DrawSelectedCase(bool wide, Action<string, string, string, string> openArtifact)
+        {
+            using var panel = new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.ExpandHeight(wide), GUILayout.ExpandWidth(true));
+            if (_entry == null || !Matches(_entry, BattleScenarioCaseEntry.SplitQuery(_search.Text)))
+            {
+                EditorGUILayout.LabelField("用例明细", EditorStyles.boldLabel);
+                EditorGUILayout.HelpBox("从用例列表选择一项，查看验收结果和离线证据。", MessageType.Info);
+                return;
+            }
+
+            BattleAnalysisVisuals.DrawHeading(FindPreset(_entry)?.Label ?? _entry.caseId);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                BattleAnalysisVisuals.DrawTag(BattleAnalysisVisuals.Status(_entry.status), BattleAnalysisVisuals.StatusTone(_entry.status));
+                GUILayout.Label(new GUIContent($"证据：{Evidence(_entry.evidenceStatus)}", $"{_entry.caseId}\n{_entry.scenario}"), EditorStyles.miniLabel);
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(_entry.diagnosticUri)))
+                    if (BattleAnalysisVisuals.PrimaryButton(new GUIContent("打开单场证据"), GUILayout.MinHeight(24)))
+                        OpenSelectedEvidence(openArtifact);
+                using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(_entry.summaryUri)))
+                    if (GUILayout.Button(_detail == null ? "查看验收明细" : "收起验收明细")) ReadDetail();
+            }
+            if (wide)
+            {
+                using var scroll = new EditorGUILayout.ScrollViewScope(_detailScroll);
+                _detailScroll = scroll.scrollPosition;
+                DrawDetailText();
+            }
+            else DrawDetailText();
+        }
+
+        private void DrawDetailText()
+        {
+            if (_detailError != null) EditorGUILayout.HelpBox(_detailError, MessageType.Warning);
+            if (!string.IsNullOrEmpty(_entry.summary)) EditorGUILayout.LabelField(_entry.summary, EditorStyles.wordWrappedLabel);
+            if (_detail != null) EditorGUILayout.LabelField(_detail, EditorStyles.wordWrappedLabel);
+        }
+
+        private void OpenSelectedEvidence(Action<string, string, string, string> openArtifact)
+        {
+            _detailError = null;
+            try
+            {
+                var file = _catalog.ResolveFile(_run, _entry.diagnosticUri);
+                openArtifact(File.ReadAllText(file), file, FindPreset(_entry)?.Label ?? _entry.caseId, _entry.status);
+            }
+            catch (Exception error) { _detailError = "打开证据失败：" + error.Message; }
+        }
+
+        private static string PreferenceKey(string name) => name + "." + Application.dataPath;
 
         private void ReloadPresets()
         {
             _presetError = null;
+            _presets.Clear();
             try
             {
-                _caseFiles = Directory.GetFiles(_presetDirectory, "*.battlescenario")
-                    .Select(Path.GetFileNameWithoutExtension).OrderBy(name => name, StringComparer.Ordinal).ToArray();
-                _selectedCases.IntersectWith(_caseFiles);
+                var directory = Path.GetFullPath(_presetDirectory);
+                var folder = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                foreach (var file in BattleScenarioFiles.ListCases(directory))
+                {
+                    var name = Path.GetFileName(file);
+                    _presets.Add(name, BattleScenarioCaseEntry.Read(file, Path.Combine(folder, Path.GetRelativePath(directory, file))));
+                }
             }
             catch (Exception error)
             {
-                _caseFiles = Array.Empty<string>();
+                _presets.Clear();
                 _presetError = "无法读取该预设目录：" + error.Message;
             }
+            _selectedCases.IntersectWith(_presets.Values.Select(entry => entry.FileName));
         }
 
         private void DrawExecutionControls()
@@ -254,35 +369,50 @@ namespace AbilityKit.Game.Editor
             if (_presetError != null) EditorGUILayout.HelpBox(_presetError, MessageType.Warning);
             using (new EditorGUILayout.HorizontalScope())
             {
-                _allCases = EditorGUILayout.ToggleLeft($"运行目录内全部用例（{_caseFiles.Length}）", _allCases, GUILayout.MinWidth(184));
+                _allCases = EditorGUILayout.ToggleLeft($"运行目录内全部用例（{_presets.Count}）", _allCases, GUILayout.MinWidth(184));
                 _evidence = EditorGUILayout.Popup(_evidence, EvidenceLabels, GUILayout.Width(100));
-                using (new EditorGUI.DisabledScope(_allCases ? _caseFiles.Length == 0 : _selectedCases.Count == 0))
+                using (new EditorGUI.DisabledScope(_execution.IsRunning ||
+                    (_allCases ? _presets.Count == 0 : _selectedCases.Count == 0)))
                     if (GUILayout.Button("批量执行", GUILayout.Width(88))) StartExecution();
             }
-            if (_allCases || _caseFiles.Length == 0) return;
-            using (var scroll = new EditorGUILayout.ScrollViewScope(_caseScroll, GUILayout.MaxHeight(116)))
+            if (_allCases || _presets.Count == 0) return;
+            using (new EditorGUILayout.HorizontalScope())
             {
-                _caseScroll = scroll.scrollPosition;
-                foreach (var caseFile in _caseFiles)
-                {
-                    var selected = EditorGUILayout.ToggleLeft(caseFile, _selectedCases.Contains(caseFile));
-                    if (selected) _selectedCases.Add(caseFile);
-                    else _selectedCases.Remove(caseFile);
-                }
+                var search = BattleScenarioCaseLibraryView.DrawSearch(_presetSearch);
+                if (search != _presetSearch) _caseScroll = Vector2.zero;
+                _presetSearch = search;
             }
+            var visible = BattleScenarioCaseEntry.Filter(_presets.Values, _presetSearch).ToArray();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField($"显示 {visible.Length} / {_presets.Count} 项 · 已选 {_selectedCases.Count} 项", EditorStyles.miniLabel);
+                if (GUILayout.Button("勾选搜索结果", GUILayout.Width(104))) _selectedCases.UnionWith(visible.Select(entry => entry.FileName));
+                if (GUILayout.Button("清空", GUILayout.Width(54))) _selectedCases.Clear();
+            }
+            using var scroll = new EditorGUILayout.ScrollViewScope(_caseScroll, GUILayout.MaxHeight(240));
+            _caseScroll = scroll.scrollPosition;
+            BattleScenarioCaseLibraryView.DrawEntries(visible, entry =>
+            {
+                var selected = _selectedCases.Contains(entry.FileName);
+                if (!BattleScenarioCaseLibraryView.DrawRow(entry.Label, entry.Metadata, entry.Tooltip, selected, multiSelect: true)) return;
+                if (selected) _selectedCases.Remove(entry.FileName);
+                else _selectedCases.Add(entry.FileName);
+            });
         }
 
         private void StartExecution()
         {
-            if (_execution != null) return;
+            if (_execution.IsRunning) return;
             _executionMessage = _executionLog = null;
             try
             {
                 var root = Path.GetFullPath(_root);
                 var presets = Path.GetFullPath(_presetDirectory);
                 ValidateBatchDirectories(presets, root);
-                var selected = _allCases ? Array.Empty<string>() : _caseFiles.Where(_selectedCases.Contains).ToArray();
-                _execution = MobaBattleScenarioRunner.ExecuteArchiveBatch(presets, root, EvidenceModes[_evidence], selected);
+                var selected = _allCases ? Array.Empty<string>() : _presets.Values.Select(entry => entry.FileName)
+                    .Where(_selectedCases.Contains).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+                _execution.TryStartBatch(root, () =>
+                    MobaBattleScenarioRunner.ExecuteArchiveBatch(presets, root, EvidenceModes[_evidence], selected));
             }
             catch (Exception error) { _executionMessage = "未启动批次：" + error.Message; }
         }
@@ -298,25 +428,28 @@ namespace AbilityKit.Game.Editor
         /// <summary>
         /// 在编辑器主线程按 Console 回执定位批次；退出码非零也允许查看已发布结果。
         /// </summary>
-        public bool PollExecution()
+        internal void ApplyCompletion()
         {
-            if (_root == null || _execution == null || !_execution.IsCompleted) return false;
-            var result = _execution.GetAwaiter().GetResult();
-            _execution = null;
-            _executionLog = result.LogDirectory;
-            if (string.Equals(Path.GetFullPath(_root), result.OutputRoot, StringComparison.Ordinal) && !string.IsNullOrEmpty(result.RunId))
+            var completion = _execution.LastBatch;
+            if (_root == null || completion == null || ReferenceEquals(completion, _appliedCompletion)) return;
+            _appliedCompletion = completion;
+            var result = completion.Result;
+            _executionLog = result?.LogDirectory;
+            if (!completion.IsForDirectory(_root))
+                _executionMessage = "本次批次使用了其他分析库：" + completion.OutputRoot;
+            else if (!string.IsNullOrEmpty(result?.RunId))
             {
                 Refresh(result.RunId);
                 if (_run?.runId == result.RunId)
                 {
-                    _search = string.Empty;
-                    _filter = _run.counts.failed + _run.counts.errors > 0 ? 1 : 0;
+                    _search.Clear();
+                    _filter = _run.counts.failed + _run.counts.errors > 0 ? CaseFilter.Attention : CaseFilter.All;
+                    _showRunSettings = false;
                     _executionMessage = $"已选中本次批次（Console 退出码 {result.ExitCode}）。";
                 }
                 else _executionMessage = "Console 已发布批次，但分析库没有读到回执指向的索引；请查看运行日志。";
             }
-            else _executionMessage = result.Error ?? "批次写入了其他分析库，请切换到：" + result.OutputRoot;
-            return true;
+            else _executionMessage = result?.Error ?? completion.Error ?? "Console 没有返回可定位的批次。";
         }
 
         private void Refresh(string preferredRun = null)
@@ -335,6 +468,7 @@ namespace AbilityKit.Game.Editor
 
         private void ReadDetail()
         {
+            _detailError = null;
             if (_detail != null) { _detail = null; return; }
             try
             {
@@ -342,26 +476,39 @@ namespace AbilityKit.Game.Editor
                 if (new FileInfo(file).Length > 512 * 1024) throw new IOException("摘要过大，请在结果目录中打开文件。");
                 _detail = File.ReadAllText(file);
             }
-            catch (Exception error) { _detail = "读取验收明细失败：" + error.Message; }
+            catch (Exception error) { _detailError = "读取验收明细失败：" + error.Message; }
         }
 
         private void SelectRun(MobaScenarioRunIndex run)
         {
+            if (run != null && !string.Equals(_run?.runId, run.runId, StringComparison.Ordinal))
+                _filter = run.counts.failed + run.counts.errors > 0 ? CaseFilter.Attention : CaseFilter.All;
             _run = run;
-            _entry = null;
-            _detail = null;
+            SelectCase(null);
             _scroll = Vector2.zero;
         }
 
-        private bool Matches(MobaScenarioRunIndex.Case entry) =>
-            (_filter == 0 || (_filter == 1 && (entry.status == "failed" || entry.status == "error")) ||
-             (_filter == 2 && entry.status == "passed") || (_filter == 3 && entry.status == "no-assertions")) &&
-            ((entry.caseId ?? string.Empty).IndexOf(_search.Trim(), StringComparison.OrdinalIgnoreCase) >= 0);
-
-        private static string Status(string status) => status switch
+        private void SelectCase(MobaScenarioRunIndex.Case entry)
         {
-            "passed" => "断言通过", "failed" => "断言失败", "error" => "运行错误", "no-assertions" => "无断言", _ => "未知"
-        };
+            _entry = entry;
+            _detail = _detailError = null;
+            _detailScroll = Vector2.zero;
+        }
+
+        private BattleScenarioCaseEntry FindPreset(MobaScenarioRunIndex.Case entry) =>
+            !string.IsNullOrEmpty(entry.scenario) && _presets.TryGetValue(entry.scenario, out var preset) &&
+            string.Equals(entry.caseId, preset.CaseId, StringComparison.Ordinal) ? preset : null;
+
+        private bool Matches(MobaScenarioRunIndex.Case entry, string[] query) =>
+            (_filter switch
+            {
+                CaseFilter.Attention => BattleAnalysisVisuals.NeedsAttention(entry.status),
+                CaseFilter.Passed => entry.status == "passed",
+                CaseFilter.Failed => entry.status == "failed",
+                CaseFilter.Error => entry.status == "error",
+                CaseFilter.NoAssertions => entry.status == "no-assertions",
+                _ => true
+            }) && (FindPreset(entry)?.Matches(query) ?? _search.Matches(entry.caseId, entry.scenario));
 
         private static string Evidence(string status) => status switch
         {

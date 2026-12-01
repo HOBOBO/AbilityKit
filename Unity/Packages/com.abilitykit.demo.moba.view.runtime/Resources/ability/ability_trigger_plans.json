@@ -2,6 +2,71 @@
   "FormatVersion": 1,
   "Triggers": [
     {
+      "TriggerId": 6001,
+      "Priority": 50,
+      "Predicate": {
+        "Kind": "none"
+      },
+      "Actions": [
+        {
+          "ActionId": 1067379067,
+          "Arity": 2,
+          "Args": {
+            "direction_mode": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "distance": {
+              "Kind": "Const",
+              "ConstValue": 4.0,
+              "Scale": 1.0
+            },
+            "pass_through_walls": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            },
+            "project_to_nearest_free": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        }
+      ]
+    },
+    {
+      "TriggerId": 6002,
+      "Priority": 50,
+      "Predicate": {
+        "Kind": "none"
+      },
+      "Actions": [
+        {
+          "ActionId": 1285088413,
+          "Arity": 2,
+          "Args": {
+            "amount": {
+              "Kind": "Const",
+              "ConstValue": 120.0,
+              "Scale": 1.0
+            },
+            "target_self": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        }
+      ]
+    },
+    {
       "TriggerId": 10001,
       "Priority": 50,
       "Scope": 1,
@@ -10175,6 +10240,126 @@
       ]
     },
     {
+      "TriggerId": 30010015,
+      "EventName": "damage.apply.after",
+      "EventId": 2077131812,
+      "Priority": 40,
+      "Scope": 1,
+      "Predicate": {
+        "Kind": "expr",
+        "Nodes": [
+          {
+            "Kind": "CompareNumeric",
+            "CompareOp": "GreaterThan",
+            "Left": {
+              "Kind": "PayloadField",
+              "FieldId": 931929450,
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "Scale": 1.0
+            }
+          },
+          {
+            "Kind": "Function",
+            "Left": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "FunctionId": 1616991846,
+            "FunctionArity": 2
+          },
+          {
+            "Kind": "And"
+          },
+          {
+            "Kind": "Function",
+            "Left": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "FunctionId": 279566872,
+            "FunctionArity": 2
+          },
+          {
+            "Kind": "Not"
+          },
+          {
+            "Kind": "And"
+          },
+          {
+            "Kind": "Function",
+            "Left": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "FunctionId": 2088142531,
+            "FunctionArity": 2
+          },
+          {
+            "Kind": "And"
+          },
+          {
+            "Kind": "Function",
+            "Left": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            },
+            "FunctionId": 1499695801,
+            "FunctionArity": 2
+          },
+          {
+            "Kind": "And"
+          }
+        ]
+      },
+      "Actions": [
+        {
+          "ActionId": 1241142882,
+          "Arity": 2,
+          "Args": {
+            "buff_ids": {
+              "Kind": "Const",
+              "ConstValue": 30010221.0,
+              "Scale": 1.0
+            },
+            "target_actor_id": {
+              "Kind": "PayloadField",
+              "FieldId": 247416154,
+              "Scale": 1.0
+            },
+            "target_max_count": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        }
+      ]
+    },
+    {
       "TriggerId": 30010101,
       "Priority": 50,
       "Predicate": {
@@ -12009,6 +12194,57 @@
       ]
     },
     {
+      "TriggerId": 30020020,
+      "EventName": "unit.hero.takedown",
+      "EventId": 1976401378,
+      "Priority": 50,
+      "Scope": 1,
+      "Predicate": {
+        "Kind": "expr",
+        "Nodes": [
+          {
+            "Kind": "Function",
+            "Left": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "Scale": 1.0
+            },
+            "FunctionId": 279566872,
+            "FunctionArity": 2
+          }
+        ]
+      },
+      "Actions": [
+        {
+          "ActionId": 1241142882,
+          "Arity": 2,
+          "Args": {
+            "buff_ids": {
+              "Kind": "Const",
+              "ConstValue": 30020020.0,
+              "Scale": 1.0
+            },
+            "target_max_count": {
+              "Kind": "Const",
+              "ConstValue": 1.0,
+              "Scale": 1.0
+            },
+            "target_source": {
+              "Kind": "Const",
+              "ConstValue": 4.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        }
+      ]
+    },
+    {
       "TriggerId": 30020101,
       "Priority": 50,
       "Predicate": {
@@ -13160,6 +13396,11 @@
             "preserve_threshold": {
               "Kind": "Const",
               "ConstValue": 1.0,
+              "Scale": 1.0
+            },
+            "ready_presentation_template_id": {
+              "Kind": "Const",
+              "ConstValue": 90033019.0,
               "Scale": 1.0
             },
             "reset_value": {
@@ -15243,6 +15484,34 @@
             "target_self": {
               "Kind": "Const",
               "ConstValue": 1.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        }
+      ]
+    },
+    {
+      "TriggerId": 30040021,
+      "Priority": 50,
+      "Predicate": {
+        "Kind": "none"
+      },
+      "Actions": [
+        {
+          "ActionId": 1483031378,
+          "Arity": 2,
+          "Args": {
+            "target_mode": {
+              "Kind": "Const",
+              "ConstValue": 3.0,
+              "Scale": 1.0
+            },
+            "template_id": {
+              "Kind": "Const",
+              "ConstValue": 90034021.0,
               "Scale": 1.0
             }
           },
@@ -22747,6 +23016,54 @@
           "MaxExecutions": -1,
           "CanBeInterrupted": true,
           "RetryMaxRetries": 3
+        },
+        {
+          "ActionId": 1483031378,
+          "Arity": 2,
+          "Args": {
+            "duration_ms": {
+              "Kind": "Const",
+              "ConstValue": 750.0,
+              "Scale": 1.0
+            },
+            "target_mode": {
+              "Kind": "Const",
+              "ConstValue": 4.0,
+              "Scale": 1.0
+            },
+            "template_id": {
+              "Kind": "Const",
+              "ConstValue": 90037020.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        },
+        {
+          "ActionId": 1483031378,
+          "Arity": 2,
+          "Args": {
+            "duration_ms": {
+              "Kind": "Const",
+              "ConstValue": 750.0,
+              "Scale": 1.0
+            },
+            "target_mode": {
+              "Kind": "Const",
+              "ConstValue": 4.0,
+              "Scale": 1.0
+            },
+            "template_id": {
+              "Kind": "Const",
+              "ConstValue": 90037021.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
         }
       ]
     },
@@ -22931,6 +23248,70 @@
                 "template_id": {
                   "Kind": "Const",
                   "ConstValue": 90037018.0,
+                  "Scale": 1.0
+                }
+              },
+              "MaxExecutions": -1,
+              "CanBeInterrupted": true,
+              "RetryMaxRetries": 3
+            },
+            "Count": 1,
+            "MaxIterations": 1,
+            "Weight": 1.0,
+            "MaxExecutions": -1,
+            "CanBeInterrupted": true
+          },
+          {
+            "Kind": "Action",
+            "Action": {
+              "ActionId": 1483031378,
+              "Arity": 2,
+              "Args": {
+                "duration_ms": {
+                  "Kind": "Const",
+                  "ConstValue": 2250.0,
+                  "Scale": 1.0
+                },
+                "target_mode": {
+                  "Kind": "Const",
+                  "ConstValue": 4.0,
+                  "Scale": 1.0
+                },
+                "template_id": {
+                  "Kind": "Const",
+                  "ConstValue": 90037020.0,
+                  "Scale": 1.0
+                }
+              },
+              "MaxExecutions": -1,
+              "CanBeInterrupted": true,
+              "RetryMaxRetries": 3
+            },
+            "Count": 1,
+            "MaxIterations": 1,
+            "Weight": 1.0,
+            "MaxExecutions": -1,
+            "CanBeInterrupted": true
+          },
+          {
+            "Kind": "Action",
+            "Action": {
+              "ActionId": 1483031378,
+              "Arity": 2,
+              "Args": {
+                "duration_ms": {
+                  "Kind": "Const",
+                  "ConstValue": 2250.0,
+                  "Scale": 1.0
+                },
+                "target_mode": {
+                  "Kind": "Const",
+                  "ConstValue": 4.0,
+                  "Scale": 1.0
+                },
+                "template_id": {
+                  "Kind": "Const",
+                  "ConstValue": 90037021.0,
                   "Scale": 1.0
                 }
               },

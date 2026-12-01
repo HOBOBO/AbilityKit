@@ -326,7 +326,13 @@ sequenceDiagram
 - model hash 不匹配时拒绝加载。
 - model policy 可以驱动 Shooter 训练环境完成 episode。
 
-MOBA 测试还证明共享 `AiModelPolicy` 边界可以驱动 MOBA 环境执行一步，但使用的是 delegate executor，不是磁盘模型产物。
+MOBA 通用策略一步测试使用 delegate executor；`ConsoleMobaEpisodeTests` 另用磁盘线性模型覆盖真实 1v1 敌方 Brain 的走位、规则施法和回退。
+
+**本地 MOBA 试跑**：`dotnet <Console.dll> --training-stdio [match.json] --enemy-movement-model <metadata.json> <model.json>`。仅对已启用的敌方模板行为树生效；未指定开关时继续使用规则 AI。`Reset` 完成前仍使用规则意图，模型从首个正式 `Step` 起才可覆盖非施法、非跟随帧的移动意图。离散输出不参与普攻、技能槽、目标或瞄准。产物拒绝和非法移动均回退规则，诊断写入 stderr，战斗运行故障不由模型回退捕获。
+
+**规则教师采样**：同一入口改用 `--enemy-movement-teacher`，不得与模型开关同时使用。仅成功的 `step` 回复增加 `enemyMovementTeacher` 和 `enemyMovementTeacherStatus`；采样关闭时协议不变。样本使用敌方 Brain 决策前的观测，标签读取该帧提交后的规则 `MoveInput`，包含停步 `(0, 0)`；不反推位移，也不把寻路、受击或冲刺后的位移当作标签。施法、跟随等模型不得覆盖的帧返回空样本并报告原因。按整局用不同种子拆分训练和验证；只训练移动轴，离散占位填 `0`。
+
+训练应使用 `moba.runtime-state.v1` 的默认编码（按实体 ID 排序、从决策角色视角编码，最多 8 个实体）和 `moba.input.v1`（2 个移动轴、1 个离散槽），并配对**决策前**观测与当前动作。当前 artifact v1 通过环境名 `moba`、模型 hash 和 `84/2/1` 维度校验，不验证同维异义的编码；不要混用不同归一化或排序方案。该接入不面向 Unity、联机状态同步或帧同步回滚。
 
 ### 6.3 证据边界
 
@@ -336,9 +342,13 @@ MOBA 测试还证明共享 `AiModelPolicy` 边界可以驱动 MOBA 环境执行�
 C# rollout -> Python dataset/model/metadata -> C# LoadArtifact -> environment episode
 ```
 
-因此当前证据可以证明格式字段兼容，尚不能证明跨进程完整流水线在每次变更后自动回归。
+因此，当前 C# 门禁独立验证加载到对局执行，但跨进程完整流水线尚未在每次变更后自动回归。
 
 2026-08-16 本地复核中，Python 离线训练测试 `6/6`、C# 推理测试 `7/7` 通过。它们没有改变上述边界：两侧仍各自构造测试数据，本轮没有生成并提交 canonical fixture，也没有执行跨进程完整训练后加载的 CI 链。
+
+2026-11-27，本地已跑通真实 Console 采样、Python 训练、C# 加载及敌方走位（6 局、192 条样本；5 组固定输入跨语言最大绝对误差小于 `2e-7`）。这证明接线可用，不证明模型优于规则，也不等于 CI 门禁。
+
+同日冻结该产物，在本地 Console 对七英雄、1/6/18 级、三种初始距离和两种对手做同种子配对留出，完成 252 对、504 局。以最大生命值归一化的观察 HP 下降为代理，模型组输出比规则组少 4.22 个百分点，未达 `+1 pp` 门槛；126 个场景中有 12 个承伤超过 `+3 pp` 上限，最差为 `+27.87 pp`。因此保留规则默认与试验开关。证据：`local/Logs/moba-training/20261127-204319-enemy-movement-holdout/full/summary.json`。本地留出不作为 CI 门禁，也不覆盖 Unity 或联机同步。
 
 ---
 

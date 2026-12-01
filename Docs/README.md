@@ -7,7 +7,17 @@
 | 需求 | 入口 | 以什么为准 |
 | --- | --- | --- |
 | 查框架能力、模块边界与当前证据 | [设计文档总索引](design/00-index.md) | `Docs/design/` 的对应权威章节；当前行为以源码和可复现证据核对 |
-| 上手示例 | [Tiny 教程](tutorials/tiny/00-从这里开始.md)、[示例设计入口](design/09-ImplementationExamples/) | 按各示例与教程区分框架能力和示例策略 |
+| 上手示例 | [Tiny 教程](tutorials/tiny/00-从这里开始.md)、[Shooter 联机接入](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Documentation~/Multiplayer.md)、[Shooter 本地验收](../Unity/Packages/com.abilitykit.demo.shooter.editor/Documentation~/README.md)、[示例设计入口](design/09-ImplementationExamples/) | 按各示例与教程区分框架能力和示例策略 |
+| 启动或排查本地服务端 | [Orleans 本地使用指南](../Server/Orleans/README.md)、[启动顺序与健康语义](design/12-ServerArchitecture/01-OrleansRuntimeAndDeployment.md#51-本地启动顺序与健康语义) | 实际启动 profile、脚本和健康端点；健康响应不等于联机验收 |
+| 开发或排查 Admin 后台 | [Admin Console 使用指南](../Server/AdminConsole/README.md)、[会话校验与部署边界](design/12-ServerArchitecture/03-WebAdminConsoleDesign.md#63-会话校验与部署边界) | Vite 代理和 Gateway 静态托管分开；业务会话不等于管理员授权 |
+| 确认房间如何进入战斗 | [开战入口与可观察结果](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#31-开战入口与可观察结果) | 区分兼容直启、正式加载、服务端提交和客户端首次基线 |
+| 排查 `Start Match` 不可用或被拒绝 | [大厅开战前置](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#32-大厅开战前置与拒绝条件) | 分开核对大厅按钮、玩法准备与服务端准入 |
+| 排查加载取消或重开 | [服务端取消与代次](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#511-取消加载与重开)、[Shooter 操作](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Documentation~/Multiplayer.md#取消加载与重开)、[MOBA 操作](../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Documentation~/Usage.md#取消加载与重开) | 核对服务端阶段、成员界面及新轮次上报，不复用旧完成 |
+| 排查中途加入与断线重连 | [房间成员、连接与战斗恢复](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#8-late-join-与-reconnect) | 恢复房间不等于恢复战斗流；按同步模式检查基线或权威帧 |
+| 排查退出、关房或资源回收 | [退出、关闭与遗弃回收](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#83-退出关闭与遗弃回收) | 分别检查成员、映射、房间目录与存储，以及 Battle/FrameSync 宿主 |
+| 确认结算和退场完成到哪一步 | [战斗终局、结果投递与退场](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#84-战斗终局结果投递与退场) | 分开核对权威终局、客户端结果、会话退出与服务端释放 |
+| 在示例中离场、重连或排查恢复 | [Shooter 离场与恢复](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Documentation~/Multiplayer.md#离开房间或返回-starter)、[MOBA 多人离场与恢复](../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Documentation~/Usage.md#多人离场与恢复) | 先区分大厅离房与战斗本地退出；Shooter 看权威全量应用，MOBA SettledFrame 看权威帧追齐 |
+| 确认示例能否观战 | [观战订阅与参战身份](design/12-ServerArchitecture/02-GatewayRoomBattleFlow.md#85-观战订阅与参战身份) | 区分大厅入口、只读订阅、晚加入与原成员重连 |
 | 安装包、查 API 或编辑器用法 | [Unity 包文档索引](../Unity/Packages/README.md) → 包根 `README.md` → `Documentation~/`（旧包可能仍在 `Document/`） | 包内负责独立接入与使用契约；顶层负责跨包设计和仓库级指南。详见[包文档分工](design/10-EngineeringQuality/10-FrameworkPackageEngineeringStandards.md#6-文档的权威来源) |
 | 找工具、运行或新增测试 | [工具入口](../tools/README.md)、[测试门禁与批量回归规范](AbilityKit测试门禁与批量回归规范.md) | 实际脚本、测试工程和 gate 配置；运行产物与测试基线分开 |
 | 查实施范围、待确认问题和历史决策 | [实施计划与决策记录](../plans/README.md) | 明确确认的方案范围；当前行为仍看对应设计、源码和验收证据 |

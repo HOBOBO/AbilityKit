@@ -15,13 +15,105 @@ namespace AbilityKit.Combat.Projectile
         private IProjectileSchedulePatternResolver _schedulePatternResolver;
 
         /// <summary>
+        /// 已提交刻的区域物理状态和分配进度；不含待交付通知或活动弹体。
+        /// </summary>
+        public sealed class LocalAreaCut
+        {
+            internal readonly AreaWorldSnapshot Areas;
+            internal readonly ProjectileWorldSnapshotPayload IdleProjectileState;
+            internal readonly int NextScheduleId;
+            internal readonly Dictionary<int, int> ActorByCollider;
+
+            internal LocalAreaCut(AreaWorldSnapshot areas, ProjectileWorldSnapshotPayload idleProjectileState,
+                int nextScheduleId, Dictionary<int, int> actorByCollider)
+            {
+                Areas = areas;
+                IdleProjectileState = idleProjectileState;
+                NextScheduleId = nextScheduleId;
+                ActorByCollider = actorByCollider;
+            }
+        }
+
+        /// <summary>
+        /// 同刻捕获物理区域，核对业务区域名单并将物理成员绑定到调用方的稳定角色身份。
+        /// </summary>
+        public LocalAreaCut CaptureLocalAreaCut(FrameIndex frame,
+            IReadOnlyDictionary<int, (int Owner, int LayerMask, long RootContext, int? ClaimGroup)> metadataByArea,
+            IReadOnlyDictionary<int, int> actorByCollider, Predicate<int> hasActor)
+        {
+            ValidateLocalAreaBoundary();
+            var areas = _areas.CaptureState(frame.Value);
+            if (frame.Value < 0 || areas.Items.Length != metadataByArea.Count)
+                throw new InvalidOperationException("区域物理名单与业务元数据不匹配。");
+            var groups = areas.Groups.ToDictionary(group => group.GroupId);
+            var bindings = new Dictionary<int, int>();
+            foreach (var area in areas.Items)
+            {
+                if (!metadataByArea.TryGetValue(area.Id, out var metadata) || metadata.Owner != area.OwnerId ||
+                    metadata.LayerMask != area.LayerMask || !hasActor(metadata.Owner) ||
+                    (area.FollowOwner != 0 && !hasActor(area.FollowActorId)))
+                    throw new InvalidOperationException("区域物理身份或跟随角色未覆盖。");
+                if (metadata.ClaimGroup.HasValue != (area.GroupId != 0) ||
+                    (metadata.ClaimGroup.HasValue && (!groups.TryGetValue(area.GroupId, out var group) ||
+                        group.GroupKey != metadata.ClaimGroup.Value || group.RootContextId != metadata.RootContext)))
+                    throw new InvalidOperationException("区域物理认领组与业务元数据不匹配。");
+                foreach (var collider in area.Overlaps) Bind(collider);
+                foreach (var sample in area.Samples) Bind(sample.ColliderId);
+            }
+            foreach (var group in areas.Groups)
+                foreach (var actor in group.ClaimedTargets)
+                    if (!hasActor(actor)) throw new InvalidOperationException("区域认领角色未覆盖。");
+            return new LocalAreaCut(areas, _world.CaptureState(frame), _nextScheduleId, bindings);
+
+            void Bind(int collider)
+            {
+                if (!actorByCollider.TryGetValue(collider, out var actor) || !hasActor(actor))
+                    throw new InvalidOperationException("区域物理成员没有稳定身份。");
+                bindings[collider] = actor;
+            }
+        }
+
+        /// <summary>
+        /// 在空候选中按候选自己的碰撞体 ID 恢复成员，不重新触发区域通知。
+        /// </summary>
+        public void RestoreLocalAreaCut(FrameIndex frame, LocalAreaCut cut, IReadOnlyDictionary<int, int> colliderByActor)
+        {
+            ValidateLocalAreaBoundary();
+            if (cut == null || cut.Areas.Frame != frame.Value || !_areas.IsUnused || _nextScheduleId != 1)
+                throw new InvalidOperationException("区域截面与候选刻或服务生命周期不匹配。");
+            var bindings = new Dictionary<int, int>(cut.ActorByCollider.Count);
+            var targets = new HashSet<int>();
+            foreach (var entry in cut.ActorByCollider)
+            {
+                if (!colliderByActor.TryGetValue(entry.Value, out var target) || target <= 0 || !targets.Add(target))
+                    throw new InvalidOperationException("候选缺少区域成员的唯一物理绑定。");
+                bindings.Add(entry.Key, target);
+            }
+            _areas.ImportState(cut.Areas, bindings);
+            _world.ImportState(in cut.IdleProjectileState, exactLocalLifetime: true);
+            _nextScheduleId = cut.NextScheduleId;
+        }
+
+        private void ValidateLocalAreaBoundary()
+        {
+            if (ActiveCount != 0 || _schedules.Count != 0 || PendingNotificationCount != 0)
+                throw new InvalidOperationException("区域截面不覆盖活动弹体、未来发射或未消费的物理通知。");
+        }
+
+        /// <summary>
         /// 无发射任务的零枚或单枚直线弹体截面；保留精确的弹体与过滤器分配进度。
         /// </summary>
         public sealed class LocalFlightCut
         {
             internal readonly ProjectileWorldSnapshotPayload State;
 
-            internal LocalFlightCut(in ProjectileWorldSnapshotPayload state) => State = state;
+            internal readonly bool FirstHit;
+
+            internal LocalFlightCut(in ProjectileWorldSnapshotPayload state, bool firstHit)
+            {
+                State = state;
+                FirstHit = firstHit;
+            }
 
             /// <summary>
             /// 空截面没有弹体 ID；该事实独立于发射输入是否终结。
@@ -39,22 +131,46 @@ namespace AbilityKit.Combat.Projectile
         /// 并独立覆盖玩法对象名单、发射来源、世界时钟及其它领域状态。零掩码不表示禁用碰撞。
         /// </summary>
         public LocalFlightCut CaptureLocalFlightCut(FrameIndex frame, int isolatedCollisionMask,
-            Predicate<IProjectileHitFilter>? validateFilter = null, int ownerColliderId = 0)
+            Predicate<IProjectileHitFilter>? validateFilter = null, int ownerColliderId = 0) =>
+            CaptureLocalStraightFlight(frame, isolatedCollisionMask, validateFilter, ownerColliderId, firstHit: false);
+
+        /// <summary>
+        /// 在帧末捕获尚未命中、首次命中即退出的单枚直线弹体，或通知已消费后的空截面。
+        /// 调用方负责校验两边的目标碰撞绑定、玩法依赖及输出隔离；截面不携带命中通知。
+        /// </summary>
+        public LocalFlightCut CaptureLocalFirstHitFlightCut(FrameIndex frame, int collisionMask,
+            Predicate<IProjectileHitFilter>? validateFilter = null, int ownerColliderId = 0) =>
+            CaptureLocalStraightFlight(frame, collisionMask, validateFilter, ownerColliderId, firstHit: true);
+
+        private LocalFlightCut CaptureLocalStraightFlight(FrameIndex frame, int collisionMask,
+            Predicate<IProjectileHitFilter>? validateFilter, int ownerColliderId, bool firstHit)
         {
             ValidateLocalFlightBoundary();
             var state = _world.CaptureState(frame, validateFilter ?? RejectCustomLocalFilter);
-            ValidateLocalFlightState(in state, frame, isolatedCollisionMask, ownerColliderId);
-            return new LocalFlightCut(in state);
+            ValidateLocalFlightState(in state, frame, collisionMask, ownerColliderId);
+            return new LocalFlightCut(in state, firstHit);
         }
 
         /// <summary>
         /// 将匹配帧的截面静默导入空候选服务；不调用发射入口，不产生出生或退出通知。
         /// </summary>
         public void RestoreLocalFlightCut(FrameIndex frame, LocalFlightCut cut, int isolatedCollisionMask,
-            IProjectileHitFilter? reboundFilter = null, int ownerColliderId = 0)
+            IProjectileHitFilter? reboundFilter = null, int ownerColliderId = 0) =>
+            RestoreLocalStraightFlight(frame, cut, isolatedCollisionMask, reboundFilter, ownerColliderId, firstHit: false);
+
+        /// <summary>
+        /// 将首次命中截面静默装入空候选。仅由后续正式物理 Tick 计算命中，不补发历史通知。
+        /// </summary>
+        public void RestoreLocalFirstHitFlightCut(FrameIndex frame, LocalFlightCut cut, int collisionMask,
+            IProjectileHitFilter? reboundFilter = null, int ownerColliderId = 0) =>
+            RestoreLocalStraightFlight(frame, cut, collisionMask, reboundFilter, ownerColliderId, firstHit: true);
+
+        private void RestoreLocalStraightFlight(FrameIndex frame, LocalFlightCut cut, int isolatedCollisionMask,
+            IProjectileHitFilter? reboundFilter, int ownerColliderId, bool firstHit)
         {
             if (cut == null) throw new ArgumentNullException(nameof(cut));
             ValidateLocalFlightBoundary();
+            if (cut.FirstHit != firstHit) throw new InvalidOperationException("飞行截面与恢复模式不一致。");
             if (ActiveCount != 0) throw new InvalidOperationException("只允许将弹体截面导入空候选服务。");
             ValidateLocalFlightState(in cut.State, frame, isolatedCollisionMask, ownerColliderId);
             if (cut.RequiresFilter != (reboundFilter != null))
@@ -67,14 +183,14 @@ namespace AbilityKit.Combat.Projectile
         private void ValidateLocalFlightBoundary()
         {
             if (_schedules.Count != 0 || _nextScheduleId != 1 || !_areas.IsUnused || PendingNotificationCount != 0 || ActiveCount > 1)
-                throw new InvalidOperationException("无命中弹体截面不覆盖调度、区域、待消费通知或多枚弹体。");
+                throw new InvalidOperationException("本地弹体截面不覆盖调度、区域、待消费通知或多枚弹体。");
         }
 
         private static void ValidateLocalFlightState(in ProjectileWorldSnapshotPayload state, FrameIndex frame, int isolatedCollisionMask,
             int ownerColliderId)
         {
             if (frame.Value < 0 || isolatedCollisionMask == 0 || (isolatedCollisionMask & (isolatedCollisionMask - 1)) != 0)
-                throw new InvalidOperationException("弹体截面需要明确指定一个不参与碰撞的层。");
+                throw new InvalidOperationException("本地弹体截面必须明确指定单一碰撞层。");
             ProjectileWorld.ValidateState(in state, frame);
             if (state.Items.Length == 0) return;
             var flight = state.Items[0];
@@ -88,7 +204,7 @@ namespace AbilityKit.Combat.Projectile
                 flight.IsReturning != 0 || flight.IsSuspended != 0 || flight.MaxDistanceResponse != ProjectileMaxDistanceResponse.Exit ||
                 flight.LifetimeFramesLeft < 0 || flight.LifetimeFramesLeft == int.MaxValue || flight.DistanceLeftRaw <= 0 ||
                 flight.SpeedRaw <= 0)
-                throw new InvalidOperationException("弹体不符合无碰撞、有限寿命、无派生直线飞行的截面范围。");
+                throw new InvalidOperationException("弹体不符合尚未命中、有限寿命、无派生直线飞行的截面范围。");
         }
 
         /// <summary>
@@ -139,15 +255,19 @@ namespace AbilityKit.Combat.Projectile
             return payload;
         }
 
-        internal static ProjectileServiceRollbackPayload ReadRollbackSnapshot(FrameIndex frame, byte[] payload)
+        internal static ProjectileServiceRollbackPayload ReadRollbackSnapshot(FrameIndex frame, byte[] payload) =>
+            ReadRollbackSnapshot(frame, payload, out _, out _);
+
+        private static ProjectileServiceRollbackPayload ReadRollbackSnapshot(FrameIndex frame, byte[] payload,
+            out ProjectileWorldSnapshotPayload physical, out AreaWorldSnapshot areas)
         {
             if (payload == null || payload.Length == 0)
                 throw new InvalidOperationException("Missing projectile service rollback payload.");
             var snapshot = MemoryPackSerializer.Deserialize<ProjectileServiceRollbackPayload>(payload);
             if (snapshot.Version != 2)
                 throw new InvalidOperationException($"Unsupported projectile service snapshot version {snapshot.Version}; rebuild checkpoint.");
-            var physical = ProjectileWorld.ReadRollbackSnapshot(snapshot.Projectiles, frame);
-            AreaWorld.ReadRollbackSnapshot(snapshot.Areas, frame.Value);
+            physical = ProjectileWorld.ReadRollbackSnapshot(snapshot.Projectiles, frame);
+            areas = AreaWorld.ReadRollbackSnapshot(snapshot.Areas, frame.Value);
             if (snapshot.NextScheduleId <= 0 || snapshot.Schedules == null || snapshot.Filters == null)
                 throw new InvalidOperationException("Missing schedule roster or allocator.");
             var ids = new HashSet<int>();
@@ -188,14 +308,13 @@ namespace AbilityKit.Combat.Projectile
 
         void IRollbackStatePreflightProvider.ValidateImport(FrameIndex frame, byte[] payload)
         {
-            var snapshot = ReadRollbackSnapshot(frame, payload);
-            ValidateDependencies(in snapshot);
+            var snapshot = ReadRollbackSnapshot(frame, payload, out var physical, out _);
+            ValidateDependencies(in snapshot, in physical);
         }
 
-        private void ValidateDependencies(in ProjectileServiceRollbackPayload snapshot)
+        private void ValidateDependencies(in ProjectileServiceRollbackPayload snapshot, in ProjectileWorldSnapshotPayload physical)
         {
-            var projectiles = ProjectileWorld.ReadRollbackSnapshot(snapshot.Projectiles);
-            _world.ValidateRollbackDependencies(in projectiles);
+            _world.ValidateRollbackDependencies(in physical);
             foreach (var s in snapshot.Schedules)
             {
                 var baseSpawn = s.BaseSpawn.Restore(null, 0);
@@ -208,6 +327,7 @@ namespace AbilityKit.Combat.Projectile
 
         /// <summary>
         /// 静默替换物理及任务名单、顺序、游标和分配器；恢复过程不发射或重放通知。
+        /// 解析、策略构造与过滤器重绑在写入服务前完成；不提供跨 Provider 事务。
         /// 空载荷维持清空语义；非空载荷只接受具备任务状态的版本 2。
         /// </summary>
         public void ImportRollback(FrameIndex frame, byte[] payload)
@@ -221,8 +341,8 @@ namespace AbilityKit.Combat.Projectile
             }
             else
             {
-                var snapshot = ReadRollbackSnapshot(frame, payload);
-                ValidateDependencies(in snapshot);
+                var snapshot = ReadRollbackSnapshot(frame, payload, out var physical, out var areas);
+                ValidateDependencies(in snapshot, in physical);
                 var restored = new ScheduledEmit[snapshot.Schedules.Length];
                 /*
                  * 策略先准备，禁止通过 GetPattern 或 Build 猜回任务。
@@ -240,16 +360,14 @@ namespace AbilityKit.Combat.Projectile
                     restored[i] = new ScheduledEmit(new ProjectileScheduleId(s.Id), pattern, provider,
                         default, s.NextFrame, s.IntervalFrames, s.Remaining);
                 }
-                _world.ImportRollback(frame, snapshot.Projectiles);
-                _areas.ImportRollback(snapshot.Areas);
-                var physicalKeys = new HashSet<int>();
-                foreach (var p in ProjectileWorld.ReadRollbackSnapshot(snapshot.Projectiles).Items)
-                    if (p.HitFilterKey > 0) physicalKeys.Add(p.HitFilterKey);
+                var preparedPhysical = _world.PrepareRollbackState(in physical);
                 var filters = new IProjectileHitFilter[snapshot.Filters.Length];
+                var replaceBindings = new bool[filters.Length];
                 for (var i = 0; i < filters.Length; i++)
                 {
-                    var f = snapshot.Filters[i];
-                    filters[i] = _world.RestoreScheduleHitFilter(f.Key, f.Data, physicalKeys.Contains(f.Key));
+                    var descriptor = snapshot.Filters[i];
+                    filters[i] = _world.PrepareScheduleHitFilter(descriptor.Key, descriptor.Data, in preparedPhysical,
+                        out replaceBindings[i]);
                 }
                 for (var i = 0; i < restored.Length; i++)
                 {
@@ -257,6 +375,10 @@ namespace AbilityKit.Combat.Projectile
                     restored[i].BaseSpawn = s.BaseSpawn.Restore(s.FilterIndex < 0 ? null : filters[s.FilterIndex],
                         s.FilterIndex < 0 ? 0 : snapshot.Filters[s.FilterIndex].Key);
                 }
+                _world.CommitRollbackState(in preparedPhysical);
+                _areas.ImportState(areas);
+                for (var i = 0; i < filters.Length; i++)
+                    if (replaceBindings[i]) _world.CommitScheduleHitFilterBinding(snapshot.Filters[i].Key, filters[i]);
                 _schedules.Clear();
                 _schedules.AddRange(restored);
                 _nextScheduleId = snapshot.NextScheduleId;

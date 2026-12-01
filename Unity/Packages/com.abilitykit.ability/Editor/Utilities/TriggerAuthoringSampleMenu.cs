@@ -14,7 +14,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         private const string OutputFolder = "Assets/AbilityKit/TriggerAuthoringSamples";
         private const string OutputAssetPath = OutputFolder + "/TriggerEditorFeatureShowcase.asset";
 
-        [MenuItem("Tools/AbilityKit/Framework/Ability/触发器示例/创建功能展示模块")]
+        [MenuItem("Tools/AbilityKit/框架/能力/触发器示例/创建功能展示模块")]
         public static void CreateFeatureShowcaseModule()
         {
             var sourcePath = ResolveProjectPath(SampleSourcePath);

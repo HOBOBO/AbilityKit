@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3, "caseId": "summoner-flash-nearest-landing", "displayName": "闪现：墙内终点就近落墙外",
+  "tags": ["skill-presentation", "summoner"],
+  "sections": {
+    "settings": [
+      {"$type": "AbilityKit.BattleScenario.ExecutionSettingsBlock, AbilityKit.BattleScenario", "settleDurationMs": 400}
+    ],
+    "setup": [
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "caster", "heroId": 3001, "attributeTemplateId": 3001, "teamId": 1, "position": {"x": 0, "y": 0, "z": -6}, "playerId": "player_1"},
+      {"$type": "AbilityKit.BattleScenario.PlaceObstacleBlock, AbilityKit.BattleScenario", "id": "landing_wall", "shape": "box", "size": {"x": 2, "y": 4, "z": 8}, "position": {"x": 3.25, "y": 0, "z": -6}}
+    ],
+    "timeline": [
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 100, "action": "cast_skill", "actorAlias": "caster", "slot": 6, "position": {"x": 4, "y": 0, "z": -6}, "direction": {"x": 1, "y": 0, "z": 0}}
+    ],
+    "assertions": [
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "SkillCast", "configId": 6001, "maxCount": 1},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertStateBlock, AbilityKit.Demo.Moba.Environment", "alias": "caster", "property": "position", "expectedValue": "4.75,0,-6"}
+    ]
+  }
+}

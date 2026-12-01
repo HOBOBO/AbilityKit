@@ -77,12 +77,12 @@ namespace AbilityKit.Samples.Logic.Samples.Targeting
 
             Log("示例 1: 查找距离 Entity 1 最近的 3 个目标");
             var results1 = new List<EntityId>();
-            var query1 = SearchPipelineBuilder.Create()
-                .From(new AllEntitiesProvider(new[] { 1, 2, 3, 4, 5 }))
-                .Filter(new CircleShapeRule(new Vec2(0f, 0f), 100f))
-                .ScoreBy(new DistanceToEntityScorer(new EntityId(1)))
-                .Take(3)
-                .Build();
+            using var nearest = SearchPipelineBuilder.Create();
+            nearest.From(new AllEntitiesProvider(new[] { 1, 2, 3, 4, 5 }));
+            nearest.Filter(new CircleShapeRule(new Vec2(0f, 0f), 100f));
+            nearest.ScoreBy(new DistanceToEntityScorer(new EntityId(1)));
+            nearest.Take(3);
+            var query1 = nearest.Build();
 
             engine.SearchIds(in query1, context, results1);
             Log($"  结果: {FormatIds(results1)}");
@@ -90,11 +90,11 @@ namespace AbilityKit.Samples.Logic.Samples.Targeting
 
             Log("示例 2: 查找 Entity 1 周围 10 范围内的所有目标");
             var results2 = new List<EntityId>();
-            var query2 = SearchPipelineBuilder.Create()
-                .From(new AllEntitiesProvider(new[] { 1, 2, 3, 4, 5 }))
-                .Filter(new CircleShapeRule(new Vec2(0f, 0f), 10f))
-                .Take(10)
-                .Build();
+            using var withinRadius = SearchPipelineBuilder.Create();
+            withinRadius.From(new AllEntitiesProvider(new[] { 1, 2, 3, 4, 5 }));
+            withinRadius.Filter(new CircleShapeRule(new Vec2(0f, 0f), 10f));
+            withinRadius.Take(10);
+            var query2 = withinRadius.Build();
 
             engine.SearchIds(in query2, context, results2);
             Log($"  结果: {FormatIds(results2)}");
@@ -102,12 +102,12 @@ namespace AbilityKit.Samples.Logic.Samples.Targeting
 
             Log("示例 3: 使用扇形选择器");
             var results3 = new List<EntityId>();
-            var query3 = SearchPipelineBuilder.Create()
-                .From(new AllEntitiesProvider(new[] { 1, 2, 3, 4, 5 }))
-                .Filter(new SectorShapeRule(new Vec2(0f, 0f), Vec2.Up, 15f, 60f))
-                .Select(new TopKByScoreSelector())
-                .Take(10)
-                .Build();
+            using var withinSector = SearchPipelineBuilder.Create();
+            withinSector.From(new AllEntitiesProvider(new[] { 1, 2, 3, 4, 5 }));
+            withinSector.Filter(new SectorShapeRule(new Vec2(0f, 0f), Vec2.Up, 15f, 60f));
+            withinSector.Select(new TopKByScoreSelector());
+            withinSector.Take(10);
+            var query3 = withinSector.Build();
 
             engine.SearchIds(in query3, context, results3);
             Log($"  结果: {FormatIds(results3)} (前向 60 度扇形)");

@@ -1,6 +1,9 @@
 # Shooter 验收外壳绑定说明（Unity 薄层）
 
-本说明描述 Unity 端如何作为「验收外壳」绑定到纯 C# 验收抽象 [`ShooterAcceptanceLab`](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Synchronization/ShooterAcceptanceLab.cs#L1)。核心同步逻辑与多模式/多网络环境的组合已由 xUnit 全量覆盖，Unity 端只负责「选择 + 驱动 + 可视化」，不持有任何同步规则。
+> 文档类型：仓库验收与绑定指南
+> 核校状态：部分核校（2026-11-27，仅本地矩阵、Editor 入口和批处理边界）；其余代码片段为绑定示意，不代表当前窗口实现或全链路实测。
+
+本页维护仓库批处理、验收层次及自定义外壳的绑定说明。按包使用请读 [Editor 本地验收](../Unity/Packages/com.abilitykit.demo.shooter.editor/Documentation~/README.md)或 [View Runtime 验收 API](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Documentation~/README.md)。目录矩阵复用纯 C# 验收，不代表所有同步逻辑已被测试覆盖。
 
 ## 1. 抽象边界
 
@@ -12,7 +15,7 @@
 - [`ShooterAcceptanceSession`](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Synchronization/ShooterAcceptanceLab.cs#L1)：暴露 `Runtime`/`Presentation` 供渲染，`Run(...)` 走框架 `DemoHarnessRunner` 返回四态结果与指标；`ApplyNetwork(...)` 运行时改网络；`CompareWorlds()` 计算预测/权威差异。
 - [`ShooterSveltoGameplayBenchmarkProfiles`](../Unity/Packages/com.abilitykit.demo.shooter.runtime/Runtime/Domain/Gameplay/Scenario/ShooterSveltoGameplayBenchmark.cs)：高实体批量 ECS/Svelto 基准入口，用于把 Shooter 作为性能范式样例，而不是只作为同步样例。
 
-Unity 端**只依赖以上三者**，不引用任何 `ShooterClient*SyncController` 具体类型。
+本地矩阵窗口通过 Editor 自动化入口访问这套纯 C# 验收接口；不应由外壳重新实现同步规则。远程连接、宿主观察和场景表现是其他路径，不由本页的本地矩阵覆盖。
 
 ## 2. 下拉菜单绑定
 
@@ -113,10 +116,10 @@ foreach (var d in comparison.Divergences)
 
 ```csharp
 var results = ShooterAcceptanceLab.RunCatalogMatrix();
-// results: 每个 (实现模式 × 网络环境) 一行四态结果，等价于手动点完整张验收矩阵。
+// results: 每个（可运行模板 × 模拟网络预设）一条结果，包含状态和原因。
 ```
 
-该方法与 [`ShooterAcceptanceLabTests`](../src/AbilityKit.Demo.Shooter.Runtime.Tests/Client/ShooterAcceptanceLabTests.cs#L1) 中 `RunCatalogMatrixCoversEveryImplementedModeAndNetwork` 用例同源，保证 Unity 看到的结论与 CI 一致。
+[`ShooterAcceptanceLabTests`](../src/AbilityKit.Demo.Shooter.Runtime.Tests/Client/ShooterAcceptanceLabTests.cs) 中的 `RunCatalogMatrixReturnsBatchResultWithEveryImplementedModeAndNetwork` 对同一方法执行两步契约检查；Editor 自动化入口使用默认 `DefaultStepCount`，不能以两步检查替代 Unity 批处理实测。
 
 正式矩阵入口用于 UI 展示每个模式的验收边界：
 
@@ -127,13 +130,7 @@ foreach (var row in ShooterAcceptanceCatalog.SyncModeMatrix.Rows)
 }
 ```
 
-当前矩阵固定覆盖三类路径：
-
-| 模板 | 同步语义 | 验收重点 |
-|------|----------|----------|
-| `predict-rollback-authority` | 本地预测 + 回滚对账 | 预测回滚、快照覆盖、确定性重放 |
-| `authoritative-interpolation-presentation` | 服务器权威 + 远端插值 | 延迟播放缓冲、表现收敛、客户端开火不落权威状态 |
-| `hybrid-hero-prediction` | 本地英雄预测 + 远端插值 | 本地追帧、远端插值、全量快照恢复 |
+模板范围以源码 `SyncModeMatrix.Rows` 的 `IsRunnable` 为准；可运行的实验项会执行，保留项不进入矩阵。同一个同步模型可以有多个模板，不应固定枚举三类模式或按模型去重。
 
 ## 7. ECS/Svelto 基准入口
 
@@ -156,7 +153,7 @@ var result = ShooterSveltoGameplayBenchmark.Run(runner, in profile);
 
 ### Unity 自动化验收
 
-交互入口为 `Tools/AbilityKit/Demos/Shooter/Shooter Demo` →「验收规格」→「运行完整验收矩阵」。在编辑模式且没有运行演示时可执行；窗口显示通过或失败摘要，逐项结果见 Console。此操作不连接窗口中配置的服务器，也不写场景或资产。
+交互步骤与按钮禁用条件见 [Editor 本地验收](../Unity/Packages/com.abilitykit.demo.shooter.editor/Documentation~/README.md)。目录矩阵不会连接窗口中配置的服务器，也不写场景或资产。
 
 Unity 批处理或 CI 继续使用 [`ShooterAcceptanceAutomation.RunCatalogMatrixOrThrow()`](../Unity/Packages/com.abilitykit.demo.shooter.editor/Editor/Windows/ShooterAcceptanceAutomation.cs)，方法名不变。以下命令从仓库根目录运行：
 
@@ -166,14 +163,14 @@ New-Item -ItemType Directory -Path $logDir | Out-Null
 Unity.exe -batchmode -quit -projectPath Unity -executeMethod AbilityKit.Demo.Shooter.Editor.Windows.ShooterAcceptanceAutomation.RunCatalogMatrixOrThrow -logFile (Join-Path $logDir 'Editor.log')
 ```
 
-窗口与批处理共用 [`ShooterAcceptanceLab.RunCatalogMatrix()`](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Synchronization/ShooterAcceptanceLab.cs) 和原有失败判定：只要有场景未完成，或存在 `Failed` / `Unsupported`，执行器即抛出异常。窗口捕获并显示失败，批处理保留失败退出行为。需要自定义步数、步长或种子的 C# 调用仍可使用参数化重载。
+执行前关闭占用同一 `Unity/` 工程的 Editor；不要在同一工程目录同时启动 GUI 和批处理。检查进程退出码和 `Editor.log` 中的 `Shooter acceptance matrix:`，没有该摘要不能认定入口执行成功。全部组合必须为 `Completed`（`Degraded` 也算未完成）；窗口显示失败，批处理保留失败退出。C# 调用可用参数化重载。真实 Gateway、兼容和多进程验收使用各自的仓库 gate，不用此本地矩阵替代。
 
 ## 9. 扩展新同步模式的接入点
 
-新增模式时，纯 C# 层改三处即可，Unity 端零改动：
+新增模式时，先核对纯 C# 控制器、目录与模板，不能仅凭 UI 可见就认定已支持：
 
 1. 在 [`ShooterClientSyncControllerFactory.Create`](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Synchronization/ShooterClientSyncControllerFactory.cs#L37) 增加对应 `case`。
 2. 在 [`ShooterAcceptanceCatalog.SyncModes`](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Synchronization/ShooterAcceptanceLab.cs#L1) 增加一项并置 `implemented: true`。
 3. 在 [`ShooterAcceptanceCatalog.SyncTemplates`](../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Synchronization/ShooterAcceptanceLab.cs#L1) 增加模板，并让 `SyncModeMatrix` 产出对应验收准则。
 
-下拉菜单、Session 装配、矩阵冒烟、对比模式、验收准则说明会自动纳入该模式。
+本地目录会纳入可运行模板；远程启动、协议兼容或表现支持须沿各自真实消费路径验证，不由目录注册自动获得。

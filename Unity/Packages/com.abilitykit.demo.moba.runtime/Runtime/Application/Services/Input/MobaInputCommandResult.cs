@@ -50,6 +50,10 @@ namespace AbilityKit.Demo.Moba.Services
         public readonly int SkillPhase;
         public readonly int TargetActorId;
         public readonly MobaSkillCastRuntimeHandle SkillRuntimeHandle;
+        /// <summary>
+        /// 技能处理器返回的失败，不用于推断帧是否已提交。
+        /// </summary>
+        public MobaSkillCastFailure SkillFailure { get; }
         internal readonly bool IsDuplicate;
         private readonly bool _isDefinitiveSkillInputRejection;
 
@@ -93,14 +97,14 @@ namespace AbilityKit.Demo.Moba.Services
             int targetActorId = 0,
             MobaSkillCastRuntimeHandle skillRuntimeHandle = default)
             : this(succeeded, failureCode, message, playerId, actorId, opCode,
-                diagnosticCommandId, skillSlot, skillPhase, targetActorId, skillRuntimeHandle, false, false)
+                diagnosticCommandId, skillSlot, skillPhase, targetActorId, skillRuntimeHandle, false, false, default)
         {
         }
 
         private MobaInputCommandResult(bool succeeded, MobaInputCommandFailureCode failureCode, string message,
             string playerId, int actorId, int opCode, long diagnosticCommandId, int skillSlot, int skillPhase,
             int targetActorId, MobaSkillCastRuntimeHandle skillRuntimeHandle, bool isDuplicate,
-            bool isDefinitiveSkillInputRejection)
+            bool isDefinitiveSkillInputRejection, MobaSkillCastFailure skillFailure)
         {
             Succeeded = succeeded;
             FailureCode = failureCode;
@@ -115,13 +119,14 @@ namespace AbilityKit.Demo.Moba.Services
             SkillRuntimeHandle = skillRuntimeHandle;
             IsDuplicate = isDuplicate;
             _isDefinitiveSkillInputRejection = isDefinitiveSkillInputRejection;
+            SkillFailure = skillFailure;
         }
 
         public MobaInputCommandResult WithDiagnosticCommandId(long commandId)
         {
             return new MobaInputCommandResult(Succeeded, FailureCode, Message, PlayerId, ActorId,
                 OpCode, commandId, SkillSlot, SkillPhase, TargetActorId, SkillRuntimeHandle, IsDuplicate,
-                _isDefinitiveSkillInputRejection);
+                _isDefinitiveSkillInputRejection, SkillFailure);
         }
 
         public MobaInputCommandResult WithSkillDiagnostic(int slot, int phase, int targetActorId,
@@ -129,18 +134,19 @@ namespace AbilityKit.Demo.Moba.Services
         {
             return new MobaInputCommandResult(Succeeded, FailureCode, Message, PlayerId, ActorId,
                 OpCode, DiagnosticCommandId, slot, phase, targetActorId, runtimeHandle, IsDuplicate,
-                _isDefinitiveSkillInputRejection);
+                _isDefinitiveSkillInputRejection, SkillFailure);
         }
 
         internal MobaInputCommandResult WithSkillInputRejection(in MobaSkillInputHandleResult result) =>
             new MobaInputCommandResult(Succeeded, FailureCode, Message, PlayerId, ActorId, OpCode,
                 DiagnosticCommandId, SkillSlot, SkillPhase, TargetActorId, SkillRuntimeHandle, IsDuplicate,
-                !Succeeded && FailureCode == MobaInputCommandFailureCode.SkillRejected && result.IsDefinitiveInputRejection);
+                !Succeeded && FailureCode == MobaInputCommandFailureCode.SkillRejected && result.IsDefinitiveInputRejection,
+                result.Failure);
 
         internal MobaInputCommandResult AsDuplicate() =>
             new MobaInputCommandResult(Succeeded, FailureCode, Message, PlayerId, ActorId,
                 OpCode, DiagnosticCommandId, SkillSlot, SkillPhase, TargetActorId, SkillRuntimeHandle, true,
-                _isDefinitiveSkillInputRejection);
+                _isDefinitiveSkillInputRejection, SkillFailure);
 
         public static MobaInputCommandResult Accepted(PlayerInputCommand command, int actorId = 0)
         {

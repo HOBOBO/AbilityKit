@@ -74,6 +74,17 @@ namespace AbilityKit.Game.Editor
         public static string[] DisplayNames => GroupNames;
         public static bool UseCompactNavigation(float windowWidth) => windowWidth < 620f;
 
+        internal static BattleDiagnosticSelection CreateObjectSelection(BattleDiagnosticSessionScope scope,
+            in BattleDiagnosticRuntimeObjectReference reference, int frame) =>
+            new BattleDiagnosticSelection(scope, BattleDiagnosticSelectionKind.RuntimeObject, reference.RuntimeId, frame,
+                ((long)reference.Kind << 32) | (uint)reference.Generation);
+
+        internal static BattleDiagnosticRuntimeObjectReference ObjectReference(in BattleDiagnosticSelection selection) =>
+            selection.Kind == BattleDiagnosticSelectionKind.RuntimeObject
+                ? BattleDiagnosticRuntimeObjectReference.Create((BattleDiagnosticRuntimeObjectKind)(selection.RelatedId >> 32),
+                    selection.Id, (int)(selection.RelatedId & int.MaxValue))
+                : default;
+
         /// <summary>
         /// 使用节点原始帧定位，不把浏览游标当作节点发生帧。
         /// </summary>

@@ -9,7 +9,7 @@ namespace AbilityKit.Combat.Projectile
     [WorldSystem(WorldSystemOrder.CoreBase + 2000 + WorldSystemOrder.Normal, Phase = WorldSystemPhase.Execute)]
     public sealed class ProjectileTickSystem : WorldSystemBase
     {
-        private readonly IProjectileService _projectiles;
+        private readonly IProjectileFrameDriver _projectiles;
         private readonly IWorldClock _clock;
         private readonly IFrameTime _frameTime;
         private int _fallbackFrame;
@@ -17,7 +17,9 @@ namespace AbilityKit.Combat.Projectile
         public ProjectileTickSystem(global::Entitas.IContexts contexts, IWorldResolver services)
             : base(contexts, services)
         {
-            _projectiles = services.Resolve<IProjectileService>();
+            _projectiles = services.TryResolve<IProjectileFrameDriver>(out var driver)
+                ? driver
+                : services.Resolve<IProjectileService>();
             _clock = services.Resolve<IWorldClock>();
             services.TryResolve<IFrameTime>(out _frameTime);
         }

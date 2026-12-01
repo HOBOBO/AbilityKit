@@ -1242,7 +1242,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             var executionContexts = new MobaExecutionContextRegistry();
             _damageExecutionContexts.Add(executionContexts);
             var damage = new MobaDamageService(actors, snapshots, rules, eventBus: eventBus, executionContexts: executionContexts);
-            var deaths = new MobaUnitDeathSubscriber(eventBus, entities);
+            var deaths = new MobaUnitDeathSubscriber(eventBus, entities, new AbilityKit.Ability.FrameSync.FrameTime());
             var lifecycle = new MobaUnitLifecycleService(actors, entities, deaths, damage);
             var dieCount = 0;
             using var dieSubscription = eventBus.Subscribe(

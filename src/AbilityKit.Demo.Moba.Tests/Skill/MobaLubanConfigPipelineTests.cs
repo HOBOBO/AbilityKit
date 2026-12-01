@@ -513,13 +513,15 @@ public sealed class MobaLubanConfigPipelineTests
         Assert.Equal(.6f, magicAttackRatio);
         Assert.True(levelTable.TryGetParameter(1, "maxHits", out var maxHits));
         Assert.Equal(4f, maxHits);
+        Assert.True(levelTable.TryGetParameter(1, "arcHeight", out var arcHeight));
+        Assert.Equal(1f, arcHeight);
 
         Assert.True(database.TryGetProjectile(32010101, out var projectile));
         Assert.Equal(ProjectileHitPolicyKind.Bounce, projectile.HitPolicyKind);
         Assert.Equal(4, projectile.HitsRemaining);
         Assert.Equal(6f, projectile.BounceSearchRadius);
-        Assert.Equal(1f, projectile.TrackingArcHeight);
-        Assert.Equal(0.1f, projectile.TrackingArcHeightPerUnit);
+        Assert.Equal(0.95f, projectile.TrackingArcHeight);
+        Assert.Equal(0.05f, projectile.TrackingArcHeightPerUnit);
         Assert.Equal(0f, projectile.TrackingArcDurationSeconds);
         Assert.Equal(30010111, projectile.OnHitEffectId);
         Assert.True(projectile.TryResolveRuntimeSettings(out var policyKind, out var policyParam,
@@ -930,12 +932,12 @@ public sealed class MobaLubanConfigPipelineTests
     }
 
     [Theory]
-    [InlineData(30040101)]
-    [InlineData(30040201)]
-    [InlineData(30040301)]
-    [InlineData(30040401)]
-    [InlineData(30040501)]
-    public void Veigar_action_timeline_does_not_duplicate_projectile_or_area_vfx(int skillId)
+    [InlineData(30040101, null)]
+    [InlineData(30040201, 90034018)]
+    [InlineData(30040301, 90034019)]
+    [InlineData(30040401, 90034020)]
+    [InlineData(30040501, null)]
+    public void Veigar_action_timeline_only_plays_authored_caster_vfx(int skillId, int? casterTemplateId)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root != null && !Directory.Exists(Path.Combine(root.FullName, "Unity", "Packages")))
@@ -948,8 +950,11 @@ public sealed class MobaLubanConfigPipelineTests
         var ids = timeline.Descendants().OfType<JObject>()
             .Where(row => row.Value<string>("type") == "AbilityKit.ActionEditorImpl.PlayParticle")
             .Select(row => row["args"]?["presentationTemplateId"]?.Value<int>())
-            .Where(id => id.HasValue).Select(id => id!.Value).ToArray();
-        Assert.Empty(ids);
+            .ToArray();
+        if (casterTemplateId.HasValue)
+            Assert.Equal(casterTemplateId, Assert.Single(ids));
+        else
+            Assert.Empty(ids);
     }
 
     private static void AssertHeroes(MobaConfigDatabase database)

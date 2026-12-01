@@ -9,11 +9,12 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path, PurePosixPath
 
 from tag_excel import REFERENCE_TABLES as TAG_REFERENCE_TABLES
 from pipeline_rules import ExportContext, RulePipeline
-from publication import PublicationPlan
+from publication import PublicationPlan, write_publication_preview
 from relations import RelationGraph, relation_report
 from business.actors import ATTRIBUTE_KEYS, validate_attribute_types
 from business.skills import validate_skill_level_tables
@@ -364,6 +365,7 @@ def build_publication_plan(tables, documents):
 
 
 def main():
+    global STAGE
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--apply-prerequisites", action="store_true",
@@ -375,7 +377,32 @@ def main():
     parser.add_argument("--preview-tags", default="", metavar="TAG1,TAG2")
     parser.add_argument("--explain-tags", action="store_true")
     parser.add_argument("--impact-tag", metavar="TAG_NAME")
+    parser.add_argument("--preview-publication", action="store_true",
+                        help="只读生成内容发布预检页，不写 Unity 或 Console 正式产物")
     args = parser.parse_args()
+    if not args.preview_publication:
+        run_pipeline(args)
+        return
+    if args.apply or args.apply_prerequisites or args.check_published or args.check_baseline:
+        parser.error("--preview-publication cannot be combined with publication or baseline switches")
+    log_root = ROOT / "local/Logs/moba-publication-preview"
+    log_root.mkdir(parents=True, exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="preview-", dir=log_root))
+    preview_path = run / "index.html"
+    previous_stage = STAGE
+    STAGE = run / "stage"
+    try:
+        run_pipeline(args, preview_path)
+    except Exception as error:
+        if not preview_path.exists():
+            write_publication_preview(preview_path, blockers=[str(error)])
+        raise
+    finally:
+        STAGE = previous_stage
+        print(f"PUBLICATION_PREVIEW={preview_path}")
+
+
+def run_pipeline(args, preview_path=None):
     rules = RulePipeline(PRODUCTION / "export_rules.json")
     tables = json.loads((PRODUCTION / "complex_columns.json").read_text(encoding="utf-8"))
     roots = json.loads(TABLE_ROOTS.read_text(encoding="utf-8")) if TABLE_ROOTS.exists() else {}
@@ -439,6 +466,19 @@ def main():
         verify_editor_trigger_publication()
         verify_state_machine_publication(normalized_tables)
     plan = build_publication_plan(tables, documents)
+    if preview_path is not None:
+        blockers = []
+        for check in (verify_editor_flow_publication, verify_editor_trigger_publication,
+                      lambda: verify_state_machine_publication(normalized_tables)):
+            try:
+                check()
+            except (OSError, ValueError) as error:
+                blockers.append(str(error))
+        references = json.loads((STAGE / "reference-report.json").read_text(encoding="utf-8"))
+        plan.preview(preview_path, ROOT, normalized_tables, references["edges"], blockers)
+        if blockers:
+            raise ValueError("publication preview has blocking checks; see the preview page")
+        return
     if prerequisites_only:
         prerequisite_owners = {"tag-bundle", "luban-table", "luban-binary", "luban-code", "promoted-table"}
         plan.artifacts = {key: artifact for key, artifact in plan.artifacts.items()

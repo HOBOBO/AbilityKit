@@ -1,8 +1,8 @@
 # 8.3 Buff 系统
 
 > 文档类型：示例分析（MOBA Buff 应用层）
-> 事实基线：2026-08-16
-> 文档版本：v3.0
+> 事实基线：2026-11-29 局部核校 Apply 提交、叠层与刷新（§6–7）、§8 的来源与标签摘要及 §9 的 Cue 摘要；其余沿用 2026-08-16 基线。
+> 文档版本：v3.2
 >
 > 本文从源码出发说明 AbilityKit MOBA 示例中的 Buff 设计：Buff 不是一个直接改属性的临时对象，而是由配置模型、命令队列、生命周期编排、持续行为、标签门禁、阶段 Trigger、表现 Cue、技能运行时绑定与持续触发计划共同组成的玩法状态系统。
 
@@ -224,32 +224,23 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[BuffApplyRequest] --> B{request.IsValid?}
-    B -- 否 --> R[Reject ApplyInvalidRequest]
-    B -- 是 --> C{MobaConfigDatabase 存在并找到 BuffMO?}
-    C -- 否 --> R
-    C -- 是 --> D{找到目标 Actor?}
-    D -- 否 --> R
-    D -- 是 --> E[Resolve ContinuousTagRequirements]
-    E --> F{CanActivate?}
-    F -- 否 --> R
-    F -- 是 --> G[GetOrCreate BuffRuntime list]
-    G --> H{已有匹配 runtime?}
-    H -- 是 --> I[ApplyToExisting]
-    H -- 否 --> J[ApplyNew]
-    I --> K[BuffStackingPolicyApplier]
-    J --> L[CreateNewRuntime]
-    K --> M[EnsureBuffContext]
-    L --> M
-    M --> N[BindSkillRuntime]
-    N --> O[EnsureContinuousRuntime]
-    O -- 失败 --> R
-    O -- 成功 --> P[Continuous activated]
-    P --> T[OwnerBound Trigger Binder]
-    T --> Q[BuffLifecycleNotifier]
+    Request[校验请求、配置、目标与标签并解析时长] --> Match{按申请键匹配且未强制新建?}
+    Match -- 否 --> New[准备新候选并激活 Continuous]
+    New --> Add[加入 Buff 列表并登记索引]
+    Match -- 是 --> Policy{Replace?}
+    Policy -- 是 --> Candidate[准备替换候选并激活 Continuous]
+    Candidate --> Swap[ReplaceAt 提交]
+    Swap --> EndOld[结束旧运行时]
+    Policy -- 否 --> Existing[绑定已有实例并执行叠层策略]
+    Existing --> Refresh[策略生效时刷新 Continuous 和周期计时]
+    Add --> Notify[Apply 通知]
+    EndOld --> Notify
+    Refresh --> Notify
 ```
 
-`ApplyToExisting` 中如果策略是 Replace，会先结束旧 continuous、清理 continuous、取消上下文、移除 owner bindings、释放技能运行时，再应用新的叠层状态。这样能避免旧运行时残留的 interval、modifier、trigger plan 继续生效。
+**提交边界。** 命中 `Replace` 时走独立的 `ApplyReplacement`，不是在 `ApplyToExisting` 上把旧实例原地清零。替换候选完成上下文、技能运行时绑定和 Continuous 激活后，才用 `ReplaceAt` 切换列表条目；此后清理旧实例并通知新实例。新建或替换在绑定或激活返回失败、或 `ReplaceAt` 返回失败时尝试补偿候选，旧列表项不会因此被替换。若补偿出错，首个异常会抛出；列表提交后通知或旧实例收尾出错也不回滚列表。
+
+**原地更新不是同一套事务。** `ApplyToExisting` 先绑定上下文与技能运行时，再写入叠层策略结果；随后 Continuous 激活若返回失败，直接拒绝，不恢复已经写入的层数、剩余时间或来源。异常与布尔拒绝也不是同一结果。
 
 ---
 
@@ -261,30 +252,18 @@ flowchart TD
 
 | 策略 | 源码行为 | 设计含义 |
 |------|----------|----------|
-| `IgnoreIfExists` / `None` | 返回 `Ignored` | 已有同类 Buff 时忽略新申请 |
-| `Replace` | 重置来源、层数和剩余时间，再加一层 | 用新实例语义替换旧状态 |
-| `AddStack` | 增加层数并按刷新策略更新剩余时间 | 叠层型 Buff |
-| `RefreshDuration` | 不加层，只刷新剩余时间 | 刷新型 Buff |
+| `IgnoreIfExists` / `None` | 已有匹配实例时策略不改层数、剩余时间或来源 | Apply 流程仍可返回成功并发布 `ApplyOrRefresh`；不重置间隔、不发叠层/刷新 Cue、不派发 Add 阶段效果。 |
+| `Replace` | Apply 主线用新候选替换，初始为一层 | 策略器保留的直接 `Replace` 单元行为不代表主线对旧实例原地重置。 |
+| `AddStack` | 加一层，正数 `MaxStacks` 封顶；`MaxStacks <= 0` 按 `int.MaxValue` 处理 | 达上限不是拒绝，仍更新来源、按刷新策略处理剩余时间并重置间隔。 |
+| `RefreshDuration` | 不加层，更新来源并按刷新策略处理剩余时间 | 策略被应用后同样重置间隔，即使刷新策略为 `KeepRemaining`。 |
 
-刷新剩余时间由 `BuffRefreshPolicy` 控制：
+对 `AddStack` / `RefreshDuration`，策略器在 `BuffRuntime.Remaining` 上应用 `BuffRefreshPolicy`：
 
-- `ResetRemaining`：重置为配置持续时间。
+- `ResetRemaining`：重置为本次解析出的时长（可能包含申请覆盖或参数修饰）。
 - `AddRemaining`：追加剩余时间。
 - `KeepRemaining` / `None`：保留当前剩余时间。
 
-```mermaid
-flowchart LR
-    Existing[Existing BuffRuntime] --> Policy{StackingPolicy}
-    Policy -- IgnoreIfExists / None --> Ignore[Ignored]
-    Policy -- Replace --> Replace[重置来源/层数/剩余时间]
-    Policy -- AddStack --> Add[StackCount + 1]
-    Policy -- RefreshDuration --> Refresh[刷新 Remaining]
-    Add --> RefreshPolicy{RefreshPolicy}
-    Refresh --> RefreshPolicy
-    RefreshPolicy -- ResetRemaining --> Reset[Remaining = duration]
-    RefreshPolicy -- AddRemaining --> Plus[Remaining += duration]
-    RefreshPolicy -- KeepRemaining / None --> Keep[保持不变]
-```
+**策略结果与托管寿命当前不完全一致。** `ApplyToExisting` 刷新 `BuffContinuousRuntime` 时传的是本次 `context.DurationSeconds`，不是策略算出的 `BuffRuntime.Remaining`。持续体以该时长重设寿命（零值映射为不限时长），随后由托管状态同步或 Buff 对账回写 `Remaining`。因此不能把策略器对 `AddRemaining` / `KeepRemaining` 的行为断言当作正式链路的计时保证。这里记录当前差异，不改变实现。
 
 ---
 
@@ -296,7 +275,7 @@ Buff 的持续时间和持续修饰由 [`BuffContinuousRuntime`](../../../Unity/
 
 - 如果 Buff 没有 active continuous，则创建 `BuffContinuousRuntime`。
 - 将 `BuffRuntime` 和 `BuffContinuousRuntime` 互相绑定。
-- 将 `SourceContextId` 绑定为 Modifier source。
+- 绑定 `SourceContextId` 作为执行来源上下文；`ModifierSourceId` 是生命周期 Binder 管理的独立投影来源 ID，不从 `SourceContextId` 转换。
 - 刷新来源、剩余时间、层数、最大层数与标签条件。
 - 通过 `IContinuousManager.TryActivate` 激活持续行为。
 - 已激活时通过 `MobaContinuousManager.Reproject` 重新投影。
@@ -314,6 +293,8 @@ Buff 的持续时间和持续修饰由 [`BuffContinuousRuntime`](../../../Unity/
 
 - Apply 前解析 `ContinuousTagTemplateId` 并执行 `CanActivate`。
 - Reconcile 时执行 `ShouldEnd`，如果标签条件要求移除，则将 Buff 标记为结束。
+
+这两处是 Buff 领域的前置判断和列表清理，不替代 [Continuous 的标签调和和执行门禁](11-ContinuousFrameworkDesign.md#55-tag标签规则模型)；投影来源与激活、暂停、结束的撤销边界见 [Modifier 模型](11-ContinuousFrameworkDesign.md#56-modifier修饰器模型)。
 
 ```mermaid
 flowchart TD
@@ -345,8 +326,8 @@ Buff 与 Triggering 的协作有两条路径：
 [`BuffLifecycleNotifier`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Buffs/Lifecycle/BuffLifecycleNotifier.cs#L12) 统一维护通知顺序：
 
 - 新 Buff：发布 apply/refresh 事件，发送 started 表现 Cue，执行 add effects。
-- 已有 Buff：发布 apply/refresh 事件，根据层数变化发送 stack/refreshed 表现 Cue，必要时执行 add effects。
-- 移除 Buff：发布 remove 事件，发送 ended 表现 Cue，执行 remove effects。
+- 已有 Buff：发布 apply/refresh 事件；仅在叠层策略被应用时，按层数变化发送 `StackChanged` 或 `Refreshed` Cue，并派发 Add 阶段效果。
+- 移除 Buff：发布 remove 事件，由 Reporter 按原因选择终态 Cue，并执行 Remove 阶段效果。Cue 来源及上报边界见 [Continuous 的表现提示模型](11-ContinuousFrameworkDesign.md#54-cue表现提示模型)。
 
 [`BuffStageEffectExecutor`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Buffs/Triggering/BuffStageEffectExecutor.cs#L16) 会把每个 triggerId 转换成 `MobaTriggerExecutionRequest<BuffTriggerContext>`，然后交给 `MobaTriggerExecutionGateway`。执行前会捕获 `MobaPersistentContextSourceSnapshot`，这是为了保证 remove 阶段 runtime 即将被清理时，触发器仍能拿到稳定来源。
 
@@ -484,4 +465,4 @@ flowchart LR
 
 ---
 
-*文档类型：示例分析（MOBA Buff 应用层） | 事实基线：2026-08-16 | 证据等级：E0-E2 + MOBA 寄宿式历史 E3 | 文档版本：v3.0*
+*文档类型：示例分析（MOBA Buff 应用层） | 事实基线：2026-11-29（局部静态核校，范围见文首） | 证据等级：E0-E2 + MOBA 寄宿式历史 E3 | 文档版本：v3.2*

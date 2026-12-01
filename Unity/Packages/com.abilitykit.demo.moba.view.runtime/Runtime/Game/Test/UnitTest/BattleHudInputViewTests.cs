@@ -131,6 +131,20 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
+        [Test]
+        public void SparseButtons_ForwardRealSlotsInsteadOfDisplayIndices()
+        {
+            using var fixture = BattleHudInputViewFixture.Create();
+            fixture.Skill1.InputSlot = 8;
+            fixture.Skill3.InputSlot = 11;
+            fixture.InputView.Initialize(null, new[] { fixture.Skill1, fixture.Skill3 });
+            var actual = new System.Collections.Generic.List<int>();
+            fixture.InputView.SkillClick += actual.Add;
+            fixture.Click(fixture.Skill1);
+            fixture.Click(fixture.Skill3);
+            CollectionAssert.AreEqual(new[] { 8, 11 }, actual);
+        }
+
         private sealed class BattleHudInputViewFixture : System.IDisposable
         {
             private readonly GameObject _root;

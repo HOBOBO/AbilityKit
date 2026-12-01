@@ -228,6 +228,30 @@ public sealed class KarthusRuntimeTests
         { Assert.InRange(hp[i]-b.Setup.GetActorHp(enemies[i]),199.99f,200.01f);Assert.Equal(0,b.Setup.CountActorBuffs(enemies[i],30060590)); }
     }
 
+    [Fact]
+    public void R_stun_clears_target_warning_immediately_and_never_resumes()
+    {
+        using var battle = new Battle();
+        var enemy = battle.Spawn("enemy", 3005, 2, 100, 103);
+        battle.Setup.Tick(2);
+        var enemyHp = battle.Setup.GetActorHp(enemy);
+
+        battle.Cast(4, Vec3.Zero);
+        battle.Setup.TickMilliseconds(500);
+        Assert.Equal(1, battle.Setup.CountActorBuffs(enemy, 30060590));
+
+        var buffService = battle.Services.Resolve<AbilityKit.Demo.Moba.Services.Buffs.MobaBuffService>();
+        Assert.True(buffService.ApplyBuffImmediate(battle.Caster, 30050490, enemy, 1000));
+        battle.Setup.Tick(2);
+        Assert.Equal(1, battle.Setup.CountActorBuffs(battle.Caster, 30050490));
+        Assert.Equal(0, battle.Setup.CountActorBuffs(enemy, 30060590));
+
+        battle.Setup.TickMilliseconds(4500);
+        Assert.Equal(0, battle.Setup.CountActorBuffs(battle.Caster, 30050490));
+        Assert.Equal(0, battle.Count(30060501));
+        Assert.Equal(enemyHp, battle.Setup.GetActorHp(enemy));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

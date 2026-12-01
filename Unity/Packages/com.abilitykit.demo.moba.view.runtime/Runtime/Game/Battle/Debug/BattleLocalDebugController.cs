@@ -95,9 +95,8 @@ namespace AbilityKit.Game.Flow
             if (!TryResolveCurrentHero(out var actor) || !actor.hasSkillLoadout || actor.hasActorDespawnRequest ||
                 !TryResolveWorldService(Context, out MobaConfigDatabase config)) return false;
 
-            var skills = actor.skillLoadout.ActiveSkills;
-            if (slot < 1 || skills == null || slot > skills.Length || skills[slot - 1] == null) return false;
-            skill = skills[slot - 1];
+            skill = SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, slot);
+            if (skill == null) return false;
             if (!config.TryGetSkill(skill.SkillId, out var definition) || definition == null ||
                 definition.LevelTableId <= 0 || !config.TryGetSkillLevelTable(definition.LevelTableId, out var table) ||
                 table?.Levels == null) return false;
@@ -133,8 +132,10 @@ namespace AbilityKit.Game.Flow
 
             position = actor.transform.Value.Position;
             var skills = actor.hasSkillLoadout ? actor.skillLoadout.ActiveSkills : null;
-            for (var slot = 1; skills != null && slot <= skills.Length; slot++)
+            for (var index = 0; skills != null && index < skills.Length; index++)
             {
+                if (skills[index] == null) continue;
+                var slot = skills[index].ResolveSlot(index);
                 if (!MobaSkillRuntimeAccess.TryReadCastRange(world.Services, actor, slot, out _, out var kind, out var range))
                     continue;
                 if (kind == SkillType.NormalAttack) attackRange = Math.Max(attackRange, range);

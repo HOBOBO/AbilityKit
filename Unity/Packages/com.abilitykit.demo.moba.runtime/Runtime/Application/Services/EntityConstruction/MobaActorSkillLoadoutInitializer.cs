@@ -86,6 +86,29 @@ namespace AbilityKit.Demo.Moba.Services.EntityConstruction
                 return false;
             }
 
+            var extras = character.AdditionalSkillSlots;
+            if (extras.Count != 0)
+            {
+                if (extras.Count % 2 != 0)
+                {
+                    error = $"additional skills require slot/id pairs: {heroId}";
+                    return false;
+                }
+                var used = new HashSet<int>();
+                for (var index = 0; index < extras.Count; index += 2)
+                {
+                    var slot = extras[index];
+                    var skillId = extras[index + 1];
+                    if (slot < 6 || slot > 21 || slot <= activeSkillIds.Length + 1 || !used.Add(slot) ||
+                        !config.TryGetSkill(skillId, out var skill) || skill == null ||
+                        skill.SkillType == SkillType.NormalAttack || skill.SkillType == SkillType.Passive)
+                    {
+                        error = $"invalid additional skill: hero={heroId}, slot={slot}, skill={skillId}";
+                        return false;
+                    }
+                }
+            }
+
             resolved = new MobaResolvedHeroLoadout(
                 heroId,
                 character,
@@ -224,8 +247,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityConstruction
             error = null;
             try
             {
-                var activeSkills = CreateActiveSkillRuntimes(
-                    CombineBasicAttackAndActiveSkills(resolved.BasicAttackSkillId, resolved.ActiveSkillIds));
+                var activeSkills = CreateActiveSkillRuntimes(in resolved);
                 var passiveSkills = CreatePassiveSkillRuntimes(resolved.PassiveSkillIds);
                 prepared = new MobaPreparedActorSkillLoadout(resolved.HeroId, activeSkills, passiveSkills);
                 return true;
@@ -254,46 +276,27 @@ namespace AbilityKit.Demo.Moba.Services.EntityConstruction
             }
         }
 
-        private static int[] CombineBasicAttackAndActiveSkills(int basicAttackSkillId, int[] activeSkillIds)
+        private static ActiveSkillRuntime[] CreateActiveSkillRuntimes(in MobaResolvedHeroLoadout resolved)
         {
-            var hasBasicAttack = basicAttackSkillId > 0;
-            var activeCount = activeSkillIds != null ? activeSkillIds.Length : 0;
-            if (!hasBasicAttack) return activeSkillIds ?? Array.Empty<int>();
-
-            // Active skills occupy slots 1..N (indices 0..N-1); basic attack is appended
-            // at the end so it does not shift active skill slot indices.
-            var result = new int[activeCount + 1];
-            if (activeCount > 0) Array.Copy(activeSkillIds, 0, result, 0, activeCount);
-            result[activeCount] = basicAttackSkillId;
-            return result;
+            var skillIds = resolved.ActiveSkillIds ?? Array.Empty<int>();
+            var extras = resolved.Character?.AdditionalSkillSlots ?? Array.Empty<int>();
+            var list = new List<ActiveSkillRuntime>(skillIds.Length + 1 + extras.Count / 2);
+            for (var index = 0; index < skillIds.Length; index++)
+                if (skillIds[index] > 0) list.Add(CreateActiveSkill(index + 1, skillIds[index]));
+            if (resolved.BasicAttackSkillId > 0)
+                list.Add(CreateActiveSkill(skillIds.Length + 1, resolved.BasicAttackSkillId, true));
+            for (var index = 0; index < extras.Count; index += 2)
+                list.Add(CreateActiveSkill(extras[index], extras[index + 1]));
+            if (extras.Count != 0) list.Sort((left, right) => left.Slot.CompareTo(right.Slot));
+            return list.ToArray();
         }
 
-        private static ActiveSkillRuntime[] CreateActiveSkillRuntimes(int[] skillIds)
-        {
-            if (skillIds == null || skillIds.Length == 0) return Array.Empty<ActiveSkillRuntime>();
-            var list = new List<ActiveSkillRuntime>(skillIds.Length);
-            for (int i = 0; i < skillIds.Length; i++)
+        private static ActiveSkillRuntime CreateActiveSkill(int slot, int skillId, bool basicAttack = false) =>
+            new ActiveSkillRuntime
             {
-                var id = skillIds[i];
-                if (id <= 0) continue;
-                list.Add(new ActiveSkillRuntime
-                {
-                    SkillId = id,
-                    Level = 1,
-                    CooldownDurationMs = 0,
-                    CooldownEndTimeMs = 0L,
-                    MaxCharges = 1,
-                    CurrentCharges = 1,
-                    ChargeRecoveryMs = 0,
-                    NextChargeRecoveryTimeMs = 0L,
-                    CooldownGroupId = 0,
-                    ChargesConfigured = false,
-                    IgnoreGlobalCooldown = false,
-                });
-            }
-
-            return list.Count == 0 ? Array.Empty<ActiveSkillRuntime>() : list.ToArray();
-        }
+                Slot = slot, SkillId = skillId, IsBasicAttack = basicAttack, Level = 1,
+                MaxCharges = 1, CurrentCharges = 1,
+            };
 
         private static PassiveSkillRuntime[] CreatePassiveSkillRuntimes(int[] passiveSkillIds)
         {

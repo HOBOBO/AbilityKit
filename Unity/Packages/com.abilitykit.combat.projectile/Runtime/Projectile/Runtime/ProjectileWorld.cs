@@ -412,6 +412,29 @@ namespace AbilityKit.Combat.Projectile
             bool exactLocalLifetime = false)
         {
             if (localFilter == null) ValidateRollbackDependencies(in snap);
+            CommitRollbackState(PrepareRollbackState(in snap, localFilter), exactLocalLifetime);
+        }
+
+        internal readonly struct PreparedRollbackState
+        {
+            internal readonly ProjectileWorldSnapshotPayload Snapshot;
+            internal readonly IProjectileHitPolicy[] Policies;
+            internal readonly IProjectileHitFilter[] Filters;
+            internal readonly Dictionary<int, IProjectileHitFilter> PhysicalFilters;
+
+            internal PreparedRollbackState(in ProjectileWorldSnapshotPayload snapshot, IProjectileHitPolicy[] policies,
+                IProjectileHitFilter[] filters, Dictionary<int, IProjectileHitFilter> physicalFilters)
+            {
+                Snapshot = snapshot;
+                Policies = policies;
+                Filters = filters;
+                PhysicalFilters = physicalFilters;
+            }
+        }
+
+        internal PreparedRollbackState PrepareRollbackState(in ProjectileWorldSnapshotPayload snap,
+            IProjectileHitFilter? localFilter = null)
+        {
             var items = snap.Items ?? Array.Empty<ProjectileWorldSnapshotItem>();
             var policies = new IProjectileHitPolicy[items.Length];
             var filters = new IProjectileHitFilter[items.Length];
@@ -433,6 +456,14 @@ namespace AbilityKit.Combat.Projectile
                     filters[i] = PrepareRollbackHitFilter(item.HitFilterKey, item.HitFilterSnapshot);
                 preparedFilters[item.HitFilterKey] = filters[i];
             }
+            return new PreparedRollbackState(in snap, policies, filters, preparedFilters);
+        }
+
+        internal void CommitRollbackState(in PreparedRollbackState prepared, bool exactLocalLifetime = false)
+        {
+            var snap = prepared.Snapshot;
+            var filters = prepared.Filters;
+            var policies = prepared.Policies;
             Clear();
             _nextId = snap.NextId;
             _nextHitFilterKey = snap.NextHitFilterKey;
@@ -578,30 +609,36 @@ namespace AbilityKit.Combat.Projectile
                 throw new InvalidOperationException("Schedule filter has no stable data or dependency.");
         }
 
-        internal IProjectileHitFilter RestoreScheduleHitFilter(int key, byte[] snapshot, bool hasPhysicalReference)
+        internal IProjectileHitFilter PrepareScheduleHitFilter(int key, byte[] snapshot,
+            in PreparedRollbackState physical, out bool replaceBinding)
         {
-            if (hasPhysicalReference) return _hitFilters[key];
-            var filter = snapshot != null && snapshot.Length > 0
-                ? RestoreHitFilterSnapshot(snapshot) : PrepareRollbackHitFilter(key, snapshot);
             /*
-             * 已分配但不再被弹体引用的过滤器仍可能属于未来任务。
-             * 只替换已有绑定，不提前分配首次发射才应分配的身份。
+             * 按将要提交的索引解析：优先复用恢复后的弹体过滤器，
+             * 其次只考虑不会被分配器水位裁掉的旧绑定。
              */
-            if (key > 0 && _hitFilters.TryGetValue(key, out var previous))
-            {
-                _hitFilterKeys.Remove(previous);
-                _hitFilters[key] = filter;
-                _hitFilterKeys[filter] = key;
-            }
-            return filter;
+            replaceBinding = false;
+            if (key > 0 && physical.PhysicalFilters.TryGetValue(key, out var shared)) return shared;
+
+            var nextKey = physical.Snapshot.NextHitFilterKey;
+            replaceBinding = key > 0 && key < nextKey && _hitFilters.ContainsKey(key);
+            return snapshot != null && snapshot.Length > 0
+                ? RestoreHitFilterSnapshot(snapshot) : PrepareRollbackHitFilter(key, snapshot, nextKey);
         }
 
-        private IProjectileHitFilter PrepareRollbackHitFilter(int key, byte[]? snapshot)
+        internal void CommitScheduleHitFilterBinding(int key, IProjectileHitFilter filter)
+        {
+            _hitFilterKeys.Remove(_hitFilters[key]);
+            _hitFilters[key] = filter;
+            _hitFilterKeys[filter] = key;
+        }
+
+        private IProjectileHitFilter PrepareRollbackHitFilter(int key, byte[]? snapshot, int? retainedKeyLimit = null)
         {
             if (snapshot == null || snapshot.Length == 0)
             {
                 if (key <= 0) return DefaultProjectileHitFilter.Instance;
-                if (_hitFilters.TryGetValue(key, out var existing) && existing != null) return existing;
+                if ((!retainedKeyLimit.HasValue || key < retainedKeyLimit.Value) &&
+                    _hitFilters.TryGetValue(key, out var existing) && existing != null) return existing;
                 var resolved = _hitFilterResolver?.Resolve(key);
                 if (resolved == null)
                     throw new InvalidOperationException($"Projectile hit filter key {key} could not be resolved.");

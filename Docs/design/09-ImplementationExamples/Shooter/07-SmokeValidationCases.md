@@ -225,6 +225,16 @@ flowchart TD
 
 `GameplayMatchVictory` 和胜利目标等字段会进入结果与输出，但当前硬断言并不要求必须胜利。因此 smoke 验证“完整进入合法终局”，而不是固定要求 Victory。
 
+### 6.1 终局证据分层
+
+| 入口 | 能证明什么 | 不能证明什么 |
+| --- | --- | --- |
+| 单进程玩法循环 | 直接读取权威快照，观察合法终局及完成帧 | 终局经网络送达、正式 Unity 已展示结算、服务端已回收 |
+| 多进程 `--wait-for-match-end` | 循环驱动客户端，并等待最新 push 结果的 `MatchFinal`（有超时）；观察网络侧快照终局元数据 | Unity UI 或本地退场完成、客户端向服务端确认终局结果、Room 自动关闭 |
+| 资源回收 | 必须单独检查实际执行的销毁入口及宿主、映射、目录、存储结果 | 不从 `MatchFinal`、单个成功响应或进程退出推导完整回收 |
+
+多进程终局分支见 [ShooterSmokeClientProcessRunner](../../../../Server/Orleans/src/AbilityKit.Orleans.ShooterSmoke/Runner/ShooterSmokeClientProcessRunner.cs) 的 `WaitForMatchEndAsync`；通用责任边界见 [服务端 §8.4](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#84-战斗终局结果投递与退场)。本节按当前源码静态复核（2026-11-27），不更新历史运行结果。
+
 ## 7. Replay 证据链
 
 单进程模式配置 `--input-logic-replay-output` 后，`ShooterSmokeReplayRecordScope` 记录初始快照、服务端接受的输入以及后续权威快照。场景结束时保存原始 replay、生成最小化 replay、执行验证并将摘要写入结果。

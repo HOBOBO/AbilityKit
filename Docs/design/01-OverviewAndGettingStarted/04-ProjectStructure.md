@@ -249,7 +249,7 @@ flowchart TB
 | 能力 | 入口 |
 |------|------|
 | MOBA 配置门面 | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime`、`src/AbilityKit.Demo.Moba.Console/Bootstrap` |
-| TriggerPlan JSON | `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Runtime/Plan/Json` |
+| TriggerPlan JSON | `Unity/Packages/com.abilitykit.triggering/Runtime/Plans/Serialization/Json` |
 | Triggering Action Schema | `Unity/Packages/com.abilitykit.triggering/Runtime/Plans` |
 | ActionTimeline DTO/最小播放器 | `Unity/Packages/com.abilitykit.actionschema/Runtime` |
 | MOBA Source Generator | `Unity/Packages/com.abilitykit.demo.moba.codegen/DotNet~/AbilityKit.Demo.Moba.CodeGen` |

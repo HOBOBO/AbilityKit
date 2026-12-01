@@ -6,6 +6,33 @@ namespace AbilityKit.Dataflow.Tests;
 public sealed class DataflowPipelineTests
 {
     [Fact]
+    public void Default_result_has_no_failed_stage()
+    {
+        var result = default(DataflowResult<int>);
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.HasError);
+        Assert.Equal(0, result.ProcessedCount);
+        Assert.Equal(-1, result.FailedProcessorIndex);
+        Assert.Null(result.FailedProcessorName);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Result_without_error_does_not_report_supplied_failure_metadata(bool aborted)
+    {
+        var result = new DataflowResult<int>(7, 1, aborted, failedProcessorIndex: 0, failedProcessorName: "Stale");
+
+        Assert.Equal(aborted, result.IsAborted);
+        Assert.False(result.HasError);
+        Assert.Equal(7, result.Output);
+        Assert.Equal(1, result.ProcessedCount);
+        Assert.Equal(-1, result.FailedProcessorIndex);
+        Assert.Null(result.FailedProcessorName);
+    }
+
+    [Fact]
     public void Execute_feeds_compatible_output_into_the_next_processor()
     {
         var pipeline = new DataflowPipeline<int, int>()
@@ -146,6 +173,74 @@ public sealed class DataflowPipelineTests
     }
 
     [Fact]
+    public void Execute_reuses_unchanged_processor_snapshot_without_allocating()
+    {
+        var pipeline = new DataflowPipeline<string, string>()
+            .AddProcessor(new DelegateProcessor<string, string>("Identity", (value, _) => value));
+        var context = new DataflowContext();
+        var result = pipeline.Execute("input", context);
+        for (var iteration = 0; iteration < 32; iteration++)
+        {
+            result = pipeline.Execute("input", context);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var iteration = 0; iteration < 128; iteration++)
+        {
+            result = pipeline.Execute("input", context);
+        }
+        var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal("input", result.Output);
+        Assert.Equal(0L, allocatedBytes);
+    }
+
+    [Fact]
+    public void Execute_nested_call_sees_new_configuration_without_changing_outer_snapshot()
+    {
+        var pipeline = new DataflowPipeline<int, int>();
+        DataflowResult<int> nested = default;
+        pipeline.AddProcessor(new DelegateProcessor<int, int>("Reconfigure", (value, _) =>
+        {
+            pipeline.Clear();
+            pipeline.AddProcessor(new DelegateProcessor<int, int>("Replacement", (input, _) => input + 100));
+            nested = pipeline.Execute(value, new DataflowContext());
+            return value + 1;
+        }));
+        pipeline.AddProcessor(new DelegateProcessor<int, int>("Original", (value, _) => value * 2));
+
+        var outer = pipeline.Execute(3, new DataflowContext());
+
+        Assert.Equal(103, nested.Output);
+        Assert.Equal(1, nested.ProcessedCount);
+        Assert.Equal(8, outer.Output);
+        Assert.Equal(2, outer.ProcessedCount);
+    }
+
+    [Fact]
+    public void Execute_refreshes_snapshot_after_batch_add_insert_remove_and_clear()
+    {
+        var pipeline = new DataflowPipeline<int, int>();
+        var context = new DataflowContext();
+        var increment = new DelegateProcessor<int, int>("Increment", (value, _) => value + 1);
+        var doubleValue = new DelegateProcessor<int, int>("Double", (value, _) => value * 2);
+        pipeline.AddProcessor(increment);
+        Assert.Equal(4, pipeline.Execute(3, context).Output);
+
+        pipeline.AddProcessors(doubleValue, increment);
+        Assert.Equal(9, pipeline.Execute(3, context).Output);
+
+        pipeline.InsertProcessor(0, doubleValue);
+        Assert.Equal(15, pipeline.Execute(3, context).Output);
+
+        Assert.True(pipeline.RemoveProcessor(1));
+        Assert.Equal(13, pipeline.Execute(3, context).Output);
+
+        pipeline.Clear();
+        Assert.Equal(0, pipeline.Execute(3, context).ProcessedCount);
+    }
+
+    [Fact]
     public void AddProcessors_validates_the_whole_batch_before_mutating_pipeline()
     {
         var pipeline = new DataflowPipeline<int, int>();
@@ -213,6 +308,85 @@ public sealed class DataflowPipelineTests
     }
 
     [Fact]
+    public void Composite_stops_after_interrupt_but_keeps_the_current_output()
+    {
+        var laterCalls = 0;
+        var composite = new CompositeProcessor<int, int>(
+            new DelegateProcessor<int, int>("Increment", (value, _) => value + 1),
+            new StopAndTransformProcessor(),
+            new DelegateProcessor<int, int>("LaterChild", (value, _) => { laterCalls++; return value; }));
+        var pipeline = new DataflowPipeline<int, int>()
+            .AddProcessor(composite)
+            .AddProcessor(new DelegateProcessor<int, int>("LaterStage", (value, _) => { laterCalls++; return value; }));
+
+        var result = pipeline.Execute(3, new DataflowContext());
+
+        Assert.True(result.IsAborted);
+        Assert.Equal(8, result.Output);
+        Assert.Equal(1, result.ProcessedCount);
+        Assert.Equal(0, laterCalls);
+    }
+
+    [Fact]
+    public void Composite_abort_then_throw_only_preserves_completed_top_level_output()
+    {
+        var error = new InvalidOperationException("child failed after aborting");
+        var context = new DataflowContext();
+        var laterCalls = 0;
+        var later = new DelegateProcessor<int, int>("Later", (value, _) => { laterCalls++; return value; });
+        var composite = new CompositeProcessor<int, int>(
+            new DelegateProcessor<int, int>("ChildOutput", (value, _) => value * 2),
+            new DelegateProcessor<int, int>("BrokenChild", (_, executionContext) =>
+            {
+                executionContext.Abort();
+                throw error;
+            }),
+            later);
+        var pipeline = new DataflowPipeline<int, int>()
+            .AddProcessor(new DelegateProcessor<int, int>("Completed", (value, _) => value + 1))
+            .AddProcessor(composite)
+            .AddProcessor(later);
+
+        var result = pipeline.Execute(3, context);
+
+        Assert.False(result.IsAborted);
+        Assert.True(context.IsAborted);
+        Assert.Same(error, result.Error);
+        Assert.Equal(4, result.Output);
+        Assert.Equal(1, result.ProcessedCount);
+        Assert.Equal(1, result.FailedProcessorIndex);
+        Assert.Equal(composite.Name, result.FailedProcessorName);
+        Assert.Equal(0, laterCalls);
+    }
+
+    [Fact]
+    public void Conditional_false_feeds_default_output_without_aborting()
+    {
+        var pipeline = new DataflowPipeline<int, int>()
+            .AddProcessor(new PositiveOnlyProcessor())
+            .AddProcessor(new DelegateProcessor<int, int>("Increment", (value, _) => value + 1));
+
+        var result = pipeline.Execute(-3, new DataflowContext());
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, result.Output);
+        Assert.Equal(2, result.ProcessedCount);
+    }
+
+    [Fact]
+    public void Validator_failure_aborts_and_preserves_configured_output()
+    {
+        var pipeline = new DataflowPipeline<int, int>()
+            .AddProcessor(new PositiveValidator());
+
+        var result = pipeline.Execute(-3, new DataflowContext());
+
+        Assert.True(result.IsAborted);
+        Assert.Equal(-1, result.Output);
+        Assert.Equal(1, result.ProcessedCount);
+    }
+
+    [Fact]
     public void Processor_base_rejects_null_context()
     {
         Assert.Throws<ArgumentNullException>(() => new IdentityProcessor().Process(1, null!));
@@ -235,5 +409,26 @@ public sealed class DataflowPipelineTests
 
     private sealed class IdentityProcessor : DataflowProcessor<int>
     {
+    }
+
+    private sealed class StopAndTransformProcessor : InterruptProcessor<int, int>
+    {
+        protected override bool ShouldInterrupt(int input, IDataflowContext context) => true;
+
+        protected override int Transform(int input, IDataflowContext context) => context.IsAborted ? input * 2 : -1;
+    }
+
+    private sealed class PositiveOnlyProcessor : ConditionalProcessor<int, int>
+    {
+        protected override bool ShouldProcess(int input, IDataflowContext context) => input > 0;
+
+        protected override int OnProcessWhenTrue(int input, IDataflowContext context) => input * 2;
+    }
+
+    private sealed class PositiveValidator : ValidatorProcessor<int>
+    {
+        protected override int DefaultOnFail => -1;
+
+        protected override bool Validate(int input, IDataflowContext context) => input > 0;
     }
 }

@@ -37,6 +37,140 @@
     "actionGroups": [],
     "triggers": [
       {
+        "id": 6001,
+        "name": "闪现",
+        "groupPath": "summoner/blink",
+        "tags": [
+          "moba",
+          "skills"
+        ],
+        "enabled": true,
+        "entryMode": "Callable",
+        "event": "",
+        "phase": "immediate",
+        "priority": 50,
+        "interruptPriority": 0,
+        "scope": "global",
+        "allowExternal": false,
+        "schedule": {
+          "mode": "transient",
+          "delayMilliseconds": 0,
+          "intervalMilliseconds": 0,
+          "repeatCount": 0
+        },
+        "cue": {},
+        "executionControl": {
+          "maxExecutions": 0,
+          "cooldownMilliseconds": 0.0,
+          "interruptPolicy": "none",
+          "stopPropagationOnSuccess": false,
+          "stopPropagationOnFailure": false
+        },
+        "actions": {
+          "nodeId": "node_8aa205f060010001000000ef005a6521",
+          "enabled": true,
+          "kind": "Action",
+          "type": "blink",
+          "arguments": [
+            {
+              "name": "distance",
+              "value": {
+                "source": "Constant",
+                "type": "Number",
+                "numberValue": 4.0
+              }
+            },
+            {
+              "name": "direction_mode",
+              "value": {
+                "source": "Constant",
+                "type": "Integer",
+                "integerValue": 0
+              }
+            },
+            {
+              "name": "pass_through_walls",
+              "value": {
+                "source": "Constant",
+                "type": "Boolean",
+                "booleanValue": true
+              }
+            },
+            {
+              "name": "project_to_nearest_free",
+              "value": {
+                "source": "Constant",
+                "type": "Boolean",
+                "booleanValue": true
+              }
+            }
+          ],
+          "children": [],
+          "elseChildren": []
+        },
+        "blackboard": [],
+        "note": "Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/skills/trigger_10001.json"
+      },
+      {
+        "id": 6002,
+        "name": "恢复",
+        "groupPath": "summoner/heal",
+        "tags": [
+          "moba",
+          "skills"
+        ],
+        "enabled": true,
+        "entryMode": "Callable",
+        "event": "",
+        "phase": "immediate",
+        "priority": 50,
+        "interruptPriority": 0,
+        "scope": "global",
+        "allowExternal": false,
+        "schedule": {
+          "mode": "transient",
+          "delayMilliseconds": 0,
+          "intervalMilliseconds": 0,
+          "repeatCount": 0
+        },
+        "cue": {},
+        "executionControl": {
+          "maxExecutions": 0,
+          "cooldownMilliseconds": 0.0,
+          "interruptPolicy": "none",
+          "stopPropagationOnSuccess": false,
+          "stopPropagationOnFailure": false
+        },
+        "actions": {
+          "nodeId": "node_8aa205f060020001000000ef005a6521",
+          "enabled": true,
+          "kind": "Action",
+          "type": "heal",
+          "arguments": [
+            {
+              "name": "amount",
+              "value": {
+                "source": "Constant",
+                "type": "Number",
+                "numberValue": 120.0
+              }
+            },
+            {
+              "name": "target_self",
+              "value": {
+                "source": "Constant",
+                "type": "Boolean",
+                "booleanValue": true
+              }
+            }
+          ],
+          "children": [],
+          "elseChildren": []
+        },
+        "blackboard": [],
+        "note": "Migrated from Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/skills/trigger_10001.json"
+      },
+      {
         "id": 10001,
         "name": "技能1-添加持续掉血buff",
         "groupPath": "trigger_10001",
@@ -43283,12 +43417,80 @@
               ],
               "children": [],
               "elseChildren": []
+            },
+            {
+              "nodeId": "node_3a5faec5b2d6415dad23f69a18ee1d50",
+              "enabled": true,
+              "kind": "Action",
+              "type": "play_presentation",
+              "arguments": [
+                {
+                  "name": "template_id",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 90037020
+                  }
+                },
+                {
+                  "name": "target_mode",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 4
+                  }
+                },
+                {
+                  "name": "duration_ms",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 750
+                  }
+                }
+              ],
+              "children": [],
+              "elseChildren": []
+            },
+            {
+              "nodeId": "node_a1d842926ac148eda06f55900b0b77c1",
+              "enabled": true,
+              "kind": "Action",
+              "type": "play_presentation",
+              "arguments": [
+                {
+                  "name": "template_id",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 90037021
+                  }
+                },
+                {
+                  "name": "target_mode",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 4
+                  }
+                },
+                {
+                  "name": "duration_ms",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 750
+                  }
+                }
+              ],
+              "children": [],
+              "elseChildren": []
             }
           ],
           "elseChildren": []
         },
         "blackboard": [],
-        "note": "Approved mixed-source Lux example baseline. Generic runtime consumers only."
+        "note": "Approved mixed-source Lux example baseline. Generic runtime consumers only. Play both authored weapon branches after the launch action."
       },
       {
         "id": 30070311,
@@ -43577,6 +43779,74 @@
               ],
               "children": [],
               "elseChildren": []
+            },
+            {
+              "nodeId": "node_c68da99801bf46f891b42db07a6352ec",
+              "enabled": true,
+              "kind": "Action",
+              "type": "play_presentation",
+              "arguments": [
+                {
+                  "name": "template_id",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 90037020
+                  }
+                },
+                {
+                  "name": "target_mode",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 4
+                  }
+                },
+                {
+                  "name": "duration_ms",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 2250
+                  }
+                }
+              ],
+              "children": [],
+              "elseChildren": []
+            },
+            {
+              "nodeId": "node_e5bd70a91c6045788856bb38caa3cddd",
+              "enabled": true,
+              "kind": "Action",
+              "type": "play_presentation",
+              "arguments": [
+                {
+                  "name": "template_id",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 90037021
+                  }
+                },
+                {
+                  "name": "target_mode",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 4
+                  }
+                },
+                {
+                  "name": "duration_ms",
+                  "value": {
+                    "source": "Constant",
+                    "type": "Integer",
+                    "integerValue": 2250
+                  }
+                }
+              ],
+              "children": [],
+              "elseChildren": []
             }
           ],
           "elseChildren": [],
@@ -43608,7 +43878,7 @@
           }
         },
         "blackboard": [],
-        "note": "Approved mixed-source Lux example baseline. Generic runtime consumers only."
+        "note": "Approved mixed-source Lux example baseline. Generic runtime consumers only. Replay both weapon branches only on successful return."
       },
       {
         "id": 30070401,

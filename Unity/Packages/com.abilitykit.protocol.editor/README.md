@@ -4,13 +4,13 @@
 
 ## 环境与首次使用
 
-版本、Unity 最低版本与声明依赖见 [package.json](package.json)。本工具仅在 Editor 中运行；当前桥接依赖 AbilityKit 仓库布局、可在 PATH 调用的 .NET SDK、已恢复依赖的协议编译器工程，以及 Windows `powershell.exe`。只安装此 UPM 包不能获得完整工作区。程序集还引用 `AbilityKit.Editor.Platform`、Snapshot 与 NetworkFragments，需由宿主项目提供，详见[使用指南](Documentation~/Usage.md#1-环境与能力边界)。
+版本、Unity 最低版本与声明依赖见 [package.json](package.json)。本工具仅在 Editor 中运行，唯一直接 UPM 依赖为提供 `AbilityKit.Editor.Platform` 的 `com.abilitykit.base.editor`。安装依赖不等于配置工作区：当前桥接仍依赖 AbilityKit 仓库布局、可在 PATH 调用的 .NET SDK、已恢复依赖的协议编译器工程，以及用于目录编译的 Windows `powershell.exe`。详见[使用指南](Documentation~/Usage.md#1-环境与能力边界)。
 
 在已具备这些前置条件的仓库 Unity 工程中，从下述菜单加载工作区，先检查诊断，再按任务保存 YAML、编译目录或导出项目。保存、编译和导出都有文件写入副作用；首次操作前请阅读[操作与写入边界](Documentation~/Usage.md#2-操作步骤与写入边界)。
 
 ## YAML 工作区
 
-打开 `Tools/AbilityKit/Framework/Protocol/Protocol Workspace`，可编辑并验证协议目录及分组线协议结构文档，检查项目、消息和类型覆盖，并导出单个项目的 MemoryPack DTO 与协议目录源码。
+打开 `Tools/AbilityKit/框架/协议/协议工作台`，可编辑并验证协议目录及分组线协议结构文档，检查项目、消息和类型覆盖，并导出单个项目的 MemoryPack DTO 与协议目录源码。
 
 新结构默认采用带属性的版本容忍类。既有按位置序列化的 MemoryPack 契约可选择 `sequential`、`struct` 和字段成员；顺序模式的字段 ID 必须从零连续编号。项目导出会沿自定义类型引用纳入完整的自有结构依赖闭包。
 
@@ -24,7 +24,7 @@ YAML 是权威来源。编辑器调用 `AbilityKit.Protocol.CatalogCompiler` 解
 
 - `ProtocolDefinition` 的 `[CreateAssetMenu]` 已移除；结构类型标记为 `[Obsolete]`，仅以只读形式保留，确保既有 `.asset` 仍能反序列化。
 - 旧版生成器（MemoryPack DTO、`OpCodes.g.cs`、快照路由衔接代码、编解码后端桩）和快照路由导入器已删除。除正式编译器导出外，本包不再生成 C# 代码。
-- 保留一个明确标记的一次性迁移入口：`Tools/AbilityKit/Framework/Protocol/Migrate Legacy ProtocolDefinition (one-time)`。它只读取旧 `ProtocolDefinition` 资产，通过与工作区相同的 `AbilityKit.Protocol.CatalogCompiler` 验证及写入路径生成 YAML 协议目录。迁移后应删除旧资产。
+- 保留一个明确标记的一次性迁移入口：`Tools/AbilityKit/框架/协议/迁移旧协议定义（一次性）`。它只读取旧 `ProtocolDefinition` 资产，通过与工作区相同的 `AbilityKit.Protocol.CatalogCompiler` 验证及写入路径生成 YAML 协议目录。迁移后应删除旧资产。
 
 ## 文档
 

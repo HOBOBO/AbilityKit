@@ -128,20 +128,30 @@ namespace AbilityKit.Game.Test.UnitTest
 
             Place(enemy, caster.transform.Value.Position + Vec3.Forward * 3);
             Click(Button(3));
+            yield return Until(() => HasVisibleParticles(90036017), 60, "E activation shockwave");
+            Capture(directory, "07-e-activation");
             yield return Frames(40);
             Assert.IsTrue(caster.hasBuffs && caster.buffs.Active.Any(b => b.BuffId == 30060490));
+            yield return Until(() => HasVisibleParticles(90036005), 45, "E sustained aura particles");
             Capture(directory, "07-e-aura");
-            Click(Button(3)); yield return Frames(40);
-            Assert.IsFalse(caster.hasBuffs && caster.buffs.Active.Any(b => b.BuffId == 30060490));
+            Click(Button(3));
+            yield return Until(() => !HasBuff(30060490) && !IsActiveVfx(90036005) &&
+                HasVisibleParticles(90036018), 60, "E aura removal and deactivation shockwave");
+            Capture(directory, "07-e-deactivation");
+            yield return Until(() => !IsActiveVfx(90036018), 120, "living E deactivation shockwave cleanup");
 
             attributes.Mana = 467;
             var hp = new MobaAttrs(enemy).Hp;
             Click(Button(4));
-            yield return Frames(55);
+            yield return Until(() => HasRequiemCastParticles() && HasVisibleParticles(90036013),
+                90, "R caster channel and target warning particles");
             Assert.IsTrue(enemy.hasBuffs && enemy.buffs.Active.Any(b => b.BuffId == 30060590));
+            Assert.AreEqual(hp, new MobaAttrs(enemy).Hp, .001f, "R warning must not deal damage.");
+            Assert.IsFalse(IsActiveVfx(90036012), "R impact must not play during the warning.");
             Capture(directory, "08-r-target-warning");
             yield return Until(() => new MobaAttrs(enemy).Hp < hp, 300, "R impact");
-            yield return Frames(3);
+            yield return Until(() => !IsActiveVfx(90036013) && HasVisibleParticles(90036012),
+                75, "R warning cleanup and target impact particles");
             Assert.IsFalse(enemy.hasBuffs && enemy.buffs.Active.Any(b => b.BuffId == 30060590));
             Assert.Less(new MobaAttrs(enemy).Hp, hp, "The real HUD R must damage its enemy target.");
             Capture(directory, "09-r-hit-and-cooldown");
@@ -237,6 +247,11 @@ namespace AbilityKit.Game.Test.UnitTest
                 .Any(particle => particle.particleCount > 0 && particle.GetComponent<ParticleSystemRenderer>()?.enabled == true));
 
         private static bool IsActiveVfx(int id) => Object.FindObjectsOfType<BattleVfxPoolableTag>().Any(tag => tag.VfxId == id);
+
+        private static bool HasRequiemCastParticles() => Object.FindObjectsOfType<ParticleSystem>()
+            .Any(particle => particle.name == "Fx_R_Cast" &&
+                particle.transform.parent?.name == "Karthus_Project_R_Cast(Clone)" &&
+                particle.particleCount > 0 && particle.GetComponent<ParticleSystemRenderer>()?.enabled == true);
 
         private static SkillButtonView[] Buttons() => Object.FindObjectsOfType<SkillButtonView>()
             .Where(b => b.gameObject.name.StartsWith("Skill", StringComparison.Ordinal)).ToArray();

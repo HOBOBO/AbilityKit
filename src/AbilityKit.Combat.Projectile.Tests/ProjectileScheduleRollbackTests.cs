@@ -76,12 +76,13 @@ public sealed class ProjectileScheduleRollbackTests
             1 => new SingleShotPattern(), 2 => new BurstPattern(4),
             3 => new FanPattern(4, -35), _ => new ScatterPattern(4, 35, -25)
         };
-        var spawn = new ProjectileSpawnParams(1, 2, 3, 4, 7, new Vec3(.1234567f, 3, 6),
+        var negativeZero = BitConverter.Int32BitsToSingle(int.MinValue);
+        var spawn = new ProjectileSpawnParams(1, 2, 3, 4, 7, new Vec3(.1234567f, negativeZero, 6),
             new Vec3(2, .5f, 3), 3.14159f, 17, 6.14159f, .01234567f, 30, 100, 0,
             ColliderId.Invalid, hitPolicyKind: ProjectileHitPolicyKind.Pierce, hitPolicyParam: 4,
             hitsRemaining: 5, tickIntervalFrames: 3, startSuspended: true, patternSlotIndex: 2,
             patternSlotCount: 4, trackingArcHeight: .456789f, trackingArcHeightPerUnit: .1234567f,
-            trackingArcDurationSeconds: .3333333f, bounceSearchRadius: 20, collisionHalfExtents: new(.1f, .2f, .3f),
+            trackingArcDurationSeconds: .3333333f, bounceSearchRadius: 20, collisionHalfExtents: new(.1f, .2f, negativeZero),
             hitCooldownFrames: 9, maxDistanceResponse: ProjectileMaxDistanceResponse.SuspendAtDestination);
         service.ScheduleEmit(pattern, spawn, ProjectileScheduleParams.Once(2));
         var checkpoint = service.ExportRollback(new(1));

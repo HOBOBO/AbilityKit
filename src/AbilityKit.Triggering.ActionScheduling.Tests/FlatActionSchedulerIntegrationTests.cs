@@ -1,4 +1,5 @@
 using AbilityKit.Core.Eventing;
+using AbilityKit.Core.Pooling;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
@@ -35,6 +36,234 @@ public sealed class FlatActionSchedulerIntegrationTests
         manager.Update(1f, null!);
         manager.Update(10f, null!);
         Assert.Equal(new[] { Immediate, Delayed }, calls);
+    }
+
+    [Fact]
+    public void Zero_delta_runs_eligible_actions_and_reclaims_completed_slots_without_advancing_delays()
+    {
+        var bus = new EventBus();
+        var calls = new List<ActionId>();
+        var manager = new ActionSchedulerManager();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), CreateActions(calls), flatActionScheduler: manager);
+        var continuous = new ActionCallPlan(Immediate).WithSchedule(EActionScheduleMode.Continuous, 0f, 2);
+        var plan = new TriggerPlan<object>(0, 0, PlanId, actions: new[] { continuous, Delayed.Delayed(10f) });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        bus.Publish(Event, new object());
+        Assert.Empty(calls);
+        manager.Update(0f, null!);
+        Assert.Equal(Immediate, Assert.Single(calls));
+        manager.Update(0f, null!);
+        Assert.Equal(new[] { Immediate, Immediate }, calls);
+
+        manager.Update(0f, null!);
+        Assert.Equal(new[] { Immediate, Immediate }, calls);
+        Assert.Equal(1, manager.TotalActionCount);
+        manager.Update(9f, null!);
+        Assert.Equal(new[] { Immediate, Immediate }, calls);
+        manager.Update(1f, null!);
+        Assert.Equal(new[] { Immediate, Immediate, Delayed }, calls);
+        manager.Update(0f, null!);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
+
+    [Theory]
+    [InlineData(0f, 2, 2, 0)]
+    [InlineData(10f, 2, 2, 0)]
+    [InlineData(10f, -1, 3, 1)]
+    public void Continuous_action_respects_execution_limit_and_keeps_unlimited_mode(
+        float intervalMs, int maxExecutions, int expectedCalls, int expectedPending)
+    {
+        var bus = new EventBus();
+        var calls = new List<ActionId>();
+        var manager = new ActionSchedulerManager();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), CreateActions(calls), flatActionScheduler: manager);
+        var continuous = new ActionCallPlan(Delayed).WithSchedule(EActionScheduleMode.Continuous, intervalMs, maxExecutions);
+        var plan = new TriggerPlan<object>(0, 0, PlanId, actions: new[] { continuous });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        bus.Publish(Event, new object());
+        Assert.Empty(calls);
+        manager.Update(10f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+        manager.Update(10f, null!);
+        Assert.Equal(2, calls.Count);
+        manager.Update(10f, null!);
+
+        Assert.Equal(Enumerable.Repeat(Delayed, expectedCalls), calls);
+        Assert.Equal(expectedPending, manager.TotalActionCount);
+        Assert.Equal(expectedPending, manager.SchedulerCount);
+        manager.Clear();
+    }
+
+    [Theory]
+    [InlineData(EActionScheduleMode.Periodic)]
+    [InlineData(EActionScheduleMode.Continuous)]
+    public void Repeating_action_skips_missed_intervals_and_restarts_from_the_actual_execution(EActionScheduleMode mode)
+    {
+        var bus = new EventBus();
+        var calls = new List<ActionId>();
+        var manager = new ActionSchedulerManager();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), CreateActions(calls), flatActionScheduler: manager);
+        var repeating = new ActionCallPlan(Delayed).WithSchedule(mode, 10f, 2);
+        var plan = new TriggerPlan<object>(0, 0, PlanId, actions: new[] { repeating });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        bus.Publish(Event, new object());
+        manager.Update(35f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+        Assert.Equal(1, manager.TotalActionCount);
+
+        manager.Update(0f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+        manager.Update(5f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+        manager.Update(4f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+        manager.Update(1f, null!);
+        Assert.Equal(new[] { Delayed, Delayed }, calls);
+
+        manager.Update(0f, null!);
+        Assert.Equal(new[] { Delayed, Delayed }, calls);
+        Assert.Equal(0, manager.TotalActionCount);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
+
+    [Theory]
+    [InlineData(EActionScheduleMode.Periodic)]
+    [InlineData(EActionScheduleMode.Continuous)]
+    public void Repeating_action_keeps_millisecond_steps_after_long_elapsed_time(EActionScheduleMode mode)
+    {
+        var bus = new EventBus();
+        var calls = new List<ActionId>();
+        var manager = new ActionSchedulerManager();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), CreateActions(calls), flatActionScheduler: manager);
+        var repeating = new ActionCallPlan(Delayed).WithSchedule(mode, 2f, 2);
+        var plan = new TriggerPlan<object>(0, 0, PlanId, actions: new[] { repeating });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        bus.Publish(Event, new object());
+        manager.Update(16_777_216f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+
+        manager.Update(1f, null!);
+        Assert.Equal(Delayed, Assert.Single(calls));
+        manager.Update(1f, null!);
+        Assert.Equal(new[] { Delayed, Delayed }, calls);
+        manager.Update(0f, null!);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Delayed_retry_preserves_short_deadlines_after_long_elapsed_time(bool pooled)
+    {
+        using var pools = pooled ? new ActionSchedulerPools() : null;
+        var bus = new EventBus();
+        var attempts = 0;
+        var actions = new ActionRegistry();
+        actions.Register<NamedAction0<object, object, object>>(Delayed, (_, _, _) =>
+        {
+            if (++attempts == 1) throw new InvalidOperationException("首次执行失败");
+        }, isDeterministic: true);
+        var manager = new ActionSchedulerManager(pools!);
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), actions, flatActionScheduler: manager);
+        var retrying = Delayed.Delayed(10f).WithRetry(maxRetries: 1, retryDelayMs: 1f);
+        var plan = new TriggerPlan<object>(0, 0, PlanId, actions: new[] { retrying });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        bus.Publish(Event, new object());
+        manager.Update(16_777_216f, null!);
+        Assert.Equal(1, attempts);
+
+        manager.Update(0f, null!);
+        Assert.Equal(1, attempts);
+        manager.Update(1f, null!);
+        Assert.Equal(2, attempts);
+        manager.Update(0f, null!);
+        Assert.Equal(0, manager.SchedulerCount);
+    }
+
+    [Theory]
+    [InlineData(EActionScheduleMode.Timeline, EActionExecutionPolicy.Immediate, "调度模式 Timeline")]
+    [InlineData(EActionScheduleMode.Delayed, EActionExecutionPolicy.WithRollback, "执行策略 WithRollback")]
+    [InlineData((EActionScheduleMode)255, EActionExecutionPolicy.Immediate, "调度模式 255")]
+    [InlineData(EActionScheduleMode.Delayed, (EActionExecutionPolicy)255, "执行策略 255")]
+    public void Dispatch_rejects_unsupported_scheduling_before_any_action_or_group_is_created(
+        EActionScheduleMode mode, EActionExecutionPolicy policy, string expectedDiagnostic)
+    {
+        var bus = new EventBus();
+        var calls = new List<ActionId>();
+        var manager = new ActionSchedulerManager();
+        var observer = new ActionFailureObserver();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), CreateActions(calls), observer: observer, flatActionScheduler: manager);
+        var invalid = Delayed.Delayed(10f).WithSchedule(mode, 10f).WithExecutionPolicy(policy);
+        var plan = new TriggerPlan<object>(0, 0, PlanId,
+            actions: new[] { new ActionCallPlan(Immediate), Delayed.Delayed(10f), invalid });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        bus.Publish(Event, new object());
+
+        var report = Assert.Single(observer.Failures);
+        Assert.Contains($"TriggerId={PlanId}, Actions[2]", report.Message);
+        Assert.Contains(expectedDiagnostic, report.Message);
+        Assert.Equal(0, manager.SchedulerCount);
+        Assert.Equal(0, manager.TotalActionCount);
+        manager.Update(10f, null!);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void Dispatch_reports_old_slot_cleanup_failure_but_runs_the_committed_replacement()
+    {
+        using var pools = new ActionSchedulerPools();
+        var failNextReturn = false;
+        var failure = new InvalidOperationException("旧槽实例归还失败");
+        pools.Scope.GetPool(new PoolKey("triggering.action-instance"), () => new ActionInstance(), onRelease: _ =>
+        {
+            if (!failNextReturn) return;
+            failNextReturn = false;
+            throw failure;
+        });
+
+        var bus = new EventBus();
+        var manager = new ActionSchedulerManager(pools);
+        var observer = new ActionFailureObserver();
+        var calls = new List<(ActionId Action, object Payload)>();
+        var trailingAction = new ActionId(9126);
+        var actions = new ActionRegistry();
+        foreach (var id in new[] { Immediate, Delayed, trailingAction })
+            actions.Register<NamedAction0<object, object, object>>(id, (payload, _, _) => calls.Add((id, payload)), isDeterministic: true);
+
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), actions, observer: observer, flatActionScheduler: manager);
+        var plan = new TriggerPlan<object>(0, 0, PlanId,
+            actions: new[] { new ActionCallPlan(Immediate), Delayed.Delayed(10f), new ActionCallPlan(trailingAction) });
+        using var registration = runner.RegisterPlan(Event, in plan);
+
+        var originalPayload = new object();
+        var replacementPayload = new object();
+        bus.Publish(Event, originalPayload);
+        manager.Update(5f, null!);
+        Assert.Empty(observer.Failures);
+
+        failNextReturn = true;
+        bus.Publish(Event, replacementPayload);
+
+        var report = Assert.Single(observer.Failures);
+        Assert.Same(replacementPayload, report.Payload);
+        Assert.Equal(failure.Message, report.Message);
+        Assert.Equal(1, manager.TotalActionCount);
+
+        manager.Update(9f, null!);
+        var immediateCalls = new[] { (Immediate, originalPayload), (trailingAction, originalPayload), (Immediate, replacementPayload) };
+        Assert.Equal(immediateCalls, calls);
+
+        manager.Update(1f, null!);
+        manager.Update(10f, null!);
+        Assert.Equal(immediateCalls.Append((Delayed, replacementPayload)), calls);
+        Assert.Equal(0, manager.TotalActionCount);
+        Assert.Single(observer.Failures);
     }
 
     [Fact]
@@ -156,4 +385,21 @@ public sealed class FlatActionSchedulerIntegrationTests
         new(new object(), bus, new FunctionRegistry(), actions,
             blackboards: null!, payloads: null!, idNames: null!, numericDomains: null!, numericFunctions: null!,
             policy: default, control: new ExecutionControl(), flatActionScheduler: manager);
+
+    private sealed class ActionFailureObserver : ITriggerObserver<object>
+    {
+        public List<(object? Payload, string Message)> Failures { get; } = new();
+
+        public void OnActionFailed<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order,
+            int actionId, string actionName, int actionIndex, int totalActions, string errorMessage, in ExecCtx<object> ctx) =>
+            Failures.Add((args, errorMessage));
+
+        public void OnEvaluate<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, bool passed, in ExecCtx<object> ctx) { }
+        public void OnExecute<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, in ExecCtx<object> ctx) { }
+        public void OnShortCircuit<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, ETriggerShortCircuitReason reason, in ExecCtx<object> ctx) { }
+        public void OnConditionPassed<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int conditionId, string conditionName, in ExecCtx<object> ctx) { }
+        public void OnConditionFailed<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int conditionId, string conditionName, in ExecCtx<object> ctx) { }
+        public void OnActionExecuting<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int actionId, string actionName, int actionIndex, int totalActions, in ExecCtx<object> ctx) { }
+        public void OnActionExecuted<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int actionId, string actionName, int actionIndex, int totalActions, bool wasInterrupted, in ExecCtx<object> ctx) { }
+    }
 }

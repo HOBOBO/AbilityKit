@@ -313,7 +313,13 @@ namespace AbilityKit.Demo.Moba.Config.Core
             row["Modifiers"] = resolved;
         }
 
-        public override Array DeserializeFromBytes(byte[] bytes, Type dtoType)
+        public override Array DeserializeFromBytes(byte[] bytes, Type dtoType) =>
+            CreateRows(DescribeTable(bytes, dtoType), dtoType);
+
+        /// <summary>
+        /// 生成归一化的表描述；结果绑定本表和本次配置引用读取的内容，不包含可变 DTO 或运行表。
+        /// </summary>
+        internal string DescribeTable(byte[] bytes, Type dtoType)
         {
             if (bytes == null || bytes.Length == 0) throw new ArgumentException("Empty Luban table", nameof(bytes));
             var table = MobaRuntimeConfigTableRegistry.Tables.FirstOrDefault(t => t.DtoType == dtoType);
@@ -375,8 +381,14 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 }
                 array.Add(json);
             }
-            return MobaLubanJsonGroupDeserializer.Create(_assets).DeserializeFromText(array.ToString(), dtoType);
+            return array.ToString();
         }
+
+        /// <summary>
+        /// 从归一化描述建立本次装配独占的 DTO 行，不复用上次的转换产物。
+        /// </summary>
+        internal Array CreateRows(string description, Type dtoType) =>
+            MobaLubanJsonGroupDeserializer.Create(_assets).DeserializeFromText(description, dtoType);
 
         public override Array DeserializeFromText(string text, Type dtoType) => throw new NotSupportedException();
 
@@ -504,6 +516,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 var candidate = new JObject
                 {
                     ["ActiveSkills"] = JArray.FromObject(character.SkillIds),
+                    ["AdditionalSkillSlots"] = JArray.FromObject(character.AdditionalSkillSlots),
                     ["PassiveSkills"] = JArray.FromObject(character.PassiveSkillIds)
                 };
                 if (loadouts.TryGetValue(character.AttributeTemplateId, out var existing) &&

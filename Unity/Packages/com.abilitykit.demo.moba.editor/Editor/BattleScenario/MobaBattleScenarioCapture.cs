@@ -1,0 +1,244 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AbilityKit.Ability.Config;
+using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.Host;
+using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
+using AbilityKit.Ability.World;
+using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Ability.World.DI;
+using AbilityKit.Ability.World.Services;
+using AbilityKit.Ability.World.Services.Attributes;
+using AbilityKit.BattleScenario.Editor;
+using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.View.Config;
+using AbilityKit.Demo.Moba.Worlds.Blueprints;
+using AbilityKit.Game.Battle.Moba.Config;
+using AbilityKit.Game.Battle.Testing;
+using AbilityKit.Network.Battle.Projection;
+using AbilityKit.Protocol.Moba;
+using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Scenario;
+
+namespace AbilityKit.Demo.Moba.Editor.BattleScenario
+{
+    /// <summary>
+    /// 在隔离的 MOBA 本地世界固定步进，将用例执行结果采样为表现时间线。
+    /// </summary>
+    internal static partial class MobaBattleScenarioCapture
+    {
+        internal sealed class Result
+        {
+            internal readonly PreviewTimeline<BattlePresentationFrame> Timeline;
+            internal readonly IReadOnlyList<string> InputRejections;
+            internal readonly RollbackPreview Rollback;
+
+            internal Result(PreviewTimeline<BattlePresentationFrame> timeline, IReadOnlyList<string> inputRejections,
+                RollbackPreview rollback = null)
+            {
+                Timeline = timeline;
+                InputRejections = inputRejections;
+                Rollback = rollback;
+            }
+        }
+
+        internal static Result Capture(TestScenario scenario, MobaConfigDatabase configs)
+        {
+            MobaBattleScenarioPlayback.Validate(scenario);
+            var execution = scenario.ResolveExecution();
+            var players = MobaBattleScenarioPlayback.BuildPlayerIds(scenario);
+            using var world = CreateWorld(scenario, configs, players, execution.TickRate);
+            var registry = world.Services.Resolve<MobaActorRegistry>();
+            var playerMap = world.Services.Resolve<MobaPlayerActorMapService>();
+            var inputs = world.Services.Resolve<MobaInputCoordinator>();
+            var clock = (FrameTime)world.Services.Resolve<IFrameTime>();
+            var actorIds = ResolveActorIds(players, playerMap);
+            var sample = CreateSampler(world);
+            MobaBattleScenarioPlayback.ApplyPreviewSetup(scenario, registry, actorIds, configs);
+
+            var frames = new List<BattlePresentationFrame>();
+            var inputRejections = new List<string>();
+            var delta = 1f / execution.TickRate;
+            var frame = 0;
+            var budget = ToFrames(execution.MaxDurationMs) + 1;
+            CaptureFrame();
+            var scheduled = 0;
+            foreach (var step in scenario.Timeline.OrderBy(step => step.AtMs))
+            {
+                scheduled = Math.Max(scheduled, ToFrames(step.AtMs));
+                if (step.Action == "wait")
+                {
+                    scheduled += ToFrames(step.DurationMs);
+                    continue;
+                }
+                AdvanceTo(scheduled);
+                if (step.Action == "move_to")
+                {
+                    MobaBattleScenarioPlayback.MovePreviewActor(registry, actorIds[step.ActorAlias], step);
+                    continue;
+                }
+                var index = new FrameIndex(frame + 1);
+                var command = MobaBattleScenarioPlayback.CreatePreviewInput(step, players[step.ActorAlias], actorIds, index.Value);
+                clock.StepTo(index, delta);
+                var result = inputs.TrySubmitWithCommandResults(index, new[] { command }, (_, outcome) =>
+                {
+                    if (!outcome.Succeeded)
+                        inputRejections.Add($"{step.Action} t={step.AtMs}：{outcome.FailureCode} {outcome.Message}");
+                });
+                if (!result.Succeeded)
+                    throw new InvalidOperationException($"预览输入未提交：{step.Action} t={step.AtMs}，{result.Message}");
+                Tick();
+                scheduled = frame;
+            }
+            if (execution.EndCondition.Kind == TestEndConditionKinds.Duration)
+                scheduled = Math.Max(scheduled, ToFrames(execution.EndCondition.DurationMs));
+            AdvanceTo(scheduled + ToFrames(execution.SettleDurationMs));
+            return new Result(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, frames), inputRejections.AsReadOnly());
+
+            int ToFrames(int milliseconds) => (int)Math.Ceiling(milliseconds * (double)execution.TickRate / 1000);
+
+            void AdvanceTo(int target)
+            {
+                if (target > budget) throw new InvalidOperationException("预览时间线超过用例运行上限。");
+                while (frame < target)
+                {
+                    clock.StepTo(new FrameIndex(frame + 1), delta);
+                    Tick();
+                }
+            }
+
+            void Tick()
+            {
+                if (frame == budget) throw new InvalidOperationException("预览时间线超过用例运行上限。");
+                world.Tick(delta);
+                frame++;
+                CaptureFrame();
+            }
+
+            void CaptureFrame() => frames.Add(sample(new FrameIndex(frame)));
+        }
+
+        private static Dictionary<string, int> ResolveActorIds(IReadOnlyDictionary<string, PlayerId> players,
+            MobaPlayerActorMapService playerMap) => players.ToDictionary(pair => pair.Key, pair =>
+                playerMap.TryGetActorId(pair.Value, out var actorId) && actorId > 0
+                    ? actorId : throw new InvalidOperationException($"预览角色未装配：{pair.Key}"));
+
+        private static Func<FrameIndex, BattlePresentationFrame> CreateSampler(EntitasWorld world, bool captureCharges = false)
+        {
+            var registry = world.Services.Resolve<MobaActorRegistry>();
+            var projection = world.Services.Resolve<IActorProjectionProducer>();
+            var cues = world.Services.Resolve<MobaPresentationCueSnapshotService>();
+            var actions = world.Services.Resolve<MobaCharacterActionSnapshotService>();
+            var projectiles = world.Services.Resolve<MobaProjectileEventSnapshotService>();
+            var despawns = world.Services.Resolve<MobaActorDespawnSnapshotService>();
+            var buffer = new List<ActorProjectionData>();
+            var clock = captureCharges ? world.Services.Resolve<IFrameTime>() : null;
+            var charges = captureCharges ? new List<BattlePresentationFrame.ChargeSample>() : null;
+            var chargeCopy = captureCharges ? new ActiveSkillRuntime() : null;
+            return index =>
+            {
+                projection.ExtractAll(buffer);
+                charges?.Clear();
+                var nowMs = MobaSkillRuntimeAccess.GetCurrentTimeMs(clock);
+                var actors = buffer.Count == 0
+                    ? Array.Empty<BattlePresentationFrame.ActorSample>()
+                    : new BattlePresentationFrame.ActorSample[buffer.Count];
+                for (var actorIndex = 0; actorIndex < actors.Length; actorIndex++)
+                {
+                    var data = buffer[actorIndex];
+                    var exists = registry.TryGet(data.ActorId, out var entity);
+                    var action = exists && entity.hasCharacterHfsm
+                        ? entity.characterHfsm.Runtime.Action : default;
+                    actors[actorIndex] = new BattlePresentationFrame.ActorSample(data, action);
+                    if (captureCharges && exists && entity.hasSkillLoadout && entity.skillLoadout.ActiveSkills is { } skills)
+                        for (var slotIndex = 0; slotIndex < skills.Length; slotIndex++)
+                        {
+                            var skill = skills[slotIndex];
+                            if (skill == null || skill.MaxCharges <= 1) continue;
+                            chargeCopy.MaxCharges = skill.MaxCharges;
+                            chargeCopy.CurrentCharges = skill.CurrentCharges;
+                            chargeCopy.ChargeRecoveryMs = skill.ChargeRecoveryMs;
+                            chargeCopy.NextChargeRecoveryTimeMs = skill.NextChargeRecoveryTimeMs;
+                            MobaSkillEconomyService.RefreshCharges(chargeCopy, nowMs);
+                            charges.Add(new BattlePresentationFrame.ChargeSample(data.ActorId, skill.ResolveSlot(slotIndex),
+                                chargeCopy.CurrentCharges, chargeCopy.MaxCharges,
+                                Math.Max(0L, chargeCopy.NextChargeRecoveryTimeMs - nowMs)));
+                        }
+                }
+
+                return new BattlePresentationFrame(actors,
+                    actions.TryGetSnapshot(index, out var actionSnapshot) &&
+                    CharacterActionSnapshotCodec.TryDecode(actionSnapshot.Payload, out var actionUpdates)
+                        ? actionUpdates : Array.Empty<CharacterActionData>(),
+                    cues.TryGetSnapshot(index, out var cueSnapshot)
+                        ? MobaPresentationCueSnapshotCodec.Deserialize(cueSnapshot.Payload) : Array.Empty<MobaPresentationCueSnapshotEntry>(),
+                    projectiles.TryGetSnapshot(index, out var projectileSnapshot)
+                        ? MobaProjectileEventSnapshotCodec.Deserialize(projectileSnapshot.Payload) : Array.Empty<MobaProjectileEventSnapshotEntry>(),
+                    despawns.TryGetSnapshot(index, out var despawnSnapshot)
+                        ? MobaActorDespawnSnapshotCodec.Deserialize(despawnSnapshot.Payload) : Array.Empty<MobaActorDespawnSnapshotEntry>(),
+                    charges?.ToArray());
+            };
+        }
+
+        private static EntitasWorld CreateWorld(TestScenario scenario, MobaConfigDatabase configs,
+            IReadOnlyDictionary<string, PlayerId> players, int tickRate)
+        {
+            var world = new EntitasWorld(CreateWorldOptions(scenario, configs, players, tickRate,
+                MobaBattleLaunchSyncMode.StateSync, MobaBattleLaunchAuthorityMode.LocalAuthority));
+            try
+            {
+                world.Initialize();
+                return world;
+            }
+            catch
+            {
+                world.Dispose();
+                throw;
+            }
+        }
+
+        private static WorldCreateOptions CreateWorldOptions(TestScenario scenario, MobaConfigDatabase configs,
+            IReadOnlyDictionary<string, PlayerId> players, int tickRate, MobaBattleLaunchSyncMode syncMode,
+            MobaBattleLaunchAuthorityMode authorityMode, IWorldAuthorityFramesSource authorityFrames = null)
+        {
+            var id = "battle-preview-" + Guid.NewGuid().ToString("N");
+            var roster = scenario.Actors.Select(actor =>
+            {
+                if (!MobaHeroLoadoutResolver.TryResolveHeroConfig(configs, actor.HeroId,
+                        out var character, out var basicAttack, out var activeSkills, out var error))
+                    throw new InvalidOperationException($"无法装配预览角色 {actor.Alias}：{error}");
+                var position = actor.Position.Value;
+                return new MobaPlayerLoadout(players[actor.Alias], actor.TeamId, actor.HeroId,
+                    actor.AttributeTemplateId > 0 ? actor.AttributeTemplateId : character.AttributeTemplateId, 1,
+                    basicAttack, actor.SkillIds.Length > 0 ? actor.SkillIds : activeSkills, 0,
+                    hasSpawnPosition: 1, spawnX: position.X, spawnY: position.Y, spawnZ: position.Z, enableBrainOnSpawn: false);
+            }).ToArray();
+            var localPlayer = players[scenario.Actors.Single(actor => !string.IsNullOrEmpty(actor.PlayerId)).Alias];
+            var launch = new MobaBattleLaunchSpec(id, id, id, MobaBattleWorldBlueprint.Type, id, localPlayer,
+                mapId: 1, gameplayId: 1, ruleSetId: 0, configVersion: 0, protocolVersion: 0, randomSeed: scenario.Seed,
+                tickRate: tickRate, inputDelayFrames: 0, launchMode: MobaBattleLaunchMode.ViewFastEnter,
+                syncMode: syncMode, authorityMode: authorityMode,
+                players: roster);
+            var builder = WorldServiceContainerFactory.CreateWithAttributes(WorldServiceProfile.All,
+                new[] { typeof(WorldServiceContainerFactory).Assembly, typeof(MobaWorldBootstrapModule).Assembly }, new[] { "AbilityKit" });
+            var loader = new ResourcesTextAssetLoader();
+            builder.RegisterInstance<ITextAssetLoader>(loader);
+            builder.RegisterInstance<ITextAssetDirectoryLoader>(loader);
+            builder.RegisterExternalInstance(configs);
+            if (authorityFrames != null) builder.RegisterInstance<IWorldAuthorityFramesSource>(authorityFrames);
+            builder.AddModule(new MobaConfigWorldModule());
+            builder.RegisterInstance(launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode));
+            builder.TryRegister<IFrameTime>(WorldLifetime.Singleton, _ => new FrameTime());
+            var options = new WorldCreateOptions(new WorldId(id), MobaBattleWorldBlueprint.Type) { ServiceBuilder = builder };
+            new MobaBattleWorldBlueprint().Configure(options);
+            return options;
+        }
+    }
+}
+#endif

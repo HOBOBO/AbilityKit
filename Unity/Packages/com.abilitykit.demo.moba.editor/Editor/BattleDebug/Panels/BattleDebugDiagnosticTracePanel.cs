@@ -16,7 +16,7 @@ namespace AbilityKit.Game.Editor
                      BattleDebugModuleSelectionSupport.Event |
                      BattleDebugModuleSelectionSupport.Trace |
                      BattleDebugModuleSelectionSupport.Config)]
-    internal sealed class BattleDebugDiagnosticTracePanel :
+    internal sealed partial class BattleDebugDiagnosticTracePanel :
         IBattleDebugPanel,
         IBattleDebugPanelLayout,
         IBattleDebugPanelSessionCleanup,
@@ -35,7 +35,13 @@ namespace AbilityKit.Game.Editor
         private readonly BattleDebugRuntimeObjectsViewModel _relatedObjectsViewModel =
             new BattleDebugRuntimeObjectsViewModel();
         private readonly BattleDebugTraceTimelineEvents _timelineEvents = new BattleDebugTraceTimelineEvents();
+        private readonly BattleDebugOfflineTraceNodeInspector _offlineNodeInspector = new BattleDebugOfflineTraceNodeInspector();
         private BattleDiagnosticEvent? _timelineEvent;
+        private BattleDiagnosticOfflineSession _effectDetailsSession;
+        private BattleOfflineEffectDetails _effectDetails;
+        private long _effectDetailsRoot, _effectDetailsId;
+        private bool _effectDetailsIsEvent;
+        private bool _showOriginalTimelineEvent;
         private BattleDiagnosticRuntimeObject? _timelineObject;
         private BattleDiagnosticSessionScope _timelineSelectionScope;
         private bool _showTraceTrack = true;
@@ -89,6 +95,9 @@ namespace AbilityKit.Game.Editor
 
         public void ClearSessionState()
         {
+            _offlineNodeInspector.Dispose();
+            _effectDetailsSession = null;
+            _effectDetails = null;
             _viewModel.Clear();
             _timelineEvents.Clear();
             ClearTimelineSelection();
@@ -103,6 +112,7 @@ namespace AbilityKit.Game.Editor
             _waterfallScroll = Vector2.zero;
             _waterfallItems.Clear();
             _overviewItems.Clear();
+            ResetSequence();
             System.Array.Clear(_overviewBuffer.Counts, 0, _overviewBuffer.Counts.Length);
         }
 
@@ -173,8 +183,9 @@ namespace AbilityKit.Game.Editor
             }
 
             DrawFlowSummary(ctx.AvailableContentWidth);
-            DrawTree(in ctx);
-            DrawSelectionDetails(in ctx);
+            if (ctx.TraceSequence != null) DrawOfflineTimeline(in ctx, focused: false);
+            else DrawTree(in ctx);
+            if (!DrawTimelineSelection(in ctx)) DrawSelectionDetails(in ctx);
         }
 
         private void DrawTreeWidget(in BattleDebugContext ctx)
@@ -186,7 +197,8 @@ namespace AbilityKit.Game.Editor
         private void DrawWaterfallWidget(in BattleDebugContext ctx)
         {
             if (!TryPrepareWidget(in ctx, drawToolbar: true)) return;
-            DrawWaterfall(in ctx);
+            if (ctx.TraceSequence != null) DrawOfflineTimeline(in ctx, focused: false);
+            else DrawWaterfall(in ctx);
         }
 
         private void DrawDetailsWidget(in BattleDebugContext ctx)
@@ -578,7 +590,9 @@ namespace AbilityKit.Game.Editor
         {
             EditorGUILayout.LabelField("执行时间轴", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
-                "共享逻辑帧 · 事件用点表示；对象仅在已知创建和结束帧时显示完整条带。",
+                ctx.DiagnosticSession is BattleDiagnosticOfflineSession
+                    ? "按当前 Trace 根查看已留存证据。横轴为逻辑帧；事件及只有单个已知边界的记录显示为点。"
+                    : "共享逻辑帧 · 事件用点表示；对象仅在已知创建和结束帧时显示完整条带。",
                 EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
@@ -590,6 +604,7 @@ namespace AbilityKit.Game.Editor
 
             var rows = _viewModel.VisibleRows;
 
+            var offline = ctx.DiagnosticSession as BattleDiagnosticOfflineSession;
             var cursorFrame = ctx.WorkspaceState?.FrameCursor.Frame ?? BattleDiagnosticFrames.Invalid;
             _waterfallItems.Clear();
             _overviewItems.Clear();
@@ -597,24 +612,27 @@ namespace AbilityKit.Game.Editor
             {
                 var row = rows[index];
                 var node = row.Node;
+                if (!BattleDiagnosticFrames.IsValid(node.StartFrame)) continue;
+                var point = offline != null && node.EndFrame < 0;
                 var effectiveEnd = node.EndFrame >= 0
                     ? node.EndFrame
-                    : BattleDiagnosticFrames.IsValid(cursorFrame)
+                    : !point && BattleDiagnosticFrames.IsValid(cursorFrame)
                         ? Mathf.Max(cursorFrame, node.StartFrame)
                         : node.StartFrame;
+                var route = BuildActorRoute(in node, offline);
                 _waterfallItems.Add(new BattleDebugWaterfallItem(
                     node.ContextId,
                     $"{BattleDebugDisplayText.TraceKind(node.Kind)} #{node.ContextId}  {BuildConfigText(in node)}",
-                    $"来源={node.SourceActorId}，目标={node.TargetActorId}，" +
+                    $"{route}\n" +
                     $"{BuildConfigText(in node)}\n" +
                     $"状态={BuildResultText(in node)}\n" +
                     $"F{node.StartFrame} -> " +
-                    (node.EndFrame >= 0 ? $"F{node.EndFrame}" : "进行中"),
+                    (node.EndFrame >= 0 ? $"F{node.EndFrame}" : point ? "未记录结束帧" : "进行中"),
                     node.StartFrame,
                     effectiveEnd,
                     row.Depth,
                     !_timelineEvent.HasValue && !_timelineObject.HasValue && node.ContextId == _viewModel.SelectedContextId,
-                    GetStateColor(node.State)));
+                    GetStateColor(node.State), point: point, caption: offline != null ? route : null));
             }
 
             AppendTimelineEvidence(in ctx);
@@ -647,7 +665,8 @@ namespace AbilityKit.Game.Editor
                 _waterfallItems,
                 visibleRange,
                 cursorFrame,
-                ref _waterfallScroll);
+                ref _waterfallScroll,
+                labelWidth: offline != null ? Mathf.Clamp(ctx.AvailableContentWidth * 0.52f, 145f, 310f) : 150f);
             BattleDebugLegend.Draw(_waterfallLegend);
             ApplyTimelineInteraction(in ctx, waterfallResult.TimelineInteraction);
 
@@ -682,22 +701,29 @@ namespace AbilityKit.Game.Editor
 
         private void AppendTimelineEvents(IBattleDiagnosticReadOnlySession session, long rootId)
         {
+            var offline = session as BattleDiagnosticOfflineSession;
             _timelineEvents.Refresh(session, rootId);
             var events = _timelineEvents.Items;
             for (var index = 0; index < events.Count; index++)
             {
                 var item = events[index];
+                if (!BattleDiagnosticFrames.IsValid(item.Frame)) continue;
                 var label = $"#{item.Sequence} {BattleDebugDisplayText.EventKind(item.Kind)}";
+                var route = offline == null ? null : BattleDebugOfflineRelations.Route(offline,
+                    item.Scope, item.SourceActor, item.TargetActor, item.Frame);
+                var subject = offline != null && item.SubjectObject.HasRuntimeId
+                    ? $"对象：{BattleDebugOfflineRelations.Caption(offline, item.Scope, item.SubjectObject, item.Frame)}\n" : string.Empty;
                 _waterfallItems.Add(new BattleDebugWaterfallItem(index + 1, label,
-                    $"{label} · F{item.Frame}\n{item.Summary}", item.Frame, item.Frame, 0,
+                    $"{label} · F{item.Frame}\n{route}\n{subject}{item.Summary}", item.Frame, item.Frame, 0,
                     _timelineEvent?.Sequence == item.Sequence, new Color(0.45f, 0.74f, 1f),
-                    BattleDebugWaterfallTrack.Event, point: true));
+                    BattleDebugWaterfallTrack.Event, point: true, caption: route));
             }
             DrawTimelineTrackStatus("事件", events.Count, _timelineEvents.Status, _timelineEvents.Status.HasMore);
         }
 
         private void AppendTimelineObjects(IBattleDiagnosticReadOnlySession session, long rootId)
         {
+            var offline = session as BattleDiagnosticOfflineSession;
             var objects = _relatedObjectsViewModel;
             if (objects.RootContextId != rootId)
             {
@@ -716,11 +742,13 @@ namespace AbilityKit.Game.Editor
                     continue;
                 }
 
-                var label = $"{BattleDebugDisplayText.RuntimeObjectKind(item.Kind)} #{item.RuntimeId}";
+                var label = offline == null ? $"{BattleDebugDisplayText.RuntimeObjectKind(item.Kind)} #{item.RuntimeId}" :
+                    BattleDebugOfflineRelations.ObjectCaption(in item);
+                var route = offline == null ? null : BattleDebugOfflineRelations.ObjectRoute(offline, in item);
                 _waterfallItems.Add(new BattleDebugWaterfallItem(index + 1, label,
-                    $"{item.Reference} · {item.DisplayName}\n{FormatObjectFrames(in item)}", start, end, 0,
+                    $"{label}\n{route}\n{FormatObjectFrames(in item)}", start, end, 0,
                     _timelineObject.HasValue && _timelineObject.Value.Reference.Equals(item.Reference),
-                    new Color(0.79f, 0.62f, 0.93f), BattleDebugWaterfallTrack.RuntimeObject, point));
+                    new Color(0.79f, 0.62f, 0.93f), BattleDebugWaterfallTrack.RuntimeObject, point, route));
                 if (_timelineObject.HasValue && _timelineSelectionScope == session.SessionInfo.Scope &&
                     _timelineObject.Value.RootContextId == rootId && _timelineObject.Value.Reference.Equals(item.Reference))
                     _timelineObject = item;
@@ -764,17 +792,38 @@ namespace AbilityKit.Game.Editor
         {
             var rootId = _viewModel.RootContextId;
             if (_timelineSelectionScope != (ctx.WorkspaceState?.Scope ?? default)) return false;
-            if (_timelineEvent.HasValue && _timelineEvent.Value.RootContextId == rootId)
+            if (_timelineEvent.HasValue && (_timelineEvent.Value.RootContextId == rootId ||
+                                            _sequenceEventSelected && _sequenceAllRoots))
             {
                 var item = _timelineEvent.Value;
-                EditorGUILayout.LabelField($"事件 #{item.Sequence} · F{item.Frame}", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField($"{BattleDebugDisplayText.EventKind(item.Kind)} · {BattleDebugDisplayText.EventOutcome(item.Outcome)}",
-                    EditorStyles.wordWrappedLabel);
-                if (!BattleDebugOfflineRelations.DrawEvent(in ctx, in item))
+                if (ctx.DiagnosticSession is BattleDiagnosticOfflineSession offline)
+                {
+                    if (!HasEffectDetails(offline, item.RootContextId, item.Sequence, isEvent: true))
+                        _effectDetails = BattleOfflineEffectDetails.Read(offline, in item);
+                    var isTrigger = item.Kind == BattleDiagnosticEventKind.TriggerAnalysis || item.Kind == BattleDiagnosticEventKind.TriggerAnalysisAggregate;
+                    BattleAnalysisVisuals.DrawHeading(isTrigger ? SequenceEventTitle(ctx.TraceSequence, in item) : _effectDetails.Title);
+                    var order = _sequenceEventSelected ? $" · 本帧第 {_sequenceSelectedOrder} 条" : string.Empty;
+                    EditorGUILayout.LabelField($"F{item.Frame}{order} · {BattleDebugDisplayText.EventOutcome(item.Outcome)}", EditorStyles.miniBoldLabel);
+                    DrawSequenceSource(in ctx, in item);
+                    BattleDebugOfflineRelations.DrawEvent(in ctx, in item);
+                    DrawEffectDetails(_effectDetails, item.Kind == BattleDiagnosticEventKind.TargetSearch ? "选中目标" : "事件目标");
+                    _showOriginalTimelineEvent = EditorGUILayout.Foldout(_showOriginalTimelineEvent, "原始摘要", true);
+                    if (_showOriginalTimelineEvent)
+                    {
+                        EditorGUILayout.LabelField($"事件 #{item.Sequence}", EditorStyles.miniLabel);
+                        if (!string.IsNullOrWhiteSpace(item.Summary)) EditorGUILayout.LabelField(item.Summary, EditorStyles.wordWrappedLabel);
+                    }
+                }
+                else
+                {
+                    EditorGUILayout.LabelField($"事件 #{item.Sequence} · F{item.Frame}", EditorStyles.boldLabel);
+                    EditorGUILayout.LabelField($"{BattleDebugDisplayText.EventKind(item.Kind)} · {BattleDebugDisplayText.EventOutcome(item.Outcome)}",
+                        EditorStyles.wordWrappedLabel);
                     EditorGUILayout.LabelField($"来源 #{item.SourceActorId} · 目标 #{item.TargetActorId} · 上下文 #{item.ContextId}",
                         EditorStyles.wordWrappedMiniLabel);
-                EditorGUILayout.LabelField(item.Summary, EditorStyles.wordWrappedLabel);
-                DrawLinkedNode(in ctx, item.Scope, item.RootContextId, item.ContextId);
+                    EditorGUILayout.LabelField(item.Summary, EditorStyles.wordWrappedLabel);
+                }
+                if (ctx.TraceSequence == null) DrawLinkedNode(in ctx, item.Scope, item.RootContextId, item.ContextId);
                 if (ctx.OpenEvent != null && GUILayout.Button("打开事件详情")) ctx.OpenEvent.Invoke(item);
                 DrawReturnToNodeDetails();
                 return true;
@@ -786,6 +835,8 @@ namespace AbilityKit.Game.Editor
                 EditorGUILayout.LabelField($"{item.Reference} · {item.DisplayName} · {BattleDebugDisplayText.RuntimeObjectState(item.State)}",
                     EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField(FormatObjectFrames(in item), EditorStyles.wordWrappedMiniLabel);
+                BattleDebugOfflineRelations.Draw(in ctx, _timelineSelectionScope, "目录对象", item.Reference,
+                    BattleDebugOfflineRelations.ObjectFrame(in item));
                 if (!BattleDebugOfflineRelations.DrawObjectActors(in ctx, in item, BattleDebugOfflineRelations.ObjectFrame(in item)))
                     EditorGUILayout.LabelField($"上下文 #{item.ContextId} · 来源 #{item.SourceActorId} · 所有者 #{item.OwnerActorId} · 目标 #{item.TargetActorId}",
                         EditorStyles.wordWrappedMiniLabel);
@@ -829,7 +880,9 @@ namespace AbilityKit.Game.Editor
 
         private void ClearTimelineSelection()
         {
+            _sequenceEventSelected = false;
             _timelineEvent = null;
+            _showOriginalTimelineEvent = false;
             _timelineObject = null;
             _timelineSelectionScope = default;
         }
@@ -954,6 +1007,8 @@ namespace AbilityKit.Game.Editor
             in BattleDebugDiagnosticTraceRow row)
         {
             var node = row.Node;
+            var offline = ctx.DiagnosticSession as BattleDiagnosticOfflineSession;
+            var actorRoute = BuildActorRoute(in node, offline);
             var selected = node.ContextId == _viewModel.SelectedContextId;
             var pinned = node.ContextId == _viewModel.PinnedContextId;
             var searchMatch = _viewModel.IsSearchMatch(node.ContextId);
@@ -1021,7 +1076,7 @@ namespace AbilityKit.Game.Editor
             var contentRect = new Rect(xPosition, rect.y, Mathf.Max(0f, rect.xMax - xPosition), rect.height);
             if (GUI.Button(
                     contentRect,
-                    new GUIContent(string.Empty, BuildNodeTooltip(in row)),
+                    new GUIContent(string.Empty, BuildNodeTooltip(in row, offline)),
                     GUIStyle.none))
             {
                 SelectNode(in ctx, in node);
@@ -1040,8 +1095,7 @@ namespace AbilityKit.Game.Editor
                 GUI.Label(firstLine, kindLabel, labelStyle);
                 GUI.Label(
                     secondLine,
-                    $"{BuildConfigText(in node)}   {BuildActorRoute(in node)}   " +
-                    $"{BuildFrameSpan(in node)}   {BuildResultText(in node)}",
+                    $"{actorRoute}   {BuildFrameSpan(in node, offline != null)}   {BuildConfigText(in node)}",
                     EditorStyles.miniLabel);
                 return;
             }
@@ -1052,16 +1106,16 @@ namespace AbilityKit.Game.Editor
             var frameWidth = 112f;
             var resultWidth = Mathf.Max(80f, contentRect.width - kindWidth - configWidth - actorWidth - frameWidth);
             var column = new Rect(contentRect.x + 3f, contentRect.y + 2f, kindWidth - 3f, contentRect.height - 4f);
-            GUI.Label(column, new GUIContent(kindLabel, null, BuildNodeTooltip(in row)), labelStyle);
+            GUI.Label(column, new GUIContent(kindLabel, null, BuildNodeTooltip(in row, offline)), labelStyle);
             column.x += kindWidth;
             column.width = configWidth;
             GUI.Label(column, BuildConfigText(in node), EditorStyles.miniLabel);
             column.x += configWidth;
             column.width = actorWidth;
-            GUI.Label(column, BuildActorRoute(in node), EditorStyles.miniLabel);
+            GUI.Label(column, actorRoute, EditorStyles.miniLabel);
             column.x += actorWidth;
             column.width = frameWidth;
-            GUI.Label(column, BuildFrameSpan(in node), EditorStyles.miniLabel);
+            GUI.Label(column, BuildFrameSpan(in node, offline != null), EditorStyles.miniLabel);
             column.x += frameWidth;
             column.width = resultWidth;
             DrawResultBadge(column, in node, stateColor);
@@ -1076,6 +1130,11 @@ namespace AbilityKit.Game.Editor
             if (_attributeEvidence.IsValid &&
                 (!_attributeEvidence.BelongsTo(selected.Scope) || _attributeEvidence.RelatedId != selected.ContextId))
                 ResetEvidence();
+            if (ctx.DiagnosticSession is BattleDiagnosticOfflineSession offline)
+            {
+                DrawOfflineNodeDetails(in ctx, offline, in selected, path);
+                return;
+            }
             EditorGUILayout.Space(4);
             EditorGUILayout.LabelField("所选流程节点", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
@@ -1084,7 +1143,7 @@ namespace AbilityKit.Game.Editor
             EditorGUILayout.LabelField(
                 "结果",
                 BuildResultText(in selected));
-            EditorGUILayout.LabelField("帧区间 / 持续", BuildFrameSpan(in selected));
+            EditorGUILayout.LabelField("帧区间 / 持续", BuildFrameSpan(in selected, ctx.DiagnosticSession is BattleDiagnosticOfflineSession));
             EditorGUILayout.LabelField("配置", BuildConfigText(in selected));
             if (selected.HasOrigin)
             {
@@ -1179,6 +1238,132 @@ namespace AbilityKit.Game.Editor
                 pathText,
                 EditorStyles.textArea,
                 GUILayout.Height(pathHeight));
+        }
+
+        private void DrawOfflineNodeDetails(in BattleDebugContext ctx, BattleDiagnosticOfflineSession session,
+            in BattleDiagnosticTraceNodeSummary node, IReadOnlyList<BattleDiagnosticTraceNodeSummary> path)
+        {
+            EditorGUILayout.Space(4);
+            if (!HasEffectDetails(session, node.RootContextId, node.ContextId, isEvent: false))
+                _effectDetails = BattleOfflineEffectDetails.Read(session, in node);
+            BattleAnalysisVisuals.DrawHeading(_effectDetails.Title);
+            BattleDiagnosticTraceNodeSummary? destination = null;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(!BattleDiagnosticFrames.IsValid(node.StartFrame)))
+                    if (GUILayout.Button("起始帧", EditorStyles.miniButton)) NavigateToFrame(in ctx, node.StartFrame);
+                if (BattleDiagnosticFrames.IsValid(node.EndFrame) && node.EndFrame != node.StartFrame &&
+                    GUILayout.Button("结束帧", EditorStyles.miniButton)) NavigateToFrame(in ctx, node.EndFrame);
+                if (BattleDebugOfflineTraceNodeInspector.IsRetainedParent(path, in node) &&
+                    GUILayout.Button("上一级", EditorStyles.miniButton)) destination = path[path.Count - 2];
+            }
+
+            var context = ctx;
+            var selected = node;
+            DrawEffectDetails(_effectDetails, "节点记录的目标");
+            var origin = node.HasOrigin ? BuildOriginText(in node, includeNamedId: false) : string.Empty;
+            _offlineNodeInspector.Draw(in node, origin,
+                () => destination = DrawOfflineNodeRoute(in context, in selected, path) ?? destination,
+                () => DrawOfflineNodeEvidence(in selected));
+            if (destination.HasValue)
+            {
+                var ancestor = destination.Value;
+                ResetEvidence();
+                SelectNode(in ctx, in ancestor);
+                ScrollToSelection();
+                return;
+            }
+            DrawRelatedEvidence(in ctx, in node);
+        }
+
+        private bool HasEffectDetails(BattleDiagnosticOfflineSession session, long root, long id, bool isEvent)
+        {
+            if (_effectDetails != null && ReferenceEquals(_effectDetailsSession, session) && _effectDetailsRoot == root &&
+                _effectDetailsId == id && _effectDetailsIsEvent == isEvent) return true;
+            _effectDetails = null;
+            _effectDetailsSession = session;
+            _effectDetailsRoot = root;
+            _effectDetailsId = id;
+            _effectDetailsIsEvent = isEvent;
+            return false;
+        }
+
+        private static void DrawEffectDetails(BattleOfflineEffectDetails details, string targetLabel)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField($"{targetLabel}：{details.Target}", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField($"来源：{details.Source}", EditorStyles.wordWrappedMiniLabel);
+                if (!string.IsNullOrEmpty(details.Subject))
+                    EditorGUILayout.LabelField($"事件对象：{details.Subject}", EditorStyles.wordWrappedMiniLabel);
+            }
+            DrawRows("执行证据", details.Execution, null);
+            DrawRows("留存配置参数", details.Configuration, details.ParameterAvailability);
+
+            static void DrawRows(string title, IReadOnlyList<(string Label, string Value)> rows, string unavailable)
+            {
+                if (rows.Count == 0 && string.IsNullOrEmpty(unavailable)) return;
+                using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+                EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+                foreach (var row in rows)
+                    EditorGUILayout.LabelField($"{row.Label}：{row.Value}", EditorStyles.wordWrappedLabel);
+                if (!string.IsNullOrEmpty(unavailable)) EditorGUILayout.LabelField(unavailable, EditorStyles.wordWrappedMiniLabel);
+            }
+        }
+
+        private BattleDiagnosticTraceNodeSummary? DrawOfflineNodeRoute(in BattleDebugContext ctx,
+            in BattleDiagnosticTraceNodeSummary node, IReadOnlyList<BattleDiagnosticTraceNodeSummary> path)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var label = node.Kind == "EffectAction" ? "打开触发计划" : "打开配置";
+                if (ctx.OpenConfig != null && BattleDebugConfigReferenceMapper.TryFromTraceNode(in node, out var config) &&
+                    GUILayout.Button(label, EditorStyles.miniButton)) ctx.OpenConfig.Invoke(config);
+                if (ctx.OpenConfig != null && BattleDebugConfigReferenceMapper.TryFromTraceOrigin(in node, out var origin) &&
+                    GUILayout.Button("打开来源配置", EditorStyles.miniButton)) ctx.OpenConfig.Invoke(origin);
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("留存的节点路径", EditorStyles.miniBoldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("复制链路", EditorStyles.miniButton)) EditorGUIUtility.systemCopyBuffer = BuildPathText(path);
+            }
+            if (node.ParentContextId > 0 && !BattleDebugOfflineTraceNodeInspector.IsRetainedParent(path, in node))
+                EditorGUILayout.LabelField("直接父节点未留存，不能跳转。", EditorStyles.wordWrappedMiniLabel);
+            BattleDiagnosticTraceNodeSummary? destination = null;
+            for (var index = 0; index < path.Count; index++)
+            {
+                var step = path[index];
+                var name = BuildConfigText(in step, includeNamedId: false);
+                var title = BattleDebugDisplayText.TraceKind(step.Kind);
+                if (!string.IsNullOrEmpty(name)) title += $" · {name}";
+                if (index == path.Count - 1)
+                    EditorGUILayout.LabelField($"当前：{title}", EditorStyles.wordWrappedMiniLabel);
+                else if (GUILayout.Button(title, EditorStyles.miniButton)) destination = step;
+            }
+            EditorGUILayout.Space(4);
+            DrawActorRoute(in ctx, in node);
+            return destination;
+        }
+
+        private void DrawOfflineNodeEvidence(in BattleDiagnosticTraceNodeSummary node)
+        {
+            EditorGUILayout.LabelField("根 / 节点 / 父节点",
+                $"{FormatId(node.RootContextId)} / {FormatId(node.ContextId)} / {FormatId(node.ParentContextId)}");
+            EditorGUILayout.LabelField("留存子节点", _viewModel.GetChildCount(node.ContextId).ToString());
+            EditorGUILayout.LabelField("配置", BuildConfigText(in node));
+            if (node.HasOrigin) EditorGUILayout.LabelField("直接触发来源", BuildOriginText(in node));
+            if (node.TriggerId != 0) EditorGUILayout.LabelField("触发计划", node.TriggerId.ToString());
+            if (node.SkillId != 0 || node.CastFlowId != 0 || !string.IsNullOrEmpty(node.PhaseId))
+                EditorGUILayout.LabelField("技能 / 施法流程 / 阶段", $"{FormatId(node.SkillId)} / {FormatId(node.CastFlowId)} / {node.PhaseId}");
+            if (!string.IsNullOrEmpty(node.EndReason))
+                EditorGUILayout.LabelField($"原始结束原因：{node.EndReason}", EditorStyles.wordWrappedLabel);
+            if (_viewModel.PinnedContextId != 0)
+                EditorGUILayout.LabelField("固定上下文", _viewModel.IsPinnedContextAvailable ? _viewModel.PinnedContextId.ToString() :
+                    $"{_viewModel.PinnedContextId}（当前 Trace 中不可用）");
+            DrawDefinitionDetails(in node);
+            DrawExecutionFacts(in node);
+            DrawActionFacts(in node);
         }
 
         private static void DrawActionFacts(in BattleDiagnosticTraceNodeSummary node)
@@ -1426,6 +1611,8 @@ namespace AbilityKit.Game.Editor
                 EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.LabelField($"定义 {selected.DefinitionKind}:{selected.DefinitionId} · 上下文 #{selected.ContextId}",
                 EditorStyles.wordWrappedMiniLabel);
+            BattleDebugOfflineRelations.Draw(in ctx, session.SessionInfo.Scope, "目录对象", selected.Reference,
+                BattleDebugOfflineRelations.ObjectFrame(in selected));
             if (!BattleDebugOfflineRelations.DrawObjectActors(in ctx, in selected, BattleDebugOfflineRelations.ObjectFrame(in selected)))
                 EditorGUILayout.LabelField($"来源 #{selected.SourceActorId} · 所有者 #{selected.OwnerActorId} · 目标 #{selected.TargetActorId}",
                     EditorStyles.wordWrappedMiniLabel);
@@ -1484,34 +1671,36 @@ namespace AbilityKit.Game.Editor
             }
         }
 
-        private string BuildNodeTooltip(in BattleDebugDiagnosticTraceRow row)
+        private string BuildNodeTooltip(in BattleDebugDiagnosticTraceRow row, BattleDiagnosticOfflineSession offline)
         {
             var node = row.Node;
             return $"{BattleDebugDisplayText.TraceKind(node.Kind)} #{node.ContextId}\n" +
                    $"父节点 #{node.ParentContextId}，深度 {row.Depth}\n" +
                    $"{BuildConfigText(in node)}，触发器 {FormatId(node.TriggerId)}\n" +
                    (node.HasOrigin ? $"直接来源：{BuildOriginText(in node)}\n" : string.Empty) +
-                   $"{BuildActorRoute(in node)}\n" +
-                   $"{BuildFrameSpan(in node)}, {BuildResultText(in node)}";
+                   $"{BuildActorRoute(in node, offline)}\n" +
+                   $"{BuildFrameSpan(in node, offline != null)}, {BuildResultText(in node)}";
         }
 
-        private static string BuildActorRoute(in BattleDiagnosticTraceNodeSummary node)
+        private static string BuildActorRoute(in BattleDiagnosticTraceNodeSummary node, BattleDiagnosticOfflineSession offline)
         {
+            if (offline != null) return BattleDebugOfflineRelations.Route(offline,
+                node.Scope, node.SourceObject, node.TargetObject, node.StartFrame);
             return $"来源 {FormatId(node.SourceActorId)} -> 目标 {FormatId(node.TargetActorId)}";
         }
 
-        private string BuildConfigText(in BattleDiagnosticTraceNodeSummary node)
+        private string BuildConfigText(in BattleDiagnosticTraceNodeSummary node, bool includeNamedId = true)
         {
             if (string.Equals(node.Kind, "EffectExecution", System.StringComparison.Ordinal))
             {
-                return node.TriggerId > 0
-                    ? $"{FormatDefinition("效果", node.Definition)} / " +
-                      FormatDefinition("触发器", node.TriggerDefinition)
-                    : FormatDefinition("效果", node.Definition);
+                var effect = FormatDefinition("效果", node.Definition, includeNamedId);
+                if (node.TriggerId <= 0) return effect;
+                var trigger = FormatDefinition("触发器", node.TriggerDefinition, includeNamedId);
+                return string.IsNullOrEmpty(effect) ? trigger : $"{effect} / {trigger}";
             }
             if (string.Equals(node.Kind, "EffectAction", System.StringComparison.Ordinal))
             {
-                return FormatDefinition("动作", node.Definition);
+                return FormatDefinition("动作", node.Definition, includeNamedId);
             }
             if (string.Equals(node.Kind, "SkillCast", System.StringComparison.Ordinal) ||
                 string.Equals(node.Kind, "SkillEffect", System.StringComparison.Ordinal) ||
@@ -1520,26 +1709,28 @@ namespace AbilityKit.Game.Editor
                 var skill = node.SkillDefinition.IsResolved
                     ? node.SkillDefinition
                     : node.Definition;
-                return FormatDefinition("技能", skill);
+                return FormatDefinition("技能", skill, includeNamedId);
             }
-            return FormatDefinition("配置", node.Definition);
+            return FormatDefinition("配置", node.Definition, includeNamedId);
         }
 
         private string FormatDefinition(
             string label,
-            BattleDiagnosticDefinitionReference reference)
+            BattleDiagnosticDefinitionReference reference,
+            bool includeNamedId = true)
         {
-            if (!reference.HasDefinitionId) return label + " -";
+            if (!reference.HasDefinitionId) return includeNamedId ? label + " -" : string.Empty;
             var displayName = _viewModel.GetDefinitionDisplayName(reference);
             return string.IsNullOrEmpty(displayName)
                 ? $"{label} {reference.DefinitionId}"
-                : $"{label} {displayName} (#{reference.DefinitionId})";
+                : includeNamedId ? $"{label} {displayName} (#{reference.DefinitionId})" : $"{label}：{displayName}";
         }
 
-        private string BuildOriginText(in BattleDiagnosticTraceNodeSummary node)
+        private string BuildOriginText(in BattleDiagnosticTraceNodeSummary node, bool includeNamedId = true)
         {
             var kind = BattleDebugDisplayText.TraceKind(((MobaExecutionKind)node.OriginKind).ToString());
-            return kind + " / " + FormatDefinition("来源定义", node.OriginDefinition);
+            return !includeNamedId && !node.OriginDefinition.HasDefinitionId ? kind :
+                kind + " / " + FormatDefinition("来源定义", node.OriginDefinition, includeNamedId);
         }
 
         private void DrawDefinitionDetails(in BattleDiagnosticTraceNodeSummary node)
@@ -1614,11 +1805,11 @@ namespace AbilityKit.Game.Editor
             }
         }
 
-        private static string BuildFrameSpan(in BattleDiagnosticTraceNodeSummary node)
+        private static string BuildFrameSpan(in BattleDiagnosticTraceNodeSummary node, bool offline)
         {
             return node.EndFrame >= 0
                 ? $"F{node.StartFrame} - F{node.EndFrame}  [{node.EndFrame - node.StartFrame} 帧]"
-                : $"F{node.StartFrame} - 进行中";
+                : $"F{node.StartFrame} - {(offline ? "未记录结束帧" : "进行中")}";
         }
 
         private static string BuildResultText(in BattleDiagnosticTraceNodeSummary node)

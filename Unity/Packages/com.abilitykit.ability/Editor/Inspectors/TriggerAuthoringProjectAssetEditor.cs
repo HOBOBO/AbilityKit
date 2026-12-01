@@ -170,15 +170,9 @@ namespace AbilityKit.Ability.Editor.Inspectors
             }
 
             if (GUILayout.Button(TriggerAuthoringEditorIntegration.T("export-all-runtime-plans"), EditorStyles.miniButton))
-            {
-                var result = TriggerAuthoringProjectExport.ExportAll(_asset);
-                var message = "[TriggerAuthoring] Project '" + _asset.name + "' runtime export: " + result.BuildMessage();
-                if (result.Success) Debug.Log(message, _asset);
-                else Debug.LogError(message, _asset);
-                EditorUtility.DisplayDialog("项目运行时导出", result.BuildMessage(), "确定");
-            }
+                TriggerAuthoringProjectExportPreviewWindow.Run(_asset);
             EditorGUILayout.HelpBox(
-                "写入前会执行完整的项目构建门禁。每个模块输出为 {moduleId}.runtime.json，运行时会以合并覆盖方式加载此目录。",
+                "先预览各模块的 {moduleId}.runtime.json 路径和覆盖项。确认后校验项目，通过才逐文件写入。运行时仍以合并覆盖方式加载此目录。",
                 MessageType.None);
             SirenixEditorGUI.EndBox();
         }

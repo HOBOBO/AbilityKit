@@ -1,10 +1,9 @@
 # GameplayTags 层级语义与工程边界
 
 > **文档类型**：Canonical 设计（GameplayTags 跨模块工程边界）
-> **事实基线**：2026-08-16
-> **文档版本**：v3.2
-> **证据范围**：Core/Ability/MOBA 源码、包内文档与当次 .NET `2/2` 最小值对象测试
-> **不覆盖**：稳定跨进程目录协议、完整查询/租约测试、并发安全与 E4/E5 发布门禁
+> **事实基线**：2026-11-27 局部核校层级匹配、容器与 Ability 来源计数；目录生产链与协议演进保留既有分析，未重新验收。
+> **文档版本**：v3.3
+> **证据范围**：本轮 .NET GameplayTags 231 项、Ability 服务聚焦 2 项；未验收 Unity、业务完整链、并发或跨进程目录协议。
 
 ## 一、文档定位
 
@@ -38,7 +37,7 @@ GameplayTags 包提供名称注册、层级匹配、标签容器、条件查询�
 ```mermaid
 flowchart TB
     DB[Editor GameplayTagDatabase] --> JSON[JSON 交换文件]
-    DB --> Code[生成 GameplayTagsLib]
+    DB --> Code[生成 ProjectGameplayTags]
     JSON --> Project[项目配置或领域目录]
     Code --> Manager[进程级 GameplayTagManager]
     Project --> Manager
@@ -86,7 +85,7 @@ State.Control.Stunned
 
 ### 3.3 Manager 是进程级可变单例
 
-`GameplayTagManager.Instance` 跨 World 共享，内部集合没有锁。它适合在单线程启动阶段构建目录，不适合多个 World 在运行中并发注册、重置或导入目录。
+`GameplayTagManager.Instance` 跨 World 共享，多项目录读写由内部锁保护，注册通知在锁外执行。锁不提供 World 隔离、跨调用事务或目录代际。宿主宜在启动阶段注册并校验，在仍有消费者时不要并发重置或替换目录。
 
 `Reset` 会清空所有自定义节点，但已经存在的 `GameplayTag`、Container、模板和静态领域目录不会收到失效通知。尤其是含静态 `GameplayTag` 字段的生成代码或领域类，在 Reset 后可能继续持有指向新目录中其他节点的旧 Id。生产运行时不应调用 Reset；测试若必须调用，需要隔离测试进程或完整重建所有静态缓存。
 
@@ -152,7 +151,7 @@ Container 的网络写入还有三个边界：
 
 ### 6.2 Query
 
-`GameplayTagQuery` 支持 IncludeTags、ExcludeTags、And、Or 和 Not 节点。当前 IncludeTags 的求值固定为 `container.HasAny(node.Tags)`，所以一个 Include 节点内的多个标签表达“任意一个”，不是“全部”。
+`GameplayTagQuery` 的 `IncludeTags` 按层级匹配任意一个条件，`IncludeAllTags` 则逐项匹配全部条件；精确节点 `IncludeExactTag` / `ExcludeExactTag` 只检查显式 Id。组合节点 `And` / `Or` 对子表达式求值，`Not` 取首个子表达式的反值。
 
 这会直接影响构建器 API：
 
@@ -162,9 +161,9 @@ Container 的网络写入还有三个边界：
 - `Or(a, b)` 创建 Or 节点，但它的单个子节点本身已经是 Any，外层 Or 在该用法中没有增加表达能力；
 - `Not(a, b)` 表达“不是任意一个”，等价于两者都不存在。
 
-在修正 API 或补齐语义测试前，不应把 `RequireTags(params)` 当作 All 契约用于技能门禁。复杂生产规则可以直接构建明确的多个子节点，或使用 `GameplayTagRequirements` 表达 Required-All/Blocked-Any。
+不要把 `RequireTags(params)` 当成 All 契约。需要全部条件时用独立子节点、`IncludeAllTags`，或 `GameplayTagRequirements` 的容器重载。
 
-空 Container 会在根节点求值前直接返回 false，因此纯 Exclude 查询对空集合也返回 false，而从布尔表达式直觉看“没有任何被排除标签”通常应为 true。这也是需要固定的查询协议决策。
+Query 把 null 容器按空集合求值，不会提前返回 false；单独的 `ExcludeTags` 对空容器通过。Requirements 的容器重载则拒绝 null，两者不能互换。
 
 ### 6.3 Stack
 
@@ -201,13 +200,13 @@ stateDiagram-v2
 3. 处理 GrantTags；
 4. 把本次实际显隐变化合并为一次 Delta 事件。
 
-当前 RemoveTags 调用 `TryRemoveAllRefs`，会删除该标签的全部来源，而不是只删除当前 `GameplayTagSource` 的引用。`RemoveTemplate` 同样忽略传入 source，只按模板 RemoveTags 清空全部来源；它也不会撤销模板 GrantTags。由此可见，当前方法名和行为还没有形成“应用模板后按同一来源精确撤销”的对称契约。
+`ApplyTemplate` 与 `RemoveTemplate` 的 RemoveTags 都调用 `TryRemoveAllRefs`，清除该显式标签的全部来源。`RemoveTemplate` 的 source 用于校验和事件归因，不限定删除范围；它也不会撤销 GrantTags。Apply 先删除后授予，因此同一标签可同时出现在该次 Delta 的 Added 和 Removed 中。
 
 在生产 Buff/装备租约中，应优先使用成对的 `AddTag` / `RemoveTag`，或在模板服务修正为按来源撤销并有回归测试后再依赖模板移除。
 
 ### 7.2 可变状态暴露
 
-`GetTags(ownerId)` 会为不存在的 Owner 创建状态，并直接返回内部可变 Container。调用方可以绕过来源计数和 TagsChanged 事件直接 Add、Remove 或 Clear，造成 Tags 与 Refs 不一致。`TagEffectRouter` 也把同一个当前 Container 引用传给订阅者。
+`GetTags(ownerId)` 会为尚无登记的正数 Owner 创建状态，并直接返回内部可变 Container；`HasTag` 不创建状态。直接改容器会绕过来源计数和 TagsChanged，使 Tags 与 Refs 不一致。`TagEffectRouter` 把当时取得的同一个容器引用传给订阅者；它既不是只读视图，也不是快照。需要留存时复制显式集合，不能据此恢复来源计数。
 
 生产契约应返回只读视图或快照，并把所有写入收敛到服务方法。修正前，调用方必须把返回值视为只读借用。
 
@@ -215,9 +214,9 @@ stateDiagram-v2
 
 `GameplayTagDelta` 只表示从不存在到存在、或从存在到不存在的显式状态变化，不报告引用计数变化。Delta 合并只是分别求 Added 和 Removed 的并集，不会抵消同一标签先加后删的净变化。
 
-`ClearOwner` 和 Service Dispose 直接删除状态，不发布 Removed 事件。依赖事件释放表现 Cue 或派生效果的系统，需要在 Owner 销毁流程中另有清理协议。
+`ClearOwner` 先解除 Owner 登记，再在原容器非空时以 `GameplayTagSource.System` 发送一个聚合 Removed；旧容器本身并不就地清空。`TagEffectRouter` 分发前调用 `GetTags`，此时可能为该 Owner 再创建空状态。`Dispose` 不发 Delta，宿主不能靠它触发逐 Owner 的派生清理。
 
-`TagEffectRouter` 在初始化时订阅 Service，在 Dispose 时解绑；单个订阅者异常会被吞掉，后续订阅者继续执行。这提供运行连续性，但没有内建错误诊断。订阅者列表在分发期间可被修改，也没有线程保护，约定应是 World 单线程调用并避免回调内改动注册关系。
+服务在写入后同步调用 `TagsChanged`，直接订阅者抛错不回滚状态，也可能阻止后续订阅者。`TagEffectRouter` 初始化时订阅、Dispose 时解绑，只隔离它自己分发的单个订阅者异常；订阅列表不做快照。宿主应串行调用，避免回调中增删订阅或重入修改同一个 Owner。
 
 ## 八、编辑器生产链与领域接入
 
@@ -225,7 +224,7 @@ stateDiagram-v2
 
 Editor `GameplayTagDatabase` 保存名称、说明和分类，支持排序、去重、前缀重命名和删除。JSON 导出包含版本 `1.0`、名称、说明和分类；导入采用合并语义，不会删除 Database 中 JSON 已不存在的条目。
 
-代码导出器按名称 Ordinal 排序生成：
+代码导出器生成 `AbilityKit.GameplayTags.Generated.ProjectGameplayTags`，避免和运行时的 `AbilityKit.GameplayTags.GameplayTagsLib` 同名。生成成员按标签名称 Ordinal 排序：
 
 - 名称常量；
 - 静态 GameplayTag 字段；
@@ -302,14 +301,13 @@ Manager 的 Dictionary 枚举、Container 的 HashSet 枚举和 Stack 的 Dictio
 
 ## 十、验证现状
 
-当次执行 `AbilityKit.GameplayTags.Tests` 为 `2/2`，只验证 `GameplayTag.None` 等于默认值且 Value 为零。样例项目演示了层级、Container、Requirements 和 Stack 的常见调用，MOBA 验收也会间接使用领域标签，但这些不能替代核心契约的自动化测试。
+2026-11-27，`foundation-units` 的 GameplayTags 单步通过 231 项，覆盖目录、层级、容器、查询、需求、栈、模板与持久化等 Core 契约。Ability 的 `GameplayTagServiceTests` 聚焦 2 项通过，验证来源引用边沿及 `ClearOwner` 聚合事件。模板清除范围、可变别名和通知重入/异常仍按源码核对，不算上述服务用例覆盖。
 
 现有证据不足以声明以下能力已生产验证：
 
 - 注册顺序变化下的目录兼容；
-- exact/non-exact 全矩阵；
-- Query builder 的 All/Any/Not 组合；
-- Owner 多来源引用和模板撤销；
+- 与业务配置结合的 Exact / Query 条件；
+- 模板与外部效果来源的撤销约定；
 - Reset 后静态标签安全性；
 - 名称持久化转义和未知标签策略；
 - Container 网络格式的容量、顺序与跨进程兼容；
@@ -320,12 +318,7 @@ Manager 的 Dictionary 枚举、Container 的 HashSet 枚举和 Stack 的 Dictio
 
 | 项目 | 目的 |
 |---|---|
-| 三层以上父子关系 fixture | 固化 Matches、IsChildOf、HasTag 和 exact 方向 |
-| Container 空集与 Any/All 矩阵 | 固化门禁的布尔恒等规则 |
-| Query builder 语义测试 | 暴露并修正 `RequireTags(a,b)` 的 Any/All 歧义 |
-| 纯 Exclude 查询对空 Container | 明确空集合是否应通过 |
 | Requirements 单标签与 Container 重载对照 | 消除 Exact 和匹配方向差异 |
-| 同源重复、异源共同持有和最后引用移除 | 固化 Owner 引用租约 |
 | 模板 Apply/Remove 对称测试 | 决定 RemoveTags 是强制清除还是按来源撤销 |
 | GetTags 只读边界 | 防止外部修改破坏 Tags/Refs/事件一致性 |
 | Manager Reset 与静态字段测试 | 明确测试隔离和运行时禁用策略 |
@@ -355,14 +348,14 @@ Manager 的 Dictionary 枚举、Container 的 HashSet 枚举和 Stack 的 Dictio
 6. 所有 Owner 写入经过 GameplayTagService，并把 `GetTags` 返回值视为只读。
 7. 为每类 SourceId 定义稳定身份和生命周期，确保添加与移除使用同一来源。
 8. 在采用模板移除前决定“清除全部来源”还是“撤销当前来源”，并以测试固定。
-9. Owner 销毁时同时清理标签派生效果；当前 ClearOwner 不发布 Removed 事件。
+9. Owner 销毁时使用 ClearOwner 的聚合 Removed 做派生清理，并为无通知的 Dispose 明确宿主清理顺序。
 10. 为 Database、JSON、生成代码和领域目录指定唯一真源与单向生成关系。
 11. 同步、hash 和 artifact 输出先稳定排序，不能依赖 HashSet/Dictionary 枚举顺序。
 12. 回滚权威标签状态时同时保存来源引用计数，或证明可以从其他权威效果状态无歧义重建。
 
 ## 十二、当前边界
 
-- `GameplayTagManager` 是进程级可变单例，不按 World 隔离，也没有并发保护。
+- `GameplayTagManager` 是进程级可变单例，内部锁不提供 World 隔离或原子目录替换。
 - Id、NetIndex 和模板自增 Id 都依赖运行时注册顺序，不是天然稳定协议身份。
 - `FromNetIndex` 不会解析为有效 Id，当前 NetIndex API 尚未形成闭环。
 - `FromId` 的正数只满足非零检查，越界句柄在部分 Manager API 中会抛错；句柄没有 catalog generation，Reset 后可能静默别名。
@@ -370,18 +363,18 @@ Manager 的 Dictionary 枚举、Container 的 HashSet 枚举和 Stack 的 Dictio
 - Container/Stack 枚举顺序不稳定，简化网络格式未版本化且 Container 计数受 byte 限制。
 - Manager JSON 的 writer/reader 分别使用 `parentId`/`parentName`，当前不能保持层级往返；二进制目录导入是缺少完整校验的 merge。
 - `GameplayTagContainer.Empty` 是可变共享实例。
-- Query builder 的批量 Require/And 当前执行 Any 语义，纯 Exclude 对空 Container 返回 false。
+- Query builder 的批量 Require/And 执行 Any 语义，纯 Exclude 对空 Container 通过。
 - Requirements 的单标签重载没有完整遵循 Exact，并与 Container 重载存在匹配方向差异。
 - Ability GameplayTagService 能按来源计数，但模板移除会清空标签全部来源，Apply/Remove 不对称。
 - `GetTags` 暴露内部可变 Container，调用方可以绕过引用计数和事件。
-- ClearOwner 和 Dispose 不发布 Removed Delta；Delta 合并也不计算净变化。
+- ClearOwner 可发布聚合 Removed，Dispose 不通知；Delta 合并不计算净变化。
 - DefaultTagSerializer 按名称保存是正确方向，但 parser、转义和未知标签动态注册策略尚不足以承载不可信或长期数据。
 - Editor Database、JSON 和生成代码都存在，仓库没有强制唯一真源和目录 manifest。
-- 核心包自动化测试目前只有 None 的最小断言，层级、查询、服务、持久化和协议边界尚缺专项证据。
+- Core 与 Ability 单步结果只证明局部契约，不证明跨进程目录、Unity 或业务集成。
 
 ## 十三、包内入口、构建与证据
 
-包内快速接入见 [`README.md`](../../../Unity/Packages/com.abilitykit.gameplaytags/README.md)，Core、Template、序列化和所有权语义见 [`GameplayTags标签系统模块开发设计文档.md`](../../../Unity/Packages/com.abilitykit.gameplaytags/Document/GameplayTags标签系统模块开发设计文档.md)。本文作为跨模块 canonical，负责目录生产链、Ability owner 状态、MOBA 规则边界和长期协议决策。
+独立接入见 [GameplayTags 使用指南](../../../Unity/Packages/com.abilitykit.gameplaytags/Documentation~/Usage.md)，以来源写入或读取借用容器见 [Ability 服务使用契约](../../../Unity/Packages/com.abilitykit.ability/Documentation~/GameplayTagService.md)。本文维护目录生产链、跨包 Owner 归属和项目协议边界。
 
 源码阅读路径：
 
@@ -393,8 +386,4 @@ Manager 的 Dictionary 枚举、Container 的 HashSet 枚举和 Stack 的 Dictio
 6. `Unity/Packages/com.abilitykit.gameplaytags/Editor/GameplayTags/GameplayTagDatabase.cs` 与 `GameplayTagJsonExporter.cs`
 7. `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Tags/MobaGameplayTagCatalog.cs`
 
-当前 .NET 测试入口为 `src/AbilityKit.GameplayTags.Tests`；本轮执行 `2/2`，只覆盖 `GameplayTag.None` 默认值和零值，不能替代 Query、引用计数、目录一致性和序列化契约测试。证据等级为 E0 Core/Service/Editor 实现、E1 MOBA 注册装配、E2 业务消费者、E3 最小值对象测试，尚无 E4/E5 专项验收或发布门禁。
-
----
-
-*文档类型：Canonical 设计（GameplayTags 跨模块工程边界） | 事实基线：2026-08-16 | 证据等级：E0-E3（E3 仅为最小值对象测试） | 文档版本：v3.2*
+测试入口为 `src/AbilityKit.GameplayTags.Tests` 和 `src/AbilityKit.Ability.Tests/GameplayTagServiceTests.cs`。本轮为局部 E3，不重验既有 MOBA 消费证据，也不等同于完整门禁、Unity 或发布专项验收。

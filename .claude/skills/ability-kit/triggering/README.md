@@ -35,9 +35,9 @@
 - `Unity/Packages/com.abilitykit.triggering/Runtime/Events/EventBus.cs` — 泛型 `EventKey<TArgs>`
 - `Unity/Packages/com.abilitykit.triggering/Runtime/Events/IEventBus.cs`
 - `Unity/Packages/com.abilitykit.triggering/Runtime/Events/EventBusOptions.cs` — Immediate / Queued
-- `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Runner/TriggerRunner.cs` — 泛型 `TriggerRunner<TCtx>`，phase+priority 排序
-- `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Contracts/ITrigger.cs` — `ITrigger<TArgs, TCtx>`
-- `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Contracts/ITriggerCue.cs` / `ITriggerLifecycle.cs` / `ITriggerObserver.cs`
+- `Unity/Packages/com.abilitykit.triggering/Runtime/Runner/TriggerRunner.cs` — 泛型 `TriggerRunner<TCtx>`，phase+priority 排序
+- `Unity/Packages/com.abilitykit.triggering/Runtime/Triggers/ITrigger.cs` — `ITrigger<TArgs, TCtx>`
+- `Unity/Packages/com.abilitykit.triggering/Runtime/Triggers/ITriggerCue.cs` / `ITriggerLifecycle.cs` / `ITriggerObserver.cs`
 - `Unity/Packages/com.abilitykit.triggering/Runtime/Plans/Model/TriggerPlan.cs` — 行为树模型
 - `Unity/Packages/com.abilitykit.triggering/Runtime/Plans/Builders/TriggerPlanDsl.cs` / `TriggerPlanFactory.cs`
 - `Unity/Packages/com.abilitykit.triggering/Runtime/Plans/Executables/` — Sequence / Selector / Parallel / Random / Repeat / Until / If / Invert / Succeed / Fail / Scheduled / ActionCall / Metadata

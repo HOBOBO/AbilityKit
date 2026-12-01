@@ -3,6 +3,7 @@
 > 文档类型：开发与验收控制面设计
 > 事实基线：2026-08-16
 > 安全口径：当前不是生产运维平台，`/api/admin` 路径隔离不等于管理员鉴权
+> 部分核校（2026-11-27）：仅复核 §3.2 托管与配置、§6.3 访问边界及 §8.1 运维标记；未运行服务或浏览器。其余章节保留原事实基线。操作见 [Admin Console 使用指南](../../../Server/AdminConsole/README.md)。
 
 ## 1. 能力定位
 
@@ -58,15 +59,15 @@
 
 ### 3.2 开发与构建关系
 
-`vite.config.ts` 明确了两种运行方式：
+前端开发与 Gateway 托管是两个入口；端口和 API 目标不属于同一配置：
 
 | 场景 | 行为 |
 |------|------|
-| 本地开发 | Vite dev server 默认监听 `5173`，将 `/api` 与 `/debug` 代理到 `ABILITYKIT_GATEWAY_URL` 或 `http://localhost:5000` |
-| 正式构建 | `npm run build` 输出到 `../Orleans/src/AbilityKit.Orleans.Gateway/wwwroot/admin` |
-| Gateway 托管 | 前端以 `/admin/` 为 base，由 Gateway 静态文件服务承载 |
+| Vite 开发 | [`package.json`](../../../Server/AdminConsole/package.json) 的 `dev` 脚本监听 `0.0.0.0:5173`；[`vite.config.ts`](../../../Server/AdminConsole/vite.config.ts) 的 `ABILITYKIT_GATEWAY_URL` 是代理目标，回退为 `http://localhost:5000` |
+| 前端请求 | [`AdminApiClient`](../../../Server/AdminConsole/src/services/adminApiClient.ts) 默认使用同源相对路径；`VITE_ABILITYKIT_GATEWAY_URL` 设置浏览器端 API 基址，不是代理目标 |
+| Gateway 托管 | [Gateway 管线](../../../Server/Orleans/src/AbilityKit.Orleans.Gateway/HttpApi/GatewayModuleExtensions.cs) 从 `wwwroot` 提供静态文件，`/admin` 重定向到 `/admin/index.html`；重定向成功不保证前端产物存在 |
 
-因此 Web 后台源码和 Gateway API 工程保持独立，但构建产物随 Gateway 一起发布。这个结构让前端可以独立热更新开发，也让演示/验收环境只需要启动 Gateway 即可访问后台。
+[`Program.cs`](../../../Server/Orleans/src/AbilityKit.Orleans.Gateway/Program.cs) 用 `AbilityKit:Gateway:Http` 的 `Scheme`、`Host`、`Port` 构造 `app.Run` 的绑定 URL。Gateway 的基础与 Development 配置写的是 `http://localhost:5001`，Production 配置写的是 `http://0.0.0.0:5001`。Orleans `dev` profile 的启动器传入 HTTP **端口**，不决定监听地址或管理员访问权限。`Debug`/`Release` 是构建配置，不等于运行环境；仓库的 [Gateway launch settings](../../../Server/Orleans/src/AbilityKit.Orleans.Gateway/Properties/launchSettings.json) 将项目启动 profile 的环境设为 `Development`，部署应核对实际环境与生效的 HTTP 配置。
 
 ## 4. 总体架构
 
@@ -202,6 +203,19 @@ flowchart LR
 
 Room Admin 的 `start-battle`、普通 HTTP room start 和 `ShooterSandboxGrain` 当前直接调用兼容的 `RoomGrain.StartBattleAsync`。这条路径会以 `LegacyStartBattle` 原因进入 commit，绕过正式 TCP 客户端的 BeginLoading/ReportAssetsLoaded 屏障。后台适合快速构造验收状态，但不能用这次成功证明 staged loading 协议已覆盖。
 
+### 6.3 会话校验与部署边界
+
+[Gateway HTTP 注册与 handler](../../../Server/Orleans/src/AbilityKit.Orleans.Gateway/HttpApi/GatewayHttpApi.cs) 没有为 `/api/admin` 加组级管理员策略。需要 `SessionToken` 的 handler 调用 `ISessionGrain.ValidateAsync` 获取账号；这只验证业务会话，不校验管理员角色或操作权限。
+
+| 入口类别 | 当前检查与效果 |
+| --- | --- |
+| 静态页与诊断 | `/admin`、`/debug` 静态入口不查会话；服务状态、集群、技能与 Shooter world 等后台诊断 handler 不查管理员身份。请求仍可能因缺少业务上下文或后端不可用而失败。 |
+| Dashboard | 会话用于查询账号的当前房间和运行状态；无有效会话时仍尝试聚合公共目录等数据，不以此拒绝整个请求。 |
+| 房间操作与运维标记 | 校验普通会话；房间规则由对应 Grain 执行。运维标记接口对无效会话返回 400，不是管理员鉴权的 401/403；成功只记录 §8.1 所述意图。 |
+| 服务端验收产物 | 读取、运行预设和删除的 handler 没有会话/管理员检查。预设白名单与产物根目录约束限制可执行内容和文件范围，不是访问控制。浏览器本机读离线目录的流程与这些服务端接口不同。 |
+
+切换到 `Production` 不会自动禁用 Admin 路由或补上认证授权；移除前端产物也不会关闭 API。生产或共享环境不得将控制面直接暴露给不可信网络。应限制 Gateway 直连，并在受控入口实施身份认证、操作授权和审计；隔离范围须核对控制台实际调用的静态页与后端路由，而不是只隐藏页面或只匹配 `/api/admin` 前缀。本文不证明任何反向代理配置已部署或通过验收。
+
 ## 7. Dashboard 聚合流程
 
 ```mermaid
@@ -292,7 +306,7 @@ sequenceDiagram
 
 | 约束 | 源码边界 | 治理要求 |
 |------|----------|----------|
-| 权限 | 多数写操作只校验普通 session token；部分 GET 诊断/artifact 接口无需 token；未配置 ASP.NET Authentication/Authorization middleware | 管理员角色、scope、操作审批、审计、CSRF 和速率限制必须由 Gateway/反向代理明确建模 |
+| 权限 | 普通会话校验与无会话检查的入口见 [§6.3](#63-会话校验与部署边界)；未配置管理面统一授权 | 管理员角色、scope、操作审批、审计、CSRF 和速率限制必须由 Gateway/反向代理明确建模 |
 | 玩法目录 | HTTP catalog 保留 `moba`，Grain 规范身份为 `battle`；Shooter 默认模板为 `state-sync-authority` | API DTO、Room 正规化和前端选项必须分别测试，禁止用同一个字符串常量隐式合并三层身份 |
 | 状态管理 | `adminConsoleStore.ts` 集中承载后台状态、表单、刷新流程和 API 调用日志 | 领域状态出现独立生命周期或权限边界时拆分为 session、rooms、skills、ops、cluster 等 store |
 | API 类型 | 前端 `types.ts` 手写 DTO，与 Gateway HTTP DTO 需要人工保持一致 | Gateway DTO 或 OpenAPI 生成链路可作为类型一致性来源 |

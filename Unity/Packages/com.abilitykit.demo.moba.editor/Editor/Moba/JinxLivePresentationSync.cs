@@ -10,6 +10,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private const string ResourcesRoot = "Packages/com.abilitykit.demo.moba.view.runtime/Resources/";
         private const string Source = ResourcesRoot + "ChampionVfx/08.Jinx_Arcanist/Jinx_Arcanist_";
         private const string Destination = ResourcesRoot + "MobaVfx/Jinx/";
+        private const string WProjectileSource = "R_Projectile";
+        private const string RProjectileSource = "R_Projectile_Final";
 
         public static void Publish()
         {
@@ -19,7 +21,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             Adapt("AA_Rocket_Projectile", "AA_Rocket_Projectile");
             PublishETrapResources();
             PublishWProjectileResource();
-            Adapt("R_Projectile", "R_Projectile", particleSizeScale: 3f);
+            Adapt(RProjectileSource, "R_Projectile", particleSizeScale: 3f, missileBranchScale: 3f);
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             foreach (var id in new[] { 30020201, 30020301, 30020401 })
             {
@@ -46,7 +48,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         public static void PublishRProjectileResource()
         {
             Directory.CreateDirectory(Destination);
-            Adapt("R_Projectile", "R_Projectile", particleSizeScale: 3f);
+            Adapt(RProjectileSource, "R_Projectile", particleSizeScale: 3f, missileBranchScale: 3f);
             AssetDatabase.SaveAssets();
             Debug.Log("[JinxLivePresentationSync] R projectile resource published.");
         }
@@ -66,17 +68,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         }
 
         /// <summary>
-        /// 单独从正式美术源重新发布 W 的飞行特效，不改动技能配置。
+        /// 发布 Spell_W 启用的 Missile 分支；历史提取文件名为 R_Projectile。
         /// </summary>
         public static void PublishWProjectileResource()
         {
             Directory.CreateDirectory(Destination);
-            Adapt("W", "W_Projectile", true);
+            Adapt(WProjectileSource, "W_Projectile", particleSizeScale: 2f, missileBranchScale: 2f);
             AssetDatabase.SaveAssets();
             Debug.Log("[JinxLivePresentationSync] W projectile resource published.");
         }
 
-        private static void Adapt(string source, string destination, bool bolt = false, float particleSizeScale = 1f)
+        private static void Adapt(string source, string destination, float particleSizeScale = 1f, float missileBranchScale = 0f)
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(Source + source + ".prefab")
                 ?? throw new InvalidDataException("Missing formal visual source: " + source);
@@ -92,7 +94,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 {
                     // Keep the ground footprint at its authored size while making
                     // the moving core/trail readable above the gameplay floor.
-                    if (system.name == "PS_Missile_GlowGround") continue;
+                    if (IsMissileGroundGlow(system)) continue;
                     var main = system.main;
                     if (main.startSize3D)
                     {
@@ -102,7 +104,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     }
                     else main.startSizeMultiplier *= particleSizeScale;
                 }
-                if (destination.EndsWith("_Projectile") && !bolt)
+                if (destination.EndsWith("_Projectile", System.StringComparison.Ordinal))
                 {
                     // The source showcase animator reveals its missile mesh.
                     // This derived prefab has no showcase animator: gameplay
@@ -130,36 +132,22 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     // Extraction retained demo-scene muzzle/landing XZ offsets. The
                     // projectile/area now supplies that position, so apply it once.
                     branch.localPosition = new Vector3(0f, branch.localPosition.y, 0f);
-                    if (destination == "R_Projectile")
+                    if (missileBranchScale > 0f)
                     {
                         branch.localPosition = Vector3.up * 0.8f;
-                        // The extracted showcase uses a 0.2 m emitter anchor.
-                        // Match the missile's readability to the gameplay camera
-                        // without scaling its flight height or gameplay collider.
-                        branch.localScale *= 3f;
+                        branch.localScale *= missileBranchScale;
                         // This source's MeshRenderer is an untextured built-in
                         // sphere used as an emitter carrier, not the missile art.
                         foreach (var renderer in branch.GetComponentsInChildren<MeshRenderer>(true))
                             renderer.enabled = false;
                         foreach (var system in branch.GetComponentsInChildren<ParticleSystem>(true))
                         {
-                            if (system.name != "PS_Missile_GlowGround") continue;
+                            if (!IsMissileGroundGlow(system)) continue;
                             var main = system.main;
                             main.simulationSpace = ParticleSystemSimulationSpace.Local;
                             var ground = system.transform.position;
                             ground.y = instance.transform.position.y + 0.05f;
                             system.transform.position = ground;
-                        }
-                    }
-                    if (bolt)
-                    {
-                        branch.localPosition = new Vector3(0f, 0.8f, 0f);
-                        branch.localRotation = Quaternion.identity;
-                        branch.localScale = new Vector3(0.075f, 1f, 0.25f);
-                        foreach (var renderer in branch.GetComponentsInChildren<Renderer>(true))
-                        {
-                            renderer.enabled = true;
-                            renderer.sharedMaterial = AdaptBoltMaterial(renderer.sharedMaterial);
                         }
                     }
                 }
@@ -170,40 +158,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             finally { Object.DestroyImmediate(instance); }
         }
 
-        private static Material AdaptBoltMaterial(Material source)
-        {
-            // The range mesh's white additive material disappears against the
-            // demo's bright floor. Reuse its formal textures with the source
-            // package's alpha-composited shader so the moving bolt has a core.
-            var shader = AssetDatabase.LoadAssetAtPath<Shader>(
-                "Packages/com.abilitykit.demo.moba.view.runtime/GameAssets/GameResDependencies/08.Jinx_Arcanist/Shaders/AddMul.shader")
-                ?? throw new InvalidDataException("Missing formal alpha-composited VFX shader.");
-            if (source == null) throw new InvalidDataException("Missing formal W material.");
-            var material = new Material(shader) { name = "W_MovingBolt" };
-            material.SetTexture("_MainTexture", source.GetTexture("_MainTexture"));
-            material.SetTexture("_Noise", source.GetTexture("_Mask"));
-            material.SetTextureScale("_Noise", source.GetTextureScale("_Mask"));
-            material.SetColor("_Color", new Color(0.4f, 0.85f, 1f, 1f));
-            material.SetFloat("_EmissiveIntensity", 2f);
-            material.SetFloat("_OpacityIntensity", 4f);
-            material.SetFloat("_HasNoiseEmissive", 1f);
-            // Preserve readable texture silhouettes on the bright gameplay floor;
-            // noise modulates the glow, not the opaque core's visibility.
-            material.SetFloat("_HasNoiseOpacity", 0f);
-            material.SetFloat("_NoisePower", source.GetFloat("_MaskPower"));
-            material.SetFloat("_U_Speed", source.GetFloat("_U_Speed"));
-            material.SetFloat("_V_Speed", source.GetFloat("_V_Speed"));
-            var path = Destination + "W_MovingBolt.mat";
-            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (existing == null)
-            {
-                AssetDatabase.CreateAsset(material, path);
-                return material;
-            }
-            EditorUtility.CopySerialized(material, existing);
-            EditorUtility.SetDirty(existing);
-            Object.DestroyImmediate(material);
-            return existing;
-        }
+        private static bool IsMissileGroundGlow(ParticleSystem system) =>
+            system.name.StartsWith("PS_Missile_GlowGround", System.StringComparison.Ordinal);
+
     }
 }

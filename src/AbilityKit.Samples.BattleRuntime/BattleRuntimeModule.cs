@@ -190,13 +190,13 @@ public sealed class BattleService : IBattleService, IFoundationTickLoop
             ids.Add(m.Id);
         }
 
-        var query = SearchPipelineBuilder.Create()
-            .From(new MonsterCandidateProvider(ids))
-            .Filter(new CircleShapeRule(new SearchVec2(0f, 0f), 8f))
-            .ScoreBy(new DistanceToEntityScorer(new EntityId(PlayerId)))
-            .Select(new TopKByScoreSelector())
-            .Take(2)
-            .Build();
+        using var builder = SearchPipelineBuilder.Create();
+        builder.From(new MonsterCandidateProvider(ids));
+        builder.Filter(new CircleShapeRule(new SearchVec2(0f, 0f), 8f));
+        builder.ScoreBy(new DistanceToEntityScorer(new EntityId(PlayerId)));
+        builder.Select(new TopKByScoreSelector());
+        builder.Take(2);
+        var query = builder.Build();
 
         var results = new List<EntityId>();
         _search.SearchIds(in query, context, results);

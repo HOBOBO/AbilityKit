@@ -6,7 +6,6 @@
   "description": "Editor tooling for defining protocols and generating glue code.",
   "author": { "name": "AbilityKit" },
   "dependencies": {
-    "com.abilitykit.core": "0.1.0",
-    "com.abilitykit.protocol": "0.1.0"
+    "com.abilitykit.base.editor": "0.1.0"
   }
 }

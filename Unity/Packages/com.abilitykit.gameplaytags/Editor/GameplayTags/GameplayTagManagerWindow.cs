@@ -8,6 +8,9 @@ using UnityEngine;
 
 namespace AbilityKit.GameplayTags.Editor
 {
+    /// <summary>
+    /// 加载、编辑和导出项目的玩法标签库；不会以新库覆盖无法加载的资产。
+    /// </summary>
     public sealed class GameplayTagManagerWindow : EditorWindow
     {
         private const string DatabasePathPrefKey = "AbilityKit.GameplayTags.DatabasePath";
@@ -16,6 +19,7 @@ namespace AbilityKit.GameplayTags.Editor
 
         private string _exportPath;
         private string _jsonExportPath;
+        private string _databaseError;
 
         [SerializeField] private TreeViewState _treeState;
         [SerializeField] private MultiColumnHeaderState _headerState;
@@ -24,7 +28,10 @@ namespace AbilityKit.GameplayTags.Editor
         private GameplayTagTreeView _tree;
         private SearchField _search;
 
-        [MenuItem("Tools/AbilityKit/Framework/Gameplay Tags/Manager")]
+        /// <summary>
+        /// 打开标签管理器，尝试加载上次选择的标签库。
+        /// </summary>
+        [MenuItem("Tools/AbilityKit/框架/玩法标签/标签管理器")]
         public static void Open()
         {
             var w = GetWindow<GameplayTagManagerWindow>();
@@ -35,11 +42,11 @@ namespace AbilityKit.GameplayTags.Editor
         private void OnEnable()
         {
             _search ??= new SearchField();
-            EnsureDatabase();
-            EnsureTree();
-
             _exportPath = GameplayTagLibExporter.GetOutputPath();
             _jsonExportPath = EditorPrefs.GetString("AbilityKit.GameplayTags.JsonExportPath", DefaultJsonPath);
+
+            var path = EditorPrefs.GetString(DatabasePathPrefKey, DefaultAssetPath);
+            LoadOrCreateDatabase(string.IsNullOrWhiteSpace(path) ? DefaultAssetPath : path);
 
             Undo.undoRedoPerformed -= OnUndoRedoPerformed;
             Undo.undoRedoPerformed += OnUndoRedoPerformed;
@@ -58,33 +65,45 @@ namespace AbilityKit.GameplayTags.Editor
             Repaint();
         }
 
-        private void EnsureDatabase()
+        private void LoadOrCreateDatabase(string path)
         {
-            if (_db != null) return;
+            var existing = AssetDatabase.LoadAssetAtPath<GameplayTagDatabase>(path);
+            if (existing != null)
+            {
+                SetDatabase(existing);
+                return;
+            }
 
-            var path = EditorPrefs.GetString(DatabasePathPrefKey, DefaultAssetPath);
-            if (string.IsNullOrWhiteSpace(path)) path = DefaultAssetPath;
+            if (!string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets)) ||
+                File.Exists(path) || Directory.Exists(path) || File.Exists(path + ".meta"))
+            {
+                _databaseError = $"无法将「{path}」加载为标签库。该路径已有资产、目录或元数据，未创建或覆盖任何内容。请先迁移旧资产，或选择其他标签库或路径。";
+                return;
+            }
 
-            _db = AssetDatabase.LoadAssetAtPath<GameplayTagDatabase>(path);
-            if (_db != null) return;
-
-            _db = CreateInstance<GameplayTagDatabase>();
             Directory.CreateDirectory(Path.GetDirectoryName(path) ?? "Assets");
-            AssetDatabase.CreateAsset(_db, path);
-            AssetDatabase.SaveAssets();
+            var database = CreateInstance<GameplayTagDatabase>();
+            AssetDatabase.CreateAsset(database, path);
+            if (!AssetDatabase.Contains(database))
+            {
+                DestroyImmediate(database);
+                _databaseError = $"无法在「{path}」创建标签库。请选择可写的项目路径。";
+                return;
+            }
 
-            EditorPrefs.SetString(DatabasePathPrefKey, path);
+            AssetDatabase.SaveAssets();
+            SetDatabase(database);
         }
 
         private void SetDatabase(GameplayTagDatabase db)
         {
             if (db == null) return;
             _db = db;
+            _databaseError = null;
             var p = AssetDatabase.GetAssetPath(db);
             if (!string.IsNullOrEmpty(p)) EditorPrefs.SetString(DatabasePathPrefKey, p);
 
-            EnsureTree();
-            _tree.Reload();
+            RebuildTree();
             Repaint();
         }
 
@@ -99,22 +118,10 @@ namespace AbilityKit.GameplayTags.Editor
 
             if (string.IsNullOrEmpty(picked)) return;
 
-            var existing = AssetDatabase.LoadAssetAtPath<GameplayTagDatabase>(picked);
-            if (existing != null)
-            {
-                SetDatabase(existing);
-                return;
-            }
-
-            var db = CreateInstance<GameplayTagDatabase>();
-            var dir = Path.GetDirectoryName(picked);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            AssetDatabase.CreateAsset(db, picked);
-            AssetDatabase.SaveAssets();
-            SetDatabase(db);
+            LoadOrCreateDatabase(picked);
         }
 
-        private void EnsureTree()
+        private void RebuildTree()
         {
             _treeState ??= new TreeViewState();
 
@@ -136,10 +143,18 @@ namespace AbilityKit.GameplayTags.Editor
 
         private void OnGUI()
         {
-            if (_db == null) EnsureDatabase();
-            if (_tree == null) EnsureTree();
-
             DrawToolbar();
+            if (!string.IsNullOrEmpty(_databaseError))
+            {
+                EditorGUILayout.HelpBox(_databaseError, MessageType.Error);
+            }
+            else if (_db == null)
+            {
+                EditorGUILayout.HelpBox("请选择或新建一个标签库。", MessageType.Info);
+            }
+
+            if (_db == null) return;
+
             DrawExportToolbar();
             DrawJsonToolbar();
             DrawTreeView();

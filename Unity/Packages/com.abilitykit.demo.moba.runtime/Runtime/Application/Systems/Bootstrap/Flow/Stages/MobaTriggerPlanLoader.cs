@@ -9,6 +9,8 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
     /// </summary>
     public static class MobaTriggerPlanLoader
     {
+        private static readonly TriggerPlanJsonDatabase.RuntimeContentRevisionCache PublishedRevision = new();
+
         /// <summary>
         /// 按配置顺序合并文件和目录，后加载的同 ID 记录覆盖前者。
         /// </summary>
@@ -19,7 +21,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
         {
             var database = new TriggerPlanJsonDatabase { CueFactory = cueFactory };
             LoadEntries(database, source, new TriggerPlanDirectoryLoader(source), profile.Entries,
-                cueFactory, profile.FailFastOnDirectoryLoad);
+                cueFactory, profile.FailFastOnDirectoryLoad, ReferenceEquals(profile, MobaTriggerPlanLoadProfile.Default));
             return database;
         }
 
@@ -39,7 +41,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             return database;
         }
 
-        private static void LoadEntries(TriggerPlanJsonDatabase db, IFileSystemTextLoader source, TriggerPlanDirectoryLoader directoryLoader, TriggerPlanLoadEntry[] entries, TriggerPlanJsonDatabase.ICueFactory cueFactory, bool failFastOnDirectoryLoad)
+        private static void LoadEntries(TriggerPlanJsonDatabase db, IFileSystemTextLoader source, TriggerPlanDirectoryLoader directoryLoader, TriggerPlanLoadEntry[] entries, TriggerPlanJsonDatabase.ICueFactory cueFactory, bool failFastOnDirectoryLoad, bool reusePublishedRevision = false)
         {
             if (entries == null) return;
 
@@ -54,18 +56,22 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                 }
                 else
                 {
-                    LoadFile(db, source, entry, cueFactory);
+                    var revisionCache = reusePublishedRevision &&
+                        string.Equals(entry.Path, MobaTriggerPlanLoadProfile.PublishedAggregatePath, StringComparison.Ordinal)
+                        ? PublishedRevision
+                        : null;
+                    LoadFile(db, source, entry, cueFactory, revisionCache);
                 }
             }
         }
 
-        private static void LoadFile(TriggerPlanJsonDatabase db, IFileSystemTextLoader source, TriggerPlanLoadEntry entry, TriggerPlanJsonDatabase.ICueFactory cueFactory)
+        private static void LoadFile(TriggerPlanJsonDatabase db, IFileSystemTextLoader source, TriggerPlanLoadEntry entry, TriggerPlanJsonDatabase.ICueFactory cueFactory, TriggerPlanJsonDatabase.RuntimeContentRevisionCache revisionCache)
         {
             MobaRuntimeLog.Info(MobaRuntimeLogModule.Bootstrap, MobaRuntimeLogPurpose.Configuration, nameof(MobaTriggerPlanLoader), $"Loading {entry.Name} from {entry.Path}");
             try
             {
                 var loadedDb = new TriggerPlanJsonDatabase { CueFactory = cueFactory };
-                loadedDb.Load(source, entry.Path);
+                loadedDb.Load(source, entry.Path, revisionCache);
                 db.MergeFrom(loadedDb, replaceExisting: true);
                 MobaRuntimeLog.Info(MobaRuntimeLogModule.Bootstrap, MobaRuntimeLogPurpose.Configuration, nameof(MobaTriggerPlanLoader), $"{entry.Name} merged. total records={db.Records?.Count ?? 0}");
             }

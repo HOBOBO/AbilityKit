@@ -14,7 +14,7 @@ namespace AbilityKit.Editor.Platform.UI
     /// </summary>
     public sealed class EditorHubWindow : EditorWindow
     {
-        private const string HubMenuPath = "Window/AbilityKit/Hub";
+        private const string HubMenuPath = "Window/AbilityKit/工具中心";
 
         private readonly EditorSearchState _search = new EditorSearchState();
         private Vector2 _scroll;

@@ -282,6 +282,24 @@ namespace AbilityKit.Game.Battle.Component
         internal bool TryGet(string path, out CharacterPresentationAction action) =>
             TryGet(path, 0, out action);
 
+        /// <summary>
+        /// 查询实体级绑定并解析模型动画引用；不使用技能变体、运行时覆盖或默认动作。
+        /// </summary>
+        public bool TryGetAuthoredVariant(int entityCode, string path, string actionId,
+            out CharacterPresentationAction action)
+        {
+            foreach (var variant in _variants)
+            {
+                if (variant.EntityCode != entityCode || variant.SkillId != 0 ||
+                    variant.Path != path || variant.ActionId != actionId) continue;
+                action = Clone(variant.Action);
+                ResolveAnimations(action);
+                return true;
+            }
+            action = null;
+            return false;
+        }
+
         internal bool TryGet(string path, int skillId, out CharacterPresentationAction action)
         {
             if (!_states.TryGetValue(path ?? string.Empty, out var root))

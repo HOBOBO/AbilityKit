@@ -16,12 +16,16 @@ internal static class ConsoleMobaTrainingStdio
 
     internal static int Run(TextReader input, TextWriter output, TextWriter errors, string[] args)
     {
-        if (args.Length > 1)
+        var hasConfig = args.Length > 0 && !args[0].StartsWith("--", StringComparison.Ordinal);
+        var options = args[(hasConfig ? 1 : 0)..];
+        var teacherEnabled = options is ["--enemy-movement-teacher"];
+        var modelEnabled = options is ["--enemy-movement-model", _, _];
+        if (options.Length != 0 && !teacherEnabled && !modelEnabled)
         {
-            errors.WriteLine("Usage: --training-stdio [match.json]");
+            errors.WriteLine("Usage: --training-stdio [match.json] [--enemy-movement-model metadata.json model.json | --enemy-movement-teacher]");
             return 2;
         }
-        var configurationPath = args.Length == 1 ? args[0] : Path.Combine(AppContext.BaseDirectory, "Configs", "training", "duel.json");
+        var configurationPath = hasConfig ? args[0] : Path.Combine(AppContext.BaseDirectory, "Configs", "training", "duel.json");
         string configuration;
         try { configuration = File.ReadAllText(configurationPath); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
@@ -30,6 +34,7 @@ internal static class ConsoleMobaTrainingStdio
             return 2;
         }
 
+        using var movementModel = modelEnabled ? ConsoleMobaEnemyMovementModel.TryLoad(options[1], options[2], errors) : null;
         ConsoleMobaEpisode? episode = null;
         try
         {
@@ -44,7 +49,11 @@ internal static class ConsoleMobaTrainingStdio
                         case "reset" when request.Seed is int seed && request.MaxSteps is > 0 && request.Action == null:
                         {
                             episode?.Dispose();
-                            episode = new ConsoleMobaEpisode(_ => ReadConfig(configuration), request.MaxSteps.Value);
+                            episode = new ConsoleMobaEpisode(_ => ReadConfig(configuration), request.MaxSteps.Value)
+                            {
+                                EnemyMovementModel = movementModel,
+                                EnemyMovementTeacher = teacherEnabled ? new ConsoleMobaEnemyMovementTeacher() : null
+                            };
                             Reply(new { version = Version, ok = true, observation = Encode(episode.Reset(seed)) });
                             break;
                         }
@@ -52,7 +61,13 @@ internal static class ConsoleMobaTrainingStdio
                         {
                             if (episode == null) throw new InvalidOperationException("???? reset?");
                             var observation = episode.Step(Decode(request.Action));
-                            Reply(new { version = Version, ok = true, observation = Encode(observation) });
+                            if (teacherEnabled)
+                                Reply(new { version = Version, ok = true, observation = Encode(observation),
+                                    enemyMovementTeacher = episode.LastEnemyMovementSample,
+                                    enemyMovementTeacherStatus = episode.LastEnemyMovementSample == null && episode.EnemyMovementTeacher!.Status == "sampled" ?
+                                        "enemyUnavailableAfterStep" : episode.EnemyMovementTeacher!.Status });
+                            else
+                                Reply(new { version = Version, ok = true, observation = Encode(observation) });
                             break;
                         }
                         case "close" when request.Seed == null && request.MaxSteps == null && request.Action == null:
@@ -64,7 +79,9 @@ internal static class ConsoleMobaTrainingStdio
                 }
                 catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException)
                 {
-                    var code = error is InvalidOperationException ? "invalid_state" : "invalid_request";
+                    var code = error is ConsoleMobaStepException step ? step.Code :
+                        error is InvalidOperationException ? "invalid_state" : "invalid_request";
+                    if (error is ConsoleMobaStepException) errors.WriteLine(error);
                     Reply(new { version = Version, ok = false, error = new { code, message = error.Message } });
                 }
             }
@@ -109,7 +126,7 @@ internal static class ConsoleMobaTrainingStdio
     {
         observation.Seed, observation.Frame,
         Player = EncodeActor(observation.Player), Opponent = EncodeActor(observation.Opponent),
-        observation.Terminated, observation.Truncated
+        observation.Terminated, observation.Truncated, observation.SkillInputOutcome
     };
 
     private static object EncodeActor(ConsoleMobaActorObservation actor) => new

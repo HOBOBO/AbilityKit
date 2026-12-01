@@ -15,7 +15,9 @@ public sealed class EnvironmentProfileCatalog
     private readonly Dictionary<string, EnvironmentConcern> _concerns = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, EnvironmentProfile> _profiles = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>声明一个关注点（项目 taxonomy 的一个条目）。重复 id 会被拒绝。</summary>
+    /// <summary>
+    /// 声明一个项目关注点；按不区分大小写的规则拒绝重复标识。
+    /// </summary>
     public EnvironmentProfileCatalog AddConcern(EnvironmentConcern concern)
     {
         if (concern is null) throw new ArgumentNullException(nameof(concern));
@@ -27,7 +29,9 @@ public sealed class EnvironmentProfileCatalog
         return this;
     }
 
-    /// <summary>声明一个具名场景 Profile。重复 id 会被拒绝。</summary>
+    /// <summary>
+    /// 声明一个具名场景配置；按不区分大小写的规则拒绝重复标识。
+    /// </summary>
     public EnvironmentProfileCatalog AddProfile(EnvironmentProfile profile)
     {
         if (profile is null) throw new ArgumentNullException(nameof(profile));
@@ -39,23 +43,31 @@ public sealed class EnvironmentProfileCatalog
         return this;
     }
 
-    /// <summary>按 id 查找已声明的关注点。</summary>
-    public bool TryGetConcern(string concernId, out EnvironmentConcern concern) =>
-        _concerns.TryGetValue(concernId, out concern!);
+    /// <summary>
+    /// 按不区分大小写的标识查找已声明的关注点；空白、空值或未知标识返回失败。
+    /// </summary>
+    public bool TryGetConcern(string concernId, out EnvironmentConcern concern)
+    {
+        concern = null!;
+        return !string.IsNullOrWhiteSpace(concernId) && _concerns.TryGetValue(concernId, out concern!);
+    }
 
-    /// <summary>等价于 <see cref="TryResolve(string, IEnvironmentGroupExpander?, out ResolvedEnvironmentProfile)"/> 且不展开常用组。</summary>
+    /// <summary>
+    /// 合并已声明的配置及其基础链，不展开常用组。
+    /// </summary>
     public bool TryResolve(string profileId, out ResolvedEnvironmentProfile resolved) =>
         TryResolve(profileId, null, out resolved);
 
     /// <summary>
     /// 把一个 Profile id 解析成扁平的合并结果。基础到派生依次合并，派生的取值与参数覆盖基础，显式原语依次追加。
     /// 提供 expander 时，合并后的选择仅展开一次，展开结果追加到显式原语之后。
-    /// 当 id 未知或基础链缺失/成环时返回 false。
+    /// 标识为空值、空白或未知，基础链缺失、成环，任一层集合为空引用，或展开成功却返回空引用时，
+    /// 返回失败且不提供部分解析结果。扩展器抛出的异常原样传播；解析不代替整个注册表的配置校验。
     /// </summary>
     public bool TryResolve(string profileId, IEnvironmentGroupExpander? expander, out ResolvedEnvironmentProfile resolved)
     {
         resolved = null!;
-        if (!_profiles.TryGetValue(profileId, out var profile))
+        if (string.IsNullOrWhiteSpace(profileId) || !_profiles.TryGetValue(profileId, out var profile))
             return false;
 
         var chain = new List<EnvironmentProfile>();
@@ -69,6 +81,9 @@ public sealed class EnvironmentProfileCatalog
         for (var index = chain.Count - 1; index >= 0; index--)
         {
             var layer = chain[index];
+            if (layer.Selections is null || layer.Parameters is null || layer.Primitives is null)
+                return false;
+
             foreach (var selection in layer.Selections)
                 selections[selection.Key] = selection.Value;
             foreach (var parameter in layer.Parameters)
@@ -79,8 +94,13 @@ public sealed class EnvironmentProfileCatalog
         if (expander != null)
         {
             foreach (var selection in selections)
-                if (expander.TryExpand(selection.Key, selection.Value, out var expanded))
-                    primitives.AddRange(expanded);
+            {
+                if (!expander.TryExpand(selection.Key, selection.Value, out var expanded))
+                    continue;
+                if (expanded is null)
+                    return false;
+                primitives.AddRange(expanded);
+            }
         }
 
         resolved = new ResolvedEnvironmentProfile
@@ -94,7 +114,7 @@ public sealed class EnvironmentProfileCatalog
     }
 
     /// <summary>
-    /// 校验关注点、原语及继承链，返回可读的错误列表。空列表表示校验通过。
+    /// 校验关注点、配置集合、原语及继承链；每个独立继承环只报告一次，空列表表示校验通过。
     /// </summary>
     public IReadOnlyList<string> Validate()
     {
@@ -111,7 +131,9 @@ public sealed class EnvironmentProfileCatalog
         return errors;
     }
 
-    /// <summary>当 <see cref="Validate"/> 报告任何错误时抛出异常。</summary>
+    /// <summary>
+    /// 配置校验失败时抛出包含汇总诊断的异常。
+    /// </summary>
     public void ThrowIfInvalid()
     {
         var errors = Validate();
@@ -141,23 +163,53 @@ public sealed class EnvironmentProfileCatalog
         if (!string.IsNullOrWhiteSpace(profile.BaseProfileId) && !_profiles.ContainsKey(profile.BaseProfileId))
             errors.Add($"profile '{profile.Id}' base '{profile.BaseProfileId}' was not found");
 
-        foreach (var selection in profile.Selections)
+        if (profile.Selections is null)
+            errors.Add($"profile '{profile.Id}' selections must not be null");
+        else
+        {
+            ValidateUniqueKeys(profile.Id, "selection", profile.Selections, errors);
+            ValidateSelectionValues(profile.Id, profile.Selections, errors);
+        }
+
+        if (profile.Parameters is null)
+            errors.Add($"profile '{profile.Id}' parameters must not be null");
+        else
+            ValidateUniqueKeys(profile.Id, "parameter", profile.Parameters, errors);
+
+        if (profile.Primitives is null)
+            errors.Add($"profile '{profile.Id}' primitives must not be null");
+        else
+            ValidatePrimitives(profile.Id, profile.Primitives, errors);
+    }
+
+    private static void ValidateUniqueKeys(string profileId, string entryKind,
+        IReadOnlyDictionary<string, string> entries, List<string> errors)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in entries.Keys)
+        {
+            if (!keys.Add(key))
+                errors.Add($"profile '{profileId}' has duplicate {entryKind} key '{key}' (case-insensitive)");
+        }
+    }
+
+    private void ValidateSelectionValues(string profileId, IReadOnlyDictionary<string, string> selections,
+        List<string> errors)
+    {
+        foreach (var selection in selections)
         {
             if (!_concerns.TryGetValue(selection.Key, out var concern))
             {
-                errors.Add($"profile '{profile.Id}' selects unknown concern '{selection.Key}'");
+                errors.Add($"profile '{profileId}' selects unknown concern '{selection.Key}'");
                 continue;
             }
-            if (!concern.ContainsValue(selection.Value))
-                errors.Add($"profile '{profile.Id}' selects value '{selection.Value}' outside concern '{selection.Key}' domain [{string.Join(",", concern.Values)}]");
+            if (concern.Values != null && !concern.ContainsValue(selection.Value))
+                errors.Add($"profile '{profileId}' selects value '{selection.Value}' outside concern '{selection.Key}' domain [{string.Join(",", concern.Values)}]");
         }
-
-        ValidatePrimitives(profile.Id, profile.Primitives, errors);
     }
 
-    private static void ValidatePrimitives(string profileId, IEnumerable<EnvironmentPrimitive>? primitives, List<string> errors)
+    private static void ValidatePrimitives(string profileId, IEnumerable<EnvironmentPrimitive> primitives, List<string> errors)
     {
-        if (primitives == null) return;
         var index = 0;
         foreach (var primitive in primitives)
         {
@@ -200,21 +252,20 @@ public sealed class EnvironmentProfileCatalog
 
     private void ValidateInheritanceCycles(List<string> errors)
     {
-        var acyclic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var checkedProfiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var chain = new List<EnvironmentProfile>();
 
         foreach (var profile in _profiles.Values)
         {
-            if (CollectInheritanceChain(profile, chain, visiting, acyclic) == InheritanceStatus.Cycle)
+            if (CollectInheritanceChain(profile, chain, visiting, checkedProfiles) == InheritanceStatus.Cycle)
             {
                 errors.Add($"profile '{profile.Id}' participates in a base-profile cycle");
-                return;
             }
 
             foreach (var layer in chain)
             {
-                acyclic.Add(layer.Id);
+                checkedProfiles.Add(layer.Id);
                 visiting.Remove(layer.Id);
             }
             chain.Clear();
@@ -225,9 +276,9 @@ public sealed class EnvironmentProfileCatalog
         EnvironmentProfile profile,
         List<EnvironmentProfile> chain,
         HashSet<string> visiting,
-        HashSet<string>? acyclic = null)
+        HashSet<string>? checkedProfiles = null)
     {
-        while (acyclic == null || !acyclic.Contains(profile.Id))
+        while (checkedProfiles == null || !checkedProfiles.Contains(profile.Id))
         {
             if (!visiting.Add(profile.Id))
                 return InheritanceStatus.Cycle;
@@ -243,6 +294,9 @@ public sealed class EnvironmentProfileCatalog
         return InheritanceStatus.Complete;
     }
 
+    /// <summary>
+    /// 标识配置继承链是否完整，或因缺失基配置、循环引用而中断。
+    /// </summary>
     private enum InheritanceStatus
     {
         Complete,

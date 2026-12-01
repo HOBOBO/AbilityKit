@@ -25,6 +25,8 @@ namespace AbilityKit.Game.Flow
 
         public bool InterpolationEnabled { get; set; } = true;
 
+        internal double RenderTime => _clock.RenderTime;
+
         public float BackTimeTicks { get; set; } = 1f;
 
         public float MaxLagTicks { get; set; } = 4f;

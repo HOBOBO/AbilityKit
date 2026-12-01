@@ -86,15 +86,9 @@ namespace AbilityKit.Game.Flow
         {
             if (_plan.UsesStateSyncAuthority)
             {
-                var world = ResolveSnapshotAuthorityProjectionWorld();
-                if (world == null) return false;
-                if (_snapshotAuthorityProjectionSource == null || !_snapshotAuthorityProjectionSource.WorldId.Equals(world.Id))
-                    _snapshotAuthorityProjectionSource = new BattleWorldProjectionViewSource(
-                        world.Id, ResolveSnapshotAuthorityProjectionWorld,
-                        () => _runtime.Simulation.RemoteDrivenLastTickedFrame,
-                        () => _runtime.Recovery?.ResolveCommittedProjection());
-                return ShowWorldView(instanceId, BattleProjectionViewRole.Confirmed,
-                    _snapshotAuthorityProjectionSource, worldOffset, capabilities, camera, allowOverlap);
+                var source = ResolveStateSyncAuthorityProjectionSource();
+                return source != null && ShowWorldView(instanceId, BattleProjectionViewRole.Confirmed,
+                    source, worldOffset, capabilities, camera, allowOverlap);
             }
 
             if (!_plan.Authority.EnableConfirmedAuthorityWorld ||
@@ -108,6 +102,21 @@ namespace AbilityKit.Game.Flow
                     () => _runtime.Simulation.ConfirmedLastTickedFrame);
             return ShowWorldView(instanceId, BattleProjectionViewRole.Confirmed,
                 _confirmedProjectionSource, worldOffset, capabilities, camera, allowOverlap);
+        }
+
+        /// <summary>
+        /// 权威对照与本地录制共用已提交世界的 Actor 投影及权威 Tick。
+        /// </summary>
+        internal BattleWorldProjectionViewSource ResolveStateSyncAuthorityProjectionSource()
+        {
+            var world = ResolveSnapshotAuthorityProjectionWorld();
+            if (world == null) return null;
+            if (_snapshotAuthorityProjectionSource == null || !_snapshotAuthorityProjectionSource.WorldId.Equals(world.Id))
+                _snapshotAuthorityProjectionSource = new BattleWorldProjectionViewSource(
+                    world.Id, ResolveSnapshotAuthorityProjectionWorld,
+                    () => _runtime.Simulation.RemoteDrivenLastTickedFrame,
+                    () => _runtime.Recovery?.ResolveCommittedProjection());
+            return _snapshotAuthorityProjectionSource;
         }
 
         private IWorld ResolveSnapshotAuthorityProjectionWorld() =>

@@ -3,22 +3,43 @@ using AbilityKit.Demo.Moba.Acceptance.LiveSim;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Console;
 using AbilityKit.Demo.Moba.Console.Battle.Config;
+using AbilityKit.Demo.Moba.Console.Bootstrap;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Area;
+using AbilityKit.Demo.Moba.Services.Buffs;
+using AbilityKit.Demo.Moba.Services.Buffs.Runtime;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Trace;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Deterministic;
 using AbilityKit.Combat.Projectile;
+using AbilityKit.Combat.MotionSystem.Core;
+using AbilityKit.Combat.MotionSystem.Generic;
+using AbilityKit.Demo.Moba.Services.Motion;
+using AbilityKit.Continuous;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
+using AbilityKit.Ability.Host;
+using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
+using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
+using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Ability.World.DI;
+using AbilityKit.Ability.World.Services;
+using AbilityKit.Ability.World.Services.Attributes;
+using AbilityKit.Demo.Moba.Services.StateImport;
+using AbilityKit.Demo.Moba.Services.StateMachine;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.Worlds.Blueprints;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services.Behavior;
 using AbilityKit.Demo.Moba.Session;
+using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Game.Flow;
+using AbilityKit.Game.Battle.Agent;
 using System.Reflection;
 using Xunit;
 
@@ -27,6 +48,8 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 /// <summary>Uses the published hero, flows, triggers and real battle simulation.</summary>
 public sealed class GragasRuntimeTests
 {
+    private const int CurtainCallMode = 32010404;
+
     [Theory]
     [InlineData("flight")]
     [InlineData("deployed")]
@@ -224,6 +247,510 @@ public sealed class GragasRuntimeTests
         Assert.Equal(0, b.Setup.CountActorBuffs(first, 30050490));
         Assert.False(b.IsStunned(first));
         Assert.Equal(1, b.Count(MobaExecutionKind.DamageApply, 30050401));
+    }
+
+    [Theory]
+    [InlineData(4, 108f, 107f, 30050501, false)]
+    [InlineData(3, 103f, 103f, 30050401, true)]
+    public void Gragas_impact_displaces_Jhin_but_both_worlds_enter_curtain_call(int gragasSlot,
+        float targetPosition, float aimPosition, int damageId, bool targetIsStunned)
+    {
+        using var hit = new Battle(targetPosition);
+        using var noImpact = new Battle(targetPosition);
+        var hitJhin = hit.FindPlayer("jhin");
+        var noImpactJhin = noImpact.FindPlayer("jhin");
+        var origin = hit.Setup.GetActorPosition(hitJhin);
+        var startingTick = hit.Frame.Value;
+        hit.Cast(gragasSlot, new Vec3(100, 0, aimPosition));
+        hit.Until(() => hit.Count(MobaExecutionKind.DamageApply, damageId) == 1);
+        Assert.Equal(targetIsStunned, hit.IsStunned(hitJhin));
+        noImpact.Setup.Tick(hit.Frame.Value - startingTick);
+
+        PressCurtainCall(hit, hitJhin);
+        PressCurtainCall(noImpact, noImpactJhin);
+        for (var tick = 0; tick < 4; tick++)
+        {
+            hit.Setup.Tick(1);
+            noImpact.Setup.Tick(1);
+        }
+
+        Assert.True((hit.Setup.GetActorPosition(hitJhin) - origin).Magnitude > 0.1f);
+        Assert.Equal(origin, noImpact.Setup.GetActorPosition(noImpactJhin));
+        hit.Until(() => hit.Setup.CountActorBuffs(hitJhin, CurtainCallMode) == 1);
+        noImpact.Until(() => noImpact.Setup.CountActorBuffs(noImpactJhin, CurtainCallMode) == 1);
+    }
+
+    [Fact]
+    public void Gragas_impact_from_E_does_not_end_already_committed_curtain_call()
+    {
+        using var battle = new Battle(103f);
+        var jhin = battle.FindPlayer("jhin");
+        PressCurtainCall(battle, jhin);
+        battle.Until(() => battle.Setup.CountActorBuffs(jhin, CurtainCallMode) == 1);
+        battle.Cast(3, new Vec3(100, 0, 103));
+        battle.Until(() => battle.Count(MobaExecutionKind.DamageApply, 30050401) == 1);
+        Assert.True(battle.IsStunned(jhin));
+        Assert.Equal(1, battle.Setup.CountActorBuffs(jhin, CurtainCallMode));
+        battle.Setup.Tick(4);
+        Assert.Equal(1, battle.Setup.CountActorBuffs(jhin, CurtainCallMode));
+    }
+
+    private static void PressCurtainCall(Battle battle, int actorId)
+    {
+        var input = new SkillInputEvent(4, SkillInputPhase.Press, aimPos: new Vec3(100, 0, 116),
+            aimDir: Vec3.Forward, targetFrame: battle.Frame.Value, inputSequence: 1);
+        var result = battle.Services.Resolve<SkillCastCoordinator>().TryHandleInputResult(actorId, in input);
+        Assert.True(result.Success, result.Code);
+    }
+
+    [Fact]
+    public void Gragas_impact_from_E_denies_Annie_W_without_committing_an_action()
+    {
+        const int annieWSlot = 2;
+        const int annieW = 30030301;
+        const int impact = 30050401;
+        using var authority = new Battle(103f, annie: true);
+        using var prediction = new Battle(103f, annie: true);
+        var target = authority.FindPlayer("annie");
+        var predictedTarget = prediction.FindPlayer("annie");
+
+        var startingTick = authority.Frame.Value;
+        authority.Cast(3, new Vec3(100, 0, 103));
+        authority.Until(() => authority.Count(MobaExecutionKind.DamageApply, impact) == 1);
+        prediction.Setup.Tick(authority.Frame.Value - startingTick);
+        Assert.Equal(authority.Frame, prediction.Frame);
+        Assert.True(authority.IsStunned(target));
+        Assert.False(prediction.IsStunned(predictedTarget));
+
+        var authorityCast = authority.Services.Resolve<SkillCastCoordinator>();
+        var predictionCast = prediction.Services.Resolve<SkillCastCoordinator>();
+        Assert.Equal("caster_execution_blocked", authorityCast.CheckCombatRules(target, annieW).Message);
+        var press = new SkillInputEvent(annieWSlot, SkillInputPhase.Press, aimPos: new Vec3(100, 0, 100),
+            aimDir: new Vec3(0, 0, -1), targetFrame: authority.Frame.Value, inputSequence: 1);
+        var denied = authorityCast.TryHandleInputResult(target, in press);
+        var accepted = predictionCast.TryHandleInputResult(predictedTarget, in press);
+        Assert.False(denied.Success);
+        Assert.True(accepted.Success, accepted.Code);
+        Assert.False(authorityCast.TryGetRunningBySlot(target, annieWSlot, out _));
+        Assert.True(predictionCast.TryGetRunningBySlot(predictedTarget, annieWSlot, out var running));
+        Assert.Equal(annieW, running.SkillId);
+
+        Assert.Equal(1, authority.Setup.CountActorBuffs(target, 30050490));
+        Assert.Equal(1, authority.Setup.CountActorBuffs(authority.Caster, 30050090));
+        var registry = authority.Services.Resolve<MobaActorRegistry>();
+        var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 1, target, registry.GetEntityVersion(target));
+        Assert.Contains("运动截面含有未覆盖的持续对象或角色关系：skill_pipeline:", RejectedCut(revision: 1));
+
+        var impactTick = authority.Frame.Value;
+        authority.Until(() => !authorityCast.TryGetRunningBySlot(authority.Caster, 3, out _) && !authority.IsStunned(target));
+        prediction.Setup.Tick(authority.Frame.Value - impactTick);
+        Assert.False(authorityCast.TryGetRunningBySlot(target, annieWSlot, out _));
+        Assert.True(predictionCast.TryGetRunningBySlot(predictedTarget, annieWSlot, out _));
+        var settledTick = authority.Frame.Value;
+        var settledStamp = new LocalStateSyncCastStamp(in scope, settledTick, 2);
+        var rows = registry.CopyActorIdsInOrder().Select(id =>
+        {
+            Assert.True(registry.TryGet(id, out var actor));
+            var position = actor.transform.Value.Position;
+            var hp = actor.resourceContainer.Value.Map[ResourceType.Hp];
+            return new GatewayStateSyncActorSnapshot(id, position.X, position.Y, position.Z, 0, 0, 0,
+                hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value, 1, id == target ? 3003 : 3005, id);
+        }).ToArray();
+        var cut = LocalStateSyncBattleRosterCut.Capture(authority.Services, in settledStamp, rows);
+        var row = Assert.Single(rows, state => state.ActorId == target);
+        Assert.True(registry.TryGet(target, out var annie));
+        var import = new MobaActorStateImport(target, row.X, row.Y, row.Z, row.Rotation, row.Hp, row.HpMax,
+            row.TeamId, row.Kind, row.Code, 1);
+        var economy = new LocalStateSyncCastEconomy(annie.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue,
+            ReadSlot(1), ReadSlot(annieWSlot));
+        using var candidate = new LocalStateSyncBattleCastWorld(in scope, 1f / 30, Battle.CreateColdStateSyncWorld);
+        candidate.Restore(new LocalStateSyncBattleCastCut(settledTick, import, economy, roster: cut));
+        var candidateServices = Assert.IsType<EntitasWorld>(candidate.ProjectionWorld).Services;
+        var candidateCast = candidateServices.Resolve<SkillCastCoordinator>();
+        Assert.False(candidateCast.TryGetRunningBySlot(target, annieWSlot, out _));
+        Assert.Equal(authority.Setup.GetActorPosition(target), candidate.Read().Position);
+
+        var expectedBuff = Assert.IsType<BuffContinuousRuntime>(ReadTimedBuff(authority.Services));
+        var restoredBuff = Assert.IsType<BuffContinuousRuntime>(ReadTimedBuff(candidateServices));
+        Assert.NotSame(expectedBuff, restoredBuff);
+        Assert.Equal(expectedBuff.SourceContextId, restoredBuff.SourceContextId);
+        Assert.Equal(expectedBuff.Runtime.RuntimeContextId, restoredBuff.Runtime.RuntimeContextId);
+        Assert.Equal(expectedBuff.Runtime.StackCount, restoredBuff.Runtime.StackCount);
+        Assert.Equal(expectedBuff.RemainingRaw, restoredBuff.RemainingRaw);
+        var firstExpiredTick = -1;
+        for (var offset = 1; offset <= 370; offset++)
+        {
+            authority.Setup.Tick(1);
+            Assert.True(candidate.TryStep(settledTick + offset, null, out var rejection), rejection);
+            Assert.Equal(ReadTimedBuff(authority.Services)?.RemainingRaw, ReadTimedBuff(candidateServices)?.RemainingRaw);
+            if (ReadTimedBuff(authority.Services) != null) continue;
+            firstExpiredTick = authority.Frame.Value;
+            break;
+        }
+        Assert.True(firstExpiredTick > settledTick);
+        Assert.Equal(firstExpiredTick, candidate.Read().Tick);
+        Assert.Null(ReadTimedBuff(candidateServices));
+
+        LocalStateSyncCastSlot ReadSlot(int number)
+        {
+            var slot = annie.skillLoadout.ActiveSkills[number - 1];
+            return new LocalStateSyncCastSlot(number, slot.SkillId, slot.Level, slot.CooldownEndTimeMs, slot.CooldownDurationMs);
+        }
+
+        static BuffContinuousRuntime? ReadTimedBuff(IWorldResolver services) => services.Resolve<MobaContinuousManager>()
+            .GetAllContinuous().OfType<BuffContinuousRuntime>().SingleOrDefault(buff => buff.BuffId == 30050090);
+
+        string RejectedCut(int revision)
+        {
+            var stamp = new LocalStateSyncCastStamp(in scope, authority.Frame.Value, revision);
+            return Assert.Throws<InvalidOperationException>(() =>
+                LocalStateSyncMotionRosterCut.Capture(authority.Services, in stamp, includeIntervals: true, includeTimedBuffs: true)).Message;
+        }
+    }
+
+    [Theory]
+    [InlineData(4, 108f, 107f, 30050501)]
+    [InlineData(3, 103f, 103f, 30050401)]
+    public void Gragas_impact_state_sync_cut_refuses_uncovered_Jhin_dependencies_without_mutation(int gragasSlot,
+        float targetPosition, float aimPosition, int damageId)
+    {
+        using var battle = new Battle(targetPosition);
+        var jhin = battle.FindPlayer("jhin");
+        PressCurtainCall(battle, jhin);
+        battle.Until(() => battle.Setup.CountActorBuffs(jhin, CurtainCallMode) == 1);
+        battle.Cast(gragasSlot, new Vec3(100, 0, aimPosition));
+        battle.Until(() => battle.Count(MobaExecutionKind.DamageApply, damageId) == 1);
+
+        var registry = battle.Services.Resolve<MobaActorRegistry>();
+        Assert.Equal(new[] { jhin, battle.Caster }.OrderBy(actor => actor), registry.CopyActorIdsInOrder());
+        Assert.True(registry.TryGet(jhin, out var jhinActor));
+        var intervals = battle.Services.Resolve<MobaTriggerIntervalContinuousService>();
+        var magazine = Assert.Single(intervals.CaptureRollbackEntries(), entry => entry.ProcessId == 30010010);
+        Assert.Equal(jhin, magazine.SourceActorId);
+        Assert.Contains(jhinActor.passiveSkillTriggerListeners.Active, listener => listener.SourceContextId == magazine.OwnerContextId);
+        var pose = jhinActor.transform.Value;
+        var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 1, jhin, registry.GetEntityVersion(jhin));
+        var stamp = new LocalStateSyncCastStamp(in scope, battle.Frame.Value, 1);
+        var rows = registry.CopyActorIdsInOrder().Select(id =>
+        {
+            Assert.True(registry.TryGet(id, out var entity));
+            var transform = entity.transform.Value;
+            var hp = entity.resourceContainer.Value.Map[ResourceType.Hp];
+            return new GatewayStateSyncActorSnapshot(id, transform.Position.X, transform.Position.Y, transform.Position.Z,
+                (float)Math.Atan2(transform.Forward.X, transform.Forward.Z), 0, 0, hp.Current.ToSingle(), hp.LastMax.ToSingle(),
+                (int)entity.team.Value, 1, id == jhin ? 3001 : 3005, id == jhin ? 1 : 2);
+        }).ToArray();
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            LocalStateSyncBattleRosterCut.Capture(battle.Services, in stamp, rows));
+        Assert.Contains("skill_pipeline", exception.Message);
+        var buffError = Assert.Throws<InvalidOperationException>(() =>
+            battle.Services.Resolve<MobaBuffStateRecoveryProvider>().CaptureTimedBuffCut());
+        Assert.Contains($"本地计时 Buff {CurtainCallMode} 含有未覆盖的依赖", buffError.Message);
+        Assert.Equal(magazine, Assert.Single(intervals.CaptureRollbackEntries(), entry => entry.ProcessId == 30010010));
+        Assert.Equal(pose, jhinActor.transform.Value);
+        Assert.Equal(1, battle.Count(MobaExecutionKind.DamageApply, damageId));
+        Assert.Equal(1, battle.Setup.CountActorBuffs(jhin, CurtainCallMode));
+        Assert.Equal(1, battle.Setup.CountActorBuffs(battle.Caster, 30050090));
+        if (gragasSlot == 3) Assert.Equal(1, battle.Setup.CountActorBuffs(jhin, 30050490));
+    }
+
+    [Fact]
+    public void Settled_curtain_call_cut_refuses_uncovered_mode_and_keeps_natural_exit()
+    {
+        const int phaseParameter = 11, shotSlot = 5, regularShot = 30010501;
+        using var battle = new Battle(108f);
+        var services = battle.Services;
+        var actorId = battle.FindPlayer("jhin");
+        var registry = services.Resolve<MobaActorRegistry>();
+        Assert.True(registry.TryGet(actorId, out var actor));
+        var cast = services.Resolve<SkillCastCoordinator>();
+        var cues = services.Resolve<MobaPresentationCueSnapshotService>();
+        var hfsms = services.Resolve<MobaCharacterHfsmParameterService>();
+        var slots = services.Resolve<MobaSkillSlotCandidateService>();
+        var combatRules = services.Resolve<MobaCombatRulesService>();
+        var baseSkill = actor.skillLoadout.ActiveSkills[shotSlot - 1].SkillId;
+        var initialAction = actor.characterHfsm.Runtime.Action;
+
+        PressCurtainCall(battle, actorId);
+        battle.Until(() => battle.Setup.CountActorBuffs(actorId, CurtainCallMode) == 1 &&
+            !cast.TryGetLatestRunning(actorId, out _));
+        Assert.Empty(cast.CaptureRunnerState(typed: true).Entries);
+        var runtime = actor.characterHfsm.Runtime;
+        var action = runtime.Action;
+        Assert.NotEqual(initialAction.Path, action.Path);
+        Assert.False(combatRules.CanMove(actorId));
+        Assert.Equal(1f, runtime.ResolveParameter(phaseParameter));
+        Assert.True(runtime.TryGetFrozenAim(out var aimPoint, out var aimDirection));
+        var source = Assert.Single(services.Resolve<MobaContinuousManager>().GetAllContinuous().OfType<BuffContinuousRuntime>(),
+            item => item.BuffId == CurtainCallMode);
+        var resolvedSlot = slots.Resolve(actorId, shotSlot, baseSkill, hfsms);
+        Assert.Equal(regularShot, resolvedSlot.EffectiveSkillId);
+        Assert.Equal(source.ModifierSourceId, resolvedSlot.ProviderSourceId);
+        var cue = Assert.Single(cues.ActiveCues.Values, item => item.Entry.SourceContextId == source.SourceContextId);
+        Assert.Equal(CurtainCallMode, cue.Entry.SourceConfigId);
+        var remaining = source.RemainingRaw;
+        var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 1, actorId,
+            registry.GetEntityVersion(actorId));
+        var stamp = new LocalStateSyncCastStamp(in scope, battle.Frame.Value, 1);
+        var rows = registry.CopyActorIdsInOrder().Select(id =>
+        {
+            Assert.True(registry.TryGet(id, out var member));
+            var position = member.transform.Value.Position;
+            var hp = member.resourceContainer.Value.Map[ResourceType.Hp];
+            return new GatewayStateSyncActorSnapshot(id, position.X, position.Y, position.Z, 0, 0, 0,
+                hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)member.team.Value, 1, id == actorId ? 3001 : 3005, id);
+        }).ToArray();
+
+        var error = Assert.Throws<InvalidOperationException>(() => LocalStateSyncBattleRosterCut.Capture(services, in stamp, rows));
+        Assert.Contains($"本地计时 Buff {CurtainCallMode} 含有未覆盖的依赖", error.Message);
+        Assert.Equal(remaining, source.RemainingRaw);
+        Assert.Equal(action, runtime.Action);
+        Assert.False(combatRules.CanMove(actorId));
+        Assert.True(runtime.TryGetFrozenAim(out var unchangedPoint, out var unchangedDirection));
+        Assert.Equal((aimPoint, aimDirection), (unchangedPoint, unchangedDirection));
+        Assert.Equal(resolvedSlot, slots.Resolve(actorId, shotSlot, baseSkill, hfsms));
+        Assert.True(cues.TryGetActiveCue(cue.Key, out var unchangedCue));
+        Assert.Equal(cue.Entry, unchangedCue.Entry);
+        Assert.Equal(0, battle.Count(MobaExecutionKind.BuffRemove, CurtainCallMode));
+
+        for (var step = 0; step < 460 && battle.Setup.CountActorBuffs(actorId, CurtainCallMode) != 0; step++)
+            battle.Setup.Tick(1);
+        Assert.Equal(0, battle.Setup.CountActorBuffs(actorId, CurtainCallMode));
+        for (var step = 0; step < 4; step++)
+        {
+            Assert.Equal(1, battle.Count(MobaExecutionKind.BuffRemove, CurtainCallMode));
+            Assert.False(cues.TryGetActiveCue(cue.Key, out _));
+            Assert.NotEqual(regularShot, slots.Resolve(actorId, shotSlot, baseSkill, hfsms).EffectiveSkillId);
+            battle.Setup.Tick(1);
+        }
+        Assert.Equal(initialAction.ModeId, runtime.Action.ModeId);
+        Assert.False(runtime.TryGetFrozenAim(out _, out _));
+        Assert.True(combatRules.CanMove(actorId));
+    }
+
+    [Fact]
+    public void Jhin_frame_checkpoint_rebinds_magazine_owner_and_preserves_committed_curtain_call()
+    {
+        using var battle = new Battle(108f);
+        var jhin = battle.FindPlayer("jhin");
+        PressCurtainCall(battle, jhin);
+        battle.Until(() => battle.Setup.CountActorBuffs(jhin, CurtainCallMode) == 1);
+        var coordinator = battle.CreateRollbackCoordinator();
+        var frame = battle.Frame;
+        var anchor = Read();
+        Assert.Equal(1, anchor.ModeCount);
+        Assert.True(coordinator.CaptureAndStore(frame));
+        var expected = new (long Owner, int Source, long Elapsed, long Next, bool Paused, int ModeCount)[4];
+        for (var step = 0; step < expected.Length; step++)
+        {
+            battle.Setup.Tick(1);
+            expected[step] = Read();
+        }
+
+        battle.Restore(coordinator, frame);
+        Assert.Equal(anchor, Read());
+        foreach (var step in expected)
+        {
+            battle.Setup.Tick(1);
+            Assert.Equal(step, Read());
+        }
+
+        (long Owner, int Source, long Elapsed, long Next, bool Paused, int ModeCount) Read()
+        {
+            var actor = battle.Services.Resolve<MobaActorRegistry>();
+            Assert.True(actor.TryGet(jhin, out var entity));
+            var interval = Assert.Single(battle.Services.Resolve<MobaTriggerIntervalContinuousService>().CaptureRollbackEntries(),
+                entry => entry.ProcessId == 30010010);
+            Assert.Contains(entity.passiveSkillTriggerListeners.Active, listener => listener.SourceContextId == interval.OwnerContextId);
+            return (interval.OwnerContextId, interval.ModifierSourceId, interval.ElapsedRaw, interval.IntervalRemainingRaw,
+                interval.Paused, battle.Setup.CountActorBuffs(jhin, CurtainCallMode));
+        }
+    }
+
+    [Fact]
+    public void E_and_R_distinguish_published_suppression_from_same_tick_composition()
+    {
+        var miss = RunPair(rHits: false, allowOverlap: false);
+        var published = RunPair(rHits: true, allowOverlap: false);
+        var overlap = RunPair(rHits: true, allowOverlap: true);
+
+        var impact = Array.FindIndex(published, sample => sample.Knockback.HasValue);
+        Assert.InRange(impact, 1, published.Length - 3);
+        Assert.Equal(impact, Array.FindIndex(overlap, sample => sample.Knockback.HasValue));
+        Assert.All(miss, sample => Assert.Null(sample.Knockback));
+        Assert.Equal(miss[impact - 1].Position, published[impact - 1].Position);
+        Assert.Equal(published[impact - 1].Position, overlap[impact - 1].Position);
+
+        Assert.Equal(miss[impact].Position, published[impact].Position);
+        Assert.Equal(published[impact].Position, overlap[impact].Position);
+        var frozen = Assert.IsType<MotionSourceSnapshot>(published[impact].Dash);
+        var checkedTicks = 0;
+        for (var index = impact + 1; index < published.Length; index++)
+        {
+            var previous = published[index - 1];
+            var current = published[index];
+            if (previous.Knockback is not { } priorKnockback || current.Knockback is not { } knockback) break;
+            if (overlap[index - 1].Dash is not { } priorDash || overlap[index].Dash is not { } dash) break;
+
+            var configured = overlap[index];
+            Assert.Equal(MotionGroups.Control, knockback.GroupId);
+            Assert.Equal(MotionGroups.Ability, dash.GroupId);
+            Assert.Equal(frozen.TimeLeft, Assert.IsType<MotionSourceSnapshot>(current.Dash).TimeLeft);
+            Assert.True(dash.TimeLeft < priorDash.TimeLeft);
+            Assert.True(knockback.TimeLeft < priorKnockback.TimeLeft);
+
+            var rDelta = knockback.Vector0 * (priorKnockback.TimeLeft - knockback.TimeLeft);
+            var eDelta = dash.Vector0 * (priorDash.TimeLeft - dash.TimeLeft);
+            Assert.True(rDelta.X > .1f && eDelta.Z > .1f);
+            Near(rDelta, current.Output.DesiredDelta);
+            Near(rDelta, current.Output.AppliedDelta);
+            Near(eDelta, miss[index].Output.DesiredDelta);
+            Near(rDelta + eDelta, configured.Output.DesiredDelta);
+            Near(configured.Output.DesiredDelta, configured.Output.AppliedDelta);
+            Near(configured.Output.AppliedDelta, configured.Position - overlap[index - 1].Position);
+            checkedTicks++;
+        }
+
+        Assert.True(checkedTicks >= 3, $"Expected several solved overlap ticks, observed {checkedTicks}.");
+        Assert.Contains(published.Skip(impact + 1), sample =>
+            !sample.Knockback.HasValue && sample.Dash is { } dash && dash.TimeLeft < frozen.TimeLeft &&
+            sample.Output.AppliedDelta.Z > .1f);
+
+        static void Near(Vec3 expected, Vec3 actual) =>
+            Assert.True((actual - expected).SqrMagnitude < .000001f, $"Expected {expected}, observed {actual}.");
+
+        static (Vec3 Position, MotionOutput Output, MotionSourceSnapshot? Dash, MotionSourceSnapshot? Knockback)[]
+            RunPair(bool rHits, bool allowOverlap)
+        {
+            using var battle = new Battle();
+            var opponent = battle.Spawn("opponent", 3005, 2, 98, 96);
+            battle.Setup.Tick(2);
+            var result = battle.Services.Resolve<SkillCastCoordinator>().TryCastBySlot(opponent, 4,
+                new Vec3(98, 0, rHits ? 102 : 90), rHits ? Vec3.Forward : -Vec3.Forward, 0);
+            Assert.True(result.Success, result.FailReason);
+            var links = battle.Services.Resolve<MobaProjectileLinkService>();
+            var projectiles = new List<MobaProjectileLinkDiagnostics>();
+            battle.Until(() =>
+            {
+                projectiles.Clear();
+                links.CopyDiagnosticsTo(projectiles);
+                return projectiles.Any(link => link.Source.ProjectileConfigId == 32050501);
+            });
+            battle.Setup.Tick(5);
+            battle.CastDirection(3, Vec3.Forward);
+            var samples = new (Vec3, MotionOutput, MotionSourceSnapshot?, MotionSourceSnapshot?)[45];
+            for (var index = 0; index < samples.Length; index++)
+            {
+                battle.Setup.Tick(1);
+                var motion = battle.ReadCasterMotion();
+                if (index == 0 && allowOverlap)
+                    motion.Pipeline.Policy.SetSuppressedGroups(MotionGroups.Control, MotionGroups.Locomotion, MotionGroups.Path);
+                var sources = motion.Pipeline.CaptureSourceOrder();
+                samples[index] = (battle.Transform.Position, motion.Output,
+                    Read(sources.OfType<MobaCollisionDashMotionSource>().SingleOrDefault()),
+                    Read(sources.OfType<FixedDeltaMotionSource>().SingleOrDefault()));
+            }
+
+            Assert.Equal(1, battle.Count(MobaExecutionKind.SkillCast, 30050401));
+            Assert.Equal(1, battle.Count(MobaExecutionKind.SkillCast, 30050501));
+            var rDamageCount = battle.Count(MobaExecutionKind.DamageApply, 30050501);
+            Assert.True(rDamageCount == (rHits ? 1 : 0),
+                $"R planned {(rHits ? "hit" : "miss")}, observed {rDamageCount} damage applications.\n{battle.Dump(opponent)}");
+            Assert.Equal(0, battle.Count(MobaExecutionKind.DamageApply, 30050401));
+            return samples;
+        }
+
+        static MotionSourceSnapshot? Read(IMotionSnapshotSource? source) =>
+            source != null && source.ExportSnapshot(out var snapshot) && snapshot.IsActive ? snapshot : null;
+    }
+
+    [Fact]
+    public void E_and_R_rebuild_active_motion_on_an_independent_two_actor_roster()
+    {
+        using var authority = new Battle();
+        using var candidate = new Battle();
+        var opponent = authority.Spawn("opponent", 3005, 2, 98, 96);
+        Assert.Equal(opponent, candidate.Spawn("opponent", 3005, 2, 98, 96));
+        authority.Setup.Tick(2);
+        authority.ReadCasterMotion().Pipeline.Policy.SetSuppressedGroups(MotionGroups.Control, MotionGroups.Locomotion, MotionGroups.Path);
+        Assert.True(authority.TryCast(opponent, 4, new Vec3(98, 0, 102), 0).Success);
+        var links = authority.Services.Resolve<MobaProjectileLinkService>();
+        authority.Until(() => links.ActiveCount == 1);
+        authority.Setup.Tick(5);
+        authority.CastDirection(3, Vec3.Forward);
+        authority.Until(() => authority.ReadCasterMotion().Pipeline.CaptureSourceOrder().Any(source =>
+            source is FixedDeltaMotionSource && source.IsActive));
+        authority.Setup.Tick(1);
+
+        var frame = authority.Frame.Value;
+        var registry = authority.Services.Resolve<MobaActorRegistry>();
+        var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 1, authority.Caster,
+            registry.GetEntityVersion(authority.Caster));
+        var stamp = new LocalStateSyncCastStamp(in scope, frame, 1);
+        var unsupported = Assert.Throws<InvalidOperationException>(() => LocalStateSyncMotionRosterCut.Capture(authority.Services, in stamp));
+        Assert.Contains("未覆盖", unsupported.Message);
+        /*
+         * 聚焦运动恢复，与完整配方分开验收。先证明不能漏掉正式世界的其他持续对象，
+         * 再在测试端隔离这些对象，不改变生产配置或正常恢复语义。
+         */
+        EndUncoveredContinuous(authority);
+        authority.Setup.Tick(1);
+        frame = authority.Frame.Value;
+        stamp = new LocalStateSyncCastStamp(in scope, frame, 1);
+        var cut = LocalStateSyncMotionRosterCut.Capture(authority.Services, in stamp);
+        var expected = ReadMotion(authority);
+        Assert.Equal(2, expected.Length);
+
+        candidate.Setup.Tick(frame - candidate.Frame.Value);
+        EndUncoveredContinuous(candidate);
+        var candidateRegistry = candidate.Services.Resolve<MobaActorRegistry>();
+        foreach (var id in registry.CopyActorIdsInOrder())
+        {
+            Assert.True(registry.TryGet(id, out var sourceActor));
+            Assert.True(candidateRegistry.TryGet(id, out var targetActor));
+            targetActor.ReplaceTransform(sourceActor.transform.Value);
+        }
+        var contexts = authority.Services.Resolve<MobaExecutionContextRegistry>();
+        candidate.Services.Resolve<MobaExecutionContextRegistry>().RestoreLocalRegistry(contexts.CaptureLifecycleSnapshot(), contexts.NextContextId);
+        var runtimes = authority.Services.Resolve<MobaSkillCastRuntimeService>().CaptureRollbackSnapshot();
+        candidate.Services.Resolve<MobaSkillCastRuntimeService>().RestoreRollbackSnapshot(in runtimes);
+        var wrongStamp = new LocalStateSyncCastStamp(in scope, frame, 2);
+        Assert.Throws<InvalidOperationException>(() => cut.Restore(candidate.Services, in wrongStamp));
+        cut.Restore(candidate.Services, in stamp);
+        Assert.Equal(expected, ReadMotion(candidate));
+        Assert.NotSame(authority.ReadCasterMotion().Pipeline, candidate.ReadCasterMotion().Pipeline);
+        Assert.DoesNotContain(authority.ReadCasterMotion().Pipeline.CaptureSourceOrder(), source =>
+            candidate.ReadCasterMotion().Pipeline.ContainsSource(source));
+        var authorityDash = Assert.Single(authority.ReadCasterMotion().Pipeline.CaptureSourceOrder().OfType<MobaCollisionDashMotionSource>());
+        var candidateDash = Assert.Single(candidate.ReadCasterMotion().Pipeline.CaptureSourceOrder().OfType<MobaCollisionDashMotionSource>());
+        Assert.True(authorityDash.Callback.IsValid);
+        Assert.Equal(authorityDash.Callback, candidateDash.Callback);
+        Assert.Equal(authorityDash.SourceContextId, candidateDash.SourceContextId);
+        Assert.False(candidateDash.HitClaimed);
+
+        for (var step = 0; step < 3; step++)
+        {
+            authority.Setup.Tick(1);
+            candidate.Setup.Tick(1);
+            Assert.Equal(authority.Transform.Position, candidate.Transform.Position);
+            Assert.Equal(authority.ReadCasterMotion().Output.AppliedDelta, candidate.ReadCasterMotion().Output.AppliedDelta);
+            Assert.Equal(ReadMotion(authority), ReadMotion(candidate));
+        }
+        Assert.Equal(0, candidate.Count(MobaExecutionKind.SkillCast, 30050401));
+        Assert.Equal(0, candidate.Count(MobaExecutionKind.SkillCast, 30050501));
+        Assert.Equal(0, candidate.Count(MobaExecutionKind.DamageApply, 30050501));
+
+        static void EndUncoveredContinuous(Battle battle)
+        {
+            var manager = battle.Services.Resolve<MobaContinuousManager>();
+            foreach (var instance in manager.GetAllContinuous())
+                if (instance is not MobaMotionContinuousRuntime) instance.End(ContinuousEndReason.Interrupted);
+        }
+
+        static FixedDeltaMotionExactState[] ReadMotion(Battle battle) => battle.ReadCasterMotion().Pipeline.CaptureSourceOrder()
+            .Where(source => source.IsActive && source is FixedDeltaMotionSource or MobaCollisionDashMotionSource)
+            .Select(source => source is FixedDeltaMotionSource delta ? delta.CaptureExactState() :
+                ((MobaCollisionDashMotionSource)source).CaptureExactMotion()).ToArray();
     }
 
     [Theory]
@@ -487,17 +1014,70 @@ public sealed class GragasRuntimeTests
         public LiveSimSetupActionExecutor Setup { get; }
         public int Caster { get; }
         public AbilityKit.Ability.World.DI.IWorldResolver Services => bootstrap.RuntimeServices!;
-        public Battle()
+        public Battle(float? targetPosition = null, bool annie = false)
         {
-            bootstrap = new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault(), additionalModules: new[] { new MobaTraceAdapterModule() });
+            var player = annie ? "annie" : "jhin";
+            var config = targetPosition is { } position
+                ? new BattleStartConfig
+                {
+                    PlayerId = player,
+                    Players = new List<PlayerConfig>
+                    {
+                        annie
+                            ? CreatePlayer(player, 3003, 2, position, 30030101, 30030201, 30030301, 30030401, 30030501)
+                            : CreatePlayer(player, 3001, 2, position, 30010601, 30010101, 30010201, 30010301, 30010401),
+                        CreatePlayer("gragas", 3005, 1, 100f, 30050101, 30050201, 30050301, 30050401, 30050501)
+                    }
+                }
+                : BattleStartConfig.CreateDefault();
+            bootstrap = new ConsoleBattleBootstrapper(config, additionalModules: new[] { new MobaTraceAdapterModule() });
             bootstrap.Initialize(); bootstrap.Start();
             for (var i = 0; i < 8 && bootstrap.Context.EcsWorld == null; i++) bootstrap.Tick();
             bootstrap.SetupBattle();
             for (var i = 0; i < 10; i++) bootstrap.Tick();
             Setup = new LiveSimSetupActionExecutor(bootstrap);
-            Caster = Spawn("caster", 3005, 1, 100, 100);
+            Caster = targetPosition.HasValue ? FindPlayer("gragas") : Spawn("caster", 3005, 1, 100, 100);
             Setup.Tick(2);
         }
+
+        public int FindPlayer(string playerId)
+        {
+            Assert.True(Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId(playerId), out var actorId));
+            return actorId;
+        }
+
+        internal static EntitasWorld CreateColdStateSyncWorld()
+        {
+            var config = new BattleStartConfig
+            {
+                PlayerId = "annie",
+                SyncMode = SyncMode.SnapshotAuthority,
+                Players =
+                [
+                    CreatePlayer("annie", 3003, 2, 103f, 30030101, 30030201, 30030301, 30030401, 30030501),
+                    CreatePlayer("gragas", 3005, 1, 100f, 30050101, 30050201, 30050301, 30050401, 30050501),
+                ],
+            };
+            var builder = WorldServiceContainerFactory.CreateWithAttributes(WorldServiceProfile.All,
+                [typeof(WorldServiceContainerFactory).Assembly, typeof(MobaWorldBootstrapModule).Assembly], ["AbilityKit"]);
+            builder.AddModule(new ConsoleConfigModule());
+            builder.RegisterInstance(config.BuildLaunchSpec().ToWorldInitData(MobaWorldBootstrapModule.InitOpCode));
+            builder.TryRegister<IFrameTime>(WorldLifetime.Singleton, _ => new FrameTime());
+            var options = new WorldCreateOptions(new WorldId("gragas-annie-cold-candidate"), MobaBattleWorldBlueprint.Type)
+                { ServiceBuilder = builder };
+            new MobaBattleWorldBlueprint().Configure(options);
+            var world = new EntitasWorld(options);
+            try { world.Initialize(); return world; }
+            catch { world.Dispose(); throw; }
+        }
+
+        private static PlayerConfig CreatePlayer(string playerId, int hero, int team, float z, int basicAttack, params int[] skills) => new()
+        {
+            PlayerId = playerId, HeroId = hero, AttributeTemplateId = hero, Level = 1, TeamId = team,
+            PositionX = 100f, PositionZ = z, EnableBrainOnSpawn = false,
+            BasicAttackSkillId = basicAttack, SkillIds = new List<int>(skills)
+        };
+
         public int Spawn(string alias, int hero, int team, float x, float z)
         {
             Setup.Execute(new MobaAcceptanceSetupActionExpectation { action = "spawn_actor", alias = alias,
@@ -577,6 +1157,7 @@ public sealed class GragasRuntimeTests
         }
         public float Param(int id) => Actor(Caster).characterHfsm.Runtime.ResolveParameter(id);
         public Transform3 Transform => Actor(Caster).transform.Value;
+        public MotionComponent ReadCasterMotion() => Actor(Caster).motion;
         public void SetMove(float dx, float dz) => Actor(Caster).ReplaceMoveInput(dx, dz);
         public void Turn(Vec3 forward) => new MobaBrainEntityManager(Services.Resolve<MobaActorRegistry>(),
             Services.Resolve<MobaCombatRulesService>().CanTurn).SetForward(Caster, forward);
@@ -605,11 +1186,11 @@ public sealed class GragasRuntimeTests
             for (var i = 0; i < 240 && !condition(); i++) Setup.Tick(1);
             Assert.True(condition(), "Expected configured runtime result was not produced. " + Dump());
         }
-        public string Dump() => "Barrels: " + string.Join(",", Barrels().Select(id => {
+        public string Dump(int? actorId = null) => "Barrels: " + string.Join(",", Barrels().Select(id => {
             var links = Services.Resolve<MobaProjectileLinkService>(); links.TryGetProjectileId(id, out var p);
             return id + " active=" + Services.Resolve<IProjectileService>().TryGetRuntimeState(p, out _) + " phase=" + ProjectilePhase(id);
         })) + "\n" + string.Join("\n", Services.Resolve<IMobaBattleDiagnosticsService>().GetWarningsSnapshot().Select(w => w.Message)) + "\n" + string.Join("\n", Enum.GetValues<MobaExecutionKind>().SelectMany(k => Services.Resolve<MobaTraceRegistry>()
-            .GetNodesByKind((int)k)).Where(n => n.Metadata?.SourceActorId == Caster).Select(n => n.Metadata?.ToDisplayString()));
+            .GetNodesByKind((int)k)).Where(n => n.Metadata?.SourceActorId == (actorId ?? Caster)).Select(n => n.Metadata?.ToDisplayString()));
         public void Dispose() => bootstrap.Dispose();
     }
 }

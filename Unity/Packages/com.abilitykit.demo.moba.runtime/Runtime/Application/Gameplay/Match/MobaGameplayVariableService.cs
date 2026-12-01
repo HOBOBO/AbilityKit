@@ -80,7 +80,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
             {
                 foreach (var entry in entries)
                 {
-                    if (entry.KeyId <= 0 || !restored.TryAdd(entry.KeyId, entry.RawValue))
+                    if (entry.KeyId == 0 || !restored.TryAdd(entry.KeyId, entry.RawValue))
                         throw new InvalidOperationException("Invalid gameplay variable snapshot.");
                 }
             }

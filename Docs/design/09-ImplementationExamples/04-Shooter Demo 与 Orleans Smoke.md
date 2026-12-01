@@ -38,6 +38,8 @@ Shooter 是项目级组合参考，不是框架提供的统一 Battle Applicatio
 
 ### 1.2 当前服务端默认值与客户端能力必须分层阅读
 
+本节所称默认值是服务端缺省，不是 `StarterScene` 的场景配置；Starter 当前实际绑定及客户端进场路径见[正式 Unity 路径](Shooter/03-GatewayOrleansSmoke.md#21-正式-unity-路径)。该链接不更新本篇其余事实基线。
+
 Shooter 项目包含多套客户端同步控制器，但当前服务端默认路线只有一个明确起点：
 
 | 维度 | 当前源码事实 | 设计含义 |

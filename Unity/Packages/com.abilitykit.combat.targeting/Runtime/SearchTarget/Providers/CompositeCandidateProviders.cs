@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 
@@ -11,11 +12,17 @@ namespace AbilityKit.Battle.SearchTarget.Providers
     {
         private readonly ICandidateProvider[] _providers;
 
+        /// <summary>
+        /// 复制来源序列但共享来源实例；空数组引用按零个来源处理。
+        /// </summary>
         public ConcatCandidateProvider(params ICandidateProvider[] providers)
         {
             _providers = CompositeProviderUtility.CopyProviders(providers);
         }
 
+        /// <summary>
+        /// 顺序转发非空来源的候选，包括其无效句柄和重复项。
+        /// </summary>
         public void ForEachCandidate<TConsumer>(
             in SearchQuery query,
             SearchContext context,
@@ -41,11 +48,17 @@ namespace AbilityKit.Battle.SearchTarget.Providers
     {
         private readonly ICandidateProvider[] _providers;
 
+        /// <summary>
+        /// 复制有序来源序列但共享来源实例；空数组引用按零个来源处理。
+        /// </summary>
         public UnionDistinctCandidateProvider(params ICandidateProvider[] providers)
         {
             _providers = CompositeProviderUtility.CopyProviders(providers);
         }
 
+        /// <summary>
+        /// 用本次遍历的键集合去重，按来源顺序推送每个键首次出现的有效句柄。
+        /// </summary>
         public void ForEachCandidate<TConsumer>(
             in SearchQuery query,
             SearchContext context,
@@ -75,16 +88,19 @@ namespace AbilityKit.Battle.SearchTarget.Providers
             }
         }
 
+        /// <summary>
+        /// 转发本次并集遍历遇到的首个有效键，并保留接收者状态。
+        /// </summary>
         private struct DistinctForwardingConsumer<TConsumer> : ICandidateConsumer
             where TConsumer : struct, ICandidateConsumer
         {
             public TConsumer Consumer;
-            private readonly IEntityKeyProvider _keyProvider;
+            private readonly IEntityKeyProvider? _keyProvider;
             private readonly HashSet<ulong> _seenKeys;
 
             public DistinctForwardingConsumer(
                 TConsumer consumer,
-                IEntityKeyProvider keyProvider,
+                IEntityKeyProvider? keyProvider,
                 HashSet<ulong> seenKeys)
             {
                 Consumer = consumer;
@@ -112,11 +128,17 @@ namespace AbilityKit.Battle.SearchTarget.Providers
     {
         private readonly ICandidateProvider[] _providers;
 
+        /// <summary>
+        /// 复制来源序列但共享来源实例；首个来源决定输出顺序和代表句柄。
+        /// </summary>
         public IntersectCandidateProvider(params ICandidateProvider[] providers)
         {
             _providers = CompositeProviderUtility.CopyProviders(providers);
         }
 
+        /// <summary>
+        /// 先收集首个来源的有效唯一候选，再用其他来源的键交集缩减，最后推送结果。
+        /// </summary>
         public void ForEachCandidate<TConsumer>(
             in SearchQuery query,
             SearchContext context,
@@ -160,7 +182,7 @@ namespace AbilityKit.Battle.SearchTarget.Providers
         private static void RetainMatching(
             List<EntityId> candidates,
             HashSet<ulong> sourceKeys,
-            IEntityKeyProvider keyProvider)
+            IEntityKeyProvider? keyProvider)
         {
             var writeIndex = 0;
             for (int readIndex = 0; readIndex < candidates.Count; readIndex++)
@@ -189,12 +211,18 @@ namespace AbilityKit.Battle.SearchTarget.Providers
         private readonly ICandidateProvider _primary;
         private readonly ICandidateProvider[] _exclusions;
 
+        /// <summary>
+        /// 保存主来源并复制排除来源序列；空主来源不产生候选。
+        /// </summary>
         public ExceptCandidateProvider(ICandidateProvider primary, params ICandidateProvider[] exclusions)
         {
             _primary = primary;
             _exclusions = CompositeProviderUtility.CopyProviders(exclusions);
         }
 
+        /// <summary>
+        /// 先收集排除键，再按主来源顺序推送未被排除的有效唯一候选。
+        /// </summary>
         public void ForEachCandidate<TConsumer>(
             in SearchQuery query,
             SearchContext context,
@@ -240,17 +268,20 @@ namespace AbilityKit.Battle.SearchTarget.Providers
             }
         }
 
+        /// <summary>
+        /// 跳过无效、排除或已推送的候选，并保留接收者状态。
+        /// </summary>
         private struct ExceptForwardingConsumer<TConsumer> : ICandidateConsumer
             where TConsumer : struct, ICandidateConsumer
         {
             public TConsumer Consumer;
-            private readonly IEntityKeyProvider _keyProvider;
+            private readonly IEntityKeyProvider? _keyProvider;
             private readonly HashSet<ulong> _excludedKeys;
             private readonly HashSet<ulong> _emittedKeys;
 
             public ExceptForwardingConsumer(
                 TConsumer consumer,
-                IEntityKeyProvider keyProvider,
+                IEntityKeyProvider? keyProvider,
                 HashSet<ulong> excludedKeys,
                 HashSet<ulong> emittedKeys)
             {
@@ -273,16 +304,19 @@ namespace AbilityKit.Battle.SearchTarget.Providers
         }
     }
 
+    /// <summary>
+    /// 记录首个来源中各有效键首次出现的句柄，用于保留交集输出顺序。
+    /// </summary>
     internal struct CollectDistinctConsumer : ICandidateConsumer
     {
         private readonly List<EntityId> _candidates;
         private readonly HashSet<ulong> _keys;
-        private readonly IEntityKeyProvider _keyProvider;
+        private readonly IEntityKeyProvider? _keyProvider;
 
         public CollectDistinctConsumer(
             List<EntityId> candidates,
             HashSet<ulong> keys,
-            IEntityKeyProvider keyProvider)
+            IEntityKeyProvider? keyProvider)
         {
             _candidates = candidates;
             _keys = keys;
@@ -299,12 +333,15 @@ namespace AbilityKit.Battle.SearchTarget.Providers
         }
     }
 
+    /// <summary>
+    /// 收集来源中有效句柄的键，不保留原始句柄或顺序。
+    /// </summary>
     internal struct CollectKeysConsumer : ICandidateConsumer
     {
         private readonly HashSet<ulong> _keys;
-        private readonly IEntityKeyProvider _keyProvider;
+        private readonly IEntityKeyProvider? _keyProvider;
 
-        public CollectKeysConsumer(HashSet<ulong> keys, IEntityKeyProvider keyProvider)
+        public CollectKeysConsumer(HashSet<ulong> keys, IEntityKeyProvider? keyProvider)
         {
             _keys = keys;
             _keyProvider = keyProvider;
@@ -317,6 +354,9 @@ namespace AbilityKit.Battle.SearchTarget.Providers
         }
     }
 
+    /// <summary>
+    /// 为组合来源提供来源序列快照和一致的实体键解析。
+    /// </summary>
     internal static class CompositeProviderUtility
     {
         public static ICandidateProvider[] CopyProviders(ICandidateProvider[] providers)
@@ -329,7 +369,7 @@ namespace AbilityKit.Battle.SearchTarget.Providers
             return snapshot;
         }
 
-        public static ulong GetKey(EntityId id, IEntityKeyProvider keyProvider)
+        public static ulong GetKey(EntityId id, IEntityKeyProvider? keyProvider)
         {
             return keyProvider != null ? keyProvider.GetKey(id) : id.Value;
         }

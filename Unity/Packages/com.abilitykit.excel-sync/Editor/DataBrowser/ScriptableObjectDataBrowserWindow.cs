@@ -79,7 +79,7 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
         private Func<object, string> _getName;
         private Func<object, string> _getDesc;
 
-        [MenuItem("Tools/AbilityKit/Framework/Excel/ScriptableObject Data Browser")]
+        [MenuItem("Tools/AbilityKit/框架/Excel/资产数据浏览器")]
         private static void Open()
         {
             GetWindow<ScriptableObjectDataBrowserWindow>(false, "SO Data Browser", true);

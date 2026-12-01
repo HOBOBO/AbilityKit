@@ -47,6 +47,28 @@
           "$type": "AbilityKit.ActionEditorImpl.AnimationTrack"
         }
       ]
+    },
+    {
+      "name": "CastView",
+      "ActorId": 0,
+      "active": true,
+      "tracks": [
+        {
+          "name": "CasterHandFlare",
+          "active": true,
+          "actionClips": [
+            {
+              "resourceKey": "ChampionVfx/11.Karthus_Project/Karthus_Project_Q_HandFlare",
+              "presentationTemplateId": 90036020,
+              "startTime": 0.017,
+              "length": 0.983,
+              "name": "PlayParticle",
+              "$type": "AbilityKit.ActionEditorImpl.PlayParticle"
+            }
+          ],
+          "$type": "AbilityKit.ActionEditorImpl.EffectTrack"
+        }
+      ]
     }
   ],
   "exportMobaRuntime": true,

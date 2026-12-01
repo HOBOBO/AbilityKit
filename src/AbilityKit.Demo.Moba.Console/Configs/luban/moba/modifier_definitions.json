@@ -4053,5 +4053,92 @@
     "StackStepSize": 0,
     "StackStepDelta": 0,
     "StackValueMin": 0
+  },
+  {
+    "Id": 1002010,
+    "Key": "JinxTakedownMoveSpeed",
+    "MountPoint": 1,
+    "Target": {
+      "Kind": 1,
+      "Id": 17
+    },
+    "Value": {
+      "Op": 3,
+      "Value": 0.6
+    },
+    "Magnitude": {
+      "SourceType": 3,
+      "BaseValue": 0,
+      "Coefficient": 0,
+      "DurationSec": 6,
+      "DecayType": 0,
+      "AttributeTypeId": 0
+    },
+    "Curve": [
+      1,
+      0
+    ],
+    "ContextKey": "",
+    "AttributeSourceRole": 0,
+    "Candidate": {
+      "SkillId": 0,
+      "ReferenceId": 0,
+      "HfsmParameterId": 0,
+      "HfsmParameterComparison": 0,
+      "HfsmParameterExpectedValue": 0
+    },
+    "FormulaConstant": 0,
+    "FormulaLevelCoefficient": 0,
+    "FormulaTerms": [],
+    "StackingPolicy": 0,
+    "MaxStacks": 0,
+    "ConflictGroup": 1,
+    "ConditionSetId": 0,
+    "Deprecated": false,
+    "StackStepSize": 0,
+    "StackStepDelta": 0,
+    "StackValueMin": 0
+  },
+  {
+    "Id": 1002011,
+    "Key": "JinxTakedownAttackSpeed",
+    "MountPoint": 1,
+    "Target": {
+      "Kind": 1,
+      "Id": 13
+    },
+    "Value": {
+      "Op": 0,
+      "Value": 0.25
+    },
+    "Magnitude": {
+      "SourceType": 0,
+      "BaseValue": 0,
+      "Coefficient": 0,
+      "DurationSec": 0,
+      "DecayType": 0,
+      "AttributeTypeId": 0
+    },
+    "Curve": [],
+    "ContextKey": "",
+    "AttributeSourceRole": 0,
+    "Candidate": {
+      "SkillId": 0,
+      "ReferenceId": 0,
+      "HfsmParameterId": 0,
+      "HfsmParameterComparison": 0,
+      "HfsmParameterExpectedValue": 0
+    },
+    "FormulaConstant": 0,
+    "FormulaLevelCoefficient": 0,
+    "FormulaTerms": [],
+    "StackingPolicy": 0,
+    "MaxStacks": 0,
+    "ConflictGroup": 1,
+    "ConditionSetId": 0,
+    "Deprecated": false,
+    "StackStepSize": 0,
+    "StackStepDelta": 0,
+    "StackValueMin": 0
   }
 ]

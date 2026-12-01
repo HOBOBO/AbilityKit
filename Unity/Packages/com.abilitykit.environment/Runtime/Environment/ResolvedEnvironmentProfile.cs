@@ -10,18 +10,26 @@ namespace AbilityKit.EnvironmentModel
 /// </summary>
 public sealed class ResolvedEnvironmentProfile
 {
-    /// <summary>被解析的 Profile id。</summary>
+    /// <summary>
+    /// 被解析的 Profile id。
+    /// </summary>
     public string ProfileId { get; init; } = string.Empty;
 
-    /// <summary>合并后的关注点 → 取值（基础已合并、派生已覆盖）。</summary>
+    /// <summary>
+    /// 合并后的关注点 → 取值（基础已合并、派生已覆盖）。
+    /// </summary>
     public IReadOnlyDictionary<string, string> Selections { get; init; } =
         new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>合并后的自由参数（基础已合并、派生已覆盖）。</summary>
+    /// <summary>
+    /// 合并后的自由参数（基础已合并、派生已覆盖）。
+    /// </summary>
     public IReadOnlyDictionary<string, string> Parameters { get; init; } =
         new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>解析后的扁平构建原语：显式原语（基础→派生）在前，展开后的常用组原语在后。</summary>
+    /// <summary>
+    /// 解析后的扁平构建原语：显式原语（基础→派生）在前，展开后的常用组原语在后。
+    /// </summary>
     public IReadOnlyList<EnvironmentPrimitive> Primitives { get; init; } = Array.Empty<EnvironmentPrimitive>();
 }
 }

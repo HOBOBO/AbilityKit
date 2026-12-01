@@ -9,7 +9,7 @@ namespace AbilityKit.Triggering.Editor.Diagnostics
     {
         private const string ReportPath = "Temp/AbilityKit.Triggering.ProductAcceptance.md";
 
-        [MenuItem("Tools/AbilityKit/Framework/Triggering/Diagnostics/Write Product Acceptance Report")]
+        [MenuItem("Tools/AbilityKit/框架/触发器/诊断/生成产品验收报告")]
         public static void WriteProductAcceptanceReport()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(ReportPath));

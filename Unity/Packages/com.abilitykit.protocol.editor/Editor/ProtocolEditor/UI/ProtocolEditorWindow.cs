@@ -17,11 +17,11 @@ namespace AbilityKit.ProtocolEditor.UI
     /// 旧 ScriptableObject 协议定义（ProtocolDefinition）与代码生成双轨入口已于 2026-08 冻结。
     /// 本窗口是唯一保留的入口：只读取既有 ProtocolDefinition 资产，
     /// 通过官方 CatalogCompiler 写入 YAML catalog，完成一次性迁移后即可删除旧资产。
-    /// 日常协议定义、校验与导出一律使用 Tools/AbilityKit/Framework/Protocol/Protocol Workspace。
+    /// 日常协议定义、校验与导出使用正式的「协议工作台」。
     /// </summary>
     public sealed class LegacyProtocolDefinitionMigrationWindow : EditorWindow
     {
-        private const string OfficialWorkspaceMenu = "Tools/AbilityKit/Framework/Protocol/Protocol Workspace";
+        internal const string MigrationMenuPath = "Tools/AbilityKit/框架/协议/迁移旧协议定义（一次性）";
 
         private ProtocolDefinition _definition;
         private string _projectId = "migrated";
@@ -31,7 +31,7 @@ namespace AbilityKit.ProtocolEditor.UI
         private MessageType _statusType = MessageType.Info;
         private Vector2 _statusScroll;
 
-        [MenuItem("Tools/AbilityKit/Framework/Protocol/Migrate Legacy ProtocolDefinition (one-time)")]
+        [MenuItem(MigrationMenuPath)]
         private static void Open()
         {
             var window = GetWindow<LegacyProtocolDefinitionMigrationWindow>("旧版 ProtocolDefinition 迁移");
@@ -209,15 +209,20 @@ namespace AbilityKit.ProtocolEditor.UI
         };
 
         private static void OpenWorkspace() =>
-            EditorApplication.ExecuteMenuItem(OfficialWorkspaceMenu);
+            EditorApplication.ExecuteMenuItem(ProtocolWorkspaceWindow.MenuPath);
     }
 
     public sealed class ProtocolWorkspaceWindow : EditorWindow
     {
-        private static readonly string[] Tabs = { "协议目录", "线协议结构", "导出" };
+        internal const string MenuPath = "Tools/AbilityKit/框架/协议/协议工作台";
+        private static readonly string[] Tabs = { "协议目录", "线协议结构", "生成代码" };
+        private static readonly string[] YamlViews = { "待保存 YAML", "加载时原文" };
         private static readonly string[] Directions = { "c2s", "s2c", "bidirectional" };
+        private static readonly string[] DirectionLabels = { "客户端 → 服务端", "服务端 → 客户端", "双向" };
         private static readonly string[] Kinds = { "request", "response", "push", "event" };
+        private static readonly string[] KindLabels = { "请求", "响应", "推送", "事件" };
         private static readonly string[] Reliabilities = { "reliable", "realtime" };
+        private static readonly string[] ReliabilityLabels = { "可靠", "实时" };
         private static readonly string[] ScalarTypes =
         {
             "bool", "uint8", "int32", "int64", "uint32", "uint64", "float", "double", "string", "bytes"
@@ -229,6 +234,10 @@ namespace AbilityKit.ProtocolEditor.UI
         private ProtocolWorkspaceDto _workspace;
         private Vector2 _leftScroll;
         private Vector2 _contentScroll;
+        private Vector2 _wireNavigationScroll;
+        private readonly HashSet<string> _collapsedNavigation = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _customMessageGroups = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _wireGroupsByType = new Dictionary<string, string>(StringComparer.Ordinal);
         private int _tab;
         private int _catalogIndex;
         private int _messageIndex;
@@ -240,10 +249,16 @@ namespace AbilityKit.ProtocolEditor.UI
         private bool _includeUnreferenced;
         private bool _strictExport;
         private bool _dirty;
+        private string _messageSearch = string.Empty;
+        private string _typeSearch = string.Empty;
+        private ProtocolYamlPreview _yamlPreview;
+        private Dictionary<string, string> _sourceSnapshots = new Dictionary<string, string>(StringComparer.Ordinal);
+        private Vector2 _yamlScroll;
+        private int _yamlView;
         private string _status = "工作区尚未加载。";
         private MessageType _statusType = MessageType.Info;
 
-        [MenuItem("Tools/AbilityKit/Framework/Protocol/Protocol Workspace")]
+        [MenuItem(MenuPath)]
         private static void OpenWorkspace()
         {
             var window = GetWindow<ProtocolWorkspaceWindow>("协议工作区");
@@ -260,6 +275,11 @@ namespace AbilityKit.ProtocolEditor.UI
 
         private void OnGUI()
         {
+            if (_yamlPreview != null)
+            {
+                DrawYamlPreview();
+                return;
+            }
             DrawToolbar();
             if (_workspace == null)
             {
@@ -268,7 +288,12 @@ namespace AbilityKit.ProtocolEditor.UI
             }
 
             var nextTab = GUILayout.Toolbar(_tab, Tabs, GUILayout.Height(24f));
-            if (nextTab != _tab && CanSwitchDocument()) _tab = nextTab;
+            if (nextTab != _tab && CanSwitchDocument())
+            {
+                _tab = nextTab;
+                _contentScroll = Vector2.zero;
+                GUIUtility.ExitGUI();
+            }
             EditorGUILayout.Space(4f);
             switch (_tab)
             {
@@ -285,12 +310,20 @@ namespace AbilityKit.ProtocolEditor.UI
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                if (GUILayout.Button(new GUIContent(EditorGUIUtility.IconContent("Refresh").image, "重新加载 YAML 工作区"),
-                        EditorStyles.toolbarButton, GUILayout.Width(32f)))
+                if (GUILayout.Button("重新加载", EditorStyles.toolbarButton, GUILayout.Width(68f)))
                     Reload();
-                if (GUILayout.Button(new GUIContent(EditorGUIUtility.IconContent("SaveAs").image, "保存所选 YAML 文档"),
-                        EditorStyles.toolbarButton, GUILayout.Width(32f)))
-                    SaveSelected();
+                using (new EditorGUI.DisabledScope(_workspace == null || _tab > 1 ||
+                    (_tab == 0 ? SelectedCatalog() == null : SelectedWireSchema() == null)))
+                {
+                    if (GUILayout.Button("预览 YAML", EditorStyles.toolbarButton, GUILayout.Width(76f)))
+                        PreviewSelected();
+                    using (new EditorGUI.DisabledScope(!_dirty))
+                        if (GUILayout.Button("保存 YAML", EditorStyles.toolbarButton, GUILayout.Width(76f)))
+                        {
+                            SaveSelected();
+                            GUIUtility.ExitGUI();
+                        }
+                }
                 if (GUILayout.Button("编译协议目录", EditorStyles.toolbarButton, GUILayout.Width(112f)))
                     CompileCatalogs();
                 GUILayout.Space(8f);
@@ -323,23 +356,23 @@ namespace AbilityKit.ProtocolEditor.UI
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label("协议目录", EditorStyles.boldLabel);
+                    GUILayout.Label("项目 / 协议目录", EditorStyles.boldLabel);
                     GUILayout.FlexibleSpace();
                     if (GUILayout.Button("+", GUILayout.Width(28f)) && CanSwitchDocument()) CreateCatalog();
                 }
                 _leftScroll = EditorGUILayout.BeginScrollView(_leftScroll);
-                for (var i = 0; i < _workspace.catalogs.Length; i++)
+                var projects = _workspace.catalogs.Select((catalog, index) => (Catalog: catalog, Index: index))
+                    .GroupBy(entry => entry.Catalog.projectId).OrderBy(group => group.Key, StringComparer.Ordinal);
+                foreach (var project in projects)
                 {
-                    var selected = i == _catalogIndex;
-                    var label = string.Format("{0}\n{1} / r{2}",
-                        _workspace.catalogs[i].catalogId,
-                        _workspace.catalogs[i].projectId,
-                        _workspace.catalogs[i].revision);
-                    if (GUILayout.Toggle(selected, label, "Button", GUILayout.Height(42f)) &&
-                        !selected && CanSwitchDocument())
+                    if (!NavigationFoldout("catalog/project/" + project.Key, project.Key, project.Count())) continue;
+                    foreach (var entry in project)
                     {
-                        _catalogIndex = i;
-                        _messageIndex = 0;
+                        var selected = entry.Index == _catalogIndex;
+                        var item = entry.Catalog;
+                        var label = $"{item.catalogId}\n{item.domain} · 修订 {item.revision} · {item.messages.Length} 条消息";
+                        if (NavigationRow(selected, label, item.sourcePath, 1) && !selected)
+                            SelectCatalogFromNavigation(item.sourcePath);
                     }
                 }
                 EditorGUILayout.EndScrollView();
@@ -360,7 +393,6 @@ namespace AbilityKit.ProtocolEditor.UI
                 GUILayout.Label(catalog.catalogId, EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("打开 YAML", GUILayout.Width(90f))) OpenSource(catalog.sourcePath);
-                if (GUILayout.Button("保存", GUILayout.Width(70f))) SaveCatalog(catalog);
             }
             EditorGUILayout.LabelField("源文件", catalog.sourcePath, EditorStyles.miniLabel);
             EditorGUI.BeginChangeCheck();
@@ -374,7 +406,7 @@ namespace AbilityKit.ProtocolEditor.UI
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label("消息列表", EditorStyles.boldLabel);
+                GUILayout.Label($"消息列表（{catalog.messages.Length}）", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("添加", GUILayout.Width(56f))) AddMessage(catalog);
                 using (new EditorGUI.DisabledScope(catalog.messages.Length == 0))
@@ -394,17 +426,33 @@ namespace AbilityKit.ProtocolEditor.UI
 
         private void DrawMessageList(ProtocolCatalogDto catalog)
         {
+            _messageSearch = GUILayout.TextField(_messageSearch, EditorStyles.toolbarSearchField);
+            GUILayout.Label("按消息、操作码、载荷类型或业务分组搜索", EditorStyles.miniLabel);
+            var searching = !string.IsNullOrWhiteSpace(_messageSearch);
             _contentScroll = EditorGUILayout.BeginScrollView(_contentScroll);
-            for (var i = 0; i < catalog.messages.Length; i++)
+            var entries = catalog.messages.Select((message, index) => (Message: message, Index: index, Group: MessageBusinessGroup(catalog, message)))
+                .Where(entry => ContainsSearch(entry.Message.id, _messageSearch) || ContainsSearch(entry.Message.payloadType, _messageSearch) ||
+                    ContainsSearch(entry.Group, _messageSearch) || entry.Message.opCode.ToString() == _messageSearch.Trim())
+                .GroupBy(entry => entry.Group).OrderBy(group => group.Key == ProtocolWorkspaceNavigation.Ungrouped)
+                .ThenBy(group => group.Key, StringComparer.Ordinal).ToArray();
+            foreach (var group in entries)
             {
-                var message = catalog.messages[i];
-                var schemaState = HasWireSchema(message.payloadType) ? "schema" : "external";
-                var label = string.Format("{0,5}  {1}\n{2} / {3} / {4}",
-                    message.opCode, message.id, message.direction, message.kind, schemaState);
-                var selected = i == _messageIndex;
-                if (GUILayout.Toggle(selected, label, "Button", GUILayout.Height(38f)) && !selected)
-                    _messageIndex = i;
+                if (!NavigationFoldout(MessageGroupKey(catalog, group.Key), group.Key, group.Count(), searching: searching)) continue;
+                foreach (var entry in group)
+                {
+                    var message = entry.Message;
+                    var schemaState = HasWireSchema(message.payloadType) ? "有结构定义" : "未找到结构定义";
+                    var label = $"{message.opCode}  {message.id}\n{OptionLabel(message.direction, Directions, DirectionLabels)} / " +
+                        $"{OptionLabel(message.kind, Kinds, KindLabels)} / {schemaState}";
+                    var selected = entry.Index == _messageIndex;
+                    if (NavigationRow(selected, label, message.payloadType, 1) && !selected)
+                    {
+                        _messageIndex = entry.Index;
+                        GUIUtility.ExitGUI();
+                    }
+                }
             }
+            if (entries.Length == 0) GUILayout.Label("没有匹配的消息。", EditorStyles.miniLabel);
             EditorGUILayout.EndScrollView();
         }
 
@@ -414,16 +462,17 @@ namespace AbilityKit.ProtocolEditor.UI
             _messageIndex = Mathf.Clamp(_messageIndex, 0, catalog.messages.Length - 1);
             var message = catalog.messages[_messageIndex];
             GUILayout.Label("消息", EditorStyles.boldLabel);
+            DrawMessageGroupEditor(catalog, message);
             EditorGUI.BeginChangeCheck();
-            message.id = EditorGUILayout.TextField("ID", message.id);
+            message.id = EditorGUILayout.TextField("消息标识", message.id);
             message.opCode = (uint)Math.Min(
                 uint.MaxValue,
-                Math.Max(1L, EditorGUILayout.LongField("OpCode", message.opCode)));
-            message.direction = Popup("Direction", message.direction, Directions);
-            message.kind = Popup("Kind", message.kind, Kinds);
+                Math.Max(1L, EditorGUILayout.LongField("操作码", message.opCode)));
+            message.direction = Popup("方向", message.direction, Directions, DirectionLabels);
+            message.kind = Popup("消息类型", message.kind, Kinds, KindLabels);
             message.payloadType = EditorGUILayout.TextField("载荷类型", message.payloadType);
             message.codec = EditorGUILayout.TextField("编解码器", message.codec);
-            message.reliability = Popup("Reliability", message.reliability, Reliabilities);
+            message.reliability = Popup("可靠性", message.reliability, Reliabilities, ReliabilityLabels);
             message.response = EditorGUILayout.TextField("响应", message.response);
             message.minimumSchemaVersion = Mathf.Max(1,
                 EditorGUILayout.IntField("最小结构版本", message.minimumSchemaVersion));
@@ -438,6 +487,8 @@ namespace AbilityKit.ProtocolEditor.UI
             if (!string.Equals(sensitive, updated, StringComparison.Ordinal))
                 message.sensitiveFields = SplitValues(updated);
             if (EditorGUI.EndChangeCheck()) _dirty = true;
+            using (new EditorGUI.DisabledScope(!HasWireSchema(message.payloadType)))
+                if (GUILayout.Button("定位载荷结构", EditorStyles.miniButton)) RevealPayloadStructure(message.payloadType);
         }
 
         private void DrawWireSchemas()
@@ -456,7 +507,7 @@ namespace AbilityKit.ProtocolEditor.UI
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label("线协议结构", EditorStyles.boldLabel);
+                    GUILayout.Label("项目 / 分组 / 类型", EditorStyles.boldLabel);
                     GUILayout.FlexibleSpace();
                     using (new EditorGUI.DisabledScope(SelectedWireSchema() == null))
                     {
@@ -465,25 +516,151 @@ namespace AbilityKit.ProtocolEditor.UI
                     }
                     if (GUILayout.Button("+", GUILayout.Width(28f)) && CanSwitchDocument()) CreateWireSchema();
                 }
-                _leftScroll = EditorGUILayout.BeginScrollView(_leftScroll);
-                for (var i = 0; i < _workspace.wireSchemas.Length; i++)
+                _typeSearch = GUILayout.TextField(_typeSearch, EditorStyles.toolbarSearchField);
+                GUILayout.Label("按类型、分组或文件名搜索", EditorStyles.miniLabel);
+                var searching = !string.IsNullOrWhiteSpace(_typeSearch);
+                _wireNavigationScroll = EditorGUILayout.BeginScrollView(_wireNavigationScroll);
+                var projects = _workspace.wireSchemas.Select((schema, index) => (Schema: schema, Index: index))
+                    .Where(entry => ContainsSearch(entry.Schema.QualifiedType, _typeSearch) || ContainsSearch(entry.Schema.groupId, _typeSearch) ||
+                        ContainsSearch(entry.Schema.projectId, _typeSearch) || ContainsSearch(Path.GetFileName(entry.Schema.sourcePath), _typeSearch))
+                    .GroupBy(entry => entry.Schema.projectId).OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
+                foreach (var project in projects)
                 {
-                    var selected = i == _wireSchemaIndex;
-                    var schema = _workspace.wireSchemas[i];
-                    var source = string.IsNullOrEmpty(schema.sourcePath)
-                        ? "<unsaved>"
-                        : Path.GetFileName(schema.sourcePath);
-                    var label = string.Format("{0}\n{1} / {2} / {3}",
-                        schema.QualifiedType, schema.projectId, schema.groupId, source);
-                    if (GUILayout.Toggle(selected, label, "Button", GUILayout.Height(42f)) &&
-                        !selected && CanSwitchDocument())
+                    if (!NavigationFoldout(WireProjectKey(project.Key), project.Key, project.Count(), searching: searching)) continue;
+                    foreach (var group in project.GroupBy(entry => entry.Schema.groupId).OrderBy(group => group.Key, StringComparer.Ordinal))
                     {
-                        _wireSchemaIndex = i;
-                        _wireFieldIndex = 0;
+                        if (!NavigationFoldout(WireGroupKey(project.Key, group.Key), group.Key, group.Count(), 1, searching)) continue;
+                        foreach (var entry in group.OrderBy(item => item.Schema.type, StringComparer.Ordinal))
+                        {
+                            var schema = entry.Schema;
+                            var selected = entry.Index == _wireSchemaIndex;
+                            var caption = $"{schema.type}\n{Path.GetFileName(schema.sourcePath)}";
+                            if (NavigationRow(selected, caption, schema.QualifiedType, 2) && !selected)
+                                SelectWireTypeFromNavigation(schema.sourcePath, schema.QualifiedType);
+                        }
                     }
                 }
+                if (projects.Length == 0) GUILayout.Label("没有匹配的类型。", EditorStyles.miniLabel);
                 EditorGUILayout.EndScrollView();
             }
+        }
+
+        private bool NavigationFoldout(string key, string label, int count, int depth = 0, bool searching = false)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(14f + depth * 14f);
+                var caption = $"{label}（{count}）";
+                if (searching)
+                {
+                    GUILayout.Label(caption, EditorStyles.boldLabel);
+                    return true;
+                }
+                var open = !_collapsedNavigation.Contains(key);
+                var next = EditorGUILayout.Foldout(open, caption, true);
+                if (next != open)
+                {
+                    if (next) _collapsedNavigation.Remove(key);
+                    else _collapsedNavigation.Add(key);
+                    GUIUtility.ExitGUI();
+                }
+                return open;
+            }
+        }
+
+        private static bool NavigationRow(bool selected, string label, string tooltip, int depth)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(depth * 14f);
+                return GUILayout.Toggle(selected, new GUIContent(label, tooltip), "Button", GUILayout.Height(38f));
+            }
+        }
+
+        private void SelectCatalogFromNavigation(string path)
+        {
+            if (!CanSwitchDocument()) return;
+            var index = Array.FindIndex(_workspace.catalogs, item => item.sourcePath == path);
+            if (index < 0) return;
+            _catalogIndex = index;
+            _messageIndex = 0;
+            _messageSearch = string.Empty;
+            _contentScroll = Vector2.zero;
+            GUIUtility.ExitGUI();
+        }
+
+        private void SelectWireTypeFromNavigation(string path, string typeName)
+        {
+            if (!CanSwitchDocument()) return;
+            var index = Array.FindIndex(_workspace.wireSchemas, item => item.sourcePath == path && item.QualifiedType == typeName);
+            if (index < 0) return;
+            _wireSchemaIndex = index;
+            _wireFieldIndex = 0;
+            _contentScroll = Vector2.zero;
+            GUIUtility.ExitGUI();
+        }
+
+        private void RevealPayloadStructure(string payloadType)
+        {
+            if (!CanSwitchDocument()) return;
+            var index = Array.FindIndex(_workspace.wireSchemas, item => item.QualifiedType == payloadType.Trim());
+            if (index < 0)
+            {
+                SetStatus("重新加载后未找到对应的载荷结构。", MessageType.Warning);
+                return;
+            }
+            var schema = _workspace.wireSchemas[index];
+            _tab = 1;
+            _typeSearch = schema.QualifiedType;
+            _wireSchemaIndex = index;
+            _wireFieldIndex = 0;
+            _wireNavigationScroll = _contentScroll = Vector2.zero;
+            _collapsedNavigation.Remove(WireProjectKey(schema.projectId));
+            _collapsedNavigation.Remove(WireGroupKey(schema.projectId, schema.groupId));
+            GUIUtility.ExitGUI();
+        }
+
+        private static string WireProjectKey(string projectId) => "wire/project/" + projectId;
+        private static string WireGroupKey(string projectId, string groupId) => "wire/group/" + projectId + "\n" + groupId;
+        private static string MessageGroupKey(ProtocolCatalogDto catalog, string name) =>
+            "message/group/" + catalog.sourcePath + "\n" + name;
+
+        private static string MessageGroupPreferenceKey(ProtocolCatalogDto catalog, ProtocolMessageDto message) =>
+            "AbilityKit.ProtocolWorkspace.MessageGroup." + Hash128.Compute(Application.dataPath + "\n" + catalog.catalogId + "\n" +
+                ProtocolWorkspaceNavigation.MessageFamily(message.id));
+
+        private string ReadCustomMessageGroup(string key)
+        {
+            if (!_customMessageGroups.TryGetValue(key, out var group))
+            {
+                group = EditorPrefs.GetString(key, string.Empty);
+                _customMessageGroups.Add(key, group);
+            }
+            return group;
+        }
+
+        private string MessageBusinessGroup(ProtocolCatalogDto catalog, ProtocolMessageDto message)
+        {
+            _wireGroupsByType.TryGetValue((message.payloadType ?? string.Empty).Trim(), out var wireGroup);
+            return ProtocolWorkspaceNavigation.MessageGroup(catalog.catalogId, message.id, wireGroup,
+                ReadCustomMessageGroup(MessageGroupPreferenceKey(catalog, message)));
+        }
+
+        private void DrawMessageGroupEditor(ProtocolCatalogDto catalog, ProtocolMessageDto message)
+        {
+            EditorGUILayout.LabelField("当前业务分组", MessageBusinessGroup(catalog, message));
+            if (string.IsNullOrWhiteSpace(message.id)) return;
+            var key = MessageGroupPreferenceKey(catalog, message);
+            var previous = ReadCustomMessageGroup(key);
+            var next = EditorGUILayout.DelayedTextField(new GUIContent("自定义分组",
+                "仅保存在本机工作台，按消息名去除请求、响应等后缀后归组。清空恢复默认，不改 YAML。"), previous).Trim();
+            if (next == previous) return;
+
+            if (next.Length == 0) EditorPrefs.DeleteKey(key);
+            else EditorPrefs.SetString(key, next);
+            _customMessageGroups[key] = next;
+            _collapsedNavigation.Remove(MessageGroupKey(catalog, MessageBusinessGroup(catalog, message)));
+            GUIUtility.ExitGUI();
         }
 
         private void DrawWireSchemaInspector()
@@ -499,7 +676,6 @@ namespace AbilityKit.ProtocolEditor.UI
                 GUILayout.Label(schema.QualifiedType, EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("打开 YAML", GUILayout.Width(90f))) OpenSource(schema.sourcePath);
-                if (GUILayout.Button("保存", GUILayout.Width(70f))) SaveWireSchema(schema);
             }
             EditorGUILayout.LabelField("源文件", schema.sourcePath, EditorStyles.miniLabel);
             EditorGUILayout.HelpBox(
@@ -585,7 +761,8 @@ namespace AbilityKit.ProtocolEditor.UI
 
         private void DrawExport()
         {
-            GUILayout.Label("项目 MemoryPack 导出", EditorStyles.boldLabel);
+            GUILayout.Label("生成项目 MemoryPack 代码", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("此页从磁盘 YAML 生成代码和清单。要查看或另存 YAML，请返回编辑页，点击「预览 YAML」。", MessageType.Info);
             var projects = _workspace.projects ?? Array.Empty<string>();
             if (projects.Length == 0)
             {
@@ -619,7 +796,7 @@ namespace AbilityKit.ProtocolEditor.UI
             EditorGUILayout.Space(8f);
             using (new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(_exportFolder)))
             {
-                if (GUILayout.Button("导出项目", GUILayout.Height(28f))) ExportProject(project);
+                if (GUILayout.Button("生成代码和清单", GUILayout.Height(28f))) ExportProject(project);
             }
         }
 
@@ -630,7 +807,27 @@ namespace AbilityKit.ProtocolEditor.UI
                 return;
             if (ProtocolCompilerBridge.LoadWorkspace(out var workspace, out var status))
             {
+                try
+                {
+                    _sourceSnapshots = workspace.catalogs.Select(item => item.sourcePath)
+                        .Concat(workspace.wireSchemas.Select(item => item.sourcePath))
+                        .Where(path => !string.IsNullOrWhiteSpace(path)).Distinct(StringComparer.Ordinal)
+                        .ToDictionary(path => path, File.ReadAllText, StringComparer.Ordinal);
+                }
+                catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+                {
+                    SetStatus("无法读取协议源文件，工作区未重新加载。\n" + exception.Message, MessageType.Error);
+                    return;
+                }
                 _workspace = workspace;
+                _wireGroupsByType.Clear();
+                foreach (var schema in workspace.wireSchemas)
+                {
+                    var typeName = schema.QualifiedType;
+                    if (string.IsNullOrWhiteSpace(typeName)) continue;
+                    if (!_wireGroupsByType.TryGetValue(typeName, out var group)) _wireGroupsByType.Add(typeName, schema.groupId);
+                    else if (group != schema.groupId) _wireGroupsByType[typeName] = string.Empty;
+                }
                 _catalogIndex = Mathf.Clamp(_catalogIndex, 0, Math.Max(0, workspace.catalogs.Length - 1));
                 _wireSchemaIndex = Mathf.Clamp(_wireSchemaIndex, 0, Math.Max(0, workspace.wireSchemas.Length - 1));
                 _dirty = false;
@@ -651,30 +848,129 @@ namespace AbilityKit.ProtocolEditor.UI
         private void SaveCatalog(ProtocolCatalogDto catalog)
         {
             if (catalog == null) return;
-            if (ProtocolCompilerBridge.WriteCatalog(catalog, out var status))
-            {
-                _dirty = false;
-                SetStatus(status, MessageType.Info);
-                ReloadWithoutPrompt();
-            }
-            else SetStatus(status, MessageType.Error);
+            if (PreparePreview(catalog.sourcePath, JsonUtility.ToJson(catalog, true), false, catalog.catalogId, out var preview))
+                ApplyPreview(preview);
         }
 
         private void SaveWireSchema(ProtocolWireSchemaDto schema)
         {
             if (schema == null) return;
+            if (PrepareWirePreview(schema, out var preview)) ApplyPreview(preview);
+        }
+
+        private bool PrepareWirePreview(ProtocolWireSchemaDto schema, out ProtocolYamlPreview preview)
+        {
             if (!TryParseIds(schema.reservedIdsText, out schema.reservedIds, out var error))
             {
+                preview = null;
                 SetStatus(error, MessageType.Error);
-                return;
+                return false;
             }
-            if (ProtocolCompilerBridge.WriteWireSchema(schema, out var status))
+            return PreparePreview(schema.sourcePath, JsonUtility.ToJson(schema, true), true, schema.QualifiedType, out preview);
+        }
+
+        private bool PreparePreview(string path, string json, bool wire, string identity, out ProtocolYamlPreview preview)
+        {
+            _sourceSnapshots.TryGetValue(path, out var expectedSource);
+            if (ProtocolCompilerBridge.PrepareYaml(path, json, wire, identity, expectedSource, out preview, out var status)) return true;
+            SetStatus(status, MessageType.Error);
+            return false;
+        }
+
+        private void PreviewSelected()
+        {
+            ProtocolYamlPreview preview;
+            if (_tab == 0)
             {
-                _dirty = false;
-                SetStatus(status, MessageType.Info);
-                ReloadWithoutPrompt();
+                var catalog = SelectedCatalog();
+                if (catalog == null || !PreparePreview(catalog.sourcePath, JsonUtility.ToJson(catalog, true), false, catalog.catalogId, out preview))
+                    return;
             }
+            else
+            {
+                var schema = SelectedWireSchema();
+                if (schema == null || !PrepareWirePreview(schema, out preview)) return;
+            }
+            _yamlPreview = preview;
+            _yamlView = 0;
+            _yamlScroll = Vector2.zero;
+            GUIUtility.ExitGUI();
+        }
+
+        private void DrawYamlPreview()
+        {
+            var preview = _yamlPreview;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                if (GUILayout.Button("返回编辑", EditorStyles.toolbarButton, GUILayout.Width(72f)))
+                {
+                    _yamlPreview = null;
+                    GUIUtility.ExitGUI();
+                }
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("复制预览", EditorStyles.toolbarButton, GUILayout.Width(72f)))
+                    EditorGUIUtility.systemCopyBuffer = preview.Proposed;
+                if (GUILayout.Button("另存 YAML 副本…", EditorStyles.toolbarButton, GUILayout.Width(124f)))
+                    ExportYamlCopy(preview);
+                using (new EditorGUI.DisabledScope(!preview.HasChanges || preview.SourceChanged))
+                    if (GUILayout.Button("保存到源文件", EditorStyles.toolbarButton, GUILayout.Width(100f)) && ApplyPreview(preview))
+                    {
+                        _yamlPreview = null;
+                        GUIUtility.ExitGUI();
+                    }
+            }
+            EditorGUILayout.LabelField(preview.Identity, EditorStyles.boldLabel);
+            EditorGUILayout.SelectableLabel(preview.Path, EditorStyles.miniLabel, GUILayout.Height(18f));
+            EditorGUILayout.HelpBox(preview.SourceChanged
+                ? "加载后磁盘上的源文件已变化。可以另存此草稿，但不能覆盖源文件。"
+                : preview.HasChanges
+                ? "预览通过编译器的文档级校验。另存副本不会修改工作区；写回源文件后再进行全量编译或生成代码。"
+                : "预览与加载时原文一致，无需写回。仍可复制或另存。", preview.SourceChanged ? MessageType.Warning : MessageType.Info);
+
+            var next = GUILayout.Toolbar(_yamlView, YamlViews, EditorStyles.miniButton);
+            if (next != _yamlView) { _yamlView = next; _yamlScroll = Vector2.zero; }
+            var text = _yamlView == 0 ? preview.Proposed : preview.Original ?? "（磁盘上还没有此文件）";
+            _yamlScroll = EditorGUILayout.BeginScrollView(_yamlScroll);
+            var style = EditorStyles.textArea;
+            EditorGUILayout.SelectableLabel(text, style, GUILayout.Height(Mathf.Max(200f,
+                style.CalcHeight(new GUIContent(text), Mathf.Max(200f, position.width - 35f)))));
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.HelpBox(_status, _statusType);
+        }
+
+        private void ExportYamlCopy(ProtocolYamlPreview preview)
+        {
+            var path = EditorUtility.SaveFilePanel("另存 YAML 副本", _exportFolder,
+                Path.GetFileNameWithoutExtension(preview.Path), "yaml");
+            if (string.IsNullOrEmpty(path)) return;
+            if (ProtocolCompilerBridge.WriteYamlCopy(preview, path, out var status))
+                SetStatus(status, MessageType.Info);
             else SetStatus(status, MessageType.Error);
+        }
+
+        private bool ApplyPreview(ProtocolYamlPreview preview)
+        {
+            if (!ProtocolCompilerBridge.ApplyYaml(preview, out var status))
+            {
+                SetStatus(status, MessageType.Error);
+                return false;
+            }
+            ReloadWithoutPrompt();
+            if (_statusType != MessageType.Error)
+            {
+                if (preview.Wire)
+                {
+                    var index = Array.FindIndex(_workspace.wireSchemas, item => item.sourcePath == preview.Path && item.QualifiedType == preview.Identity);
+                    if (index >= 0) _wireSchemaIndex = index;
+                }
+                else
+                {
+                    var index = Array.FindIndex(_workspace.catalogs, item => item.sourcePath == preview.Path);
+                    if (index >= 0) _catalogIndex = index;
+                }
+                SetStatus(status + (_workspace.diagnostics.Length > 0 ? $" 工作区另有 {_workspace.diagnostics.Length} 条诊断。" : ""), _statusType);
+            }
+            return true;
         }
 
         private void CompileCatalogs()
@@ -710,7 +1006,7 @@ namespace AbilityKit.ProtocolEditor.UI
                 Path.Combine(ProtocolCompilerBridge.RepositoryRoot, "Protocols", "Catalogs"),
                 "project.protocol",
                 "yaml");
-            if (string.IsNullOrEmpty(path)) return;
+            if (!CanCreateDocument(path, false)) return;
             var projectId = SelectedCatalog()?.projectId ?? _workspace.projects.FirstOrDefault() ?? "project.id";
             var catalog = new ProtocolCatalogDto
             {
@@ -733,7 +1029,7 @@ namespace AbilityKit.ProtocolEditor.UI
                 Path.Combine(ProtocolCompilerBridge.RepositoryRoot, "Protocols", "WireSchemas"),
                 "Payload.wire",
                 "yaml");
-            if (string.IsNullOrEmpty(path)) return;
+            if (!CanCreateDocument(path, true)) return;
             var projectId = SelectedWireSchema()?.projectId ??
                             SelectedCatalog()?.projectId ??
                             _workspace.projects.FirstOrDefault() ??
@@ -754,6 +1050,20 @@ namespace AbilityKit.ProtocolEditor.UI
                 reservedIds = Array.Empty<uint>()
             };
             SaveWireSchema(schema);
+        }
+
+        private bool CanCreateDocument(string path, bool wire)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (File.Exists(path))
+            {
+                SetStatus("所选文件已存在。请在列表中打开现有文档，或选择新的文件名。", MessageType.Warning);
+                return false;
+            }
+            if (ProtocolCompilerBridge.IsWorkspaceSource(path, wire)) return true;
+            SetStatus(wire ? "请将分组 YAML 放在 Protocols/WireSchemas 中，文件名以 .wire.yaml 结尾。"
+                : "请将目录 YAML 放在 Protocols/Catalogs 中，文件名以 .protocol.yaml 结尾。", MessageType.Warning);
+            return false;
         }
 
         private void AddWireSchemaType()
@@ -795,9 +1105,13 @@ namespace AbilityKit.ProtocolEditor.UI
             _workspace.wireSchemas = schemas.ToArray();
             _wireSchemaIndex = _workspace.wireSchemas.Length - 1;
             _wireFieldIndex = 0;
+            _typeSearch = schema.QualifiedType;
+            _wireNavigationScroll = _contentScroll = Vector2.zero;
+            _collapsedNavigation.Remove(WireProjectKey(schema.projectId));
+            _collapsedNavigation.Remove(WireGroupKey(schema.projectId, schema.groupId));
             _dirty = true;
             SetStatus(
-                $"New type '{schema.type}' staged for group '{schema.groupId}'. Save to append it to {Path.GetFileName(schema.sourcePath)}.",
+                $"已在分组「{schema.groupId}」暂存类型 {schema.type}，保存 YAML 后追加到 {Path.GetFileName(schema.sourcePath)}。",
                 MessageType.Info);
         }
 
@@ -823,6 +1137,7 @@ namespace AbilityKit.ProtocolEditor.UI
             };
             catalog.messages = values.ToArray();
             _messageIndex = catalog.messages.Length - 1;
+            RevealNewMessage(catalog, catalog.messages[_messageIndex]);
             _dirty = true;
         }
 
@@ -836,7 +1151,14 @@ namespace AbilityKit.ProtocolEditor.UI
             var values = new List<ProtocolMessageDto>(catalog.messages) { copy };
             catalog.messages = values.ToArray();
             _messageIndex = catalog.messages.Length - 1;
+            RevealNewMessage(catalog, copy);
             _dirty = true;
+        }
+
+        private void RevealNewMessage(ProtocolCatalogDto catalog, ProtocolMessageDto message)
+        {
+            _messageSearch = string.Empty;
+            _collapsedNavigation.Remove(MessageGroupKey(catalog, MessageBusinessGroup(catalog, message)));
         }
 
         private void DeleteMessage(ProtocolCatalogDto catalog)
@@ -934,11 +1256,21 @@ namespace AbilityKit.ProtocolEditor.UI
             return catalog + "/" + messageId;
         }
 
-        private static string Popup(string label, string value, string[] options)
+        private static string Popup(string label, string value, string[] options, string[] labels = null)
         {
             var index = Math.Max(0, Array.IndexOf(options, value));
-            return options[EditorGUILayout.Popup(label, index, options)];
+            var next = EditorGUILayout.Popup(label, index, labels ?? options);
+            return options[next];
         }
+
+        private static string OptionLabel(string value, string[] options, string[] labels)
+        {
+            var index = Array.IndexOf(options, value);
+            return index >= 0 ? labels[index] : value;
+        }
+
+        private static bool ContainsSearch(string value, string search) =>
+            string.IsNullOrWhiteSpace(search) || (value ?? string.Empty).IndexOf(search.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
 
         private static string[] SplitValues(string value) => value.Split(',')
             .Select(item => item.Trim())
@@ -1010,6 +1342,27 @@ namespace AbilityKit.ProtocolEditor.UI
         }
     }
 
+    internal sealed class ProtocolYamlPreview
+    {
+        internal ProtocolYamlPreview(string path, string identity, bool wire, string original, string proposed, bool sourceChanged)
+        {
+            Path = path;
+            Identity = identity;
+            Wire = wire;
+            Original = original;
+            Proposed = proposed;
+            SourceChanged = sourceChanged;
+        }
+
+        internal string Path { get; }
+        internal string Identity { get; }
+        internal bool Wire { get; }
+        internal string Original { get; }
+        internal string Proposed { get; }
+        internal bool SourceChanged { get; }
+        internal bool HasChanges => !string.Equals(Original, Proposed, StringComparison.Ordinal);
+    }
+
     internal static class ProtocolCompilerBridge
     {
         public static string RepositoryRoot => Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
@@ -1018,6 +1371,10 @@ namespace AbilityKit.ProtocolEditor.UI
         private static string CatalogRoot => Path.Combine(RepositoryRoot, "Protocols", "Catalogs");
         private static string WireRoot => Path.Combine(RepositoryRoot, "Protocols", "WireSchemas");
         private static string TempRoot => Path.Combine(Application.dataPath, "..", "Library", "AbilityKit", "ProtocolEditor");
+
+        internal static bool IsWorkspaceSource(string path, bool wire) =>
+            Path.GetFullPath(path).StartsWith((wire ? WireRoot : CatalogRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+            path.EndsWith(wire ? ".wire.yaml" : ".protocol.yaml", StringComparison.OrdinalIgnoreCase);
 
         public static bool LoadWorkspace(out ProtocolWorkspaceDto workspace, out string status)
         {
@@ -1051,14 +1408,114 @@ namespace AbilityKit.ProtocolEditor.UI
             return result.Success;
         }
 
-        public static bool WriteWireSchema(ProtocolWireSchemaDto schema, out string status)
+        internal static bool PrepareYaml(string path, string json, bool wire, string identity, string expectedSource,
+            out ProtocolYamlPreview preview, out string status)
         {
-            Directory.CreateDirectory(TempRoot);
-            var input = Path.Combine(TempRoot, "wire-schema-edit.json");
-            File.WriteAllText(input, JsonUtility.ToJson(schema, true), new UTF8Encoding(false));
-            var result = RunDotnet(new[] { "--write-wire-schema", input, "--output", schema.sourcePath });
-            status = result.Message;
-            return result.Success;
+            preview = null;
+            var directory = Path.Combine(TempRoot, "yaml-" + Guid.NewGuid().ToString("N"));
+            var input = Path.Combine(directory, "edit.json");
+            var output = Path.Combine(directory, wire ? "preview.wire.yaml" : "preview.protocol.yaml");
+            try
+            {
+                var sourceChanged = !string.Equals(ReadExisting(path), expectedSource, StringComparison.Ordinal);
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(input, json, new UTF8Encoding(false));
+                if (wire && expectedSource != null) File.WriteAllText(output, expectedSource, new UTF8Encoding(false));
+
+                var result = RunDotnet(new[] { wire ? "--write-wire-schema" : "--write-catalog", input, "--output", output });
+                if (!result.Success || !File.Exists(output))
+                {
+                    status = "未能生成 YAML；源文件没有改动。\n" + result.Message.Replace(output, path);
+                    return false;
+                }
+                preview = new ProtocolYamlPreview(path, identity, wire, expectedSource, File.ReadAllText(output), sourceChanged);
+                status = "预览已生成；源文件没有改动。";
+                return true;
+            }
+            catch (Exception exception)
+            {
+                status = "无法准备 YAML；源文件没有改动。\n" + exception.Message;
+                return false;
+            }
+            finally
+            {
+                TryDeleteTemporaryFile(input);
+                TryDeleteTemporaryFile(output);
+                try { if (Directory.Exists(directory)) Directory.Delete(directory); }
+                catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException) { }
+            }
+        }
+
+        internal static bool ApplyYaml(ProtocolYamlPreview preview, out string status)
+        {
+            var temporary = string.Empty;
+            try
+            {
+                var fullPath = Path.GetFullPath(preview.Path);
+                if (preview.SourceChanged || !string.Equals(ReadExisting(fullPath), preview.Original, StringComparison.Ordinal))
+                {
+                    status = "预览后源文件已变化，未覆盖。可先另存 YAML 副本，再重新加载工作区。";
+                    return false;
+                }
+                if (!preview.HasChanges)
+                {
+                    status = "YAML 未变化。";
+                    return true;
+                }
+                var directory = Path.GetDirectoryName(fullPath);
+                Directory.CreateDirectory(directory);
+                temporary = Path.Combine(directory, ".protocol-draft-" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(temporary, preview.Proposed, new UTF8Encoding(false));
+                if (!string.Equals(ReadExisting(fullPath), preview.Original, StringComparison.Ordinal))
+                {
+                    status = "保存时源文件已变化，未覆盖。请先另存草稿，再重新加载工作区。";
+                    return false;
+                }
+                if (preview.Original == null) File.Move(temporary, fullPath);
+                else File.Replace(temporary, fullPath, null);
+                status = "已保存 YAML。";
+                return true;
+            }
+            catch (Exception exception)
+            {
+                status = "无法保存 YAML。\n" + exception.Message;
+                return false;
+            }
+            finally
+            {
+                TryDeleteTemporaryFile(temporary);
+            }
+        }
+
+        internal static bool WriteYamlCopy(ProtocolYamlPreview preview, string path, out string status)
+        {
+            try
+            {
+                var fullPath = Path.GetFullPath(path);
+                var sourceRoot = Path.GetFullPath(Path.Combine(RepositoryRoot, "Protocols")) + Path.DirectorySeparatorChar;
+                if (fullPath.StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(fullPath, Path.GetFullPath(preview.Path), StringComparison.OrdinalIgnoreCase))
+                {
+                    status = "请选择协议源目录之外的位置。要修改正式 YAML，请使用「保存到源文件」。";
+                    return false;
+                }
+                File.WriteAllText(fullPath, preview.Proposed, new UTF8Encoding(false));
+                status = "已另存 YAML 副本：" + fullPath;
+                return true;
+            }
+            catch (Exception exception)
+            {
+                status = "无法另存 YAML 副本。\n" + exception.Message;
+                return false;
+            }
+        }
+
+        private static string ReadExisting(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
+
+        private static void TryDeleteTemporaryFile(string path)
+        {
+            try { if (!string.IsNullOrEmpty(path)) File.Delete(path); }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException) { }
         }
 
         public static bool ExportMemoryPack(

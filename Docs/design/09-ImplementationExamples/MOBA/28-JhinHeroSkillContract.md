@@ -161,6 +161,10 @@ Q 的投射物表现已补充端到端验收：真实施法产生 `ProjectileEve
 
 W 的新增验收从 `BattleHudInputEventDispatcher` 的 Start/Update/End 拖拽生命周期产生最终 Release 快照，检查技能槽、释放方向和瞄准投影，再将该快照交给真实 `SkillCastCoordinator`，验证 W 投射物命中最终方向上的首个敌人且不会穿透伤害后方敌人。该测试证明 HUD 输入状态到 W 逻辑施放与战斗命中的数据契约；`BattleHudInputEventBridgeTests` 单独覆盖 `SkillButtonView` 的 PointerDown/PointerUp 绑定与预览事件。它不替代运行时画面验收，仍需在本地模式确认指示器随指针更新、Release 后关闭，并检查模型动作与 W 特效的实际观感。
 
+W 队友授标复用 Whisper 被动 `30010000` 的 owner-bound Trigger `30010015`：同队且不是烬自己的来源对敌方英雄结算正伤害后，以烬为来源挂 `30010221`。原 Q/W 授标规则以及 W 优先检查既有标记、只对合格英雄施加 `30010222` 的规则不变；未标记目标不会被这一次 W 自己定身。
+
+在 Battle Scenario 工作台选择 `jhin-w-ally-marked-hero`：只绑定烬到 `player_1`，脚本驱动友方安妮普攻后再让烬施放 W。预览观察目标先显示标记再出现 W 命中表现；断言验证真实伤害、队友触发的标记及仅一次定身，并在定身期间和结束后分别尝试移动。另有 `jhin-w-marked-hero` / `jhin-w` 对照自身 Q 授标与未预标记。
+
 当前生产表中 `32010101.OnHitVfxId=0`、`OnExpireVfxId=0`。因此 Q 的命中点/退出点专属特效尚未接入，不能把通用占位或施法时间轴特效当作 Q 命中特效验收。后续若确认美术资源和产品需求需要命中特效，应新增 VFX 表记录并从生产表发布，再增加 Hit snapshot 的资源实例和生命周期验收。
 
 | 项目 | 当前结论 | 下一步验收 |
@@ -188,7 +192,7 @@ W 的完整闭环至少包含以下断言：
 - 首个目标命中后产生 Hit/Exit 快照，投射物不穿透后方目标，Exit 后 VFX 实体被释放；
 - W 的 HUD Release 方向、角色转向和逻辑命中结果与表现快照使用同一份冻结输入。
 
-E 的飞行 `90013003` / `Jhin_Battlecast_E_Projectile` 仅显示闭合陷阱；落地后由 Area 持久 cue 使用 `90013019` / `Jhin_Battlecast_E_Trap`，播放四臂展开并保持末姿势，Area 结束后释放。两者统一小尺寸（模型主体直径约 0.6m），施法时间轴不再重复生成完整陷阱资源。
+E 的飞行 `90013003` / `Jhin_Battlecast_E_Projectile` 仅显示闭合陷阱；落地后由 Area 持久 cue 使用 `90013019` / `Jhin_Battlecast_E_Trap`，播放四臂展开并保持末姿势，Area 结束后释放。敌方进入后切换到 `90031011` / `MobaVfx/Jhin/E_Charge` 倒计时资源；发布时只缩放其 `FX_E_Charge/Trap_1` 模型子树，使模型主体在落地转倒计时时保持同一实战尺寸。范围圈、倒计时粒子、触发区域和爆炸尺寸不随模型缩放；施法时间轴不再重复生成完整陷阱资源。
 
 R 模式 Buff `32010404` 绑定持续表现模板 `90013021` / `Jhin_Battlecast_R_Ground`，使用原左右地面分支与部署材质动画；跟随施法者位置和朝向，跨入口与各次射击 Cast 保留。模式 Buff 结束 cue 立即释放地面特效，资源动画完成不结束玩法模式。配置与验收见 [E/R 表现补充](../../../../plans/JhinERPresentationFollowup.2026-11-15.md)。
 

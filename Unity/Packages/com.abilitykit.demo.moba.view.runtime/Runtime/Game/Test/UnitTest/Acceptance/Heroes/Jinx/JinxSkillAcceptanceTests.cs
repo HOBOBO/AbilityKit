@@ -36,6 +36,8 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UI;
+using PresentationCueStage = AbilityKit.Demo.Moba.Share.PresentationCueStage;
 
 namespace AbilityKit.Game.Test.UnitTest
 {
@@ -82,6 +84,68 @@ namespace AbilityKit.Game.Test.UnitTest
 
         private static readonly HeroSkillContract Jinx = new HeroSkillContract(
             "Jinx", HeroId, HeroId, new[] { QSkillId, WSkillId, ESkillId, RSkillId });
+
+        [Test]
+        public void PassiveHeroKill_ProductionCueShowsHudRingAndRemovesItOnExpiry()
+        {
+            using (var harness = HeroSkillHeadlessContract.CreateHarness(Jinx, "jinx_passive_hud"))
+            {
+                harness.EnterGameAndWarmup();
+                var actor = harness.AssertPlayerActorBound();
+                var target = HeroSkillHeadlessContract.SpawnEnemyHero(harness, x: 3f, heroId: 3007, attributeTemplateId: 3007);
+                harness.SetScenarioActorAttribute(target, "hp", 1f);
+
+                var root = new GameObject("JinxPassiveHud", typeof(RectTransform));
+                try
+                {
+                    var bar = BattleHudSkillBuffStatusBar.Create(root.transform);
+                    bar.SetActor(actor);
+                    HeroSkillHeadlessContract.ExecuteBasicAttackDamage(harness, actor, target, baseDamage: 100f);
+                    var startCueSeen = false;
+                    var expiredCueSeen = false;
+                    var provider = harness.World.Services.Resolve<IWorldStateSnapshotBatchProvider>();
+                    var snapshots = new List<WorldStateSnapshot>();
+                    var buffKeyPrefix = $"buff:{actor}:30020020:";
+                    for (var tick = 0; tick < harness.TickRate * 7 && !expiredCueSeen; tick++)
+                    {
+                        harness.Tick(1);
+                        snapshots.Clear();
+                        provider.CollectSnapshots(harness.FrameTime.Frame, snapshots, 32);
+                        foreach (var snapshot in snapshots)
+                        {
+                            if (snapshot.OpCode != MobaOpCodes.Snapshot.PresentationCue) continue;
+                            foreach (var entry in MobaPresentationCueSnapshotCodec.Deserialize(snapshot.Payload))
+                            {
+                                if (entry.InstanceKey == null || !entry.InstanceKey.StartsWith(buffKeyPrefix, System.StringComparison.Ordinal)) continue;
+                                var cue = PresentationCueSnapshotMapper.Map(in entry);
+                                bar.Apply(new[] { cue });
+                                if (cue.Stage == PresentationCueStage.Started)
+                                {
+                                    startCueSeen = true;
+                                    var item = bar.transform.Find("Buff0");
+                                    Assert.IsNotNull(item);
+                                    var ring = item.Find("CountdownRing").GetComponent<Image>();
+                                    Assert.IsTrue(ring.isActiveAndEnabled);
+                                    Assert.That(ring.fillAmount, Is.GreaterThan(0.95f));
+                                    Assert.That(cue.RemainingSeconds, Is.InRange(5.8f, 6f));
+                                }
+                                else if (cue.Stage == PresentationCueStage.Expired)
+                                {
+                                    expiredCueSeen = true;
+                                    Assert.IsFalse(bar.transform.Find("Buff0").gameObject.activeSelf);
+                                }
+                            }
+                        }
+                    }
+                    Assert.IsTrue(startCueSeen, "A real hero defeat must publish the Buff start cue.");
+                    Assert.IsTrue(expiredCueSeen, "The authoritative expiry must remove the HUD status.");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(root);
+                }
+            }
+        }
 
         [Test]
         public void WeaponModeProfileIsHeroLocalAndSelectsWeaponActions()
@@ -1822,7 +1886,8 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsNotNull(camera);
             var renderers = tag.GetComponentsInChildren<Renderer>();
             if (flightCoreOnly)
-                renderers = System.Array.FindAll(renderers, renderer => renderer.name != "PS_Missile_GlowGround");
+                renderers = System.Array.FindAll(renderers, renderer =>
+                    !renderer.name.StartsWith("PS_Missile_GlowGround", System.StringComparison.Ordinal));
             var states = System.Array.ConvertAll(renderers, r => r.enabled);
             var target = RenderTexture.GetTemporary(960, 540, 24);
             var previousTarget = camera.targetTexture;

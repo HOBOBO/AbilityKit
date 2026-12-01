@@ -56,10 +56,12 @@ namespace AbilityKit.Triggering.Runtime.Extensions
         }
         
         /// <summary>
-        /// 解析 Blackboard 域 ID
+        /// 按域名生成稳定的黑板域标识。
         /// </summary>
         /// <param name="domain">域名称</param>
+        /// <param name="strictBlackboardDomain">为真时拒绝未注册解析器的域；否则仍返回稳定标识。</param>
         /// <returns>域 ID</returns>
+        /// <exception cref="InvalidOperationException">严格模式下该域没有已注册的解析器。</exception>
         private static int ResolveBlackboardDomainId(string domain, bool strictBlackboardDomain)
         {
             // 若 Attribute 注册了该域，优先表示为已声明域；当前仍使用稳定字符串 ID。

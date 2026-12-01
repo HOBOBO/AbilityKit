@@ -10,6 +10,14 @@ BattleScenario 是**战斗测试用例的作者层**，不是运行时控制结�
 
 ## 职责红线（务必遵守）
 
+| Runtime 目录 | 职责 |
+| --- | --- |
+| [Blocks](Runtime/Blocks/) | 作者意图、内部原子积木、复合宏及调色板。 |
+| [Documents](Runtime/Documents/) | 战场和用例文档、语义分区及结构校验。 |
+| [Compilation](Runtime/Compilation/) | 展开作者意图，依次合并执行配置、引用战场和用例积木，产出 `TestScenario`。 |
+| [Serialization](Runtime/Serialization/) | 读写场景资产与解析 DSL。 |
+| [Execution](Runtime/Execution/) | 项目运行器接口、结果和固定步长命令预绑定，不驱动项目世界。 |
+
 **组合节点只做「宏」，不做「控制流」。**
 
 - `BattleCompositeBlock` 只有 **Sequence** 语义：按序展开子积木，是纯分组/复用（宏），不涉及运行期判定。
@@ -34,6 +42,7 @@ BattleScenario 是**战斗测试用例的作者层**，不是运行时控制结�
 | `BattleCompositeBlock` | 容器（Sequence），`Children` 一串子积木，可嵌套 |
 
 - **框架给内部原子积木**（`SetEnvironmentBlock` / `SpawnActorBlock` / `TimelineStepBlock`），映射到 IR 的最细粒度。
+- `PlaceObstacleBlock` 的 `TemplateId` 用于积木库注册，`ObstacleId` 用于场景编译。资产里的 `id` 仍表示障碍标识，非空 `TemplateId` 独立写为 `templateId`；旧 C# 属性 `PlaceObstacleBlock.Id` 仍读写障碍标识。
 - **框架和项目给作者积木及复合模板**，把参数、默认值、约束和内部步骤封装成策划可理解的测试意图。
 - 编辑器普通模式只展示作者积木和复合模板；内部原子积木与 DSL 仅在开发者模式出现。
 - 作者积木保存在 `.battlescenario` 的 `authoring` 中，编译时展开为 `Settings / Setup / Timeline / Assertions`，不会把展开结果重复写回资产。
@@ -112,6 +121,8 @@ var scenario = BattleScenarioCompiler.Compile("case-1", new BattleBlock[] { stan
 
 回放窗支持播放、暂停、单步、拖动游标和回到起点。先从整条固定 Tick 计划生成只读步骤，再播放；编辑器刷新速度不会改变顺序，也不会跳过恢复画面。它是单次权威纠偏的一维演练，不是游戏的 Play Mode、帧同步或状态同步生产接线。现有技能预览、交互播放和断言继续使用原入口。
 
+固定速率的表现预览可使用编辑器程序集中的 `PreviewTimeline<TFrame>` 和 `PreviewPlaybackClock`。`ScenarioPreviewCache<TPreview>` 比较已保存的用例与关联场景内容，避免对未变的用例重复编译和采样。配置或资源变更时，由项目清空窗口缓存。项目负责用例执行、帧内容和渲染；通用层不承担录像持久化或世界恢复。
+
 ### 状态同步验收回放
 
 打开「Window → AbilityKit → 战斗测试用例编辑器」，在顶部「状态同步复现样例 → 选样例」选择「施法与移动」或「逻辑弹体」。内置菜单仅展示正式战斗候选世界：权威快照被接收端提交后，隔离候选世界按原 Tick 重演尚未终结的输入，追平才发布。移动和施法走同一套战斗系统，不使用独立的位置纠偏沙箱。
@@ -122,7 +133,7 @@ var scenario = BattleScenarioCompiler.Compile("case-1", new BattleBlock[] { stan
 
 用「跳到交付」按 Tick 和动作定位，选择后从该次交付的第一帧开始；「看检查点」直接查看交付结果。回放倍速只改变观看速度，不跳过步骤。窗口内点「切换回放…」会打开本次编辑器会话中上次导入的目录；切换同一用例的变体时自动停在对应交付的检查点。不同用例或找不到对应交付时从第一帧开始，导入失败则保留已打开的回放。
 
-历史录制与诊断夹具不再从样例菜单展示；仍可只读导入以检查旧数据。回放不替代线上验收。框架诊断录制见 [本地状态同步场景](../../../src/AbilityKit.World.StateSync.Tests/Samples/Scenarios/README.md#导出验收回放)。
+历史录制与诊断夹具不再从样例菜单展示；仍可只读导入以检查旧数据。诊断录制由项目自己的本地状态同步测试导出，不随包分发。回放不替代线上验收。
 
 ## 场景资产与用例资产
 
@@ -156,6 +167,8 @@ var scenario = BattleScenarioCompiler.Compile("case-1", new BattleBlock[] { stan
 
 MOBA 默认提供单节点的“施法并验证事件出现”“施法并验证事件未出现”“施法并验证状态”。它们都展开为一次施法和对应结果契约，不要求作者手工组合 Timeline 与 Assertion。
 
+项目注册了验收模板时，普通模式工具栏也显示「验收模板…」。选择模板后确认场景、操作和预期，再生成草稿；草稿沿用「保存用例」「技能预览」「运行断言」，不会自动覆盖原用例。模板用现有 DSL 展开，不要求作者输入 DSL 或配置 ID。MOBA 的首组模板复用同一训练场景，以拉克丝 Q 朝向目标和朝向空地作为命中与未命中的对照；两组都要求成功施法。
+
 开发者模式下，文档级 DSL 可声明引用与标签，随后继续使用内部积木语句：
 
 ```text
@@ -164,6 +177,18 @@ tag smoke skill
 execution tick=60 max=5000 settle=250 end=duration duration=4000
 cast caster target slot=1 at=100
 ```
+
+在开发者模式的 DSL 对话框中，先选场景（或写 `scene`，两者择一），再「校验并查看展开」。可导入草稿继续改积木，也可「另存为预设」生成 `.battlescenario`；保存到其他目录时会重算场景相对路径。相对 `scene` 从当前用例目录解析，新草稿则从用例库目录解析。
+
+MOBA 文档 DSL 也接受 `case <id>`、`cast caster Q at=600ms pos=7,0,1 dir=0,0,1` 和 `expect trace DamageApply config=30070201`。短槽位名映射到现有数字槽位；`expect no-trace` 和 `expect state <actor> <property> <comparator> <value>` 仍使用现有断言。展开是静态检查，保存后的预览和「运行断言」分别验证画面与玩法结果。
+
+### 多入口接入边界
+
+模板、积木编辑和 DSL 是不同的创作入口，不是不同的用例类型。接入新表单或 AI 辅助时，可以转写为 DSL，也可以直接构建 `BattleScenarioDocument`；DSL 文本不是必须保留的执行格式。场景继续由 `.battlescene` 定义，用例统一保存为 `.battlescenario`，由 `BattleScenarioCompiler` 展开为 `TestScenario`。预览与断言可以消费同一份预设，各自验证画面与玩法结果。
+
+切换入口应只改变输入和展示方式，不应改变场景解析、动作或断言语义。接入新入口时，用同一个场景和同一组操作、预期做对照，核对编译后的 IR 及 Runner 判定是否一致。
+
+编辑器的 DSL 展开、模板生成、积木草稿校验及已保存用例的「运行断言」，都先编译文档，再校验 IR 并调用项目预检。保存积木草稿仍只检查文档结构，允许存下待修正的用例；通过预检也不等于断言通过。
 
 ## MOBA 配置感知创作
 
@@ -207,6 +232,7 @@ execution tick=60 max=5000 settle=250 end=duration duration=4000
 - `wait` 是阻塞式时间线步骤；其持续时间会推进时间光标，后续较早的绝对时间不会让模拟时钟回退或重复推进。
 - `default` Profile 使用 30Hz、30 秒硬上限、时间线完成和 500ms 观察窗口；旧文档自动使用该 Profile。
 - 未知 DSL 动词和未知 execution 参数会直接报错，不再静默忽略。
+- 积木和文档两种 DSL 入口均识别 `LF`、`CRLF` 和 `CR`。文档入口 `ParseDocument` 的参数与格式诊断按原文行号定位，空行和注释也计入行号；积木入口 `Parse` 仍传播原始异常。
 
 ### 本地固定 Tick 命令计划
 
@@ -366,7 +392,7 @@ CLI 可用 `--determinism <scenario.json|flow.battlescenario> [result.txt]` 连�
 
 ## 说明
 
-- 纯 C#（`noEngineReferences`）、C# 9 兼容、无 Unity / 无实体系统依赖，可在 .NET 直接测试。
+- 核心程序集是纯 C#（`noEngineReferences`）、C# 9 兼容、无 Unity / 无实体系统依赖，可在 .NET 直接测试。Unity 编辑器工具通过 `com.abilitykit.base.editor` 使用共享编辑器平台。
 - 依赖 `com.abilitykit.scenario`（中性 IR）；`EnvironmentProfileId` 是**不透明字符串 id**，由项目侧的 environment catalog 解析。
 - 本包只给**作者层机制**和中性命令积木，不解释网络或玩法语义；MOBA/shooter 各自提供自己的复合积木、载荷解析与积木库。
 # MOBA acceptance adapter
@@ -377,10 +403,6 @@ The adapter does not invent repository/build identifiers, content hashes, or che
 
 ## 录制战斗导入与候选 Scenario
 
-真实战斗可以作为 Scenario 的来源，但必须经过录制包、片段选择、输入规范化、候选审查和确定性重跑，不能把 FrameRecord 或视频直接当作正式用例。完整设计见 [`plans/BattleScenarioRecordedBattleImportDesign.md`](../../../plans/BattleScenarioRecordedBattleImportDesign.md)，配套界面和数据流图见：
-
-- [`battle-scenario-recording-import-overview.svg`](../../../Docs/design/09-ImplementationExamples/MOBA/assets/battle-scenario-recording-import-overview.svg)
-- [`battle-scenario-recording-import-editor.svg`](../../../Docs/design/09-ImplementationExamples/MOBA/assets/battle-scenario-recording-import-editor.svg)
-- [`battle-scenario-recording-import-contracts.svg`](../../../Docs/design/09-ImplementationExamples/MOBA/assets/battle-scenario-recording-import-contracts.svg)
+这是独立于状态同步验收回放的设计提案，不是本包现有导入能力。真实战斗可以作为 Scenario 的来源，但必须经过录制包、片段选择、输入规范化、候选审查和确定性重跑，不能把 FrameRecord 或视频直接当作正式用例。
 
 这条链路新增的是录制上下文和候选转换层，不改变既有 FrameRecord 回放格式，也不把 MOBA 输入解码和配置语义上移到通用 Scenario 包。

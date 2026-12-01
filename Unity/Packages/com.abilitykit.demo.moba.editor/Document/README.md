@@ -10,12 +10,39 @@
 
 ## 快速开始
 
+### 查看帧同步预测回滚
+
+在战斗测试用例编辑器选中下列已保存用例，点击「帧同步回滚」；旁边的「技能预览」仍是普通预览。也可以从 `Tools/AbilityKit/示例/MOBA/技能预览窗口` 的「帧同步回滚示例」下拉按钮直接打开，或在用例标题旁切换预览方式。
+
+| 用例 | 回滚观察点 |
+| --- | --- |
+| `lux-q-frame-rollback` 拉克丝 Q | 迟到施法补回飞行弹体，只结算一次命中。 |
+| `gragas-q` 古拉加斯 Q | 从已部署酒桶的检查点恢复，重演迟到的主动引爆。 |
+| `gragas-q-frame-enemy-detonation` 敌方古拉加斯 Q | 两侧先显示同一酒桶；权威先引爆，快速纠正时客户端直接移除仍显示的酒桶。弹体 Actor 投影在确认后的正常结算帧清理。 |
+| `gragas-e-miss` 古拉加斯 E | 本地先冲撞位移；对照权威确认同一施法，或权威未施法、撤销已发生的位移。 |
+| `gragas-r-frame-knockback` 敌方古拉加斯 R | 客户端漏预测酒桶命中；快速纠正时，我方安妮从原位直接切到同帧权威击退位置。 |
+| `annie-r-tibbers-follow` 安妮 R | 从提伯斯已存在的检查点恢复，重演主人的移动，观察召唤物跟随。 |
+| `annie-r-frame-enemy-summon` 敌方安妮 R | 权威已创建提伯斯，客户端尚未看到；快速纠正时补回同一只提伯斯。 |
+| `annie-r-frame-enemy-summon-killed` 敌方提伯斯 | 权威已结算拉克丝 R 击杀，客户端仍显示存活召唤物；快速纠正时客户端跳到死亡状态，首个确认后的正常结算帧移除召唤 Actor，死亡动画结束后模型退场。 |
+| `karthus-e` 卡尔萨斯 E | 从光环已开启的检查点恢复，重演移动，观察光环跟随和后续关闭。 |
+| `jhin-e` 烬 E | 迟到布置后继续观察陷阱的武装、引信与引爆。 |
+| `jhin-r-frame-aiming` 敌方烬 R | 客户端漏预测开镜；快速纠正时，敌方烬的模型从待机直接切到同帧权威架狙姿态，不展开起手或射击。 |
+| `jinx-e` 金克丝 E | 迟到施法后继续观察三个陷阱独立部署和触发。 |
+| `veigar-e` 维迦 E | 迟到施法后继续观察预警、边界切换及区域退场。 |
+
+- 点击「播放」查看流程，或用阶段按钮、滑条与「单步」定位。播放在输入失配、恢复检查点和追平确认处暂停，再点「播放」继续。
+- 勾选「快速纠正」后，从预测末帧直接显示追平结果，播放、单步和滑条都不经过中间恢复及重演画面；取消勾选可恢复逐帧讲解。此选项只改变预览，不改变帧同步计算或测量运行时耗时。
+- 左侧客户端使用原材质，右侧本地权威的角色和召唤物模型使用灰色材质，技能特效保持原色。勾选「同逻辑帧对账」可以对照同一逻辑帧，不改变权威结算进度。
+- 上方分别显示确认帧、当前逻辑帧、迟到输入帧、恢复检查点和重演目标。检查点画面来自已录制的确认轨，切换到重演轨时会重建视口，避免跨轨叠加特效。
+- 示例在编辑模式用两个隔离的帧同步世界演示：本地权威照常执行输入，仅延迟结算帧交付；客户端从上一确认帧恢复，执行迟到输入并逐帧重演，最后确认后缀并比对角色投影。没有哈希注入或状态同步快照导入。
+- `frame-rollback-preview` 声明可选预览；默认延迟首条输入，配合 `frame-rollback-live` 时延迟第二条，以展示前一输入产生的活跃对象。当前只支持一个迟到窗口，窗口内不再安排其他脚本输入。普通预览、断言、带 HUD 的运行和状态同步示例不变；此视口不验证真实网络传输、重连或 HUD。
+
 ### 打开战斗调试窗口
 
 1. 在 Unity 中打开 MOBA 示例工程。
 2. 打开可启动 `BattleLogicSession` 的 MOBA 战斗场景。
 3. 进入 Play Mode，并等待战斗会话启动。
-4. 选择菜单 `Tools/AbilityKit/Demos/Moba/Battle/战斗调试`。
+4. 选择菜单 `Tools/AbilityKit/示例/MOBA/战斗/战斗调试`。
 5. 在“角色”的实体导航选择 Actor；顶部可切换“技能与对象”“事件与 Trace”“帧同步”“会话”工作区。窄窗口使用下拉菜单切换。
 
 窗口只在 Play Mode 下工作。未进入 Play Mode、`BattleDebugFacadeProvider.Current` 为空或没有活动 `BattleLogicSession` 时，窗口会显示对应提示。
@@ -82,14 +109,14 @@
 
 | 类型 | 工具 | 菜单入口 | 使用前提 |
 | --- | --- | --- | --- |
-| 窗口 | 战斗调试 | `Tools/AbilityKit/Demos/Moba/Battle/战斗调试` | 场景叠加可在编辑模式配置；实时诊断需启动战斗 |
+| 窗口 | 战斗调试 | `Tools/AbilityKit/示例/MOBA/战斗/战斗调试` | 场景叠加可在编辑模式配置；实时诊断需启动战斗 |
 | 窗口 | MOBA 状态机编辑器 | `Window/AbilityKit/MOBA 状态机编辑器` | 在工作台保存、只读校验已保存文件或预检后发布；不从战斗调试发布 |
 | 窗口 | MOBA 角色动画同步 | `Window/AbilityKit/MOBA 角色动画同步`；也可从状态机编辑器带角色打开 | 在工作台扫描差异和检查已绑定动画；同步并发布须确认完整 Luban 发布范围 |
-| 项目子菜单 | MOBA 地图工具 | `Tools/AbilityKit/Demos/Moba/Map` | 地图与兵线校验只读；刷新地图 Prefab、兵线发布和建筑发布各自预检并确认，不互相触发 |
+| 项目子菜单 | MOBA 地图工具 | `Tools/AbilityKit/示例/MOBA/地图` | 地图与兵线校验只读；刷新地图 Prefab、兵线发布和建筑发布各自预检并确认，不互相触发 |
 | Inspector | MOBA 生产技能流程 | 选择生产 `SkillFlowCO.asset` →「MOBA 生产技能流程」 | 编辑模式下先保存源资产；校验不修改正式产物，发布先预检再确认 |
-| 命令 | 打开现有 Demo 场景 | `Tools/AbilityKit/Demos/Moba/Open Demo Scene` | 只打开已有场景，不生成装配；切换场景前由用户决定是否保存当前修改 |
-| 命令 | 播放现有 Demo 场景 | `Tools/AbilityKit/Demos/Moba/Play Existing Demo Scene` | 打开已有场景并进入本地 Play Mode，不生成装配 |
-| 命令 | 生成两套 Demo 装配 | `Tools/AbilityKit/Demos/Build Package-Owned Gameplay Composition` | 预检并确认后才重建 MOBA 与 Shooter；可能迁移或删除旧资产、更新 Starter 和替换 Build Settings 场景列表 |
+| 命令 | 打开现有 Demo 场景 | `Tools/AbilityKit/示例/MOBA/打开示例场景` | 只打开已有场景，不生成装配；切换场景前由用户决定是否保存当前修改 |
+| 命令 | 播放现有 Demo 场景 | `Tools/AbilityKit/示例/MOBA/运行现有示例场景` | 打开已有场景并进入本地 Play Mode，不生成装配 |
+| 命令 | 生成两套 Demo 装配 | `Tools/AbilityKit/示例/生成包内玩法装配` | 预检并确认后才重建 MOBA 与 Shooter；可能迁移或删除旧资产、更新 Starter 和替换 Build Settings 场景列表 |
 | 窗口 | Editor Flow Pump | 战斗调试 → 数据与工具 → 预览 → 编辑器驱动（Flow Pump） | 打开不启动；在编辑模式下从窗口显式启动预览 |
 | 窗口 | 帧同步测试 | 战斗调试 → 数据与工具 → 同步诊断 → 帧同步测试 | 打开只查找场景中的 Harness；创建对象、启动会话、连接均由窗口内按钮触发 |
 | 命令 | 编译 Hotfix | `Tools/AbilityKit/Hot Reload/Compile Hotfix` | 工程需具备 Hotfix 编译环境 |
@@ -110,7 +137,7 @@ P1/P2 的 `SyncBatch` 原样保留，批处理直接调用时没有确认弹窗�
 
 ### 表现资源维护与离线复核
 
-- **头顶 HUD 结构**：从 `Tools/AbilityKit/Demos/Moba/HUD/预检并重建头顶 HUD Prefab` 查看新建或覆盖目标，确认后才生成。播放、导入或 Prefab Mode 下不可用，目标有未保存修改时阻止重建。批处理仍可直接调用 `AbilityKit.Demo.Moba.Editor.MobaOverheadPrefabBuilder.Build`。生成会覆盖 `Resources/ui/battle/hud_overhead.prefab` 的手工结构调整，并可能保存其他未保存资产；布局和数值配置不用重建 Prefab。失败后按版本控制核对差异再重试。
+- **头顶 HUD 结构**：从 `Tools/AbilityKit/示例/MOBA/界面/预检并重建头顶界面预制体` 查看新建或覆盖目标，确认后才生成。播放、导入或 Prefab Mode 下不可用，目标有未保存修改时阻止重建。批处理仍可直接调用 `AbilityKit.Demo.Moba.Editor.MobaOverheadPrefabBuilder.Build`。生成会覆盖 `Resources/ui/battle/hud_overhead.prefab` 的手工结构调整，并可能保存其他未保存资产；布局和数值配置不用重建 Prefab。失败后按版本控制核对差异再重试。
 - **Lux 表现审计**：`AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.LuxPresentationAudit.Capture` 只用于独立 Unity 工程的批处理，不提供菜单。`-luxReviewOutput` 必须指向 `local/Logs/` 下新的或空的绝对路径；另用 `-logFile` 指定 Unity 日志路径，不要把日志写在采样目录里。默认只采样已发布资源，产生 PNG 与 `bounds.json`；仅显式传入 `-luxRebuild` 才会写入派生 Prefab，须使用可丢弃且资源不链接回主工程的副本。
 - **角色动画时序审计**：批处理 `AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaCharacterAnimationTimingAudit.Capture` 接受 `-mobaAnimationAuditHeroes <逗号分隔的模型ID>`，可选 `-mobaAnimationAuditSamplePoses`。用 `-mobaAnimationAuditOutput <绝对目录>` 指定 `local/Logs/` 下新的或空的目录，`-logFile` 指向该目录之外的日志。历史调用省略输出参数时会在 `local/Logs/character-animation-timing/` 下创建独立运行目录；以本次日志中的路径为准。`imported-clips.json` 和可选的 `sampled-poses-<模型ID>.json` 在同一目录，只读采样不发布资源。
 
@@ -126,7 +153,7 @@ Annie、Jinx、Veigar 不再提供独立的发布或检查菜单。改动技能�
 
 ### 特效模板检查与生产配置发布
 
-- **只读检查**：从 `Tools/AbilityKit/Demos/Moba/Vfx/Inspect Published Templates` 打开检查器，查看已发布的模板估算和运行时实例。无需在 Project 窗口选目录；检查不会扫描目录导出 JSON、修改配置或触发发布。
+- **只读检查**：从 `Tools/AbilityKit/示例/MOBA/特效/检查已发布特效模板` 打开检查器，查看已发布的模板估算和运行时实例。无需在 Project 窗口选目录；检查不会扫描目录导出 JSON、修改配置或触发发布。
 - **生产发布**：在 AbilityKit 仓库中维护 `LubanConfig/Moba/Production/Datas/T-特效表.xlsx`。确认版本控制状态后，在仓库根目录运行 `python LubanConfig/Moba/export_pipeline.py --apply`。这是 MOBA 生产配置的统一发布命令，会写入 Unity 和 Console 的生成物，不是仅导出特效的命令。
 
 ## 文档导航

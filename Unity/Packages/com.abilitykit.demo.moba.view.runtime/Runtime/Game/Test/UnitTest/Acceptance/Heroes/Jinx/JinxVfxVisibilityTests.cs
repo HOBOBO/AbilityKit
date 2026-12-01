@@ -17,14 +17,17 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 foreach (var renderer in instance.GetComponentsInChildren<MeshRenderer>(true))
                     Assert.IsFalse(renderer.enabled, "The extracted untextured sphere is not missile art.");
+                int groundLayers = 0;
                 foreach (var system in instance.GetComponentsInChildren<ParticleSystem>(true))
                 {
-                    if (system.name != "PS_Missile_GlowGround") continue;
+                    if (!system.name.StartsWith("PS_Missile_GlowGround", System.StringComparison.Ordinal)) continue;
+                    groundLayers++;
                     Assert.AreEqual(ParticleSystemSimulationSpace.Local, system.main.simulationSpace,
                         "Ground glow must travel with the missile instead of lingering at the muzzle.");
                     Assert.AreEqual(0.05f, system.transform.position.y, 0.001f);
                     system.gameObject.SetActive(false);
                 }
+                Assert.AreEqual(2, groundLayers, "Both authored R ground layers must be excluded from the core capture.");
                 if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
                     Assert.Ignore("Flying-core visibility requires a graphics device.");
                 CaptureVisibleResource(instance, "R_FlightCore_Projectile");
@@ -53,8 +56,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     if (renderer.enabled && renderer.bounds.SqrDistance(Vector3.up) < 9f)
                         count += system.particleCount;
                 }
-                if (suffix != "W_Projectile")
-                    Assert.Greater(count, 0, "The configured formal prefab must emit particles at its gameplay anchor.");
+                Assert.Greater(count, 0, "The configured formal prefab must emit particles at its gameplay anchor.");
                 if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
                     CaptureVisibleResource(instance, suffix);
             }

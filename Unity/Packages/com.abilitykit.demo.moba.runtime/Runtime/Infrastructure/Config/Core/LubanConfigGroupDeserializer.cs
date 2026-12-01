@@ -105,6 +105,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 ModelId = obj["ModelId"]?.Value<int>() ?? 0,
                 AttributeTemplateId = obj["AttributeTemplateId"]?.Value<int>() ?? 0,
                 SkillIds = obj["ActiveSkills"]?.ToObject<int[]>() ?? Array.Empty<int>(),
+                AdditionalSkillSlots = obj["AdditionalSkillSlots"]?.ToObject<int[]>() ?? Array.Empty<int>(),
                 PassiveSkillIds = obj["PassiveSkills"]?.ToObject<int[]>() ?? Array.Empty<int>()
             };
             return dto;

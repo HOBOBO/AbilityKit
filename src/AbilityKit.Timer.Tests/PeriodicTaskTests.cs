@@ -39,6 +39,45 @@ public sealed class PeriodicTaskTests
     }
 
     [Fact]
+    public void Last_representable_fire_does_not_cancel_the_task()
+    {
+        const float period = 1_500_000_000f;
+        var scheduler = new DefaultScheduler();
+        var fired = 0;
+        var task = scheduler.SchedulePeriodic(() => fired++, period, durationSeconds: 2_000_000_000f);
+
+        scheduler.Tick(period);
+        Assert.Equal(TaskState.Running, task.State);
+        Assert.Equal(1, fired);
+
+        scheduler.Tick(0f);
+        Assert.Equal(TaskState.Running, task.State);
+        Assert.Equal(1, fired);
+
+        scheduler.Tick(500_000_000f);
+        Assert.Equal(TaskState.Completed, task.State);
+        Assert.Equal(1, fired);
+        Assert.Equal(0, scheduler.Count);
+    }
+
+    [Theory]
+    [InlineData(1_500_000_000f, -1)]
+    [InlineData(-1f, 1)]
+    public void Terminal_fire_does_not_compute_an_out_of_range_next_fire(float duration, int maxExecutions)
+    {
+        const float period = 1_500_000_000f;
+        var scheduler = new DefaultScheduler();
+        var fired = 0;
+        var task = scheduler.SchedulePeriodic(() => fired++, period, duration, maxExecutions);
+
+        scheduler.Tick(period);
+
+        Assert.Equal(1, fired);
+        Assert.Equal(TaskState.Completed, task.State);
+        Assert.Equal(0, scheduler.Count);
+    }
+
+    [Fact]
     public void Large_delta_catches_up_multiple_fires()
     {
         int fired = 0;

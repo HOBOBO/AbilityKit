@@ -52,7 +52,7 @@ description: AbilityKit MOBA 技能框架速查与实现约束。涵盖两套触
 | `MobaBuffApplySystem/MobaBuffTickSystem/MobaBuffRemoveSystem` | **已删除**，入口改为 `MobaBuffService.ApplyBuffImmediate/RemoveBuffImmediate` + `BuffLifecycleExecutor` + `BuffEventPublisher` |
 | `TriggerDef.AllowExternal` | `AllowExternal` 已下移到配置/DTO 层（`TriggerSourceConfig`、`TriggerPlanJsonDatabase`、`ExecutableDto`） |
 | `PipelineGraphAsset/PipelineGraphDto` | **不存在**，现为 `PipelineGraph` 静态类 |
-| `AbilityPipelineRunDebuggerWindow`（旧 EditorWindow） | 已替换为 `PipelineRuntimeDebuggerWindow`，菜单为 `Window/AbilityKit/Pipeline Runtime Debugger` |
+| `AbilityPipelineRunDebuggerWindow`（旧 EditorWindow） | 已替换为 `PipelineRuntimeDebuggerWindow`，菜单为 `Window/AbilityKit/流水线运行时调试器` |
 | `EffectSourceRegistry/EffectSourceSnapshot/...` | **全部删除** |
 | `EntitasContextsFactory` | 实际接口名是 `IEntitasContextsFactory`（实现：`MobaEntitasContextsFactory`） |
 | `LogicWorldServer` | 仅示例类 `LogicWorldServerExample` |

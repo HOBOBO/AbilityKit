@@ -1,18 +1,22 @@
-using System;
 using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Timer
 {
     /// <summary>
-    /// 系统计时器。
-    /// 使用 Stopwatch 实现，精度高，适用于非 Unity 环境。
+    /// 使用系统秒表测量真实经过时间；已启动的结构体副本共享底层秒表。
     /// </summary>
     public struct SystemTimer : ITimer
     {
         private System.Diagnostics.Stopwatch _sw;
 
+        /// <summary>
+        /// 获取真实经过的秒数；未启动时返回零。
+        /// </summary>
         public float Elapsed => _sw == null ? 0f : (float)_sw.Elapsed.TotalSeconds;
 
+        /// <summary>
+        /// 从零开始计时；首次调用创建秒表，后续调用重启已有秒表。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Reset()
         {
@@ -21,11 +25,34 @@ namespace AbilityKit.Timer
             _sw.Restart();
         }
 
+        /// <summary>
+        /// 判断已计秒数是否大于给定时长。
+        /// </summary>
         public static bool operator >(SystemTimer timer, float duration) => timer.Elapsed > duration;
+
+        /// <summary>
+        /// 判断已计秒数是否小于给定时长。
+        /// </summary>
         public static bool operator <(SystemTimer timer, float duration) => timer.Elapsed < duration;
+
+        /// <summary>
+        /// 判断已计秒数是否达到给定时长。
+        /// </summary>
         public static bool operator >=(SystemTimer timer, float duration) => timer.Elapsed >= duration;
+
+        /// <summary>
+        /// 判断已计秒数是否不超过给定时长。
+        /// </summary>
         public static bool operator <=(SystemTimer timer, float duration) => timer.Elapsed <= duration;
+
+        /// <summary>
+        /// 分别读取两个计时器，判断左侧已计秒数是否更大。
+        /// </summary>
         public static bool operator >(SystemTimer a, SystemTimer b) => a.Elapsed > b.Elapsed;
+
+        /// <summary>
+        /// 分别读取两个计时器，判断左侧已计秒数是否更小。
+        /// </summary>
         public static bool operator <(SystemTimer a, SystemTimer b) => a.Elapsed < b.Elapsed;
     }
 

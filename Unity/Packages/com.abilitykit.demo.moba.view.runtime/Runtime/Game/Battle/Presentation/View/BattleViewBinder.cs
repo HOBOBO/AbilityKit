@@ -3,6 +3,7 @@ using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Hierarchy;
 using AbilityKit.Game.Battle.Vfx;
 using UnityEngine;
+using ActorDespawnReason = AbilityKit.Demo.Moba.Share.ActorDespawnReason;
 using EC = AbilityKit.World.ECS;
 
 namespace AbilityKit.Game.Flow
@@ -18,6 +19,7 @@ namespace AbilityKit.Game.Flow
         private readonly BattleViewHandleQuery _queries;
         private readonly BattleViewWorldRebinder _rebinder;
         private readonly BattleViewMonoHandleDestroyHandler _monoHandleDestroy;
+        private readonly BattleSummonRetirement _summonRetirement;
 
         public BattleViewBinder(
             BattleVfxManager vfx,
@@ -40,6 +42,7 @@ namespace AbilityKit.Game.Flow
             controllers ??= new BattleViewBinderControllerFactory();
 
             _shells = controllers.CreateShells(resources, this, pool, hierarchy);
+            _summonRetirement = new BattleSummonRetirement(_handles, _shells);
             _attachedVfx = controllers.CreateAttachedVfx(vfx, in vfxNode, resources);
             _transforms = controllers.CreateTransforms(_handles, _attachedVfx);
             _sync = controllers.CreateSync(_handles, _shells, _attachedVfx, _transforms, resources);
@@ -89,6 +92,8 @@ namespace AbilityKit.Game.Flow
             return _transforms.TryGetInterpolatedPos(id, out pos);
         }
 
+        internal double RenderTime => _transforms.RenderTime;
+
         public void ForEachShellGameObject(Action<int, EC.IEntityId, GameObject> visitor)
         {
             _queries.ForEachShellGameObject(visitor);
@@ -115,6 +120,17 @@ namespace AbilityKit.Game.Flow
             float deltaTime)
         {
             _transforms.Tick(runtimeContext, entityContext, deltaTime);
+            _summonRetirement.Tick(deltaTime);
+        }
+
+        internal void OnActorDespawning(EC.IEntity entity, ActorDespawnReason reason, ViewTimeline timeline)
+        {
+            _summonRetirement.TryStart(entity, reason, timeline);
+        }
+
+        internal void ClearSummonRetirements()
+        {
+            _summonRetirement.Clear();
         }
 
         public void OnDestroyed(EC.IEntityId id)
@@ -124,6 +140,7 @@ namespace AbilityKit.Game.Flow
 
         public void Clear()
         {
+            ClearSummonRetirements();
             _lifecycle.Clear();
         }
 

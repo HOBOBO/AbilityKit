@@ -56,7 +56,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.Hero
         private readonly List<string> _report = new List<string>();
         private bool _autoProposed;
 
-        [MenuItem("Tools/AbilityKit/Demos/Moba/Hero/Create New Hero…")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/英雄/新建英雄…")]
         public static void Open()
         {
             var window = GetWindow<HeroCreationWizardWindow>(true, "Hero Creation Wizard", true);

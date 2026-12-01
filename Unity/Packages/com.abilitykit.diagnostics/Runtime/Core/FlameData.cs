@@ -402,7 +402,7 @@ namespace AbilityKit.Diagnostics
         public string Description;
 
         /// <summary>
-        /// 可选的低基数标签。
+        /// 可选的低基数标签；EditorProfiler 在注册和读出定义时复制非空标签数组。
         /// </summary>
         public string[] Tags;
     }
@@ -430,12 +430,12 @@ namespace AbilityKit.Diagnostics
         public double DefaultSampleRate = 1d;
 
         /// <summary>
-        /// 每个指标最多保留的原始样本数。
+        /// 每个指标最多保留的原始样本数；非正数使用默认值，缩容保留最新样本。
         /// </summary>
         public int MaxSamplesPerMetric = 512;
 
         /// <summary>
-        /// 最多保留的诊断事件数。
+        /// 最多保留的诊断事件数；非正数使用默认值，降低上限立即移除最旧事件。
         /// </summary>
         public int MaxDiagnosticEvents = 256;
 
@@ -446,7 +446,7 @@ namespace AbilityKit.Diagnostics
         public int MaxMetricOperationsPerThread = 256;
 
         /// <summary>
-        /// 时间线 span 环形缓冲容量（按完成顺序保留最近 N 条）。0 表示禁用时间线记录。
+        /// 下次启动会话时应用的时间线跨度容量，非正数禁用时间线记录。
         /// </summary>
         public int MaxSpanEvents = 16384;
 

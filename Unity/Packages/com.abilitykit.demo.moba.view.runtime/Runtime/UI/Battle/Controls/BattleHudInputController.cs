@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Battle.Diagnostics.Capture;
 using AbilityKit.Game.Flow.Battle.Hud;
+using AbilityKit.Game.Battle.View.Lib.Skill;
 using UnityEngine;
 
 namespace AbilityKit.Game.Flow
@@ -104,7 +105,7 @@ namespace AbilityKit.Game.Flow
                 return false;
             }
 
-            EnsureSkillButtonCount(_templateBinder.ResolveSkillButtonCount(loadout));
+            EnsureSkillButtons(_templateBinder.ResolveSlots(loadout));
             if (!_templateBinder.TryApply(loadout, _inputUi?.SkillViews))
             {
                 return false;
@@ -130,8 +131,10 @@ namespace AbilityKit.Game.Flow
                 {
                     var entry = entries[i];
                     if (!ShouldApplySkillState(entry, localActorId)) continue;
+                    var button = FindSkillView(entry.Slot);
+                    if (button == null) continue;
                     templatesChanged |= _templateBinder.TryApplySlotSkill(
-                        entry.Slot, entry.SkillId, _inputUi.SkillViews, _skillLevels);
+                        entry.Slot, entry.SkillId, button, _skillLevels);
                     if (!TryResolveSkillView(entry.Slot, entry.SkillId, out var view)) continue;
 
                     view.ApplySkillState(entry);
@@ -215,9 +218,6 @@ namespace AbilityKit.Game.Flow
             view = null;
             if (_inputUi?.SkillViews == null) return false;
 
-            var index = slot - 1;
-            if (index < 0 || index >= _inputUi.SkillViews.Count) return false;
-
             if (_templateBinder.SkillSpecs.TryGetValue(slot, out var spec)
                 && skillId > 0
                 && spec.SkillId > 0
@@ -227,8 +227,17 @@ namespace AbilityKit.Game.Flow
                 return false;
             }
 
-            view = _inputUi.SkillViews[index];
+            view = FindSkillView(slot);
             return view != null;
+        }
+
+        private SkillButtonView FindSkillView(int slot)
+        {
+            var views = _inputUi?.SkillViews;
+            if (views == null || slot <= 0) return null;
+            for (var index = 0; index < views.Count; index++)
+                if (SkillButtonView.ResolveInputSlot(views[index], index) == slot) return views[index];
+            return null;
         }
 
         private void ClearMissingSkillStates(HashSet<int> appliedSlots)
@@ -237,20 +246,25 @@ namespace AbilityKit.Game.Flow
 
             for (int i = 0; i < _inputUi.SkillViews.Count; i++)
             {
-                var slot = i + 1;
+                var slot = SkillButtonView.ResolveInputSlot(_inputUi.SkillViews[i], i);
                 if (appliedSlots != null && appliedSlots.Contains(slot)) continue;
                 _inputUi.SkillViews[i]?.ClearSkillState();
             }
         }
 
-        private void EnsureSkillButtonCount(int skillButtonCount)
+        private void EnsureSkillButtons(IReadOnlyList<int> slots)
         {
-            if (skillButtonCount <= 0) return;
-            if (_inputUi != null && _inputUi.SkillButtonCount == skillButtonCount) return;
+            if (_inputUi != null && _inputUi.SkillButtonCount == slots.Count)
+            {
+                var match = true;
+                for (var index = 0; index < slots.Count; index++)
+                    if (SkillButtonView.ResolveInputSlot(_inputUi.SkillViews[index], index) != slots[index]) match = false;
+                if (match) return;
+            }
             if (_root == null || _hudInput == null) return;
 
             DestroyInputUi();
-            _inputUi = _uiFactory.Create(_root, _canvas, _cameraTransform, OnInfoClick, skillButtonCount);
+            _inputUi = _uiFactory.Create(_root, _canvas, _cameraTransform, OnInfoClick, slots);
             _inputEvents.Bind(_inputUi);
         }
 

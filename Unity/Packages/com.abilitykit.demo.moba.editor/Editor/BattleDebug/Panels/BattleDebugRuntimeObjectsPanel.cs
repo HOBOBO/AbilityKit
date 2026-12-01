@@ -18,13 +18,20 @@ namespace AbilityKit.Game.Editor
                      BattleDebugModuleSelectionSupport.Config)]
     internal sealed class BattleDebugRuntimeObjectsPanel : IBattleDebugPanel, IBattleDebugPanelLayout
     {
-        private static readonly string[] KindLabels = { "全部类型", "Actor", "投射物", "区域", "召唤物" };
+        private static readonly string[] KindLabels = { "全部类型", "战斗实体", "投射物", "区域", "召唤物" };
         private static readonly string[] StateLabels = { "全部状态", "活跃", "已结束" };
         private static readonly string[] CompletenessLabels = { "全部完整度", "完整", "部分完整", "不可靠" };
 
         private readonly BattleDebugRuntimeObjectsViewModel _viewModel =
             new BattleDebugRuntimeObjectsViewModel();
         private Vector2 _listScroll;
+        private Vector2 _detailScroll;
+        private string _search = string.Empty;
+        private BattleDiagnosticSelection _lastOfflineSelection;
+        private BattleDiagnosticOfflineSession _lastOfflineSession;
+        private bool _showChain;
+        private int _createdLimit = 8;
+        private int _chainLimit = 8;
 
         public string Name => "运行时对象";
         public int Order => 407;
@@ -46,8 +53,28 @@ namespace AbilityKit.Game.Editor
             var contentWidth = ctx.AvailableContentWidth > 0f
                 ? ctx.AvailableContentWidth
                 : EditorGUIUtility.currentViewWidth;
+            var offline = session as BattleDiagnosticOfflineSession;
+            if (!ReferenceEquals(_lastOfflineSession, offline))
+            {
+                _lastOfflineSession = offline;
+                _lastOfflineSelection = default;
+                _search = string.Empty;
+                _viewModel.ClearSelection();
+                _listScroll = Vector2.zero;
+            }
+            if (offline != null) DrawSearch();
             DrawFilterToolbar(in ctx, contentWidth);
-            _viewModel.RefreshIfNeeded(session);
+            _viewModel.RefreshIfNeeded(session, ctx.ObjectIndex, _search);
+            if (offline != null && ctx.WorkspaceState != null)
+            {
+                var selection = ctx.WorkspaceState.Selection;
+                if (selection != _lastOfflineSelection && _viewModel.FocusOfflineSelection(offline, in selection))
+                {
+                    ResetDetails();
+                    ScrollToSelection();
+                }
+                _lastOfflineSelection = selection;
+            }
 
             if (!_viewModel.IsSupported)
             {
@@ -69,7 +96,9 @@ namespace AbilityKit.Game.Editor
                 EditorGUILayout.EndVertical();
                 GUILayout.Space(8f);
                 EditorGUILayout.BeginVertical(GUILayout.Width(340f));
+                _detailScroll = EditorGUILayout.BeginScrollView(_detailScroll, GUILayout.MinHeight(240f));
                 DrawSelectionDetails(in ctx, session);
+                EditorGUILayout.EndScrollView();
                 EditorGUILayout.EndVertical();
                 EditorGUILayout.EndHorizontal();
             }
@@ -78,6 +107,23 @@ namespace AbilityKit.Game.Editor
                 var compact = contentWidth < 820f;
                 DrawObjectList(in ctx, session, expandHeight: false, compact: compact);
                 DrawSelectionDetails(in ctx, session);
+            }
+        }
+
+        private void DrawSearch()
+        {
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                GUILayout.Label(new GUIContent("查找实体", "搜索整个离线目录：名称、类型、ID:代次、配置或关联实体；空格分隔多个关键字。"), GUILayout.Width(62f));
+                var next = EditorGUILayout.TextField(_search, EditorStyles.toolbarSearchField);
+                if (GUILayout.Button("清空", EditorStyles.toolbarButton, GUILayout.Width(42f)))
+                {
+                    next = string.Empty;
+                    GUI.FocusControl(null);
+                }
+                if (next == _search) return;
+                _search = next;
+                _listScroll = Vector2.zero;
             }
         }
 
@@ -341,7 +387,7 @@ namespace AbilityKit.Game.Editor
                 GUILayout.Label(BuildFilterLabel(), EditorStyles.miniLabel);
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
-            DrawColumnHeader(compact);
+            DrawColumnHeader(compact, ctx.DiagnosticSession is BattleDiagnosticOfflineSession);
             _listScroll = expandHeight
                 ? EditorGUILayout.BeginScrollView(
                     _listScroll,
@@ -382,7 +428,7 @@ namespace AbilityKit.Game.Editor
                 EditorGUILayout.LabelField(_viewModel.PagingStatusMessage, EditorStyles.miniLabel);
         }
 
-        private static void DrawColumnHeader(bool compact)
+        private static void DrawColumnHeader(bool compact, bool offline)
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("类型", GUILayout.Width(compact ? 66f : 72f));
@@ -397,7 +443,7 @@ namespace AbilityKit.Game.Editor
             if (!compact)
             {
                 GUILayout.Label("帧范围", GUILayout.Width(104f));
-                GUILayout.Label("来源 / 所有者", GUILayout.Width(118f));
+                if (!offline) GUILayout.Label("来源 / 所有者", GUILayout.Width(118f));
             }
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
@@ -410,10 +456,12 @@ namespace AbilityKit.Game.Editor
         {
             var selected = _viewModel.Selected.HasValue &&
                            SameIdentity(_viewModel.Selected.Value, runtimeObject);
+            var offline = ctx.DiagnosticSession as BattleDiagnosticOfflineSession;
+            using var card = new EditorGUILayout.VerticalScope(offline != null && selected ? EditorStyles.helpBox : GUIStyle.none);
             var oldColor = GUI.color;
             GUI.color = GetCompletenessColor(runtimeObject.Completeness);
             EditorGUILayout.BeginHorizontal(
-                selected ? EditorStyles.helpBox : GUIStyle.none,
+                selected && offline == null ? EditorStyles.helpBox : GUIStyle.none,
                 GUILayout.Height(22f));
             GUILayout.Label(BattleDebugDisplayText.RuntimeObjectKind(runtimeObject.Kind), GUILayout.Width(compact ? 66f : 72f));
             if (GUILayout.Button(
@@ -423,8 +471,7 @@ namespace AbilityKit.Game.Editor
                     selected ? EditorStyles.toolbarButton : EditorStyles.miniButton,
                     GUILayout.Width(compact ? 104f : 112f)))
             {
-                _viewModel.Select(in runtimeObject);
-                ctx.RequestRepaint?.Invoke();
+                SelectRow(in ctx, in runtimeObject);
             }
             GUILayout.Label(
                 EmptyAsDash(runtimeObject.DisplayName),
@@ -443,14 +490,17 @@ namespace AbilityKit.Game.Editor
             if (!compact)
             {
                 GUILayout.Label(FormatFrames(in runtimeObject), EditorStyles.miniLabel, GUILayout.Width(104f));
-                GUILayout.Label(
-                    $"{runtimeObject.SourceActorId} / {runtimeObject.OwnerActorId}",
-                    EditorStyles.miniLabel,
-                    GUILayout.Width(118f));
+                if (offline == null)
+                    GUILayout.Label(
+                        $"{runtimeObject.SourceActorId} / {runtimeObject.OwnerActorId}",
+                        EditorStyles.miniLabel,
+                        GUILayout.Width(118f));
             }
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
             GUI.color = oldColor;
+            if (offline != null)
+                EditorGUILayout.LabelField(BattleDebugOfflineRelations.ObjectRoute(offline, in runtimeObject), EditorStyles.wordWrappedMiniLabel);
         }
 
         private void DrawSelectionDetails(
@@ -480,8 +530,19 @@ namespace AbilityKit.Game.Editor
                 EditorGUIUtility.systemCopyBuffer = BuildClipboardText(in runtimeObject);
             EditorGUILayout.EndHorizontal();
 
+            var offline = session as BattleDiagnosticOfflineSession;
+            if (offline != null)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField(BattleDebugOfflineRelations.ObjectCaption(in runtimeObject), EditorStyles.boldLabel);
+                    if (selectedIndex < 0)
+                        EditorGUILayout.LabelField("由关系定位 · 不在当前列表范围", EditorStyles.wordWrappedMiniLabel);
+                    DrawRelations(in ctx, offline, in runtimeObject);
+                }
+            }
             EditorGUILayout.LabelField("标识", runtimeObject.Reference.ToString());
-            EditorGUILayout.LabelField("显示名称", EmptyAsDash(runtimeObject.DisplayName));
+            if (offline == null) EditorGUILayout.LabelField("显示名称", EmptyAsDash(runtimeObject.DisplayName));
             EditorGUILayout.LabelField(
                 "定义",
                 $"{BattleDebugDisplayText.DefinitionKind(runtimeObject.DefinitionKind)}:{runtimeObject.DefinitionId}");
@@ -490,9 +551,7 @@ namespace AbilityKit.Game.Editor
             EditorGUILayout.LabelField("帧范围", FormatFrames(in runtimeObject));
             if (runtimeObject.WasBackfilled)
                 EditorGUILayout.LabelField("回填帧", runtimeObject.BackfilledFrame.ToString());
-            var offlineRelations = BattleDebugOfflineRelations.DrawObjectActors(in ctx, in runtimeObject,
-                BattleDebugOfflineRelations.ObjectFrame(in runtimeObject));
-            if (!offlineRelations)
+            if (offline == null)
                 EditorGUILayout.LabelField(
                     "关联 / 来源 / 所有者 / 目标",
                     $"{runtimeObject.RelatedActorId} / {runtimeObject.SourceActorId} / " +
@@ -520,10 +579,13 @@ namespace AbilityKit.Game.Editor
             EditorGUI.EndDisabledGroup();
 
             var actorId = _viewModel.GetPreferredActorId();
-            EditorGUI.BeginDisabledGroup(offlineRelations || ctx.SelectActor == null || actorId == 0L);
-            if (GUILayout.Button("选择 Actor", GUILayout.Width(88f)))
-                ctx.SelectActor?.Invoke(actorId);
-            EditorGUI.EndDisabledGroup();
+            if (offline == null)
+            {
+                EditorGUI.BeginDisabledGroup(ctx.SelectActor == null || actorId == 0L);
+                if (GUILayout.Button("选择 Actor", GUILayout.Width(88f)))
+                    ctx.SelectActor?.Invoke(actorId);
+                EditorGUI.EndDisabledGroup();
+            }
 
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
@@ -532,15 +594,87 @@ namespace AbilityKit.Game.Editor
                 EditorGUILayout.HelpBox(_viewModel.RelatedEventStatusMessage, MessageType.Info);
         }
 
+        private void DrawRelations(in BattleDebugContext ctx, BattleDiagnosticOfflineSession session,
+            in BattleDiagnosticRuntimeObject item)
+        {
+            var frame = BattleDebugOfflineRelations.ObjectFrame(in item);
+            var scope = session.SessionInfo.Scope;
+            var reference = item.Reference;
+            BattleDebugOfflineRelations.DrawObjectActors(in ctx, in item, frame);
+            var focus = ctx.WorkspaceState?.Selection ?? default;
+            var evidenceFrame = BattleDebugNavigation.ObjectReference(in focus) == reference ? focus.Frame : frame;
+            if (session.ResolveRelation(scope, in reference, evidenceFrame).ActorSnapshot is BattleDiagnosticActorSummary actor)
+            {
+                EditorGUILayout.LabelField($"F{evidenceFrame} · 阵营 {actor.TeamId} · HP {actor.Health:0.##}/{actor.MaximumHealth:0.##}",
+                    EditorStyles.wordWrappedMiniLabel);
+                BattleDebugOfflineRelations.DrawSnapshotButton(in ctx, actor.ActorId, evidenceFrame);
+            }
+            if (ctx.ObjectIndex == null) return;
+            foreach (var representation in ctx.ObjectIndex.Representations(in item))
+                BattleDebugOfflineRelations.Draw(in ctx, scope, "对应运行时对象", representation.Reference,
+                    BattleDebugOfflineRelations.ObjectFrame(in representation));
+
+            var created = ctx.ObjectIndex.CreatedBy(in item);
+            EditorGUILayout.Space(3f);
+            EditorGUILayout.LabelField($"创建记录 · {created.Count} 条", EditorStyles.boldLabel);
+            if (created.Count == 0)
+                EditorGUILayout.LabelField("档案中未找到能确认由此实体创建的对象。", EditorStyles.wordWrappedMiniLabel);
+            var shown = Mathf.Min(_createdLimit, created.Count);
+            for (var index = 0; index < shown; index++)
+            {
+                var evidence = created[index];
+                BattleDebugOfflineRelations.Draw(in ctx, scope, $"F{evidence.Frame} 创建", evidence.SubjectObject, evidence.Frame);
+            }
+            if (shown < created.Count && GUILayout.Button("显示更多创建记录", EditorStyles.miniButton)) _createdLimit += 8;
+
+            var chain = ctx.ObjectIndex.Chain(in item);
+            if (chain.Count <= 1) return;
+            _showChain = EditorGUILayout.Foldout(_showChain, $"同链对象 · {chain.Count - 1} 个（非创建证据）", true);
+            if (!_showChain) return;
+            var count = 0;
+            foreach (var peer in chain)
+            {
+                if (peer.Reference == reference) continue;
+                if (count++ >= _chainLimit) break;
+                BattleDebugOfflineRelations.Draw(in ctx, scope, "同链", peer.Reference, BattleDebugOfflineRelations.ObjectFrame(in peer));
+            }
+            if (chain.Count - 1 > _chainLimit && GUILayout.Button("显示更多同链对象", EditorStyles.miniButton)) _chainLimit += 8;
+        }
+
+        private void ResetDetails()
+        {
+            _detailScroll = Vector2.zero;
+            _showChain = false;
+            _createdLimit = _chainLimit = 8;
+        }
+
+        private void SelectRow(in BattleDebugContext ctx, in BattleDiagnosticRuntimeObject item)
+        {
+            _viewModel.Select(in item);
+            ResetDetails();
+            if (ctx.ObjectIndex != null && ctx.WorkspaceState != null)
+            {
+                _lastOfflineSelection = BattleDebugNavigation.CreateObjectSelection(ctx.WorkspaceState.Scope, item.Reference,
+                    BattleDebugOfflineRelations.ObjectFrame(in item));
+                ctx.WorkspaceState.Select(_lastOfflineSelection);
+            }
+            ctx.RequestRepaint?.Invoke();
+        }
+
         private void SelectAdjacent(in BattleDebugContext ctx, int offset)
         {
             if (!_viewModel.SelectAdjacent(offset)) return;
+            SelectRow(in ctx, _viewModel.Selected.Value);
+            ScrollToSelection();
+        }
+
+        private void ScrollToSelection()
+        {
             var selectedIndex = _viewModel.SelectedIndex;
             if (selectedIndex >= 0)
             {
-                _listScroll.y = Mathf.Max(0f, selectedIndex * 22f - 44f);
+                _listScroll.y = Mathf.Max(0f, selectedIndex * (_lastOfflineSession == null ? 22f : 38f) - 44f);
             }
-            ctx.RequestRepaint?.Invoke();
         }
 
         private bool HasActiveFilter()

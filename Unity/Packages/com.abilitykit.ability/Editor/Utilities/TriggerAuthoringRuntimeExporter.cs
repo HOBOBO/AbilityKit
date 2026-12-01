@@ -295,7 +295,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             TriggerAuthoringValidationContext context,
             SortedDictionary<int, string> strings,
             List<BlackboardInitializationPlan> blackboards,
-            ICollection<TriggerAuthoringDiagnostic> diagnostics)
+            List<TriggerAuthoringDiagnostic> diagnostics)
         {
             TriggerAuthoringTemplateData templateDefinition = null;
             if (trigger.Template != null && context?.Templates != null &&
@@ -333,6 +333,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             }
 
             var compileContext = new RuntimeTriggerCompileContext(module, trigger, scope == 1, blackboards);
+            var expandedDiagnosticsStart = diagnostics.Count;
             var predicate = CompilePredicate(compileContext, condition, path + ".condition", context, strings, diagnostics);
             List<TriggerAuthoringRuntimeActionDto> actionList = null;
             TriggerAuthoringRuntimeExecutionNodeDto executionRoot = null;
@@ -353,6 +354,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             }
             if (executionRoot == null && (actionList == null || actionList.Count == 0))
                 AddError(diagnostics, "TRG2005", path + ".actions", "已启用的触发器必须至少编译出一个行为。");
+            TriggerAuthoringDiagnostic.MarkExpandedNodes(diagnostics, expandedDiagnosticsStart);
 
             var template = CompileTemplate(
                 compileContext,

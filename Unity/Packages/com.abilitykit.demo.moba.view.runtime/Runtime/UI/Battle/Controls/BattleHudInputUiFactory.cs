@@ -31,7 +31,13 @@ namespace AbilityKit.Game.Flow
         public BattleHudInputUi Create(RectTransform root, Canvas canvas, Transform cameraTransform, Action infoClicked, int skillButtonCount)
         {
             if (skillButtonCount <= 0) skillButtonCount = DefaultSkillButtonCount;
+            var slots = new int[skillButtonCount];
+            for (var index = 0; index < slots.Length; index++) slots[index] = index + 1;
+            return Create(root, canvas, cameraTransform, infoClicked, slots);
+        }
 
+        public BattleHudInputUi Create(RectTransform root, Canvas canvas, Transform cameraTransform, Action infoClicked, IReadOnlyList<int> slots)
+        {
             var inputUiRoot = new GameObject("BattleHudInput", typeof(RectTransform));
             inputUiRoot.transform.SetParent(root, worldPositionStays: false);
             inputUiRoot.SetActive(false);
@@ -43,10 +49,14 @@ namespace AbilityKit.Game.Flow
             var moveMapper = new BattleHudMoveInputMapper();
             var skillAimMapper = new BattleHudSkillAimInputMapper();
 
-            var skillViews = new List<SkillButtonView>(skillButtonCount);
-            for (var slot = 1; slot <= skillButtonCount; slot++)
+            var skillViews = new List<SkillButtonView>(slots.Count);
+            for (var index = 0; index < slots.Count; index++)
             {
-                skillViews.Add(CreateSkillButton(inputUiRoot.transform, root, canvas, BattleHudInputLayout.GetSkill(slot)));
+                var slot = slots[index];
+                var layout = BattleHudInputLayout.GetSkill(index + 1);
+                var view = _controls.CreateSkillButton(inputUiRoot.transform, root, canvas, slot, "Skill" + slot, layout.AnchoredPos);
+                view.InputSlot = slot;
+                skillViews.Add(view);
             }
             var infoButton = _controls.CreateInfoButton(
                 inputUiRoot.transform,
@@ -71,13 +81,5 @@ namespace AbilityKit.Game.Flow
                 skillBuffStatusBar);
         }
 
-        private SkillButtonView CreateSkillButton(
-            Transform parent,
-            RectTransform root,
-            Canvas canvas,
-            BattleHudSkillButtonLayoutSpec layout)
-        {
-            return _controls.CreateSkillButton(parent, root, canvas, layout.Slot, layout.Name, layout.AnchoredPos);
-        }
     }
 }

@@ -8,6 +8,93 @@ namespace AbilityKit.Demo.Moba.Tests.Trace;
 public sealed class TraceScopeLifecycleTests
 {
     [Fact]
+    public void Registry_directory_view_cannot_remove_a_live_registration()
+    {
+        using var registry = new TestRegistry();
+        var view = TraceRegistryDirectory.Registries;
+        Assert.False(view is ICollection<TraceTreeRegistryBase>);
+        Assert.False(view is System.Collections.ICollection);
+        Assert.False(TraceRegistryDirectory.Register(registry));
+        Assert.Same(view, TraceRegistryDirectory.Registries);
+
+        Assert.True(TraceRegistryDirectory.Unregister(registry));
+        Assert.True(TraceRegistryDirectory.Register(registry));
+    }
+
+    [Fact]
+    public void Root_stats_count_deep_branches_and_use_root_depth_zero()
+    {
+        const int descendantDepth = 8192;
+        using var registry = new TestRegistry();
+        var root = registry.CreateRoot(1);
+        var unrelated = registry.CreateRoot(9);
+
+        Assert.True(registry.TryGetRootStats(root, out var initial));
+        Assert.Equal(0, initial.MaxDepth);
+        Assert.Equal(1, initial.TotalNodes);
+
+        var parent = root;
+        for (var depth = 1; depth <= descendantDepth; depth++)
+            parent = registry.CreateChild(parent, 2);
+        var shallowSibling = registry.CreateChild(root, 3);
+        Assert.True(registry.End(parent));
+        Assert.True(registry.End(shallowSibling));
+        Assert.True(registry.End(unrelated));
+
+        Assert.True(registry.TryGetRootStats(root, out var stats));
+        Assert.Equal(root, stats.RootId);
+        Assert.Equal(descendantDepth + 2, stats.TotalNodes);
+        Assert.Equal(descendantDepth, stats.ActiveNodes);
+        Assert.Equal(2, stats.EndedNodes);
+        Assert.Equal(descendantDepth, stats.MaxDepth);
+        Assert.False(registry.TryGetRootStats(parent, out _));
+    }
+
+    [Theory]
+    [InlineData(TraceExportOrder.ContextId, new long[] { 20, 40, 50, 90 }, new long[] { 20, 50, 90 })]
+    [InlineData(TraceExportOrder.TreePreOrder, new long[] { 50, 20, 40, 90 }, new long[] { 50, 20, 90 })]
+    public void Export_preserves_order_and_applies_depth_before_node_budget(
+        TraceExportOrder order, long[] fullOrder, long[] shallowOrder)
+    {
+        using var registry = new TestRegistry();
+        var root = registry.CreateRootWithId(50, 1);
+        registry.CreateChildWithId(90, root, 2);
+        var firstChild = registry.CreateChildWithId(20, root, 2);
+        registry.CreateChildWithId(40, firstChild, 3);
+
+        var full = registry.ExportRoot(root, new TraceExportOptions(4, false, true, 0, order));
+        var shallow = registry.ExportRoot(root, new TraceExportOptions(3, false, true, 1, order));
+        var capped = registry.ExportRoot(root, new TraceExportOptions(2, false, false, 1, order));
+
+        Assert.Equal(fullOrder, full.Nodes.Select(node => node.ContextId));
+        Assert.False(full.Truncated);
+        Assert.Equal(shallowOrder, shallow.Nodes.Select(node => node.ContextId));
+        Assert.True(shallow.Truncated);
+        Assert.Equal(shallowOrder.Take(2), capped.Nodes.Select(node => node.ContextId));
+        Assert.True(capped.Truncated);
+        Assert.All(capped.Nodes, node => Assert.Null(node.Metadata));
+    }
+
+    [Fact]
+    public void Export_preorder_handles_a_deep_chain_with_depth_filter_enabled()
+    {
+        const int nodeCount = 8192;
+        using var registry = new TestRegistry();
+        var root = registry.CreateRoot(1);
+        var parent = root;
+        for (var index = 1; index < nodeCount; index++)
+            parent = registry.CreateChild(parent, 2);
+
+        var export = registry.ExportRoot(root, new TraceExportOptions(0, false, false, nodeCount - 2, TraceExportOrder.TreePreOrder));
+
+        Assert.True(export.Truncated);
+        Assert.Equal(nodeCount - 1, export.Nodes.Count);
+        Assert.Equal(root, export.Nodes[0].ContextId);
+        Assert.Equal(parent - 1, export.Nodes[^1].ContextId);
+        Assert.Equal(parent - 2, export.Nodes[^1].ParentId);
+    }
+
+    [Fact]
     public void Effect_service_keeps_context_lineage_when_trace_is_absent()
     {
         using var contexts = new MobaExecutionContextRegistry();

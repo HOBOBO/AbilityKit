@@ -15,7 +15,6 @@
 ## 文档与限制
 
 - [包内导航](Documentation~/README.md)与[使用指南](Documentation~/Usage.md)：阶段输入、结果、失败、槽位和所有权。
-- [局部设计分析](Document/Dataflow数据流处理模块开发设计文档.md)：执行实现与设计依据，保留原有证据日期。
-- [Runtime 源码](Runtime/Core/)与[程序集声明](Runtime/com.abilitykit.dataflow.asmdef)。
+- Runtime 源码：[执行与结果](Runtime/Core/Pipeline/)、[上下文与槽位](Runtime/Core/Context/)、[处理器契约与内置实现](Runtime/Core/Processor/)；[程序集声明](Runtime/com.abilitykit.dataflow.asmdef)。
 
-异形管线不会自动把上阶段输出转换成下阶段输入；只有输出运行时兼容 TInput 才回灌。Execute 会创建处理器数组快照，槽位用 object 保存值；没有“零分配”承诺。
+异形管线不会自动把上阶段输出转换成下阶段输入；只有输出运行时兼容 `TInput` 才回灌。`Execute` 在配置不变时复用处理器数组快照；上下文、处理器和槽位仍可能产生分配，不承诺整条管线零分配。

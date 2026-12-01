@@ -1,21 +1,18 @@
 using System;
-using System.Collections.Generic;
 
 namespace AbilityKit.Diagnostics
 {
     /// <summary>
-    /// 探针管理器
-    /// 提供全局探针访问，支持运行时切换实现
+    /// 提供当前全局探针；替换注册不启动、停止或释放任何探针。
     /// </summary>
     public static class ProfilerHub
     {
-        private static IProfiler _instance;
-        private static readonly object _lock = new();
+        private static volatile IProfiler _instance = NullProfiler.Instance;
 
         /// <summary>
-        /// 当前探针实例
+        /// 无锁读取当前探针；需要让多次操作使用同一实例时，应先保存此引用。
         /// </summary>
-        public static IProfiler Current => _instance ?? NullProfiler.Instance;
+        public static IProfiler Current => _instance;
 
         /// <summary>
         /// 是否启用
@@ -23,26 +20,16 @@ namespace AbilityKit.Diagnostics
         public static bool IsEnabled => Current.IsEnabled;
 
         /// <summary>
-        /// Gets whether the registered EditorProfiler is actively collecting according to its
-        /// current options. This is separate from IsEnabled, which denotes session lifecycle.
+        /// 当前注册的 EditorProfiler 是否允许采集，不等同于会话是否启动。
         /// </summary>
         public static bool IsCollecting => GetEditorProfiler()?.IsCollecting == true;
 
-        static ProfilerHub()
-        {
-            // 默认使用空探针
-            _instance = NullProfiler.Instance;
-        }
-
         /// <summary>
-        /// 设置探针实现
+        /// 向读取方发布新的探针引用；传入空值时恢复空探针，已取得的引用不变。
         /// </summary>
         public static void SetProfiler(IProfiler profiler)
         {
-            lock (_lock)
-            {
-                _instance = profiler ?? NullProfiler.Instance;
-            }
+            _instance = profiler ?? NullProfiler.Instance;
         }
 
         /// <summary>

@@ -28,6 +28,7 @@ namespace AbilityKit.Game.Flow
             }
 
             var configs = assets != null ? _dataSource.LoadConfigs(assets) : null;
+            assets = BattlePresentationAssetOptions.FromHost(ctx.Entry).CreatePresentationLookup(assets);
             return BattlePresentationSessionContext.CreateDefault(configs, null, assets,
                 dataSource: _dataSource);
         }

@@ -41,6 +41,45 @@ public sealed class HotReloadRuntimeTests : IDisposable
         Assert.Equal(1, secondSystem.ExecuteCount);
     }
 
+    [Theory]
+    [InlineData(true, "world services unavailable")]
+    [InlineData(false, nameof(ArgumentNullException))]
+    public void Apply_WhenCandidateSetupCannotUseWorldServices_PreservesCurrentAndAllowsRetry(bool getterThrows, string cause)
+    {
+        var world = new TestWorld("candidate-setup-failure");
+        var currentSystem = new TrackingSystem();
+        var current = new TestEntry(currentSystem);
+        Assert.True(HotReloadRuntime.Apply(world, current, out var firstError), firstError);
+
+        var candidateSystem = new TrackingSystem();
+        var candidateInstalled = false;
+        var candidate = new TestEntry(candidateSystem) { OnInstall = () => candidateInstalled = true };
+        world.GetServicesOverride = () => getterThrows
+            ? throw new InvalidOperationException("world services unavailable")
+            : null!;
+
+        Assert.False(HotReloadRuntime.Apply(world, candidate, out var error));
+        Assert.Contains("candidate setup", error, StringComparison.Ordinal);
+        Assert.Contains(cause, error, StringComparison.Ordinal);
+        world.Systems.Execute();
+        Assert.False(candidateInstalled);
+        Assert.Equal(0, candidateSystem.InitializeCount);
+        Assert.Equal(0, candidateSystem.TearDownCount);
+        Assert.Equal(0, current.UninstallCount);
+        Assert.Equal(0, currentSystem.TearDownCount);
+        Assert.Equal(1, currentSystem.ExecuteCount);
+
+        world.GetServicesOverride = null;
+        Assert.True(HotReloadRuntime.Apply(world, candidate, out var retryError), retryError);
+        world.Systems.Execute();
+        Assert.True(candidateInstalled);
+        Assert.Equal(1, candidateSystem.InitializeCount);
+        Assert.Equal(1, candidateSystem.ExecuteCount);
+        Assert.Equal(1, current.UninstallCount);
+        Assert.Equal(1, currentSystem.TearDownCount);
+        Assert.Equal(1, currentSystem.ExecuteCount);
+    }
+
     [Fact]
     public void Apply_WhenInstallFails_PreservesCurrentFeatureAndEntry()
     {
@@ -79,6 +118,33 @@ public sealed class HotReloadRuntimeTests : IDisposable
         Assert.Equal(0, current.UninstallCount);
         Assert.Equal(1, currentSystem.ExecuteCount);
         Assert.Equal(1, failedSystem.TearDownCount);
+    }
+
+    [Fact]
+    public void Apply_WhenCandidateCleanupAlsoFails_ReportsBothErrorsWithoutCommitting()
+    {
+        var world = new TestWorld("candidate-cleanup-failure");
+        var currentSystem = new TrackingSystem();
+        var current = new TestEntry(currentSystem);
+        Assert.True(HotReloadRuntime.Apply(world, current, out _));
+
+        var candidateSystem = new TrackingSystem
+        {
+            InitializeError = new InvalidOperationException("candidate initialization failed"),
+            TearDownError = new InvalidOperationException("candidate cleanup failed"),
+        };
+        var candidate = new TestEntry(candidateSystem);
+
+        Assert.False(HotReloadRuntime.Apply(world, candidate, out var error));
+        world.Systems.Execute();
+
+        Assert.Contains("candidate initialization failed", error, StringComparison.Ordinal);
+        Assert.Contains("candidate cleanup failed", error, StringComparison.Ordinal);
+        Assert.Equal(1, candidateSystem.TearDownCount);
+        Assert.Equal(0, candidate.UninstallCount);
+        Assert.Equal(0, candidateSystem.ExecuteCount);
+        Assert.Equal(0, current.UninstallCount);
+        Assert.Equal(1, currentSystem.ExecuteCount);
     }
 
     [Fact]
@@ -151,6 +217,31 @@ public sealed class HotReloadRuntimeTests : IDisposable
     }
 
     [Fact]
+    public void Apply_AfterRelease_ReusesTheOriginalExecutionSlot()
+    {
+        var world = new TestWorld(nameof(Apply_AfterRelease_ReusesTheOriginalExecutionSlot));
+        var firstSystem = new TrackingSystem();
+        var first = new TestEntry(firstSystem);
+        Assert.True(HotReloadRuntime.Apply(world, first, out var firstError), firstError);
+        Assert.True(HotReloadRuntime.ReleaseWorld(world, out var releaseError), releaseError);
+
+        var nextSystem = new TrackingSystem();
+        var next = new TestEntry(nextSystem);
+        world.Systems.Add(new TrackingSystem { OnExecute = () => Assert.Equal(1, nextSystem.ExecuteCount) });
+        Assert.True(HotReloadRuntime.Apply(world, next, out var nextError), nextError);
+
+        world.Systems.Execute();
+        world.Systems.TearDown();
+
+        Assert.Equal(0, firstSystem.ExecuteCount);
+        Assert.Equal(1, firstSystem.TearDownCount);
+        Assert.Equal(1, first.UninstallCount);
+        Assert.Equal(1, nextSystem.ExecuteCount);
+        Assert.Equal(1, nextSystem.TearDownCount);
+        Assert.Equal(1, next.UninstallCount);
+    }
+
+    [Fact]
     public void WorldTearDown_AutomaticallyReleasesCurrentHotfix()
     {
         var world = new TestWorld("world-teardown");
@@ -214,6 +305,29 @@ public sealed class HotReloadRuntimeTests : IDisposable
         Assert.Single(error.InnerExceptions);
         Assert.True(HotReloadStaticRegistry.Unregister("failure"));
         Assert.False(HotReloadStaticRegistry.Unregister("failure"));
+    }
+
+    [Fact]
+    public void StaticRegistry_CallbackChangesOnlyAffectNextResetSnapshot()
+    {
+        var removedCount = 0;
+        var addedCount = 0;
+        HotReloadStaticRegistry.Register("removed", () => removedCount++);
+        HotReloadStaticRegistry.Register("update", () =>
+        {
+            HotReloadStaticRegistry.Unregister("removed");
+            HotReloadStaticRegistry.Register("added", () => addedCount++);
+        });
+
+        HotReloadStaticRegistry.ResetAll();
+
+        Assert.Equal(1, removedCount);
+        Assert.Equal(0, addedCount);
+
+        HotReloadStaticRegistry.ResetAll();
+
+        Assert.Equal(1, removedCount);
+        Assert.Equal(1, addedCount);
     }
 
     [Fact]
@@ -281,6 +395,7 @@ public sealed class HotReloadRuntimeTests : IDisposable
 
     private sealed class TrackingSystem : Entitas.IInitializeSystem, Entitas.IExecuteSystem, Entitas.ITearDownSystem
     {
+        public Action? OnExecute { get; init; }
         public Exception? InitializeError { get; init; }
         public Exception? TearDownError { get; init; }
         public int InitializeCount { get; private set; }
@@ -297,6 +412,7 @@ public sealed class HotReloadRuntimeTests : IDisposable
         public void Execute()
         {
             ExecuteCount++;
+            OnExecute?.Invoke();
         }
 
         public void TearDown()
@@ -309,17 +425,19 @@ public sealed class HotReloadRuntimeTests : IDisposable
 
     private sealed class TestWorld : IEntitasWorld
     {
+        private readonly IWorldResolver _services = new TestResolver();
+
         public TestWorld(string id)
         {
             Id = new WorldId(id);
             Contexts = new TestContexts();
             Systems = new Entitas.Systems();
-            Services = new TestResolver();
         }
 
         public WorldId Id { get; }
         public string WorldType => "test";
-        public IWorldResolver Services { get; }
+        public Func<IWorldResolver>? GetServicesOverride { get; set; }
+        public IWorldResolver Services => GetServicesOverride is { } getServices ? getServices() : _services;
         public Entitas.IContexts Contexts { get; }
         public Entitas.Systems Systems { get; }
         public void Initialize() { }

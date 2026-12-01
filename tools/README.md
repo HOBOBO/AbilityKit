@@ -4,7 +4,7 @@
 
 - 查门禁：`./tools/run_test_gate.ps1 -List`。职责、步骤和策略以 [test-gates.json](test-gates.json) 为准；正式验收通过 runner 执行，[局部调试或直接运行步骤不等于门禁通过](../Docs/AbilityKit测试门禁与批量回归规范.md#门禁与手工入口)。
 - 查产物：见 [测试门禁与批量回归规范](../Docs/AbilityKit测试门禁与批量回归规范.md)。本地测试报告统一放 `local/Logs/`。
-- 查 Unity 编辑器工具：全局导航从 `Window/AbilityKit/Hub` 进入；新增和整理菜单、上下文操作、批处理前先读[编辑器工具准入规范](../Docs/design/13-FrameworkCore/09-EditorPlatformConvergence.md#52-编辑器工具准入规范)。
+- 查 Unity 编辑器工具：全局导航从 `Window/AbilityKit/工具中心` 进入；新增和整理菜单、上下文操作、批处理前先读[编辑器工具准入规范](../Docs/design/13-FrameworkCore/09-EditorPlatformConvergence.md#52-编辑器工具准入规范)。
 - 查框架设计：从 [设计文档总索引](../Docs/design/00-index.md) 进入，不在工具索引维护架构副本。
 - 查仓库结构：`python -X utf8 tools/check_repo_structure.py --strict`，检查共享文档与计划、包总索引及包维护指引的 UTF-8、本地链接，并报告散落产物（Python 3.10+、Git，不运行测试、不移动文件）。文档分工与模板见[文档体系与维护规范](../Docs/design/10-EngineeringQuality/20-DocumentationSystemStandard.md)。
 - 提交前查本地文件：`python -X utf8 tools/check_repo_structure.py --strict --staged-outputs`，检查新增或修改的暂存运行产物，以及误暂存的 `local/tools/` 文件。运行结果不入库；有消费者的基线放在对应的 `Fixtures/` 或 `TestData/`，保留更新方式。此命令不安装 hook 或接入 CI。
@@ -105,6 +105,10 @@ python -X utf8 tools/run_moba_training_rollout.py `
 
 回复包含 `version: 1` 和 `ok`。请求错误返回 `error.code` 和 `error.message`；帧观察包含 `terminated`（战斗结束）和 `truncated`（达到步数上限），任何一个为真后需重新 `reset`。
 
+每个技能槽返回 `remainingCooldownMs`、`combatGatePassed`（以及可空的 `combatBlockReason`）和 `castStartConflict`。`castStartConflict` 只表示观察帧按槽位生效技能启动新施法是否与在途施法冲突；不涵盖对已有实例的输入，也不保证下一帧的目标、资源或其它检查通过。脚本在有冲突时不主动提交新施法，仍兼容未提供该字段的旧 Console。成功推进的帧用 `skillInputOutcome` 回报技能输入是否已处理及可空的 `rejectionCode`；无技能输入时为 `null`。已识别的玩法拒绝仍推进一帧，训练报告单独统计 `skillInputRejections`。`input_dispatch_failed` 或 `frame_not_completed` 不返回帧观察，必须 `reset`，不会记作截断。
+
+例如，目标查询正常执行却未找到可施法的目标时，`skillInputOutcome` 返回 `handled: false`、`rejectionCode: "skill.cast.noEligibleTarget"`，回合继续。所需查询服务缺失或请求/选中的目标实体无法解析时，仍不将 `skill.cast.targetMissing` 当作玩法拒绝。
+
 #### MOBA 小型策略实验
 
 构建同一份 Console 后运行（`--output-dir` 必须尚不存在）：
@@ -152,6 +156,8 @@ python -B -X utf8 tools/train_moba_policy.py --suite reward-sweep --training-run
 - 用新站位和种子在古拉加斯、卡尔萨斯对局中选择权重：相对 `1.0`，敌方平均可见掉血至少多 1 个百分点，且每个站位与对手组合的己方平均可见掉血最多多 3 个百分点。选择输出增益最大的合格权重，同分取较低权重；没有合格项就保留 `1.0`。
 - 写入 `selection.json` 后才跑另一组站位和种子，加入未参与训练或选权重的拉克丝，只复核选定策略和 `1.0`，不再调参。同一场景、种子和策略相同则复用真实采样，不把重复计分当作独立对局。`reward-sweep.json` 记录训练样本哈希、去重后的策略数和两阶段结果。
 
+每个实际采样阶段逐局追加 `<阶段>-attempts.ndjson`。已完成局保存原始得分行，失败局保存场景、种子、策略、错误，以及可用的失败帧和动作。若 Console 明确报告帧未提交，下一局先 `reset`，不重试坏帧；进程或协议异常直接停止。阶段只要有失败局就不汇总，不从不完整样本选择或验收策略。留出采样失败时，已有 `selection.json` 仍只是验证阶段选择，不是评测通过；完整结果以 `reward-sweep.json` 为准。
+
 要比较主动进攻，在同一命令加 `--include-offense`。它在既有训练站位和种子上补采 `basic-attack`（只普攻）与 `skill-basic-attack`（射程内技能就绪时优先尝试技能，否则尝试射程内普攻）。两者都只接近到普攻距离；普攻 ID 和距离取自随包配置，槽位由开局观测按 ID 解析，通过原有 `skill` 输入提交。客户端只判断观察到的冷却和配置距离，不判断能否实际释放或命中。
 
 开启后，同一套七个候选用于 `1.0` 和其余权重，验证和留出用不同于上一批的新站位与种子。补采记录在 `offense-training.json`；每局 `basicAttackSubmissions` 是普攻输入数，计入 `skillSubmissions` 总数。报告额外列出两种距离上下文的各候选训练均值。不加此参数时，候选和验证设置均保持不变。
@@ -159,6 +165,8 @@ python -B -X utf8 tools/train_moba_policy.py --suite reward-sweep --training-run
 再加 `--include-kiting` 可测试横移走 A（`kite-strafe`）和后撤走 A（`kite-retreat`）。两者都沿用技能优先、射程内补普攻；提交攻击时停步，未提交时在普攻范围外接近，范围内分别横移或在低于普攻距离的 85% 时后撤。`inRangeKitingMoveFrames` 记录未提交攻击、又在普攻范围内发送移动的帧数。该模式使用新验证和留出设置；完整跑通时 `kitingVsStationary` 直接比较走 A 与不走位的技能／普攻轮换，不影响选权重规则。
 
 当前 Console 的完整走 A 扫描可能因投射物退出触发伤害时缺失 `ResourceContainer` 而停止。失败局不会按正常结束或步数截断计分，也不会据此生成选权重结果。不启用 `--include-kiting` 的模式不受该实验改动影响。
+
+在 `--include-offense` 基础上可单独加 `--include-edge-strafe`，不需要 `--include-kiting`。它将 `kite-strafe-edge` 加入候选：技能与普攻选择、射程外接近均沿用 `skill-basic-attack`；只在无攻击输入、距离不超过自身有效普攻射程的 98%、且对手至少有一个已知普攻槽但没有任何已知普攻同时处于射程内且冷却为零时横移。普攻策略和统计使用双方当前帧技能槽的 `effectiveCastRange`（经生效技能、Flow 和修饰器解析）；仅旧 Console 不提供该字段时回退到随包技能表。射程是观察值，不保证下一帧目标合法。此候选仍要求 Console 提供 `castStartConflict`。验证和留出沿用走 A 站位、种子，`reward-sweep.json` 的 `edgeStrafeVsStationary` 分别列出与 `skill-basic-attack` 的两阶段配对结果。此选项不改变游戏内 AI。
 
 ## 文档与导出工具
 

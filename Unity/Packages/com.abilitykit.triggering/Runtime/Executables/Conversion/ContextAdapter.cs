@@ -17,12 +17,12 @@ namespace AbilityKit.Triggering.Runtime.Executable
         private static int _idCounter = 0;
 
         /// <summary>
-        /// 将旧上下文适配为 ActionContext
-        /// 支持：
-        /// 1. 已经是 ActionContext 的直接返回
-        /// 2. ExecCtx<T> 结构体（反射提取字段）
-        /// 3. 其他 object 类型（创建空上下文）
+        /// 将旧上下文适配为 <see cref="ActionContext"/>。
         /// </summary>
+        /// <remarks>
+        /// 已是 <see cref="ActionContext"/> 时原样返回；对 <c>ExecCtx&lt;TCtx&gt;</c> 通过反射读取服务字段。
+        /// 其他类型或空值返回仅设置实例标识的上下文。
+        /// </remarks>
         public static ActionContext Adapt(object oldCtx)
         {
             if (oldCtx is ActionContext ctx)

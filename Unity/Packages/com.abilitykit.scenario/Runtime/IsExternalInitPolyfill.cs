@@ -1,11 +1,9 @@
-// 仅在 .NET 5 以下的运行时（Unity 的 .NET Standard 2.1）里提供 IsExternalInit。
-// .NET 镜像（net10.0）自带该类型，guard 会跳过本文件，避免 CS0436 冲突。
 #if !NET5_0_OR_GREATER
-using System;
-
 namespace System.Runtime.CompilerServices
 {
-    /// <summary>C# 9.0 init 访问器在 .NET Standard 2.1 下的 polyfill（internal，仅程序集内可见）。</summary>
+    /// <summary>
+    /// 为未提供 IsExternalInit 的目标补齐 init 访问器所需的编译类型；仅本程序集可见。
+    /// </summary>
     internal static class IsExternalInit { }
 }
 #endif

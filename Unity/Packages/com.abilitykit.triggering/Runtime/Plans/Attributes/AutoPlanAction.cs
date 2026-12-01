@@ -14,15 +14,20 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     public interface IAutoPlanActionRegistration
     {
+        /// <summary>
+        /// 向指定的动作注册表登记生成的动作绑定。
+        /// </summary>
         void Register(ActionRegistry actions, IWorldResolver services);
     }
 
     /// <summary>
-    /// 自动 Plan Action 的基类
-    /// 用户只需继承此类并实现抽象方法，框架自动完成注册
+    /// 提供计划动作的模块注册及参数解析入口。
     /// </summary>
+    /// <remarks>
+    /// 模块注册时优先使用生成的 <see cref="IAutoPlanActionRegistration"/>，未提供时走基类注册路径。
+    /// </remarks>
     /// <example>
-    /// // 用户只需要写这一个文件：
+    /// <code>
     /// public sealed class GiveDamageAction : AutoPlanAction
     /// {
     ///     public float DamageValue { get; private set; }
@@ -31,17 +36,18 @@ namespace AbilityKit.Triggering.Runtime.Plan
     ///     protected override string ActionId => "give_damage";
     ///     protected override int Order => 10;
     ///
-    ///     public override void ParseFrom(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
+    ///     public override void ParseFrom(Dictionary&lt;string, ActionArgValue&gt; namedArgs, ExecCtx&lt;IWorldResolver&gt; ctx)
     ///     {
     ///         DamageValue = ResolveFloat(namedArgs, "damage_value", 0);
     ///         DamageType = (DamageType)ResolveInt(namedArgs, "damage_type", 0);
     ///     }
     ///
-    ///     public override void Execute(object triggerArgs, ExecCtx<IWorldResolver> ctx)
+    ///     public override void Execute(object triggerArgs, ExecCtx&lt;IWorldResolver&gt; ctx)
     ///     {
     ///         // 业务逻辑
     ///     }
     /// }
+    /// </code>
     /// </example>
     public abstract class AutoPlanAction : IPlanActionModule
     {
@@ -56,7 +62,7 @@ namespace AbilityKit.Triggering.Runtime.Plan
         protected virtual int Order => 0;
 
         /// <summary>
-        /// 从具名参数字典解析属性值（子类必须重写）
+        /// 从具名参数字典解析属性值；默认不做处理，需读取参数的动作可重写。
         /// </summary>
         public virtual void ParseFrom(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx) { }
 

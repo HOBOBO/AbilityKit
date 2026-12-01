@@ -2,10 +2,6 @@
   "name": "AbilityKit.Protocol.Editor",
   "rootNamespace": "AbilityKit",
   "references": [
-    "AbilityKit.Core",
-    "AbilityKit.Protocol",
-    "AbilityKit.World.Snapshot",
-    "AbilityKit.World.NetworkFragments",
     "AbilityKit.Editor.Platform"
   ],
   "includePlatforms": [

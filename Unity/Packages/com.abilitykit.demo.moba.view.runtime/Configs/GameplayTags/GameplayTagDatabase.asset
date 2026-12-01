@@ -9,7 +9,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 0}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: fc51aee34850c8741949b4a3f57291f7, type: 3}
+  m_Script: {fileID: 11500000, guid: 74607c86b8a044a44a467683cfea8788, type: 3}
   m_Name: GameplayTagDatabase
   m_EditorClassIdentifier: 
   legacyTags: []

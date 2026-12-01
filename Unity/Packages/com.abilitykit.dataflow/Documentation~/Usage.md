@@ -1,9 +1,9 @@
 # Dataflow 使用指南
 
 > 文档类型：使用指南
-> 适用范围：`com.abilitykit.dataflow` 0.1.0，2026-11-25 Runtime 与 .NET 10 镜像
-> 核校状态：部分核校；同步执行、槽位、结果和实例所有权已对照源码；局部 E3 见第 6 节
-> 事实基线：2026-11-25
+> 适用范围：`com.abilitykit.dataflow` 0.1.0，Runtime 与 .NET 10 镜像
+> 核校状态：部分核校；已对照执行快照、部分输出与所有权，验证范围见第 6 节
+> 事实基线：2026-11-27
 
 ## 1. 目标与前置条件
 
@@ -62,18 +62,20 @@ internal static class Program
 
 ## 3. 阶段输入与结果判读
 
-每个阶段共享同一组泛型。仅当某次输出 `is TInput` 时才把它作为下一阶段输入；`Request -> Result` 这样的异形管线通常每阶段仍读原 Request，需要领域 Context 或 typed slot 显式传递中间 Result。本包不是每阶段改变泛型的类型链。
+每个阶段共享同一组泛型。仅当某次输出 `is TInput` 时才把它作为下一阶段输入；不匹配（包括 `null`）时沿用当前输入，不一定是最初输入。`Request -> Result` 若始终不匹配，每阶段都读原 Request，需要领域 Context 或 typed slot 显式传递中间 Result。本包不是每阶段改变泛型的类型链。
 
 | 执行结果 | 含义与调用者责任 |
 | --- | --- |
 | `IsSuccess` | 未中断且无错误；空管线也成功，Output 为 default、ProcessedCount 为 0 |
-| `IsAborted` | Context 请求中断；末阶段中断同样返回 Aborted，保留该阶段输出并计入完成数量 |
-| `HasError` | 阶段抛异常；`Error` 和 `FailedProcessorIndex` 定位失败；若该阶段的 `Name` 无法取得，`FailedProcessorName` 为 null。保留最后一个完整阶段的输出和已完成数量 |
-| 预先已 Abort | 不执行阶段，返回 Aborted(default, 0) |
+| `IsAborted` | 阶段设置中断并正常返回时，仍保留该阶段输出并计入完成数量；末阶段也一样 |
+| `HasError` | 读取 `Name` 或执行 `Process` 抛错时，保留最后一个完整阶段的输出（没有则为 `default`）及完成数量。`FailedProcessorIndex` 是本次顶层快照的零基索引，`Name` 未取得时 `FailedProcessorName` 为 null |
+| 预先已 Abort | 不执行阶段，即使是空管线也返回 `Aborted(default, 0)` |
 
-先检查状态，再消费 Output；中断和错误结果可能包含有用的部分输出，但不代表业务已经成功。基础 `DataflowProcessor` 的 before/process/after 钩子若抛错，该阶段不算完成；已发生的输入对象或 Context 副作用不会撤销。`ProcessedCount` 统计顶层阶段，组合处理器内部执行数不单独展开。
+没有异常的结果（含 `default(DataflowResult<T>)`、成功和中断）不报告失败阶段：`FailedProcessorIndex` 为 `-1`，`FailedProcessorName` 为 `null`。默认结果等同于成功完成零个阶段。
 
-传 null Context 时创建基础 `DataflowContext`；需要领域状态的管线应显式传对应类型，不能依赖此兜底。配置 API 的参数校验可直接抛出；`Execute` 的阶段异常封装不代表所有 API 都不抛异常。
+先检查状态，再消费 Output；中断和错误的部分输出不代表业务成功。阶段先 `Abort` 再抛错时，执行结果是 Failure，Context 仍保留中断标记。基础 `DataflowProcessor` 的 before/process/after 钩子若抛错，该阶段不算完成；已发生的输入对象或 Context 副作用不会撤销。对引用类型，保留的是返回的对象引用，不是对象的历史状态。`ProcessedCount` 只统计完整返回的顶层阶段；组合处理器内抛错时，部分输出仍来自上一个完整的顶层阶段。
+
+传 null Context 时创建基础 `DataflowContext`；需要领域状态的管线应显式传对应类型，不能依赖此兜底。配置参数校验可直接抛出；自定义 Context 的首次 `IsAborted` 检查也在执行循环的异常捕获外。
 
 ## 4. 槽位、清理与共享
 
@@ -85,14 +87,14 @@ internal static class Program
 
 ## 5. 配置、扩展与故障定位
 
-Execute 开始时 `_processors.ToArray()` 固定本次顶层列表。`AddProcessors` 会先验证全部参数再追加；Clone 和 Builder.Build 复制列表结构，但共享 Processor 实例。Composite 构造时复制输入数组，内部按相同的兼容回灌原则执行，观察 Abort 后停止；它不提供嵌套失败诊断树。
+`Execute` 在预先中断检查通过后固定本次顶层处理器列表；首次使用或配置变更后按需创建数组快照，配置不变时复用。在同一线程上，回调增删列表只影响之后的调用，包括回调发起的嵌套执行，不改变外层已持有的快照。`AddProcessors` 先验证全部参数再追加；`Clone` 和 `Builder.Build` 复制列表结构，但共享 Processor 实例和其中的闭包。`CompositeProcessor` 也只复制构造数组，内部按相同原则回灌，并在调用下一个子处理器前检查 Abort。
 
-配置列表无并发同步，不应一边 Execute 一边修改配置。执行快照不等于安全热更；共享运行必须保证 Processor 无跨执行可变状态，并为每次执行提供独立 Context/输入。需要发布新配置时由宿主构建新管线并明确切换边界。
+配置列表无并发同步，不要从另一线程在执行或构建时修改它。并发共享管线时，处理器及闭包须可安全并发，可变输入和 Context 须隔离；同线程嵌套也要求处理器可重入并使用独立 Context。需要发布新配置时，由宿主先构建新管线并在明确的边界切换引用。
 
 常见问题：第二次执行直接中断，先检查是否 Reset；异形阶段丢中间值，检查是否通过 Context 传递；默认值重复创建，检查是否需要先显式 SetData；失败输出为空，确认失败前是否有完整阶段。没有自动事务回滚、阶段耗时统计或跨平台数值确定性承诺。
 
 ## 6. 验证范围与关联文档
 
-2026-11-25 对照 [Pipeline](../Runtime/Core/Pipeline/DataflowPipeline.cs)、[Result](../Runtime/Core/Pipeline/DataflowResult.cs)、[Context](../Runtime/Core/Context/DataflowContext.cs)、[Slots](../Runtime/Core/Context/DataflowSlots.cs)和[通用处理器](../Runtime/Core/Processor/CommonProcessors.cs)。同源 .NET suite 与本页完整示例的本次结果由仓库 D4 记录持有，证据限 E0 与局部 E3，不等于完整 gate、Unity、性能预算或独立发布通过。
+本页契约对照 [Pipeline](../Runtime/Core/Pipeline/DataflowPipeline.cs)、[Result](../Runtime/Core/Pipeline/DataflowResult.cs)、[Context](../Runtime/Core/Context/DataflowContext.cs)、[Slots](../Runtime/Core/Context/DataflowSlots.cs)和[通用处理器](../Runtime/Core/Processor/)。同源 .NET 测试覆盖嵌套配置快照、默认及无异常结果的诊断值，以及组合处理器中断后抛错时的部分输出。此验证不覆盖 Unity 安装或性能。
 
-内部分析见[局部设计](../Document/Dataflow数据流处理模块开发设计文档.md)，新接入以本页操作契约为入口；返回[文档导航](README.md)。
+返回[文档导航](README.md)。

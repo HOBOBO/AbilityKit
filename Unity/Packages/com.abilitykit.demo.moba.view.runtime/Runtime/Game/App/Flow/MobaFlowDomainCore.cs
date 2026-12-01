@@ -185,6 +185,7 @@ namespace AbilityKit.Game.Flow
             _activeRoot == MobaRootState.Battle ? _activeBattle : (MobaBattleState?)null,
             _exitCoordinator.IsPending, _isFaulted);
         public string CurrentBattleProfileId => _activeAssembly.ProfileId;
+        internal BattlePresentationAssetOptions PresentationAssets => _activeAssembly.PresentationAssets;
         public int CurrentGameplayId => _gameplayPresentation.GameplayId;
         public IReadOnlyList<string> CurrentSessionModuleIds => _activeAssembly.SessionModuleIds;
         public bool IsFaulted => _isFaulted;

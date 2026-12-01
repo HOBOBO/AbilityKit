@@ -33,13 +33,16 @@
 > 目的：让第一次接手的人能快速定位关键文件。
 
 - `Runtime/Core/Pipeline`
+  - `IAbilityPipeline.cs`、`IAbilityPipelineRun.cs`、`IPipelineRunControl.cs`：管线定义、单次运行与调试控制契约。
+  - `IAbilityPipelineExtensionPoint.cs`：阶段边界回调，与执行入口放在一起。
   - `AbilityPipeline.cs`：定义、阶段管理、`Start` / `AttachRun` 与宿主的 Context 释放契约。
   - `AbilityPipeline.Run.cs`：私有 `Run` 的推进、阶段转换、终态通知与清理。
   - `AbilityPipeline.Debug.cs` / `AbilityPipeline.Run.Debug.cs`：分别投影定义图与运行诊断状态，不另起执行路径。
 
-- `Runtime/Interface`：管线、Run、阶段与 Context 等公开接口。
-- `Runtime/Phase`：阶段基类、复合阶段和并行、条件、序列等实现。
-- `Runtime/Debug`：观测钩子、诊断数据和 Trace。
+- `Runtime/Context`：上下文接口和抽象基类。
+- `Runtime/Config`：管线配置与阶段配置契约。
+- `Runtime/Phase/Core`：阶段契约、运行实例工厂与基础实现。复合、条件和计时阶段分别位于 `Runtime/Phase` 下的对应目录。
+- `Runtime/Debug`：观测钩子和诊断数据；追踪接口与记录模型位于 `Runtime/Debug/Trace`。
 
 - `Runtime/Graph`
   - `PipelineGraph`：Sequence/Parallel/Conditional 等阶段组合 DSL
@@ -50,7 +53,7 @@
 
 ## 关键类型与职责
 
-> 说明：以下类型主要位于 `Runtime/Ability/Share/Pipeline`。
+> 说明：按上面的职责索引定位类型；文件移动不改变 `AbilityKit.Pipeline` 的命名空间或程序集边界。
 
 ### `IAbilityPipeline<TCtx>`
 

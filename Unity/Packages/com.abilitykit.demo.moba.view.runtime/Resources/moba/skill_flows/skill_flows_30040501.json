@@ -7,6 +7,7 @@
   "QueueRecastInFlight": false,
   "ContinueThroughControl": false,
   "PreserveCharacterCastContext": false,
+  "UseCommitCooldownFactor": false,
   "RequiredBuffQualificationId": 0,
   "Phases": [
     {
@@ -36,10 +37,12 @@
       "PhaseId": "veigar_r_cast",
       "Timeline": {
         "DurationMs": 1583,
-        "RecoveryStartMs": 250,
+        "RecoveryStartMs": -1,
+        "CastGateTagTemplateId": 0,
+        "CastGateEndMs": 0,
         "Events": [
           {
-            "AtMs": 0,
+            "AtMs": 292,
             "EffectId": 30040501,
             "ExecuteMode": 0,
             "AbortOnFailure": false,

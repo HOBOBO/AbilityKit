@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -9,7 +10,8 @@ namespace AbilityKit.Battle.SearchTarget
     /// 持有一次目标 ID 查询结果的池化租约，调用方负责释放。
     /// </summary>
     /// <remarks>
-    /// 归还后不得再使用此对象引用；对象可能被下一次租约复用，旧引用不能区分新旧租约。
+    /// 实例归还后、再次租出前，访问结果会抛出 <see cref="ObjectDisposedException"/>。
+    /// 实例复用后旧引用不能区分新旧租约，不得再访问或归还旧引用。
     /// 读取、枚举、清空和复制都不得与释放并发。
     /// </remarks>
     public sealed class SearchResult : IDisposable
@@ -17,7 +19,7 @@ namespace AbilityKit.Battle.SearchTarget
         internal readonly List<EntityId> MutableIds = TargetingPool.CreateEntityIdList();
 
         private int _poolLeaseState;
-        private ResultIdView _idsView;
+        private ResultIdView? _idsView;
 
         internal SearchResult()
         {
@@ -66,6 +68,7 @@ namespace AbilityKit.Battle.SearchTarget
         /// <summary>
         /// 清空调用方的列表并按当前顺序复制结果；副本可独立于租约保存。
         /// </summary>
+        /// <param name="results">调用方提供的非空目标列表。</param>
         public void CopyTo(List<EntityId> results)
         {
             ThrowIfReleased();
@@ -120,6 +123,9 @@ namespace AbilityKit.Battle.SearchTarget
             }
         }
 
+        /// <summary>
+        /// 封装单次租约的只读列表视图，允许归还时切断底层引用。
+        /// </summary>
         private sealed class ResultIdView : IReadOnlyList<EntityId>
         {
             private IReadOnlyList<EntityId> _ids;

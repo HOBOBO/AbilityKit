@@ -8,11 +8,28 @@ import threading
 from pathlib import Path
 
 
+class MobaTrainingRequestError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
 class MobaTrainingClient:
-    def __init__(self, console_dll, server_log, match_config=None, timeout=30):
+    def __init__(self, console_dll, server_log, match_config=None, timeout=30, *, enemy_movement_model=None,
+                 enemy_movement_teacher=False):
         command = ["dotnet", str(console_dll.resolve()), "--training-stdio"]
         if match_config is not None:
             command.append(str(match_config.resolve()))
+        if enemy_movement_model is not None:
+            if enemy_movement_teacher:
+                raise ValueError("Enemy movement inference and teacher capture are mutually exclusive")
+            metadata, model = enemy_movement_model
+            command.extend(["--enemy-movement-model", str(metadata.resolve()), str(model.resolve())])
+        if enemy_movement_teacher:
+            command.append("--enemy-movement-teacher")
+        self.enemy_movement_teacher = enemy_movement_teacher
+        self.last_enemy_movement_sample = None
+        self.last_enemy_movement_teacher_status = None
         self._timeout = timeout
         self._server_log = server_log
         self._responses = queue.Queue()
@@ -46,14 +63,22 @@ class MobaTrainingClient:
             raise RuntimeError("Unsupported Console training protocol version")
         if reply.get("ok") is not True:
             details = reply.get("error", {})
-            raise RuntimeError(f"{details.get('code')}: {details.get('message')}")
+            raise MobaTrainingRequestError(details.get("code"), details.get("message"))
         return reply
 
     def reset(self, seed, max_steps):
+        self.last_enemy_movement_sample = None
+        self.last_enemy_movement_teacher_status = None
         return self._request({"op": "reset", "seed": seed, "maxSteps": max_steps})["observation"]
 
     def step(self, action):
-        return self._request({"op": "step", "action": action})["observation"]
+        self.last_enemy_movement_sample = None
+        self.last_enemy_movement_teacher_status = None
+        reply = self._request({"op": "step", "action": action})
+        if self.enemy_movement_teacher:
+            self.last_enemy_movement_sample = reply["enemyMovementTeacher"]
+            self.last_enemy_movement_teacher_status = reply["enemyMovementTeacherStatus"]
+        return reply["observation"]
 
     def __enter__(self):
         return self
@@ -87,7 +112,8 @@ def health_reward(before, after):
 def baseline_action(observation, skill_slot):
     player, opponent = observation["player"], observation["opponent"]
     skill = next((item for item in player["skills"] if item["slot"] == skill_slot), None)
-    if skill is None or skill["remainingCooldownMs"] > 0:
+    if (skill is None or skill["remainingCooldownMs"] > 0 or not skill.get("combatGatePassed", True)
+            or skill.get("castStartConflict", False)):
         return {}
     aim = opponent["position"]
     direction = {axis: aim[axis] - player["position"][axis] for axis in ("x", "y", "z")}

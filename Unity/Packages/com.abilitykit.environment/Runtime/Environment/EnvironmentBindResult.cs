@@ -11,20 +11,28 @@ namespace AbilityKit.EnvironmentModel
 /// </summary>
 public sealed class EnvironmentBindResult<THandle>
 {
-    /// <summary>空结果（未绑定任何实体）。</summary>
+    /// <summary>
+    /// 空结果（未绑定任何实体）。
+    /// </summary>
     public EnvironmentBindResult() { }
 
-    /// <summary>以给定的别名 → handle 映射构造绑定结果。</summary>
+    /// <summary>
+    /// 以给定的别名 → handle 映射构造绑定结果。
+    /// </summary>
     public EnvironmentBindResult(IReadOnlyDictionary<string, THandle> handles)
     {
         Handles = handles ?? throw new ArgumentNullException(nameof(handles));
     }
 
-    /// <summary>别名 → handle。键大小写不敏感。</summary>
+    /// <summary>
+    /// 别名 → handle。键大小写不敏感。
+    /// </summary>
     public IReadOnlyDictionary<string, THandle> Handles { get; init; } =
         new Dictionary<string, THandle>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>按别名取 handle。未命中时返回 false，<paramref name="handle"/> 为 default。</summary>
+    /// <summary>
+    /// 按别名取 handle。未命中时返回 false，<paramref name="handle"/> 为 default。
+    /// </summary>
     public bool TryGetHandle(string alias, [MaybeNullWhen(false)] out THandle handle) => Handles.TryGetValue(alias, out handle);
 }
 }

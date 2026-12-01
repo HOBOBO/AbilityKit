@@ -14,9 +14,13 @@
 
 **按 ID 绑定或执行配置。** 调用一次 `TryGetRecordByTriggerId`，从同一条 `Record` 读取事件、`Scope`、`Plan` 和 `ExecutionRoot`。无执行根时走扁平计划路径（订阅时使用 `RegisterPlan`）；有执行根时按执行树路径装配，不回退到其他同 ID 记录的根。直接加载的 `Records` 保留原始行和顺序；同 ID 最后一条为生效记录。`TryGetExecutionRootByTriggerId` 仍保留直接加载时的历史行为，可能返回早先的非空根，不能与 `TryGetPlanByTriggerId` 拼装规则。
 
+**替换数据库不会重绑事件。** 载入或合并只更新数据库内的记录。已绑定的 Runner 回调不会自动改用新计划；决定切换时，由注册方释放自己持有的旧句柄，再按新生效记录绑定。若只按 ID 显式执行，不需要为此创建事件订阅。
+
 **按生效记录合并。** `MergeFrom` 对源库和目标库都按同 ID 的最后一条取值，但不修改源库。目标库合并后每个 ID 只有一条记录：已有 ID 保持首次出现的位置，新 ID 按在源库中首次出现的顺序追加。`replaceExisting` 只决定是否用源库记录覆盖目标库同 ID 的记录；覆盖替换整条记录，新记录无根就清除旧根。字符串和黑板初始化配置继续沿用各自的合并规则。
 
 **可选加载诊断。** 宿主用 `TriggeringDiagnosticCollector.RecordLoadDiagnostic` 记录 `PlanLoad` 事件，按 `LoadErrors`、`LoadWarnings`、`LoadInfos` 读取累计计数；既有计数快照不受后续记录或清空影响。JSON 宿主可显式调用 `TriggerPlanJsonDiagnosticAdapter.RecordTo(collector, diagnostics)`，按原顺序保留来源、路径、消息与严重度文本；未知 JSON 严重度计为提示。收集器不是加载器或校验器，不改变严格／宽松加载的结果，也不是即时规则运行的前置依赖。
+
+**可选的内容版本复用。** 宿主可为一份重复装配的发布聚合包持有一个 `TriggerPlanJsonDatabase.RuntimeContentRevisionCache`，传给 `Load(ITextLoader, string, RuntimeContentRevisionCache)`。加载器仍须每次返回当前内容；只有默认 JSON 设置下成功装配的运行时文档，才可按精确文本复用原 `ContentRevision`。缓存最多保存一个不超过 2097152 个 UTF-16 代码单元的文本及其摘要，不保存 DTO、计划、Cue 或世界服务。源文档、自定义 JSON 设置、超限文档及原有入口不复用；解析和 Cue 装配失败不会发布存储或版本。宿主通过丢弃缓存实例结束其生命周期，仍负责资源更新、合库和运行准入。
 
 **显式校验已加载的计划。** 从候选库的同一条生效记录读取 `EventId`、`Plan` 和 `ExecutionRoot`，构造 `TriggerPlanEntry<object>`；诊断来源和位置由宿主提供。用 `TriggerPlanValidation.ValidateRuntimeBoundary(entries)` 查看结果，或用 `ThrowIfInvalidRuntimeBoundary(entries)` 拒绝错误。校验不改写数据库，也不自动回滚：若要保留当前生效库，先在独立候选库完成加载、覆盖和校验，通过后再由宿主切换。运行边界校验不隐式承接旧包装器的开发或 UGC 策略；需要更严格检查时显式装配相应校验器和上下文。
 

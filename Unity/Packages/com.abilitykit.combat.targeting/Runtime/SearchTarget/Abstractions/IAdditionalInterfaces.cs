@@ -1,3 +1,4 @@
+#nullable enable annotations
 namespace AbilityKit.Battle.SearchTarget
 {
     /// <summary>
@@ -5,6 +6,9 @@ namespace AbilityKit.Battle.SearchTarget
     /// </summary>
     public interface ITargetMapper<T>
     {
+        /// <summary>
+        /// 尝试映射已入选的目标；返回失败时不输出该项，也不额外补选。
+        /// </summary>
         bool TryMap(SearchContext context, EntityId id, out T result);
     }
 
@@ -13,7 +17,13 @@ namespace AbilityKit.Battle.SearchTarget
     /// </summary>
     public interface IEntityIdSet
     {
+        /// <summary>
+        /// 按集合实现定义的成员语义判断句柄是否存在。
+        /// </summary>
         bool Contains(EntityId id);
+        /// <summary>
+        /// 获取集合的当前成员数。
+        /// </summary>
         int Count { get; }
     }
 
@@ -22,6 +32,9 @@ namespace AbilityKit.Battle.SearchTarget
     /// </summary>
     public interface IEntityKeyProvider
     {
+        /// <summary>
+        /// 返回用于排序或集合比较的键；同一查询中应保持稳定，等价实体应使用同一键。
+        /// </summary>
         ulong GetKey(EntityId id);
     }
 
@@ -96,7 +109,7 @@ namespace AbilityKit.Battle.SearchTarget
         /// <param name='ruleIndex'>首个拒绝候选的规则索引，其他决定为负一。</param>
         /// <param name='ruleName'>拒绝规则的类型名，其他决定为空引用。</param>
         /// <param name='primaryScore'>合格候选的首项评分；没有排序项或未合格时为空。</param>
-        void OnDecision(EntityId id, SearchCandidateDecision decision, int ruleIndex, string ruleName,
+        void OnDecision(EntityId id, SearchCandidateDecision decision, int ruleIndex, string? ruleName,
             float? primaryScore);
     }
 }

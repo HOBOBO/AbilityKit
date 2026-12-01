@@ -2,8 +2,8 @@
 
 > 文档类型：Canonical 设计（Targeting 跨模块边界）
 > 事实基线：2026-08-16
-> 文档版本：v3.3
-> 核校状态：部分核校；2026-11-25 补包内接入与局部验证，历史主体与项目调用证据保留原事实基线。
+> 文档版本：v3.4
+> 核校状态：2026-11-27 局部核校查询装配、排序及租约；历史项目调用和确定性证据未重验。
 >
 > 本文面向技能系统接入者、战斗逻辑开发者和 Targeting 扩展维护者，说明 `com.abilitykit.combat.targeting` 解决什么问题、如何把业务需求拆成查询，以及各扩展点的职责和运行边界。阅读使用部分不要求了解引擎内部池化实现；开发自定义 Provider、Rule、Scorer 或 Selector 时，再继续阅读执行、所有权和性能章节。
 
@@ -15,7 +15,7 @@
 
 2026-11-25 核对当前基础几何 API：只有 CircleShapeRule / SectorShapeRule，距离评分为 DistanceToEntityScorer；旧包手册中的 OrientedRectShapeRule、Resolved*Rule2D、参考系解析器和 SetService 写法已纠正。参数化几何由项目 Rule 或 QueryFactory 扩展，不因文档核校新增机制。
 
-本批手工 `AbilityKit.Combat.Targeting.Tests`（Release / NoRestore）69/69，通过包指南提取的完整圆形查询与池化消费示例。证据限 E0 与局部 E3，未运行 Unity、独立安装、真实索引世界、效果执行时二次有效性校验、跨端回放或性能预算；历史项目消费者未据此重验。详细命令与缺口见 [D4 记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#13-d4-上下文数据流与战斗查询核校记录2026-11-25)。
+2026-11-25 的手工 `AbilityKit.Combat.Targeting.Tests`（Release / NoRestore）69/69 和完整圆形查询示例保留为 [D4 历史证据](../../../plans/2026-11-24-DocumentationSystemInventory.md#13-d4-上下文数据流与战斗查询核校记录2026-11-25)。2026-11-27 的同源 .NET 测试 79 项通过，范围见第 10 节。
 
 ## 1. 能力定位
 
@@ -236,13 +236,15 @@ flowchart TD
 
 其中 C 是 Provider 最终推送的候选数，H 是通过规则且评分有效的命中数，K 是结果上限，M 是排序项数。两条路径都只消费一次 Provider 的最终候选流，差异在于是否保留完整 H 并进行后处理。融合路径以更小空间和更少命中集合遍历换取通用性限制，适合常见的小 K；完整路径以 `O(H × M)` 评分存储换取自定义 Selector 对全局命中的观察和任意后处理能力。K 增大时应以基准数据决定继续使用有序数组，还是引入堆式 Top-K，而不能仅凭“流式”名称推断更快。
 
-两种内置 Top-K 都使用同一字典序比较规则：逐项遵守独立升降序，全部同分时稳定键小者优先。确定性依赖 scorer、规则、provider 和 key provider 本身也是确定的；如果评分读取本地时间、非确定随机数或非权威浮点状态，Targeting 无法替调用方恢复确定性。
+两种内置 Top-K 都使用同一字典序比较规则：逐项遵守独立升降序，全部同分时稳定键小者优先；分数和键都相同时不承诺跨路径相对顺序一致。可选去重先确定首个通过规则和评分的同键代表，再做选择，不按最高分选代表。宿主负责候选顺序、稳定键和评分输入的可重现性；自定义 Selector 的输出顺序由它自身负责。
 
 ---
 
 ## 6. 构建、注册与查询目录
 
-`SearchPipelineBuilder` 是 `ref struct`，用于短生命周期的栈上构建流程。第一次添加规则时会从 `TargetingPool` 租借规则列表，调用方必须在作用域结束时执行 `Dispose`。`Build` 会把规则复制进查询，因此查询可以越过 builder 生命周期保存；`BuildCopy` 保留为 obsolete 兼容入口并转发到 `Build`。Builder 还提供保留重复候选和按实体键去重的显式入口，默认选择兼容性的保留策略。
+Builder 持有规则和排序临时列表的租约，`Build` 仅复制序列，不移交租约、不深复制策略，详见[包使用契约](../../../Unity/Packages/com.abilitykit.combat.targeting/Documentation~/Usage.md#3-查询租约与失败)。项目把可复用的策略与本次施法数据分开：稳定配置可以登记静态 Query，落点等动态输入通过 Context 传给工厂。注册表查不到组件时 `*ById` 不清除已有配置，因此项目应在发布前显式校验必需 ID，而非用 `Build` 成功代替校验。
+
+`TargetQueryDatabase` 的锁只保护目录映射。一次搜索读取工厂引用后在锁外构建和执行；单条替换不能取消已取到旧工厂的搜索，多项切换和策略实例隔离仍由宿主负责。直接无 Provider 的查询为空；目录则将它判为装配失败，与正常的零命中区分。技能层据此区分配置缺失和业务上没有可用目标，不应将二者都写成同一种失败。
 
 ### 6.1 贯穿示例：选择范围内最近的 3 个敌人
 
@@ -323,12 +325,12 @@ Rule、Scorer 和 Selector Registry 支持两种通用创建方式：Attribute �
 | 池化 `SearchContext` | 单次搜索 | 由 `TargetingPool.RentContext()` 获取；`Dispose` 或 `Release` 归还池，之后公开访问抛 `ObjectDisposedException`，旧引用不得跨线程或跨租约保存 |
 | 普通 `SearchContext` | 单次搜索或串行搜索服务 | 直接构造时 `Dispose` 只清理自身，不进入全局池；允许重新配置后串行复用 |
 | `SearchResult` | 调用方 | 用完必须释放或 Dispose；归还后公开访问抛 `ObjectDisposedException`，`Ids` 只读视图仅在当前租约内有效 |
-| `SearchPipelineBuilder` | 当前方法作用域 | 添加规则后必须 Dispose；`Build` 已创建规则快照 |
+| `SearchPipelineBuilder` | 当前方法作用域 | 调用方单独 Dispose 规则与排序列表；查询拥有序列快照，策略实例仍共享 |
 | 普通 rule/scorer/selector | 查询定义或配置库 | 无状态实现可复用；有状态实现必须按运行隔离 |
 | Streaming Top-K 能力 selector | 查询定义或策略库 | 实例不持有单次执行缓冲；融合缓冲区由引擎按查询租还 |
 | `TargetQueryDatabase` | 世界级配置服务 | 单条目录操作线程安全；多条配置的事务发布和版本切换由上层负责 |
 
-池化 Context 和 Result 使用原子租约状态，重复或并发 Release 幂等，但这不授权释放后继续使用对象。对象池复用同一实例，因此框架无法让已经保存的旧对象引用在该实例下一次租出后继续代表独立租约；调用方必须把对象及 `SearchResult.Ids` 视图限制在当前同步消费作用域。搜索结果、完整命中和 Top-K 缓冲区都在异常路径释放。Provider、rule、scorer 或 selector 仍不应把可预期的业务否决建模为异常；异常清理应由回归测试持续覆盖。
+池化 Context 和 Result 的原子状态只拒绝同租约重复归还，不提供跨代幂等。重租同一实例后，旧引用甚至可能释放新租约。需要跨调用留存时，在归还前复制 ID 集合，由宿主在使用时重新解析并验证世界、实体代次和资格；复制集合不等于锁住目标实体。引擎负责归还其内部缓冲和未交付的池化结果，调用方仍负责 Context。
 
 调用方提供的结果列表不具备提交事务。所有列表重载会在入口先 `Clear()`，但失败时不会恢复旧内容：普通 Provider、Rule 或 Scorer 在结果写入前失败时通常留下空列表；自定义 Selector 可以先写入若干 ID 再抛错；泛型 `Search<T>` 的 Mapper 也可以在已映射部分对象后抛错。只有返回池化 `SearchResult` 的重载会在内部搜索失败时 Dispose 临时结果，失败对象不会返回给调用方。业务层必须把异常视为“本次输出无效”，需要强提交语义时先写临时列表，成功后再替换正式结果。
 
@@ -444,7 +446,7 @@ public void CollectTargets(IPositionProvider positions)
 
 ## 10. 验证现状与建议用例
 
-仓库提供纯 C# 示例、MOBA 集成调用和独立 Targeting 测试项目。2026-08-16 当次 `AbilityKit.Combat.Targeting.Tests` 为 `67/67`；`CompositeTargetingTests`、`SearchHitTests` 覆盖组合规则/Provider、命中值、稳定排序、Top-K、池化租约、Registry/Query Database 并发访问、异常容量回收和失败边界。构建仍产生测试代码可空性 warning，因此该结果不是“零警告”声明。MOBA 消费者证明配置查询和技能接线存在，但当前主工程 `279/305` 的启动配置阻断不能合并为 Targeting 项目级完整通过证据。
+2026-11-27 当前工作区的 `AbilityKit.Combat.Targeting.Tests`（Debug / NoRestore）79 项通过，覆盖查询结构快照与配置校验、稳定排序、Top-K、去重、部分失败、租约以及目录并发访问。目录工厂引用在锁外执行、映射失败不补选、旧引用对重新租出实例的影响按源码核对，不把这些边界算作新增专项用例。未复跑文档示例、Unity、项目索引与技能链、跨端回放或性能预算。
 
 最低应补的契约测试包括：
 
@@ -496,4 +498,4 @@ Targeting 已具备顶层 Rule 顺序 AND、可嵌套且短路的 AND/OR/NOT Rul
 
 ---
 
-*文档类型：Canonical 设计（Targeting 跨模块边界） | 事实基线：主体 2026-08-16，D4 限定核校 2026-11-25 | 最后更新：2026-11-25 | 证据等级：E0 与局部 E3，项目证据分层 | 文档版本：v3.3*
+*证据等级：E0 与局部 E3；项目消费和确定性证据未在本轮重验。*

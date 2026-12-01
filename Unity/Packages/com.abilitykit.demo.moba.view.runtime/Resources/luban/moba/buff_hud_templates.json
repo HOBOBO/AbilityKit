@@ -4,13 +4,175 @@
     "Name": "Roll Move Speed",
     "ShortName": "Speed",
     "ShowCountdown": true,
-    "ShowDisabledHint": false
+    "ShowDisabledHint": false,
+    "IconResource": ""
   },
   {
     "Id": 10020001,
     "Name": "Xiao Qiao Skill Hit Speed",
     "ShortName": "Speed",
     "ShowCountdown": true,
-    "ShowDisabledHint": false
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30020020,
+    "Name": "Get Excited!",
+    "ShortName": "Excited",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": "ui/battle/buff_speed"
+  },
+  {
+    "Id": 30030402,
+    "Name": "安妮 E · 熔岩护盾移速",
+    "ShortName": "加速",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": "ui/battle/buff_speed"
+  },
+  {
+    "Id": 30060090,
+    "Name": "卡尔萨斯被动 · 死后施法",
+    "ShortName": "亡灵",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050090,
+    "Name": "古拉加斯被动 · 欢乐时光内冷",
+    "ShortName": "内冷",
+    "ShowCountdown": true,
+    "ShowDisabledHint": true,
+    "IconResource": ""
+  },
+  {
+    "Id": 32010404,
+    "Name": "烬 R · 完美谢幕再发窗口",
+    "ShortName": "谢幕",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050292,
+    "Name": "古拉加斯 Q · 酒桶落地再按窗口",
+    "ShortName": "酒桶",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30070492,
+    "Name": "拉克丝 E · 透光奇点再按窗口",
+    "ShortName": "奇点",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30060490,
+    "Name": "卡尔萨斯 E · 亵渎开启",
+    "ShortName": "亵渎",
+    "ShowCountdown": false,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30020011,
+    "Name": "金克丝 Q · 砰砰枪",
+    "ShortName": "机枪",
+    "ShowCountdown": false,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30020012,
+    "Name": "金克丝 Q · 鱼骨头",
+    "ShortName": "火箭",
+    "ShowCountdown": false,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050391,
+    "Name": "古拉加斯 W · 强化普攻 1",
+    "ShortName": "强普",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050392,
+    "Name": "古拉加斯 W · 强化普攻 2",
+    "ShortName": "强普",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050393,
+    "Name": "古拉加斯 W · 强化普攻 3",
+    "ShortName": "强普",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050394,
+    "Name": "古拉加斯 W · 强化普攻 4",
+    "ShortName": "强普",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050395,
+    "Name": "古拉加斯 W · 强化普攻 5",
+    "ShortName": "强普",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050381,
+    "Name": "古拉加斯 W · 减伤 1",
+    "ShortName": "减伤",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050382,
+    "Name": "古拉加斯 W · 减伤 2",
+    "ShortName": "减伤",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050383,
+    "Name": "古拉加斯 W · 减伤 3",
+    "ShortName": "减伤",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050384,
+    "Name": "古拉加斯 W · 减伤 4",
+    "ShortName": "减伤",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
+  },
+  {
+    "Id": 30050385,
+    "Name": "古拉加斯 W · 减伤 5",
+    "ShortName": "减伤",
+    "ShowCountdown": true,
+    "ShowDisabledHint": false,
+    "IconResource": ""
   }
 ]

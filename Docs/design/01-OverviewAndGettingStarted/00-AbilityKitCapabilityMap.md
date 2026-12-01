@@ -418,10 +418,10 @@ flowchart TD
 
 | 类型 | 源码 | 说明 |
 |------|------|------|
-| `TriggerRunner` | `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Runner/TriggerRunner.cs` | 主线编排器，负责订阅、排序、条件评估、执行控制和生命周期回调 |
+| `TriggerRunner` | `Unity/Packages/com.abilitykit.triggering/Runtime/Runner/TriggerRunner.cs` | 主线编排器，负责订阅、排序、条件评估、执行控制和生命周期回调 |
 | `TriggerPlan` | `Unity/Packages/com.abilitykit.triggering/Runtime/Plans` | 数据化触发器计划 |
-| `FunctionRegistry` | `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Registry` | 条件函数扩展点 |
-| `ActionRegistry` | `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Registry` | 动作扩展点 |
+| `FunctionRegistry` | `Unity/Packages/com.abilitykit.triggering/Runtime/Registries` | 条件函数扩展点 |
+| `ActionRegistry` | `Unity/Packages/com.abilitykit.triggering/Runtime/Registries` | 动作扩展点 |
 
 ### 8.2 Ability 与 GameplayEffect
 

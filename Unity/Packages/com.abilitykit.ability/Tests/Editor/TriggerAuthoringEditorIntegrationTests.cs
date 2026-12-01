@@ -72,6 +72,25 @@ namespace AbilityKit.Ability.Editor.Tests
         }
 
         [Test]
+        public void DiagnosticAdapterBindsBeforeTheLocateActionIsInvoked()
+        {
+            var revision = 1;
+            var locatedRevision = 0;
+            var diagnostic = new TriggerAuthoringDiagnostic("TRG9999", TriggerAuthoringDiagnosticSeverity.Error,
+                "project.modules[0]", "Local fixture");
+            var diagnostics = TriggerAuthoringDiagnosticAdapter.AdaptBound(new[] { diagnostic }, null, _ =>
+            {
+                var originalRevision = revision;
+                return () => locatedRevision = originalRevision;
+            });
+
+            revision++;
+            diagnostics.Items[0].Locate();
+
+            Assert.That(locatedRevision, Is.EqualTo(1));
+        }
+
+        [Test]
         public void DisabledModuleCommandsDoNotExecute()
         {
             var executions = 0;

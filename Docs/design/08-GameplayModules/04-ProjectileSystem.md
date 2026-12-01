@@ -1,9 +1,9 @@
 # 8.4 投射物系统
 
 > 文档类型：Canonical 设计（Projectile 跨模块边界）
-> 事实基线：2026-11-25，当前工作区 Runtime（含单弹推进/碰撞拆分）
-> 核校状态：限定核校公共服务的时钟、通知、调度、清理与恢复；MOBA 绑定及历史批准范围不作新验收
-> 文档版本：v3.1
+> 事实基线：2026-11-27 公共运行时；MOBA 绑定与历史批准记录保留原基线。
+> 核校状态：部分核校；本批复核命中回调、通知归属、清理及恢复失败，未重验项目结算。
+> 文档版本：v3.2
 >
 > 本文从源码出发说明 AbilityKit 中投射物能力的真实边界：它不是“发射一个飞行物”这么简单，而是由 [`ProjectileWorld`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Runtime/ProjectileWorld.cs#L16) 负责的投射物运行时、[`ProjectileService`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Services/ProjectileService.cs#L11) 负责的调度与事件编排、以及 Demo 层的 MOBA 绑定服务共同组成的一套可回滚、可追踪、可扩展的战斗子系统。
 
@@ -25,6 +25,7 @@
     - [5.2 每帧推进](#52-每帧推进)
     - [5.3 单个投射物推进](#53-单个投射物推进)
   - [6. 命中、穿透与过滤](#6-命中穿透与过滤)
+    - [6.1 回调和命中提交边界](#61-回调和命中提交边界)
   - [7. 发射调度与散射模式](#7-发射调度与散射模式)
   - [8. 回滚与快照](#8-回滚与快照)
   - [9. MOBA 示例协作](#9-moba-示例协作)
@@ -252,6 +253,12 @@ Block 退出且无普通 Hit；Ignore 跳过。HitAndContinue / HitAndStop 走�
 
 单步最多处理 8 次接触扫描，并记录本步 Collider，避免重复接触或无限循环；不等同于无限密度穿透保证。碰撞包的 Grid 容量、32 位掩码及几何近似限制也会传递到本包，见[碰撞设计](../13-FrameworkCore/01-CollisionSystemDesign.md)。
 
+### 6.1 回调和命中提交边界
+
+同步碰撞回调属于物理决策，不是业务结算。分类或过滤先判断候选接触；通过冷却、身份和本步去重后，接受的命中先写入 Actor 历史、命中计数和 Hit 通知，再按需执行 `ShouldExitOnHit` 或弹射目标查询。显式继续和停止不调用命中策略；停止路径完成后才由 World 移除弹体。普通继续路径的位置、寿命和距离写入在扫掠完成之后。
+
+这条链没有帧级事务。策略或后续 provider 抛错会退出本次 `Tick`：先前阶段、已处理弹体及当前命中的部分写入可能已经生效，服务不会撤销这些状态或外部回调副作用。回调应读取决策所需状态，不应重入推进或修改活动列表。业务消费者应区分完整逻辑帧的通知与异常后留下的部分队列；不能以重新推进同帧代替补偿或恢复。
+
 ---
 
 ## 7. 发射调度与散射模式
@@ -277,7 +284,7 @@ flowchart TD
 
 ---
 
-调度迟到时，每个任务每次 Tick 最多发一批，下一帧游标基于本次 frame + interval；不会补发错过的全部批次。PatternProvider 返回 null 时保留任务。模式/Provider 实例作为引用保留，回调异常会向外传播，已生成对象不自动补偿。
+调度迟到时，每个任务每次 Tick 最多发一批，下一帧游标基于本次 frame + interval；不会补发错过的全部批次。PatternProvider 返回 null 时保留任务。模式/Provider 实例作为引用保留，批次生成完毕后才更新游标；中途失败不自动撤销已经注册的弹体及 Spawn 通知，重试同一任务可能重复发射。
 
 ## 8. 回滚与快照
 
@@ -294,18 +301,23 @@ flowchart TD
 ```mermaid
 flowchart LR
     Host[宿主选择恢复帧与依赖] --> Preflight[服务结构和依赖预检]
-    Preflight --> Strategies[准备可恢复模式和过滤器]
+    Preflight --> Strategies[准备任务模式或 Provider]
     Strategies --> Physical[静默导入 Projectile 和 Area]
-    Physical --> Work[恢复未来任务及分配器]
+    Physical --> Filters[绑定任务使用的过滤器]
+    Filters --> Work[恢复未来任务及分配器]
     Work --> Clear[清空临时通知]
     Clear --> Resume[宿主恢复绑定后推进后续帧]
 ```
 
 内建 SingleShot/Burst/Fan/Scatter 使用值描述；自定义模式/Provider 需快照描述及 IProjectileSchedulePatternResolver。计划发射显式 HitPolicy 实例不能导出，应使用可恢复的 kind/param。自定义过滤器按稳定 key 或值描述绑定当地服务，缺依赖明确失败，不能降级默认过滤。
 
-非空服务载荷只接受 envelope 2 并验证帧、名单、allocator 及依赖；null/空导入维持静默清空语义。预检不承诺任意外部 resolver 副作用或跨 Provider 事务；恢复失败由宿主收敛。ProjectileRollbackProvider 适配可选恢复端口，不决定主同步模式：帧同步仍按权威输入与检查点重演，状态同步按权威基线重建/导入，两者游标不得互换。
+非空服务载荷只接受 envelope 2 并验证帧、名单、allocator 及依赖；null/空导入维持静默清空语义。ProjectileWorld 在替换自己的活动弹体前准备策略与过滤器，但服务还会在 ProjectileWorld/AreaWorld 导入后恢复任务过滤器。此时失败可能留下新物理状态、旧任务和未清空的通知；预检不等于事务，也不替任意外部 resolver 回滚副作用。宿主负责隔离失败候选或收敛到一致状态。ProjectileRollbackProvider 适配可选恢复端口，不决定主同步模式：帧同步仍按权威输入与检查点重演，状态同步按权威基线重建/导入，两者游标不得互换。
 
-通知由唯一 drain 者消费后分发；Drain 向调用方 List 追加，Peek 不消费。Dispose 只清通知和任务，不移除活动弹体/区域；结束前应显式删除或空载荷静默清空，再释放项目引用。上述公共行为不代表业务绑定、外部效果和表现消费也已恢复。
+通知由唯一 drain 者消费后分发；Drain 向调用方 List 追加，Peek 不消费。服务无法追踪 List 中的通知是否已完成业务分发。全量导出不会阻止带待消费通知的捕获，也不会把这些通知写入快照；捕获已完成逻辑帧前，宿主必须对齐通知消费与其产生的业务状态。成功导入清除服务内临时队列，不撤回已交给调用方的输出，也不补发历史通知。
+
+`LocalFlightCut` 是另一种局部截面：只覆盖满足限制的零枚或单枚未命中直线弹体，要求无待消费通知、无调度及区域状态，恢复目标为空候选。碰撞层隔离及绑定由宿主保证。它不代替服务快照或世界恢复。
+
+正常退出、生成失败补偿与服务释放是不同操作。公开的静默移除不自动撤回已产生的全部通知，例如 `CancelArea` 只删对应待发 Spawn，不删除已入队的 Enter。`Dispose` 只清通知与未来任务，不移除活动弹体/区域；先停止驱动，再依需要选择显式移除并处理通知，或空载荷静默清空，宿主最后释放自身绑定。入口对照见[包内清理表](../../../Unity/Packages/com.abilitykit.combat.projectile/Documentation~/Usage.md#选择清理入口)。
 
 ---
 
@@ -402,12 +414,11 @@ MOBA filter 在发射时复制规则和冻结目标身份，借助可选值快�
 
 - **E0**：当前 ProjectileWorld 主文件、TickProcessing、Collision partial 及 ProjectileService/Area/恢复实现逐项核对。
 - **E1–E2**：MOBA 发射、链接、来源上下文与事件转译主链只读定位；这是一种项目接法，不是本包默认业务模型。
-- **E3**：2026-11-25 Windows / .NET 10 Release，经 `core-stability` 的 `Combat projectile deterministic kinematics tests` 单步运行直属 suite，97/97。含定点运动、命中身份、弹射、到达、Area、调度及恢复预检等现有 fixture；非完整业务矩阵。
-- **完整示例 E3**：包内指南原样提取，验证定时发射、命中/退出及服务检查点恢复后的相同执行；目标碰撞世界由示例预先构造，未验证宿主恢复。
-- **限制探针**：本地确认 Peek/Drain 追加、Dispose 保留活动物理状态、空载荷导入静默清空；没有修改运行时。
+- **E3**：2026-11-27 Windows / .NET 10 Debug，经 `core-stability` 的 `Combat projectile deterministic kinematics tests` 单步运行，98 项通过。现有 fixture 覆盖定点运动、命中身份、调度、Area、恢复预检和受限飞行截面等；命中回调抛错后的部分写入与服务中途导入失败按源码核对，不计作专项覆盖。
+- **历史示例和限制探针（2026-11-25）**：覆盖定时发射、命中/退出、服务恢复重演，以及队列追加、Dispose 和空载荷限制；本批未重跑，不将其计入当次结果。
 - **E4/E5**：本批未运行 Unity、真实场景、干净 UPM 安装、跨平台、完整 gate 或 CI。历史 P0 Smoke artifact 及 2026-08-16 直属 8/8 只保留日期化含义，不能作为当前全能力验收。
 
-实际日志、TRX、示例与探针在 `local/Logs/documentation/D4-Combat-20261125-134952/`，范围见[批次记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#14-d4-战斗索引碰撞与投射物核校记录2026-11-25)。未覆盖完整 Actor/来源/retain 恢复事务、输出提交、多消费者顺序、性能预算或双同步链端到端。
+历史日志、示例与探针范围见 [D4 批次记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#14-d4-战斗索引碰撞与投射物核校记录2026-11-25)。本批未覆盖 Actor/来源/retain 恢复事务、输出提交、多消费者顺序、性能预算或双同步链端到端。
 
 - [属性系统](05-AttributeSystem.md)
 - [伤害计算](06-DamageCalculation.md)

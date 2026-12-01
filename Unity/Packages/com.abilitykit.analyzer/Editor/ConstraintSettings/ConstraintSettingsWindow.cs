@@ -2,7 +2,7 @@
 /// 文件名称: ConstraintSettingsWindow.cs
 /// 
 /// 功能描述: 包约束配置的编辑器可视化工具窗口。提供配置查看、编辑、验证和导入导出功能。
-/// 通过菜单 Window > AbilityKit > Namespace Constraints 打开。
+/// 通过菜单 Window > AbilityKit > 命名空间约束打开。
 /// 
 /// 创建日期: 2026-04-06
 /// 修改日期: 2026-04-06
@@ -29,7 +29,7 @@ namespace AbilityKit.Analyzer.Editor
 /// </summary>
 public sealed class ConstraintSettingsWindow : EditorWindow
 {
-    private const string MenuPath = "Window/AbilityKit/Namespace Constraints";
+    private const string MenuPath = "Window/AbilityKit/命名空间约束";
     private const string ConfigFileName = "PackageConstraints.json";
 
     private ConstraintLoader _loader;

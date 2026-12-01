@@ -4,8 +4,8 @@
 
 本文是 `com.abilitykit.base.editor` 的 package canonical 文档。该包现在包含两条必须区分的编辑器基础设施路线：
 
-1. `Editor/Platform`：新建的统一 Editor Platform/Core，是行为树、HFSM、Pipeline、Trigger 等编辑器共享基础设施的正式入口；
-2. `Editor/Framework` 及其他历史目录：保留 `PlugableWindow<TData, TConfig>`、`WindowBuilder<TData, TConfig>`、旧导出器、Pool Monitor、ActionEditor 示例和 GameplayTag 遗留工具，用于兼容既有消费者。
+1. `Editor/Platform`：行为树、HFSM、Trigger Workspace、BattleScenario 和协议编辑器使用的共享基础设施；
+2. `AbilityKit.Base.Editor`：保留 `Editor/PoolExtension` 的监视器；旧 `Editor/Framework` 与 `Editor/GamplayTag` 均已退役。
 
 Platform 统一的是编辑器工程能力，不统一领域模型、运行时语义或画布技术。行为树可继续使用 GraphView，HFSM 可继续使用既有分层画布，Pipeline Runtime Debugger 保持只读观察，Trigger authoring model 仍由 Ability 包拥有。
 
@@ -22,7 +22,7 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 
 领域诊断路径、节点类型、运行时快照和资产结构必须由消费方通过 adapter、callback 或贡献对象接入。Platform 不解析 `project.modules[i]`、BT NodeId、HFSM transition path 或 Pipeline PhaseKey 等领域协议。
 
-历史 `Editor/Framework` 不等同于 Platform。新功能优先采用 Platform；Legacy API 在兼容期内保留，但不再作为跨编辑器治理的扩展中心。
+包级唯一直接依赖是 `com.abilitykit.core`，用于对象池监视器；`AbilityKit.Editor.Platform` 本身无自有程序集引用。安装本包不再引入 ActionEditor、World ECS 或 GameplayTags。
 
 ## 三、Editor Platform 能力
 
@@ -30,7 +30,7 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 
 Platform 提供服务注册表、模块描述符、模块注册表和显式贡献模型。模块可以注册服务、命令、菜单或面板贡献，并通过 `IDisposable` registration handle 对称注销。
 
-模块、菜单和面板登记默认不进入 `Window/AbilityKit/Hub`。需要在正式导航中出现时，使用构造参数 `showInHub: true` 显式声明；可打开的目标不得在打开时写资产。此选项不改变注册生命周期、实际 Unity 菜单或其他调用路径。Hub 的“迁移清单（只读）”默认折叠，只显示未准入的发现路径，不能从这里执行。
+模块、菜单和面板登记默认不进入 `Window/AbilityKit/工具中心`。需要在正式导航中出现时，使用构造参数 `showInHub: true` 显式声明；可打开的目标不得在打开时写资产。此选项不改变注册生命周期、实际 Unity 菜单或其他调用路径。Hub 的“迁移清单（只读）”默认折叠，只显示未准入的发现路径，不能从这里执行。
 
 生命周期约束：
 
@@ -122,31 +122,7 @@ Export 基础设施提供 job/result/report 状态，用于统一 Exported、Unc
 
 ## 四、Legacy 可插拔窗口框架
 
-### 4.1 PlugableWindow
-
-`PlugableWindow<TData, TConfig>` 提供列表、搜索、配置筛选、选择、详情、插件回调和 Json/Csv Exporter 扩展点。
-
-窗口实际数据来源仍是可重写的 `LoadData()`。`Initialize(dataSource, plugins)` 的 `dataSource` 当前没有成为窗口的 canonical 数据源；外部数据消费者必须重写 `LoadData()` 或使用自己的适配层。
-
-窗口销毁会通知插件 `OnDestroy()`，但没有与之对称的完整 Initialize/Enable/Disable 生命周期契约。插件订阅 Editor 事件或持有资源时仍需自行清理。
-
-### 4.2 WindowBuilder
-
-`WindowBuilder<TData, TConfig>` 保留链式 API 兼容，但标记为 Experimental/Legacy。其数据加载回调仍是 `Action<IEnumerable<TData>>`，不是返回数据的 `Func<IEnumerable<TData>>`；`Build()` 传入的局部数据无法形成可靠的数据注入链。
-
-当前兼容测试只锁定：
-
-- Fluent API 返回原 builder；
-- `Build()` 保持窗口泛型类型；
-- Config 创建与 Validate；
-- `PlugableWindow.Initialize()` 后仍由 `LoadData()` 提供数据；
-- 插件按 priority 收到数据加载通知。
-
-这些测试不代表 Data、DrawDetail、Filter 等链式语义已经生产化。新编辑器不得基于未验证语义扩展 WindowBuilder；若未来修复，必须保持兼容或提供显式迁移版本。
-
-### 4.3 Legacy 导出器
-
-`JsonExporter<T>` 和 `CsvExporter<T>` 是格式转换工具，不负责稳定文件名、schema migration、原子写入、失败回滚或多态序列化证明。需要正式内容管线的消费者应采用 Platform export/report/atomic writer，并保留领域 validator 和 codec。
+旧 `PlugableWindow`、`WindowBuilder`、旧 Json/Csv 导出器及对应兼容测试均已退役。领域窗口自行持有编辑模型；新导出流程复用 Platform 的报告和原子写入能力，领域校验与编解码仍由消费方负责。
 
 ## 五、其他历史工具边界
 
@@ -156,11 +132,13 @@ Export 基础设施提供 job/result/report 状态，用于统一 Exported、Unc
 
 ### 5.2 ActionEditor 示例
 
-`Editor/ActionEditorImpl` 是项目侧示例和预览接入，不是 Platform 生命周期协议。其场景切换、Sampler 支持范围和第三方 ActionEditor 回调必须逐项验证，不能从目录存在推导为完整生产能力。
+Clip 预览和采样器已迁入 `com.abilitykit.actioneditor.impl` 的 `AbilityKit.ActionEditorImpl.Editor`。原命名空间和脚本 GUID 保持不变；引用这些类型的 Editor asmdef 应改为引用新程序集。旧初始化器硬编码的 `Assets/Scenes/SampleScene.unity` 不在仓库中，其自动场景切换和空回调不再安装。
 
-### 5.3 GameplayTag 遗留所有权
+### 5.3 GameplayTags 旧工具退役
 
-`Editor/GamplayTag` 是历史兼容目录。独立 `com.abilitykit.gameplaytags/Editor` 拥有 authoritative model 和正式编辑器职责；新功能不得同时修改两套实现，退役前需明确菜单、资产和导出格式兼容策略。
+标签管理器、标签库资产类型及导出器统一由 `com.abilitykit.gameplaytags` 提供。仓库原绑定旧脚本的 MOBA 示例标签库已迁到正式类型，保留资产 GUID、本地文件 ID、5 条标签和备注。
+
+仓库未发现 `Editor/GamplayTag/` 的其他源码调用或 Unity GUID 引用，旧副本及其 `.meta` 一并移除。若包外项目还持有旧资产，先备份并迁移副本，再用正式窗口打开；仅含旧 `tags` 字段的资产还需显式映射到 `legacyTags`。需要用旧工具读取或导出时，可从 Git 修订 `2410039973d844c5a2c55adc8b7f776f909a5930` 取回旧目录及其 `.meta`，在独立工程中处理。新 C# 输出为 `AbilityKit.GameplayTags.Generated.ProjectGameplayTags`，不保留旧生成类型的兼容别名。
 
 ## 六、已接入消费者与治理结论
 
@@ -168,7 +146,7 @@ Export 基础设施提供 job/result/report 状态，用于统一 Exported、Unc
 
 - BehaviorTree：Localization、Commands、Diagnostics、DocumentSession、Source Sync、Export Report 和 atomic runtime export；
 - HFSM：UserState、Commands、Platform Diagnostics adapter、Export Action Registry；
-- Pipeline Runtime Debugger：通用编辑器状态/模型拆分能力，仍保持只读运行时观察；
+- BattleScenario 与协议编辑器：直接引用共享平台程序集；Pipeline Runtime Debugger 保持独立，不依赖平台；
 - Trigger Workspace：Commands、Localization、Diagnostics、Source Sync UI 和 atomic source/runtime export。
 
 统一基础设施不改变领域所有权：
@@ -183,19 +161,18 @@ Export 基础设施提供 job/result/report 状态，用于统一 Exported、Unc
 当前已有：
 
 - `AbilityKit.Editor.Platform.Tests`：覆盖服务/模块注册、Localization fallback、Diagnostics、Commands、State、UI model、DocumentSession、Source Sync、Export/atomic writer 等源码；
-- `AbilityKit.Base.Editor.Tests`：覆盖 Legacy `WindowBuilder` / `PlugableWindow` 的兼容边界；
-- BehaviorTree、HFSM、Pipeline、Trigger 各自的 Editor 测试源码和定向程序集编译门禁。
+- 各领域 Editor 测试仍由领域包维护。
 
-本轮相关项目已通过定向 `dotnet build` / `dotnet msbuild` 源码编译且为 0 errors；仍可能存在既有程序集冲突、deprecated 或未使用字段 warnings。
+2026-11-29 在 Unity 2022.3.62f1 空白工程分别直装协议编辑器和 ActionEditorImpl：前者仅解析 4 个包，后者不引入 Base Editor，且能发现迁入的粒子预览。仓库 `Unity-Instance2` 的 MOBA 粒子预览定向测试 14/14 通过；平台测试涉及注册、诊断筛选和导出汇总的 3 项计数断言改按声明类型取数，复跑平台测试 29/29 通过，平台实现未改动。
 
-重要限制：`dotnet build` 只证明生成的 C# 项目可编译，不等于 Unity Test Runner 已执行。新增 EditMode/NUnit 测试在 Unity Test Runner 实际运行前，只能称为“测试源码已编译”，不能称为“测试通过”。Domain Reload、语言即时切换、布局恢复、Unity Undo/Redo、诊断定位和真实 AssetDatabase 导入仍需 Unity 侧验收。
+上述结果只覆盖包解析、编译、预览发现和定向测试。完整工作台交互、导出和正式发布未验收。
 
 | 等级 | 状态 | 说明 |
 |---|---|---|
 | E0 | 已具备 | Platform 与 Legacy 源码、asmdef 和文档存在 |
 | E1 | 已具备 | Platform 服务、命令、诊断、状态、UI、会话、同步和导出 API 可被领域编辑器调用 |
-| E2 | 已具备 | BT、HFSM、Pipeline、Trigger 已按领域边界渐进接入 |
-| E3 | 部分具备 | 专项测试源码和定向编译存在；本轮未执行 Unity Test Runner |
+| E2 | 已具备 | 采用者见第六节；Pipeline 保持独立 |
+| E3 | 部分具备 | 隔离编译及定向 Unity 测试通过，完整编辑器工作流未验收 |
 | E4 | 部分具备 | 领域侧存在 golden/export 测试；总体验收矩阵仍待 Unity 执行 |
 | E5 | 待建立 | 最终 CI、Unity 批量测试、发布与回滚责任仍需正式门禁 |
 
@@ -211,9 +188,7 @@ Export 基础设施提供 job/result/report 状态，用于统一 Exported、Unc
 8. `Editor/Platform/Documents/`：DocumentSession；
 9. `Editor/Platform/Synchronization/`：Source Sync 分类和策略；
 10. `Editor/Platform/Export/`：Export Report/Job 和 atomic writer；
-11. `Tests/Editor/EditorPlatformCoreTests.cs`：Platform 测试源码；
-12. `Editor/Framework/Core/PlugableWindow.cs` 与 `Editor/Framework/Layout/WindowBuilder.cs`：Legacy API；
-13. `Tests/Framework/WindowBuilderCompatibilityTests.cs`：Legacy 兼容测试源码。
+11. `Tests/Editor/EditorPlatformCoreTests.cs`：Platform 测试源码。
 
 ## 九、后续治理顺序
 
@@ -222,5 +197,4 @@ Export 基础设施提供 job/result/report 状态，用于统一 Exported、Unc
 3. 建立依赖无环、Domain Reload、语言即时切换、布局恢复、诊断定位、同步冲突和原子导出的总体验收门禁；
 4. 完成 `git diff --check`、相关项目定向构建和 `dotnet build Unity.sln --no-restore -m:1`，保持 0 errors；
 5. 继续减少硬编码 UI 文本，但不以本地化为由改写领域语义；
-6. 仅在有消费者和迁移测试时修复 Legacy WindowBuilder，不把它重新定义为 Platform；
-7. 为旧 GameplayTag、ActionEditor 示例和空 Preview/Sampler 单独制定迁移或退役计划。
+6. 按 §5.3 复核旧标签资产、脚本 GUID 和窗口消费者，再决定兼容层的退役条件。

@@ -25,8 +25,9 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var priority = ReadInt(namedArgs, ctx, 15, "priority");
             var applyToCaster = ReadBool(namedArgs, ctx, true, "apply_to_caster", "applytocaster");
             var passThroughWalls = ReadBool(namedArgs, ctx, false, "pass_through_walls", "passthroughwalls", "pass_walls", "passwalls");
+            var projectToNearestFree = ReadBool(namedArgs, ctx, false, "project_to_nearest_free");
 
-            return new BlinkArgs(distance, directionMode, priority, applyToCaster, passThroughWalls);
+            return new BlinkArgs(distance, directionMode, priority, applyToCaster, passThroughWalls, projectToNearestFree);
         }
 
         public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)

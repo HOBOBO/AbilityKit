@@ -8,7 +8,16 @@
         {
           "name": "CastPresentation",
           "active": true,
-          "actionClips": [],
+          "actionClips": [
+            {
+              "resourceKey": "ChampionVfx/09.Veigar_Hextech/Veigar_Hextech_E_WeaponActivation",
+              "presentationTemplateId": 90034020,
+              "startTime": 0.375,
+              "length": 1.709,
+              "name": "PlayParticle",
+              "$type": "AbilityKit.ActionEditorImpl.PlayParticle"
+            }
+          ],
           "$type": "AbilityKit.ActionEditorImpl.EffectTrack"
         }
       ]

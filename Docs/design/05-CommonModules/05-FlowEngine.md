@@ -146,7 +146,7 @@ sequenceDiagram
     Provider-->>Host: root
     Host->>Session: Start(root)
     Session->>Runner: Start(root, callbacks)
-    Runner->>Runner: BeginScope + Set FlowWakeUp + diagnostics
+    Runner->>Runner: BeginRunScope + Set FlowWakeUp + diagnostics
     Runner->>Root: Enter(ctx) via Step(0)
     loop Tick or Wake
         Host->>Session: Step(deltaTime)
@@ -175,6 +175,8 @@ sequenceDiagram
 ### 5.2 池化与所有权
 
 默认构造函数形成递归所有权：`FlowHost<TArgs>` 租借 `FlowSession`，Session 再租借 `FlowRunner`；Host 的 `Dispose` 释放 Session，Session 的 `Dispose` 释放 Runner。归还时会清理 Context、事件订阅、observer、trace recorder 和异常回调，调用方不得在释放后继续持有这些运行态引用。
+
+运行结束与对象释放是两个边界：`Stop()` 结束当前运行，保留可重用对象与外层 Context；`Dispose()` 或池的 `Release*()` 清除对象持有的运行态和 Context。`FlowSession` / `FlowHost` 先解除对外通知再释放内部对象；直接释放 Runner 时，其取消通知仍可能同步执行。包内操作入口见 [Flow 使用契约](../../../Unity/Packages/com.abilitykit.flow/Documentation~/Usage.md#释放与归池)。
 
 `FlowPools` 默认覆盖 Context、Runner、Session、scope map、stage node list 和 Completion。泛型 Host 与泛型事件队列按闭合泛型类型分别维护；使用 `RentHost<TArgs>` 前，应为实际 `TArgs` 配置对应的 `PoolHost<TArgs>`，不能把一个参数类型的池配置视为所有 Host 的全局配置。
 
@@ -205,6 +207,8 @@ flowchart TB
 | 局部节点数据 | 某个 composite 或 stage 内部 | 临时资源、finally 清理所需的句柄 |
 
 需要注意的是，`FlowContext` 是按类型索引，不适合同时放入多个同类型但语义不同的对象。多个同类型数据应包装成语义化上下文类型，或由调用方显式组织为一个 aggregate 对象。
+
+普通 `BeginScope()` 句柄绑定到所属运行边界，并不绑定同边界内的某个槽，因此仍须后进先出。运行收尾删除该次根槽和未闭合的子槽，并使其普通句柄失效；旧句柄不能弹出新运行的槽，外层作用域也不能在当前运行中跨边界关闭。释放槽只移除引用，不调用槽内业务对象的 `Dispose()`。
 
 ---
 
@@ -281,10 +285,11 @@ Flow 支持两种推进方式：
 | 外部 Tick | `FlowRunner.Step(deltaTime)` | 定时等待、每帧条件检查、宿主主循环 |
 | 事件唤醒 | `FlowWakeUp.Wake()` | 回调完成、异步事件到达、不希望持续 Tick 的流程 |
 
-`FlowRunner` 的 wake 模型有两个保护点：
+`FlowRunner` 的 wake 模型有三个保护点：
 
-1. wake 只在 `Running` 状态有效，已完成或已释放 runner 不会继续泵循环。
-2. `MaxPumpIterationsPerWake` 默认限制为 128，防止一个 wake 链条不断同步触发新的 wake 导致死循环。
+1. `FlowWakeUp` 属于一次运行。收尾先断开句柄与 Runner；即使同一个 Runner 重新启动或归池后被复用，旧句柄也不能唤醒新运行。
+2. `Running` 时，正在步进、泵循环或切换生命周期的 Runner 只登记请求，不嵌套遍历；空闲时可在调用线程同步推进。启动期间初次 `Step(0)` 承接启动，收尾时丢弃积压请求。
+3. `MaxPumpIterationsPerWake` 默认限制为 128，防止一个 wake 链条不断同步触发新的 wake 导致死循环。
 
 ```mermaid
 sequenceDiagram
@@ -310,7 +315,9 @@ sequenceDiagram
 
 Runner 对“推进时失败”和“主动停止时失败”的处理强度并不相同。`Step/Pump` 中的生命周期异常会进入统一失败与中断路径；`Stop()` 调用根节点 `Interrupt` 时，异常会在 `finally` 清除 runner 运行状态后继续向外传播。再次 `Start()` 会先 Stop 旧流程，因此旧 root 的 Interrupt 抛错会阻止新 root 启动。
 
-`Dispose()` 不是 best-effort 清理器：它先调用 `Stop()`，只有 Stop 正常返回后才清 callback、context 并写 `_disposed=true`。Interrupt 抛错时 runner 虽已停止，但 Dispose 后半段不会执行；`FlowSession.Dispose()` 经 `FlowPools.ReleaseRunner` 归还 runner 时也会继承这一风险。宿主应把 Stop/Dispose 放在自己的异常隔离边界内，并把节点 `Interrupt` 设计为幂等、无异常的资源回收路径。
+`FlowRunner.Dispose()` 在 `finally` 清回调、清 Context 并标记释放，即使根节点 `Interrupt()` 抛错。池化路径在 `ResetForRelease` 保存中断异常，先清理并归还对象，再重新抛出异常；Session 和 Host 的释放链同样保留这一顺序。异常不表示归还失败，调用方不能继续使用原租约或重复尝试归还。
+
+重入拒绝与中断异常不同：从启动、节点或完成回调里试图释放或归池同一个对象，会在清理开始前被拒绝，不解除现有订阅、不归还活跃对象。由宿主登记释放请求，等 `Start`、`Step` 或 `Wake` 退出后再处理。已有 [Runner 用例](../../../src/AbilityKit.Flow.Tests/FlowRunnerTests.cs)和[池化用例](../../../src/AbilityKit.Flow.Tests/FlowPoolsTests.cs)覆盖终态通知异常、遗留子作用域、旧唤醒、异常归池和重入拒绝；这里只核对源码与断言，未重跑。
 
 组合节点同样存在局部提交点。`FinallyNode` 会保存 try 分支终态再执行 finally；`UsingResourceNode` 若资源创建委托已经产生外部副作用、随后抛异常，则节点拿不到完整资源引用，无法自动补偿。Flow 能统一“已取得所有权的节点资源”退出流程，但不能替业务撤销创建委托内部的半完成副作用。
 
@@ -318,7 +325,9 @@ Flow 不提供跨线程同步。`FlowWakeUp` 和 `AwaitCallbackNode` 的回调�
 
 ### 9.1 HFSM 适配边界
 
-`StateMachineFlowRunner<TOwnId,TStateId,TEvent>` 复用了 Flow 的事件队列和启动/停止外观，但不是流程树 runner。`Start` 调用状态机 `OnEnter`；`Step` 先耗尽 `FlowEventQueue<TEvent>` 并逐个 `Trigger`，再调用一次 `OnLogic`；`Stop` 调用 `OnExit` 并清空队列。当前 `Step(deltaTime)` 不消费 `deltaTime`，时间语义由 HFSM 或外部状态自行提供。
+[`StateMachineFlowRunner<TOwnId,TStateId,TEvent>`](../../../Unity/Packages/com.abilitykit.flow/Runtime/Flow/StateMachineFlowRunner.cs) 只为兼容 `StateMachine<...>` 提供事件队列和启动/停止外观，不驱动确定性 `StateMachineRuntime<TOwner>`，也不是流程树 `FlowRunner`。`Start()` 先标记已启动，再调用 `OnEnter()`；`Step(deltaTime)` 先逐个出队并 `Trigger`，再调用一次 `OnLogic()`，不消费 `deltaTime`。兼容机定时仍由各状态/转移的计时器和宿主配置决定。
+
+`Stop()` 先标记已停止，再调用 `OnExit()`；退出成功或抛错都清空队列，原异常向外传播。回调可以入队，但重入同一适配器的启动、停止、推进或释放会抛出 `InvalidOperationException`。重入保护随当前操作结束解除；适配器不回滚兼容机状态，也不重试失败的退出。宿主应接管失败处理，不把流程树的收尾保证或会话复用契约套到适配器。用法见 [Flow 的 HFSM 事件适配](../../../Unity/Packages/com.abilitykit.flow/Documentation~/Usage.md#兼容-hfsm-事件适配)，时钟选型见 [HFSM 的宿主时钟与退出契约](06-HFSMStateMachine.md#111-宿主时钟与退出契约)。
 
 ---
 
@@ -366,7 +375,7 @@ Flow 可以被业务层使用，但它本身不规定“技能阶段”或“触
 | `CreateResourceNode._created` 跨运行存留，同实例第二次运行不重写资源 | Enter 每次运行重新创建写入 |
 | `FlowSession.Started` 在 `runner.Start` 之后触发，立即完成流程的 Finished 早于 Started（时序倒置） | Started 先触发 |
 
-保留的已知语义（测试钉住、未改）：`FinallyNode` 在 try 被 Interrupt 时不执行 finally 分支（Interrupt 协议为同步 void，无法多帧推进，属设计边界）；finally 自身 Failed 状态被 tryStatus 覆盖（与 C# try/finally 语义一致）；`TimeoutNode` 用 `>`（保护 dt=0 预热步）而 `WaitSecondsNode` 用 `>=`（到点即完成）的边界差异；`FlowContext` scope 句柄 Dispose 恒弹栈顶（不绑定自己创建的 scope）；`FlowSession.Dispose` 不触发 Finished；`FlowRunner.Status` Dispose 后仍可读。
+当时记录的已知语义：`FinallyNode` 在 try 被 Interrupt 时不执行 finally 分支（Interrupt 协议为同步 void，无法多帧推进）；finally 自身 Failed 状态被 tryStatus 覆盖；`TimeoutNode` 用 `>` 而 `WaitSecondsNode` 用 `>=`；`FlowSession.Dispose` 不触发 Finished；`FlowRunner.Status` Dispose 后仍可读。当前 `FlowContext` 已按运行边界隔离作用域，见 [§6](#6-flowcontext-与作用域数据)，不再沿用旧的无边界弹栈说明。
 
 ---
 
@@ -383,4 +392,4 @@ Flow 可以被业务层使用，但它本身不规定“技能阶段”或“触
 
 文档类型：Canonical 设计 | 事实基线：2026-08-17 | 证据等级：E0 源码、E1 .NET 构建、E2 Samples/Starter、E3 契约测试（`AbilityKit.Flow.Tests` 236 项 + `foundation-units` 门禁）；未达到 E4/E5
 
-*文档版本：v3.3 | 最后更新：2026-08-17*
+*文档版本：v3.3 | 历史事实基线保留 | 2026-11-27 局部核校：§5、§6、§9 的对象释放、作用域和唤醒；仅源码与现有用例断言。*

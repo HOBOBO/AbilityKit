@@ -139,11 +139,28 @@ public sealed class MobaBattleScenarioWorldRunner
             return CreateOutcome(true, summary, traceNodes, records, null, networkRun, predictionRun, null, fingerprint);
 
         MobaAcceptanceSummary? verdict = null;
+        var assertionFailures = new List<BattleScenarioAssertionFailure>();
         var passed = true;
         if (hasGameplayAssertions)
         {
             var observations = executor.CaptureObservations(expectation);
-            verdict = AcceptanceVerifier.VerifyWithObservations(expectation, records, observations, traceEvidence: traceEvidence);
+            verdict = AcceptanceVerifier.VerifyWithObservations(expectation, records, observations, traceEvidence: traceEvidence,
+                reportTraceFailure: (forbidden, index, actual) =>
+                {
+                    var condition = (forbidden ? expectation.mustNotContain : expectation.mustContain)[index];
+                    var subject = (condition.configId > 0 ? $"{condition.kind}（配置 {condition.configId}）" : condition.kind) +
+                        (condition.underEffectId > 0 ? $" · 效果 {condition.underEffectId} 范围内" : string.Empty);
+                    var minimum = Math.Max(1, condition.minCount);
+                    var expected = forbidden ? "不得出现" : condition.maxCount > 0
+                        ? $"应出现 {minimum}–{condition.maxCount} 次" : $"至少出现 {minimum} 次";
+                    assertionFailures.Add(new BattleScenarioAssertionFailure
+                    {
+                        Group = forbidden ? "mustNotContain" : "mustContain",
+                        Index = index,
+                        Expected = $"{subject} · {expected}",
+                        Actual = actual.HasValue ? $"实际观测 {actual.Value} 次" : "证据不足，无法证明未出现",
+                    });
+                });
             passed &= verdict.result.passed;
             if (!verdict.result.passed)
             {
@@ -151,8 +168,14 @@ public sealed class MobaBattleScenarioWorldRunner
                     summary += $", traceIncomplete={traceEvidence.reason ?? "capture not verified"}";
                 if (!string.IsNullOrEmpty(verdict.coverage.missingTraceNodes))
                     summary += $", missing={verdict.coverage.missingTraceNodes}";
+                if (!string.IsNullOrEmpty(verdict.coverage.unexpectedTraceNodes))
+                    summary += $", unexpected={verdict.coverage.unexpectedTraceNodes}";
                 if (!string.IsNullOrEmpty(verdict.coverage.missingStates))
                     summary += $", missingStates={verdict.coverage.missingStates}";
+                if (!string.IsNullOrEmpty(verdict.coverage.missingContexts))
+                    summary += $", missingContexts={verdict.coverage.missingContexts}";
+                if (!string.IsNullOrEmpty(verdict.coverage.missingRelationships))
+                    summary += $", missingRelationships={verdict.coverage.missingRelationships}";
             }
         }
         if (predictionVerdict != null)
@@ -171,7 +194,8 @@ public sealed class MobaBattleScenarioWorldRunner
             networkRun,
             predictionRun,
             predictionVerdict,
-            fingerprint);
+            fingerprint,
+            assertionFailures);
     }
 
     private static double CompleteExecution(
@@ -228,11 +252,12 @@ public sealed class MobaBattleScenarioWorldRunner
         LiveSimVirtualNetworkRunResult? networkRun,
         BattleScenarioPredictionRunResult? predictionRun,
         MobaPredictionAssertionResult? predictionVerdict,
-        string fingerprint)
+        string fingerprint,
+        IReadOnlyList<BattleScenarioAssertionFailure>? assertionFailures = null)
     {
         return new MobaBattleScenarioRunOutcome
         {
-            Result = new BattleScenarioRunResult { Passed = passed, Summary = summary },
+            Result = new BattleScenarioRunResult { Passed = passed, Summary = summary, AssertionFailures = assertionFailures },
             TraceNodes = traceNodes,
             TraceRecords = traceRecords,
             Summary = verdict,
@@ -426,6 +451,8 @@ public sealed class MobaBattleScenarioWorldRunner
         action = s.Action,
         actorAlias = s.ActorAlias,
         property = s.Property,
+        slot = s.Slot,
+        level = s.Level,
         value = (float)s.Value,
     };
 

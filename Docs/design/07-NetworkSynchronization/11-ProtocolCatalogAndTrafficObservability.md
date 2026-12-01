@@ -109,7 +109,7 @@ dotnet test src/AbilityKit.Protocol.Tests/AbilityKit.Protocol.Tests.csproj
 
 ### Unity 协议工作区
 
-打开 `Tools/AbilityKit/Framework/Protocol/Protocol Workspace`。窗口包含 Catalogs、Wire Schemas 和 Export 三个视图。它通过稳定的 JSON 工作区投影调用与持续集成相同的 .NET 编译器；Unity 不会实现第二套 YAML 解析器或校验器。
+打开 `Tools/AbilityKit/框架/协议/协议工作台`。窗口包含 Catalogs、Wire Schemas 和 Export 三个视图。它通过稳定的 JSON 工作区投影调用与持续集成相同的 .NET 编译器；Unity 不会实现第二套 YAML 解析器或校验器。
 
 - 可以新增、复制、删除和编辑目录消息，并配置方向、消息类型和可靠性。只有运行时目录校验通过后，保存操作才会写入规范化 YAML。
 - 线上模式声明 `projectId`、生成的 C# `namespace`、类型、稳定字段 ID、标量或自定义嵌套类型引用、数组或可选结构、MemoryPack 布局、声明或成员形式以及保留 ID。保存时会重新解析输出的 YAML，成功后才替换源文件。
@@ -293,7 +293,7 @@ SDK 的 `NetworkTrafficJsonExporter` 为首个编辑器工作流实现了这条�
 - 为敏感消息启用原始预览时，必须显式设置受控工作流标志，且编辑器窗口会显示二次确认；
 - 未知、歧义和截断的数据包仍可连同解码错误作为元数据导出，而不会被静默猜测或部分解码。
 
-在开发版本或编辑器中打开 `Window/AbilityKit/Network Diagnostics`。统一窗口包含 Connections、Routes 和 Traffic 三个页签。Connections 和 Routes 使用来自 `NetworkSdkDiagnosticsMonitor.Default` 的不可变快照；Traffic 保留有界检查、过滤、解码和受保护的 JSON 导出工作流。MOBA Room/Battle 和 Shooter Room/Battle 示例装配路径仅在 `UNITY_EDITOR || DEVELOPMENT_BUILD` 条件下启用载荷采集；Release 构建不会分配载荷预览。注入的 GameFramework `IConnection` 实例仍需由其所有者显式启用，因为 SDK 无法在构造后安全插入中间件。旧菜单项 `Window/AbilityKit/Network Traffic Monitor` 继续作为兼容别名保留。
+在开发版本或编辑器中打开 `Window/AbilityKit/网络诊断`。统一窗口包含 Connections、Routes 和 Traffic 三个页签。Connections 和 Routes 使用来自 `NetworkSdkDiagnosticsMonitor.Default` 的不可变快照；Traffic 保留有界检查、过滤、解码和受保护的 JSON 导出工作流。MOBA Room/Battle 和 Shooter Room/Battle 示例装配路径仅在 `UNITY_EDITOR || DEVELOPMENT_BUILD` 条件下启用载荷采集；Release 构建不会分配载荷预览。注入的 GameFramework `IConnection` 实例仍需由其所有者显式启用，因为 SDK 无法在构造后安全插入中间件。旧菜单项 `Window/AbilityKit/网络流量监视器` 继续作为兼容别名保留。
 
 ### 解码器模块装配
 

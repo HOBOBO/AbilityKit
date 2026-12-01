@@ -64,9 +64,13 @@ using (ProfilerHub.Current.Sample("battle.tick"))
 
 原始 `Sample` 写入使用相同的有界线程本地操作缓冲，在 `GetSamples`、快照、保存和停止前合并，热路径不获取聚合锁。溢出通过相同的 `MetricOperationsDropped` 报告。每线程预算默认 256，可由 `ProfilerOptions.MaxMetricOperationsPerThread` 调整；活动会话中修改时保留最新待处理操作，将淘汰项计为丢失。
 
+降低 `MaxDiagnosticEvents` 或 `MaxSamplesPerMetric` 时，`Configure` 立即裁剪已保留的数据，从最旧的记录开始移除；已导出的快照不变。`MaxSpanEvents` 则在下次 `Start` 时应用，不调整当前会话的时间线容量。
+
 计数器速率增量维护 1 秒、5 秒和 60 秒滚动总量。写入仅清理越过窗口边界的采样；读速率或快照执行相同有界过期处理，避免每次高频操作都重扫完整 60 秒历史，同时保留 `TotalCount`、峰值速率及阈值事件行为。
 
 `SaveSession` 仅记录所需会话摘要元数据，不复制火焰树、采样缓冲或跨度时间轴。需要完整可导出副本时使用 `GetSnapshot`，使大型采集的频繁会话检查点保持低开销。
+
+指标定义的标签在 `RegisterMetric` 时复制；`GetMetrics` 和 `GetSnapshot` 返回的非空标签数组也各自独立。修改传入的数组或已取得的副本不会改变采集器里的定义；需要更新定义时，用相同名称重新注册。复制不发生在 `Begin`、`Record` 等采集热路径。
 
 Unity 诊断窗口在短刷新间隔内复用显示快照，导出时取得新副本，避免采集期间每次窗口重绘都复制大型火焰树。
 
@@ -83,3 +87,5 @@ SpeedScope 和 Chrome Trace 文件将最终 JSON 直接序列化到 UTF-8 流，
 - `AbilityKit.Diagnostics.Editor`（`Editor/`）：窗口、SceneView 绘制、Editor 导出；JSON 工件导出使用 `com.unity.nuget.newtonsoft-json`。运行时程序集不引用该 JSON 库。
 
 `UnityRuntimeDiagnostics` 的命名空间和方法不变。自定义 asmdef 若调用它，需引用 `AbilityKit.Diagnostics.Unity`；仅消费 `ProfilerHub` 等通用能力不需要增加引用。程序集限定反射名称或预编译二进制中持有旧程序集引用的消费者需要迁移。
+
+Unity 帧采样由宿主在主线程显式调用，每次调用只读一次当前探针，不会因中途替换全局注册而把同一帧拆给多个实例。标准指标定义按 `EditorProfiler` 实例注册一次；空探针不占用注册机会，切回旧实例不会重写其定义。替换全局探针不管理其会话生命周期，采样帧序号也不会因此归零。

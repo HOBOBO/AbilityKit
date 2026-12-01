@@ -9,7 +9,10 @@ namespace AbilityKit.EnvironmentModel
 /// </summary>
 public interface IEnvironmentGroupExpander
 {
-    /// <summary>尝试把 (concernId, value) 展开为原语列表。返回 false 表示该组合无法展开。</summary>
+    /// <summary>
+    /// 尝试把 (concernId, value) 展开为原语列表。返回 false 时解析器忽略输出并继续；
+    /// 返回 true 时必须提供非空引用的列表，无原语时返回空列表。
+    /// </summary>
     bool TryExpand(string concernId, string value, out IReadOnlyList<EnvironmentPrimitive> primitives);
 }
 }

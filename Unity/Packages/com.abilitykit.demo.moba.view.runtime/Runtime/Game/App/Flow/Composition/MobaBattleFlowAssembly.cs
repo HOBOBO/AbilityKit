@@ -9,11 +9,13 @@ namespace AbilityKit.Game.Flow
         private MobaBattleFlowAssembly(
             MobaBattleFlowComposition composition,
             MobaFlowConfiguration configuration,
-            PhaseFeaturePlan<GamePhaseContext, IGamePhaseFeature> featurePlan)
+            PhaseFeaturePlan<GamePhaseContext, IGamePhaseFeature> featurePlan,
+            BattlePresentationAssetOptions presentationAssets)
         {
             Composition = composition;
             Configuration = configuration;
             FeaturePlan = featurePlan;
+            PresentationAssets = presentationAssets;
         }
 
         public MobaBattleFlowComposition Composition { get; }
@@ -21,6 +23,7 @@ namespace AbilityKit.Game.Flow
         public PhaseFeaturePlan<GamePhaseContext, IGamePhaseFeature> FeaturePlan { get; }
         public string ProfileId => Composition.ProfileId;
         public IReadOnlyList<string> SessionModuleIds => Composition.SessionModuleIds;
+        internal BattlePresentationAssetOptions PresentationAssets { get; }
 
         public static MobaBattleFlowAssembly Resolve(
             MobaBattleFlowProfile profile,
@@ -55,7 +58,9 @@ namespace AbilityKit.Game.Flow
             composition.ValidateFactories(factories);
             var configuration = MobaFlowConfiguration.CreateResolved(composition);
             var featurePlan = planFactory.CreateBattleFeaturePlan(composition);
-            return new MobaBattleFlowAssembly(composition, configuration, featurePlan);
+            var presentationAssets = new BattlePresentationAssetOptions(
+                profile.DeferCatalogPrefabPreload, profile.AllowOnDemandPrefabLoad);
+            return new MobaBattleFlowAssembly(composition, configuration, featurePlan, presentationAssets);
         }
     }
 }

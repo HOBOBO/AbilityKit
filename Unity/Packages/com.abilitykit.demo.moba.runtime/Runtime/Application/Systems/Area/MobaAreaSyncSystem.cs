@@ -34,7 +34,8 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             return areaOrder != 0 ? areaOrder : a.Collider.Value.CompareTo(b.Collider.Value);
         }
 
-        private IProjectileService _projectiles;
+        private IProjectileGameplay _projectiles;
+        private IProjectileNotifications _notifications;
         private MobaActorRegistry _registry;
         private IEventBus _eventBus;
         private MobaAreaRuntimeService _areaRuntime;
@@ -61,6 +62,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
         protected override void OnInit()
         {
             Services.TryResolve(out _projectiles);
+            Services.TryResolve(out _notifications);
             Services.TryResolve(out _registry);
             Services.TryResolve(out _eventBus);
             Services.TryResolve(out _areaRuntime);
@@ -76,15 +78,15 @@ namespace AbilityKit.Demo.Moba.Systems.Area
         internal int FreezeBatch()
         {
             _spawns.Clear();
-            _projectiles.DrainAreaSpawnEvents(_spawns);
+            _notifications.DrainAreaSpawnEvents(_spawns);
             _enters.Clear();
-            _projectiles.DrainAreaEnterEvents(_enters);
+            _notifications.DrainAreaEnterEvents(_enters);
             _exits.Clear();
-            _projectiles.DrainAreaExitEvents(_exits);
+            _notifications.DrainAreaExitEvents(_exits);
             _stays.Clear();
-            _projectiles.DrainAreaStayEvents(_stays);
+            _notifications.DrainAreaStayEvents(_stays);
             _expires.Clear();
-            _projectiles.DrainAreaExpireEvents(_expires);
+            _notifications.DrainAreaExpireEvents(_expires);
             _areaRuntime.CollectDelayCandidates(_delayCandidates);
             return _spawns.Count + _enters.Count + _exits.Count + _stays.Count + _expires.Count;
         }

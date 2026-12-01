@@ -633,7 +633,7 @@ Starter 的公共 Composition 只负责选择 Profile 并实例化 Root。多人
 | [Pipeline](./Unity/Packages/com.abilitykit.pipeline/Document/)                                    | 技能管线编排                                     |
 | [Triggering](./Unity/Packages/com.abilitykit.triggering/Documentation~/README.md)                    | 事件触发器系统                                    |
 | [ActionSchema](./Unity/Packages/com.abilitykit.actionschema/Document/ActionSchema动作时间线数据模块开发设计文档.md) | 动作时间线 DTO 与运行时数据结构                        |
-| [GameplayTags](./Unity/Packages/com.abilitykit.gameplaytags/Document/GameplayTags标签系统模块开发设计文档.md) | 标签系统与状态标识                                  |
+| [GameplayTags](./Docs/design/08-GameplayModules/12-GameplayTagsHierarchyAndEngineeringBoundaries.md) | 标签系统与状态标识                                  |
 | [Modifiers](./Unity/Packages/com.abilitykit.modifiers/Document/ModifiersDesign.md)                 | 通用修正器与参数计算                                 |
 | [Trace](./Unity/Packages/com.abilitykit.trace/Document/Trace溯源树模块开发设计文档.md)               | 溯源树、上下文和父子链路追踪                            |
 | [Diagnostics](./Unity/Packages/com.abilitykit.diagnostics/Document/Diagnostics诊断与性能分析模块开发设计文档.md) | 诊断、Profiler 与可观测性工具                         |

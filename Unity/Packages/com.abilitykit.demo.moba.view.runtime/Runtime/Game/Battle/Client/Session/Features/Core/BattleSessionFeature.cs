@@ -41,7 +41,7 @@ namespace AbilityKit.Game.Flow
 
         // Compatibility facade during staged migration. Mutable session state and resources
         // are owned by BattleSessionRuntime rather than by this feature facade.
-        private readonly BattleSessionRuntime _runtime = new BattleSessionRuntime();
+        private readonly BattleSessionRuntime _runtime;
         private readonly SessionModuleRuntime _moduleRuntime;
         private BattleSessionState _state => _runtime.State;
         private BattleSessionHandles _handles => _runtime.Handles;
@@ -85,8 +85,10 @@ namespace AbilityKit.Game.Flow
             IBattleSessionGatewayConnectionFactory gatewayRoomConnectionFactory = null,
             IBattleSessionGatewayRoomClientFactory gatewayRoomClientFactory = null,
             IBattleLogicSessionRegistry sessionRegistry = null,
-            Func<string, ISessionSubFeature<ISessionRuntimeFeature>> sessionModuleFactory = null)
+            Func<string, ISessionSubFeature<ISessionRuntimeFeature>> sessionModuleFactory = null,
+            BattleSessionRuntime runtime = null)
         {
+            _runtime = runtime ?? new BattleSessionRuntime();
             _bootstrapper = bootstrapper;
             _moduleRuntime = new SessionModuleRuntime(this);
             _connectionRegistry = connectionRegistry ?? new AbilityKitConnectionRegistry();

@@ -15,9 +15,9 @@ namespace AbilityKit.Game.Editor
         private const string GameplayScenePath = DemoGameplayCompositionBuilder.MobaScenePath;
         private const string LocalProfileId = "moba-local";
         private const string PendingLaunchKey = "AbilityKit.MobaDemo.PendingUnifiedLaunch";
-        private const string MenuRoot = "Tools/AbilityKit/Demos/Moba/";
-        private const string OpenMenuPath = MenuRoot + "Open Demo Scene";
-        private const string PlayMenuPath = MenuRoot + "Play Existing Demo Scene";
+        internal const string MenuRoot = "Tools/AbilityKit/示例/MOBA/";
+        private const string OpenMenuPath = MenuRoot + "打开示例场景";
+        private const string PlayMenuPath = MenuRoot + "运行现有示例场景";
 
         static MobaDemoSceneMenu()
         {

@@ -1,4 +1,10 @@
+using System;
 using System.Threading.Tasks;
+using AbilityKit.Ability.World;
+using AbilityKit.Game.Flow.Battle.ViewEvents;
+using AbilityKit.Game.Battle.Agent;
+using AbilityKit.Protocol.Moba;
+using AbilityKit.Protocol.Moba.StateSync;
 
 namespace AbilityKit.Game.Flow
 {
@@ -29,8 +35,82 @@ namespace AbilityKit.Game.Flow
             _session?.NetworkTransport?.Tick(elapsedSeconds);
 
         void ISessionTickLoopPort.TickSimulationFrame(
-            float fixedDeltaSeconds) =>
+            float fixedDeltaSeconds)
+        {
             _session.Tick(fixedDeltaSeconds);
+            if (_plan.UsesStateSyncAuthority) _runtime.Recovery.TickHostedBattleCast();
+        }
+
+        /// <summary>
+        /// 给已启动的状态同步宿主接入本地类型化输入和候选装配，不启用线上预测。
+        /// 可独立记录候选的角色姿态，不要求开放移动输入或移动截面。
+        /// </summary>
+        internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>
+            AttachHostedLocalBattleCast(in LocalStateSyncCastScope scope, Func<EntitasWorld> createWorld,
+                Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> readInput,
+                bool observeCastProgress = false, bool movementEnabled = false, int projectileMask = 0,
+                bool observeActorPose = false, Func<EntitasWorld> createEmptyRosterWorld = null)
+        {
+            if (!_plan.UsesStateSyncAuthority || _ctx == null || _session == null)
+                throw new InvalidOperationException("本地战斗候选需要已启动的状态同步宿主。");
+            if (readInput == null) throw new ArgumentNullException(nameof(readInput));
+            var recovery = _runtime.Recovery;
+            var session = recovery.AttachLocalBattleCast(in scope, GetFixedDeltaSeconds(), createWorld,
+                observeCastProgress, movementEnabled, projectileMask, observeActorPose, createEmptyRosterWorld);
+            recovery.BindHostedBattleCast(session, readInput);
+            return session;
+        }
+
+        /// <summary>
+        /// 显式用常规 HUD 点击驱动本地战斗候选。只接 Press，不走客户端传输，不开启普通对局预测。
+        /// </summary>
+        internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>
+            AttachHostedLocalHudBattleCast(in LocalStateSyncCastScope scope, Func<EntitasWorld> createWorld,
+                bool observeCastProgress = false)
+        {
+            if (!_plan.UsesStateSyncAuthority || _plan.RunModeOptions.EnableInputReplay || _ctx == null || _session == null)
+                throw new InvalidOperationException("HUD 预测需要已启动且未启用输入回放的状态同步宿主。");
+            var recovery = _runtime.Recovery;
+            var session = recovery.AttachLocalBattleCast(in scope, GetFixedDeltaSeconds(), createWorld, observeCastProgress);
+            recovery.BindHostedHudBattleCast(session);
+            return session;
+        }
+
+        /// <summary>
+        /// 离线投递绑定同一权威快照的截面和证明；过期会话不能提交快照。
+        /// </summary>
+        internal LocalStateSyncCastResult DeliverHostedLocalBattleSnapshot(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            in GatewayStateSyncSnapshot snapshot, in LocalStateSyncCastStamp stamp, in LocalStateSyncCastEconomy economy,
+            LocalStateSyncCastTerminalProof? terminal, in LocalStateSyncBattleCastCoverage coverage,
+            LocalStateSyncProjectileCut projectile = null)
+        {
+            var recovery = _runtime.Recovery;
+            return session != null && ReferenceEquals(recovery.HostedBattleCast, session)
+                ? recovery.CommitLocalBattleCastSnapshot(session, in snapshot, in stamp, in economy,
+                    terminal, in coverage, projectile)
+                : LocalStateSyncCastResult.Ignored;
+        }
+
+        /// <summary>
+        /// 为本地场景打开确认伤害表现，保持已有线上表现路由不变。
+        /// </summary>
+        internal void BindHostedLocalConfirmedDamage(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            Guid eventStream, BattleViewEventSink sink)
+        {
+            if (sink == null) throw new ArgumentNullException(nameof(sink));
+            _runtime.Recovery.BindHostedConfirmedDamage(session, eventStream, sink.OnConfirmedStateSyncDamage,
+                () => sink.SetConfirmedStateSyncDamage(false));
+            sink.SetConfirmedStateSyncDamage(true);
+        }
+
+        /// <summary>
+        /// 投递已由本地权威产生的类型化事件，不写生命值或驱动候选。
+        /// </summary>
+        internal bool DeliverHostedLocalConfirmedDamage(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            in LocalStateSyncConfirmedDamage damage) => _runtime.Recovery.DeliverHostedConfirmedDamage(session, in damage);
 
         void ISessionTickLoopPort.TickRemoteDrivenSimulation(
             float deltaTime) =>

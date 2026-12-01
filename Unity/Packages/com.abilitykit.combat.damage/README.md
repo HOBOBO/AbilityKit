@@ -10,9 +10,10 @@
 
 ## 首次使用与文档
 
-先运行[完整物理伤害示例](Documentation~/Usage.md#2-完整示例物理减伤计算)：100 基础值加 20 攻击力，100 护甲后得到 60，80 生命下 ActualDamage 为 60。预期输出 `damage calculation contracts passed`。每次计算显式提供并重置 `DamageCalculationContext`。
+先运行[完整物理伤害示例](Documentation~/Usage.md#2-完整示例物理减伤计算)：100 基础值加 20 攻击力，100 护甲后得到 60，80 生命下 ActualDamage 为 60。预期输出 `damage calculation contracts passed`。每笔计算显式传入新的 `DamageCalculationContext`，或重置旧实例后再填入本笔数据；成功后从 `Output` 读取计算值。
 
 - [使用导航](Documentation~/README.md)与[使用指南](Documentation~/Usage.md)：默认阶段、字段含义、失败处理及实现限制。
+- [输入绑定](Documentation~/Usage.md#输入绑定)与[结果读取](Documentation~/Usage.md#结果读取)：对照 Request、Context 与数据槽位，区分成功、中断和异常。
 - [历史开发说明](Document/CombatDamage伤害计算模块开发设计文档.md)：保留旧路径，现行接入回到使用指南。
 - [Runtime 源码](Runtime/Damage/)与[程序集声明](Runtime/com.abilitykit.combat.damage.asmdef)。
 

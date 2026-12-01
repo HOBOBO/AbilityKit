@@ -29,9 +29,20 @@ namespace AbilityKit.Editor.Platform.State
         private readonly string _scope;
 
         public EditorPrefsUserStateStore(string moduleId, string scope = "default")
+            : this(Prefix + Sanitize(moduleId, nameof(moduleId)) + "." + Sanitize(scope, nameof(scope)))
         {
-            _scope = Sanitize(moduleId, nameof(moduleId)) + "." + Sanitize(scope, nameof(scope)) + ".";
         }
+
+        private EditorPrefsUserStateStore(string keyNamespace)
+        {
+            _scope = keyNamespace + ".";
+        }
+
+        /// <summary>
+        /// 使用已有的完整键名前缀（不含末尾的点），不迁移或复制本机偏好。
+        /// </summary>
+        public static EditorPrefsUserStateStore ForExistingNamespace(string keyNamespace) =>
+            new EditorPrefsUserStateStore(Sanitize(keyNamespace, nameof(keyNamespace)));
 
         public bool HasKey(string key) => EditorPrefs.HasKey(Resolve(key));
         public string GetString(string key, string defaultValue = "") => EditorPrefs.GetString(Resolve(key), defaultValue);
@@ -46,7 +57,7 @@ namespace AbilityKit.Editor.Platform.State
 
         private string Resolve(string key)
         {
-            return Prefix + _scope + Sanitize(key, nameof(key));
+            return _scope + Sanitize(key, nameof(key));
         }
 
         private static string Sanitize(string value, string parameterName)

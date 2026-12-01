@@ -330,10 +330,10 @@ Effect scope 复用当前 Action 字段，不为每次 Action 创建额外 instr
 
 | 主题 | 源码 |
 |------|------|
-| 通用 trace registry | `Unity/Packages/com.abilitykit.trace/Runtime/TraceTreeRegistry.Core.cs` |
-| trace scope | `Unity/Packages/com.abilitykit.trace/Runtime/TraceTreeScope.cs` |
-| trace origin | `Unity/Packages/com.abilitykit.trace/Runtime/TraceOrigin.cs` |
-| trace export | `Unity/Packages/com.abilitykit.trace/Runtime/TraceTreeExport.cs` |
+| 通用 trace registry | `Unity/Packages/com.abilitykit.trace/Runtime/Registry/TraceTreeRegistry.Core.cs` |
+| trace scope | `Unity/Packages/com.abilitykit.trace/Runtime/Scopes/TraceTreeScope.cs` |
+| trace origin | `Unity/Packages/com.abilitykit.trace/Runtime/Context/TraceOrigin.cs` |
+| trace export | `Unity/Packages/com.abilitykit.trace/Runtime/Export/TraceTreeExport.cs` |
 | MOBA execution Context registry | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Execution/MobaExecutionContextRegistry.cs` |
 | Context lifecycle observer contract | `Unity/Packages/com.abilitykit.context/Runtime/Events/ContextLifecycleObservation.cs` |
 | MOBA Trace Adapter module | `Unity/Packages/com.abilitykit.demo.moba.trace.adapter/Runtime/MobaTraceAdapterModule.cs` |

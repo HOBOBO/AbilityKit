@@ -12,7 +12,7 @@ namespace AbilityKit.Demo.Moba.Editor
     public static class MobaOverheadPrefabBuilder
     {
         private const string Path = "Packages/com.abilitykit.demo.moba.view.runtime/Resources/ui/battle/hud_overhead.prefab";
-        private const string MenuPath = "Tools/AbilityKit/Demos/Moba/HUD/预检并重建头顶 HUD Prefab";
+        private const string MenuPath = "Tools/AbilityKit/示例/MOBA/界面/预检并重建头顶界面预制体";
 
         [MenuItem(MenuPath, true)]
         private static bool CanPreviewAndBuild() =>

@@ -1,0 +1,20 @@
+{
+  "name": "AbilityKit.ActionEditorImpl.Editor",
+  "rootNamespace": "AbilityKit.ActionEditorImpl",
+  "references": [
+    "ActionEditorImpl",
+    "NBC.ActionEditor",
+    "NBC.ActionEditor.Editor"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

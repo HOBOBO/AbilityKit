@@ -16,19 +16,29 @@ namespace AbilityKit.EnvironmentModel
 /// </summary>
 public sealed class EnvironmentConcern
 {
-    /// <summary>唯一、大小写不敏感的关注点 id（例如 "unit-class"）。</summary>
+    /// <summary>
+    /// 唯一、大小写不敏感的关注点 id（例如 "unit-class"）。
+    /// </summary>
     public string Id { get; init; } = string.Empty;
 
-    /// <summary>可选的人类可读标签。</summary>
+    /// <summary>
+    /// 可选的人类可读标签。
+    /// </summary>
     public string? DisplayName { get; init; }
 
-    /// <summary>闭合取值域。取值按大小写不敏感比较。</summary>
+    /// <summary>
+    /// 闭合取值域。取值按大小写不敏感比较。
+    /// </summary>
     public IReadOnlyList<string> Values { get; init; } = Array.Empty<string>();
 
-    /// <summary>供序列化器使用的无参构造函数。</summary>
+    /// <summary>
+    /// 供序列化器使用的无参构造函数。
+    /// </summary>
     public EnvironmentConcern() { }
 
-    /// <summary>声明一个关注点及其闭合取值域。</summary>
+    /// <summary>
+    /// 声明一个关注点及其闭合取值域。
+    /// </summary>
     public EnvironmentConcern(string id, IEnumerable<string> values, string? displayName = null)
     {
         Id = id;
@@ -36,7 +46,9 @@ public sealed class EnvironmentConcern
         DisplayName = displayName;
     }
 
-    /// <summary>当 <paramref name="value"/> 属于该关注点的取值域时返回 true（大小写不敏感）。</summary>
+    /// <summary>
+    /// 当 <paramref name="value"/> 属于该关注点的取值域时返回 true（大小写不敏感）。
+    /// </summary>
     public bool ContainsValue(string? value) =>
         value != null && Values.Any(v => string.Equals(v, value, StringComparison.OrdinalIgnoreCase));
 }

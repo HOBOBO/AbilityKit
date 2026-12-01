@@ -19,8 +19,8 @@ namespace AbilityKit.Triggering.ActionScheduling.Tests
             var runtimeRoot = Path.Combine(packageRoot, "Runtime");
             var allowed = new HashSet<string>(StringComparer.Ordinal)
             {
-                Normalize(Path.Combine(runtimeRoot, "ActionSchedulerPools.cs")),
-                Normalize(Path.Combine(runtimeRoot, "ActionSchedulerFactory.cs"))
+                Normalize(Path.Combine(runtimeRoot, "Pooling", "ActionSchedulerPools.cs")),
+                Normalize(Path.Combine(runtimeRoot, "Scheduling", "ActionSchedulerFactory.cs"))
             };
             var violations = new List<string>();
 

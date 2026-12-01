@@ -28,6 +28,10 @@ namespace AbilityKit.Game.Battle.View.Lib.Skill
 
         public string PresentationName { get; private set; } = string.Empty;
         public int PresentationIconId { get; private set; }
+        internal int InputSlot { get; set; }
+
+        internal static int ResolveInputSlot(SkillButtonView view, int index) =>
+            view != null && view.InputSlot > 0 ? view.InputSlot : index + 1;
 
         public SkillButtonConfig Config
         {

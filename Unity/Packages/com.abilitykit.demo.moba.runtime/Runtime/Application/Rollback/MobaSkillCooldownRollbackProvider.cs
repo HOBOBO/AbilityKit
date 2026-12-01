@@ -80,7 +80,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                         var skill = skills[slot];
                         if (skill == null) continue;
                         entries.Add(new MobaSkillCooldownRollbackEntry(
-                            actorId, slot + 1, skill.SkillId,
+                            actorId, skill.ResolveSlot(slot), skill.SkillId,
                             skill.CooldownEndTimeMs, skill.CooldownDurationMs,
                             skill.MaxCharges, skill.CurrentCharges,
                             skill.ChargeRecoveryMs, skill.NextChargeRecoveryTimeMs,
@@ -116,13 +116,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                 var it = p.Entries[i];
                 if (!_registry.TryGet(it.ActorId, out var e) || e == null || !e.hasSkillLoadout) continue;
 
-                var skills = e.skillLoadout.ActiveSkills;
-                if (skills == null) continue;
-
-                var slotIndex = it.SkillSlot - 1;
-                if (slotIndex < 0 || slotIndex >= skills.Length) continue;
-
-                var skill = skills[slotIndex];
+                var skill = SkillRuntimeSlots.Find(e.skillLoadout.ActiveSkills, it.SkillSlot);
                 if (skill != null && skill.SkillId == it.SkillId)
                 {
                     skill.CooldownEndTimeMs = it.CooldownEndTimeMs;

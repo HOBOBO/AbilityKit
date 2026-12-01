@@ -3,7 +3,9 @@ using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Vfx;
 using AbilityKit.Game.Flow.Battle.Hud;
+using System;
 using System.Collections.Generic;
+using UnityEngine;
 using EC = AbilityKit.World.ECS;
 
 namespace AbilityKit.Game.Flow.Battle.ViewEvents
@@ -11,6 +13,9 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
     internal sealed class BattlePresentationCueViewEventHandler
     {
         private readonly BattlePresentationCueResolver _resolver;
+        private readonly BattlePresentationCueUnityPort _port;
+        private readonly Dictionary<long, ProjectileFlight> _flights = new();
+        private readonly List<long> _finishedFlights = new();
         private readonly PresentationCueReconciliationController<
             BattlePresentationCueRequestKey,
             BattlePresentationCueSpawnRequest> _reconciliation = new();
@@ -21,6 +26,28 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         private readonly HashSet<BattlePresentationCueRequestKey> _baselineKeys = new();
         private bool _baselineInProgress;
         private long _worldId;
+        private double _renderTime;
+
+        private sealed class ProjectileFlight
+        {
+            internal EC.IEntityId Handle;
+            internal Transform Transform;
+            internal Vector3 Position;
+            internal double Time;
+            internal int StopFrame = -1;
+            internal int ArrivedFrame;
+            internal Vector3 ArrivedPoint;
+            internal double ArrivedTime;
+            internal double StopObservedTime;
+            internal readonly List<FlightImpact> Impacts = new();
+        }
+
+        private sealed class FlightImpact
+        {
+            internal int Frame;
+            internal Vector3 Point;
+            internal Action Play;
+        }
 
         public long ConfirmedPredictionCount => _reconciliation.ConfirmedCount;
         public long CorrectedPredictionCount => _reconciliation.CorrectedCount;
@@ -29,6 +56,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         public long DuplicatePredictionUpdateCount => _reconciliation.DuplicateUpdateCount;
         public long PredictionGenerationMismatchCount => _reconciliation.GenerationMismatchCount;
         internal long ReconciliationGeneration => _reconciliation.CurrentGeneration;
+        internal bool DriveProjectileFlights { get; set; }
 
         public BattlePresentationCueViewEventHandler(
             EC.IECWorld world,
@@ -48,11 +76,12 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         {
             handlers ??= new BattlePresentationCueViewEventHandlerFactory();
             _resolver = handlers.CreateResolver();
+            _port = handlers.CreateViewPort(world, query, vfx, in vfxNode);
             _views = new PresentationCueViewRegistry<
                 BattlePresentationCueRequestKey,
                 BattlePresentationCueSpawnRequest,
                 EC.IEntityId>(
-                handlers.CreateViewPort(world, query, vfx, in vfxNode));
+                _port);
         }
 
         public void HandleSnapshot(PresentationCueData[] entries,
@@ -83,6 +112,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                     {
                         _baselineInProgress = true;
                         _baselineKeys.Clear();
+                        ResetPendingFlightImpacts();
                         _reconciliation.BeginAuthoritativeSnapshot(
                             entries[i].Generation > 0 ? entries[i].Generation : _reconciliation.CurrentGeneration);
                     }
@@ -96,6 +126,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                     {
                         _reconciliation.BeginAuthoritativeSnapshot(_reconciliation.CurrentGeneration);
                         _baselineKeys.Clear();
+                        ResetPendingFlightImpacts();
                     }
                     _baselineInProgress = false;
                     _reconciliation.ReconcileActiveSet(_baselineKeys);
@@ -113,6 +144,23 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             BattleProjectileViewEventHandler projectileEvents, int snapshotFrame)
         {
             var decision = ResolveDecision(in data);
+            var frame = data.SourceFrame > 0 ? data.SourceFrame : snapshotFrame;
+            if (data.Domain == PresentationCueDomain.Projectile && data.Stage == PresentationCueStage.Executed &&
+                HasProjectileFlight(data.InstanceId) &&
+                decision.Kind == BattlePresentationCueDecisionKind.EmitTransient && decision.SpawnRequest.HasExplicitPosition)
+            {
+                var payload = decision.SpawnRequest;
+                var point = payload.ExplicitPosition;
+                var copy = data;
+                if (TryQueueImpact(data.InstanceId, frame, new Vector3(point.X, point.Y, point.Z),
+                    () => ApplySnapshotEntry(in copy, in decision, projectileEvents, frame))) return;
+            }
+            ApplySnapshotEntry(in data, in decision, projectileEvents, frame);
+        }
+
+        private void ApplySnapshotEntry(in PresentationCueData data, in BattlePresentationCueDecision decision,
+            BattleProjectileViewEventHandler projectileEvents, int frame)
+        {
             var update = BattlePresentationCueReconciliationMapper.CreateUpdate(
                 in data,
                 in decision,
@@ -121,11 +169,122 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             var isProjectileImpact = projectileEvents != null && reconciliation.Accepted &&
                 reconciliation.Command == PresentationCueCommandKind.EmitTransient &&
                 data.Domain == PresentationCueDomain.Projectile && data.Stage == PresentationCueStage.Executed;
-            var frame = data.SourceFrame > 0 ? data.SourceFrame : snapshotFrame;
             var payload = reconciliation.Payload;
             if (isProjectileImpact && projectileEvents.TryPairCueImpact(data.InstanceId, frame, in payload)) return;
             if (_views.Apply(in reconciliation) && isProjectileImpact)
                 projectileEvents.RecordCueImpact(data.InstanceId, frame, in payload);
+        }
+
+        internal void RegisterProjectileFlight(long projectileId, EC.IEntityId handle, Transform transform)
+        {
+            if (_flights.TryGetValue(projectileId, out var previous))
+            {
+                if (previous.Handle.Equals(handle)) return;
+                _port.DestroyImmediately(previous.Handle);
+            }
+            _flights[projectileId] = new ProjectileFlight
+            {
+                Handle = handle, Transform = transform, Position = transform.position, Time = _renderTime
+            };
+        }
+
+        internal void FinishProjectileFlight(long projectileId, int frame)
+        {
+            if (_flights.TryGetValue(projectileId, out var flight) && flight.StopFrame < 0)
+            {
+                flight.StopFrame = Math.Max(0, frame);
+                flight.StopObservedTime = _renderTime;
+            }
+        }
+
+        internal bool HasProjectileFlight(long projectileId) => _flights.ContainsKey(projectileId);
+
+        internal bool TryQueueImpact(long projectileId, int frame, Vector3 point, Action play)
+        {
+            if (frame <= 0 || !_flights.TryGetValue(projectileId, out var flight) ||
+                frame < flight.ArrivedFrame || (frame == flight.ArrivedFrame && point.Equals(flight.ArrivedPoint)) ||
+                !_port.IsAlive(flight.Handle)) return false;
+            var index = 0;
+            for (; index < flight.Impacts.Count; index++)
+            {
+                var pending = flight.Impacts[index];
+                if (pending.Frame > frame) break;
+                if (pending.Frame != frame || !pending.Point.Equals(point)) continue;
+                pending.Play += play;
+                return true;
+            }
+            flight.Impacts.Insert(index, new FlightImpact { Frame = frame, Point = point, Play = play });
+            return true;
+        }
+
+        internal void TickProjectileFlights(double renderTime, double tickSeconds)
+        {
+            _renderTime = renderTime;
+            foreach (var pair in _flights)
+            {
+                var flight = pair.Value;
+                if (!_port.IsAlive(flight.Handle) || flight.Transform == null)
+                {
+                    foreach (var impact in flight.Impacts) impact.Play();
+                    _finishedFlights.Add(pair.Key);
+                    continue;
+                }
+
+                if (flight.Impacts.Count == 0)
+                {
+                    if (flight.StopFrame >= 0 && renderTime + 0.000001d >=
+                        Math.Max(flight.StopFrame * tickSeconds, flight.StopObservedTime + tickSeconds))
+                    {
+                        _port.DestroyImmediately(flight.Handle);
+                        _finishedFlights.Add(pair.Key);
+                        continue;
+                    }
+                    if (flight.ArrivedFrame > 0 && renderTime < flight.ArrivedTime + tickSeconds)
+                    {
+                        var blend = Mathf.Clamp01((float)((renderTime - flight.ArrivedTime) / tickSeconds));
+                        flight.Transform.position = Vector3.Lerp(flight.ArrivedPoint, flight.Transform.position, blend);
+                    }
+                    flight.Time = renderTime;
+                    flight.Position = flight.Transform.position;
+                    continue;
+                }
+
+                /*
+                 * 碰撞点是这一段插值的结束点。投影先消失也能补完最后一段；
+                 * 事件迟到时从上一次实际显示的位置平滑接到命中点。
+                 */
+                var next = flight.Impacts[0];
+                var end = Math.Max(next.Frame * tickSeconds, flight.Time + tickSeconds);
+                var progress = Mathf.Clamp01((float)((renderTime - flight.Time) / (end - flight.Time)));
+                flight.Transform.position = Vector3.Lerp(flight.Position, next.Point, progress);
+                if (progress < 0.999999f) continue;
+
+                flight.Transform.position = next.Point;
+                flight.Position = next.Point;
+                flight.Time = renderTime;
+                flight.ArrivedFrame = next.Frame;
+                flight.ArrivedPoint = next.Point;
+                flight.ArrivedTime = renderTime;
+                flight.Impacts.RemoveAt(0);
+                next.Play();
+            }
+            foreach (var id in _finishedFlights) _flights.Remove(id);
+            _finishedFlights.Clear();
+        }
+
+        internal void ResetPendingFlightImpacts()
+        {
+            foreach (var flight in _flights.Values)
+            {
+                flight.Impacts.Clear();
+                flight.ArrivedFrame = 0;
+            }
+        }
+
+        private void ClearProjectileFlights()
+        {
+            foreach (var flight in _flights.Values) _port.DestroyImmediately(flight.Handle);
+            _flights.Clear();
         }
 
         private BattlePresentationCueDecision ResolveDecision(in PresentationCueData data)
@@ -154,6 +313,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         {
             if (generation <= _reconciliation.CurrentGeneration) return false;
 
+            ClearProjectileFlights();
             _views.Clear();
             _baselineKeys.Clear();
             _baselineInProgress = false;
@@ -171,6 +331,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         {
             _baselineInProgress = false;
             _baselineKeys.Clear();
+            ClearProjectileFlights();
             _views.Clear();
             _reconciliation.BeginAuthoritativeSnapshot(_reconciliation.CurrentGeneration);
         }

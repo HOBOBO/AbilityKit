@@ -153,7 +153,7 @@ namespace AbilityKit.BattleScenario.Editor
             }
         }
 
-        [MenuItem("GameObject/AbilityKit/BattleScenario Root", false, 10)]
+        [MenuItem("GameObject/AbilityKit/战斗测试场景根对象", false, 10)]
         private static void CreateRoot(MenuCommand command)
         {
             var rootObject = new GameObject("BattleScenarioRoot");

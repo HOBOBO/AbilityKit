@@ -1,10 +1,10 @@
 # 行为树包设计（com.abilitykit.behaviortree）
 
-> 文档类型：FrameworkCore canonical
-> 事实基线：2026-08-20
-> 文档版本：v1.0
+> 文档类型：Canonical 设计（行为树运行时与编辑器边界）
+> 事实基线：2026-11-27（部分核校：执行、快照、观察接线；历史迁移及规划章节保留原证据）
+> 文档版本：v1.19
 >
-> 本文定义自研行为树包的目标架构：运行时 IR 与编辑配置分离、节点包外注册扩展、运行时调试注册中心与编辑器拉取式观察、确定性节点库。它是 [`02-BehaviorTreeIntegrationDesign.md`](02-BehaviorTreeIntegrationDesign.md) 所述 BTCore 集成的**替代路线**：新包落地并完成 MOBA 迁移后，`com.abilitykit.thirdparty.behaviortreeeditor` 整体退役。
+> 本文维护行为树运行时 IR、宿主、编辑配置和拉取式观察之间的边界。编辑器操作见[包内观察指南](../../../Unity/Packages/com.abilitykit.behaviortree/Documentation~/BehaviorTree-P3-Observation.md)；[BTCore 集成设计](02-BehaviorTreeIntegrationDesign.md)为历史记录。未复核的迁移段落中的 `Bt*` 名称只用于说明历史，不作为现行调用入口。
 
 ## 一、替换背景
 
@@ -105,28 +105,26 @@ sealed class BtNodeDescriptor {
 
 ## 五、执行模型
 
-### 5.1 扁平化与运行栈（继承 BTCore 已验证语义）
+### 5.1 扁平化与运行栈
 
-- `Enable` 时前序遍历构建扁平索引：节点表、父索引、子索引、相对子序、最近组合父索引。
-- 执行采用运行栈模型：主栈 + 并行分支栈；节点完成时先 `Stop` 再向父传播状态，装饰器转换状态，组合节点按 AbortType 管理条件重评估。
-- 条件重评估（Self / LowerPriority / Both）语义照搬 BTCore：条件出栈时按父组合的 AbortType 生成重评估记录，重评估命中时弹出公共父以下的运行分支并按中止类型处理左/右优先级。
+- `TreeRuntime.Create` 校验定义、编译 `TreeTopology`、创建并初始化节点；`Enable` 重置执行态并启动根节点，不重新编译拓扑。
+- `Update(frame, time)` 先重评条件，再从后往前推进主栈及并行分支栈。同次调用可推进多个节点；遇到 `Running` 停止继续推进该栈，不能理解为每帧只调用一个节点。节点完成时先停止再向父传播状态。
+- 条件挂到最近的启用中止的组合祖先；`Self` / `Both` 在条件状态翻转时可中止当前运行后代，`LowerPriority` 只在翻为 `Success` 且当前分支优先级更低时中止。声明黑板依赖的条件可跳过相关版本未变化的重评，未声明依赖的条件仍轮询。该机制不沿用 BTCore 的旧激活协议。
 
 ### 5.2 节点生命周期与上下文
 
 ```text
-Init(节点上下文) -> Start -> Tick* -> Stop
+OnInit(节点上下文) -> OnStart -> OnTick* -> OnStop
 ```
 
-- `BtNodeInitContext`：节点定义、类型化属性读取器（带默认值与 schema 校验）、注册中心。
-- `IBtExecutionContext`：黑板、服务解析器（`Resolve<T>()`，领域 DI 入口）、时钟、节点内随机源。
-- 领域节点通过服务解析器获取领域服务（对应 MOBA 的 `IMobaBTreeContextNode` 绑定），节点类不依赖任何具体宿主。
+- `NodeInitContext` 提供定义、属性读取器、注册中心、随机流和执行上下文；`ExecutionContext` 提供黑板、宿主时间和服务解析器。领域依赖由创建者装配。
+- `Disable` 停止运行节点并重置执行态，保留实例；销毁时用 `Dispose`，它即使遇到停止异常也会注销自动注册的调试句柄。生命周期异常处理受 `TreeRunOptions.LifecycleExceptionPolicy` 约束；不能把全部扩展异常都理解为已隔离。
 
 ### 5.3 确定性规则（硬约束）
 
-- 时钟：宿主每 tick 传入 `BtTickContext { int Frame; Fixed64 Time; }`。节点内**禁止** DateTime / Time.time / Environment.TickCount；等待/超时/冷却一律 Fixed64 秒或帧数。
-- 随机：`DeterministicRandom`（SplitMix64）。每节点从 `树种子 ^ 节点扁平索引` 派生独立子流；随机节点的 `Sequence` 计数纳入快照。**禁止** `new Random()`。
-- 遍历序：所有集合遍历顺序由扁平索引决定，不依赖字典枚举序。
-- 快照往返后继续执行，相同输入序列产生相同结果（逐帧一致性测试覆盖）。
+- 时钟：宿主通过 `Update(int frame, Fixed64 time)` 注入帧号和时间。确定性节点不得读取墙钟或 Unity 帧时钟。
+- 随机：按树种子和稳定节点 ID 的哈希派生各节点的 `DeterministicRandom`，不是按扁平索引派生；快照保存随机流的两个状态字及序列计数。确定性节点不应另建非受控随机源。
+- 局部重演依赖同定义、相同的宿主时钟和外部输入，以及节点自身可重演的行为；包级用例不证明任意外部服务或世界的确定性。
 
 ## 六、黑板协议
 
@@ -137,27 +135,22 @@ Init(节点上下文) -> Start -> Tick* -> Stop
 
 ## 七、快照与回滚
 
-- `BtTreeRuntimeSnapshot`（版本字段=1）：树状态、每节点状态与运行子索引、运行栈、条件重评估记录、黑板值（类型化 raw）、有状态节点的自定义负载（如 Wait 的剩余时间）、随机节点的 Sequence。
-- 快照不含树定义；`Restore` 前校验**定义哈希**（节点 id + 类型 + 结构 + 黑板 schema 的确定性哈希），不匹配即拒绝——对应 BTCore 快照的 guid 逐项校验，但升级为整体哈希前置校验。
-- 接入方通过 `IBehaviorRuntimeSnapshot`（既有协议）桥接；MOBA 迁移后 `MobaBTreeDecision.CaptureSnapshot/RestoreSnapshot` 直接包装本快照。
+`TreeRuntimeSnapshot`（当前版本 1）保存节点状态与推进游标、运行栈、重评记录、黑板值、随机流和 `NodeStateful` 的自定义负载，不保存树定义、宿主时钟或外部服务。条件依赖的版本基线在恢复后按当前黑板重建，不是重评记录的持久化字段。
+
+1. 宿主在 Tick 外准备兼容实例，并先 `Enable`；`CaptureState`、`ValidateState`、`RestoreState` 都要求实例已启用。`Enable` 会启动根节点，不能视作无回调构造。
+2. 验证及恢复先走 `RuntimeSnapshotMigrationRegistry`，再核对定义哈希、节点身份、游标、栈路径、重评记录和黑板类型。哈希也包含属性值和黑板默认值；它不是外部服务或自定义负载的兼容性证明。Sequence、Selector、Parallel 的游标可等于子节点数，表示推进已耗尽，不是有效子节点索引。
+3. 恢复先捕获当前状态，再应用目标值；不调用节点 `OnStart` / `OnStop` 重建执行路径，但会调用自定义 `RestoreState`。自定义恢复失败时只尽力回退并保留原异常，不保证自定义副作用或二次失败可撤销。预检不调用节点恢复，无法提前证明自定义负载可应用。空字符串负载与 `null` 不同：前者仍交给节点，后者跳过；黑板负载缺省也不会清空现有值。
+
+世界拥有者负责恢复时钟、黑板外部输入、服务及业务对象，再按对应同步模式重演或重建。运行态快照和编辑器观察记录是两套载荷；不能以观察时间轴作为恢复输入，也不把包内快照等同于帧同步或状态同步验收。
 
 ## 八、调试注册中心（编辑器拉取）
 
-```csharp
-static class BtDebugRegistry {
-    BtTreeDebugHandle Register(IBtTreeDebugView view);   // 运行时实例启动时注册
-    void Unregister(handle);
-    IReadOnlyList<BtTreeDebugEntry> Entries;             // treeId、实例 id、owner 标签
-    IBtTreeDebugView TryGet(handle);                     // 拉取：节点状态、当前路径、黑板、快照
-}
-```
-
-- 纯 C#、进程内、无 Unity 引用；注册是**运行时→注册中心的单向登记**，运行时不知道任何编辑器类型。
-- 编辑器观察窗口在 `EditorApplication.update` 里轮询 `Entries` 并按需拉取 `IBtTreeDebugView`，渲染节点状态着色、当前运行路径与黑板值——**编辑器主动获取**，不修改任何运行时结构。
-- `BtDebugObservationSession` 独立负责采样、节点/黑板差异和有界历史；观察窗口只负责选择实例与绘制，采样语义可脱离 IMGUI 单测。
+- `DebugRegistry` 是进程内弱引用登记表；`GetEntries()` 返回列表，也可用 `CopyEntries(target)` 复用调用方列表。弱引用不代表列表返回的条目没有强引用，也不提供运行时读写同步。
+- `TreeRuntime.Create` 在 `TreeRunOptions.DebugName` 非空时自动登记 `TreeDebugView`；`Disable` 不注销，`Dispose` 才注销。手动登记适配视图时，调用者持有 `DebugHandle` 并负责 `Unregister`。
+- 编辑器由 `ObservationController` 轮询登记表，选择实例并采样节点和黑板；暂停、单次采样及离线导航都不推进树。运行时独立提供 `TreeDebugDeltaView` 用于增量读，不能据此假定编辑器每次采样都只复制差量。
 - 观察图通过可注册的 authoring document provider 旁加载编辑元数据；内置 provider 同时支持 AssetDatabase 资产与 headless manifest。来源优先级是显式契约：项目 provider > headless 权威源 > Unity 资产镜像；相同优先级按后注册者优先，每个注册句柄独立注销。子树展开结果携带来源树和原始节点 id，观察端无需解析展开 id；找不到来源时退回描述符名称与自动布局。
 - 同一注册中心服务纯 .NET 场景（console/headless/服务端 dump），调试视图契约与 Unity 解耦。
-- 注册受 `BtTreeRunOptions.DebugName` 控制：非空才注册；注册中心持有弱引用，宿主仍应通过 `Dispose`/`Disable` 正常终止运行节点并注销句柄。
+- 时间轴记录用于排查和展示，不包含恢复所需的运行栈、节点负载及随机流。实际操作与断开、导入语义见包内观察指南。
 
 ## 九、内置节点库（确定性实现）
 
@@ -217,21 +210,16 @@ Platform 接入不替换 GraphView，也不创建万能图编辑器。编辑器�
 
 ## 十三、测试与证据
 
-| 级别 | 内容 |
+| 范围 | 证据与限制 |
 | --- | --- |
-| E0 | 包源码 + src 投影工程存在 |
-| E3 | `src/AbilityKit.BehaviorTree.Tests`（57 用例全绿）：执行语义（Sequence/Selector/Parallel/装饰器/超时冷却抢占/Self 中断）、生命周期（重复 Enable/Restart/RestartWhenComplete）、快照往返 + 定义哈希拒绝、确定性（同种子逐帧一致、概率模式跨种子区分、快照恢复后随机流精确续走）、校验负向集（结构/类型/属性/黑板）、JSON roundtrip 与 golden 稳定、注册中心与跨程序集扫描、调试注册中心、黑板类型读写 |
-| E3 | 确定性包：`DeterministicRandom` 状态捕获/恢复（77 用例全绿） |
-| E3 | MOBA 迁移后：既有 Behavior/Brain 测试与冒烟全绿 |
-| E3（本轮编译证据） | Localization、Commands、Diagnostics、DocumentSession、Source Sync 和 atomic export 的 Editor 回归源码已进入测试程序集并通过定向 `dotnet` 编译，0 errors |
-| E4（待执行） | 编辑器 golden、语言切换、同步冲突、Dirty、Undo/Redo、定位和导出测试必须由 Unity Test Runner 实际执行后才能计为通过 |
-| E5 | 挂 `core-stability`（P1）gate；MOBA 侧回归进既有 gate；Editor Platform 总体验收门禁待补齐 |
+| E0 源码 | 核对执行、恢复和观察接线；观察 UI 与离线记录是 Editor 接入，不属于本轮 Runtime 测试覆盖。 |
+| 局部 E3（2026-11-27） | Windows / .NET 10 Debug：`core-stability` 的 `BehaviorTree runtime and node library tests` 单步 `171/171`。覆盖项含执行与条件中止、栈路径校验、自定义状态失败回退、随机流续走和 Runtime 调试登记。 |
+| 既有证据 | 早期 Runtime 套件、Unity 编译检查和 MOBA 迁移记录见后续历史章节；编译成功不等于 Unity 测试运行通过。 |
+| 本轮未运行 | Unity 编译单步、EditMode/Play Mode、包示例、MOBA 项目行为链、帧同步或状态同步世界恢复、完整 `core-stability`；不新增 E4/E5。 |
 
-`dotnet build` / `dotnet msbuild` 只证明 Unity 生成项目中的测试源码可以编译，不等于 Unity EditMode tests 已运行。本轮没有实际运行 Unity Test Runner，因此不能把新增编辑器回归声明为已通过。
+本轮汇总和 TRX 位于 `local/Logs/test-gates/behavior-tree-docs/20261127-202524-core-stability/core-stability/`。
 
 已知非目标：热重载/在线下发（缓存失效与版本协议另立设计）；行为树可视化图布局自动整理；服务端远程调试（注册中心先进程内）。
-
-实施边界：条件重评估已按标准语义**专项验证**（Self / LowerPriority / Both 三态，`ConditionalAbort_*` 系列测试）。实现为干净语义而非 BTCore 的 `-1` 激活移植：条件挂靠最近一个 `AbortType != None` 的组合祖先，翻转时（Self/Both 任意方向、LowerPriority 仅翻真且运行在更低优先级分支）中止该组合当前运行后代、回到条件分支重评。BTCore 原 `CompositeIndex=-1` + 组合出栈上提的激活协议经分析为无效路径，未沿用。
 
 ## 十四、内容管线：快速创建、目录与导出协议
 
@@ -467,15 +455,10 @@ Editor/
 
 ## 十七、源码入口
 
-- 运行时 IR：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Definition/`
-- 节点注册中心：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Registry/`
-- 执行器：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Runtime/BtTreeRuntime.cs`
-- 快照：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Runtime/BtTreeRuntimeSnapshot.cs`
-- 内置节点库：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Nodes/`
-- 调试注册中心：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Debug/BtDebugRegistry.cs`
-- 授权模型/导出器/golden：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Authoring/`
-- JSON IO：`Unity/Packages/com.abilitykit.behaviortree/Runtime/BT/Io/`
-- 编辑器（授权资产/源同步/图编辑器/运行时观察/导出）：`Unity/Packages/com.abilitykit.behaviortree/Editor/`
+- Runtime IR、注册和内置节点：包内 `Runtime/Definition/`、`Runtime/Registry/`、`Runtime/Nodes/`。
+- 执行和恢复：[TreeRuntime](../../../Unity/Packages/com.abilitykit.behaviortree/Runtime/Execution/TreeRuntime.cs)、[TreeRuntimeSnapshot](../../../Unity/Packages/com.abilitykit.behaviortree/Runtime/Execution/TreeRuntimeSnapshot.cs)。
+- 调试和观察：[DebugRegistry](../../../Unity/Packages/com.abilitykit.behaviortree/Runtime/Diagnostics/DebugRegistry.cs)、[ObservationController](../../../Unity/Packages/com.abilitykit.behaviortree/Editor/Debugging/Observation/ObservationController.cs)。
+- 编辑配置模型、导出与 JSON：包内 `Runtime/Authoring/`、`Runtime/Serialization/`、`Editor/`。
 - 编辑器测试：`Unity/Packages/com.abilitykit.behaviortree/Tests/Editor/`
 - 投影工程：`src/AbilityKit.BehaviorTree/`，测试：`src/AbilityKit.BehaviorTree.Tests/`
 
@@ -594,4 +577,4 @@ canonical ownership 按以下顺序逐簇反转：Definition 值对象与转换 
 
 ---
 
-*文档版本：v1.18 | 最后更新：2026-09-07 | 状态：BehaviorTree 包去 `Bt` 前缀 + namespace/目录隔离重构全部完成。Runtime 131/131、Unity 编译检查 0 errors。已完成：API 聚合文件零行为拆分、Runtime/Editor 物理目录整理（去 `Runtime/BT` 层、合并 `Api` 中转、`Debug→Diagnostics`/`Io→Serialization`/`Runtime→Execution` 改名、Editor 平铺归档、文件去 `Bt` 前缀、删除 `global using` 恢复 C# 9）、canonical ownership 反转六簇、legacy `Bt*` facade 全量删除（104 类型 + 转换 + adapters，全仓零旧 API 引用）。新无前缀 API 成为唯一实现。*
+*文档版本：v1.19 | 最后更新：2026-11-27 | 部分核校：运行栈、快照与调试接线 | 证据：E0 + Runtime 局部 E3；旧 API 迁移记录保留原日期。*

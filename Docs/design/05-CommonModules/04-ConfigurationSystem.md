@@ -1,7 +1,7 @@
 # 5.4 配置系统
 
 > 文档类型：Canonical 设计
-> 事实基线：2026-11-25 复核通用数据库、生产输入/发布与事件交接；相邻 Trigger/Schema、业务校验和多端装配细节沿用 2026-08-17 基线。
+> 事实基线：2026-11-29 按源码复核第 7、11 节的行为配置、动作装配与扩展接线；第 6.4、8、9 节沿用 2026-11-28 核校，第 10 节沿用 2026-11-27 核校。生产输入/发布与项目事件交接沿用 2026-11-25 基线；未复核的业务逐字段规则保持既有基线。
 > 核校状态：部分核校，范围见第 12 节。包的独立 API 与可运行示例见 [ConfigDatabase 使用指南](../../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md)；生产操作见 [MOBA Luban 管线](../../../LubanConfig/Moba/README.md)。
 
 > 基于真实源码说明 AbilityKit 的配置体系：通用 `AbilityKit.Ability.Config` 配置数据库，以及 MOBA 示例围绕它扩展的表目录、生成清单、Luban/JSON/字节加载、业务校验和多端接入。两者处于不同所有权层级，不能合并声明为框架默认应用套件。
@@ -374,31 +374,35 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A["配置请求"] --> B{"加载 Profile"}
-    B --> C["ResourcesJsonMobaConfigLoadProfile"]
-    B --> D["SourceMobaConfigLoadProfile"]
-    B --> E["DtoProviderMobaConfigLoadProfile"]
-    C --> F["pipeline.ReloadFromResources"]
-    D --> G["pipeline.ReloadFromSource"]
-    E --> H["pipeline.ReloadFromDtoProvider"]
-    F --> I["MobaConfigDatabase"]
-    G --> I
-    H --> I
+    A["离线发布产物"] --> C["宿主 Loader"]
+    B["运行时表目录与工厂"] --> D{"宿主选择 Profile"}
+    C --> D
+    D --> E["LubanGroups 或显式替代入口"]
+    E --> F{"ConfigDatabase 加载"}
+    F -->|"失败或异常"| G["不交付可用配置"]
+    F -->|"加载成功"| H["宿主启动校验"]
+    H -->|"阻断错误"| I["拒绝启动"]
+    H -->|"通过本阶段"| J["继续装配"]
 ```
 
-`IMobaConfigLoadProfile` 的意义是把“加载策略”变成可注入对象：
+运行时不直接读取 Excel Sync 的 Table Asset 或同步基线。生产发布器负责将编辑源转换、校验并投放到宿主可读的位置；`MobaRuntimeConfigTableRegistry.Tables` 描述输入键、DTO、运行时条目和构表定义，宿主选择加载器与 Profile。`ReloadFromGroups` 以组声明的 `Tables` 为准，不会把未分组的注册表条目隐式补齐；MOBA 默认分组直接从其运行时表目录取定义。
 
-- Unity/Console 默认可以使用 Resources JSON。
-- 测试环境可以使用 DTO Provider。
-- ET 或服务端可以传入自己的 `IConfigSource`。
+| 入口 | 当前源码选择 |
+| --- | --- |
+| Console Battle 的 [`ConsoleConfigModule`](../../../src/AbilityKit.Demo.Moba.Console/Bootstrap/ConsoleConfigModule.cs) | 使用 `ConsoleTextAssetLoader` 和 `LubanGroupsMobaConfigLoadProfile` 构造数据库。同模块也注册旧的 `DefaultMobaConfigLoader`、`LubanConfigGroup`，但不以它们构造这个数据库；旧资源目录参数也不改变此 Profile 的组路径。 |
+| MOBA Bootstrap [`ConfigStage`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Systems/Bootstrap/Flow/Stages/ConfigStage.cs) 与 Unity [`MobaConfigWorldModule`](../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Bootstrap/Moba/Config/MobaConfigWorldModule.cs) | 使用宿主提供的 `ITextAssetLoader`；可以由宿主预先注册 Profile，否则用 `LubanGroupsMobaConfigLoadProfile`。Unity 独立的 `MobaConfigLoader.LoadDefault` 也用该 Profile，配合 Resources loader。 |
+| ET 默认名单的 `PlayerSpawnBuilder` | 用传入的 `ITextAssetLoader` 和 `LubanGroupsMobaConfigLoadProfile` 建临时库；已有非空名单不走这一步。见[第 9.2 节](#92-et-逻辑层)。 |
+| 显式替代入口 | `ResourcesJsonMobaConfigLoadProfile`、`SourceMobaConfigLoadProfile`、`DtoProviderMobaConfigLoadProfile` 分别走文本资源、`IConfigSource`、DTO Provider；这三条不是默认 Luban 组读取失败后的逐级回退。 |
 
-Console 端通过 `MobaLubanConfigGroups` 与 `LubanGroupsMobaConfigLoadProfile` 装配生产配置。默认 profile 为非 skill_flows 运行时表选择 bytes，剩余表可用 Luban JSON；显式 `useLubanJsonForRemaining:false` 才走旧 JSON 兼容路径，不能将旧副本当作当前 Excel 的发布结果。
+默认 Luban Profile 将除 `skill_flows` 外的运行时表分到 `luban/moba_bytes`，`skill_flows` 固定到 `moba` 的 Pipeline JSON 组；只有显式缩小 bytes 表集合才有剩余表使用 `luban/moba` 的 Luban JSON。`useLubanJsonForRemaining:false` 是直接组装分组时的兼容选项，不是默认 Profile 的故障回退。通用组加载只在 Loader 返回 `false` 时向后试，且由原声明组的反序列化器解析候选；已选输入为空或解析失败即报错。不能把后续 JSON 组当作随时可替换缺失或损坏 bytes 的等价来源。
+
+分组加载返回失败时，`MobaConfigDatabase.LoadFromGroups` 转为异常；Console 配置工厂、`ConfigStage` 和 `MobaConfigWorldModule` 的装配失败各自记录并继续抛出，不发布一个空库继续启动。Console 的 `ConfigureWorld` 在未预先注入库时先解析数据库，再创建运行时世界。加载与业务验收仍是两步：例如 MOBA 的 [`PlanTriggeringStage`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Systems/Bootstrap/Flow/Stages/PlanTriggeringStage.cs) 在 Bootstrap 校验合约并运行校验器，报告 `ShouldBlockStartup` 时抛错；这不是通用数据库的行为，也不代表每个仅加载配置的消费者都运行该阶段。
 
 ---
 
 ## 7. TriggerPlan 与 ActionSchema
 
-AbilityKit 的配置系统不仅加载静态数值表，也加载“行为配置”。TriggerPlan 描述了在某个事件发生时应该检查什么条件、执行哪些动作、采用什么调度方式。
+TriggerPlan 是 Triggering 包的行为配置，描述事件、条件、动作与调度；它与静态表可能引用同一业务 ID，但不由通用 `ConfigDatabase` 加载。MOBA 将两者装配到同一个 World，再校验交叉引用。
 
 ### 7.1 TriggerPlanConfig 模型
 
@@ -417,78 +421,76 @@ AbilityKit 的配置系统不仅加载静态数值表，也加载“行为配置
 
 ### 7.2 Action 参数 Schema
 
-`IActionSchema<TActionArgs, TCtx>` 定义每个配置动作的参数契约：
-
-- `ActionId`：动作 ID。
-- `ArgsType`：强类型参数结构。
-- `ParseArgs(namedArgs, ctx)`：从配置具名参数解析成强类型参数。
-- `TryValidateArgs(args, out error)`：启动前校验参数完整性与范围。
-
-具名参数由 `ActionArgValue` 表示，内部包含：
-
-- `Name`：参数名，如 `damage_value`。
-- `Ref`：`NumericValueRef`，可以是常量、黑板、PayloadField、变量或表达式。
+`IActionSchema<TActionArgs, TCtx>` 约定动作 ID、参数类型、解析和验证。具名参数由 `ActionArgValue` 表示，可携带数值引用、布尔值、字符串或黑板值；并非每种参数都应按 `NumericValueRef` 读取。验证声明与运行时取值是两步，`TryValidateArgs` 通过不代表具体事件、上下文或黑板值可解析。
 
 ### 7.3 具名参数 Action 模块
 
-`NamedArgsPlanActionModuleBase<TActionArgs, TCtx, TModule>` 将业务 Action 模块标准化：
+执行委托注册在宿主持有的 `ActionRegistry`；Schema 登记在按 `ActionId` 索引的静态 `ActionSchemaRegistry`。两者没有自动补齐关系。以 MOBA 的具名参数模块为例：
 
 ```mermaid
 sequenceDiagram
     participant Module as NamedArgsPlanActionModuleBase
     participant Actions as ActionRegistry
     participant Schemas as ActionSchemaRegistry
+    participant Gate as MOBA 启动校验
     participant Runtime as PlannedTrigger
 
     Module->>Actions: Register NamedAction0/1/2
     Module->>Schemas: Register(Schema)
-    Runtime->>Schemas: TryGet(ActionId)
-    Runtime->>Module: Execute(triggerArgs, rawArgs, ctx)
-    Module->>Module: ParseActionArgs
+    Gate->>Schemas: TryGet(ActionId) 并校验配置参数
+    Runtime->>Actions: 按 ActionId 与委托签名绑定
+    Runtime->>Module: 解析引用并调用已绑定委托
+    Module->>Module: 通过支持的 Schema 入口转换成 typedArgs
     Module->>Module: Execute(triggerArgs, typedArgs, ctx)
 ```
 
-这使配置中的动作参数可以保持为具名数据，而业务执行时仍然获得强类型结构，例如伤害动作中的 `GiveDamageArgs`。
+`ActionSchemaRegistry.ParseArgs` / `GetParsedArgs` 目前直接返回字典，不会分派到普通 Schema 的强类型解析。`NamedArgsPlanActionModuleBase` 对具名输入只在 Schema 实现解析上下文或事件参数感知接口时调用其解析；否则回落到字典并尝试转换为 `TActionArgs`。MOBA 的 `MobaPlanActionSchemaBase` 实现了解析上下文接口。包内的注册、排错与兼容入口见 [配置驱动 Action](../../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#配置驱动-action)。
 
 ### 7.4 AutoPlanAction 与项目生成清单
 
-`AutoPlanAction` 提供另一条低样板路径：
-
-1. 用户继承 `AutoPlanAction`。
-2. 重写 `ActionId` 与 `Execute(triggerArgs, ctx)`。
-3. 可选重写 `ParseFrom(namedArgs, ctx)` 与 `TryValidateArgs`。
-4. 运行时通过内置 `AutoSchemaImpl` 完成 fallback 注册；项目也可以建立自己的编译期清单。
-
-当前仓库没有独立的通用 `com.abilitykit.codegen` 包，也没有仍在生效的通用 `AutoPlanActionGenerator`。MOBA 使用的是项目专用 `MobaPlanActionManifestGenerator`：它扫描满足 MOBA Attribute/模块基类契约的类型，生成排序后的 `MobaGeneratedPlanActionManifest` 描述符。它不会为整个 Triggering 框架定义统一注册目录。
-
-这两条路径应分开理解：
-
-- `AutoPlanAction` 是 Triggering 包提供的运行时低样板机制，实例自己提供解析和验证语义。
-- `MobaGeneratedPlanActionManifest` 是 MOBA 应用层的编译期装配资产，用于减少项目扫描和手工清单。
-- 其他游戏可以采用显式模块注册、自己的生成器或其他 DI/manifest 方案，不需要依赖 MOBA 清单。
+`AutoPlanAction` 是 Triggering 包中显式调用模块注册时可用的运行时入口，不会自动发现，也不属于 MOBA 的正式生成路线。MOBA 的 [生成器](../../../Unity/Packages/com.abilitykit.demo.moba.codegen/DotNet~/AbilityKit.Demo.Moba.CodeGen/Generators/MobaPlanActionManifestGenerator.cs) 只在包含清单源码的编译中收集符合约束的模块，按 `Order` 再按类型全名排序；该顺序是模块装配顺序，不是计划动作执行顺序。
 
 ```mermaid
 flowchart TB
     A["项目声明 MOBA PlanAction 模块"] --> B["MOBA Generator / Analyzer 共享契约"]
     B --> C["筛选有效类型并按 order 排序"]
     C --> D["生成 MobaGeneratedPlanActionManifest"]
-    D --> E["项目 bootstrap 消费 descriptors"]
-    F["Triggering AutoPlanAction"] --> G["运行时 fallback 注册"]
+    D --> E["PlanActionModuleRegistry 提供模块"]
+    E --> F["InitializePlanActions 注册执行委托与 Schema"]
+    F --> G["PlanTriggeringStage 校验后绑定全局计划"]
 ```
 
-生成清单只解决“发现和装配”，不会替项目定义 Action 参数的业务正确性。需要严格参数契约时，应在模块/Schema 中实现验证，并由启动完整性校验阻断错误配置；不能以生成成功替代业务验证。
-
-> 当前源码中的 `ActionSchemaRegistry.ParseArgs` 仍是保守占位，直接返回具名参数字典；实际强类型解析主要由 `NamedArgsPlanActionModuleBase` 调用具体 Schema 的 `ParseArgs` 完成，或由 `AutoPlanAction` 实例的 `ParseFrom` 完成。
+默认 registry 优先消费生成清单；只有清单为空且编译条件和开关允许时才扫描本程序集，不补漏项。执行服务逐个调用 `Register`，缺 registry、没有模块或注册抛错都会使初始化失败。模块清单与可选的 `MobaPlanActionSchemaGenerator` 是两条生成链；清单生成成功不证明 Schema 规则、编辑器描述符或业务行为正确。
 
 ---
 
 ## 8. 配置验证与启动阻断
 
-配置加载后并不直接进入战斗，而是通过运行时验证器检查。验证器把配置错误归类为 Error / Warning，并可标记 `blocksStartup`。
+**读到配置不等于允许开战。** `ConfigDatabase` 的加载和重载不自动运行 MOBA 校验；以下门禁属于装配了 [`PlanTriggeringStage`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Systems/Bootstrap/Flow/Stages/PlanTriggeringStage.cs) 的战斗 World。该阶段依赖 `TriggerPlans` 和 `WorldInit`，解析 `TriggerPlanJsonDatabase` 和 `MobaEffectExecutionService`，初始化 PlanAction，再做运行时校验；通过后才尝试注册全局计划。
 
-### 8.1 战斗配置引用校验
+### 8.1 装配合约与报告消费
 
-`MobaBattleConfigReferenceValidator` 覆盖范围很广：
+阶段先要求 `IMobaRuntimeValidationRegistry`，由 `MobaRuntimeValidatorContract.CreateDefault()` 注册并检查必需项，再要求 `IMobaRuntimeValidationRunner`。缺服务或合约不满足时直接抛错，不等业务报告。默认 registry 按名称忽略大小写去重；合约按**精确类型或忽略大小写的名称**判断是否存在，不保证某个类型的实例一定实际执行。
+
+| 必需项分组 | 默认合约中的名称 |
+| --- | --- |
+| 运行时服务依赖 | `runtime.dependencies.core`、`runtime.dependencies.skill`、`runtime.dependencies.continuous`、`runtime.dependencies.combat`、`runtime.dependencies.temp_entity`、`runtime.dependencies.output`、`runtime.dependencies.diagnostics` |
+| 主流程与就绪状态 | `battle.main_flow`、`runtime.readiness`、`runtime.health.summary`、`temp_entity.lifecycle.readiness` |
+| 配置、触发与上下文 | `battle.config.references`、`trigger.plan.integrity`、`gameplay.trigger.runtime`、`runtime.context.integrity` |
+
+阶段以 `Bootstrap` 调用 `ValidateAll`。[默认校验服务](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Validation/MobaRuntimeValidation.cs)的选项为 `Enabled=true`、`Mode=BootstrapStrict`；关闭或切到 `ManualOnly` 会跳过本次校验器执行，但仍记录一份空报告，也不绕过前面的注册合约检查。
+
+| 报告条目 | 对 `ShouldBlockStartup` 的影响 |
+| --- | --- |
+| `Info` / `Warning` | 仅计数，不设置阻断。 |
+| `Error`，`blocksStartup: false` | 计入 `ErrorCount`，不设置阻断；`HasErrors` 不等于 `ShouldBlockStartup`。 |
+| `Error`，`blocksStartup: true`（`Error(...)` 的默认值） | 设置阻断。默认服务捕获的校验器异常也按此报告。 |
+
+阶段仅因**非空报告且 `ShouldBlockStartup` 为真**而抛出带摘要和明细的异常，终止该安装流程；不以日志级别或条目数量为判据。默认服务通过 `IMobaRuntimeValidationHistory` 保存最近一次报告；运行健康摘要读取其计数，`MobaLogicWorldDriveGate` 在其他前置条件满足后也会因最近报告阻断而拒绝驱动逻辑世界。它们读取历史，不会因此重跑校验；没有阻断报告不代表已满足其他开战条件。
+
+### 8.2 战斗配置引用校验
+
+`MobaBattleConfigReferenceValidator` 检查配置表之间及其与 TriggerPlan 的引用。下表是排查范围，不是逐字段门禁清单。例如废弃的 `checks` / `handlers` 技能流阶段上报阻断错误，`waitUntil` 超时为 `0` 则仅警告可能一直等待。
 
 | 校验对象 | 典型校验内容 |
 |----------|--------------|
@@ -504,7 +506,7 @@ flowchart TB
 | Gameplay | 全局 Trigger 引用和默认时长合法。 |
 | 技能流 | 禁用旧 Handler/Checks 阶段，校验 Timeline、RulePlan、Sequence、Parallel、Repeat、Delay。 |
 
-### 8.2 TriggerPlan 完整性校验
+### 8.3 TriggerPlan 完整性校验
 
 `MobaTriggerPlanIntegrityValidator` 主要检查行为配置是否能被运行时执行：
 
@@ -512,9 +514,9 @@ flowchart TB
 flowchart TB
     A["TriggerPlanJsonDatabase"] --> B["Records 非空"]
     B --> C["TriggerId 正数且唯一"]
-    C --> D["索引可通过 TryGetRecord/Plan 查询"]
+    C --> D["记录和计划均可按 TriggerId 查询"]
     D --> E["Scope 与 EventName/EventId 合法"]
-    E --> F["事件已注册到 MobaEventSubscriptionRegistry"]
+    E --> F["有事件声明时，检查名称、ID 和事件注册"]
     F --> G["检查 Predicate NumericRef"]
     G --> H["检查 Action 列表"]
     H --> I["ActionSchemaRegistry.TryGet"]
@@ -522,9 +524,9 @@ flowchart TB
     J --> K["检查 PayloadField / Blackboard 引用"]
 ```
 
-Action Schema 校验是 TriggerPlan 的启动门禁：如果配置里声明了某个动作 ID，但没有业务模块注册 Schema，验证器会报告 `moba.trigger.plan.action_schema_missing`。这能在启动阶段发现“配置引用了不存在动作”的问题，而不是等战斗中触发时才失败。
+校验对象是装配后的 `Records`，而不是每个输入文件。无事件计划可按 TriggerId 显式执行；声明事件时须同时提供名称和非零 ID。事件注册表不可取时，本验证器对此上报警告；注册表存在但名称未注册时上报错误。
 
-`ValidateActionArgs` 的执行顺序是先通过 `ActionSchemaRegistry.TryGet(action.Id, out schema)` 建立 Schema 门禁，再把 `ActionCallPlan.Args` 转成 `KeyValuePair<string, ActionArgValue>[]` 调用 `schema.TryValidateArgs`。如果老式 positional `Arg0` / `Arg1` 仍在使用，校验器会按 `arg0`、`arg1` 名称转换；最后还会逐个检查参数里的 `NumericValueRef`，确认 `PayloadField`、`Blackboard` 等引用在启动期不会明显失效。深度参数校验取决于具体业务 Schema；自动生成 Schema 当前只提供存在性注册，不提供参数语义检查。
+Action 缺少 Schema 时上报阻断错误 `moba.trigger.plan.action_schema_missing`；Schema 存在但 `TryValidateArgs` 返回失败时上报 `moba.trigger.plan.action_args_invalid`。`ValidateActionArgs` 优先用具名 `Args`，否则按 `Arity` 把旧式 `Arg0` / `Arg1` 转成 `arg0` / `arg1`；参数转换会解析字符串表引用，随后检查各参数的 `NumericValueRef`。深度参数校验由具体 Schema 决定，不能用 Schema 已注册替代业务验证。
 
 ---
 
@@ -543,52 +545,59 @@ Action Schema 校验是 TriggerPlan 的启动门禁：如果配置里声明了�
 - `MobaConfigDatabase`
 - `TriggerPlanJsonDatabase`
 
-TriggerPlan JSON 加载流程如下：
+这些注册不等于都参与 `MobaConfigDatabase` 的构造。表库当前显式走 Luban groups，见[多源选择策略](#64-多源选择策略)；TriggerPlan 是另一条装配路径。
+
+`TriggerPlanJsonDatabase` 是 scoped 注册。解析时，`ConsoleConfigModule` 使用 `MobaPresentationCueSnapshotService` 创建 Cue factory，并将 `ConsoleTriggerPlanTextSource`、聚合路径和 `TriggerPlanOverlays` 交给共享的 `MobaTriggerPlanLoader.LoadWithAggregate`：
 
 ```mermaid
 sequenceDiagram
     participant Module as ConsoleConfigModule
-    participant Loader as ConsoleTextAssetLoader
-    participant Adapter as TextAssetLoaderAdapter
-    participant Dir as TriggerPlanDirectoryLoader
+    participant Loader as MobaTriggerPlanLoader
+    participant Source as ConsoleTriggerPlanTextSource
     participant DB as TriggerPlanJsonDatabase
+    participant Rules as TriggerPlanDirectoryLoader
 
-    Module->>Loader: Resolve ITextAssetLoader
-    Module->>DB: new TriggerPlanJsonDatabase
-    Module->>Adapter: new TextAssetLoaderAdapter(loader)
-    Module->>Dir: new TriggerPlanDirectoryLoader(adapter)
-    Dir->>Adapter: GetFiles(triggerPlansDir, "**/*.json")
-    Dir->>Adapter: TryLoad(file)
-    Dir-->>Module: loadedDb
-    Module->>DB: MergeFrom(loadedDb, replaceExisting: true)
+    Module->>Loader: LoadWithAggregate(source, path, overlays, cueFactory)
+    Loader->>DB: Create with CueFactory, then Load(source, aggregatePath)
+    DB->>Source: TryLoad(aggregatePath)
+    Loader->>Rules: LoadDirectory(rules, pattern, options)
+    Rules->>Source: GetFiles and TryLoad for each rule file
+    Rules-->>Loader: rules database
+    Loader->>DB: MergeFrom(rules, replaceExisting: true)
+    Loader-->>Module: assembled database
 ```
+
+- **聚合包必需。** 默认 `luban/ability/ability_trigger_plans.json`，可由 `triggerPlansPath` 改写；找不到、空文本或解析失败即抛错，不扫描规则目录兜底。
+- **规则后覆盖。** 无论聚合路径如何设置，Console 都递归枚举 `luban/ability/rules` 下的 `**/*.json`。`MergeFrom` 按 `TriggerId` 覆盖完整记录，不合并单个字段；它在合并时将目标库归一为每 ID 一条生效记录。因此合并后完整性校验不等于检查所有输入文件中是否重复，也不应依赖目录枚举顺序解决规则间冲突。
+- **目录容错不等于校验通过。** `failFastOnDirectoryLoad: false` 时，目录不存在或无法枚举可得到空结果，能枚举但无法读取到非空文本或解析失败的单文件会告警并跳过。最终建库、合并等未被吞掉的异常仍传播；Console 的加载工厂记录加载异常后重抛。加载成功后，由采用该阶段的 World 对最终结果执行[启动校验](#8-配置验证与启动阻断)。
 
 ### 9.2 ET 逻辑层
 
-`PlayerSpawnBuilder` 展示了 ET 侧如何复用正式 MOBA 配置：
+[`ETBattleComponentSystem.InitializeBattle`](../../../src/AbilityKit.Demo.ET.Logic/Hotfix/Systems/Battle/ETBattleComponentSystem.cs) 优先采用调用方传入的非空 `ETPlayerSpawnData` 名单。房间流程可由 `PlayerSpawnBuilder.BuildSpawnListFromRoomPlayers` 从快照构造名单，这一步不读配置库。仅在没有传入名单或名单为空时，组件才调用 `PlayerSpawnBuilder.BuildSpawnListFromConfig(loader, ...)` 生成示例默认名单。
 
-1. 创建 `MobaConfigDatabase`，注入 `MobaConfigRegistry`、JSON 反序列化器、Luban 字节反序列化器和平台 `ITextAssetLoader`。
-2. 创建 `MobaConfigLoadPipeline`。
-3. 使用 `ResourcesJsonMobaConfigLoadProfile.Default.Load(configDatabase, loadPipeline)` 加载配置。
-4. 读取 `CharacterMO` 与 `BattleAttributeTemplateMO`，构造 `ETPlayerSpawnData`。
+默认名单入口用平台 `ITextAssetLoader`、`MobaConfigRegistry.Instance` 及 JSON / Luban bytes 反序列化器构造临时库，直接调用 `LubanGroupsMobaConfigLoadProfile.Load(database)`；不创建 `MobaConfigLoadPipeline`，也不走 `ResourcesJsonMobaConfigLoadProfile`。它按[默认分组](#64-多源选择策略)加载配置，再读取 `CharacterMO` 和 `BattleAttributeTemplateMO` 生成名单，不是只加载这两张表。接收现有 `MobaConfigDatabase` 的重载只读库，不会再次加载。
 
 ```mermaid
 flowchart LR
-    A["ET ITextAssetLoader"] --> B["MobaConfigDatabase"]
-    B --> C["MobaConfigLoadPipeline"]
-    C --> D["ResourcesJsonMobaConfigLoadProfile"]
-    D --> E["TryGetCharacter"]
-    E --> F["TryGetAttributeTemplate"]
-    F --> G["ETPlayerSpawnData"]
+    A["InitializeBattle"] --> B{"已传入非空名单？"}
+    B -->|是| F["ETPlayerSpawnData 名单"]
+    B -->|否| C["PlayerSpawnBuilder：Luban groups 加载临时库"]
+    C --> D["读取角色和属性模板"]
+    D --> F
+    F --> G["ETBattleWorldFactory：启动规格与 MOBA World 装配"]
 ```
+
+- **加载失败**：`LoadFromGroups` 将失败结果转为异常；名单构建和组件初始化不会在此处捕获后换用 JSON 或房间名单。`loader == null` 时构建器返回空名单，不代表加载成功。
+- **条目不足**：示例跳过未找到的预设角色；属性模板缺失时用于名单的 HP 默认为 `500`，无正数 MaxHP 时用 HP；已找到的角色若没有显式技能列表则抛错。这里的默认值不是业务配置有效性的判断。
+- **World 交接**：传给 [`ETBattleWorldFactory`](../../../src/AbilityKit.Demo.ET.Logic/Model/Driver/World/ETBattleWorldFactory.cs) 的是名单，不是构建名单的临时库。工厂在创建 World 前拒绝空名单并构造、验证玩家 loadout；World 的配置解析与[启动校验](#8-配置验证与启动阻断)仍由 MOBA 装配链负责。传入房间名单只跳过默认名单构建，不能绕过 World 的加载和验证。
 
 ### 9.3 测试与工具
 
-测试环境通常不需要真实文件系统，可以走 DTO Provider 或 DTO 数组加载：
-
-- `ReloadFromDtoProvider(provider, strict)` 会遍历注册表所有 `DtoType`，要求 Provider 返回对应 DTO 数组。
-- `ReloadFromDtoArrays(dtoArraysByType, strict)` 可直接从内存表构建运行时配置库。
-- strict 为 `false` 时，缺失表会以空数组补齐，适合最小化单元测试。
+| 使用场景 | 入口与边界 |
+| --- | --- |
+| 框架级内存构表 | `ConfigDatabase.ReloadFromDtoArrays` 按注册表全量构表；`strict: false` 只允许用空数组替代缺失输入，不保留旧表数据。数组元素类型和构表失败规则见[包内使用指南](../../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md#用-dto-数组构建测试或工具配置)。 |
+| MOBA 业务单测夹具 | `MobaConfigDatabase.ReloadFromDtoProvider` 先按注册定义索取数组，再交给 DTO 数组入口。Provider 未提供数组时，`strict: true` 返回失败，`false` 补对应类型的空数组。[`MobaTestConfigBuilder`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Testing/MobaTestConfigBuilder.cs) 的 `BuildDatabase` / `CreateLoadProfile` 默认用 `strict: false`，适合只准备被测服务所需的输入。 |
+| 完整战斗 World | DTO Profile 只替代配置来源，不替代 TriggerPlan、运行时服务装配或启动校验。即使数据库加载成功，缺失的必需记录和交叉引用仍可能在[启动校验](#8-配置验证与启动阻断)时阻断；反过来，`strict: true` 也不要求已提供的数组有行，更不保证业务正确。 |
 
 ---
 
@@ -596,19 +605,19 @@ flowchart LR
 
 ### 10.1 全量重载
 
-全量重载会构建完整的新表集合，成功后清空旧表并替换为新表：
+全量重载先构建候选表，再清空并填充数据库持有的条目表、DTO 表字典。它替换表映射中的对象，不是原子交换整个字典：
 
 ```mermaid
 flowchart TB
     A["Reload 请求"] --> B["PreparedFullReload 构建候选表"]
     B --> C{"任一表失败?"}
-    C -->|是| D["发布 ConfigReloadResult.Fail"]
+    C -->|是| D["按入口返回失败或抛错；部分分支发送失败通知"]
     C -->|否| E["CommitFullReload"]
     E --> F["Version++"]
     F --> G["发布 ConfigReloadResult.Success(fullReload=true)"]
 ```
 
-这避免了正常构表失败时运行时读到半更新状态，但不是完整事务保证：候选表创建期间的外部副作用不受数据库回滚；`CommitFullReload` 提交之后的同步通知异常发生时，表集合与 `Version` 已经更新，方法却可能没有正常返回成功结果。
+准备失败不会替换数据库表映射；构表回调的外部副作用不在此保证内。提交完成后，缓存中的旧表与行对象不会自动重定向，读取方需重新查表和查行。同步通知发生在表和版本更新之后，不是提交前置条件。
 
 ### 10.2 增量重载
 
@@ -620,15 +629,19 @@ flowchart TB
 - 成功后 `Version++`，发布 `fullReload=false` 和 `changedIds`。
 - 删除表暂不支持直接增量删除，需要全量重载。
 
-一次增量请求中的所有 change 会先构建候选 DTO/Entry 表并完成验证，只有整个 change batch 成功才提交替换。任一被结构化处理的转换或验证失败时保留旧表和旧版本；“按表增量”不等于逐表立即写入。
+一次增量请求先构建候选 DTO/Entry 表并完成整批预检，预检通过后才开始写入。准备阶段的转换或验证失败不替换旧表或增加版本；这与写入开始后的失败不同。
 
-增量对已有且满足替换契约的表原位换内容、保留表身份，不保留行对象身份；它是指定表完整替换，未包含的旧行会消失。ChangedIds 仅收集输入 DTO 的键，不含消失旧行，不分表且不保证顺序。空变更列表不增版本、不发布；非空但仅跳过不存在表删除的请求仍可增加版本。自定义表需实现 `IConfigTableContentReplacer`，候选与旧表实际类型一致。全量提交则替换表对象。两种模式的对象身份语义不同。增量替换也不是不可失败的原子指针交换：若某张表的替换意外抛错，前面已经替换的表没有统一回滚。`All()` 暴露的还是字典 values live view，数据库本身没有读写锁，宿主必须把 reload 与读取串行化。
+增量也是指定表的内容全集替换，不是逐行合并。只有旧 DTO 表和旧条目表同时存在，并通过同类型和 `IConfigTableContentReplacer` 预检，才原位更新、保留两张表身份；缺任一侧则安装一对候选表，已有单侧引用也可能过期。行身份不保证，缺席旧行会消失。`ChangedIds` 只汇集输入 DTO 键，不含消失旧行，不分表、不保证顺序。空列表不增版本、不通知；非空但只跳过不存在表的删除仍会增版本。
+
+[`PreparedIncrementalTableUpdate.Commit`](../../../Unity/Packages/com.abilitykit.ability/Runtime/Ability/Config/Database/PreparedIncrementalTableUpdate.cs) 按准备顺序逐对写入；原位路径先写 DTO、再写条目。若自定义条目表替换抛错，前序更新和当前 DTO 表都可能已经写入，`Version` 尚未增加，正常结果与成功通知都不会到达。不存在跨表回滚。内置表的 `All()` 是底层字典值视图，不是版本快照；宿主应串行化读取、枚举和重载。
 
 ### 10.3 重载事件
 
 通用库发布到 **`AbilityKit.Ability.Config.ConfigReloadBus.OnPublished`**，结果 Key 为 `config`。MOBA 门面随后将其包装并发布到 **`AbilityKit.Ability.HotReload.ConfigReloadBus.Reloaded`**，Key 为 `moba.config`。两处是不同结果类型与静态通道，接入方应使用完整命名空间，不存在自动转发订阅。
 
-发布是同步且没有订阅者异常隔离。成功全量重载的实际顺序是“提交表与版本 -> 发布通用 `config` 成功 -> MOBA 门面发布 `moba.config` 成功”。如果通用订阅者抛错，调用方会在状态已经提交后收到异常，MOBA 包装通知也可能根本没有机会发布。因此 Reload 事件适合做失效提示，不应承担提交事务、跨缓存回滚或强一致广播。
+通用通知同步调用静态委托，不隔离订阅者异常；一位订阅者抛错可阻止后续订阅者收到这次通知。成功路径是先写表并增加 `Version`，再通知，最后返回结果。若 `config` 成功通知抛错，数据已提交，基于返回结果的项目包装通知也可能无法发出。部分预检失败同样会发布失败通知，另一些直接返回或抛错；总线不是完整审计记录。结果没有数据库实例标识，`Key = config` 与实例自己的 `Version` 不能区分多库通知。
+
+恢复需区分三个阶段：准备失败不替换表；自定义增量写入失败可能在旧版本下留下部分新数据；成功通知失败已提交且版本已增加。收到异常时不要直接重放重载；应停止依赖旧缓存的读取，核对受影响的 DTO/条目表和实际版本，再按宿主策略重建缓存或恢复。通知适合做缓存失效提示，不应承担提交事务、跨缓存回滚或强一致广播。
 
 监听方可以根据：
 
@@ -646,51 +659,46 @@ flowchart TB
 
 ### 11.1 新增一张业务配置表
 
-1. 定义导入层 DTO，确保存在 int `Id` 或 `Code` 字段/属性。
-2. 定义运行时 MO，并提供生成 factory 所需的公开 `MO(DTO dto)` 构造函数。
-3. 使用 MOBA 表特性进入 `MobaGeneratedConfigTableManifest`；`MobaRuntimeConfigTableRegistry.Tables` 从生成清单创建，只有清单为空时才使用反射 fallback。
-4. 如来自 Luban 且字段不一致，在 `LubanConfigGroupDeserializer.DeserializeItem` 增加专门映射。
-5. 在 `MobaConfigDatabase` 增加 `GetXxx` / `TryGetXxx` 业务访问方法。
-6. 在 `MobaBattleConfigReferenceValidator` 中补充跨表引用与数值范围校验。
+以下清单适用于 **MOBA 生产运行时表**，不是 Ability 包的注册约定。其他项目使用自己的注册表，参见[包内扩展契约](../../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md#接入自定义配置来源)。
+
+| 接线环节 | 核对项 |
+| --- | --- |
+| 作者源与发布 | 按 [MOBA Luban 表与加载](../../../LubanConfig/Moba/README.md#表与加载)登记工作簿子表和 schema；生产导出还以 `Production/complex_columns.json` 的键校验 JSON / bytes 表清单。特殊键、根形状和投影按需核对 `table_keys.json`、`table_roots.json` 和业务规则。运行时声明不会自动新增或发布产物；导出清单通过也不证明运行时已登记。 |
+| 运行时登记 | DTO 提供公开可读实例 `int Id` 或 `Code`（生成器先选 `Id`）；MO 提供公开 `MO(DTO dto)` 构造函数。在 [`MobaConfigTableDeclarations.cs`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Infrastructure/Config/Core/MobaConfigTableDeclarations.cs) 以程序集特性登记表路径、DTO、MO、组名和顺序。路径、DTO、MO 各自不得重复。确认生成清单与注册表都包含该表及成对工厂；反射仅在清单为空且被允许时兜底，不补漏项。 |
+| 分组与转换 | 默认 Profile 按运行时表目录选择 bytes，`skill_flows` 留在 Pipeline JSON；不能根据特性的 `LegacyJson` 组名判断生产格式。匹配表路径、产物键和生成类型：默认 bytes 适配器由 `FilePath` 的下划线分词推导 `moba_luban` 表类型，通过生成的 `ByteBuf` 构造函数和 `DataList` 读行，再经 MOBA JSON 适配器转换 DTO。字段或引用形状不一致时，核对实际分组的转换链；旧 `LubanConfigGroupDeserializer.DeserializeItem` 不是默认 bytes 组入口。 |
+| 消费与验收 | 按消费需要增加类型化访问方法，不把查询包装当作注册条件。若新表有必需记录或跨表引用，在所属发布规则与运行时校验中分别落实；表能加载不代表引用可用。核对实际宿主的读取与失败路径，证据区分清单测试、产物校验和 World 启动；发布方式沿用[生产链专题](07-CodeGenAndLubanProductionPipeline.md)。 |
 
 ### 11.2 新增配置驱动 Action
 
-显式 Schema 路径：
+通用项目从[包内的显式注册入口](../../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#配置驱动-action)接入。以下只说明已获准的 **MOBA 通用机制**如何接线，不代替[机制准入](../../MobaMechanismGovernance.md)：
 
-1. 定义强类型 Args 结构体。
-2. 实现 `IActionSchema<TActionArgs, IWorldResolver>`，负责参数解析和验证。
-3. 继承 `NamedArgsPlanActionModuleBase<TActionArgs, IWorldResolver, TModule>`。
-4. 在 `Register` 期间注册 Action 委托和 Schema。
-5. 为 TriggerPlan JSON 增加对应 actionId 与 args。
-6. 通过 `MobaTriggerPlanIntegrityValidator` 在启动时确认 Schema 和参数合法。
-
-低样板路径可以使用 `AutoPlanAction`，但复杂业务更适合显式 Schema，因为它能更清晰地表达参数结构、Payload 依赖和验证规则。
+1. **运行时声明**：在同一业务分类下维护 Args、Schema、Module。正式模块继承 `MobaPlanActionModuleBase<TArgs, TModule>`，使用 `[PlanActionModule(order: …)]`、正确的自身类型参数以及生成代码可访问的无参构造函数。动作 ID 由 Schema 的配置名派生，执行委托和 Schema 必须使用同一 ID。
+2. **作者化与产物**：在 [`MobaTriggerAuthoringExtension.RegisterActions`](../../../Unity/Packages/com.abilitykit.demo.moba.editor/Editor/TriggerAuthoring/MobaTriggerAuthoringExtension.cs) 对齐动作名、参数名和类型。源格式动作名转换时使用 `action:` 前缀生成 ID；运行时模块清单不会自动生成这份作者描述符，勿直接修改发布 JSON 或生成清单来补接线。
+3. **验证三层结果**：核对 [模块清单测试](../../../src/AbilityKit.Demo.Moba.Tests/Skill/PlanActionModuleRegistryTests.cs) 的覆盖，再确认 [启动校验](#8-配置验证与启动阻断)识别 Schema 和参数错误，最后在目标事件载荷与 World 中确认委托可绑定、可解析、可执行。Schema 通过不证明对应签名的执行槽已注册，实际执行需要独立验证。
 
 ### 11.3 新增平台加载方式
 
-新增平台通过以下接口实现或组合加载能力：
-
-- `ITextAssetLoader`：从平台资源系统读取文本。
-- `IConfigSource`：如需统一支持 bytes/text。
-- `IMobaConfigLoadProfile`：封装默认加载策略。
-- `IConfigGroup`：如需接入新的导表工具或分组策略。
-
-业务系统仍然只依赖 `MobaConfigDatabase`，不需要知道底层资源来自 Unity Resources、Console 文件系统、ET 资源系统还是测试内存。
+1. **只换资源介质时，保留表分组。** 宿主提供实现文本和字节读取的 `ITextAssetLoader`；默认 MOBA 组按带扩展名、再无扩展名尝试。核对 Loader 能映射 [Profile 使用的实际键](#64-多源选择策略)，并让真正找不到的键返回 `false`，不要用成功但空数据伪装缺失。不要把 Loader 内的路径试探和跨组回退当成同一个机制。
+2. **更换产物格式时，显式选择 Profile。** 仅替换 `ITextAssetLoader` 不会把 bytes 表切换成 JSON。可以选择 `SourceMobaConfigLoadProfile` 配合 `IConfigSource`，或自定义 Profile 以 `IConfigGroup` 组合表、Loader 与反序列化器。`ConfigStage` 和 `MobaConfigWorldModule` 可消费已注册的 `IMobaConfigLoadProfile`；Console 配置工厂和 ET 默认名单直接选用 Luban Profile，不能只靠注册服务覆盖它们。确认改的是目标宿主实际消费的入口。
+3. **分别接入表库和行为计划。** 需要扫描 TriggerPlan 目录时，仅提供文本/字节读取还不够；例如 `TriggerPlansStage` 默认工厂的适配器从传入 Loader 实例读取可选 `ITextAssetDirectoryLoader`，不支持时枚举为空；Console 则使用自己的文件枚举适配器。按实际宿主确认聚合包、目录叠加和失败边界，不能用表库成功代替计划加载成功。
+4. **以消费结果验收。** 确认宿主读到预期表和记录，缺文件或错误格式按入口失败，不静默发布空库；完整战斗 World 还需按[启动校验](#8-配置验证与启动阻断)验证。业务仍通过 `MobaConfigDatabase` 读取，不依赖资源介质。
 
 ---
 
 ## 12. 验证证据与已知限制
 
-本批复核通用数据库及输入/构表拆分、MOBA 包装通知与 strict、生产分组、Luban 发布交接；第 7–9 节相邻行为配置、业务验证和多端装配的细节仍沿用既有基线，不因本次导航更新视为重新验收。
+2026-11-29 静态复核业务表与平台接线，以及 Triggering 委托绑定、Schema 解析、MOBA 模块生成和启动装配。2026-11-28 的加载、启动与 DTO 核校、2026-11-27 的提交与通知核校及此前发布证据保持原范围。本批未运行生成器、导出、宿主或测试；未核对的逐字段规则沿用既有基线。
 
 | 证据 | 等级与本次结果 |
 | --- | --- |
 | Ability 配置源码与 MOBA 门面/分组 | E0：确认工厂优先、兼容回退、候选构建、双通道、实际 strict 边界 |
 | Console、ET、Unity 消费入口 | E2 源码调用关系；本批不据此宣称三种宿主运行通过 |
-| [ConfigDatabaseFullReloadTests](../../../src/AbilityKit.Ability.Tests/ConfigDatabaseFullReloadTests.cs)、[ConfigDatabaseExtensionTests](../../../src/AbilityKit.Ability.Tests/ConfigDatabaseExtensionTests.cs) | 本次 .NET 10 共 17 项通过，局部 E3；覆盖六种全量入口提交、输入回退差异、提交通知时序、组查找及自定义表替换；通知抛错仅源码核校 |
+| ET 名单构建与 DTO 夹具 | E0/E2：静态区分默认名单的临时库、World 配置装配和内存夹具的全量缺表策略；未运行端到端启动 |
+| [MobaTriggerPlanLoadingBaselineTests](../../../src/AbilityKit.Demo.Moba.Tests/Triggering/MobaTriggerPlanLoadingBaselineTests.cs) | 只核对测试源码；覆盖必需聚合包、Console 规则容错和先覆盖后校验，本批未运行 |
+| [ConfigDatabaseFullReloadTests](../../../src/AbilityKit.Ability.Tests/ConfigDatabaseFullReloadTests.cs)、[ConfigDatabaseExtensionTests](../../../src/AbilityKit.Ability.Tests/ConfigDatabaseExtensionTests.cs) | 2026-11-27 .NET 10 聚焦复跑 17 项通过，局部 E3；覆盖六种全量入口、正常提交通知、增量身份和预检失败。缺单侧旧表、提交中途抛错及订阅者抛错按源码核校 |
 | [MobaConfigTableManifestTests](../../../src/AbilityKit.Demo.Moba.Tests/MobaConfigTableManifestTests.cs) 与业务配置 suite | 保留既有测试入口；本批未重跑，不沿用旧结果作本次证据 |
-| 包内最小 ConfigDatabase / Luban 例子 | 本次提取、编译运行，两例均返回 42；局部 E3 |
-| CodeGen / Luban 发布核对 | 19 项隔离 CodeGen、187 项 Python、实际只读发布一致性和所有权 SingleStep 均通过；具体范围见生产链专题 |
+| 包内最小 ConfigDatabase / Luban 例子 | 2026-11-25 提取、编译运行，两例均返回 42；本批未重跑 |
+| CodeGen / Luban 发布核对 | 2026-11-25 历史证据，具体范围见生产链专题；本批未重跑 |
 | 完整 gate、Unity / IL2CPP / 独立安装 / CI | 本批未覆盖，不新增 E4/E5 |
 
 通用配置测试已由 `src/AbilityKit.Ability.Tests` 承载，不再写成“只有 MOBA 寄宿契约”。当前限制：非 strict 仅处理部分缺失输入；默认 JSON 可跳行/空表；Source 和 Mixed 的解析回退不同；返回失败与直接异常并存；成功通知抛错发生在提交后；自定义增量 Commit 不是无条件原子。GetTable 可创建未加载空表，RegisterTable 仍不真正修改 registry。使用细节以包内指南为唯一正文。
@@ -707,6 +715,6 @@ MOBA `ReloadFromJsonTexts(..., strict)` 当前仍未下传 strict，实际使用
 
 ---
 
-文档类型：Canonical 设计 | 事实基线：2026-11-25 通用数据库/生产交接；相邻行为配置与宿主装配沿 2026-08-17 | 证据等级：E0、E2 源码消费者、局部 E3；无新增 E4/E5
+文档类型：Canonical 设计 | 事实基线：2026-11-29 第 7、11 节局部核校，其余见篇首 | 证据等级：E0、消费路径 E2、局部历史 E3；无新增 E4/E5
 
-*文档版本：v3.2 | 最后更新：2026-11-25*
+*文档版本：v3.8 | 最后更新：2026-11-29*

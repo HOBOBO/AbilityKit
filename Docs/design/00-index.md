@@ -186,17 +186,17 @@ flowchart TB
 
 | 文档 | 定位 | 说明 |
 |------|------|------|
-| [01-事件系统](05-CommonModules/01-EventSystem.md) | 事件分发 | Core/Host/项目职责、稳定 ID、优先级与 snapshot、once 重入、异常隔离、string/int 单次释放、null 所有权与 E3 契约 |
-| [02-对象池](05-CommonModules/02-ObjectPool.md) | 对象复用 | Pools/Scope/Manager/ObjectPool、全构建 collection check、引用身份、锁内回调、旧句柄、PooledObject 与分层测试边界 |
-| [03-定时器框架](05-CommonModules/03-TimerFramework.md) | 时间调度 | 最小时间工具定位、Scheduler 所有权、任务参数/顺序/分配/异常和终止语义，以及当前无生产消费者/专项测试的证据边界 |
-| [04-配置系统](05-CommonModules/04-ConfigurationSystem.md) | 配置链路 | 通用 ConfigDatabase 输入/提交/身份、Config 与 HotReload 双事件通道；包内 API 与项目表目录、生产发布和业务校验分工 |
+| [01-事件系统](05-CommonModules/01-EventSystem.md) | 事件分发 | 稳定 ID、快照与 `once` 重入、监听异常隔离、全局池归还边界；独立接入见 [Core 同步事件契约](../../Unity/Packages/com.abilitykit.core/Documentation~/Eventing.md) |
+| [02-对象池](05-CommonModules/02-ObjectPool.md) | 对象复用 | 归还路由与代次限制、锁外回调、批量清理提交边界、作用域关闭与旧池引用；独立接入见 [Core 包池化契约](../../Unity/Packages/com.abilitykit.core/Documentation~/Pooling.md) |
+| [03-定时器框架](05-CommonModules/03-TimerFramework.md) | 时间调度 | 宿主时间源、可选 Host 装配、到期补触发、回调重入与失败移除；独立接入见 [Timer 使用指南](../../Unity/Packages/com.abilitykit.timer/Documentation~/Usage.md) |
+| [04-配置系统](05-CommonModules/04-ConfigurationSystem.md) | 配置链路 | ConfigDatabase 的准备、写入与通知边界、表引用和版本语义；独立接入见 [Ability 包使用指南](../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md) |
 | [05-Flow 流程引擎](05-CommonModules/05-FlowEngine.md) | 流程编排 | 通用流程树而非 Battle Flow；Runner/Session/Pool、Context、组合节点、唤醒/pump、HFSM 边界；2026-08-17 扩至 236 项契约测试并修复 8 个缺陷（provider 池固化/重入/ParallelAll 遗忘失败等） |
 | [06-HFSM 分层状态机](05-CommonModules/06-HFSMStateMachine.md) | 状态机 | 稳定状态机语义与项目状态图分层，转移/exit-time/pending、Shooter/MOBA 消费、Graph 工具和核心契约缺口 |
 | [07-MOBA CodeGen 与 Luban 生产链](05-CommonModules/07-CodeGenAndLubanProductionPipeline.md) | 项目生成与发布供应链 | MOBA manifest / Contracts 与包根 DLL 的证据边界，现行 Production → staging → PublicationPlan → 两端与生成代码，发布恢复及局部验证 |
-| [08-ActionTimeline 数据协议与播放边界](05-CommonModules/08-ActionTimelineDataAndPlayback.md) | 时间线数据协议 | 公共 DTO/最小播放器与项目 handler/phase 分层，clip identity、reset、异常、确定性和无实质 E3 的边界 |
-| [09-Excel 与 ScriptableObject 编辑器同步](05-CommonModules/09-ExcelScriptableObjectSync.md) | Editor 数据同步 | 包内接入与跨包发布分工、三方合并、导出后 baseline 刷新及失败窗口、批处理非事务；本轮隔离 Unity 局部 E3，既有 Buff gate 未重跑 |
-| [Dataflow 使用指南](../../Unity/Packages/com.abilitykit.dataflow/Documentation~/Usage.md)与[局部设计分析](../../Unity/Packages/com.abilitykit.dataflow/Document/Dataflow数据流处理模块开发设计文档.md) | 包内使用契约与局部设计 | 类型兼容回灌、Damage 异形 Context 协议、typed slot、Abort/Failure 部分输出、执行快照与 Processor 所有权；2026-11-25 D4 限定核校，Runtime 局部 E3 |
-| [HotReload Entitas 系统热替换设计](../../Unity/Packages/com.abilitykit.hotreload/Document/HotReload热更新运行时模块开发设计文档.md) | 包内 canonical | staged Apply、实例级 world 隔离、自动/显式释放、overlay/static 所有权、失败矩阵、Runtime E3 与 Editor E1 边界 |
+| [08-ActionTimeline 数据协议与播放边界](05-CommonModules/08-ActionTimelineDataAndPlayback.md) | 时间线数据协议 | 分层导出、严格加载与项目执行的交接；DTO 与最小播放器见 [ActionSchema 使用指南](../../Unity/Packages/com.abilitykit.actionschema/Documentation~/README.md) |
+| [09-Excel 与 ScriptableObject 编辑器同步](05-CommonModules/09-ExcelScriptableObjectSync.md) | Editor 数据同步 | 三方合并、工作簿保存与 baseline 刷新的边界；日常同步与失败处理见 [Excel Sync 使用指南](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md) |
+| [10-HotReload Entitas 系统热替换](05-CommonModules/10-HotReloadRuntime.md) | Runtime 与宿主边界 | 候选提交、世界实例隔离、服务与静态状态所有权、显式/自动释放；独立接入见 [HotReload 使用指南](../../Unity/Packages/com.abilitykit.hotreload/Documentation~/Usage.md) |
+| [11-Dataflow 同步处理链](05-CommonModules/11-DataflowPipeline.md) | 通用执行与领域交接 | 顶层执行快照、部分输出、Processor 所有权、Damage Context 交接；独立接入见 [Dataflow 使用指南](../../Unity/Packages/com.abilitykit.dataflow/Documentation~/Usage.md) |
 
 ### 06 ECS 架构
 
@@ -219,7 +219,7 @@ flowchart TB
 | [03-回滚预测](07-NetworkSynchronization/03-RollbackPrediction.md) | Canonical 设计 | Provider 稳定顺序、池化捕获/恢复、非事务 Import、三层预测实现、FrameTime 恢复与 E0-E5 证据 |
 | [03.1-预测与表现重整](07-NetworkSynchronization/03.1-PredictionReconciliationDesign.md) | Canonical 设计 | 逻辑校正到 View/插值/Cue 的项目桥接契约，区分底座实现、接入要求、目标设计与验收证据 |
 | [03.2-帧同步与状态同步预测回滚方案](07-NetworkSynchronization/03.2-FrameStatePredictionRollback.md) | 实施设计与现状审计 | 帧末状态恢复与权威基线覆盖的区别、预测资格、MOBA Entitas/Context 真实边界、StateSync 局部重演和验收顺序 |
-| [MOBA 状态同步客户端逻辑世界与预测和解](09-ImplementationExamples/MOBA/52-MobaStateSyncClientWorldReconciliation.md) | 实施设计与现状审阅 | 从入门案例到权威导入、候选主循环、会话生命周期、预测与结算分流及逐 Tick 验收；区分已实现与待确认 |
+| [MOBA 状态同步客户端逻辑世界与预测和解](09-ImplementationExamples/MOBA/52-MobaStateSyncClientWorldReconciliation.md) | 实施设计与现状审阅 | 权威导入、候选主循环、会话生命周期、预测与结算分流、多次权威交付回放及逐 Tick 验收；区分已实现与待确认 |
 | [04-回放系统](07-NetworkSynchronization/04-ReplaySystem.md) | Canonical 设计 | Record/FrameRecord/akrec 三层职责、v4 writer/v1-v4 reader、RecordIdHash、Smoke artifact 与 CI 分层 |
 | [05-会话协调](07-NetworkSynchronization/05-SessionCoordination.md) | Canonical 设计 | 阶段化 commit、Profile/Room 能力绑定、双连接唯一订阅、断线离线保留和跨 Grain/store 非事务边界；第 4 节回链 Coordinator 现行使用契约 |
 | [06-FrameRecord 编码与 Smoke 证据链](07-NetworkSynchronization/06-FrameRecordCodecAndSmokeEvidence.md) | Canonical 设计 | codec 身份、StateHash schema、v1-v4 兼容、RecordIdHash、Smoke 回读与 E3/E4/E5 分层 |
@@ -233,20 +233,18 @@ flowchart TB
 |------|------|------|
 | [00-玩法能力地图](08-GameplayModules/00-GameplayCapabilityMap.md) | 玩法地图 | Triggering、Ability、Combat、Record 的能力总览，以及稳定原语、项目应用层和示例策略的下沉判定 |
 | [01-技能系统架构](08-GameplayModules/01-SkillSystemArchitecture.md) | MOBA 应用层参考 | Pipeline/Trigger/Effect/Combat 原语与 MOBA 施法编排边界；阶段对象复用、cleanup 异常处理、Shutdown 非中断语义及分层证据 |
-| [02-触发器系统](08-GameplayModules/02-TriggeringSystem.md) | 触发器架构 | TriggerPlan/Runner/Registry 公共契约，Observer Enter/Exit 异常边界、无业务事务保证，以及 MOBA RulePlan 参考 |
+| [02-触发器系统](08-GameplayModules/02-TriggeringSystem.md) | 触发器架构 | 分发、作用域与可选扁平动作调度的交接；接入见 [Triggering 包用法](../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#七分发与作用域)和 [ActionScheduling 包用法](../../Unity/Packages/com.abilitykit.triggering.actionscheduling/README.md) |
 | [03-触发器编辑器生产链设计](08-GameplayModules/03-TriggerEditorAuthoringDesign.md) | 编辑器生产链 | 已确认 Authoring/Source/Runtime 三层模型、Source JSON 双向反写与冲突检测、Local/Global/Payload/Context 值引用、模板引用展开，以及不兼容 Legacy JSON 的新链路 |
 | [03-Buff 系统](08-GameplayModules/03-BuffSystem.md) | MOBA 应用层参考 | 公共 Effect/Continuous/Trigger/Attribute/Tag 原语与 MOBA Buff 编排；候选构建补偿、提交后不回滚和逐项恢复边界 |
-| [04-投射物系统](08-GameplayModules/04-ProjectileSystem.md) | 投射物运行时 | 服务快照覆盖 Projectile、Area 和未来调度，通知不捕获；单一时钟、drain 和清理边界，97/97 局部测试不替代完整业务恢复 |
-| [05-属性系统](08-GameplayModules/05-AttributeSystem.md) | 属性与修饰器 | Attribute/Modifier 计算内核、注册顺序生成的进程内 AttributeId、自定义 registry 责任和 MOBA ECS 门面 |
-| [06-伤害计算](08-GameplayModules/06-DamageCalculation.md) | 伤害管线 | 通用 float Dataflow Damage 与 MOBA Fixed64 AttackCalcInfo/Shield 结算链的独立边界，不互相外推确定性证据 |
-| [07-Targeting 系统](08-GameplayModules/07-TargetingSystem.md) | 目标查询 | Candidate/Rule/Scorer/Selector 管线、融合 Top-K 条件、去重提交顺序和项目索引/锁定责任；当次 Targeting `67/67`，不与 MOBA 主工程结果合并 |
-| [08-Pipeline 与 Ability Runtime](08-GameplayModules/08-PipelineAndAbilityRuntime.md) | 通用执行运行时 | run/phase 生命周期、双失败聚合、事件/trace 清理风险、内建 run 不响应默认 InterruptAll，以及 Pipeline `3/3`、Ability `4/4` 局部证据 |
-| [09-EntityManager 与 SkillLibrary 索引基础设施](08-GameplayModules/09-EntityAndSkillIndexing.md) | 战斗索引 | 显式/派生键、非事务更新、comparer 与 live bucket；Entity suite 3/3 仅 DTO，另有两个完整指南示例及原地修改限制探针的局部 E3 |
-| [10-Motion Pipeline 与约束求解](08-GameplayModules/10-MotionPipeline.md) | 移动组合内核 | source/suppression/solver、硬编码主导碰撞组、固定步长一次结算和池化所有权；当次 .NET `8/8`，Unity Editor 未重跑 |
-| [11-Continuous 框架接口设计](08-GameplayModules/11-ContinuousFrameworkDesign.md) | Continuous 公共契约 | 独立 continuous 包、DefaultContinuousManager 的 owner 索引/策略/Binder/注册回滚，以及 MOBA 五类应用模型边界 |
-| [GameplayTags 快速接入](../../Unity/Packages/com.abilitykit.gameplaytags/README.md) | 包内入口 | 标签目录注册、层级匹配、NetIndex 反查、Ability 服务装配、模板与 Editor 资产边界 |
-| [GameplayTags 标签系统模块](../../Unity/Packages/com.abilitykit.gameplaytags/Document/GameplayTags标签系统模块开发设计文档.md) | 包内 canonical | Core/Template/Ability Service 分层、Query/Requirements、owner/source 引用、序列化与协议身份风险、E0-E3 证据边界 |
-| [12-GameplayTags 层级语义与工程边界](08-GameplayModules/12-GameplayTagsHierarchyAndEngineeringBoundaries.md) | 跨模块 canonical | 层级/查询/来源计数、JSON parent 字段不对称、byte 网络计数尾数据和 live Container 边界；当次 `2/2` 仅为最小值对象测试 |
+| [04-投射物系统](08-GameplayModules/04-ProjectileSystem.md) | 投射物运行时 | 命中回调与部分写入、通知交接、正常移除与静默清理、服务级快照和局部截面的边界 |
+| [05-属性系统](08-GameplayModules/05-AttributeSystem.md) | 属性与修饰器 | 运行时 ID 与项目稳定键、修饰器组合和缓存失效、静默投影与权威状态归属 |
+| [06-伤害计算](08-GameplayModules/06-DamageCalculation.md) | 伤害管线 | 通用 Damage 的输入绑定、阶段中断与结果读取；计算输出不等于项目结算，MOBA Fixed64 证据单列 |
+| [07-Targeting 系统](08-GameplayModules/07-TargetingSystem.md) | 目标查询 | 查询目录装配、排序与融合 Top-K、去重代表、租约和项目索引/目标有效性责任 |
+| [08-Pipeline 与 Ability Runtime](08-GameplayModules/08-PipelineAndAbilityRuntime.md) | 通用执行与宿主边界 | 阶段顺序、Registry 归属、回调失败与清理；接入见 [Pipeline 包使用指南](../../Unity/Packages/com.abilitykit.pipeline/Documentation~/Usage.md)，本轮 .NET 44 项通过 |
+| [09-EntityManager 与 SkillLibrary 索引基础设施](08-GameplayModules/09-EntityAndSkillIndexing.md) | 战斗索引 | 显式/派生回填、部分提交、键等价与旧 bucket；2026-11-27 Entity suite `3/3` 仅 DTO，两份指南示例和限制探针另计 |
+| [10-Motion Pipeline 与约束求解](08-GameplayModules/10-MotionPipeline.md) | 移动组合内核 | 来源归属、事件提交点、碰撞覆盖与局部恢复；2026-11-27 直属 .NET `72/72`，Unity、MOBA 与双同步链未复跑 |
+| [11-Continuous 框架接口设计](08-GameplayModules/11-ContinuousFrameworkDesign.md) | 持续对象与宿主边界 | 注册补偿、终止与注销、批量清理及项目资源归属；独立接入见 [Continuous 使用指南](../../Unity/Packages/com.abilitykit.continuous/Documentation~/Usage.md) |
+| [12-GameplayTags 层级语义与工程边界](08-GameplayModules/12-GameplayTagsHierarchyAndEngineeringBoundaries.md) | 跨包设计 | 标签目录、Ability Owner 状态与项目边界；接入见 [GameplayTags 使用指南](../../Unity/Packages/com.abilitykit.gameplaytags/Documentation~/Usage.md)和 [Ability 标签服务契约](../../Unity/Packages/com.abilitykit.ability/Documentation~/GameplayTagService.md) |
 
 ### 09 示例与验收
 
@@ -303,7 +301,7 @@ flowchart TB
 | [03.36-MOBA 英雄特例收敛方案](09-ImplementationExamples/MOBA/41-MobaHeroSpecialCaseConvergenceProposal.md) | 通用机制治理 | Cast、Counter、HFSM 和 Brain 的英雄专属分支收敛范围与确认边界 |
 | [03.37-MOBA 英雄特例收敛结果](09-ImplementationExamples/MOBA/42-MobaHeroSpecialCaseConvergenceResults.md) | 实施与验收 | 已批准方案的迁移结果及当次遗留阻断 |
 | [03.38-MOBA 显式效果目标存在查询](09-ImplementationExamples/MOBA/43-MobaExplicitTriggerQueryScopeProposal.md) | Trigger Scope 与无状态查询 | 通用查询谓词、孙尚香 Global/Callable 迁移、正式发布及专项验收；旧 Authoring 样例失败单独记录 |
-| [04-Shooter Demo 与 Orleans Smoke](09-ImplementationExamples/04-Shooter%20Demo%20与%20Orleans%20Smoke.md) | 网络闭环与分层证据 | 默认 `state-sync-authority`、AuthoritativeInterpolation、2 人 Room 与 packed 1/30；区分本地模拟玩家、真实 Room 成员、E3 契约、历史 E4 artifact 和 E5 gate |
+| [04-Shooter Demo 与 Orleans Smoke](09-ImplementationExamples/04-Shooter%20Demo%20与%20Orleans%20Smoke.md) | 网络闭环与分层证据 | 说明服务端缺省 `state-sync-authority`；Starter 场景另有显式配置。区分本地模拟玩家、真实 Room 成员与分层验收证据 |
 | [04.1-Shooter 专题总览](09-ImplementationExamples/Shooter/00-Overview.md) | Shooter 导航 | 项目级综合参考入口，区分模板/Profile/controller、可复用机制与 Shooter 应用编排；默认两名 Room 成员 ready，证据按 E0-E5 阅读 |
 | [04.2-Shooter Runtime、Svelto 装配与恢复边界](09-ImplementationExamples/Shooter/01-RuntimeSveltoSimulation.md) | Shooter 运行时 | Blueprint/WorldModule、窄 RuntimePort、float Tick、结构提交、容量与 packed 恢复，以及 runtime 不拥有客户端表现/网络生命周期 |
 | [04.3-Shooter Snapshot、Hash 与同步模型](09-ImplementationExamples/Shooter/02-SnapshotHashSync.md) | Shooter 同步 | packed/pure-state/hash、会话协商、full/delta 投影删除、缺失 Player 组件恢复与完整世界 hash 边界 |
@@ -366,14 +364,14 @@ flowchart TB
 
 | 文档 | 定位 | 说明 |
 |------|------|------|
-| [01-碰撞系统设计](13-FrameworkCore/01-CollisionSystemDesign.md) | 碰撞查询基础设施 | Naive/Grid 与可选形状查询、层过滤和候选容量；16/16 单步及限制探针，Dynamic Tree 未接入，不据 gate 配置宣称 E5 |
-| [Behavior 行为执行模块](../../Unity/Packages/com.abilitykit.behavior/Document/Behavior行为执行模块开发设计文档.md) | 包内 canonical | Decision/Executor、帧级 Output、生命周期、Manager 所有权、异常边界与 E0-E2 采用证据 |
+| [01-碰撞系统设计](13-FrameworkCore/01-CollisionSystemDesign.md) | 碰撞查询基础设施 | 能力探测、遍历与等距取舍、Grid 过滤前截断、碰撞体更新与释放归属；Dynamic Tree 未接入 |
+| [Behavior 行为执行模块](../../Unity/Packages/com.abilitykit.behavior/Document/Behavior行为执行模块开发设计文档.md) | 包内使用指南 | 帧级输出、唯一驱动、Manager 与直接 Phase 清理；2026-11-27 隔离生命周期 `3/3` |
 | [02-行为树集成设计](13-FrameworkCore/02-BehaviorTreeIntegrationDesign.md) | 跨模块集成（已归档） | BTCore 时代集成决策记录；现行行为树架构见 07，BTCore 已随 P4 退役删除 |
 | [03-Trace 生命周期与导出协议](13-FrameworkCore/03-TraceLifecycleAndExportProtocol.md) | 可观测生命周期 | 通用弱约束树、scope/retain/release、MOBA runtime ownership、领域结构校验、导出协议与寄宿式 E3 证据 |
 | [04-Context 流程实体、快照与 Trace 桥接](13-FrameworkCore/04-ContextFlowSnapshotAndTraceBridge.md) | 上下文传递 | 通用 Context/Flow/Snapshot 与 MOBA combat context 分层、canonical provenance 桥接、identity/ownership 边界 |
-| [05-确定性网格导航](13-FrameworkCore/05-DeterministicGridNavigation.md) | 整数网格导航内核 | 固定邻居与 heap tie-break、clamp/投影/Partial 协议、未生效半径、分配/非线程安全边界和局部 E3 |
+| [05-确定性网格导航](13-FrameworkCore/05-DeterministicGridNavigation.md) | 整数网格导航内核 | 网格与工作区归属、夹取和投影、弹堆预算、路径简化与移动执行边界 |
 | [06-Shooter RVO 与 Jobs 加速](13-FrameworkCore/06-ShooterRvoAndJobsAcceleration.md) | Shooter 项目避障 | Managed RVO 语义基线、Jobs 仅邻居收集、同步回退、Native 生命周期、速度同步、Runtime E3/E5 与 Jobs/性能证据缺口 |
-| [07-行为树包设计](13-FrameworkCore/07-BehaviorTreePackageDesign.md) | 自研行为树包 | 运行时 IR/编辑配置分离、节点描述符注册与编辑器拉取、确定性执行与快照、调试注册中心、内置节点库与 BTCore 退役路线 |
+| [07-行为树包设计](13-FrameworkCore/07-BehaviorTreePackageDesign.md) | 自研行为树包 | 运行栈、快照和调试观察边界；2026-11-27 Runtime 单步 `171/171`，Unity 未运行；[包内观察指南](../../Unity/Packages/com.abilitykit.behaviortree/Documentation~/BehaviorTree-P3-Observation.md) |
 | [08-HFSM 确定性内核与渐进迁移](13-FrameworkCore/08-HfsmDeterministicRuntimeEvolution.md) | HFSM canonical 演进 | 自研 Definition/Runtime、定点 Tick、层级语义、快照协议、UnityHFSM 兼容边界与分阶段迁移路线 |
 | [09-编辑器平台收敛与统一入口设计](13-FrameworkCore/09-EditorPlatformConvergence.md) | 编辑器工具规范 + 演进计划 | Editor Platform 边界、Hub 入口盘点、正式／项目／诊断／临时工具准入、写入安全与兼容迁移 |
 | [10-通用计算加速后端与 Unity Jobs 扩展框架](13-FrameworkCore/10-ComputeAccelerationBackends.md) | 跨运行时计算加速 | 纯 C# kernel/显式后端链、Unity 原生缓冲与 Job DAG、Burst AOT 边界、校验回退、motion/dataflow 迁移方式和性能准入 |
@@ -398,10 +396,10 @@ flowchart TB
 | Pipeline | `Unity/Packages/com.abilitykit.pipeline/Runtime` | package-linked build entry | Demo skill runner composes phases |
 | Dataflow | `Unity/Packages/com.abilitykit.dataflow/Runtime` | `src/AbilityKit.Dataflow`、`src/AbilityKit.Dataflow.Tests` | DamageCalculationPipeline 与同源 Samples 为 E1；D4 重跑 Dataflow `20/20`、Damage `5/5` 及两篇完整示例，仅 Runtime 局部 E3，Damage 限制另列，不外推 Unity/Smoke/E5 |
 | Ability | `Unity/Packages/com.abilitykit.ability/Runtime` | `src/AbilityKit.Ability` | Demo battle host loads runtime assemblies |
-| Behavior | `Unity/Packages/com.abilitykit.behavior/Runtime` | `src/AbilityKit.Behavior` | Samples.Logic、BTCore 与 MOBA 有 E1/E2 调用；Manager 当前按反向注册序 Tick，普通当前项自结束可同步清理，交叉结束/创建的重入语义与统一 Shutdown 仍待补 |
-| GameplayTags | `Unity/Packages/com.abilitykit.gameplaytags/Runtime` | `src/AbilityKit.GameplayTags`、`src/AbilityKit.GameplayTags.Tests` | Ability 服务与 MOBA 有 E1/E2 消费；独立测试目前仅覆盖 `GameplayTag.None` 默认值和零值 |
+| Behavior | `Unity/Packages/com.abilitykit.behavior/Runtime` | `src/AbilityKit.Behavior` | Manager 反向注册序 Tick、当前项自终止同步清理、`Dispose` 关停；跨项回调重入与异常收尾不受隔离。跨包边界见 [Continuous 与 Behavior](08-GameplayModules/11-ContinuousFrameworkDesign.md#72-与-behavior-包的协作) |
+| GameplayTags | `Unity/Packages/com.abilitykit.gameplaytags/Runtime` | `src/AbilityKit.GameplayTags`、`src/AbilityKit.GameplayTags.Tests` | 2026-11-27 Core 单步 231 项、Ability 服务聚焦 2 项通过；未复验既有 MOBA 消费证据或 Unity 装配 |
 | HotReload | `Unity/Packages/com.abilitykit.hotreload/Runtime` | `src/AbilityKit.HotReload`、`src/AbilityKit.HotReload.Tests` | MOBA Editor 加载 HotUpdate DLL；Runtime 专项契约测试 `13/13` |
-| Targeting | `Unity/Packages/com.abilitykit.combat.targeting/Runtime` | `src/AbilityKit.Combat.Targeting`、`src/AbilityKit.Combat.Targeting.Tests` | [包指南](../../Unity/Packages/com.abilitykit.combat.targeting/Documentation~/Usage.md)维护查询与租约；D4 手工 suite 69/69 与完整示例通过，仅局部 E3，项目索引和完整效果链未重验 |
+| Targeting | `Unity/Packages/com.abilitykit.combat.targeting/Runtime` | `src/AbilityKit.Combat.Targeting`、`src/AbilityKit.Combat.Targeting.Tests` | [包指南](../../Unity/Packages/com.abilitykit.combat.targeting/Documentation~/Usage.md)维护装配、排序与租约；2026-11-27 .NET 79 项通过，仅局部 E3，未复跑示例、Unity 或项目效果链 |
 | Entity / Skill Indexing | `Unity/Packages/com.abilitykit.combat.entitymanager/Runtime`、`Unity/Packages/com.abilitykit.combat.skilllibrary/Runtime` | `src/AbilityKit.Combat.EntityManager`、`src/AbilityKit.Combat.SkillLibrary` | EntityManager 由 MOBA/Samples 消费；SkillLibrary 有包内与 Samples 示例，暂无专属 suite/正式业务接入；[索引设计](08-GameplayModules/09-EntityAndSkillIndexing.md)记录本批验证 |
 | Motion | `Unity/Packages/com.abilitykit.combat.motion/Runtime` | `src/AbilityKit.Combat.Motion` | MOBA motion component, init system and PlanActions |
 | Flow | `Unity/Packages/com.abilitykit.flow/Runtime` | `src/AbilityKit.Flow` | Samples.Logic、Unity package samples 与 Starter host |
@@ -589,6 +587,28 @@ flowchart TB
 | 2026-11-25 | 3.48 | 新增 MOBA 状态同步客户端世界审阅稿：分开描述真实快照导入、移动砂箱、离线施法候选与待确认战斗追平方案；未改运行时 |
 | 2026-11-25 | 3.49 | 完善 MOBA 状态同步预测和解审阅稿：补入门实例、会话状态机、恢复伪代码、投影取数及本地验收顺序；未改运行时 |
 | 2026-11-27 | 3.50 | D5 Tiny 示例分层：三包独立使用入口、装配教程与示例职责；纯规则样例通过，仓库统一门禁在 Room 协议预检失败，未验证 Unity 或联机 |
+| 2026-11-27 | 3.51 | D5 Shooter 本地验收：补 Editor 和 View Runtime 随包入口，区分目录矩阵、Unity 批处理和真实 Gateway 验收；只更新专题导航，不刷新历史正文基线 |
+| 2026-11-27 | 3.52 | D5 Shooter 正式 Unity 路径：核对 Starter 实际配置、Loading、战斗交接和基线应用；区分服务端缺省与场景配置，不新增联机验收结论 |
+| 2026-11-27 | 3.53 | D5 Orleans 本地启动与健康检查：统一仓库操作入口，核对端口配置优先级、停止范围及 Gateway 健康证据，不新增运行验收结论 |
+| 2026-11-27 | 3.54 | D5 Orleans Admin：核对 Vite 开发代理、Gateway 托管与端口配置、业务会话校验及部署边界；仅补静态证据 |
+| 2026-11-27 | 3.55 | D5 Gateway → Room → Battle：核校正式加载、兼容直启、房间提交、失败回 Lobby 与双宿主初始化顺序；Shooter 复用权威专题 |
+| 2026-11-27 | 3.56 | D5 中途加入与断线重连：核校 Room 成员、Gateway 连接、遗弃清理与两类同步恢复入口；仅补静态证据 |
+| 2026-11-27 | 3.57 | D5 退出、关闭与遗弃回收：核对 TCP/HTTP 离场、房主逻辑关房、按提交标识回收宿主及逐资源验收 |
+| 2026-11-27 | 3.58 | D5 战斗终局与客户端退场：区分权威结算、结果投递、会话退出与服务端释放，分列 Shooter Smoke 证据 |
+| 2026-11-27 | 3.59 | D5 Shooter / MOBA 包内离场与恢复：核校现有按钮、失败路径、StateSync 全量应用与 SettledFrame 追帧判据 |
+| 2026-11-29 | 3.60 | 编辑器菜单收敛：统一 MOBA 示例目录大小写，行为树直达菜单归入 AbilityKit Framework，保留原 Hub 和资产上下文 |
+| 2026-11-27 | 3.60 | D5 Shooter / MOBA 观战边界：区分只读订阅、参战会话和现有界面，标明 API 与 Smoke 的覆盖范围 |
+| 2026-11-27 | 3.61 | D5 Shooter / MOBA 加载取消与重开：校正代次递增时机，补齐房主入口、成员反馈与过期上报判据 |
+| 2026-11-27 | 3.62 | D5 Shooter / MOBA 大厅开战前置：拆分按钮条件、玩法准备与 Room 准入，核对阵容变更和房主迁移 |
+| 2026-11-27 | 3.63 | Timer：核校到期、取消、回调重入和 Host 装配；统一包用法入口并保留旧文档跳转 |
+| 2026-11-27 | 3.64 | 对象池：核校归还路由、锁外回调、批量清理与关闭顺序，补 Core 包晚到归还说明 |
+| 2026-11-27 | 3.65 | 事件系统：核校快照与 `once`、全局池归还边界和异常传播，补 Core 包共享载荷示例 |
+| 2026-11-27 | 3.66 | 配置数据库：核校全量换表、增量成对更新、旧版本下的部分写入和提交后通知失败 |
+| 2026-11-27 | 3.67 | HotReload：拆分仓库设计与包用法，核校候选清理、世界实例绑定和释放后旧代理 |
+| 2026-11-27 | 3.68 | MOBA 状态同步：核校三套演示的验收边界、真实宿主接线缺口和后续优化顺序 |
+| 2026-11-28 | 3.69 | MOBA 状态同步：区分 04A／04B 首次和解与收招确认，记录击杀返还凭证门禁证据及待确认的本地恢复范围 |
+| 2026-11-28 | 3.70 | MOBA 状态同步：接入收招名单的单法力凭证恢复、04A／04B 最终确认与逐 Tick 回放 |
+| 2026-11-29 | 3.71 | AbilityKit 自有工具菜单中文命名：框架、示例、工具中心及各领域操作，保留稳定标识和既有执行契约 |
 
 ---
 

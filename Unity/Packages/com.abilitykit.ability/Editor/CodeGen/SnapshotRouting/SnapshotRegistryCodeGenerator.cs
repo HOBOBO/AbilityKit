@@ -13,7 +13,7 @@ namespace AbilityKit.Ability.Editor.CodeGen.SnapshotRouting
 {
     internal static class SnapshotRegistryCodeGenerator
     {
-        private const string MenuPath = "Tools/AbilityKit/Framework/CodeGen/Generate Snapshot Registries";
+        private const string MenuPath = "Tools/AbilityKit/框架/代码生成/生成快照注册表";
 
         [MenuItem(MenuPath)]
         private static void GenerateMenu()

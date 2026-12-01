@@ -35,6 +35,25 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutputHelper output)
 {
     [Fact]
+    public void Installed_projectile_tick_advances_once_per_official_world_step()
+    {
+        using var battle = new Battle(1001, "projectile-world-step", enableRollback: false);
+        battle.AssertInstalledSystemOrder(output, saveArtifacts: false);
+        var projectiles = battle.World.Services.Resolve<IProjectileService>();
+        var clock = battle.World.Services.Resolve<IFrameTime>();
+        var projectile = battle.SpawnTestProjectile(1);
+        var beforeFrame = clock.Frame.Value;
+        Assert.True(projectiles.TryGetRuntimeState(projectile, out var before));
+
+        battle.Setup.Tick(1);
+
+        Assert.Equal(beforeFrame + 1, clock.Frame.Value);
+        Assert.True(projectiles.TryGetRuntimeState(projectile, out var after));
+        Assert.Equal(clock.DeltaTime, after.ElapsedSeconds - before.ElapsedSeconds, 6);
+        Assert.Equal(clock.DeltaTime, after.DistanceTravelled - before.DistanceTravelled, 6);
+    }
+
+    [Fact]
     public void Ordinary_locomotion_moves_and_cleans_up_without_rollback_coordinator()
     {
         using var b = new Battle(1001, "locomotion-without-rollback", enableRollback: false);
@@ -1114,7 +1133,7 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
                 Convert.ToHexString(SHA256.HashData(WorldRollbackSnapshotCodec.Serialize(in expected))));
         }
 
-        public void AssertInstalledSystemOrder(ITestOutputHelper output)
+        public void AssertInstalledSystemOrder(ITestOutputHelper output, bool saveArtifacts = true)
         {
             var world = (AbilityKit.Ability.World.EntitasWorld)typeof(ConsoleBattleBootstrapper)
                 .GetField("_runtimeWorld", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bootstrap)!;
@@ -1137,9 +1156,12 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
             var sorted = rows.OrderBy(row => Enum.Parse<AbilityKit.Ability.World.WorldSystemPhase>(row.DeclaredPhase!))
                 .ThenBy(row => row.DeclaredOrder).ThenBy(row => row.Type, StringComparer.Ordinal).ToArray();
             Assert.Equal(sorted.Select(row => row.Type), rows.Select(row => row.Type));
-            Directory.CreateDirectory(artifactDirectory);
-            File.WriteAllText(Path.Combine(artifactDirectory, "installed-system-order.json"),
-                JsonConvert.SerializeObject(rows, Formatting.Indented));
+            if (saveArtifacts)
+            {
+                Directory.CreateDirectory(artifactDirectory);
+                File.WriteAllText(Path.Combine(artifactDirectory, "installed-system-order.json"),
+                    JsonConvert.SerializeObject(rows, Formatting.Indented));
+            }
             foreach (var row in rows)
                 output.WriteLine($"Execute[{row.ExecuteIndex}] {row.Type} phase={row.DeclaredPhase} order={row.DeclaredOrder}");
 

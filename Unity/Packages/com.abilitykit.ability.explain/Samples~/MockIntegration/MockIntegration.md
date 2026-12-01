@@ -10,7 +10,7 @@
 
 1. 在 Unity Package Manager 中导入本包的 `MockIntegration` Sample。
 2. 等待 Editor 脚本重新编译；带 `InitializeOnLoad` 的集成类会自动注册扩展。
-3. 通过菜单 `Window/AbilityKit/Ability Explain` 打开窗口。
+3. 通过菜单 `Window/AbilityKit/能力说明` 打开窗口。
 4. 在实体列表中选择 Mock Ability，观察解释森林、问题、动作和详情。
 5. 修改“强化/构筑”上下文，刷新并观察节点摘要或 Diff 标记。
 6. 切换 Relation 模式并展开可发现实体，观察当前 Forest 中可见引用的投影。

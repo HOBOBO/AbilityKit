@@ -203,5 +203,49 @@
       "State.Casting.CannotTurn"
     ],
     "ExecutionBlockedResultMask": 16
+  },
+  {
+    "Id": 3020,
+    "Name": "通用-引导期间禁止移动和转向（禁止施法时终止）",
+    "ApplicationTags": [
+      "State.Casting.CannotMove",
+      "State.Casting.CannotTurn"
+    ],
+    "RemovalCondition": {
+      "Operator": "Any",
+      "Children": [
+        {
+          "Operator": "Tag",
+          "Tag": "State.Stunned",
+          "Exact": false
+        },
+        {
+          "Operator": "Tag",
+          "Tag": "State.Disabled",
+          "Exact": false
+        },
+        {
+          "Operator": "Tag",
+          "Tag": "State.Suppressed",
+          "Exact": false
+        },
+        {
+          "Operator": "Tag",
+          "Tag": "State.Silenced",
+          "Exact": false
+        },
+        {
+          "Operator": "Tag",
+          "Tag": "State.Feared",
+          "Exact": false
+        },
+        {
+          "Operator": "Tag",
+          "Tag": "State.Asleep",
+          "Exact": false
+        }
+      ]
+    },
+    "ExecutionBlockedResultMask": 0
   }
 ]

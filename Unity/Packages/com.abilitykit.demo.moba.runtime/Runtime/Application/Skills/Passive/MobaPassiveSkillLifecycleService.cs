@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World;
 using AbilityKit.Core.Logging;
@@ -75,6 +76,153 @@ namespace AbilityKit.Demo.Moba.Services.Passive
         internal void SyncActorPassivesAfterRollbackRebind(global::ActorEntity entity, int frame)
         {
             SyncActorPassives(entity, frame, preserveIntervals: true);
+        }
+
+        /// <summary>
+        /// 独立候选的被动绑定截面，不跨世界持有运行时对象。
+        /// </summary>
+        internal readonly struct LocalPassiveBinding
+        {
+            internal readonly int SkillId, Level, CooldownDurationMs, ConfiguredCooldownMs;
+            internal readonly long Owner, CooldownEndTimeMs;
+            internal readonly int[] TriggerIds, ProcessIds;
+            internal readonly BlackboardSnapshot Blackboard;
+
+            internal LocalPassiveBinding(PassiveSkillRuntime runtime, long owner, PassiveSkillMO config,
+                BlackboardSnapshot blackboard)
+            {
+                SkillId = runtime.PassiveSkillId;
+                Level = runtime.Level;
+                CooldownDurationMs = runtime.CooldownDurationMs;
+                CooldownEndTimeMs = runtime.CooldownEndTimeMs;
+                ConfiguredCooldownMs = config.CooldownMs;
+                Owner = owner;
+                TriggerIds = config.TriggerIds?.ToArray() ?? Array.Empty<int>();
+                ProcessIds = config.ContinuousProcessIds?.ToArray() ?? Array.Empty<int>();
+                Blackboard = blackboard;
+            }
+        }
+
+        /// <summary>
+        /// 只捕获与当前装配、监听和计划一一对应的存活被动根。角色代际由名单截面验证。
+        /// </summary>
+        internal LocalPassiveBinding[] CaptureLocalBindings(global::ActorEntity actor, int tick)
+        {
+            var runtimes = IndexLocalLoadout(actor);
+            var listeners = actor.hasPassiveSkillTriggerListeners ? actor.passiveSkillTriggerListeners.Active : null;
+            var result = new List<LocalPassiveBinding>(runtimes.Count);
+            var owners = new HashSet<long>();
+            var actorId = actor.actorId.Value;
+            var plans = actor.hasOngoingTriggerPlans ? actor.ongoingTriggerPlans.Active : null;
+            if (listeners != null)
+            {
+                foreach (var listener in listeners)
+                {
+                    if (listener == null || !runtimes.Remove(listener.PassiveSkillId, out var runtime) ||
+                        !owners.Add(listener.SourceContextId) ||
+                        !_passiveByOwnerKey.TryGetValue(listener.SourceContextId, out var binding) ||
+                        binding.ActorId != actorId || binding.PassiveSkillId != listener.PassiveSkillId ||
+                        !ReferenceEquals(runtime, binding.Runtime))
+                        throw new InvalidOperationException($"角色 {actorId} 的被动监听不能唯一绑定。");
+                    ValidateLocalRoot(actorId, listener.PassiveSkillId, listener.SourceContextId, tick);
+                    var triggers = binding.PassiveSkill.TriggerIds ?? Array.Empty<int>();
+                    var matching = plans?.Where(plan => plan != null && plan.OwnerKey == listener.SourceContextId).ToArray()
+                        ?? Array.Empty<OngoingTriggerPlanEntry>();
+                    if (triggers.Count == 0 ? matching.Length != 0 : matching.Length != 1 ||
+                        !triggers.SequenceEqual(matching[0].TriggerIds ?? Array.Empty<int>()))
+                        throw new InvalidOperationException($"角色 {actorId} 的被动触发计划与装配不符。");
+                    if (!(_ownerBlackboards is IOwnerBlackboardSnapshotStore store))
+                        throw new InvalidOperationException("世界缺少类型化 owner 黑板能力。");
+                    if (!store.TryCaptureSnapshot(listener.SourceContextId, out var blackboard, out var error) || blackboard == null)
+                        throw new InvalidOperationException($"被动 owner {listener.SourceContextId} 的黑板无法捕获：{error}");
+                    result.Add(new LocalPassiveBinding(runtime, listener.SourceContextId, binding.PassiveSkill, blackboard));
+                }
+            }
+
+            var previous = GetPreviousOwnerKeys(actorId);
+            if (runtimes.Count != 0 || (previous?.Count ?? 0) != owners.Count ||
+                previous?.SetEquals(owners) == false || plans?.Any(plan => plan == null || !owners.Contains(plan.OwnerKey)) == true)
+                throw new InvalidOperationException($"角色 {actorId} 的被动绑定或计划不完整：未绑定技能 [{string.Join(",", runtimes.Keys)}]，" +
+                    $"监听 {owners.Count}，已登记 owner {previous?.Count ?? 0}，计划 {plans?.Count ?? 0}。");
+            return result.ToArray();
+        }
+
+        /// <summary>
+        /// 仅在私有空候选中绑定已导入的根节点；不创建新根，不走准入或重放旧事件。
+        /// </summary>
+        internal void RestoreLocalBindings(global::ActorEntity actor, int tick, IReadOnlyList<LocalPassiveBinding> entries)
+        {
+            var runtimes = IndexLocalLoadout(actor);
+            var actorId = actor.actorId.Value;
+            if (runtimes.Count != entries.Count || GetPreviousOwnerKeys(actorId) != null ||
+                (actor.hasPassiveSkillTriggerListeners && actor.passiveSkillTriggerListeners.Active?.Count > 0) ||
+                (actor.hasOngoingTriggerPlans && actor.ongoingTriggerPlans.Active?.Count > 0))
+                throw new InvalidOperationException($"候选角色 {actorId} 的被动装配或初始绑定不匹配。");
+            if (entries.Count == 0) return;
+            if (!(_ownerBlackboards is IOwnerBlackboardSnapshotStore store))
+                throw new InvalidOperationException("候选缺少类型化 owner 黑板能力。");
+
+            var skills = new HashSet<int>();
+            var owners = new HashSet<long>();
+            foreach (var entry in entries)
+            {
+                if (!skills.Add(entry.SkillId) || !runtimes.TryGetValue(entry.SkillId, out var runtime) || runtime.Level != entry.Level ||
+                    !owners.Add(entry.Owner) || _passiveByOwnerKey.ContainsKey(entry.Owner) ||
+                    store.TryGet(entry.Owner, out _) || entry.Blackboard?.OwnerKey != entry.Owner ||
+                    !_configs.TryGetPassiveSkill(entry.SkillId, out var config) || config == null ||
+                    config.CooldownMs != entry.ConfiguredCooldownMs ||
+                    !(config.TriggerIds ?? Array.Empty<int>()).SequenceEqual(entry.TriggerIds) ||
+                    !(config.ContinuousProcessIds ?? Array.Empty<int>()).SequenceEqual(entry.ProcessIds))
+                    throw new InvalidOperationException($"候选角色 {actorId} 的被动装配、owner 或配置不匹配。");
+                ValidateLocalRoot(actorId, entry.SkillId, entry.Owner, tick);
+            }
+
+            var acquired = new List<long>(entries.Count);
+            try
+            {
+                foreach (var entry in entries)
+                {
+                    store.Acquire(entry.Owner);
+                    acquired.Add(entry.Owner);
+                    if (!store.TryRestoreSnapshot(entry.Owner, entry.Blackboard, out var error))
+                        throw new InvalidOperationException($"候选被动 owner {entry.Owner} 的黑板恢复失败：{error}");
+                }
+            }
+            catch
+            {
+                foreach (var owner in acquired) store.Release(owner);
+                throw;
+            }
+
+            var listeners = EnsureListenerContainer(actor);
+            foreach (var entry in entries)
+            {
+                var runtime = runtimes[entry.SkillId];
+                runtime.CooldownDurationMs = entry.CooldownDurationMs;
+                runtime.CooldownEndTimeMs = entry.CooldownEndTimeMs;
+                listeners.Add(new PassiveSkillTriggerListenerRuntime { PassiveSkillId = entry.SkillId, SourceContextId = entry.Owner });
+            }
+
+            SyncOngoingTriggerPlans(actor, listeners, tick, preserveIntervals: true);
+            MarkRollbackRebind(actor);
+        }
+
+        private static Dictionary<int, PassiveSkillRuntime> IndexLocalLoadout(global::ActorEntity actor)
+        {
+            var result = new Dictionary<int, PassiveSkillRuntime>();
+            foreach (var runtime in actor.skillLoadout.PassiveSkills ?? Array.Empty<PassiveSkillRuntime>())
+                if (runtime == null || runtime.PassiveSkillId <= 0 || !result.TryAdd(runtime.PassiveSkillId, runtime))
+                    throw new InvalidOperationException($"角色 {actor.actorId.Value} 的被动装配不能唯一绑定。");
+            return result;
+        }
+
+        private void ValidateLocalRoot(int actorId, int skillId, long owner, int tick)
+        {
+            if (!_executionContexts.TryGet(owner, out var root) || root.IsEnded || root.CreatedFrame > tick ||
+                root.Kind != MobaExecutionKind.PassiveActivation || root.ConfigId != skillId ||
+                root.SourceActorId != actorId || root.TargetActorId != actorId || root.ParentContextId != 0 ||
+                root.RootContextId != owner || root.OwnerContextId != owner)
+                throw new InvalidOperationException($"被动 owner {owner} 不匹配角色 {actorId} 的存活激活根。");
         }
 
         internal void MarkRollbackRebind(global::ActorEntity actor)

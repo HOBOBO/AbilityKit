@@ -8,6 +8,9 @@ namespace AbilityKit.Triggering.Tests
 {
     public sealed class TriggeringProductAcceptanceChecklistTests
     {
+        /// <summary>
+        /// 验证验收文档包含正式样例、诊断和统一测试入口。
+        /// </summary>
         [Test]
         public void Documentation_ReferencesFormalSampleAndDiagnostics()
         {
@@ -20,7 +23,7 @@ namespace AbilityKit.Triggering.Tests
             Assert.That(File.Exists(Path.Combine(packageRoot, "Document.meta")), Is.False);
             StringAssert.Contains("Samples~/FormalMainline/FormalTriggeringMainlineExample.cs", productGuide);
             StringAssert.Contains("TriggeringDiagnosticCollector", productGuide);
-            StringAssert.Contains("dotnet test src/AbilityKit.Triggering.Tests/AbilityKit.Triggering.Tests.csproj", productGuide);
+            StringAssert.Contains("./tools/run_test_gate.ps1 -Gate core-stability -StepName 'Triggering tests'", productGuide);
             StringAssert.Contains("TriggeringRuntimePoolingHotspotScanTests", productGuide);
             StringAssert.Contains("new ActionSchedulerPools", stageClosureGuide);
             StringAssert.Contains("(ProductAcceptanceGuide.md#固定验证流程)", stageClosureGuide);

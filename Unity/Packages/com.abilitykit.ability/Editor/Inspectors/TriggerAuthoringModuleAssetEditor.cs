@@ -225,6 +225,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private Vector2 _diagnosticScroll;
         private int _selectedTriggerIndex = -1;
         private string _focusedDiagnosticPath;
+        private Func<bool> _focusedDiagnosticTargetMatches;
         private string _dryRunInputJson = TriggerAuthoringDryRunInput.CreateDefaultJson();
         private string _dryRunInputError;
         private int _dryRunTriggerId;
@@ -330,6 +331,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
             if (_asset == asset) return;
             CancelScheduledDiagnosticsRefresh();
             _asset = asset;
+            _focusedDiagnosticPath = null;
+            _focusedDiagnosticTargetMatches = null;
             if (_asset != null && TriggerAuthoringNodeIdentity.EnsureModule(_asset.Module) > 0)
                 EditorUtility.SetDirty(_asset);
             _dryRunResult = null;
@@ -366,6 +369,13 @@ namespace AbilityKit.Ability.Editor.Inspectors
         internal void Draw(float availableWidth, bool embedded, bool showDiagnostics)
         {
             if (_asset == null) return;
+
+            if (_focusedDiagnosticPath != null && !_focusedDiagnosticTargetMatches())
+            {
+                _focusedDiagnosticPath = null;
+                _focusedDiagnosticTargetMatches = null;
+                ResetNodeNavigation();
+            }
 
             var navigationOnlyEvent = IsNavigationOnlyEvent(Event.current);
             PrepareUndoForInput();
@@ -3552,7 +3562,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
             item.Node.Enabled = EditorGUILayout.Toggle("启用节点", item.Node.Enabled);
             item.Node.Note = EditorGUILayout.TextField("备注", item.Node.Note);
-            DrawNodeArguments(item.Node, descriptor, trigger);
+            DrawNodeArguments(item.Node, descriptor, trigger, item.Path);
 
             if (item.Kind == TriggerNodeKind.Action &&
                 string.Equals(item.Node.Type, "conditional", StringComparison.OrdinalIgnoreCase))
@@ -4125,7 +4135,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
             if (!node.Enabled)
                 EditorGUILayout.HelpBox("此节点已停用：数据仍会保留，但校验与运行时导出会忽略它。", MessageType.Info);
-            DrawNodeArguments(node, descriptor, trigger);
+            DrawNodeArguments(node, descriptor, trigger, nodePath);
 
             if (kind == TriggerNodeKind.Action &&
                 string.Equals(node.Type, "conditional", StringComparison.OrdinalIgnoreCase))
@@ -4500,7 +4510,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private void DrawNodeArguments(
             TriggerNodeData node,
             TriggerTypeDescriptor descriptor,
-            TriggerDefinitionData trigger)
+            TriggerDefinitionData trigger,
+            string nodePath)
         {
             var arguments = node.Arguments ?? (node.Arguments = new List<TriggerArgumentData>());
             if (descriptor == null)
@@ -4534,6 +4545,10 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
                 DrawParameterSeparator();
                 EditorGUILayout.BeginVertical();
+                if (!string.IsNullOrEmpty(_focusedDiagnosticPath) &&
+                    TriggerAuthoringProjectDiagnosticLocation.MatchesArgument(
+                        _focusedDiagnosticPath, nodePath, arguments.IndexOf(argument), parameter.Name))
+                    EditorGUILayout.HelpBox("当前诊断指向此参数。", MessageType.Info);
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.Label(TriggerAuthoringEditorLabels.Parameter(parameter.Name), EditorStyles.miniBoldLabel);
                 GUILayout.Label(parameter.Name, NodeTechnicalStyle);
@@ -6196,10 +6211,24 @@ namespace AbilityKit.Ability.Editor.Inspectors
             _diagnostics = TriggerAuthoringValidator.Validate(
                 _asset.Module,
                 TriggerAuthoringValidationContext.Create(_asset));
-            _platformDiagnostics = TriggerAuthoringDiagnosticAdapter.Adapt(
+            var module = _asset;
+            _platformDiagnostics = TriggerAuthoringDiagnosticAdapter.AdaptDiagnostics(
                 _diagnostics,
-                _asset,
-                FocusDiagnostic);
+                module,
+                diagnostic =>
+                {
+                    var lookup = TriggerAuthoringProjectDiagnosticLocation.BindModuleDiagnostic(
+                        module, diagnostic.Path, diagnostic.ExpandedNodePath);
+                    return () =>
+                    {
+                        if (_asset != module || lookup() is not { } location)
+                            ShowNotification("原诊断位置已变化，请刷新模块诊断。");
+                        else if (location.Asset is TriggerAuthoringTemplateAsset template)
+                            TriggerAuthoringWorkspaceWindow.OpenTemplateDiagnostic(template, location.DetailPath);
+                        else
+                            FocusDiagnostic(location.DetailPath);
+                    };
+                });
             InvalidateTriggerViews();
             _diagnosticsRevision = _triggerIndexRevision;
             CaptureAssetContentSnapshot();
@@ -6375,23 +6404,37 @@ namespace AbilityKit.Ability.Editor.Inspectors
             EditorApplication.update -= RefreshScheduledDiagnostics;
         }
 
-        private void FocusDiagnostic(string path)
+        /// <summary>
+        /// 定位有效规则及字段，临时切回规则画布，不改写工作区偏好。
+        /// </summary>
+        internal bool FocusDiagnostic(string path)
         {
+            if (TriggerAuthoringProjectDiagnosticLocation.TryReadGroup(path, out var kind, out var groupIndex, out _))
+            {
+                var groups = GetGroups(kind);
+                if (groups == null || groupIndex >= groups.Count) return false;
+                _showModuleSettings = true;
+                _showGroups = true;
+                if (kind == TriggerNodeKind.Condition) _showConditionGroups = true;
+                else _showActionGroups = true;
+                _expandedGroupEditors.Add(((int)kind) + ":" + groupIndex);
+                _focusedDiagnosticPath = path;
+                _focusedDiagnosticTargetMatches = TriggerAuthoringProjectDiagnosticLocation.BindModuleRule(_asset, path);
+                RequestRepaint();
+                return true;
+            }
+
+            if (!TriggerAuthoringProjectDiagnosticLocation.TryReadItem(path, "module.triggers[", out var index, out var rest) ||
+                _asset?.Module?.Triggers == null || index >= _asset.Module.Triggers.Count || _asset.Module.Triggers[index] == null)
+                return false;
+
+            ResetNodeNavigation();
+            _workspaceMode = TriggerWorkspaceMode.RuleEditor;
             _focusedDiagnosticPath = path;
-            const string prefix = "module.triggers[";
-            var start = path != null ? path.IndexOf(prefix, StringComparison.Ordinal) : -1;
-            if (start < 0) return;
-            start += prefix.Length;
-            var end = path.IndexOf(']', start);
-            if (end <= start) return;
-            if (!int.TryParse(path.Substring(start, end - start), out var index)) return;
-            if (_selectedTriggerIndex != index) ResetNodeNavigation();
+            _focusedDiagnosticTargetMatches = TriggerAuthoringProjectDiagnosticLocation.BindModuleRule(_asset, path);
             _selectedTriggerIndex = index;
 
-            var sectionStart = end + 1;
-            if (sectionStart >= path.Length || path[sectionStart] != '.') return;
-            var rest = path.Substring(sectionStart + 1);
-            var section = rest.Split('.', '[')[0];
+            var section = rest?.Split('.', '[')[0];
             switch (section)
             {
                 case "blackboard":
@@ -6416,6 +6459,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 case "name":
                 case "enabled":
                 case "event":
+                case null:
                     _selectedEditorTab = TriggerEditorTab.Overview;
                     break;
                 default:
@@ -6423,6 +6467,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     _showAdvanced = true;
                     break;
             }
+            return true;
         }
 
         private bool IsFocusedPath(string nodePath)

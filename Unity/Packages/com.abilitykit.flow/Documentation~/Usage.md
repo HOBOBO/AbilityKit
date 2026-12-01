@@ -1,7 +1,7 @@
 # Flow 使用契约与限制
 
 > 文档类型：包使用契约
-> 核校状态：2026-11-25 对照运行时实现和样例；记录工作区验证，不代表发布候选签核。
+> 核校状态：2026-11-25 对照运行时实现和样例；2026-11-27 局部复核运行收尾、对象所有权、唤醒及 HFSM 适配。历史验证不代表发布候选签核。
 
 从[包 README](../README.md)导入 Flow Examples。Flow 负责组合和推进节点树；宿主持有 Session/Host，提供 Tick 节奏和外部事件路由。流程不是后台任务调度器。
 
@@ -29,18 +29,36 @@ Unity 使用 `FlowPools.RegisterDefaultConfig()` 注册默认池配置，再创�
 
 节点、诊断和通知回调不得重入同一流程的启动、停止、释放或归池；这也适用于 `FlowSession.Started` 和 `FlowHost` 的根节点提供器。重入释放以 `InvalidOperationException` 拒绝，不解绑回调，也不归还仍在执行的对象。Runner 回调中的 `Step()` / `Wake()` 不进行嵌套遍历；Runner 启动期间的请求由首次 `Step(0)` 承接，结束时丢弃。
 
-Unity 宿主如需在 `Finished` 后释放 Flow，应在回调中仅登记释放请求，等 `Start()`、`Step()` 或 `Wake()` 的调用栈退出，再由宿主执行释放。不要在 `Finished` 里同步调用 `Dispose()` 或归池。
-
-直接构造的 Session/Host 由调用方 `Dispose()`；从 `FlowPools` 租借的对象使用对应的 `ReleaseRunner`、`ReleaseSession` 或 `ReleaseHost`。Session/Host 释放前解绑订阅，不派发释放导致的终态通知；如果中断抛错，先完成归还，再抛出原异常。收到这类清理异常后不要重试归还；归还后也不得继续使用原租借引用。
-
 节点可能因 Pump 在同一帧被多次以 `deltaTime = 0` 推进。时间节点应正确处理零步长；Enter/Exit/Interrupt 应保持幂等。Flow Runner 和 Context 没有并发保证。
+
+[`AwaitCallbackNode`](../Runtime/Flow/Nodes/AwaitCallbackNode.cs) 每次进入都会重新订阅，订阅可以同步完成。当前订阅只接受首次完成结果；在退出或中断时，先让回调失效，再释放订阅资源。同一次运行内重复进入该节点，也不能用旧回调完成新订阅。完成委托必须在流程驱动线程调用，本节点不负责跨线程调度。
+
+## 释放与归池
+
+| 目的 | 操作 | 需要留意 |
+| --- | --- | --- |
+| 结束本次运行，下次复用 | `Stop()` | 结束当前根节点，清理本次作用域但保留外层 Context；中断抛错仍收尾，再传播异常。 |
+| 不再使用自己构造的对象 | `Dispose()` | Runner 即使中断抛错也会清空 Context 并解除持有；Session/Host 先解绑对外回调，再释放内部租约，不派发释放导致的终态通知。 |
+| 归还池化对象 | 调对应的 `FlowPools.ReleaseRunner`、`ReleaseSession` 或 `ReleaseHost` | 中断异常在归还后抛出，不要因此重试归还。直接归还 Runner 仍可触发其取消通知，不等同 Session/Host 释放。 |
+
+宿主需要在 `Finished` 后释放时，回调里只登记请求，等外层 `Start()`、`Step()` 或 `Wake()` 返回再执行。重入归池被拒绝时**尚未释放**，与中断异常在归还后重新抛出不同。归还后不要继续使用原对象或缓存的 Context；旧 `FlowWakeUp` 不需要手工复位，也不会推进下一次运行。
+
+## 兼容 HFSM 事件适配
+
+用 [`StateMachineFlowRunner<...>`](../Runtime/Flow/StateMachineFlowRunner.cs) 时，传入 `FlowContext`、兼容 `StateMachine<...>` 和 `FlowEventQueue<TEvent>`。`Start()` 进入状态机；生产者将事件放入队列，由宿主调用 `Step(deltaTime)`，按出队顺序逐个 `Trigger`，之后执行一次 `OnLogic()`。该入口不运行流程树，也不驱动 `StateMachineRuntime<TOwner>`。
+
+- **改步长但转移时间不变**：适配器不消费 `deltaTime`，`Step(0)` 也会派发事件并执行逻辑。兼容 `TransitionAfter` 默认基于 `Stopwatch`；若需要由宿主管时间，应配置兼容机自己的 `ITimer`，不是调整 Flow 步长。
+- **回调可以入队，不能重入驱动**：同一适配器的 `Start()`、`Stop()`、`Step()`、`Dispose()` 由宿主串行调用。状态机回调重入这些入口会抛出 `InvalidOperationException`，即使同样的调用在回调之外是空操作。运行结束或抛错后解除该限制，但不会自动撤销回调副作用。
+- **退出失败仍清空队列**：`Stop()` 和 `Dispose()` 先标记当前运行已停止，再调用 `OnExit()`。无论退出成功或抛错，都会丢弃积压事件（包括退出回调新入队的事件）；如有异常，原异常向外传播。适配器只清理队列，不回滚状态机或外部资源，也不会再次调用失败的退出回调。宿主应隔离故障，不要直接重启失败的状态机。
 
 ## 源码和验证范围
 
-- `Runtime/Flow/FlowRunner.cs`、`FlowSession.cs`、`FlowContext.cs`：驱动、所有权和 Scope。
-- `Runtime/Flow/Blocks/UsingResourceNode.cs`：资源回调顺序。
+- [FlowRunner](../Runtime/Flow/FlowRunner.cs)、[FlowSession](../Runtime/Flow/FlowSession.cs)、[FlowContext](../Runtime/Flow/FlowContext.cs)：驱动、所有权和 Scope。
+- [FlowPools](../Runtime/Flow/Pooling/FlowPools.cs)与 [UsingResourceNode](../Runtime/Flow/Blocks/UsingResourceNode.cs)：对象归还与业务资源清理是不同职责。
 - [Flow Examples](../Samples~/FlowExamples/README.md)：Session、Wake、组合、Scope 和异常样例。
 
-- .NET：`foundation-units` 的 `Flow engine tests` 单步 286 项通过，覆盖旧唤醒句柄、异常归池、回调重入和组合节点异常收尾。
+- .NET：2026-11-30 运行 `foundation-units` 的 `Flow engine tests` 单步，296 项通过。回调节点用例覆盖同一运行中重新订阅、停止后重启及同步重复完成。适配器用例覆盖出队顺序、正常停止和释放，以及 `OnExit()` 抛错时清空事件、保留原异常、不重复退出。
 - Unity 2022.3.62f1：`instance2` 共享源码工程通过 Editor 批处理编译。另在干净工程只直接声明 Flow，从本地注册表安装候选归档；验证 Flow 与 HFSM Core 的程序集来源并执行 `StateMachineFlowRunner`，未解析完整 HFSM、Editor Platform、AI 或 Animation。
 - 同一隔离工程仅额外引入 Unity Test Framework，Starter PlayMode 2 项通过，覆盖启动、完成后释放、取消、重启及旧唤醒句柄失效。未验证正式注册表安装、独立 Player 或跨线程派发。
+
+Unity 记录来自此前核校，本批未重跑。

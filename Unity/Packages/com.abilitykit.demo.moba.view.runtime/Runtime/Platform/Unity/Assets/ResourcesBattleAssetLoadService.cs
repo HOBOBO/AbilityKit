@@ -13,6 +13,8 @@ namespace AbilityKit.Game.Battle.Shared.Assets
     {
         private const string ModelsPath = "luban/moba/models";
         private const string VfxPath = "vfx/vfx";
+        internal const string ModelPrefabKeyPrefix = "presentation:model-prefab:";
+        internal const string VfxPrefabKeyPrefix = "presentation:vfx-prefab:";
 
         public static readonly ResourcesBattleAssetDependencyProvider Default =
             new ResourcesBattleAssetDependencyProvider(ResourcesAssetProvider.Shared);
@@ -95,7 +97,7 @@ namespace AbilityKit.Game.Battle.Shared.Assets
                     seen,
                     items[i].Id,
                     items[i].PrefabPath,
-                    "presentation:model-prefab:");
+                    ModelPrefabKeyPrefix);
             }
         }
 
@@ -116,7 +118,7 @@ namespace AbilityKit.Game.Battle.Shared.Assets
                     seen,
                     items[i].Id,
                     items[i].Resource,
-                    "presentation:vfx-prefab:");
+                    VfxPrefabKeyPrefix);
             }
         }
 

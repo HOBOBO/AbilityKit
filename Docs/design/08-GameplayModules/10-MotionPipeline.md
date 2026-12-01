@@ -1,12 +1,12 @@
 # Motion Pipeline 与约束求解
 
 > **文档类型**：Canonical 设计（Motion 组合与约束求解内核）
-> **事实基线**：2026-08-16
-> **文档版本**：v3.2
-> **证据范围**：Runtime 源码、MOBA 消费者、Unity 测试源码与当次 .NET `8/8`
+> **事实基线**：2026-11-27（部分核校：来源生命周期、约束求解与局部恢复）
+> **文档版本**：v3.3
+> **证据范围**：当前包 Runtime 源码与直属 .NET `72/72`；Unity、MOBA 和双同步链未复跑
 > **不覆盖**：完整角色控制器、物理世界、网络权威、完整回滚与项目资源生命周期
 
-本文描述 `com.abilitykit.combat.motion` 的公共运行时契约。专题聚焦移动意图合成、分组抑制、碰撞与 leash 求解、source 生命周期、快照范围和对象池所有权；MOBA 如何把 Motion 接入 PlanAction、Trigger 和临时实体生命周期，见示例专题。
+本文维护 `com.abilitykit.combat.motion` 与世界宿主、碰撞后端和恢复所有者之间的设计边界。具体接入和完整调用示例见[包内使用指南](../../../Unity/Packages/com.abilitykit.combat.motion/Document/Usage.md)；MOBA 如何把 Motion 接入 PlanAction、Trigger 和临时实体生命周期，见领域示例专题。
 
 ## 1. 能力定位
 
@@ -24,7 +24,7 @@ Motion 包把“谁想移动”与“最终允许移动多少”拆成两个阶�
 - 解释技能配置、Buff 或 TriggerPlan。
 - 自动同步 Unity Transform、ECS 组件或网络快照。
 - 提供确定性的物理世界实现。
-- 保存完整 pipeline、solver、policy 和外部轨迹资源快照。
+- 保存包含 pipeline 成员身份、solver、事件接收者和外部资源的完整世界快照；Policy 规则可独立捕获为纯值。
 
 因此 Motion 是纯 C# 的移动组合内核，领域层仍需负责 source 创建、tick 调度、状态同步、事件转译和资源释放。
 
@@ -46,7 +46,7 @@ Motion 包把“谁想移动”与“最终允许移动多少”拆成两个阶�
 | .NET 契约测试 | `src/AbilityKit.Combat.Motion.Tests` |
 | Package Samples | `Unity/Packages/com.abilitykit.combat.motion/Samples~/MotionExamples` |
 | MOBA 初始化 | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Systems/Motion/MobaMotionInitSystem.cs` |
-| MOBA 领域集成 | `../09-ImplementationExamples/MOBA/16-DomainContinuousRuntimeAndTemporaryEntityLifecycle.md` |
+| MOBA 领域集成 | [领域 Continuous 运行时与临时实体生命周期](../09-ImplementationExamples/MOBA/16-DomainContinuousRuntimeAndTemporaryEntityLifecycle.md) |
 
 Unity asmdef 依赖 Core 和 Collision Abstractions。`.NET` 工程链接 Unity package Runtime 源码，以 `net10.0` 编译，适合无 Unity 引擎宿主的逻辑验证。
 
@@ -85,10 +85,10 @@ flowchart LR
 | `LocomotionMotionSource` | 世界或局部输入移动 | 不会自然完成 | 输入、速度、空间、优先级 |
 | `TrajectoryMotionSource` | 按时间采样冲刺或跳跃 | Arrive | 时间、active、组与优先级 |
 | `FixedDeltaMotionSource` | 持续推力、击退、拉拽 | Expired | 剩余时间、每秒位移、组与优先级 |
-| `PathFollowerMotionSource` | 路点跟随 | Arrive | 当前索引、速度、阈值、active |
-| `ScaledMotionSource` | 包装并缩放内部 source | 无独立完成事件 | 只保存包装层参数 |
+| `PathFollowerMotionSource` | 路点跟随 | Arrive | 旧快照不含路径；`PathFollowerState` 含完整路径及运行值 |
+| `ScaledMotionSource` | 包装并缩放内部 source | 随 inner 的活动状态；无显式事件类型时走 Pipeline 的 Arrive 默认值 | 只保存包装层参数 |
 
-Pipeline 不拥有 source。移除、清空、Reset 或 Dispose pipeline 都不会自动把 source 归还到各自对象池。
+Pipeline 只管理成员引用。移除、清空、Reset 或 Dispose 都不调用 source 的 `Cancel`，也不归还 source；绑定和退场必须由同一个生命周期所有者协调。
 
 ### 3.2 State、Output 与 SolveResult
 
@@ -119,7 +119,8 @@ flowchart TD
     Select --> Suppress[Build suppressed groups from winning override sources]
     Suppress --> Compose[Tick eligible sources and compose desired delta]
     Compose --> Finish[Notify source that became inactive during this tick]
-    Finish --> Solve[Solver resolves desired delta]
+    Finish --> CollisionPolicy[Select dominant collision policy]
+    CollisionPolicy --> Solve[Solver resolves desired delta]
     Solve --> Commit[Write output and MotionState]
     Commit --> Hit[Emit hit event after state commit]
 ```
@@ -138,7 +139,7 @@ Tick 首先倒序移除 null 和已经 inactive 的 source。这个清理路径�
 
 其余 stacking 值使用相同的组内选择机制：每组只保留最高 `Priority` 的 source。`ExclusiveHighestPriority` 与 `OverrideLowerPriority` 的组内差异不在选择阶段，而在后者还可以触发跨组 suppression。
 
-Pipeline 在 `AddSource` 后按优先级降序排序，但没有定义同优先级的业务 tie-break。底层 `List.Sort` 的相等项顺序不应被当作确定性契约。帧同步或回放场景应保证同组竞争 source 的优先级唯一，或在上层建立稳定优先级编码。
+`AddSource` 拒绝 `null`，追加后按优先级降序排序，不激活、不去重；宿主应防止重复注册同一实例。底层 `List.Sort` 的相等项顺序不应被当作确定性契约。帧同步或回放场景应保证同组竞争 source 的优先级唯一，或在上层建立稳定优先级编码。
 
 ### 4.3 跨组 suppression
 
@@ -155,6 +156,8 @@ Policy 不是 pipeline 构造时自动安装的默认值。`Policy == null` 表�
 suppression 按 group 生效，不比较 suppressor 与被压制 source 的优先级。一个低数值优先级但赢得本组的 override source，仍可压制 policy 指定的其他组。
 
 碰撞策略的“主导 source”选择不复用任意自定义 group 顺序，而是硬编码按 `Control`、`Ability`、`Path`、`Locomotion`、`PassiveDisplacement` 依次查找。自定义 group 即使实现 `IMotionCollisionPolicySource` 并参与位移合成，也不会成为 `DominantCollisionPolicy` 的来源。项目若引入新 group，必须接受这一边界，或先扩展公共优先级协议并补顺序测试。
+
+主导碰撞策略在来源推进之后选择：检查未受压制的组及其符合叠加规则的成员。仍活动的来源使用常态策略；本 Tick 完成且仍在名单中的来源可以通过 `IMotionCompletionCollisionPolicySource` 为本次求解提供完成策略。
 
 ### 4.4 Source 合成
 
@@ -177,26 +180,27 @@ Pipeline 倒序遍历排序后的 source：
 
 ```mermaid
 flowchart TD
-    Resolve[Resolve MotionConstraints] --> Leash{Leash enabled?}
-    Leash -->|yes| ApplyLeash[Apply leash to desired delta]
-    Leash -->|no| Collision
-    ApplyLeash --> Collision{Collision enabled and world exists and no pass-through?}
-    Collision -->|no| Accept[Accept desired delta]
-    Collision -->|yes| Sweep[World.Sweep]
-    Sweep --> EndOverlap[Check end overlap]
-    EndOverlap --> Policy{EndOverlapPolicy}
-    Policy --> Allow[Allow candidate]
-    Policy --> Project[Project to nearest free]
-    Policy --> Reject[Return zero]
+    Resolve[Resolve MotionConstraints] --> Leash[Apply leash if enabled]
+    Leash --> Override[Prefer dominant source collision settings]
+    Override --> Collision{Collision enabled and world exists?}
+    Collision -->|no| Accept[Accept post-leash delta]
+    Collision -->|yes| Select[Select collision world if requested]
+    Select --> Pass{Allow pass-through?}
+    Pass -->|no| Sweep[Sweep and optional slide]
+    Pass -->|yes| EndOverlap[Check candidate end overlap]
+    Sweep --> EndOverlap
+    EndOverlap --> Result[Apply end overlap policy]
 ```
 
-Leash 在碰撞之前应用，且只限制 XZ 平面；ClampToRadius 保留原始 Y delta。碰撞被禁用、world 为 null 或 AllowPassThrough 为 true 时，solver 直接接受 leash 处理后的位移。
+Leash 在碰撞之前应用，判定范围只看 XZ 平面；`ClampToRadius` 的正常夹取保留 Y 分量。主导来源的碰撞配置整体覆盖 Provider 的碰撞配置，不覆盖 leash。碰撞禁用或没有 world 时直接接受 leash 处理后的位移；`AllowPassThrough` 只跳过行进 sweep，仍检查终点重叠。
+
+非零 `SelectionKey` 在有 world 且启用碰撞时要求 `IMotionCollisionWorldSelector` 返回对应 world；无法选择则抛异常，不静默改用默认 world。直接调用 `Resolve` 使用显式传入的碰撞配置，不调用 Provider，不应用 leash，也不写回 `MotionState` 或发送管线事件。
 
 Collision world 的职责包括：
 
 - `Sweep`：计算沿途命中和候选 applied delta。
 - `Overlap`：检查候选终点是否仍重叠。
-- `TryProjectToFree`：为重叠终点寻找可用位置。
+- `TryProjectToFree` / `TryProjectToFreeDirectional`：由碰撞后端尝试按对应策略修正重叠终点。
 
 ### 5.3 结束重叠策略
 
@@ -206,20 +210,21 @@ Collision world 的职责包括：
 |------|----------|
 | `AllowInside` | 接受 candidate delta |
 | `ProjectToNearestFree` | 投影成功则使用投影位置；失败则返回零位移且丢弃 hit |
+| `ProjectAlongDirection` | 用起点与候选终点尝试方向投影；成功则使用投影位置，失败则返回零位移且丢弃 hit |
 | `ClampToLastValid` | 直接接受 candidate delta |
 | `Reject` | 返回零位移且丢弃 hit |
 
-`ClampToLastValid` 没有在 solver 内保存“上一次有效位置”或执行额外二分夹取。它只信任 `Sweep` 提供的 candidate delta；当没有 sweep hit 但终点 overlap 时，其结果与 `AllowInside` 接近。项目不能仅凭枚举名称假设 solver 具备历史位置状态。
+`ClampToLastValid` 不保存“上一次有效位置”，也不做额外夹取；即使候选终点重叠，也和 `AllowInside` 一样返回候选位移与原 hit。两种投影均由 world 报告是否成功，solver 不再复查投影结果。
 
 `Skin` 字段当前没有被 `ConfigurableMotionSolver` 传给 collision world 或参与计算。若项目依赖 skin，需要在 collision world 的 radius 解释中自行约定，或先补实现与测试。
 
 ### 5.4 异常边界
 
-ConstraintsProvider 是当前唯一有明确异常隔离的扩展点：
+`ConstraintsProvider` 的取值失败有显式回退：
 
 - provider 抛异常时调用 `IMotionSolverDiagnostics.OnConstraintsProviderException`。
-- solver 回退到 `MotionConstraints.Disabled`。
-- 本 tick 因而接受期望位移，属于 fail-open 行为。
+- 如果诊断正常返回，solver 回退到 `MotionConstraints.Disabled`，停用 Provider 所给的 leash 和默认碰撞配置。
+- 主导 source 仍可覆盖默认碰撞配置，所以不保证本 Tick 全量通过；诊断回调自身抛错会中断求解。
 
 以下调用没有统一 try/catch：
 
@@ -255,10 +260,12 @@ void OnExpired(int id, in MotionState state);
 
 事件时序：
 
-- Arrive/Expired 在 source tick 后、solver 前触发，此时 state 可能已被 source 修改朝向，但位置尚未应用本 tick delta。
+- Arrive/Expired 在对应 source 的 Tick 后、solver 前触发，此时 state 可能已被 source 修改朝向，但位置尚未应用本 Tick 的求解位移。自定义来源未声明完成事件类型时默认 Arrive。
 - Hit 在 solver 结果写入 state 后触发，回调看到的是提交后的状态。
 - 完成 source 不会在同一 tick 立即从列表删除；下一 tick 的清理阶段才移除。
 - Pipeline 不会自动释放完成 source。
+
+事件回调中不要重入 Tick、归池或修改成员名单。宿主可以记录通知，在 Tick 退出后的安全点执行解绑、状态更新和释放。
 
 同一实体并发多个 source 完成时，完成事件没有 source identity，业务无法仅凭回调区分是哪一个 source。需要精确归因时，应在领域层跟踪 source/runtime token，或通过独立领域事件包装，而不是依赖公共 sink。
 
@@ -266,25 +273,15 @@ void OnExpired(int id, in MotionState state);
 
 `IMotionSnapshotSource` 只定义单个 source 的导入导出。`MotionSourceSnapshot` 是固定字段容器，不带 source 类型标识、schema version 或外部资源内容。
 
-恢复流程应为：
+| 恢复对象 | 当前入口与边界 |
+|----------|----------------|
+| 来源的旧进度值 | `ExportSnapshot` / `ImportSnapshot`。轨迹、路点、inner source 和 FixedDelta 的常态/完成碰撞配置不在对应旧快照里。宿主先重建或核对兼容配置，再检查导入返回值；不能把返回 `true` 当作类型、枚举与配置身份已校验。 |
+| 完整路径跟随值 | `PathFollowerState` 含整条路径、推进与仲裁参数、游标和活动态；捕获和恢复复制数组，不重新寻路、变更名单或发事件。 |
+| 抑制矩阵 | `MotionPipelinePolicyState` 是完整规则值；验证后静默替换规则，不恢复 Policy 对象身份或共享关系。 |
+| 运行时来源引用次序 | `CaptureSourceOrder` 返回独立数组，元素仍是活动或尚未清理的运行时对象引用，不是可持久化身份。`ValidateSourceOrder` / `RestoreSourceOrder` 只接受现有成员引用的完整无重复排列，不校验优先级顺序，也不调整成员资格。 |
+| 运行时来源名单 | `RestoreSourceMembership` 接收完整目标列表，预检非空条目、引用唯一和优先级非递增后静默替换；不重新排序、不激活、不取消、不归池。宿主负责核验领域身份、所有权以及被移出来源的后续处理。 |
 
-1. 从技能或回放配置确定 source 类型。
-2. 使用相同轨迹、路径或 inner source 重建对象。
-3. 导入 source snapshot。
-4. 按确定顺序把 source 加入 pipeline。
-5. 由上层恢复 MotionState、solver、policy 和领域运行时关联。
-
-重要边界：
-
-- Trajectory snapshot 不保存 `ITrajectory3D`。
-- PathFollower snapshot 不保存路点数组。
-- ScaledMotionSource snapshot 不保存或恢复 inner source 状态。
-- FixedDeltaMotionSource snapshot 不保存常态与完成时的 collision policy；导入只恢复组、优先级、stacking、active、剩余时间和每秒位移。
-- Pipeline 没有导出 source 列表、排序、solver、policy 或 events 的快照 API。
-- MotionState 也不由 source snapshot 保存。
-- ImportSnapshot 基本不校验 GroupId、Stacking、枚举值或配置身份。
-
-所以该能力是“source 进度快照”，不是完整回滚系统。跨版本存档或网络协议应在上层增加类型、配置 ID、版本和完整性校验。
+恢复所有者应在 Tick 外建立稳定身份与版本映射，预检目标成员、来源值和运行依赖，协调姿态、`MotionState`、Policy、Solver、Events 与碰撞/导航数据的恢复或重绑。各局部入口不是联合事务；整组恢复失败后的补偿仍由宿主负责。帧同步的检查点与重演、状态同步的权威状态重建分别遵循各自契约，不能用局部 Motion 数据互相替代，见[帧同步与状态同步预测回滚](../07-NetworkSynchronization/03.2-FrameStatePredictionRollback.md)。
 
 同组同优先级排序、浮点数学、collision world 查询顺序和外部约束数据都会影响确定性。帧同步采用前需固定 dt、唯一优先级、轨迹配置和碰撞世界实现，并用 replay/hash 证明结果一致。
 
@@ -327,8 +324,8 @@ finally
 
 无论哪种模式，都应先处理 source 所有权：
 
-1. 从 pipeline 移除或清点全部 source。
-2. 将池化 source 归还对应 source pool。
+1. 清点宿主持有的全部 source（包括已被 Tick 自动移除的对象），在 Tick 外解除绑定。
+2. 按所有权清理来源；只将租借的 source 归还对应对象池。
 3. 再 Release 或 Dispose pipeline。
 
 `MotionPipelinePool.Release(null)` 是空操作，但重复归还的保护取决于底层 pool；当前 pool 配置关闭 collection check，业务必须避免 double release。
@@ -354,7 +351,7 @@ finally
 - 初始化时显式安装 solver、policy 和 event sink。
 - 领域命令创建 source，并记录 source 到技能/Buff/runtime token 的关系。
 - 固定系统阶段统一 tick，随后把 state 同步到 ECS 或快照输出。
-- despawn 时先释放 source，再释放 pipeline。
+- despawn 时先解绑成员，并按来源所有权清理，再释放 pipeline。
 
 避免以下模式：
 
@@ -367,27 +364,13 @@ finally
 
 ## 11. 测试现状与缺口
 
-截至 2026-08-16：
+| 证据 | 2026-11-27 核校结果 |
+|------|---------------------|
+| E0 当前 Runtime | 核对注册和清理、事件提交点、碰撞配置覆盖和 world 选择、Provider 失败及完整名单恢复边界。这些源码结论不逐项等同于 suite 覆盖。 |
+| E3 直属 .NET suite | `src/AbilityKit.Combat.Motion.Tests/AbilityKit.Combat.Motion.Tests.csproj`，Windows / .NET 10 / Debug，`72/72`。覆盖范围含基础叠加/碰撞 smoke、路径兼容、完整路径值及 Policy 恢复；结果在 `local/Logs/dotnet/20261127-200330-motion-docs/motion.trx`。 |
+| 未复跑 | Unity Editor、D4 指南示例、MOBA 移动消费者、帧同步检查点和状态同步权威重建。包内示例和既有 MOBA 接入仍是 E1/E2 参考，不是当次集成验证。 |
 
-- `AbilityKit.Combat.Motion.csproj` Release 构建成功，0 error。
-- 构建仍有仓库既有 nullable 和 XML 注释警告。
-- Editor NUnit 程序集包含 8 个测试，覆盖 additive 合成、默认 Ability/Control suppression、PassiveDisplacement、trajectory snapshot、路径与 waypoint 防御性复制、ProjectToNearestFree。
-- 当次执行 `src/AbilityKit.Combat.Motion.Tests` 为 `8/8`：6 项确定性测试和 2 项公共 smoke；它们是局部 E3，不覆盖外部 collision world、完整角色控制器或回滚恢复。
-- MOBA 已在实体 MotionComponent、初始化系统和 Dash/Jump/Pull PlanAction 中真实接入公共 pipeline 与 source。
-- 当前批次未启动 Unity Editor Test Runner，因此 8 个 Editor 测试只作为源码资产范围，不写成当次通过结果。
-
-优先补充的测试：
-
-1. pre-inactive、tick 内完成和下一 tick 清理的事件时序。
-2. 同组 priority winner，以及同优先级行为不作为稳定契约。
-3. Policy 为 null、默认 policy 和自定义 suppression 矩阵。
-4. Reject、AllowInside、ClampToLastValid、投影失败和 Skin 未参与计算。
-5. ConstraintsProvider 异常的 diagnostics 与 fail-open 结果。
-6. source、world、solver 和 event sink 抛异常时的状态边界。
-7. direct-owned Dispose、pooled Release、double release 和 source 归还顺序。
-8. source 快照与 MotionState、pipeline 配置组合后的 replay/hash 验证。
-9. 完成事件失败后 source 下帧静默清理、位移未提交的恢复行为。
-10. 快照恢复后 collision policy、路径/轨迹配置和领域 runtime token 的一致性。
+若要扩大采用范围，优先在实际宿主验证：主导来源策略与 Provider 降级组合、项目碰撞后端的穿透和终点求解、通知异常后的补偿，以及来源重建和归池对有效身份的影响；分别验证两条同步链，不用局部重演代替世界级证据。
 
 ## 12. 采用结论
 
@@ -397,4 +380,4 @@ finally
 
 ---
 
-*文档类型：Canonical 设计（Motion 组合与求解内核） | 事实基线：2026-08-16 | 证据等级：E0-E3 | 文档版本：v3.2*
+*文档类型：Canonical 设计（Motion 组合与求解内核） | 事实基线：2026-11-27（部分核校） | 证据等级：E0 + 历史 E1/E2 + 局部 E3 | 文档版本：v3.3*

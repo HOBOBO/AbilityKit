@@ -12,6 +12,7 @@ using AbilityKit.Demo.Moba.Services.Motion;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.Triggering;
+using AbilityKit.Triggering.Blackboard;
 
 namespace AbilityKit.Demo.Moba.Systems.EntityManager
 {
@@ -40,6 +41,7 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
         private MobaSkillParamModifierService _skillModifiers;
         private MobaEffectiveTagQueryService _effectiveTags;
         private MobaCombatActivityService _combatActivity;
+        private MobaUnitDeathSubscriber _unitDeaths;
         private MobaShieldService _shields;
         private MobaBuffService _buffs;
         private MobaTriggerPlanSubscriptionService _triggerSubscriptions;
@@ -80,6 +82,7 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
             Services.TryResolve(out _skillModifiers);
             Services.TryResolve(out _effectiveTags);
             Services.TryResolve(out _combatActivity);
+            Services.TryResolve(out _unitDeaths);
             Services.TryResolve(out _shields);
             Services.TryResolve(out _buffs);
             Services.TryResolve(out _triggerSubscriptions);
@@ -222,12 +225,12 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
                 _projectileLinks.TryGetProjectileId(actorId, out _));
             CleanupProjectile(actorId, request);
             StopOwnerBoundTriggers(entity);
+            if (Services.TryResolve<MobaPathFollowingRuntimeService>(out var path)) path.Remove(actorId);
             var retainExpired = !isLinkedProjectile && request.Reason == ActorDespawnReason.SummonTimeout &&
                                 _summons?.CanRetainExpired(entity) == true;
             if (!retainExpired) _brains?.DeactivateBrain(entity);
             else
             {
-                if (Services.TryResolve<MobaPathFollowingRuntimeService>(out var path)) path.Remove(actorId);
                 if (Services.TryResolve<MobaLocomotionRuntimeService>(out var locomotion)) locomotion.Remove(actorId);
                 if (entity.hasCollisionId && Services.TryResolve<ICollisionService>(out var collisions))
                 {
@@ -243,7 +246,11 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
             // leaves the cannon entity registered after projectile exit.
             if (entity.hasSummonMeta && _summons != null && !isLinkedProjectile)
             {
-                if (_summons.ExecuteRequestedDespawn(actorId, ToSummonReason(request.Reason))) return;
+                if (_summons.ExecuteRequestedDespawn(actorId, ToSummonReason(request.Reason)))
+                {
+                    if (!retainExpired) ReleaseActorBlackboard(actorId);
+                    return;
+                }
             }
 
             _despawnSnapshots?.Enqueue(actorId, (byte)request.Reason);
@@ -252,6 +259,12 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
                 out _,
                 publishDespawn: true);
             TryDestroy(entity, actorId, request.Reason);
+            ReleaseActorBlackboard(actorId);
+        }
+
+        private void ReleaseActorBlackboard(int actorId)
+        {
+            if (Services.TryResolve<IOwnerBlackboardStore>(out var blackboards)) blackboards.Release(actorId);
         }
 
         private void StopOwnerBoundTriggers(global::ActorEntity entity)
@@ -277,6 +290,7 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
             _skillModifiers?.ClearActor(actorId);
             _effectiveTags?.RemoveActor(actorId);
             _combatActivity?.RemoveActor(actorId);
+            _unitDeaths?.NotifyRemoved(actorId);
             _shields?.RemoveActor(actorId);
         }
 

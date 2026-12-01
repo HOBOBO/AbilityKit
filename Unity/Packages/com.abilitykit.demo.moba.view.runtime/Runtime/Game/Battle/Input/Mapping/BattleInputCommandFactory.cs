@@ -24,7 +24,16 @@ namespace AbilityKit.Game.Flow
             int entityVersion = 0,
             int interruptEpoch = 0)
         {
-            var evt = new SkillInputEvent(
+            var evt = CreateSkillSlotPress(frame, slot, predictionKey, inputSequence, entityVersion, interruptEpoch);
+            return Create(frame, playerId, MobaOpCodes.Input.SkillInput, SkillInputCodec.Serialize(in evt));
+        }
+
+        /// <summary>
+        /// 在封包前构造普通槽位按键，供本地固定步和正常命令提交共用。
+        /// </summary>
+        internal static SkillInputEvent CreateSkillSlotPress(int frame, int slot, int predictionKey,
+            long inputSequence, int entityVersion, int interruptEpoch) =>
+            new SkillInputEvent(
                 slot: slot,
                 phase: SkillInputPhase.Press,
                 predictionKey: predictionKey,
@@ -32,8 +41,6 @@ namespace AbilityKit.Game.Flow
                 inputSequence: inputSequence,
                 entityVersion: entityVersion,
                 interruptEpoch: interruptEpoch);
-            return Create(frame, playerId, MobaOpCodes.Input.SkillInput, SkillInputCodec.Serialize(in evt));
-        }
 
         public static PlayerInputCommand CreateDebugSpawnUnit(
             int frame,

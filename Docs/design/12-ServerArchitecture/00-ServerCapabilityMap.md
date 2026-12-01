@@ -166,7 +166,7 @@ Gateway Handler 和服务端 Gameplay Manifest 有 Analyzer/Generator 支撑。�
 
 房间生命周期当前把“传输断开”和“业务离场”明确分开：显式 Leave 才移除成员；TCP/WebSocket 连接关闭只异步执行 `MarkOfflineWithResultAsync`。若账号已经绑定到新连接，或 account-room mapping 已变化，旧连接清理会跳过，避免旧会话污染新归属。房间至少有一个真实客户端且所有真实客户端都离线后，从最后一名客户端离线时刻起保留 1 分钟；重连会取消清理条件，Bot 不阻止遗弃判定。
 
-宽限到期后 `RoomGrain` 依次销毁 Battle runtime、销毁 FrameSync runtime、清账号映射、移除目录项和持久化状态，再把本地状态收口为 `Expired/AllClientsDisconnectedTimeout` 并释放 push binding。该链路通过一次性 timer、`TickAsync` 和失败后 30 秒重试获得最终收敛机会，但跨多个 Grain/store 的步骤不是数据库事务，不能宣称一次调用具备原子回滚。
+主动退出只在大厅或加载阶段移除成员；房主关闭负责逻辑房间，遗弃回收才在其路径中按已提交标识销毁战斗宿主并移除持久状态。三种入口的责任、重试与验证见 [退出、关闭与遗弃回收](02-GatewayRoomBattleFlow.md#83-退出关闭与遗弃回收)；目录不可见不证明全部资源已释放。
 
 服务端能力按责任归属再分为四层：
 

@@ -1,8 +1,11 @@
 # 确定性网格导航
 
 > **文档类型：Canonical 设计**
-> **事实基线：2026-08-16**
+> **事实基线：2026-11-27 公共 Runtime；MOBA 消费者保留 2026-08-16 历史基线。**
+> **核校状态：部分核校；本批覆盖网格装配、搜索工作区、返回状态与路径消费。**
 > **适用范围：`com.abilitykit.combat.navigation` 的整数 cell 搜索；MOBA 烘焙、路径跟随和浮点运动是项目消费者。**
+
+独立接入与示例见[包内使用指南](../../../Unity/Packages/com.abilitykit.combat.navigation/Documentation~/Usage.md)。
 
 ## 一、文档定位
 
@@ -49,7 +52,9 @@ flowchart LR
 - cell 中心的 Y 固定取 `Origin.Y`；
 - blocked 数据是长度严格等于 `Width * Height` 的 `bool[]`。
 
-构造函数会拒绝非正格距、非正宽高以及长度错误的 blocked 数组。数组引用不会复制，虽然类注释称烘焙后只读，但调用方若继续持有原数组，仍能修改网格内容。生产侧应在构造后放弃写引用，或者在未来实现中复制或只读封装位图。
+构造函数会拒绝非正格距、非正宽高以及空或长度错误的 blocked 数组；格距有限性与生产尺寸上限仍由宿主保证。数组引用不会复制，生产侧发布后应按只读数据使用，不在查询期间修改。
+
+网格是真实坐标尺度与阻挡数据的权威来源，公共查询不会用 `NavigationWorldOptions.CellSize` 改写它。`NavigationWorld` 直接持有传入选项；宿主更换地图或选项时应在安全点发布新世界。`NavigationService.Rebuild` 只替换服务上的引用，不更新外部缓存的 world 或已交给移动系统的旧路径；这些引用与路径的切换由调用方管理。
 
 ### 3.2 世界坐标映射
 
@@ -109,9 +114,9 @@ Open 集使用自维护二叉堆，排序键为：
 
 `GridPathfinder` 为 g-cost 和 closed 集使用 search stamp，避免每次清空整张数组。网格 cell 数变化时才重建这些数组。
 
-pathfinder 同时持有 heap、parent、g-cost、stamp 和临时路径缓冲的可变状态，单个实例不支持并发查询或重入调用。`NavigationWorld` 将其作为内部长期对象复用时，应由同一战斗执行线程顺序调用。
+pathfinder 持有 heap、parent、g-cost 和 stamp 等可变搜索状态，单个实例不支持并发或重入。`NavigationWorld` 将其作为内部长期对象复用时，应由同一战斗执行线程顺序调用；成功重建的路径数组独立于该工作区。
 
-`_search` 溢出时被改回 `1`，但 stamp 数组不会同步清零。经过约 21 亿次查询后，旧搜索留下的 stamp `1` 可能被误认为本次状态。该边界在常规会话中很远，但严格长期服务应在回绕时清空 stamp 数组。
+当前实现到达 `int.MaxValue` 后，在复用序号 `1` 前清除 `_gStamp` 和 `_closedStamp`。代价与父节点仍由 stamp 隔离，无需整段清空。网格 cell 数不变时工作区可复用，包括同尺寸换图；回绕测试确认旧查询不会污染随后同大小网格或失败后的查询。
 
 ## 五、起点、目标与返回状态
 
@@ -125,11 +130,11 @@ pathfinder 同时持有 heap、parent、g-cost、stamp 和临时路径缓冲的�
 
 目标 cell blocked 时，pathfinder 按 Chebyshev 半径逐圈扫描；每一圈内部按 `dz` 从小到大、再按 `dx` 从小到大返回第一个 free cell。该选择是稳定的，但它是“固定扫描顺序下最近”，不是按世界欧氏距离或可达路径代价选择最佳候选。
 
-找到替代 cell 后返回 `Partial`；全图没有 free cell 时返回 `Failed`。替代点可能与起点之间不可达，此时 A* 仍返回 `Failed`，不会继续寻找第二个可达的 free 候选。
+找到替代 cell 且 A* 实际到达后才返回 `Partial`；全图没有 free cell、替代点不可达或搜索耗尽时，都返回 `Failed`，不会尝试下一个候选。`TryProjectToWalkable` 是单独的几何格投影，没有起点参数，不验证连通性，不能代替寻路。
 
 ### 5.3 MaxIterations
 
-`MaxIterations` 限制 while 循环弹堆次数。达到限制且尚未到达目标时直接返回 `Failed`，不会返回朝目标推进的最佳部分路径，也没有暴露“限耗终止”和“拓扑不可达”的区别。
+`MaxIterations` 限制 A* 的弹堆次数，包括被 closed stamp 跳过的重复条目；默认 `16384`，非正值转换为 `int.MaxValue`。它不限制目标投影、重建和简化，也不是墙钟耗时预算。预算耗尽且尚未到达时返回 `Failed`，没有最佳部分路径或独立失败原因。
 
 调用方若需要诊断或降级，应记录查询规模和迭代上限。建议未来将失败原因扩展为独立枚举，并返回实际展开数。
 
@@ -142,11 +147,11 @@ pathfinder 同时持有 heap、parent、g-cost、stamp 和临时路径缓冲的�
 | 投影失败、目标不可达或迭代耗尽 | `Failed` | 无 waypoint |
 | 目标在网格外但边缘 cell 可走且可达 | `Found` | 精确的网格外 `targetWorld` |
 
-最后一行是 clamped 映射与 Found 末点替换共同造成的现有行为。路径的倒数第二段可能从边缘 cell 指向网格外精确目标，绕过 blocked 网格判断。生产接入应在寻路前明确拒绝或投影越界目标。
+最后一行是 clamped 映射与 Found 末点替换共同造成的现有行为；最后一段可能延伸到网格外，甚至起终点映射到同一格时仅返回原目标点。生产接入应在寻路前明确拒绝或投影越界目标。`Failed` 返回空路径，不替宿主取消已安装的运动源。
 
 ## 六、路径重建与简化
 
-A* 到达目标后按 parent 链回溯，并转换为 cell 中心点。`Found` 状态会把最后一个中心点替换成调用方传入的精确目标；`Partial` 保持投影 cell 中心。
+A* 到达目标后按 parent 链回溯，并转换为 cell 中心点。简化完成后，如果路径至少两点且原起点落在未阻挡的合法格，就用原起点替换首点；`Found` 用精确目标替换末点，`Partial` 则保持投影格中心。
 
 启用 `SimplifyPath` 时，算法从当前 anchor 开始，逆序寻找最远的可直达路径 cell。直线判断使用整数 Bresenham 变体，并检查中间 blocked cell 和对角切角。这个过程同样不使用浮点几何判定。
 
@@ -162,7 +167,9 @@ flowchart TD
     End -- 是 --> Output[简化 waypoint]
 ```
 
-当前 LOS 只判断 cell blocked，不考虑 agent 的连续半径、坡度、高度差或动态对象。安全距离必须已经编码进 blocked 位图。
+当前 LOS 只检查 blocked 与切角，不使用 `AllowDiagonal`；四邻接搜索配合简化仍可能输出斜段。LOS 也不针对后来替换的精确起终点重新做连续碰撞检查。路径描述的是网格决策，不是连续运动许可：安全间距、坡度、高度差和动态对象由地图输入或移动宿主处理。
+
+宿主拥有路径从采纳到取消的生命周期。需要恢复跟随进度时，应按自身契约恢复网格版本、已选路径与消费游标，不能用当前网格重新寻路来替代原状态；导航包无时钟、恢复提供者或同步策略。已返回 waypoint 数组不会因后续查询被覆盖，但复制 `NavigationPath` 会共享数组引用。
 
 ## 七、Agent 半径的实际语义
 
@@ -199,7 +206,9 @@ MOBA 接入只在烘焙时使用 `NavigationWorldOptions.AgentRadius`：对每�
 
 ## 九、验证现状
 
-`GridPathfinderTests` 当前覆盖：
+2026-11-27 在 Windows / .NET 10 Debug 直接运行 `AbilityKit.Combat.Navigation.Tests`，13 项通过：4 项网格与选项基本契约，9 项工作区回绕（含同 cell 数换图、预算失败后复用）。装配引用、投影/失败和简化边界按源码核对，不计作专项测试。2026-11-25 的[完整示例与限制探针](../../../plans/2026-11-24-DocumentationSystemInventory.md#15-d4-运动与导航核校记录2026-11-25)没有复跑。
+
+2026-08-16 的 MOBA 消费者 `GridPathfinderTests` 历史结果为 5/5，覆盖：
 
 - 绕过一面带缺口的墙；
 - 完全隔断时返回 `Failed`；
@@ -207,16 +216,14 @@ MOBA 接入只在烘焙时使用 `NavigationWorldOptions.AgentRadius`：对每�
 - 无障碍直线路径简化为两个点；
 - blocked cell 的可行走查询和投影。
 
-现有“确定性”测试只验证同一进程、同一实例、连续两次调用，不覆盖不同实例、不同运行时、烘焙结果 hash 或大量对称路径。
-
-本次聚焦运行中 `GridPathfinderTests` 为 5/5 通过。它们位于 MOBA 消费者测试工程，未发现导航专项 E5 gate；因此测试结果只能作为局部 E3，不能外推为跨平台确定性或完整公共包契约。
+本次未运行消费者用例、Unity、完整烘焙、跨平台比对或完整门禁；同进程的新旧工作区对照不能外推为跨平台确定性。
 
 | 等级 | 当前证据 | 可得结论 |
 |------|----------|----------|
 | E0 | NavigationGrid、GridPathfinder、NavigationWorld 源码 | 可确认整数搜索、固定邻接、投影和失败语义 |
 | E1 | MOBA Bake 与 PathFollowing 消费 | 证明公共导航原语可接入项目运动链 |
-| E2 | MOBA 聚焦测试工程成功编译执行 | 当前消费者组合可编译 |
-| E3 | `GridPathfinderTests` 5/5 通过 | 只覆盖基本路径、失败、简化和同实例复现 |
+| E2 | 历史 MOBA 聚焦测试工程编译执行 | 仅证明当时的消费者组合可编译 |
+| E3 | 公共直属 13 项；历史消费者 5 项单列 | 当前覆盖网格和工作区，不等于完整导航或业务恢复 |
 | E4 | 无网格 golden artifact 或跨平台运行记录 | 不证明独立烘焙和运动链一致 |
 | E5 | 未发现导航专项持续门禁 | 不把相邻 workflow 或碰撞 gate 外推为导航 gate |
 
@@ -237,7 +244,7 @@ MOBA 接入只在烘焙时使用 `NavigationWorldOptions.AgentRadius`：对每�
 |---|---|
 | 不同 `GridPathfinder` 实例 golden path | 排除实例状态影响 |
 | `AllowDiagonal=false` | 验证路径最优性和启发式行为 |
-| search stamp 回绕 | 修复后验证数组清零 |
+| search stamp 回绕 | 直属 suite 已覆盖同图、同大小换图及预算失败后恢复；不外推长期负载 |
 | MOBA 烘焙 blocked 位图 hash | 固化地图、碰撞体和配置输入的产物 |
 | 多平台烘焙 fixture | 检查浮点边界和碰撞查询一致性 |
 | blocked 起点脱困 | 明确允许重叠起步的范围 |
@@ -262,11 +269,11 @@ MOBA 接入只在烘焙时使用 `NavigationWorldOptions.AgentRadius`：对每�
 - `MaxIterations` 耗尽与真正不可达都返回 `Failed`。
 - blocked 位图由调用方数组直接持有，没有不可变复制。
 - 每次成功寻路会为 cell 路径、waypoint 和可选简化结果创建数组；当前没有无分配查询承诺。
-- `GridPathfinder` 复用可变搜索状态，不可重入且不保证线程安全；`_search` 回绕时也未清空旧 stamp。
+- `GridPathfinder` 复用可变搜索状态，不可重入且不保证线程安全；序号回绕前会清除旧 stamp。
 - 没有动态障碍更新、多半径网格、地形代价、坡度、高度层或 NavMesh 多边形能力。
 - MOBA 路径跟随和运动仍使用浮点，不属于整数 A* 的确定性范围。
 - 当前测试证明基本行为和单实例复现，尚未形成跨平台确定性证据。
 
 ---
 
-*文档版本：v3.0 | 最后更新：2026-08-16*
+*文档版本：v3.1 | 最后更新：2026-11-27（公共运行时契约核校）*

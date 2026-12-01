@@ -143,6 +143,45 @@ public sealed class ProtocolCatalogTests
     }
 
     [Fact]
+    public void CatalogRegistry_LooksUpMessagesByBothIdentityComponents()
+    {
+        var registry = new ProtocolCatalogRegistry();
+        var first = Message("lobby/join.request", 100);
+        var second = Message("join.request", 101);
+        registry.Register(Catalog("rooms", "test", first));
+
+        Assert.False(registry.TryGetMessage("rooms/lobby", "join.request", out _));
+        registry.Register(Catalog("rooms/lobby", "test", second));
+
+        Assert.True(registry.TryGetMessage("rooms", "lobby/join.request", out var firstResult));
+        Assert.True(registry.TryGetMessage("rooms/lobby", "join.request", out var secondResult));
+        Assert.Same(first, firstResult);
+        Assert.Same(second, secondResult);
+    }
+
+    [Fact]
+    public void DecoderRegistry_RegistersAndDecodesByBothIdentityComponents()
+    {
+        var registry = new ProtocolPayloadDecoderRegistry();
+        registry.Register("rooms", "lobby/join.request", _ => "first");
+
+        Assert.False(registry.IsRegistered("rooms/lobby", "join.request"));
+        Assert.Equal(ProtocolDecodeFailureKind.DecoderNotRegistered,
+            registry.Decode("rooms/lobby", "join.request", default).FailureKind);
+        Assert.True(registry.TryRegister("rooms/lobby", "join.request", _ => "second"));
+        Assert.False(registry.TryRegister("rooms/lobby", "join.request", _ => "replacement"));
+        Assert.Throws<InvalidOperationException>(() =>
+            registry.Register("rooms/lobby", "join.request", _ => "replacement"));
+
+        Assert.Equal("first", registry.Decode("rooms", "lobby/join.request", default).Value);
+        var second = registry.Decode("rooms/lobby", Message("join.request", 101), default, schemaVersion: 1);
+        Assert.True(second.Success);
+        Assert.Equal("second", second.Value);
+        Assert.False(registry.IsRegistered("Rooms", "lobby/join.request"));
+        Assert.False(registry.IsRegistered("rooms/lobby", "Join.request"));
+    }
+
+    [Fact]
     public void DecoderRegistry_BoundedDecodeRejectsUnsupportedVersionAndOversizedPayload()
     {
         var registry = new ProtocolPayloadDecoderRegistry();

@@ -1692,5 +1692,43 @@
     "AllowCastWithoutTarget": false,
     "Uninterruptible": false,
     "ExecutionBlockedResultMask": 128
+  },
+  {
+    "Id": 6001,
+    "CastFlowId": 6001,
+    "Category": 0,
+    "CooldownMs": 300000,
+    "IconId": 0,
+    "LevelTableId": 6001,
+    "Name": "闪现",
+    "PreCastFlowId": 0,
+    "Range": 4,
+    "RequiredTargetQueryId": 0,
+    "SkillButtonTemplateId": 2,
+    "SkillType": 2,
+    "Tags": [],
+    "PreviewVfxId": 0,
+    "AllowCastWithoutTarget": true,
+    "Uninterruptible": false,
+    "ExecutionBlockedResultMask": 128
+  },
+  {
+    "Id": 6002,
+    "CastFlowId": 6002,
+    "Category": 0,
+    "CooldownMs": 120000,
+    "IconId": 0,
+    "LevelTableId": 6002,
+    "Name": "恢复",
+    "PreCastFlowId": 0,
+    "Range": 0,
+    "RequiredTargetQueryId": 0,
+    "SkillButtonTemplateId": 1,
+    "SkillType": 2,
+    "Tags": [],
+    "PreviewVfxId": 0,
+    "AllowCastWithoutTarget": true,
+    "Uninterruptible": false,
+    "ExecutionBlockedResultMask": 128
   }
 ]

@@ -281,13 +281,14 @@ namespace AbilityKit.Diagnostics
                     return;
                 }
 
-                var existing = ToList();
                 var next = new double[capacity];
-                var copyStart = Math.Max(0, existing.Count - capacity);
-                var copyCount = existing.Count - copyStart;
-                for (var i = 0; i < copyCount; i++)
+                var copyCount = Math.Min(_count, capacity);
+                var copyStart = (_start + (_count - copyCount)) % _values.Length;
+                var firstSegment = Math.Min(copyCount, _values.Length - copyStart);
+                Array.Copy(_values, copyStart, next, 0, firstSegment);
+                if (firstSegment < copyCount)
                 {
-                    next[i] = existing[copyStart + i];
+                    Array.Copy(_values, 0, next, firstSegment, copyCount - firstSegment);
                 }
 
                 _values = next;
@@ -453,12 +454,17 @@ namespace AbilityKit.Diagnostics
             }
         }
 
+        /// <summary>
+        /// 复制并应用采集选项；降低事件或样本上限会立即裁剪已保留的数据，跨度容量在下次启动时应用。
+        /// </summary>
+        /// <param name="options">采集选项；为空时使用默认选项。</param>
         public void Configure(ProfilerOptions options)
         {
             lock (_lock)
             {
                 var next = (options ?? ProfilerOptions.CreateDefault()).Clone();
                 _options = next;
+                TrimEventsLocked();
 
                 /*
                  * 退出详细采集时丢弃活跃树栈，避免恢复详细采集后继承旧嵌套。
@@ -513,6 +519,9 @@ namespace AbilityKit.Diagnostics
             }
         }
 
+        /// <summary>
+        /// 按名称注册或替换指标定义，忽略空名称，并复制非空标签数组。
+        /// </summary>
         public void RegisterMetric(MetricDefinition metric)
         {
             if (string.IsNullOrEmpty(metric.Name))
@@ -527,17 +536,20 @@ namespace AbilityKit.Diagnostics
                     metric.Category = GetCategory(metric.Name);
                 }
 
-                _metrics[metric.Name] = metric;
+                _metrics[metric.Name] = CopyMetricDefinition(metric);
                 PublishMetricGateLocked();
             }
         }
 
+        /// <summary>
+        /// 合并待处理的指标操作并返回定义副本；修改返回的标签不会影响采集器。
+        /// </summary>
         public Dictionary<string, MetricDefinition> GetMetrics()
         {
             lock (_lock)
             {
                 FlushMetricBuffersLocked();
-                return new Dictionary<string, MetricDefinition>(_metrics);
+                return CloneMetricsLocked();
             }
         }
 
@@ -1096,6 +1108,9 @@ namespace AbilityKit.Diagnostics
             }
         }
 
+        /// <summary>
+        /// 合并待处理的采集数据并取得快照；指标定义和非空标签数组均为独立副本。
+        /// </summary>
         public ProfilerSnapshot GetSnapshot()
         {
             lock (_lock)
@@ -1147,7 +1162,7 @@ namespace AbilityKit.Diagnostics
                 Rates = new Dictionary<string, RateRecord>(_rates),
                 Durations = new Dictionary<string, DurationSummaryRecord>(_durationSummaries),
                 Events = new List<DiagnosticEventRecord>(_events),
-                Metrics = new Dictionary<string, MetricDefinition>(_metrics),
+                Metrics = CloneMetricsLocked(),
                 Options = _options.Clone(),
                 Sessions = new List<DiagnosticsSessionRecord>(_sessionHistory),
                 Spans = CloneSpansLocked(),
@@ -1447,11 +1462,7 @@ namespace AbilityKit.Diagnostics
             }
 
             _eventCooldowns[cooldownKey] = now;
-            var maxEvents = _options == null || _options.MaxDiagnosticEvents <= 0 ? DefaultMaxDiagnosticEvents : _options.MaxDiagnosticEvents;
-            while (_events.Count >= maxEvents)
-            {
-                _events.Dequeue();
-            }
+            TrimEventsLocked(reservedSlots: 1);
 
             _events.Enqueue(new DiagnosticEventRecord
             {
@@ -1463,6 +1474,37 @@ namespace AbilityKit.Diagnostics
                 Value = value,
                 Threshold = threshold
             });
+        }
+
+        private void TrimEventsLocked(int reservedSlots = 0)
+        {
+            var limit = _options.MaxDiagnosticEvents;
+            var retainedLimit = (limit > 0 ? limit : DefaultMaxDiagnosticEvents) - reservedSlots;
+            while (_events.Count > retainedLimit)
+            {
+                _events.Dequeue();
+            }
+        }
+
+        private Dictionary<string, MetricDefinition> CloneMetricsLocked()
+        {
+            var metrics = new Dictionary<string, MetricDefinition>(_metrics.Count, _metrics.Comparer);
+            foreach (var entry in _metrics)
+            {
+                metrics.Add(entry.Key, CopyMetricDefinition(entry.Value));
+            }
+
+            return metrics;
+        }
+
+        private static MetricDefinition CopyMetricDefinition(MetricDefinition metric)
+        {
+            if (metric.Tags is { Length: > 0 })
+            {
+                metric.Tags = (string[])metric.Tags.Clone();
+            }
+
+            return metric;
         }
 
         private Dictionary<string, List<double>> CloneSamplesLocked()

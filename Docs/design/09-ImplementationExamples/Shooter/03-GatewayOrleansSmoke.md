@@ -53,6 +53,20 @@ sequenceDiagram
 
 正式 TCP opCode 106 已固定返回 `Conflict`，不能再作为客户端主流程。HTTP/Admin/Sandbox 仍能调用兼容 `StartBattleAsync`，但该入口绕过加载屏障，不属于 `ShooterRoomGatewayFlow` 的正式协议。
 
+### 2.1 正式 Unity 路径
+
+> 当前实现：2026-11-27 按仓库本地源码与序列化资产核对（E0–E2），仅限 Starter 多人入口到首次基线；不表示本轮已运行联机。
+
+| 阶段 | 谁负责、实际依据 | 如何确认 |
+| --- | --- | --- |
+| 登录和选场景 | [`StarterController`](../../../../Unity/Packages/com.abilitykit.demo.starter/Runtime/StarterController.cs) 在登录后发布玩法与多人启动请求，加载 [`StarterConfig.asset`](../../../../Unity/Packages/com.abilitykit.demo.starter/Configs/StarterConfig.asset) 指定的 `ShooterDemoGameplayScene`，选中 `shooter-multiplayer` 组合 Profile | 场景中的正式控制器消费一次性请求；直接打开场景不等于已登录进场 |
+| 有效配置 | [组合 Profile](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Composition/Profiles/ShooterMultiplayerProfile.asset) 选择 [`ShooterMultiplayerDemoRoot.prefab`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Composition/Prefabs/ShooterMultiplayerDemoRoot.prefab)。Prefab 的控制器引用 [`Configs/ShooterMultiplayerProfile.asset`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Configs/ShooterMultiplayerProfile.asset)，建房模板为 `mass-battle-lod-aoi-sample-block`，启用自动 Ready/Start。组合选择资产和玩法配置同名但职责不同；[`ServerGameplayCatalog`](../../../../Server/Orleans/src/AbilityKit.Orleans.Grains/Gameplay/ServerGameplayCatalog.cs) 的 `state-sync-authority` 是服务端缺省 | 调整示例配置应检查场景 → 组合 Profile → Prefab → 配置的实际引用；加入已有房间按服务端返回的能力装配，不能用本地 Profile 推定已加入房间的模板 |
+| Room 与 Loading | [`ShooterFormalMultiplayerController`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Unity/PlayMode/ShooterFormalMultiplayerController.cs) 先尝试恢复已有房间，否则回房间列表；[`ShooterRoomSessionController`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Room/ShooterRoomSessionController.cs) 负责准备、加载和等待战斗。自动 Start 仍要求房主且权威快照 `CanStart`；服务器负责加载屏障与 commit | 看 Room 的成员、Ready、加载进度及 `InBattle`，不把单机模拟玩家当作 Room 成员 |
+| 战斗交接 | 控制器在 `InBattle` 后把 launcher 交给远程宿主，使用 `RestoreOnly` 恢复本房间，不再次 Join 或失败后自动建新房。正式恢复路径的状态订阅由战斗数据面持有，[`ShooterRoomGatewayFlow`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Client/Gateway/ShooterRoomGatewayFlow.cs) 不在房间连接上重复订阅 | `InBattle` 仅表示 Room 已进入战斗，不等于状态订阅和投影已就绪；交接失败由正式控制器保留房间供重试 |
+| 初始基线 | [`ShooterRemoteStateSyncConnectionFlow`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/PlayMode/ShooterRemoteStateSyncConnectionFlow.cs) 只对判定为 LateJoin/Reconnect 的入口要求显式全量同步；[`ShooterInitialFullStateSyncCoordinator`](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Runtime/Unity/PlayMode/ShooterInitialFullStateSyncCoordinator.cs) 等待全量请求被接受并观察客户端应用结果 | ACK 不等于已导入基线；超时要区分请求阶段和等待应用阶段。不要把该显式分支描述为所有入口都会执行 |
+
+这个表描述当前 Starter 消费链，不替换其他宿主、兼容入口或下文历史 Smoke 证据。包内操作见[正式联机接入](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Documentation~/Multiplayer.md)。
+
 ## 3. Gateway 请求路由
 
 `GatewayRequestRouter` 通过 opcode 找 handler，然后统一处理：
@@ -79,25 +93,7 @@ sequenceDiagram
 | `BattleCommit` | CommitId、InitSpecHash、attempt、pending/committed 状态 |
 | `_battleId/_worldId/_worldStartAnchor` | commit 成功后的战斗身份与时间锚点 |
 
-正常启动时，RoomGrain 会：
-
-```mermaid
-flowchart TD
-    A[BeginLoading] --> B[freeze roster and Generation plus one]
-    B --> C[each member ReportAssetsLoaded]
-    C --> D{all loaded?}
-    D -->|No| E[wait; Tick handles timeout]
-    D -->|Yes| F[PrepareCommit]
-    F --> G[CommitId plus InitSpecHash]
-    G --> H[ResolveStartRoute]
-    H --> I[Initialize Battle grains idempotently]
-    I --> J{result}
-    J -->|success| K[CommitBattleStarted to InBattle]
-    J -->|transient failure| L[retry up to three attempts]
-    J -->|hash mismatch| M[force rollback and new Generation]
-```
-
-最后一名成员上报时会直接执行 commit；`TickAsync` 只处理 Loading 超时、离线清理和恢复后 `Starting/Pending` 的补偿推进。`CommitId=roomId:generation` 与 `InitSpecHash` 让 Battle 初始化可重试而不重复创建世界。
+正式入口由最后一名锁定成员的完成上报立即触发服务端提交。共用的[开战入口与可观察结果](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#31-开战入口与可观察结果)及[提交失败边界](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#52-幂等-battle-commit)以服务端设计为准，不把 Tick 当成恢复后的自动重试保证。Shooter 客户端看到 `InBattle` 后还需要完成 §2.1 的战斗交接和首次基线应用。
 
 ## 5. ShooterRoomGameplayAdapter
 
@@ -265,6 +261,6 @@ Shooter smoke 不只是探活，它覆盖同步协议中最容易出问题的点
 
 ---
 
-> 文档版本：v3.2
-> 更新日期：2026-08-19
+> 文档版本：v3.3
+> 更新日期：2026-11-27（§2.1 为正式 Unity 接入静态核校，§4 对齐服务端开战与提交口径）
 > 更新责任：ShooterRoomGatewayFlow、Room commit、input validation、payload 或 Smoke 断言变化时同步复核。

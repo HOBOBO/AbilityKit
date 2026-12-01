@@ -18,13 +18,14 @@ using AbilityKit.Demo.Moba.Acceptance;
 using AbilityKit.Demo.Moba.Util.Converter;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Scenario;
+using AbilityKit.Game.Battle.Testing;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Trace;
 
 namespace AbilityKit.Demo.Moba.Acceptance.LiveSim;
 
 /// <summary>
-/// scenario setupActions 的 dotnet 执行器：五个动词（spawn_actor/set_attr/move_to/add_buff/remove_buff）+ wait/tick。
+/// scenario setupActions 的 dotnet 执行器，支持角色布置、初始技能等级、属性、移动、Buff 和等待。
 /// 忠实移植自 <c>MobaSkillConfigTestHarness</c> 与 <c>MobaAcceptanceSetupActionExecutor</c>，
 /// 直接跑在 console 逻辑世界（<c>bootstrapper.RuntimeServices</c>）上。断言失败统一抛 <see cref="InvalidOperationException"/>（无测试框架依赖）。
 /// </summary>
@@ -93,6 +94,7 @@ public sealed class LiveSimSetupActionExecutor : IAcceptanceObservationSource
         {
             case "spawn_actor": ExecuteSpawnActor(action); return;
             case "set_attr": ExecuteSetAttr(action); return;
+            case "set_skill_level": ExecuteSetSkillLevel(action); return;
             case "move_to": ExecuteMoveTo(action); return;
             case "add_buff": ExecuteAddBuff(action); return;
             case "remove_buff": ExecuteRemoveBuff(action); return;
@@ -499,6 +501,13 @@ public sealed class LiveSimSetupActionExecutor : IAcceptanceObservationSource
     {
         var actorId = ResolveRequiredActorId(action.actorAlias, action.actorId, action.targetActorId, "set_attr");
         SetScenarioActorAttribute(actorId, action.property, ResolveValue(action));
+    }
+
+    private void ExecuteSetSkillLevel(MobaAcceptanceSetupActionExpectation action)
+    {
+        var actorId = ResolveRequiredActorId(action.actorAlias, action.actorId, action.targetActorId, "set_skill_level");
+        MobaBattleScenarioSkillSetup.Apply(Services.Resolve<MobaConfigDatabase>(), Services.Resolve<MobaActorRegistry>(),
+            actorId, action.actorAlias, action.slot, action.level);
     }
 
     private void ExecuteMoveTo(MobaAcceptanceSetupActionExpectation action)

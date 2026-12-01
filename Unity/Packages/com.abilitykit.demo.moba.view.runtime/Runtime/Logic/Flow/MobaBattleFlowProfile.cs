@@ -271,6 +271,16 @@ namespace AbilityKit.Game.Flow
         public string[] SessionModuleIds = Array.Empty<string>();
         public string[] AllowedHostModes = Array.Empty<string>();
 
+        /// <summary>
+        /// 跳过全量模型与特效 Prefab 预加载；固定资源和玩法显式依赖仍会加载。
+        /// </summary>
+        public bool DeferCatalogPrefabPreload;
+
+        /// <summary>
+        /// 表现资源租约缺少 Prefab 时，允许在首次使用时加载。
+        /// </summary>
+        public bool AllowOnDemandPrefabLoad;
+
         public void ValidateHostMode(string hostMode)
         {
             var allowed = AllowedHostModes ?? Array.Empty<string>();

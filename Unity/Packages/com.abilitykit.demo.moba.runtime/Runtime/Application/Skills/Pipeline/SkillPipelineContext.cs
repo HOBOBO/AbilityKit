@@ -296,7 +296,7 @@ namespace AbilityKit.Demo.Moba.Services
                 var basicSlot = 0;
                 if (WorldServices.TryResolve<MobaActorLookupService>(out var actors) &&
                     actors.TryGetActorEntity(CasterActorId, out var actor) && actor.hasSkillLoadout)
-                    basicSlot = actor.skillLoadout.ActiveSkills?.Length ?? 0;
+                    basicSlot = AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.ResolveBasicAttackSlot(actor.skillLoadout.ActiveSkills);
                 hfsm.SyncCastContext(SourceContextId, SkillId, SkillSlot, basicSlot);
                 hfsm.SyncAim(AimPos, AimDir);
                 hfsm.ReevaluateCurrentFrame();

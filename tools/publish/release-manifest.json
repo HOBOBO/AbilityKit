@@ -44,6 +44,14 @@
       "packages": [
         "com.abilitykit.triggering"
       ]
+    },
+    {
+      "id": "batch-4-targeting",
+      "status": "candidate",
+      "description": "First Targeting candidate. Depends on Core and transitively Deterministic from the foundation batch; independent of the Triggering batches.",
+      "packages": [
+        "com.abilitykit.combat.targeting"
+      ]
     }
   ]
 }

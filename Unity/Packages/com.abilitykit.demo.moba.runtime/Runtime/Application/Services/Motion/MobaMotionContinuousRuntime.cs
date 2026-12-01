@@ -4,6 +4,7 @@ using AbilityKit.Combat.MotionSystem.Core;
 using AbilityKit.Combat.MotionSystem.Generic;
 using AbilityKit.Continuous;
 using AbilityKit.Core.Logging;
+using AbilityKit.Deterministic;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.GameplayTags;
 
@@ -137,6 +138,90 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         // Read-only access for the joint lifecycle owner; never used to reconstruct a source.
         internal IMotionSource LocalMotionSource => _motionSource;
         private MotionPipeline _addedPipeline;
+
+        /// <summary>
+        /// 捕获独立候选可以重建的活动运动，只接受无额外持续效果的定量位移与碰撞终止位移。
+        /// 截面不持有原世界实体、管线或回调服务。
+        /// </summary>
+        internal StateSyncMotion CaptureStateSyncMotion()
+        {
+            var requirements = _config.TagRequirements;
+            if (!IsActive || !_sourceAdded || _sourceStopped || _landingTriggered || _landingTriggerRuntime.IsValid ||
+                !_motionSource.IsActive || _addedPipeline == null || !_addedPipeline.ContainsSource(_motionSource) ||
+                !_actors.TryGet(OwnerActorId, out var actor) || !actor.hasMotion || actor.motion.Pipeline != _addedPipeline ||
+                ModifierSourceId <= 0 || !_config.DurationSeconds.HasValue || _config.Modifiers.Count != 0 ||
+                _config.TriggerIds.Count != 0 || _config.IntervalSeconds != 0f || _config.IntervalEffectIds.Count != 0 ||
+                _config.Stack != 1 || _config.MaxStack != 1 || requirements == null ||
+                (requirements.ApplicationTags?.Count ?? 0) != 0 || requirements.ExecutionBlockedResultMask != 0 ||
+                HasRequirements(requirements.ActivationRequired) || HasRequirements(requirements.RemovalRequired) ||
+                HasRequirements(requirements.OngoingRequired))
+                throw new InvalidOperationException("活动运动包含未覆盖的持续效果或所有权。");
+
+            if (_motionSource is MobaCollisionDashMotionSource dash)
+                return new StateSyncMotion(this, dash.CaptureExactMotion(), dash.Callback, true, dash.HitClaimed);
+            if (_motionSource is FixedDeltaMotionSource delta && !_hitTriggerRuntime.IsValid)
+                return new StateSyncMotion(this, delta.CaptureExactState(), default, false, false);
+            throw new InvalidOperationException("活动运动来源不支持独立重建。");
+        }
+
+        private static bool HasRequirements(GameplayTagRequirements requirements) =>
+            ((requirements.Required?.Count ?? 0) != 0 || (requirements.Blocked?.Count ?? 0) != 0);
+
+        /// <summary>
+        /// 表示受管运动的冻结配置、来源身份与进度；仅用于本地状态同步候选装配。
+        /// </summary>
+        internal readonly struct StateSyncMotion
+        {
+            internal readonly MobaMotionContinuousIdentity Identity;
+            internal readonly int ModifierSourceId;
+            internal readonly FixedDeltaMotionExactState Motion;
+            internal readonly MobaMotionHitTriggerRuntime Hit;
+            private readonly long _elapsedRaw;
+            private readonly float _duration;
+            private readonly bool _collisionDash, _hitClaimed;
+
+            internal StateSyncMotion(MobaMotionContinuousRuntime runtime, FixedDeltaMotionExactState motion,
+                MobaMotionHitTriggerRuntime hit, bool collisionDash, bool hitClaimed)
+            {
+                Identity = new MobaMotionContinuousIdentity(runtime.Kind, runtime.ConfigId, runtime.SourceActorId,
+                    runtime.TargetActorId, runtime.OwnerActorId, runtime.SourceContextId, runtime._source);
+                ModifierSourceId = runtime.ModifierSourceId;
+                Motion = motion;
+                Hit = hit;
+                _duration = runtime._config.DurationSeconds.Value;
+                _elapsedRaw = runtime.ElapsedRaw;
+                _collisionDash = collisionDash;
+                _hitClaimed = hitClaimed;
+            }
+
+            /// <summary>
+            /// 创建并静默绑定候选来源；注册顺序和仲裁顺序由截面拥有者统一安装。
+            /// </summary>
+            internal MobaMotionContinuousRuntime Rebuild(MobaActorRegistry actors, MotionPipeline pipeline)
+            {
+                if (!Motion.Active || _hitClaimed || (!_collisionDash && Hit.IsValid))
+                    throw new InvalidOperationException("活动运动的终结状态无效。");
+                var inner = new FixedDeltaMotionSource(Motion.Velocity, Fixed64.FromRaw(Motion.DurationRaw).ToSingle(),
+                    Motion.Priority, Motion.GroupId, Motion.Stacking, Motion.CollisionPolicy, Motion.HasCollisionPolicy,
+                    Motion.CompletionCollisionPolicy, Motion.HasCompletionCollisionPolicy);
+                inner.RestoreExactState(in Motion);
+                IMotionSource source = inner;
+                if (_collisionDash)
+                {
+                    var dash = new MobaCollisionDashMotionSource(inner, Hit);
+                    dash.RestoreHitClaim(_hitClaimed);
+                    source = dash;
+                }
+                var config = new MobaMotionContinuousResolvedConfig(Identity.ConfigId, _duration, null, null, null, 0f, null);
+                var dependencies = new MobaMotionContinuousDependencies(actors, source, Hit, default, null);
+                var runtime = new MobaMotionContinuousRuntime(in Identity, in config, in dependencies);
+                runtime.AssignModifierSourceId(ModifierSourceId);
+                runtime.RestoreLocalLifecycle(ContinuousState.Active, _elapsedRaw, 0);
+                runtime._addedPipeline = pipeline;
+                runtime._sourceAdded = true;
+                return runtime;
+            }
+        }
 
         internal void ValidateLocalMotionBinding()
         {

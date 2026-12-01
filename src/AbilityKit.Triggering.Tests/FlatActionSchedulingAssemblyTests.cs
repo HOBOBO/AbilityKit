@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Registry;
@@ -23,6 +25,18 @@ public sealed class FlatActionSchedulingAssemblyTests
 
         Assert.DoesNotContain(core.GetReferencedAssemblies(), name => name.Name == "AbilityKit.Triggering.ActionScheduling");
         Assert.DoesNotContain(core.GetExportedTypes(), type => type.Namespace == "AbilityKit.Triggering.Runtime.ActionScheduler");
+    }
+
+    [Fact]
+    public void Optional_scheduler_is_not_a_friend_of_its_core_dependencies()
+    {
+        var assemblies = new[] { typeof(TriggerRunner<>).Assembly, typeof(EventKey<>).Assembly };
+
+        foreach (var assembly in assemblies)
+        {
+            Assert.DoesNotContain(assembly.GetCustomAttributes<InternalsVisibleToAttribute>(),
+                attribute => new AssemblyName(attribute.AssemblyName).Name == "AbilityKit.Triggering.ActionScheduling");
+        }
     }
 
     [Theory]

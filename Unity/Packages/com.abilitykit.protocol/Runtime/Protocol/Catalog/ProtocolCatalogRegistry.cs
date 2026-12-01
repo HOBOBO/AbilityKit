@@ -5,6 +5,9 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Protocol.Catalog
 {
+    /// <summary>
+    /// 保存已验证的协议目录，分别按逻辑身份和传输身份查询消息定义。
+    /// </summary>
     public sealed class ProtocolCatalogRegistry
     {
         private readonly object _gate = new object();
@@ -12,9 +15,12 @@ namespace AbilityKit.Protocol.Catalog
             new Dictionary<string, ProtocolCatalogDefinition>(StringComparer.Ordinal);
         private readonly Dictionary<ProtocolMessageKey, ProtocolMessageDefinition> _messagesByKey =
             new Dictionary<ProtocolMessageKey, ProtocolMessageDefinition>();
-        private readonly Dictionary<string, ProtocolMessageDefinition> _messagesById =
-            new Dictionary<string, ProtocolMessageDefinition>(StringComparer.Ordinal);
+        private readonly Dictionary<(string CatalogId, string MessageId), ProtocolMessageDefinition> _messagesById =
+            new Dictionary<(string CatalogId, string MessageId), ProtocolMessageDefinition>();
 
+        /// <summary>
+        /// 验证并注册一个目录；不替换已注册的同名目录。
+        /// </summary>
         public void Register(ProtocolCatalogDefinition catalog)
         {
             var validation = ProtocolCatalogValidator.Validate(catalog);
@@ -29,28 +35,33 @@ namespace AbilityKit.Protocol.Catalog
                 for (var i = 0; i < catalog.Messages.Count; i++)
                 {
                     var message = catalog.Messages[i];
-                    var qualifiedId = Qualify(catalog.CatalogId, message.Id);
                     var key = message.CreateKey(catalog.CatalogId);
-                    if (_messagesById.ContainsKey(qualifiedId) || _messagesByKey.ContainsKey(key))
-                        throw new InvalidOperationException($"Protocol message '{qualifiedId}' conflicts with an existing registration.");
+                    if (_messagesById.ContainsKey((catalog.CatalogId, message.Id)) || _messagesByKey.ContainsKey(key))
+                        throw new InvalidOperationException($"Protocol message '{catalog.CatalogId}/{message.Id}' conflicts with an existing registration.");
                 }
 
                 _catalogs.Add(catalog.CatalogId, catalog);
                 for (var i = 0; i < catalog.Messages.Count; i++)
                 {
                     var message = catalog.Messages[i];
-                    _messagesById.Add(Qualify(catalog.CatalogId, message.Id), message);
+                    _messagesById.Add((catalog.CatalogId, message.Id), message);
                     _messagesByKey.Add(message.CreateKey(catalog.CatalogId), message);
                 }
             }
         }
 
+        /// <summary>
+        /// 按区分大小写的目录标识查询已注册的目录。
+        /// </summary>
         public bool TryGetCatalog(string catalogId, out ProtocolCatalogDefinition? catalog)
         {
             lock (_gate)
                 return _catalogs.TryGetValue(catalogId ?? string.Empty, out catalog);
         }
 
+        /// <summary>
+        /// 返回当前目录集合的浅拷贝，不承诺枚举顺序。
+        /// </summary>
         public IReadOnlyList<ProtocolCatalogDefinition> Snapshot()
         {
             lock (_gate)
@@ -61,18 +72,20 @@ namespace AbilityKit.Protocol.Catalog
             }
         }
 
+        /// <summary>
+        /// 分别按序号规则比较目录标识和消息标识；不拼接或解析分隔符。
+        /// </summary>
         public bool TryGetMessage(
             string catalogId,
             string messageId,
             out ProtocolMessageDefinition? message)
         {
             lock (_gate)
-                return _messagesById.TryGetValue(Qualify(catalogId, messageId), out message);
+                return _messagesById.TryGetValue((catalogId, messageId), out message);
         }
 
         /// <summary>
-        /// Selects the highest schema version supported by a registered message and a peer's
-        /// advertised range. Call this during connection/session negotiation before decoding.
+        /// 在接收解码前选取本地消息与对端范围共同支持的最高版本。
         /// </summary>
         public bool TryNegotiateSchemaVersion(
             string catalogId,
@@ -94,6 +107,9 @@ namespace AbilityKit.Protocol.Catalog
                 out selectedSchemaVersion);
         }
 
+        /// <summary>
+        /// 用已注册的同名目录与对端定义协商，返回兼容性结果，不变更本地注册。
+        /// </summary>
         public bool TryNegotiateCatalog(
             ProtocolCatalogDefinition remote,
             out ProtocolCatalogNegotiationResult? result)
@@ -118,9 +134,7 @@ namespace AbilityKit.Protocol.Catalog
         }
 
         /// <summary>
-        /// Negotiates a multi-catalog advertisement for a single physical connection. Catalogs
-        /// unknown to this registry are treated as optional; every shared catalog must pass the
-        /// normal identity and schema-window checks.
+        /// 为一条连接协商多目录通告；忽略非共有目录，共有目录必须通过身份和版本范围检查。
         /// </summary>
         public bool TryNegotiateAdvertisement(
             ProtocolCatalogAdvertisement remoteAdvertisement,
@@ -143,6 +157,9 @@ namespace AbilityKit.Protocol.Catalog
             }
         }
 
+        /// <summary>
+        /// 按完整传输键精确查询消息定义，不根据操作码猜测方向或包类型。
+        /// </summary>
         public bool TryGetMessage(
             in ProtocolMessageKey key,
             out ProtocolMessageDefinition? message)
@@ -152,10 +169,7 @@ namespace AbilityKit.Protocol.Catalog
         }
 
         /// <summary>
-        /// Finds all definitions that can describe a packet with the supplied transport
-        /// identity. A catalog may intentionally contain more than one packet kind for one
-        /// opcode, so callers should treat more than one result as ambiguous unless they have
-        /// an additional packet-kind signal from the transport header.
+        /// 按目录、操作码和方向查找定义；未指定包类型且有多项匹配时，调用方须判定歧义。
         /// </summary>
         public IReadOnlyList<ProtocolMessageDefinition> FindMessages(
             string catalogId,
@@ -186,8 +200,5 @@ namespace AbilityKit.Protocol.Catalog
 
             return matches.ToArray();
         }
-
-        private static string Qualify(string catalogId, string messageId) =>
-            $"{catalogId ?? string.Empty}/{messageId ?? string.Empty}";
     }
 }

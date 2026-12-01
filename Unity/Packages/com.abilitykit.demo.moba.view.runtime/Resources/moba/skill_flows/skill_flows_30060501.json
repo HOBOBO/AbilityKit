@@ -1,7 +1,7 @@
 {
   "Id": 30060501,
   "Name": "Karthus 30060501",
-  "PipelineContinuousTagTemplateId": 3018,
+  "PipelineContinuousTagTemplateId": 3020,
   "ChildChannelId": 0,
   "RecastChannelId": 0,
   "QueueRecastInFlight": false,
@@ -60,6 +60,8 @@
       "Timeline": {
         "DurationMs": 3250,
         "RecoveryStartMs": -1,
+        "CastGateTagTemplateId": 0,
+        "CastGateEndMs": 0,
         "Events": [
           {
             "AtMs": 250,

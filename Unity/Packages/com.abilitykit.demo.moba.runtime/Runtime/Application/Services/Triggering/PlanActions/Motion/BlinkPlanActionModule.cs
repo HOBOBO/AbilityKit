@@ -72,17 +72,15 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
             var desiredDelta = dir * args.Distance;
             var startPos = t.Position;
-            // 回退（solver 非 ConfigurableMotionSolver 时）：裸传送。
-            var newPos = new Vec3(startPos.X + desiredDelta.X, startPos.Y + desiredDelta.Y, startPos.Z + desiredDelta.Z);
-
-            // 经碰撞解析落安全终点：block（PassThroughWalls=false）= 全距 sweep 钳到墙前；
-            // pass（PassThroughWalls=true）= 穿墙，终点落障碍物内则沿方向投影到边界。
+            var newPos = startPos + desiredDelta;
             if (m.Solver is ConfigurableMotionSolver configurable)
             {
                 var blinkPolicy = new MotionCollisionConstraints(
                     enable: true,
                     allowPassThrough: args.PassThroughWalls,
-                    endOverlapPolicy: MotionEndOverlapPolicy.ProjectAlongDirection,
+                    endOverlapPolicy: args.ProjectToNearestFree
+                        ? MotionEndOverlapPolicy.ProjectToNearestFree
+                        : MotionEndOverlapPolicy.ProjectAlongDirection,
                     radius: BlinkCollisionRadius,
                     skin: 0f,
                     obstacleMask: MobaCollisionLayers.WorldMask,
@@ -90,7 +88,12 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                     slideAlongWalls: false,
                     maxSlideIterations: 1);
                 var resolved = configurable.Resolve(actorId, in startPos, in desiredDelta, in blinkPolicy);
-                newPos = new Vec3(startPos.X + resolved.AppliedDelta.X, startPos.Y + resolved.AppliedDelta.Y, startPos.Z + resolved.AppliedDelta.Z);
+                newPos = startPos + resolved.AppliedDelta;
+            }
+            else if (args.ProjectToNearestFree)
+            {
+                LogRejected(ctx, $"requires collision solver for nearest free landing. actorId={actorId}");
+                return;
             }
 
             var state = m.State;

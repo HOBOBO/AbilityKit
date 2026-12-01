@@ -7,7 +7,8 @@
 | 要找的代码 | 目录 | 职责 |
 | --- | --- | --- |
 | 事件总线与事件通道 | `Runtime/Events/` | 提供发布与订阅；不决定触发器的执行顺序。 |
-| 触发器主运行器 | `Runtime/Triggering/Runner/` | 组织一次事件的注册、排序、评估、执行和通知。 |
+| 触发器主运行器 | `Runtime/Runner/` | 组织一次事件的注册、排序、评估、执行和通知。 |
+| 触发器契约与内置实现 | `Runtime/Triggers/` | 定义主运行时使用的触发器、生命周期和 Cue 契约，并提供内置实现；不属于独立的 `Abstractions` 程序集。 |
 | 计划定义、加载和执行 | `Runtime/Plans/` | `Model` 放计划模型，`Serialization` 读写计划，`Validation` 校验计划，`Execution` 执行计划。 |
 | 黑板快照与恢复 | `Runtime/Blackboard/{Snapshot,Initialization,Resolvers}/` | 快照模型不读写 JSON；`BlackboardSnapshotJsonCodec` 单独处理格式。所有者恢复在内存中复制快照并核对初始化模板，不依赖编解码器。 |
 | 执行控制与宿主服务 | `Runtime/Core/Execution/`、`Runtime/RuntimeServices/` | 前者承载执行上下文与控制；后者放驱动适配和仍保留的运行服务，不放诊断或治理清单。 |
@@ -28,6 +29,15 @@
 | `TriggerRunnerRuntimeServices.cs`、`TriggerRunnerCueDispatcher.cs` | 构建执行上下文和 Cue 上下文；后者也向计划动作提供 Cue 数据解析。 |
 
 同一个 `TriggerRunner<TCtx>` 以部分类组织；没有新增程序集或可替换的执行层。退订后复用同一事件槽，使总线已捕获但尚未进入运行器的回调仍能读取当前注册；运行器进入派发后，外层候选顺序保持不变。短路、回调异常和调度语义不由事件槽处理。
+
+## 生命周期与诊断的拆分边界
+
+- `Runtime/Runner/TriggerRunner.Notifications.cs` 负责回调与追踪的调用时机、异常隔离；这些执行职责不下沉到诊断收集器。
+- `Runtime/Triggers/` 保存 `ITriggerLifecycle.cs` 的生命周期契约、`ShortCircuitReason.cs` 的短路原因和 `TriggerSourceInfo.cs` 的来源描述。运行器默认使用的空实现仍集中在 `NullTriggerHooks.cs`。
+- `Runtime/Diagnostics/` 保存 `ITriggerTracer.cs` 及其范围和记录模型（`TraceScope.cs`、`TriggerTraceRecord.cs`）；汇总结果在 `TriggerStatistics.cs`。这些类型仍属于主运行时程序集。
+- `Runtime/Diagnostics/` 下的 `DebugTriggerLifecycle.cs` 输出调试日志，`PerformanceTriggerLifecycle.cs` 汇总计数和耗时，`PerformanceTriggerTracer.cs` 记录追踪明细。三者是同一运行时程序集内的可选实现。`TriggeringDiagnosticCollector` 独立收集显式报告，不自动订阅运行链。
+
+短路通知保留两种公开类型：生命周期和追踪记录接收原始 `ShortCircuitReason`，观察者和 Cue 接收 `ETriggerShortCircuitReason`。`TriggerRunnerCueDispatcher` 只映射 `ConditionFailed`、`StopPropagation`、`Cancel` 和两种优先级阻挡原因，其余返回 `None`。两枚举数值相同不代表可直接强转；合并会改变现有接口签名，也可能改变表现层拿到的原因。
 
 ## 测试归属与旧用例处置
 

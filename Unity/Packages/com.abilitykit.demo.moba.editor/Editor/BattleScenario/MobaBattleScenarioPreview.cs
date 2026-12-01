@@ -25,8 +25,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
     {
         private const string PendingKey = "AbilityKit.Moba.SkillScenarioPreview.Path";
         private const string PreviewOnlyKey = "AbilityKit.Moba.SkillScenarioPreview.PreviewOnly";
-        private const string PlayMenuPath = "Tools/AbilityKit/Demos/MOBA/Play Skill Scenario";
-        private const string PreviewMenuPath = "Tools/AbilityKit/Demos/MOBA/Preview Skill Scenario";
+        private const string PlayMenuPath = MobaDemoSceneMenu.MenuRoot + "运行技能场景";
+        private const string PreviewMenuPath = MobaDemoSceneMenu.MenuRoot + "预览技能场景";
         private static string FlowsDirectory => Path.GetFullPath(Path.Combine(Application.dataPath, "../../src",
             "AbilityKit.Demo.Moba.BattleScenario.Runner/Flows"));
         private static MobaConfigDatabase _searchConfig;
@@ -38,8 +38,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             BattleScenarioEditorIntegration.CaseDirectories = new[] { FlowsDirectory };
             BattleScenarioEditorIntegration.SearchTerms = GetSearchTerms;
             BattleScenarioEditorIntegration.PlaySavedCase = StartPreview;
+            BattleScenarioEditorIntegration.OpenSkillPreview = MobaSkillPreviewWindow.OpenCase;
+            BattleScenarioEditorIntegration.AlternateSkillPreview = tags => tags.Contains(MobaBattleScenarioCapture.FrameRollbackTag)
+                ? ("帧同步回滚", MobaSkillPreviewWindow.OpenRollbackCase) : null;
             BattleScenarioEditorIntegration.CreateActorReplayPreview = CreateActorReplayPreview;
             BattleScenarioEditorIntegration.CaptureStateSyncSkillReplay = MobaStateSyncClientReplay.CaptureSkill;
+            BattleScenarioEditorIntegration.PrepareStateSyncSkillReplay = MobaStateSyncClientReplay.PrepareSkill;
             BattleScenarioEditorIntegration.CaptureProjectilePresentationReplay = MobaBattleScenarioRunner.CaptureProjectilePresentationReplay;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             var path = SessionState.GetString(PendingKey, "");
@@ -52,7 +56,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             return preview == null ? null : new ActorReplayPreviewAdapter(preview);
         }
 
-        private sealed class ActorReplayPreviewAdapter : IFlightReplayPreview
+        private sealed class ActorReplayPreviewAdapter : IDualFlightEffectReplayPreview, ICastActionReplayPreview
         {
             private readonly BattleActorReplayPreview _preview;
 
@@ -63,6 +67,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
             public void SetFlightPositions(Vector3? authority, Vector3? prediction) =>
                 _preview.SetFlightPositions(authority, prediction);
+
+            public bool SetPredictedFlightEffect(int projectileTemplateId, Pose? pose, float ageSeconds) =>
+                _preview.SetPredictedFlightEffect(projectileTemplateId, pose, ageSeconds);
+
+            public bool SetAuthorityFlightEffect(int projectileTemplateId, Pose? pose, float ageSeconds) =>
+                _preview.SetAuthorityFlightEffect(projectileTemplateId, pose, ageSeconds);
+
+            public void SetPredictedCast(int skillId, int? elapsedMs) => _preview.SetPredictedCast(skillId, elapsedMs);
+            public void SetPredictedCast(int skillId, int? elapsedMs, string castingPath) =>
+                _preview.SetPredictedCast(skillId, elapsedMs, castingPath);
 
             public void Dispose() => _preview.Dispose();
         }

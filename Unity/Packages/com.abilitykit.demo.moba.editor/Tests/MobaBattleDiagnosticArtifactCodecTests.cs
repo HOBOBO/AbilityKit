@@ -4,6 +4,7 @@ using System.Linq;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Diagnostics.Analysis;
 using AbilityKit.Game.Editor;
+using AbilityKit.Game.Editor.Diagnostics;
 using NUnit.Framework;
 
 namespace AbilityKit.Demo.Moba.Diagnostics.Tests
@@ -18,6 +19,24 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
         public void SetUp()
         {
             _scope = new BattleDiagnosticSessionScope("offline-session", "battle-world", 3);
+        }
+
+        [Test]
+        public void IssueBundle_PreservesEvidenceAndReportsFingerprintMismatch()
+        {
+            var snapshot = CreateSnapshot();
+            var package = MobaBattleIssueBundle.Write(snapshot, "captured-config", "1");
+            var issue = MobaBattleIssueBundle.Read(package, out var evidence);
+            var restored = MobaBattleDiagnosticArtifactCodec.ImportSnapshot(evidence);
+            Assert.That(restored.SessionInfo, Is.EqualTo(snapshot.SessionInfo));
+            Assert.That(restored.Events.Events, Is.EqualTo(snapshot.Events.Events));
+            StringAssert.Contains("关键配置指纹一致", issue.Describe("captured-config", "1"));
+            StringAssert.Contains("关键配置指纹不匹配", issue.Describe("another-config", "1"));
+            StringAssert.Contains("不可直接回放", issue.Describe(null, "1"));
+            Assert.That(MobaBattleIssueBundle.Read(evidence, out var unchanged), Is.Null);
+            Assert.That(unchanged, Is.EqualTo(evidence));
+            Assert.Throws<System.IO.InvalidDataException>(() => MobaBattleIssueBundle.Read(
+                "{\"format\":\"abilitykit.moba.battle-issue\",\"version\":2}", out _));
         }
 
         [Test]
@@ -785,15 +804,21 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             Assert.That(historical.CatalogEntry.Value.ActorKind, Is.EqualTo(BattleDiagnosticActorKind.Minion));
             Assert.That(historical.CatalogEntry.Value.DefinitionId, Is.EqualTo(201));
             Assert.That(historical.ActorSnapshot, Is.Null, "an exact lifetime ref is not a snapshot of a later generation");
+            Assert.That(BattleDebugOfflineRelations.Caption(session, _scope, in oldActor, Frame), Is.EqualTo("小兵 配置201 #1"));
 
             var newActor = snapshot.Trace.Nodes[0].SourceObject;
             var current = session.ResolveRelation(_scope, in newActor, Frame);
             Assert.That(current.ActorSnapshot.Value.Generation, Is.EqualTo(3));
             Assert.That(current.ActorSnapshot.Value.Health, Is.EqualTo(90f));
+            var actor = current.ActorSnapshot.Value;
+            Assert.That(BattleDebugOfflineRelations.Caption(session, _scope, in newActor, Frame), Does.Contain(actor.DisplayName));
+            Assert.That(BattleDebugOfflineRelations.Caption(session, _scope, in newActor, Frame), Does.Contain("英雄"));
             Assert.That(session.ResolveRelation(_scope, in newActor, Frame - 1).ActorSnapshot, Is.Null);
 
             var bare = new BattleDiagnosticRuntimeObjectReference(BattleDiagnosticRuntimeObjectKind.Actor, 1, 0);
             Assert.That(session.ResolveRelation(_scope, in bare, 60).IsAmbiguous, Is.True);
+            Assert.That(BattleDebugOfflineRelations.Caption(session, _scope, in bare, 60), Is.EqualTo("#1（代次不明）"));
+            Assert.That(BattleDebugOfflineRelations.Caption(session, _scope, in bare, -1), Is.EqualTo("#1（仅引用）"));
             Assert.That(session.ResolveRelation(_scope, in bare, 40).CatalogEntry.Value.Generation, Is.EqualTo(2));
             Assert.That(session.ResolveRelation(_scope, in bare, -1).CatalogEntry, Is.Null);
             var other = new BattleDiagnosticSessionScope("other-session", _scope.WorldId, _scope.WorldEpoch);
@@ -802,6 +827,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             var projectile = records[2].Reference;
             var subject = session.ResolveRelation(_scope, in projectile, 40).CatalogEntry.Value;
             Assert.That((subject.SourceActorId, subject.OwnerActorId, subject.TargetActorId), Is.EqualTo((1L, 2L, 2L)));
+            Assert.That(BattleDebugOfflineRelations.ObjectRoute(session, in subject), Does.StartWith("来源：小兵 配置201 #1"));
+            Assert.That(BattleDebugOfflineRelations.ObjectRoute(session, in subject), Does.Contain("所有者："));
             Assert.That(subject.ContextId, Is.EqualTo(103));
             var backfilled = new BattleDiagnosticRuntimeObjectReference(BattleDiagnosticRuntimeObjectKind.Actor, 3, 0);
             Assert.That(session.ResolveRelation(_scope, in backfilled, 99).CatalogEntry, Is.Null);
@@ -815,6 +842,400 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 BattleDiagnosticDefinitionKind.Actor, config, id, 0, 0, 0, firstFrame, lastFrame, 0, 0,
                 lastFrame < 0 ? BattleDiagnosticRuntimeObjectState.Active : BattleDiagnosticRuntimeObjectState.Ended,
                 0, string.Empty, actorKind: kind);
+        }
+
+        [Test]
+        public void OfflineInvestigation_UsesFrameOrderAndRetainedContextInsteadOfGuessingByFrame()
+        {
+            using var source = new BattleDebugDiagnosticSource();
+            source.Open(Export(CreateSnapshot()), "investigate.json");
+            var model = source.CreateInvestigation();
+            Assert.That(model.InitialFilter, Is.EqualTo(BattleOfflineInvestigation.Filter.Focus));
+            var all = model.Find(0, BattleOfflineInvestigation.Filter.All, string.Empty);
+            Assert.That(all.Select(item => item.Frame), Is.Ordered);
+            var named = model.Find(900, BattleOfflineInvestigation.Filter.Attention, "Mage F120 生命值");
+            Assert.That(named.Single().Event.Value.Sequence, Is.EqualTo(1));
+            Assert.That(named.Single().LinkedContextId, Is.EqualTo(901));
+            Assert.That(named.Single().Source, Does.Contain("Mage"));
+            Assert.That(named.Single().Target, Does.Contain("Target"));
+            var clues = model.Find(900, BattleOfflineInvestigation.Filter.Attention, string.Empty);
+            Assert.That(clues.Single(item => item.Event?.Sequence == 3).LinkedContextId, Is.EqualTo(900),
+                "missing child falls back to the retained chain, not another child at the same frame");
+            Assert.That(clues.Any(item => item.Event?.Sequence == 6), Is.False);
+            Assert.That(all.Single(item => item.Event?.Sequence == 6).LinkedContextId, Is.Zero);
+            Assert.That(model.Find(900, BattleOfflineInvestigation.Filter.Impact, string.Empty).Single().Event.Value.Sequence, Is.EqualTo(5));
+        }
+
+        [Test]
+        public void AnalysisPresentation_DistinguishesMissingVerdictAndPrioritizesResultsNeedingReview()
+        {
+            Assert.That(BattleAnalysisVisuals.Verdict(null), Is.EqualTo("未提供验收结果"));
+            Assert.That(BattleAnalysisVisuals.Verdict("no-assertions"), Is.EqualTo("无断言"));
+            Assert.That(BattleAnalysisVisuals.StatusTone("unknown"), Is.EqualTo(BattleAnalysisVisuals.Tone.Neutral));
+            var priorities = new[]
+            {
+                BattleAnalysisVisuals.ResultPriority("error", false),
+                BattleAnalysisVisuals.ResultPriority("failed", true),
+                BattleAnalysisVisuals.ResultPriority("passed", false),
+                BattleAnalysisVisuals.ResultPriority("passed", true)
+            };
+            Assert.That(priorities, Is.EqualTo(new[] { 0, 1, 2, 3 }));
+        }
+
+        [Test]
+        public void OfflineTraceNodeInspector_DoesNotPresentAnOpenRecordAsLiveOrInventAFinishFrame()
+        {
+            var open = new BattleDiagnosticTraceNodeSummary(_scope, 900, 900, 0, Frame,
+                BattleDiagnosticFrames.Invalid, BattleDiagnosticTraceNodeState.Active);
+            var closed = new BattleDiagnosticTraceNodeSummary(_scope, 900, 901, 900, Frame, Frame,
+                BattleDiagnosticTraceNodeState.Failed, endReason: "engine-specific reason");
+            Assert.That(BattleDebugOfflineTraceNodeInspector.FormatState(in open), Is.EqualTo("未记录结束状态"));
+            Assert.That(BattleDebugOfflineTraceNodeInspector.FormatFrames(in open), Is.EqualTo("F120 起 · 未记录结束帧"));
+            Assert.That(BattleDebugOfflineTraceNodeInspector.FormatFrames(in closed), Is.EqualTo("F120 · 同帧"));
+            Assert.That(BattleDebugOfflineTraceNodeInspector.FormatState(in closed), Does.Not.Contain(closed.EndReason));
+        }
+
+        [Test]
+        public void OfflineTraceNodeInspector_ParentShortcutRequiresExactRetainedParentInSameChain()
+        {
+            var parent = new BattleDiagnosticTraceNodeSummary(_scope, 900, 900, 0, Frame, Frame, BattleDiagnosticTraceNodeState.Ended);
+            var child = new BattleDiagnosticTraceNodeSummary(_scope, 900, 901, 900, Frame, Frame, BattleDiagnosticTraceNodeState.Ended);
+            var otherChain = new BattleDiagnosticTraceNodeSummary(_scope, 999, 900, 0, Frame, Frame, BattleDiagnosticTraceNodeState.Ended);
+            Assert.That(BattleDebugOfflineTraceNodeInspector.IsRetainedParent(new[] { parent, child }, in child), Is.True);
+            Assert.That(BattleDebugOfflineTraceNodeInspector.IsRetainedParent(new[] { child }, in child), Is.False);
+            Assert.That(BattleDebugOfflineTraceNodeInspector.IsRetainedParent(new[] { otherChain, child }, in child), Is.False);
+        }
+
+        [Test]
+        public void OfflineInvestigation_FocusShowsCommittedResultsAndKeepsProcessSearchable()
+        {
+            var committed = new BattleDiagnosticDamageCalculationPayload(BattleDiagnosticDamageStage.Completed,
+                80L << 32, 80L << 32, 75L << 32, 15L << 32, 60L << 32, 42L << 32);
+            var rejected = new BattleDiagnosticDamageCalculationPayload(BattleDiagnosticDamageStage.ShieldCommitRejected,
+                80L << 32, 80L << 32, 75L << 32, 15L << 32, 60L << 32, 0);
+            var interrupted = new BattleDiagnosticSkillExecutionPayload(801, BattleDiagnosticSkillExecutionStage.CastInterrupted,
+                2, 1, 1, endReason: 2);
+            var events = new[]
+            {
+                new BattleDiagnosticEvent(_scope, Frame, 1, 1, BattleDiagnosticEventKind.Damage, BattleDiagnosticEventChannel.DamageAndHeal,
+                    BattleDiagnosticEventOutcome.Succeeded, 1, 2, 101, summary: "raw-damage-marker",
+                    payload: BattleDiagnosticEventPayload.FromDamageCalculation(in committed), definitionKind: BattleDiagnosticDefinitionKind.Skill),
+                new BattleDiagnosticEvent(_scope, Frame, 2, 2, BattleDiagnosticEventKind.Damage, BattleDiagnosticEventChannel.DamageAndHeal,
+                    BattleDiagnosticEventOutcome.Failed, 1, 2, 101,
+                    payload: BattleDiagnosticEventPayload.FromDamageCalculation(in rejected), definitionKind: BattleDiagnosticDefinitionKind.Skill),
+                new BattleDiagnosticEvent(_scope, Frame, 3, 3, BattleDiagnosticEventKind.Sync, BattleDiagnosticEventChannel.Skill,
+                    BattleDiagnosticEventOutcome.Succeeded, summary: "process-marker"),
+                new BattleDiagnosticEvent(_scope, Frame, 4, 4, BattleDiagnosticEventKind.SkillRuntimeEnded, BattleDiagnosticEventChannel.Skill,
+                    BattleDiagnosticEventOutcome.Interrupted, 1, 2, 101,
+                    payload: BattleDiagnosticEventPayload.FromSkillExecution(in interrupted), definitionKind: BattleDiagnosticDefinitionKind.Skill)
+            };
+            var snapshot = InvestigationSnapshot(events);
+            using var session = new BattleDiagnosticOfflineSession(snapshot);
+            var model = new BattleOfflineInvestigation(snapshot, session);
+            var focus = model.Find(0, BattleOfflineInvestigation.Filter.Focus, string.Empty);
+            Assert.That(focus.Select(clue => clue.Event.Value.Sequence), Is.EqualTo(new[] { 1L, 2L, 4L }));
+            Assert.That(focus[0].Detail, Is.EqualTo("实际扣血 42 · 护盾吸收 15"));
+            Assert.That(focus[0].Title, Is.EqualTo("伤害 · Fire Strike"));
+            Assert.That(focus[0].Route, Is.EqualTo("Mage（英雄） → Target（英雄）"));
+            Assert.That(focus[0].Technical, Does.Contain("#1").And.Contain("101"));
+            Assert.That(model.Find(0, BattleOfflineInvestigation.Filter.Focus, "Fire #1 101 raw-damage-marker").Single(), Is.SameAs(focus[0]));
+            Assert.That(focus[1].Detail, Is.EqualTo("护盾变更未获提交"));
+            Assert.That(focus[2].Detail, Is.EqualTo("结束原因：已取消"));
+            Assert.That(model.Find(0, BattleOfflineInvestigation.Filter.All, "process-marker").Single().Event.Value.Sequence, Is.EqualTo(3));
+            var state = new BattleOfflineInvestigationBrowseState();
+            state.Reset(model);
+            Assert.That(state.Count(BattleOfflineInvestigation.Filter.Focus), Is.EqualTo(3));
+            Assert.That(state.Count(BattleOfflineInvestigation.Filter.All), Is.EqualTo(4));
+        }
+
+        [Test]
+        public void OfflineInvestigation_DistinguishesSharedNamesAndDoesNotUseEndStateForEarlierEvents()
+        {
+            var objects = new[]
+            {
+                new BattleDiagnosticRuntimeObject(BattleDiagnosticRuntimeObjectKind.Actor, 11, 2,
+                    BattleDiagnosticDefinitionKind.Actor, 101, 11, 0, 0, 0, 0, -1, 0, 0,
+                    BattleDiagnosticRuntimeObjectState.Active, 0, "Mage", actorKind: BattleDiagnosticActorKind.Hero),
+                new BattleDiagnosticRuntimeObject(BattleDiagnosticRuntimeObjectKind.Projectile, 55, 1,
+                    BattleDiagnosticDefinitionKind.Projectile, 701, 0, 1, 1, 2, 0, -1, 0, 0,
+                    BattleDiagnosticRuntimeObjectState.Active, 0, "烈焰弹")
+            };
+            var events = new[]
+            {
+                new BattleDiagnosticEvent(_scope, Frame - 1, 1, 1, BattleDiagnosticEventKind.ProjectileHit,
+                    BattleDiagnosticEventChannel.TemporaryEntity, BattleDiagnosticEventOutcome.Succeeded, 1, 2,
+                    subjectObjectKind: BattleDiagnosticRuntimeObjectKind.Projectile, subjectRuntimeId: 55, subjectGeneration: 1),
+                new BattleDiagnosticEvent(_scope, Frame, 2, 2, BattleDiagnosticEventKind.ProjectileHit,
+                    BattleDiagnosticEventChannel.TemporaryEntity, BattleDiagnosticEventOutcome.Succeeded, 1, 11,
+                    subjectObjectKind: BattleDiagnosticRuntimeObjectKind.Projectile, subjectRuntimeId: 55, subjectGeneration: 1)
+            };
+            var snapshot = InvestigationSnapshot(events, new BattleDiagnosticObjectCatalogSnapshot(_scope, 20, false, objects));
+            using var session = new BattleDiagnosticOfflineSession(snapshot);
+            var model = new BattleOfflineInvestigation(snapshot, session);
+            var clues = model.Find(0, BattleOfflineInvestigation.Filter.Focus, "烈焰弹 #55");
+            Assert.That(clues.Length, Is.EqualTo(2));
+            Assert.That(clues[0].Source, Does.Contain("仅引用").And.Not.Contain("Mage"));
+            Assert.That(clues[1].Source, Is.EqualTo("Mage（英雄） #1:3"));
+            Assert.That(clues[1].Target, Is.EqualTo("Mage（英雄） #11:2"));
+            Assert.That(clues[1].Object, Is.EqualTo("烈焰弹（投射物）"));
+            Assert.That(clues[1].Detail, Is.EqualTo("已命中 · 伤害另见结算记录"));
+        }
+
+        [Test]
+        public void OfflineEffectDetails_ReadsArchivedConfigurationAndUsesSameFrameTargetNames()
+        {
+            var reference = new BattleDiagnosticDefinitionReference(BattleDiagnosticDefinitionKind.Buff, 301);
+            var definition = new BattleDiagnosticDefinition(in reference, "灼烧", "archive", "hash", "moba.buffs",
+                BattleDiagnosticDefinitionResolution.Resolved, new[]
+                {
+                    BattleDiagnosticDefinitionMetadataEntry.Integer("durationMs", 4000),
+                    BattleDiagnosticDefinitionMetadataEntry.Integer("intervalMs", 1000),
+                    BattleDiagnosticDefinitionMetadataEntry.Integer("maxStacks", 3),
+                    BattleDiagnosticDefinitionMetadataEntry.Integer("stackingPolicy", 2)
+                });
+            var snapshot = InvestigationSnapshot(Array.Empty<BattleDiagnosticEvent>(), definitions:
+                new BattleDiagnosticDefinitionCatalogSnapshot(_scope, 19, new[] { definition }));
+            using var session = new BattleDiagnosticOfflineSession(snapshot);
+            var ev = new BattleDiagnosticEvent(_scope, Frame, 1, 1, BattleDiagnosticEventKind.BuffAdded,
+                BattleDiagnosticEventChannel.Buff, BattleDiagnosticEventOutcome.Succeeded, 1, 2, 301);
+            var details = BattleOfflineEffectDetails.Read(session, in ev);
+            Assert.That(details.Target, Is.EqualTo("Target（英雄）"));
+            Assert.That(details.Title, Does.Contain("灼烧").And.Not.Contain("301"));
+            Assert.That(details.Configuration, Is.EqualTo(new[] { ("持续", "4 秒"), ("触发间隔", "1 秒"), ("叠层上限", "3 层") }));
+            var older = new BattleDiagnosticEvent(_scope, Frame - 1, 2, 2, BattleDiagnosticEventKind.BuffAdded,
+                BattleDiagnosticEventChannel.Buff, BattleDiagnosticEventOutcome.Succeeded, 1, 2, 999);
+            var missing = BattleOfflineEffectDetails.Read(session, in older);
+            Assert.That(missing.Target, Does.Contain("仅引用").And.Not.Contain("Target"));
+            Assert.That(missing.Configuration, Is.Empty);
+            Assert.That(missing.ParameterAvailability, Does.Contain("未留存"));
+        }
+
+        [Test]
+        public void OfflineEffectDetails_SeparatesRequestedValuesFromActualCommitsAndResolvesRecipients()
+        {
+            var snapshot = CreateSnapshot();
+            using var session = new BattleDiagnosticOfflineSession(snapshot);
+            var facts = new BattleDiagnosticActionExecutionFacts(BattleDiagnosticDataAvailability.Available,
+                frame: Frame, hasAfter: true, endFrame: Frame, commitsComplete: true, commits: new[]
+                {
+                    new BattleDiagnosticActionHealthCommit(0, 1, 2, 0, 0, 0, 100, 30, 100, 70, 100, 901)
+                });
+            var node = new BattleDiagnosticTraceNodeSummary(_scope, 900, 901, 900, Frame, Frame,
+                BattleDiagnosticTraceNodeState.Ended, actorId: 1, targetActorId: 1, kind: "EffectAction", actionFacts: facts);
+            var action = BattleOfflineEffectDetails.Read(session, in node);
+            Assert.That(action.Target, Is.EqualTo("Mage（英雄）"));
+            Assert.That(action.Execution.Single().Value, Is.EqualTo("Target（英雄） · 实际值 30 · 生命值 100 → 70"));
+
+            var rejected = snapshot.Events.Events.Single(item => item.Sequence == 1);
+            var result = BattleOfflineEffectDetails.Read(session, in rejected);
+            Assert.That(result.Execution, Does.Contain(("伤害结算", "生命值变更未获提交")));
+            Assert.That(result.Execution.Any(row => row.Label == "实际扣血" || row.Label == "护盾吸收"), Is.False);
+        }
+
+        [Test]
+        public void OfflineEffectDetails_TargetSearchNamesTheSelectedActors()
+        {
+            using var session = new BattleDiagnosticOfflineSession(CreateSnapshot());
+            var selection = new BattleDiagnosticTargetSearchPayload(1, 0, 3, 2, 2, "2,1", "");
+            var ev = new BattleDiagnosticEvent(_scope, Frame, 1, 1, BattleDiagnosticEventKind.TargetSearch,
+                BattleDiagnosticEventChannel.Targeting, BattleDiagnosticEventOutcome.Succeeded,
+                payload: BattleDiagnosticEventPayload.FromTargetSearch(in selection));
+            Assert.That(BattleOfflineEffectDetails.Read(session, in ev).Target, Is.EqualTo("Target（英雄）、Mage（英雄）"));
+        }
+
+        [Test]
+        public void OfflineObjectIndex_SeparatesConfirmedCreationsFromSameChainAndReusedActors()
+        {
+            var source = ActorRecord(21, 1, BattleDiagnosticActorKind.Hero, 31, 1, 35);
+            var reused = ActorRecord(21, 2, BattleDiagnosticActorKind.Minion, 35, 35, -1);
+            var proxy = ActorRecord(22, 1, BattleDiagnosticActorKind.Projectile, 44, 30, 34);
+            var projectile = new BattleDiagnosticRuntimeObject(BattleDiagnosticRuntimeObjectKind.Projectile, 80, 1,
+                BattleDiagnosticDefinitionKind.Projectile, 44, 22, 21, 21, 0, 30, 34, 101, 102,
+                BattleDiagnosticRuntimeObjectState.Ended, 0, "火球");
+            var area = new BattleDiagnosticRuntimeObject(BattleDiagnosticRuntimeObjectKind.Area, 81, 1,
+                BattleDiagnosticDefinitionKind.Area, 48, 0, 21, 22, 0, 32, -1, 101, 104,
+                BattleDiagnosticRuntimeObjectState.Active, 0, "火区");
+            var sameChainOnly = new BattleDiagnosticRuntimeObject(BattleDiagnosticRuntimeObjectKind.Projectile, 82, 1,
+                BattleDiagnosticDefinitionKind.Projectile, 49, 0, 0, 21, 0, 35, -1, 101, 108,
+                BattleDiagnosticRuntimeObjectState.Active, 0, "同根对象");
+            BattleDiagnosticEvent Spawn(int frame, long sequence, long actorId, BattleDiagnosticEventKind kind,
+                BattleDiagnosticRuntimeObject subject) => new BattleDiagnosticEvent(_scope, frame, sequence, sequence, kind,
+                    BattleDiagnosticEventChannel.TemporaryEntity, BattleDiagnosticEventOutcome.Succeeded, sourceActorId: actorId,
+                    subjectObjectKind: subject.Kind, subjectRuntimeId: subject.RuntimeId, subjectGeneration: subject.Generation);
+            var events = new[]
+            {
+                Spawn(30, 1, 21, BattleDiagnosticEventKind.ProjectileSpawned, projectile),
+                Spawn(32, 2, 22, BattleDiagnosticEventKind.AreaSpawned, area),
+                Spawn(35, 3, 21, BattleDiagnosticEventKind.ProjectileSpawned, sameChainOnly)
+            };
+            var snapshot = InvestigationSnapshot(events, new BattleDiagnosticObjectCatalogSnapshot(_scope, 20, false,
+                new[] { source, reused, proxy, projectile, area, sameChainOnly }));
+            using var session = new BattleDiagnosticOfflineSession(snapshot);
+            var index = new BattleOfflineObjectIndex(snapshot, session);
+
+            Assert.That(index.CreatedBy(in source).Count, Is.EqualTo(1));
+            Assert.That(index.CreatedBy(in reused), Is.Empty);
+            Assert.That(index.CreatedBy(in projectile).Count, Is.EqualTo(1));
+            Assert.That(index.CreatedBy(in projectile)[0].SubjectObject, Is.EqualTo(area.Reference));
+            Assert.That(index.Chain(in projectile).Count, Is.EqualTo(3));
+            Assert.That(index.Representations(in proxy)[0].Reference, Is.EqualTo(projectile.Reference));
+            Assert.That(index.Find(new BattleDiagnosticRuntimeObjectFilter(BattleDiagnosticRuntimeObjectKind.Projectile),
+                "火球 80:1 英雄")[0].Reference, Is.EqualTo(projectile.Reference));
+        }
+
+        [Test]
+        public void OfflineObjectSelection_KeepsExactGenerationOutsideListAndRestoresHistory()
+        {
+            var oldActor = ActorRecord(21, 1, BattleDiagnosticActorKind.Hero, 31, 1, 35);
+            var newActor = ActorRecord(21, 2, BattleDiagnosticActorKind.Minion, 35, 35, -1);
+            var snapshot = InvestigationSnapshot(Array.Empty<BattleDiagnosticEvent>(),
+                new BattleDiagnosticObjectCatalogSnapshot(_scope, 20, false, new[] { oldActor, newActor }));
+            using var session = new BattleDiagnosticOfflineSession(snapshot);
+            var vm = new BattleDebugRuntimeObjectsViewModel { Kind = BattleDiagnosticRuntimeObjectKind.Projectile };
+            var state = new BattleDiagnosticWorkspaceState();
+            state.AttachSession(_scope, Frame);
+            state.Select(BattleDebugNavigation.CreateObjectSelection(_scope, oldActor.Reference, 30));
+            state.Select(BattleDebugNavigation.CreateObjectSelection(_scope, newActor.Reference, 40));
+            Assert.That(state.GoBack(), Is.True);
+            Assert.That(BattleDebugNavigation.ObjectReference(state.Selection), Is.EqualTo(oldActor.Reference));
+            Assert.That(vm.FocusOfflineSelection(session, state.Selection), Is.True);
+            vm.RefreshIfNeeded(session);
+            Assert.That(vm.SelectedIndex, Is.EqualTo(-1));
+            Assert.That(vm.Selected.Value.Reference, Is.EqualTo(oldActor.Reference));
+            Assert.That(state.FrameCursor.Frame, Is.EqualTo(30));
+            Assert.That(state.GoForward(), Is.True);
+            Assert.That(vm.FocusOfflineSelection(session, state.Selection), Is.True);
+            Assert.That(vm.Selected.Value.Reference, Is.EqualTo(newActor.Reference));
+        }
+
+        [Test]
+        public void OfflineTraceSequence_KeepsDenseFrameOrderAcrossRootsAndFilter()
+        {
+            const int count = 237;
+            var events = new BattleDiagnosticEvent[count + 2];
+            var trigger = new BattleDiagnosticTriggerAnalysisPayload(14, 1, 2,
+                BattleDiagnosticTriggerAnalysisStage.Execution, BattleDiagnosticTriggerAnalysisResult.Passed, 0);
+            var payload = BattleDiagnosticEventPayload.FromTriggerAnalysis(in trigger);
+            var aggregate = new BattleDiagnosticTriggerAnalysisAggregatePayload(14, 1, 2,
+                BattleDiagnosticTriggerAnalysisStage.Execution, BattleDiagnosticTriggerAnalysisResult.Passed, 0,
+                100, Frame - 2, Frame, 401, 401, 400, 400);
+            var summary = BattleDiagnosticEventPayload.FromTriggerAnalysisAggregate(in aggregate);
+            for (var offset = 0; offset < count; offset++)
+            {
+                var sequence = offset + 2;
+                var isTrigger = offset % 2 == 0;
+                events[offset] = new BattleDiagnosticEvent(_scope, Frame, sequence, sequence,
+                    isTrigger ? BattleDiagnosticEventKind.TriggerAnalysis : BattleDiagnosticEventKind.ProjectileHit,
+                    isTrigger ? BattleDiagnosticEventChannel.Trigger : BattleDiagnosticEventChannel.TemporaryEntity,
+                    BattleDiagnosticEventOutcome.Succeeded, rootContextId: isTrigger ? 400 : 500, contextId: isTrigger ? 401 : 501,
+                    payloadVersion: isTrigger ? payload.SchemaVersion : 1, payload: isTrigger ? payload : default);
+            }
+            events[count] = new BattleDiagnosticEvent(_scope, Frame, count + 2, 1,
+                BattleDiagnosticEventKind.TriggerAnalysisAggregate, BattleDiagnosticEventChannel.Trigger,
+                BattleDiagnosticEventOutcome.Succeeded, rootContextId: 400, contextId: 401, payloadVersion: summary.SchemaVersion, payload: summary);
+            events[count + 1] = new BattleDiagnosticEvent(_scope, Frame - 5, 1, 2, BattleDiagnosticEventKind.Damage,
+                BattleDiagnosticEventChannel.DamageAndHeal, BattleDiagnosticEventOutcome.Succeeded);
+            Array.Reverse(events);
+            var model = new BattleOfflineTraceSequence(InvestigationSnapshot(events));
+            var whole = model.Group(0, Frame).Events(false);
+            var root = model.Group(400, Frame).Events(false);
+            var triggers = model.Group(0, Frame).Events(true);
+
+            Assert.That(model.Frames(0), Is.EqualTo(new[] { Frame - 5, Frame }));
+            Assert.That(BattleOfflineTraceSequence.NearestFrameIndex(model.Frames(0), Frame - 1), Is.EqualTo(1));
+            Assert.That(whole.Count, Is.EqualTo(count + 1));
+            Assert.That(root.Count, Is.EqualTo(triggers.Count));
+            Assert.That(root[0].FrameOrder, Is.EqualTo(1));
+            Assert.That(root[1].FrameOrder, Is.EqualTo(3));
+            Assert.That(root[root.Count - 1].FrameOrder, Is.EqualTo(count + 1));
+            Assert.That(root[root.Count - 1].Event.Kind, Is.EqualTo(BattleDiagnosticEventKind.TriggerAnalysisAggregate));
+        }
+
+        [Test]
+        public void OfflineTraceSequence_ResolvesOriginAndParentOnlyInsideRecordedTrace()
+        {
+            var snapshot = CreateSnapshot();
+            var model = new BattleOfflineTraceSequence(snapshot);
+            var node = snapshot.Trace.Nodes[1];
+            Assert.That(model.TryGetNode(_scope, node.RootContextId, node.ContextId, out var recorded), Is.True);
+            Assert.That(recorded, Is.EqualTo(node));
+            Assert.That(model.TryGetNode(_scope, node.RootContextId, recorded.ParentContextId, out var parent), Is.True);
+            Assert.That(parent.ContextId, Is.EqualTo(recorded.ParentContextId));
+            Assert.That(model.TryGetNode(_scope, node.RootContextId + 100, node.ContextId, out _), Is.False);
+            Assert.That(model.TryGetNode(new BattleDiagnosticSessionScope("other", "world", 1),
+                node.RootContextId, node.ContextId, out _), Is.False);
+        }
+
+        private BattleDiagnosticSessionSnapshot InvestigationSnapshot(BattleDiagnosticEvent[] events,
+            BattleDiagnosticObjectCatalogSnapshot objects = null, BattleDiagnosticDefinitionCatalogSnapshot definitions = null)
+        {
+            var snapshot = CreateSnapshot(objects: objects, includeTrace: false);
+            var metrics = new BattleDiagnosticStoreMetrics(Math.Max(1, events.Length), events.Length, EventRevision, events.Length, 0, 0, true);
+            return new BattleDiagnosticSessionSnapshot(snapshot.SessionInfo, snapshot.CapturedAtTimestamp,
+                new BattleDiagnosticEventTrackSnapshot(EventRevision, in metrics, events), snapshot.State, snapshot.Trace,
+                snapshot.Attributes, snapshot.Buffs, snapshot.Tags, snapshot.Effects, objects: objects, definitions: definitions ?? snapshot.Definitions);
+        }
+
+        [Test]
+        public void OfflineInvestigation_KeepsEventsInspectableWithoutTraceAndResetsPerDocument()
+        {
+            using var source = new BattleDebugDiagnosticSource();
+            source.Open(Export(CreateSnapshot(includeTrace: false, traceSupported: false)), "events-only.json");
+            var model = source.CreateInvestigation();
+            Assert.That(model.Roots, Is.Empty);
+            var events = model.Find(0, BattleOfflineInvestigation.Filter.All, string.Empty);
+            Assert.That(events.Length, Is.EqualTo(model.EventCount));
+            Assert.That(events.All(item => item.Event.HasValue && item.LinkedContextId == 0), Is.True);
+            Assert.That(model.RejectedEvents, Is.EqualTo(1));
+            source.ReturnToLive();
+            Assert.That(source.CreateInvestigation(), Is.Null);
+        }
+
+        [Test]
+        public void OfflineInvestigation_BrowseRetainsMatchingSelectionAndCountsOtherCategories()
+        {
+            using var source = new BattleDebugDiagnosticSource();
+            source.Open(Export(CreateSnapshot()), "investigate.json");
+            var state = new BattleOfflineInvestigationBrowseState();
+            state.Reset(source.CreateInvestigation());
+            state.SetCriteria(1, "Mage F120", BattleOfflineInvestigation.Filter.All);
+            Assert.That(state.Count(BattleOfflineInvestigation.Filter.Impact), Is.EqualTo(1));
+            var index = state.Visible.ToList().FindIndex(item => item.Event?.Sequence == 4);
+            Assert.That(state.Select(index), Is.True);
+            var selected = state.Selected;
+            state.SetCriteria(1, "Mage F120", BattleOfflineInvestigation.Filter.Attention);
+            Assert.That(state.Selected, Is.SameAs(selected));
+            state.SetCriteria(1, "不存在的线索", BattleOfflineInvestigation.Filter.Attention);
+            Assert.That(state.Selected, Is.Null);
+            Assert.That(state.Count(BattleOfflineInvestigation.Filter.All), Is.Zero);
+            Assert.That(state.ChangePage(1), Is.False);
+        }
+
+        [Test]
+        public void OfflineInvestigation_BrowseSelectionFollowsAcrossPageBoundaries()
+        {
+            var snapshot = CreateSnapshot();
+            var pageSize = BattleOfflineInvestigationBrowseState.PageSize;
+            var events = Enumerable.Range(1, pageSize * 2 + 1).Select(sequence => new BattleDiagnosticEvent(
+                _scope, Frame, sequence, sequence, BattleDiagnosticEventKind.Warning, BattleDiagnosticEventChannel.Skill,
+                BattleDiagnosticEventOutcome.None)).ToArray();
+            var metrics = new BattleDiagnosticStoreMetrics(events.Length, events.Length, EventRevision, events.Length, 0, 0, true);
+            var eventTrack = new BattleDiagnosticEventTrackSnapshot(EventRevision, in metrics, events);
+            var eventSnapshot = new BattleDiagnosticSessionSnapshot(snapshot.SessionInfo, snapshot.CapturedAtTimestamp,
+                eventTrack, snapshot.State, new BattleDiagnosticTraceTrackSnapshot(13, null, false, true),
+                snapshot.Attributes, snapshot.Buffs, snapshot.Tags, snapshot.Effects);
+            using var session = new BattleDiagnosticOfflineSession(eventSnapshot);
+            var state = new BattleOfflineInvestigationBrowseState();
+            state.Reset(new BattleOfflineInvestigation(eventSnapshot, session));
+            Assert.That(state.PageCount, Is.EqualTo(3));
+            Assert.That(state.Select(pageSize - 1), Is.True);
+            Assert.That(state.Page, Is.Zero);
+            Assert.That(state.Select(state.SelectedIndex + 1), Is.True);
+            Assert.That(state.Page, Is.EqualTo(1));
+            Assert.That(state.Selected.Event.Value.Sequence, Is.EqualTo(pageSize + 1));
+            Assert.That(state.ChangePage(2), Is.True);
+            Assert.That(state.SelectedIndex, Is.EqualTo(pageSize * 2));
+            Assert.That(state.Select(state.SelectedIndex + 1), Is.False);
         }
 
         private BattleDiagnosticSessionSnapshot CreateSnapshot(bool traceStable = true,

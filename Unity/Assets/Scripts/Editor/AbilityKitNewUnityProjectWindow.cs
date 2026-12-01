@@ -10,7 +10,7 @@ namespace AbilityKit.Editor.Tools
 {
     public sealed class AbilityKitNewUnityProjectWindow : EditorWindow
     {
-        private const string MenuPath = "Tools/AbilityKit/Dev/New Unity Project";
+        private const string MenuPath = "Tools/AbilityKit/开发/新建 Unity 项目";
 
         private const string PrefTargetDir = "AbilityKit.NewUnityProject.TargetDirectory";
         private const string PrefProjectName = "AbilityKit.NewUnityProject.ProjectName";

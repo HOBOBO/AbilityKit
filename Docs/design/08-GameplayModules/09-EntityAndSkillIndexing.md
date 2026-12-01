@@ -1,9 +1,9 @@
 # EntityManager 与 SkillLibrary 索引基础设施
 
 > 文档类型：Canonical 设计（战斗索引基础设施）
-> 事实基线：2026-11-25，当前工作区 Runtime 与 .NET 镜像
-> 核校状态：限定核校注册/派生索引、失败边界与当前消费者；未执行完整业务或 Unity 验收
-> 文档版本：v3.3
+> 事实基线：2026-11-27，当前工作区 Runtime 与 .NET 镜像
+> 核校状态：部分核校；索引回填、部分写入、原地修改与查询视图；未复验业务消费者或 Unity
+> 文档版本：v3.4
 >
 > 本文说明 `com.abilitykit.combat.entitymanager` 与 `com.abilitykit.combat.skilllibrary` 的公共索引模型、写入顺序、一致性边界和验证现状。两者都用“主存储 + 派生查询结构”降低按分类查找成本，但键的来源、更新责任和成熟度不同。
 
@@ -25,7 +25,7 @@
 | 内建更新行为 | `OnEntityUpdated` 为空，不自动改键 | `Update` 用 old/new data 重算派生键 |
 | 删除清理 | Registry 删除时通知索引清理 ID | Library 删除时通知索引清理技能键 |
 | 消费者证据 | MOBA `MobaEntityManager` 与 Samples | 包内示例与 Samples；未发现正式业务 runtime 使用 |
-| 直接测试证据 | suite 3/3 仅覆盖 update DTO；另有本轮完整指南示例和限制探针 | 无专属 suite；本轮完整指南示例及原地修改限制探针通过 |
+| 直接测试证据 | suite 3/3 仅覆盖 update DTO；指南示例与限制探针另计 | 无专属 suite；指南示例和限制探针见第 7 节 |
 
 框架只拥有注册表、bucket 和增量索引维护契约；项目拥有权威实体/技能主数据、索引键目录、聚合写入口和异常后的重建策略。MOBA 的 Team/MainType 等索引是项目选择，不应成为通用 EntityManager 的内建维度。
 
@@ -90,7 +90,7 @@ byTag.RemoveKey(entityId, oldTag);
 byTag.AddKey(entityId, newTag);
 ```
 
-删除实体只需从 Registry 删除。Registry 会调用所有已注册索引的 `OnEntityRemoved`，内建索引据此清理反向关系和 bucket。
+由 Registry 统一删除 ID，再通知仍挂载的索引；内建索引按反向关系清理。主表缺少该 ID、索引已解绑或通知中断时，不保证索引已清理。
 
 ```mermaid
 sequenceDiagram
@@ -138,7 +138,7 @@ byTeam.SetKey(unregisteredId, team);
 
 新增索引时，Registry 会向它回放当前全部 ID；但内建索引的 `OnEntityAdded` 为空，所以后加的内建索引仍是空索引。调用方必须遍历领域数据完成 backfill。
 
-`AddIndex` 的顺序是先把索引加入 `_indices`，再遍历当前实体执行 `OnEntityAdded`。自定义索引在回填中抛异常时，Registry 不会移除该索引，也不会撤销已经回填的实体；下一次实体写入仍会继续通知这个部分初始化的索引。`RemoveIndex` 只解除后续通知，不会调用清理或清空索引内容，因此外部若仍持有该索引，看到的是移除时刻留下的陈旧视图。动态安装索引应先在独立实例完成全量构建与校验，再切换查询引用；当前 API 不能提供原子挂载。
+`AddIndex` 先挂载后回填，自定义回调失败时不撤销挂载或此前的写入。两个包都不检查重复挂载，不能把再次 `AddIndex` 当成补齐回填的手段；`RemoveIndex` 只移除一条匹配登记，不清空索引数据。切换与重建由宿主负责，见第 6 节。
 
 ## 4. SkillLibrary：主数据与派生索引
 
@@ -183,10 +183,10 @@ sequenceDiagram
 - `Add` 在主字典插入成功后通知全部索引。
 - `Remove` 先从主字典删除，再用旧数据通知全部索引。
 - `Update` 先替换主数据，再把 old/new data 交给全部索引。
-- `NotifyUpdated` 不替换主数据，只把当前数据同时作为 old/new data 发送。原地修改分类后，两者读取同一个新分类，无法清除旧 bucket；之后 Remove 也可能保留旧分类关系。该方法不是内建索引的变更追踪或补救入口。
+- `NotifyUpdated` 不替换主数据，只把当前数据同时作为 old/new data 发送。若先原地修改，旧分类不可见；随后再用新对象 `Update` 或调用 `Remove`，也不保证清除原分类。不可变数据能避免失配，但不能修复已失配的索引。
 - 新增索引时会回放当前全部技能，因此内建派生索引可以完成 backfill。
 - 但 `AddIndex` 同样先挂入列表再回填；selector 或索引回调中途失败会留下已挂载、部分回填的索引。
-- `RemoveIndex` 只停止后续通知，不清空派生 bucket；继续持有被移除索引会读到冻结旧数据。
+- `RemoveIndex` 不清空派生 bucket；解绑后旧索引不再随主字典同步（前提是没有重复登记或另一个写入方）。
 - `Get` 在键缺失时抛 `KeyNotFoundException`；普通探测应使用 `TryGet`。
 
 `DerivedKeyedSkillIndex` 比较 old/new selector 结果并在键变化时移动技能键。`DerivedMultiKeySkillIndex` 构造 old/new key set，并按集合差添加或删除关系。两个内建索引当前都不根据 `SkillUpdate.Type` 过滤；更新信封只对自定义 `ISkillIndex` 有潜在价值。
@@ -216,13 +216,14 @@ flowchart LR
 | 操作 | 先提交内容 | 回调/selector 失败后的典型状态 |
 |------|------------|-------------------------------|
 | Entity `Add/Remove` | 主 ID set | 部分索引已通知，主表不回滚 |
+| Entity `AddRange/RemoveRange` | 每项 ID 先于对应通知 | 已完成的项与失败项的部分写入保留；后续项不再处理 |
 | Entity `AddIndex` | 索引列表 | 自定义索引仅回填部分实体但仍保持挂载 |
 | Skill `Add/Remove/Update` | 主技能字典 | 主数据与部分派生索引不一致 |
 | Skill `AddIndex` | 索引列表 | 派生索引只包含部分既有技能 |
 | 单键换键 | 旧 bucket 先删除 | 新键写入失败时实体可能失去原索引关系 |
 | 多键添加/删除 | 按 selector 枚举逐项修改 | selector 延迟异常时只提交前缀键 |
 
-生产接入应保证 selector 和回调无副作用、可重复执行且不抛异常。若故障后无法证明一致性，应从领域权威数据重建索引，而不是继续增量写入。
+selector 应稳定、无副作用；索引通知只维护派生状态，不应重入容器或执行不可撤销的业务动作。失败后不要原样重试：例如主表已添加的键会触发重复判定，不会重新回放漏掉的通知。若无法证明一致性，按第 6 节重建。
 
 ### 5.2 比较器并非全链路传播
 
@@ -234,11 +235,11 @@ flowchart LR
 - `DerivedKeyedSkillIndex` 的 bucket 内技能主键 `HashSet<TKey>` 同样使用默认比较器；Library 主字典的技能键 comparer 不会传入任一派生索引。
 - bucket 字典本身使用调用方传入的 key comparer。
 
-例如忽略大小写的字符串 comparer 可能让字典认为两个键相同，但更新差分逻辑仍认为它们不同。当前更稳妥的约束是使用默认等价语义，或在写入前规范化键。自定义 comparer 的端到端一致性需要源码修复和专门测试后才能作为正式能力承诺。
+这里有两种不同的风险：分类键的旧新比较与 bucket 字典可能不一致；技能主键的主字典与 bucket 也可能不一致。例如以 `StringComparer.OrdinalIgnoreCase` 建库，用 `fireball` 添加后改用 `FIREBALL` 删除，主表删除成功但传给索引的仍是 `FIREBALL`，默认 comparer 的 bucket 留下 `fireball`。优先在所有写入口规范化键并使用一致的等价语义。
 
 ### 5.3 返回集合与线程模型
 
-`Get` / `TryGet` 返回的是内部 `HashSet` 的只读接口视图，不是不可变快照。`EntityRegistry.Entities` 与 `SkillLibrary.Keys` 也直接暴露主集合的延迟枚举视图。调用方不能通过声明接口修改 bucket，但后续主表或索引写入会改变同一个集合实例；遍历期间发生重入或并发修改可能使枚举失效。需要跨回调、跨帧或跨线程保存结果时必须复制快照。
+命中时 `Get` / `TryGet` 返回当前 bucket 的只读接口视图，不是快照，也不是自动重查该键的句柄。最后一个成员删除后，空 bucket 从字典移除；后来同一键建立新 bucket，旧引用不会重新绑定。`EntityRegistry.Entities` 与 `SkillLibrary.Keys` 也暴露主集合视图。调用方不得强转后修改；跨回调、跨帧或跨线程保存结果时，先在安全点复制所需键，再按需对当前主表复核。
 
 两个包都没有锁或线程安全声明。推荐在单一逻辑线程中写入和查询；跨线程消费应由上层复制快照并明确同步边界。
 
@@ -287,22 +288,26 @@ public void UnregisterActor(int id)
 - 使用不可变记录或替换整个数据对象。
 - selector 只读取稳定字段，不访问外部可变状态。
 - 通过 `Update(key, newData, update)` 统一提交替换。
-- 配置热重载场景优先构建新 Library 或新索引集合，验证后整体切换。
+- 配置热重载场景按下一节构建并切换，不在可查询实例上逐个替换索引。
+
+### 6.3 恢复和切换由宿主负责
+
+1. 停止暴露受影响的查询；不要继续向可能部分挂载的实例增量写入。保留错误和权威数据，不能把旧 bucket 当成还原源。
+2. 在独立实例按权威实体与分类数据注册、回填显式索引，或用权威技能记录和稳定 selector 重建 Library。校验主键与预期分类的对应关系。
+3. 在宿主的读写安全点切换整组主表和索引引用，让消费者丢弃旧 bucket 及旧索引。包不提供原子替换、跨线程同步或业务副作用补偿。
 
 ## 7. 验证现状与门禁
 
-2026-11-25，Windows / .NET 10 Release，当前工作区核校：
+2026-11-27，Windows / .NET 10 Debug，当前工作区核校：
 
 | 对象 | 实际证据 | 结论边界 |
 | --- | --- | --- |
-| EntityManager | `dotnet test src/AbilityKit.Combat.EntityManager.Tests/AbilityKit.Combat.EntityManager.Tests.csproj -c Release --no-restore`，显式 TRX/结果目录，3/3 | 手工 suite，仅覆盖三个更新 DTO，不代表 Registry 行为矩阵 |
-| EntityManager 指南 | 从完整指南原样提取、引用 .NET 镜像编译运行；注册、换键、复制和删除通过 | 局部 E3，不覆盖业务生命周期或异常重建 |
-| EntityManager 限制 | 本地探针复现未注册 ID 写键后 Registry.Remove 不清理、后加内建索引不从通知派生键 | 现状证据，不表示缺陷已修 |
-| SkillLibrary 指南 | 完整示例通过后加索引回填、替换更新、主数据读取和删除 | 局部 E3，无专属测试工程 |
-| SkillLibrary 限制 | 原地修改对象后 NotifyUpdated 不清旧分类，随后 Remove 仍残留旧 bucket | 应使用新对象 Update；已失配时重建 |
-| 真实消费者 | [MobaEntityManager](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/EntityManager/MobaEntityManager.cs) 和 [CombatFirstWaveSamples](../../../Unity/Packages/com.abilitykit.samples/Runtime/Samples/Combat/CombatFirstWaveSamples.cs) 只读核对 | EntityManager 进入 MOBA 主链；SkillLibrary 增补 Samples 证据，未发现正式业务运行接入 |
+| EntityManager suite | `src/AbilityKit.Combat.EntityManager.Tests/AbilityKit.Combat.EntityManager.Tests.csproj` 通过 `3/3` | 仅三个更新 DTO，不代表 Registry 行为矩阵 |
+| 两份使用指南 | 提取两个完整 Console 示例（仅改入口类名以同进程运行），引用两包 .NET 镜像编译并运行 | 覆盖注册、换键、派生回填、替换更新、结果复制与删除，不代表业务集成 |
+| 局部探针 | 实体后加索引须补键、旧空 bucket 不随重建刷新；技能回填失败后仍挂载、别名键删除残留、原地改类后再替换仍留旧关系 | 验证的是实现边界，不代表限制已修复或存在专属 SkillLibrary suite |
+| 消费者（既有证据） | [MobaEntityManager](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/EntityManager/MobaEntityManager.cs) 与 [CombatFirstWaveSamples](../../../Unity/Packages/com.abilitykit.samples/Runtime/Samples/Combat/CombatFirstWaveSamples.cs) | EntityManager 有 MOBA 与 Samples 接入；SkillLibrary 以示例作为证据，本轮未验证项目集成 |
 
-日志、TRX、示例与探针在 `local/Logs/documentation/D4-Combat-20261125-134952/`；完整范围和复验记录见[本轮批次记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#14-d4-战斗索引碰撞与投射物核校记录2026-11-25)。历史 2026-08-16 的两个 Release 构建及 DTO 3/3 不作为本次业务验收依据。现有可空性/XML 注释警告未借文档整理修复。
+当次日志与 TRX 在 `local/Logs/dotnet/20261127-201415-indexing-docs/`；一次性探针在 `local/tools/indexing-docs-20261127/`。另见 [2026-11-25 D4 历史证据](../../../plans/2026-11-24-DocumentationSystemInventory.md#14-d4-战斗索引碰撞与投射物核校记录2026-11-25)，与本轮证据分开计。构建仍有既有可空性和 XML 注释警告。
 
 仍待补足的是自定义 comparer 全链一致性、索引挂载失败和部分提交矩阵、可变数据保护、重建切换、规模与分配预算。没有运行 Unity、干净 UPM 安装、完整业务、并发、热重载、完整 gate 或 CI，不新增 E4/E5。
 
@@ -316,6 +321,6 @@ public void UnregisterActor(int id)
 
 ---
 
-文档类型：Canonical 设计（战斗索引基础设施） | 事实基线：2026-11-25 | 证据等级：EntityManager E0/E2 + 局部 E3，SkillLibrary E0/E1 + 局部 E3
+文档类型：Canonical 设计（战斗索引基础设施） | 事实基线：2026-11-27 | 证据等级：E0 + 既有 E1/E2 + 局部 E3
 
-*文档版本：v3.3 | 最后更新：2026-11-25*
+*文档版本：v3.4 | 最后更新：2026-11-27*

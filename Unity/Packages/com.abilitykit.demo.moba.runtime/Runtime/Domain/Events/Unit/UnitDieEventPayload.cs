@@ -4,6 +4,35 @@ using AbilityKit.Demo.Moba.Services;
 namespace AbilityKit.Demo.Moba.Events.Unit
 {
     /// <summary>
+    /// 单次英雄死亡的一位击杀或助攻参与者；事件来源为参与者，不一定是击杀者。
+    /// </summary>
+    public readonly struct HeroTakedownEventPayload : IMobaActorContextProvider
+    {
+        public HeroTakedownEventPayload(int participantActorId, int victimActorId, int killerActorId)
+        {
+            ParticipantActorId = participantActorId;
+            VictimActorId = victimActorId;
+            KillerActorId = killerActorId;
+        }
+
+        public int ParticipantActorId { get; }
+        public int VictimActorId { get; }
+        public int KillerActorId { get; }
+
+        public bool TryGetSourceActorId(out int actorId)
+        {
+            actorId = ParticipantActorId;
+            return actorId > 0;
+        }
+
+        public bool TryGetTargetActorId(out int actorId)
+        {
+            actorId = VictimActorId;
+            return actorId > 0;
+        }
+    }
+
+    /// <summary>
     /// 单位死亡事件负载
     /// </summary>
     public readonly struct UnitDieEventPayload : IMobaActorContextProvider, IMobaOriginContextProvider, IMobaTriggerLineageContextProvider, IMobaContextSourceProvider

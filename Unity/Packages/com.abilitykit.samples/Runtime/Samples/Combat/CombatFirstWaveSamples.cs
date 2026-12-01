@@ -110,13 +110,13 @@ namespace AbilityKit.Samples.Logic.Samples.Combat
             };
 
             var candidateIds = world.ByFaction.Get(SampleFaction.Monsters);
-            var query = SearchPipelineBuilder.Create()
-                .From(new EntityCollectionCandidateProvider(candidateIds))
-                .Filter(new CircleShapeRule(new SearchVec2(0f, 0f), 7f))
-                .ScoreBy(new DistanceToEntityScorer(new EntityId(1001)))
-                .Select(new TopKByScoreSelector())
-                .Take(2)
-                .Build();
+            using var builder = SearchPipelineBuilder.Create();
+            builder.From(new EntityCollectionCandidateProvider(candidateIds));
+            builder.Filter(new CircleShapeRule(new SearchVec2(0f, 0f), 7f));
+            builder.ScoreBy(new DistanceToEntityScorer(new EntityId(1001)));
+            builder.Select(new TopKByScoreSelector());
+            builder.Take(2);
+            var query = builder.Build();
 
             var results = new List<EntityId>();
             engine.SearchIds(in query, context, results);

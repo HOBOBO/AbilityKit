@@ -14,6 +14,85 @@
     "actionGroups": [],
     "triggers": [
       {
+        "id": 30040021,
+        "name": "Veigar passive growth presentation",
+        "groupPath": "veigar/passive_growth",
+        "tags": [
+          "moba",
+          "veigar",
+          "buffs",
+          "presentation"
+        ],
+        "enabled": true,
+        "entryMode": "Callable",
+        "event": "",
+        "phase": "immediate",
+        "priority": 50,
+        "interruptPriority": 0,
+        "scope": "global",
+        "allowExternal": false,
+        "schedule": {
+          "mode": "transient",
+          "delayMilliseconds": 0,
+          "intervalMilliseconds": 0,
+          "repeatCount": 0
+        },
+        "cue": {},
+        "executionControl": {
+          "maxExecutions": 0,
+          "cooldownMilliseconds": 0.0,
+          "interruptPolicy": "none",
+          "stopPropagationOnSuccess": false,
+          "stopPropagationOnFailure": false
+        },
+        "actions": {
+          "nodeId": "node_f3de7198a5ba49cc9bfa543ebe69a738",
+          "enabled": true,
+          "kind": "Action",
+          "type": "play_presentation",
+          "arguments": [
+            {
+              "name": "template_id",
+              "value": {
+                "source": "Constant",
+                "type": "Integer",
+                "integerValue": 90034021,
+                "numberValue": 0.0,
+                "booleanValue": false,
+                "integerListValue": [],
+                "vector3Value": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "fields": []
+              }
+            },
+            {
+              "name": "target_mode",
+              "value": {
+                "source": "Constant",
+                "type": "Integer",
+                "integerValue": 3,
+                "numberValue": 0.0,
+                "booleanValue": false,
+                "integerListValue": [],
+                "vector3Value": {
+                  "x": 0.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "fields": []
+              }
+            }
+          ],
+          "children": [],
+          "elseChildren": []
+        },
+        "blackboard": [],
+        "note": "One-shot showcase PS_AP_Up played by the growth Buff add effect on its recipient."
+      },
+      {
         "id": 101,
         "name": "Buff101-添加时日志",
         "groupPath": "trigger_buff101_add",

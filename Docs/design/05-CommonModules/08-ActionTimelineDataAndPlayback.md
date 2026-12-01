@@ -1,6 +1,7 @@
 # ActionTimeline 数据协议与播放边界
 
 > 本文描述 `com.abilitykit.actionschema` 的真实职责：它是 ActionEditor 与运行时之间的时间线 DTO、JSON 加载器和最小播放 helper，不是 Triggering 的 Action 参数 Schema，也不是完整的动画或技能时间线引擎。
+> 核校状态：部分核校。2026-11-27 复核公共包的分层、加载、播放，以及编辑源保存、导出与项目发布交接；未重跑 Unity 导出和 MOBA 场景。
 
 ## 1. 能力定位
 
@@ -36,23 +37,17 @@ ActionTimeline 把编辑器资产压缩为纯 C# 数据协议，使 Unity 编辑
 
 | 内容 | 路径 |
 |------|------|
-| Unity Runtime DTO | `Unity/Packages/com.abilitykit.actionschema/Runtime/Ability/Share/ActionSchema/ActionTimelineDtos.cs` |
-| JSON 与公共播放器 | `Unity/Packages/com.abilitykit.actionschema/Runtime/Ability/Share/ActionSchema/ActionTimelineRuntime.cs` |
-| .NET 镜像工程 | `src/AbilityKit.ActionSchema/AbilityKit.ActionSchema.csproj` |
-| ActionEditor 导出 | `Unity/Packages/com.abilitykit.thirdparty.actioneditor/ActionEditor/Editor/LogicJsonExporter.cs` |
+| Unity Runtime DTO | [ActionTimelineDtos.cs](../../../Unity/Packages/com.abilitykit.actionschema/Runtime/Ability/Share/ActionSchema/ActionTimelineDtos.cs) |
+| 分层、JSON 与公共播放器 | [ActionTimelineRuntime.cs](../../../Unity/Packages/com.abilitykit.actionschema/Runtime/Ability/Share/ActionSchema/ActionTimelineRuntime.cs) |
+| .NET 镜像工程 | [AbilityKit.ActionSchema.csproj](../../../src/AbilityKit.ActionSchema/AbilityKit.ActionSchema.csproj) |
+| ActionEditor 导出 | [LogicJsonExporter.cs](../../../Unity/Packages/com.abilitykit.thirdparty.actioneditor/ActionEditor/Editor/LogicJsonExporter.cs) |
 | MOBA 播放器 | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Domain/ActionTimeline/MobaTimelinePlayer.cs` |
 | MOBA handler registry | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Domain/ActionTimeline/MobaClipHandlerRegistry.cs` |
 | Ability Pipeline phase | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Domain/Ability/Pipeline/Timeline/AbilityTimelinePhase.cs` |
 | View 直接播放示例 | `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Test/TimelineLogicRunner.cs` |
 | View Pipeline 示例 | `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Test/SkillPipelineDemoRunner.cs` |
 
-`.NET` 工程直接链接 package Runtime 源码，是公共协议的无 Unity 构建入口：
-
-```powershell
-dotnet build src/AbilityKit.ActionSchema/AbilityKit.ActionSchema.csproj -c Release
-```
-
-该命令只证明共享 DTO、JSON loader、公共播放器及其 Core/Newtonsoft.Json 依赖可以在 `net10.0` 下编译，不执行播放语义测试。ActionEditor、MOBA Runtime 和 View Runner 是 Unity 侧真实生产与消费证据。
+`.NET` 镜像直接链接包内 Runtime 源码。编译只验证共享 DTO、JSON loader、公共播放器及其依赖能在 `net10.0` 下构建，不验证播放语义或 Unity 导出消费链。
 
 ## 3. 数据协议与所有权
 
@@ -60,42 +55,57 @@ dotnet build src/AbilityKit.ActionSchema/AbilityKit.ActionSchema.csproj -c Relea
 flowchart LR
     Editor[ActionEditor Asset] --> Exporter[LogicJsonExporter]
     Exporter --> Legacy[兼容 .logic.json]
-    Legacy --> Public[公共播放器或旧接入]
+    Legacy --> Public[直接加载的示例或旧接入]
     Exporter --> Logic[.moba.logic.json]
     Exporter --> Presentation[.moba.presentation.json]
-    Logic --> Compiler[SkillFlow 编译为时间线事件]
-    Presentation --> View[View 表现时间线]
+    Logic --> Compiler[严格加载后由 SkillFlow 编译为时间线事件]
+    Presentation --> View[严格加载后由 View 按施法实例播放表现]
 ```
 
 DTO 层级为 Asset、Group、Track、Clip。核心字段包括：
 
 | 层级 | 数据 |
 |------|------|
-| Asset | `length`、`groups` |
+| Asset | `schemaVersion`、`runtimeType`、`length`、`groups` |
 | Group | `name`、`actorId`、active/locked/collapsed、`tracks` |
 | Track | `type`、`name`、active/locked、`clips` |
-| Clip | `type`、`start`、`length`、`blendIn`、`blendOut`、字符串 `args` |
+| Clip | `type`、`runtimeType`、`start`、`length`、`blendIn`、`blendOut`、字符串 `args` |
 
-DTO 使用可变 public 字段和可变集合。加载器和播放器不复制数据；调用方持有并共享同一对象图。播放期间修改 group、track、clip 或 args 会立即影响后续扫描，没有冻结、并发保护或版本戳。播放器因此借用 asset，不拥有 asset；发布方负责在播放期间保持对象图稳定。
+DTO 使用可变 public 字段和可变集合。反序列化从 JSON 生成对象，分层生成独立的输出对象图；播放器直接借用传入的 DTO，不复制、不冻结。播放期间改动字段既可能改变扫描结果，也可能改变 fired key，不能当作受控热更新。发布与播放期间由调用方保持对象图稳定。
 
-普通 `LoadFromJson` / `LoadFromFile` 保留兼容反序列化语义，不做业务校验。分层产物由 `LoadForRuntime` 检查 `schemaVersion=1`、顶层运行类型、活动 Clip 的归属及时间字段；它不验证 Clip 业务支持、资源、重复身份或 `start + length` 上界。
+`ActionTimelinePartition.Create` 在筛选运行侧前检查两侧活动轨道下的非空 Clip，输出 `schemaVersion=1` 和指定的顶层运行侧。它保留相对顺序，裁掉非活动分支与筛选后为空的分支，不保留锁定、折叠等编辑状态。`Validate` 只检查 DTO 内容，不代替消费者检查顶层版本或产物运行侧。`LoadForRuntime` 才在反序列化后同时检查顶层版本、运行侧与 DTO 内容；它不是逐字段的 JSON Schema 检查，也不验证业务实现、资源、重复身份或 `start + length` 上界。普通 `LoadFromJson` / `LoadFromFile` 不提供这些分层准入保证。字段范围与调用用法见 [ActionSchema 使用指南](../../../Unity/Packages/com.abilitykit.actionschema/Documentation~/README.md)。
 
 ## 4. 编辑器导出契约
 
 `SkillAsset` 源 JSON 是编辑输入。`LogicJsonExporter` 映射层级，将 Track/Clip 的 CLR `FullName` 写入 `type`，仅从实现 `ILogicJsonExportable` 的 Clip 填充 `args`。
 
+### 4.1 编辑源与产物各自写入
+
+[包内保存与导出入口](../../../Unity/Packages/com.abilitykit.actioneditor.impl/Document/ActionEditorImpl动作编辑器运行实现模块开发设计文档.md#四导出链路)面向编辑者。跨包交接以磁盘上的文件为界：[`App.SaveAsset`](../../../Unity/Packages/com.abilitykit.thirdparty.actioneditor/ActionEditor/Editor/App.cs)（也用于自动保存）先写源，再用当前编辑对象导出；MOBA 单选和目录批量菜单从已导入的源 `TextAsset` 读取数据，不替编辑窗口保存。菜单刷新资源数据库不等于发布运行时配置。
+
 | 场景 | 导出和消费 |
 | --- | --- |
 | 未启用 MOBA 分层的兼容导出 | 普通导出写 `<name>.logic.json`；MOBA 专用菜单不接收未启用分层的源资产。 |
 | 启用 `exportMobaRuntime` | 先按运行侧验证和划分活动 Clip，再写 `<name>.moba.logic.json` 和 `<name>.moba.presentation.json`；该分支不新写也不清理旧 `.logic.json`。 |
-| MOBA 逻辑消费 | `SkillTimelinePhaseDef.MobaLogicTimeline` 在 SkillFlow 发布中交给 `MobaActionTimelineCompiler`；`ExecuteEffect` 编译为时间线事件，`TriggerLog` 不形成正式效果事件，其他不支持的逻辑 Clip 被拒绝。 |
-| MOBA 表现消费 | `MobaSkillPresentationCastDriver` 严格加载表现侧 JSON，针对施法实例管理表现；不执行权威效果。 |
+| MOBA 逻辑消费 | `SkillTimelinePhaseDef.MobaLogicTimeline` 在 SkillFlow 发布中交给 [`MobaActionTimelineCompiler`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Skills/Pipeline/MobaActionTimelineCompiler.cs) 的 JSON 入口。严格加载后才解释类型和 `args`：合法的 `ExecuteEffect` 编译为时间线事件，`AbilityKit.ActionEditorImpl.TriggerLog` 不形成效果事件，其他不支持的逻辑 Clip 被拒绝。 |
+| MOBA 表现消费 | [`MobaSkillPresentationCastDriver`](../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Logic/Presentation/Timeline/MobaSkillPresentationCastDriver.cs) 严格加载表现侧 JSON，针对施法实例管理表现；类型、模板及资源能否播放仍由表现侧判断，不执行权威效果。 |
 
 重新导出、SkillFlow 发布、运行时资源加载是不同步骤。不能按 JSON 是否存在或按后缀相似来替代消费验证；编辑输入、导出物、发布物不互相手改覆盖。
 
 CLR 全名因此成为持久化协议。重命名命名空间、类型或程序集映射可能让旧 JSON 无法匹配 handler，必须作为数据迁移处理，而不能视为普通重构。
 
-导出不是原子替换：没有临时文件、校验后 rename 或旧文件备份。进程中断和磁盘错误可能留下不完整文件；生产流水线应在外层增加临时输出、反序列化校验和原子发布。
+### 4.2 项目绑定、发布与失败检查点
+
+目录批量 `ExportAllMobaTimelines` 只刷新时间线产物。项目专用的 [`MobaActionTimelineBatch.ApplyManifest`](../../../Unity/Packages/com.abilitykit.demo.moba.editor/Editor/Moba/MobaActionTimelineBatch.cs) 是另一入口：从已审阅的清单重导去重后的源，编译并比对现有事件，检查阶段映射与输入文件后，才改写 Flow 阶段引用、保存资产，并更新清单指定的 showcase 源。随后调用 `MobaSkillPipelineExporter.Apply` 和 `Check` 发布并比对生产 Flow 的全量产物，不是单技能发布，也不代替 Luban 或 Trigger 发布。日常发布入口和依赖顺序沿用 [MOBA 技能管线](../../MobaSkillPipeline.md#发布顺序)。
+
+| 失败位置 | 已发生的写入与排查重点 |
+| --- | --- |
+| 编辑源已保存，分层校验失败 | 源 JSON 已更新；校验失败不开始写当前源的分层产物，旧文件可能仍在。 |
+| 分层文件写入失败 | 两份 DTO 先通过分层检查，再顺序写逻辑、表现；没有临时替换或回滚。失败目标可能不完整，第二份出错时第一份可能已更新。 |
+| 目录批量或清单重导中断 | 已处理源的写入保留；未处理项不会刷新。若清单在映射校验时被拒绝，本次尚未写 Flow 阶段引用，但导出文件可能已更新。 |
+| 清单在保存、showcase 写入或发布阶段中断 | Flow 资产、部分 showcase 源和部分发布产物可能已写。末尾 `Check` 仅比对，不回滚前面的写入；`finally` 恢复的是当前编辑器选中项，不是文件。 |
+
+失败后按层检查版本控制差异：源时间线、两侧产物、Flow 资产与 showcase 源、Unity/Console 发布产物。先确认哪一步完成再重跑，不以文件存在、资源刷新或清单已校验推断整批成功。
 
 ## 5. 公共播放器的真实语义
 
@@ -116,9 +126,9 @@ flowchart TD
     Fire --> Mark[Mark key as fired]
 ```
 
-`TimelinePlayer.Update` 先把负 delta 钳为零，再推进时间并全量扫描。所有满足 `clip.start <= Time + epsilon` 的未触发 clip 都会在当前 tick 触发，因此大步长会补触发跨过的 clip。
+对于正常有限时间，`TimelinePlayer.Update` 将负 delta 钳为零，再推进时间并全量扫描。所有满足 `clip.start <= Time + 1e-6f` 且未按 key 消费的 Clip 都会在当前 tick 尝试触发，因此大步长会扫到跨过的 Clip。这是对各 Clip 的一次性扫描，不是 Triggering 扁平周期调度的补跑。helper 不校验 `NaN` 或无穷时间，调用方应约束输入。
 
-公共播放器只识别 `AbilityKit.ActionEditorImpl.TriggerLog` 或以 `.TriggerLog` 结尾的类型。未知类型、null sink 和不匹配类型都不会输出事件，但仍会被标记 fired，不会在注册 sink 或能力后重试。
+公共播放器只识别以 `.TriggerLog` 结尾的类型（区分大小写），读取字符串参数 `log` 并以当前播放时间调用 sink，不传 Clip 的原定开始时间。未知类型或空 sink 不输出事件，但仍会标记 fired。sink 抛错时，本 Tick 扫描中断：时间已推进，前面成功消费的 Clip 保留，当前失败 Clip 未标记，之后的 `Update` 可再次尝试；这不保证回调副作用只发生一次。
 
 播放器不读取 asset length 来完成或停止；View 示例在外部比较 `Time >= asset.length` 并选择 reset。`length`、blendIn、blendOut 和 clip length 在公共播放算法中均不参与计算。
 
@@ -174,13 +184,17 @@ asset length 的完成语义属于 Ability phase，不属于公共播放器。�
 | 环节 | 当前失败语义 |
 |------|--------------|
 | 文件读取 | IO 异常直接传播 |
-| JSON 解析 | 空字符串返回 null；格式异常直接传播 |
+| JSON 解析 | 兼容入口遇空字符串返回 null，严格加载将空 DTO 判为不匹配；反序列化异常直接传播 |
 | 分层校验 | `LoadForRuntime` 拒绝错误版本、运行侧或不合法的活动 Clip；逻辑编译和表现资源解析另有失败边界 |
-| 公共 sink | 回调异常直接传播 |
+| 公共 sink | 回调异常直接传播，失败 Clip 未标记 fired；时间与已消费 Clip 不回滚 |
 | MOBA handler/sink | 异常直接传播 |
-| 未知/不支持 clip | 静默跳过并标记 fired |
+| 未知/不支持 clip | 公共播放器与独立 MOBA 播放器可跳过并标记 fired；正式 MOBA 逻辑编译另有准入，不能套用静默跳过 |
 | handler 返回 false | MOBA 播放器仍标记 fired，不会自动重试 |
 | phase error | Pipeline error 路径处理，但已产生副作用不回滚 |
+
+2026-11-27 在 Windows / .NET 10 Debug 原样执行包内示例，并通过 7 项本地契约探针，覆盖先校验再分层、参数复制、严格加载与 DTO 校验的差别、缺字段与显式空集合、Clip 顺序与重置、未知类型与 key 碰撞，以及 sink 异常后的部分进度。未复跑 Unity、MOBA 发布与表现链或完整门禁；本地探针不是正式回归套件。
+
+同日对编辑源写入、两类 MOBA 导出菜单、清单批处理和发布失败点做静态核校。未执行菜单、磁盘失败注入或生产发布，不扩大下列历史单选导出证据的覆盖范围。
 
 2026-11-25 本地 `.NET` 的 `MobaActionTimelineCompilerTests` 12/12 通过，覆盖分层与错侧拒载、逻辑编译、表现恢复等；[ActionSchema 完整示例](../../../Unity/Packages/com.abilitykit.actionschema/Documentation~/README.md#完整示例)原样通过分层、序列化与严格加载。它们不执行 Unity 导出菜单、双文件写入或正式发布，也不是公共播放器专项 suite。
 
@@ -210,6 +224,6 @@ ActionTimeline 的生产分层路径可复用版本 1 和严格加载；临时�
 
 ---
 
-文档类型：Canonical 设计 | 事实基线：旧播放器章节 2026-08-17；分层导出和消费章节 2026-11-25 | 证据等级：E0 源码、局部 E3（.NET 与隔离 Unity 导出）；未新增 E4/E5。
+文档类型：Canonical 设计 | 事实基线：公共分层、加载与播放 2026-11-27；项目运行和隔离 Unity 导出证据保留原日期 | 证据等级：E0 源码、局部 E3；未新增 E4/E5。
 
-*文档版本：v3.1 | 最后更新：2026-08-17*
+*文档版本：v3.3 | 最后更新：2026-11-27*

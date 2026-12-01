@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Generic;
 using AbilityKit.Core.Pooling;
 
@@ -85,12 +86,21 @@ namespace AbilityKit.Battle.SearchTarget
             maxSize: 512,
             collectionCheck: false);
 
+        /// <summary>
+        /// 租用不含扩展数据和能力引用的上下文；由调用方释放或归还。
+        /// </summary>
         public static SearchContext RentContext()
         {
             return ContextPool.Get();
         }
 
-        public static void Release(SearchContext context)
+        /// <summary>
+        /// 清空并归还活跃的池化上下文；忽略空引用与非池化实例。
+        /// </summary>
+        /// <remarks>
+        /// 实例尚未重新租出时，重复归还无效；不得使用旧引用归还下一次租约。
+        /// </remarks>
+        public static void Release(SearchContext? context)
         {
             if (context == null || !context.TryBeginPoolRelease()) return;
             ContextPool.Release(context);
@@ -105,9 +115,12 @@ namespace AbilityKit.Battle.SearchTarget
         }
 
         /// <summary>
-        /// 归还当前结果并断开已取得的视图；空引用被忽略，不得再次使用已归还的对象引用。
+        /// 归还当前结果并断开已取得的视图；忽略空引用。
         /// </summary>
-        public static void Release(SearchResult result)
+        /// <remarks>
+        /// 实例尚未重新租出时，重复归还无效；不得使用旧引用归还下一次租约。
+        /// </remarks>
+        public static void Release(SearchResult? result)
         {
             if (result == null || !result.TryBeginPoolRelease()) return;
             ResultPool.Release(result);
@@ -118,7 +131,7 @@ namespace AbilityKit.Battle.SearchTarget
             return HitListPool.Get();
         }
 
-        internal static void ReleaseHitList(List<SearchHit> list)
+        internal static void ReleaseHitList(List<SearchHit>? list)
         {
             if (list == null) return;
             HitListPool.Release(list);
@@ -129,7 +142,7 @@ namespace AbilityKit.Battle.SearchTarget
             return EntityIdListPool.Get();
         }
 
-        internal static void ReleaseEntityIdList(List<EntityId> list)
+        internal static void ReleaseEntityIdList(List<EntityId>? list)
         {
             if (list == null) return;
             EntityIdListPool.Release(list);
@@ -140,7 +153,7 @@ namespace AbilityKit.Battle.SearchTarget
             return RuleListPool.Get();
         }
 
-        internal static void ReleaseRuleList(List<ITargetRule> list)
+        internal static void ReleaseRuleList(List<ITargetRule>? list)
         {
             if (list == null) return;
             RuleListPool.Release(list);
@@ -151,7 +164,7 @@ namespace AbilityKit.Battle.SearchTarget
             return OrderListPool.Get();
         }
 
-        internal static void ReleaseOrderList(List<SearchOrder> list)
+        internal static void ReleaseOrderList(List<SearchOrder>? list)
         {
             if (list == null) return;
             OrderListPool.Release(list);
@@ -162,7 +175,7 @@ namespace AbilityKit.Battle.SearchTarget
             return EntityKeySetPool.Get();
         }
 
-        internal static void ReleaseEntityKeySet(HashSet<ulong> set)
+        internal static void ReleaseEntityKeySet(HashSet<ulong>? set)
         {
             if (set == null) return;
             EntityKeySetPool.Release(set);
@@ -173,7 +186,7 @@ namespace AbilityKit.Battle.SearchTarget
             return ScoreBufferPool.Get();
         }
 
-        internal static void ReleaseScoreBuffer(SearchScoreBuffer buffer)
+        internal static void ReleaseScoreBuffer(SearchScoreBuffer? buffer)
         {
             if (buffer == null) return;
             ScoreBufferPool.Release(buffer);
@@ -186,7 +199,7 @@ namespace AbilityKit.Battle.SearchTarget
             return buffer;
         }
 
-        internal static void ReleaseHitBuffer(SearchHitBuffer buffer)
+        internal static void ReleaseHitBuffer(SearchHitBuffer? buffer)
         {
             if (buffer == null) return;
             HitBufferPool.Release(buffer);

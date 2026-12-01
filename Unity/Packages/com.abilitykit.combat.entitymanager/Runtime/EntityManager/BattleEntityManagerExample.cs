@@ -1,7 +1,13 @@
 namespace AbilityKit.Ability.Battle.EntityManager
 {
+    /// <summary>
+    /// 展示如何登记实体、设置分类键并移除实体；不参与运行时装配。
+    /// </summary>
     public static class BattleEntityManagerExample
     {
+        /// <summary>
+        /// 示例使用的阵营分类。
+        /// </summary>
         private enum ExampleFaction
         {
             Neutral = 0,
@@ -9,6 +15,9 @@ namespace AbilityKit.Ability.Battle.EntityManager
             B = 2
         }
 
+        /// <summary>
+        /// 示例使用的实体种类分类。
+        /// </summary>
         private enum ExampleKind
         {
             Unknown = 0,
@@ -16,6 +25,9 @@ namespace AbilityKit.Ability.Battle.EntityManager
             Monster = 2
         }
 
+        /// <summary>
+        /// 使用独立的管理器演示单键和多键索引的基本操作。
+        /// </summary>
         public static void Run()
         {
             var mgr = new BattleEntityManager<int>();

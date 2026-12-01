@@ -1,9 +1,11 @@
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.StateMachine;
+using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Deterministic;
 using AbilityKit.Game.Battle.Agent;
+using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Protocol.Room;
 using Xunit;
 
@@ -45,22 +47,85 @@ public sealed class MobaCharacterHfsmGatewayPayloadTests
         Assert.True(materialized.IsFullSnapshot);
         Assert.Equal(new byte[] { 31, 37 }, materialized.Payload);
         Assert.Equal(43, materialized.Frame);
+    }
+
+    [Fact]
+    public void FixedBaselineDeltaPreservesCompressedHfsmProjectionAndCueBaseline()
+    {
+        const ulong worldId = 17;
+        var generation = Guid.NewGuid();
+        var state = new MobaAuthoritativeSnapshotState();
+        var admission = new MobaSnapshotAdmission();
+        admission.Reset(worldId);
+
+        var fullWire = new WireStateSyncSnapshotPush
+        {
+            WorldId = worldId,
+            Frame = 43,
+            IsFullSnapshot = true,
+            SchemaVersion = FixedBaselineStateSyncProtocol.SchemaVersion,
+            PayloadOpCode = MobaCharacterHfsmRollbackProvider.DefaultKey,
+            Payload = FixedBaselineStateSyncProtocol.Encode(generation, 1, 0, 2, new byte[] { 31, 37 })
+        };
+        var full = GatewayStateSyncSnapshotDecoder.Decode(WireRoomGatewayBinary.Serialize(in fullWire));
+        Assert.Equal(MobaSnapshotAdmissionStatus.Accepted, state.PrepareFixed(in full, out var baseline));
+        Assert.True(admission.CheckFixed(in full).Accepted);
+        state.CommitFixed(in full, in baseline);
+        Assert.True(admission.CommitFixed(in full).Accepted);
 
         var compressed = MobaCharacterHfsmWireCodec.Encode(new byte[1024], out var opCode);
         Assert.Equal(MobaCharacterHfsmWireCodec.CompressedOpCode, opCode);
+        var cues = MobaPresentationCueSnapshotCodec.Serialize(Array.Empty<MobaPresentationCueSnapshotEntry>());
+        var carrier = MobaStateSyncCuePayloadCodec.Encode(
+            opCode, MobaCharacterHfsmWireCodec.CompressedSchemaVersion, compressed, cues);
         var compressedWire = new WireStateSyncSnapshotPush
         {
-            WorldId = 17, Frame = 44, IsFullSnapshot = false, SchemaVersion = MobaCharacterHfsmWireCodec.CompressedSchemaVersion,
-            PayloadOpCode = opCode, Payload = compressed
+            WorldId = worldId,
+            Frame = 44,
+            IsFullSnapshot = false,
+            SchemaVersion = FixedBaselineStateSyncProtocol.SchemaVersion,
+            PayloadOpCode = MobaStateSyncCuePayloadCodec.OpCode,
+            Payload = FixedBaselineStateSyncProtocol.Encode(
+                generation, 2, 1, MobaStateSyncCuePayloadCodec.CarrierSchemaVersion, carrier)
         };
-        var encoded = WireRoomGatewayBinary.Serialize(in compressedWire);
-        var decodedCompressed = WireRoomGatewayBinary.Deserialize<WireStateSyncSnapshotPush>(encoded);
-        var compressedGateway = GatewayRoomResponseMapper.ToGatewaySnapshot(in decodedCompressed);
-        materialized = state.Apply(in compressedGateway);
+        var compressedGateway = GatewayStateSyncSnapshotDecoder.Decode(WireRoomGatewayBinary.Serialize(in compressedWire));
+        Assert.True(compressedGateway.UsesFixedBaseline);
+        Assert.Equal(generation, compressedGateway.StateStreamGeneration);
+        Assert.Equal(2L, compressedGateway.SnapshotId);
+        Assert.Equal(1L, compressedGateway.BaseSnapshotId);
+        Assert.Equal(cues, compressedGateway.PresentationCueBaseline);
+        Assert.Equal(MobaSnapshotAdmissionStatus.Accepted, state.PrepareFixed(in compressedGateway, out var materialized));
+        Assert.True(admission.CheckFixed(in compressedGateway).Accepted);
+
+        Assert.True(materialized.IsFullSnapshot);
         Assert.Equal(MobaCharacterHfsmWireCodec.CompressedSchemaVersion, materialized.SchemaVersion);
         Assert.Equal(opCode, materialized.PayloadOpCode);
         Assert.Equal(compressed, materialized.Payload);
         Assert.Equal(44, materialized.Frame);
+        state.CommitFixed(in compressedGateway, in materialized);
+        Assert.Equal(44, admission.CommitFixed(in compressedGateway).LastAcceptedFrame);
+    }
+
+    [Fact]
+    public void SnapshotWithBareCompressedProjectionCannotEstablishFixedBaseline()
+    {
+        var compressed = MobaCharacterHfsmWireCodec.Encode(new byte[1024], out var opCode);
+        Assert.Equal(MobaCharacterHfsmWireCodec.CompressedOpCode, opCode);
+        var wire = new WireStateSyncSnapshotPush
+        {
+            WorldId = 17,
+            Frame = 42,
+            IsFullSnapshot = true,
+            SchemaVersion = MobaCharacterHfsmWireCodec.CompressedSchemaVersion,
+            PayloadOpCode = opCode,
+            Payload = compressed
+        };
+        var snapshot = GatewayStateSyncSnapshotDecoder.Decode(WireRoomGatewayBinary.Serialize(in wire));
+        var state = new MobaAuthoritativeSnapshotState();
+
+        Assert.True(snapshot.UsesFixedBaseline);
+        Assert.Equal(MobaSnapshotAdmissionStatus.BaselineRequired, state.PrepareFixed(in snapshot, out _));
+        Assert.False(state.HasFixedStream);
     }
 
     [Fact]

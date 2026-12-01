@@ -32,10 +32,20 @@ namespace AbilityKit.Game.Flow
             return _loadouts.TryFind(res, playerId, out loadout);
         }
 
-        public int ResolveSkillButtonCount(in BattlePlayerLoadout loadout)
+        public int ResolveSkillButtonCount(in BattlePlayerLoadout loadout) => ResolveSlots(loadout).Count;
+
+        public IReadOnlyList<int> ResolveSlots(in BattlePlayerLoadout loadout)
         {
             var activeCount = loadout.SkillIds != null ? loadout.SkillIds.Length : 0;
-            return loadout.BasicAttackSkillId > 0 ? activeCount + 1 : activeCount;
+            var slots = new List<int>();
+            for (var index = 0; index < activeCount; index++)
+                if (loadout.SkillIds[index] > 0) slots.Add(index + 1);
+            if (loadout.BasicAttackSkillId > 0) slots.Add(activeCount + 1);
+            var extra = _templates.GetAdditionalSkillSlots(loadout.HeroId);
+            for (var index = 0; index + 1 < extra.Count; index += 2)
+                if (extra[index] > activeCount && extra[index + 1] > 0 && !slots.Contains(extra[index])) slots.Add(extra[index]);
+            slots.Sort();
+            return slots;
         }
 
         public bool TryResolveSkill(
@@ -64,7 +74,7 @@ namespace AbilityKit.Game.Flow
         public bool TryResolveBasicAttackRange(int skillId, IReadOnlyDictionary<int, int> skillLevels, out float range)
             => _templates.TryResolveBasicAttackRange(skillId, skillLevels, out range);
 
-        public static bool TryResolveSkillId(in BattlePlayerLoadout loadout, int slot, out int skillId)
+        public bool TryResolveSkillId(in BattlePlayerLoadout loadout, int slot, out int skillId)
         {
             skillId = 0;
             if (slot <= 0) return false;
@@ -83,6 +93,13 @@ namespace AbilityKit.Game.Flow
                 return true;
             }
 
+            var extra = _templates.GetAdditionalSkillSlots(loadout.HeroId);
+            for (var index = 0; index + 1 < extra.Count; index += 2)
+                if (extra[index] == slot)
+                {
+                    skillId = extra[index + 1];
+                    return skillId > 0;
+                }
             return false;
         }
     }

@@ -16,12 +16,20 @@ namespace AbilityKit.Combat.Projectile
         /// </summary>
         public const int DefaultKey = 12001;
 
-        private readonly IProjectileService _projectiles;
+        private readonly IProjectileRollbackState _projectiles;
 
         /// <summary>
         /// 关联世界所属的投射物服务，不接管服务的帧驱动或释放职责。
         /// </summary>
         public ProjectileRollbackProvider(IProjectileService projectiles)
+            : this((IProjectileRollbackState)projectiles)
+        {
+        }
+
+        /// <summary>
+        /// 使用完整帧回滚端口，不依赖玩法命令、通知或宿主驱动。
+        /// </summary>
+        public ProjectileRollbackProvider(IProjectileRollbackState projectiles)
         {
             _projectiles = projectiles ?? throw new ArgumentNullException(nameof(projectiles));
         }

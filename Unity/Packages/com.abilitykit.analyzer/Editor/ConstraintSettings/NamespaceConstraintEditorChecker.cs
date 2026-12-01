@@ -17,7 +17,7 @@ namespace AbilityKit.Analyzer.Editor
         /// <summary>
         /// 手动触发检查，可在菜单中调用
         /// </summary>
-        [MenuItem("Tools/AbilityKit/Framework/Analyzer/检查命名空间约束")]
+        [MenuItem("Tools/AbilityKit/框架/分析器/检查命名空间约束")]
         public static void CheckConstraints()
         {
             var violations = CheckAllAssemblies();

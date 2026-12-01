@@ -308,7 +308,7 @@ namespace AbilityKit.BehaviorTree.Editor.Tests
 
             Assert.That(openMethod, Is.Not.Null);
             Assert.That(menu, Is.Not.Null);
-            Assert.That(menu.menuItem, Is.EqualTo(AuthoringHubWindow.MainMenuPath));
+            Assert.That(menu.menuItem, Is.EqualTo("Tools/AbilityKit/框架/行为树/编辑器"));
             Assert.That(
                 typeof(AuthoringAsset).GetCustomAttributes(typeof(CreateAssetMenuAttribute), false),
                 Is.Empty);

@@ -7,6 +7,7 @@ using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Scenario;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Smoke;
@@ -15,7 +16,9 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 public sealed class BattleScenarioRegressionTests
 {
     [Theory]
-    [InlineData("", 1)]
+    [InlineData("Smoke", 1)]
+    [InlineData("SkillAcceptance", 1)]
+    [InlineData("Prediction", 1)]
     [InlineData("SkillPresentation", 28)]
     [Trait("Gate", "BattleScenario")]
     public void CommittedFlows_AllPass(string subdirectory, int minimumCases)
@@ -29,6 +32,56 @@ public sealed class BattleScenarioRegressionTests
             "有 " + failed.Count + " 个流程失败:\n" + string.Join("\n", failed.Select(c => c.CaseId + ": " + c.Summary)));
     }
 
+    [Fact]
+    [Trait("Gate", "BattleScenario")]
+    public void JinxWPassesTerrainAndAppliesDamageAndSlowOnce()
+    {
+        var scenario = BattleScenarioCompiler.CompileFile(
+            Path.Combine(ResolveFlowsDir(), "SkillPresentation", "jinx", "jinx-w-through-terrain.battlescenario"));
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario);
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+
+        var cast = Assert.Single(outcome.TraceNodes, node => node.Kind == "SkillCast" && node.ConfigId == 30020201);
+        var hit = Assert.Single(outcome.TraceNodes, node => node.Kind == "ProjectileHit" && node.ConfigId == 32020203);
+        Assert.True(hit.Frame > cast.Frame, "The bolt must travel after the cast rather than damage directly.");
+    }
+
+    [Theory]
+    [InlineData("far-side", 4.75f, -6f)]
+    [InlineData("thin-wall", 4f, -6f)]
+    [InlineData("lateral", 4f, -6.75f)]
+    [Trait("Gate", "BattleScenario")]
+    public void SummonerFlashCommitsOnlyTheSafePosition(string geometry, float expectedX, float expectedZ)
+    {
+        var source = BattleScenarioCompiler.CompileFile(
+            Path.Combine(ResolveFlowsDir(), "SkillPresentation", "summoner", "summoner-flash-nearest-landing.battlescenario"));
+        var scenario = geometry == "far-side" ? source : new TestScenario
+        {
+            CaseId = "summoner-flash-" + geometry,
+            Execution = source.Execution,
+            Actors = source.Actors,
+            Timeline = source.Timeline,
+            Obstacles = new[] { geometry == "thin-wall"
+                ? new TestObstacle { Id = geometry, Position = new TestVector3(2, 0, -6), Size = new TestVector3(1, 4, 8) }
+                : new TestObstacle { Id = geometry, Position = new TestVector3(4, 0, -5.75f), Size = new TestVector3(3, 4, 1) } },
+        };
+        var origin = new Vec3(0f, 0f, -6f);
+        var moved = false;
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario, (world, _) =>
+        {
+            Assert.True(world.TryGetActorId("caster", out var caster));
+            var position = world.GetActorPosition(caster);
+            if (!moved && position.Equals(origin)) return;
+            moved = true;
+            Assert.InRange(position.X, expectedX - .01f, expectedX + .01f);
+            Assert.Equal(0f, position.Y, .01f);
+            Assert.InRange(position.Z, expectedZ - .01f, expectedZ + .01f);
+        });
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        Assert.Single(outcome.TraceNodes, node => node.Kind == "SkillCast" && node.ConfigId == 6001);
+        Assert.True(moved, "Flash must move on the first observed changed tick without an intermediate position.");
+    }
+
     [Theory]
     [InlineData("jinx-r-long-hit", 90f, 95f)]
     [InlineData("jinx-r-miss", 93f, 95f)]
@@ -38,7 +91,7 @@ public sealed class BattleScenarioRegressionTests
     {
         const int rocketTemplateId = 32020403;
         var scenario = BattleScenarioCompiler.CompileFile(
-            Path.Combine(ResolveFlowsDir(), "SkillPresentation", caseId + ".battlescenario"));
+            Path.Combine(ResolveFlowsDir(), "SkillPresentation", "jinx", caseId + ".battlescenario"));
         var active = new List<ProjectileRuntimeState>();
         ProjectileId? rocketId = null;
         var removed = false;
@@ -74,7 +127,7 @@ public sealed class BattleScenarioRegressionTests
     {
         const int trapLaunchEffectId = 30010301;
         var scenario = BattleScenarioCompiler.CompileFile(
-            Path.Combine(ResolveFlowsDir(), "SkillPresentation", "jhin-e-charges.battlescenario"));
+            Path.Combine(ResolveFlowsDir(), "SkillPresentation", "jhin", "jhin-e-charges.battlescenario"));
         var tickRate = scenario.ResolveExecution().TickRate;
         var rejectedInputMs = new[] { 2400, 5200, 18300, 21200, 36300 };
         var rejectionIndex = 0;

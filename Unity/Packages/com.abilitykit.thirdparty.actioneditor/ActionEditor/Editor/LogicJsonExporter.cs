@@ -12,7 +12,7 @@ namespace NBC.ActionEditor
         private const string MobaTimelineFolder =
             "Packages/com.abilitykit.demo.moba.view.runtime/Resources/moba/action_timeline";
 
-        [MenuItem("Tools/AbilityKit/Demos/Moba/ActionEditor/Export Selected Timeline")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/时间轴/导出所选时间轴")]
         public static void ExportSelectedTimeline()
         {
             if (!(Selection.activeObject is TextAsset textAsset))
@@ -21,7 +21,7 @@ namespace NBC.ActionEditor
             AssetDatabase.Refresh();
         }
 
-        [MenuItem("Tools/AbilityKit/Demos/Moba/ActionEditor/Export All MOBA Timelines")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/时间轴/导出全部 MOBA 时间轴")]
         public static void ExportAllMobaTimelines()
         {
             var count = 0;

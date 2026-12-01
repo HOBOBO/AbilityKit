@@ -66,7 +66,15 @@ namespace AbilityKit.Game.Flow
         private bool ShowPredictionViewCore(string instanceId, Vector3 worldOffset,
             BattleProjectionViewCapabilities capabilities, bool allowOverlap)
         {
-            if (_plan.UsesStateSyncAuthority) return false;
+            if (_plan.UsesStateSyncAuthority)
+            {
+                if (capabilities != BattleProjectionViewCapabilities.Actors ||
+                    (!allowOverlap && (HasActiveBattleView() || ProjectionViewCount > 0) && worldOffset == Vector3.zero))
+                    return false;
+                var source = CreateHostedStateSyncPredictionProjectionSource();
+                return source != null && _runtime.Presentation.AddProjectionView(instanceId, BattleProjectionViewRole.Prediction,
+                    source, _ctx, _flow, worldOffset, DestroyEntityTree, capabilities);
+            }
             if (!_plan.Authority.EnableClientPrediction ||
                 _runtime.Simulation.RemoteDriven.World == null ||
                 _runtime.Simulation.RemoteDriven.Capabilities.ProjectionProducer == null ||
@@ -78,6 +86,20 @@ namespace AbilityKit.Game.Flow
                 instanceId, BattleProjectionViewRole.Prediction,
                 new RemoteDrivenProjectionViewSource(_runtime.Simulation, _ctx.RuntimeWorldId),
                 _ctx, _flow, worldOffset, DestroyEntityTree, capabilities);
+        }
+
+        /// <summary>
+        /// 本地预测对照与录制只读当前会话已发布的候选；换代后旧投影不跟随新会话。
+        /// </summary>
+        internal BattleWorldProjectionViewSource CreateHostedStateSyncPredictionProjectionSource()
+        {
+            var hosted = _runtime.Recovery.HostedBattleCast;
+            if (!_plan.UsesStateSyncAuthority || _ctx?.HasRuntimeWorldId != true || hosted == null) return null;
+            return new BattleWorldProjectionViewSource(_ctx.RuntimeWorldId,
+                () => ReferenceEquals(_runtime.Recovery.HostedBattleCast, hosted)
+                    ? (hosted.PublishedWorld as LocalStateSyncBattleCastWorld)?.ProjectionWorld : null,
+                () => hosted.PublishedTick,
+                () => (hosted.PublishedWorld as LocalStateSyncBattleCastWorld)?.ResolveViewProjection(_runtime.Recovery.ResolveCommittedProjection));
         }
 
         public bool HidePredictionView(string instanceId) =>

@@ -42,9 +42,10 @@ public static class AcceptanceVerifier
         string? expectationPath = null,
         string? traceJsonlPath = null,
         string? summaryJsonPath = null,
-        MobaAcceptanceTraceEvidence? traceEvidence = null)
+        MobaAcceptanceTraceEvidence? traceEvidence = null,
+        Action<bool, int, int?>? reportTraceFailure = null)
     {
-        return VerifyCore(expectation, records, observations, expectationPath, traceJsonlPath, summaryJsonPath, traceEvidence);
+        return VerifyCore(expectation, records, observations, expectationPath, traceJsonlPath, summaryJsonPath, traceEvidence, reportTraceFailure);
     }
 
     private static MobaAcceptanceSummary VerifyCore(
@@ -54,7 +55,8 @@ public static class AcceptanceVerifier
         string? expectationPath,
         string? traceJsonlPath,
         string? summaryJsonPath,
-        MobaAcceptanceTraceEvidence? traceEvidence)
+        MobaAcceptanceTraceEvidence? traceEvidence,
+        Action<bool, int, int?>? reportTraceFailure = null)
     {
         ArgumentNullException.ThrowIfNull(expectation);
         ArgumentNullException.ThrowIfNull(records);
@@ -62,9 +64,10 @@ public static class AcceptanceVerifier
         var effectId = expectation.config != null ? expectation.config.effectId : 0;
         var skillId = expectation.config != null ? expectation.config.skillId : 0;
         var effectRootId = FindRootId(records, "EffectExecution", effectId);
-        var coverage = BuildCoverage(expectation, records, effectRootId, observations, observations is not null);
-        coverage.forbiddenTraceEvidenceInsufficient |= coverage.forbiddenTraceNodeCount > 0
-            && !MobaAcceptanceTraceEvidence.CanProveAbsence(traceEvidence, records.Length);
+        var absenceVerified = MobaAcceptanceTraceEvidence.CanProveAbsence(traceEvidence, records.Length);
+        var coverage = BuildCoverage(expectation, records, effectRootId, observations, observations is not null,
+            absenceVerified, reportTraceFailure);
+        coverage.forbiddenTraceEvidenceInsufficient |= coverage.forbiddenTraceNodeCount > 0 && !absenceVerified;
         coverage.allForbiddenTraceNodesAbsent &= !coverage.forbiddenTraceEvidenceInsufficient;
         var passed = coverage.allRequiredTraceNodesMatched
                      && coverage.allForbiddenTraceNodesAbsent
@@ -141,7 +144,8 @@ public static class AcceptanceVerifier
 
     private static MobaAcceptanceCoverageSummary BuildCoverage(
         MobaAcceptanceExpectation expectation, MobaAcceptanceTraceRecord[] records, long effectRootId,
-        AcceptanceObservations? observations, bool evaluateObservations)
+        AcceptanceObservations? observations, bool evaluateObservations, bool absenceVerified,
+        Action<bool, int, int?>? reportTraceFailure)
     {
         var required = expectation.mustContain;
         var forbidden = expectation.mustNotContain;
@@ -167,7 +171,11 @@ public static class AcceptanceVerifier
                 var count = Count(records, item.kind, item.configId, item.underEffectId > 0 ? effectRootId : 0);
                 var minCount = item.minCount > 0 ? item.minCount : 1;
                 if (count >= minCount && (item.maxCount <= 0 || count <= item.maxCount)) coverage.matchedExpectedTraceNodeCount++;
-                else missingTraceNodes.Add(FormatTraceExpectation(item, count));
+                else
+                {
+                    missingTraceNodes.Add(FormatTraceExpectation(item, count));
+                    reportTraceFailure?.Invoke(false, i, count);
+                }
             }
         }
 
@@ -179,7 +187,13 @@ public static class AcceptanceVerifier
                 var item = forbidden[i];
                 var count = MobaAcceptanceForbiddenTrace.Count(records, item, out var scopeFound);
                 coverage.forbiddenTraceEvidenceInsufficient |= !scopeFound;
-                if (count > 0) unexpectedTraceNodes.Add(FormatTraceExpectation(item, count));
+                if (count > 0)
+                {
+                    unexpectedTraceNodes.Add(FormatTraceExpectation(item, count));
+                    reportTraceFailure?.Invoke(true, i, count);
+                }
+                else if (!scopeFound || !absenceVerified)
+                    reportTraceFailure?.Invoke(true, i, null);
             }
         }
 

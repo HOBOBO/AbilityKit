@@ -1,6 +1,8 @@
 using MemoryPack;
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Continuous;
@@ -44,7 +46,48 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
 
         public string Name => "Buff";
 
+        /// <summary>
+        /// 导出排序后的 Buff 状态，将不属于字段的对齐填充统一为零，保留 v2 的记录布局。
+        /// </summary>
         public byte[] ExportState(FrameIndex frame)
+        {
+            var entries = CaptureEntries();
+            Array.Sort(entries, CompareEntries);
+            return SerializeCanonicalEntries(entries);
+        }
+
+        /// <summary>
+        /// 在序列化前就地清理导出专用数组的对齐填充，不改动任何 Buff 字段。
+        /// </summary>
+        internal static byte[] SerializeCanonicalEntries(MobaBuffStateRecoveryEntry[] entries)
+        {
+            if (entries.Length != 0)
+            {
+                /*
+                 * MemoryPack 按原始内存写入 v2 的非托管记录。当前字段顺序只有两处可能留空：
+                 * SkillRuntimeGeneration 与下一个 long 之间，以及最后一个 bool 之后。
+                 * 用托管字段的实际偏移计算范围，不把某个平台的字段对齐写死。
+                 */
+                ref var first = ref entries[0];
+                ref var start = ref Unsafe.As<MobaBuffStateRecoveryEntry, byte>(ref first);
+                int generationEnd = (int)Unsafe.ByteOffset(ref start,
+                    ref Unsafe.As<int, byte>(ref Unsafe.AsRef(in first.SkillRuntimeGeneration))) + sizeof(int);
+                int rootStart = (int)Unsafe.ByteOffset(ref start,
+                    ref Unsafe.As<long, byte>(ref Unsafe.AsRef(in first.SkillRuntimeRootContextId)));
+                int continuousEnd = (int)Unsafe.ByteOffset(ref start,
+                    ref Unsafe.As<bool, byte>(ref Unsafe.AsRef(in first.HasContinuous))) + sizeof(bool);
+                int stride = Unsafe.SizeOf<MobaBuffStateRecoveryEntry>();
+                var bytes = MemoryMarshal.AsBytes(entries.AsSpan());
+                for (int offset = 0; offset < bytes.Length; offset += stride)
+                {
+                    bytes.Slice(offset + generationEnd, rootStart - generationEnd).Clear();
+                    bytes.Slice(offset + continuousEnd, stride - continuousEnd).Clear();
+                }
+            }
+            return MemoryPackSerializer.Serialize(new MobaBuffStateRecoveryPayload(CurrentPayloadVersion, entries));
+        }
+
+        private MobaBuffStateRecoveryEntry[] CaptureEntries()
         {
             var entries = new List<MobaBuffStateRecoveryEntry>(16);
             foreach (var kv in _actors.Entries)
@@ -62,8 +105,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
                 }
             }
 
-            entries.Sort(CompareEntries);
-            return MemoryPackSerializer.Serialize(new MobaBuffStateRecoveryPayload(CurrentPayloadVersion, entries.Count == 0 ? Array.Empty<MobaBuffStateRecoveryEntry>() : entries.ToArray()));
+            return entries.ToArray();
         }
 
         public void PrepareRestore(FrameIndex frame, byte[] payload)
@@ -146,7 +188,12 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
                 throw new InvalidOperationException($"Unsupported Buff state payload version. expected={CurrentPayloadVersion} actual={snapshot.Version}.");
             }
 
-            var entries = snapshot.Entries ?? Array.Empty<MobaBuffStateRecoveryEntry>();
+            return ValidateEntries(snapshot.Entries ?? Array.Empty<MobaBuffStateRecoveryEntry>(), targetParentExists);
+        }
+
+        private MobaBuffStateRecoveryEntry[] ValidateEntries(MobaBuffStateRecoveryEntry[] entries,
+            Func<MobaBuffStateRecoveryEntry, bool> targetParentExists)
+        {
             var restoredContextIds = new HashSet<long>();
             var replacedContextIds = new HashSet<long>();
             foreach (var actor in _actors.Entries)

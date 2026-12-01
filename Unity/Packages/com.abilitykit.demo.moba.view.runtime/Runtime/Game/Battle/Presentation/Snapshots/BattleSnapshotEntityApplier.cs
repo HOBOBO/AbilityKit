@@ -175,6 +175,7 @@ namespace AbilityKit.Game.Flow
                 var netId = new BattleNetId(entry.ActorId);
                 if (lookup.TryResolve(world, netId, out var entity) && entity.IsValid)
                 {
+                    ctx.NotifyActorDespawning(entity, entry.Reason);
                     entity.Destroy();
                 }
 

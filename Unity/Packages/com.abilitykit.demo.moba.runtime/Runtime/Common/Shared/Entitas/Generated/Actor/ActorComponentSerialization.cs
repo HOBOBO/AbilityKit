@@ -94,6 +94,8 @@ public static class ActorComponentSerialization {
                 for (var indexActiveSkills = 0; indexActiveSkills < p.ActiveSkills.Length; indexActiveSkills++) {
                     w.Write(p.ActiveSkills[indexActiveSkills] != null);
                     if (p.ActiveSkills[indexActiveSkills] != null) {
+                        w.Write(p.ActiveSkills[indexActiveSkills].Slot);
+                        w.Write(p.ActiveSkills[indexActiveSkills].IsBasicAttack);
                         w.Write(p.ActiveSkills[indexActiveSkills].SkillId);
                         w.Write(p.ActiveSkills[indexActiveSkills].Level);
                         w.Write(p.ActiveSkills[indexActiveSkills].CooldownDurationMs);
@@ -261,6 +263,10 @@ public static class ActorComponentSerialization {
             for (var activeSkillsIndex = 0; activeSkillsIndex < activeSkillsCount; activeSkillsIndex++) {
                 var activeSkillsItem = ReadPresence(r) ? new AbilityKit.Demo.Moba.Components.ActiveSkillRuntime() : null;
                 if (activeSkillsItem != null) {
+                    var activeSkillsItemSlot = r.ReadInt32();
+                    activeSkillsItem.Slot = activeSkillsItemSlot;
+                    var activeSkillsItemIsBasicAttack = r.ReadBoolean();
+                    activeSkillsItem.IsBasicAttack = activeSkillsItemIsBasicAttack;
                     var activeSkillsItemSkillId = r.ReadInt32();
                     activeSkillsItem.SkillId = activeSkillsItemSkillId;
                     var activeSkillsItemLevel = r.ReadInt32();

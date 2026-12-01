@@ -22,7 +22,7 @@ Editor Platform 统一的是**编辑器工程能力**，不统一领域模型、
 
 | 程序集 | 命名空间 | 定位 | 状态 |
 |---|---|---|---|
-| `AbilityKit.Base.Editor` | `AbilityKit.Editor.Framework` | ~~`PlugableWindow`/`WindowBuilder`/`WindowExamples`/`IExporter`~~ | **已退役**（2026-09-07 删除 `Editor/Framework/` 与其兼容测试；唯一消费者 trace 已迁为独立窗口） |
+| `AbilityKit.Base.Editor` | 池监视器与旧标签兼容命名空间 | 对象池只读监视和旧标签资产兼容 | 程序集保留；2026-09-07 退役的是原 `Editor/Framework/` API 与测试。时间线预览归 `AbilityKit.ActionEditorImpl.Editor` |
 | `AbilityKit.Editor.Platform` | `AbilityKit.Editor.Platform.*` | 模块/菜单/面板注册、服务注册、命令、本地化、`EditorExport`/`EditorAtomicFileWriter`、`EditorDocumentSession`、`EditorSourceSync`、`EditorDiagnostic`、用户偏好存储、UI 基元 | **正式底座**，asmdef 零引用（无领域依赖） |
 
 依赖方向固定（与包内 canonical 一致）：
@@ -41,8 +41,8 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 | **Ability（Trigger Authoring 新子系统）** | Platform（部分） | `EditorAtomicFileWriter`、`EditorSourceSync`、`EditorDiagnostic` 适配、`EditorCommandRegistry`、本地化 | **旧导出链完全自造**（见 §4）；不用 `EditorExport` 报告模型、不用 `EditorDocumentSession` |
 | **Trace** | 无（独立窗口） | — | 2026-09-07 已从 `PlugableWindow` 迁为独立 `EditorWindow`，不再依赖 base.editor |
 | **Pipeline** | 无 | — | 全套自造；`PipelineRuntimeDebuggerWindow`（~1794 行 IMGUI）+ 自造 registry/ring buffer |
-| **BattleScenario** | 无 | — | 全套自造；`BattleScenarioCodec` 裸写 JSON、`Stack<string>` 重造 undo |
-| **Protocol Editor** | 无 | — | 全套自造；`_dirty` + `DisplayDialogComplex` 重造文档切换 |
+| **BattleScenario** | Platform | Editor asmdef 显式引用共享平台 | 布局、领域模型、校验和会话语义由领域包维护 |
+| **Protocol Editor** | Platform | 诊断与 UI 基元 | YAML 工作区和编译器桥接由协议工具维护；不依赖 ActionEditor |
 | **Diagnostics / Network SDK / Excel-Sync / demo.*.editor** | 无 | — | 各自独立窗口 |
 
 > 事实校正：包内 canonical §六 曾把 Pipeline Runtime Debugger 列为 Platform 消费者。按当前源码核校，pipeline 的 Editor asmdef 只引用 `AbilityKit.Pipeline`（`Editor/AbilityKit.Pipeline.Editor.asmdef`），其"状态/模型拆分"是包内自造，**并未引用 Editor Platform**。本文以 asmdef 引用为准。
@@ -81,7 +81,7 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 
 ### 5.1 当前实现与风险
 
-`Window/AbilityKit/Hub` **已经存在**。[Hub 窗口](../../../Unity/Packages/com.abilitykit.base.editor/Editor/Platform/UI/EditorHubWindow.cs)只展示显式准入（`showInHub: true`）的模块、菜单和面板，不展示命令注册表。默认不启动反射扫描；展开“迁移清单（只读）”时，[菜单发现](../../../Unity/Packages/com.abilitykit.base.editor/Editor/Platform/UI/EditorMenuItemDiscovery.cs)按 `Window/AbilityKit/`、`Tools/AbilityKit/`、`Assets/AbilityKit/` 前缀发现，过滤校验声明并排除已经准入的路径与 Hub 本身。该清单只列路径供筛选和复制，不执行菜单。此前反射结果可通过 `ExecuteMenuItem` 执行，使写入类工具可能被当作普通窗口打开；此风险已在 Hub 导航层隔离，未改变原 Unity 菜单。
+`Window/AbilityKit/工具中心` 是 Hub 入口。[Hub 窗口](../../../Unity/Packages/com.abilitykit.base.editor/Editor/Platform/UI/EditorHubWindow.cs)只展示显式准入（`showInHub: true`）的模块、菜单和面板，不展示命令注册表。默认不启动反射扫描；展开“迁移清单（只读）”时，[菜单发现](../../../Unity/Packages/com.abilitykit.base.editor/Editor/Platform/UI/EditorMenuItemDiscovery.cs)按 `Window/AbilityKit/`、`Tools/AbilityKit/`、`Assets/AbilityKit/` 前缀发现，过滤校验声明并排除已经准入的路径与 Hub 本身。该清单只列路径供筛选和复制，不执行菜单。此前反射结果可通过 `ExecuteMenuItem` 执行，使写入类工具可能被当作普通窗口打开；此风险已在 Hub 导航层隔离。
 
 首轮在 `Unity/Packages/com.abilitykit.*`（不含第三方）和 `Unity/Assets` 中静态筛查可解析的 `[MenuItem]` 路径，拆开执行与 validate 声明并另计 `Samples~`。以下是清理前的盘点基线，不是实时菜单数：
 
@@ -102,13 +102,15 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 
 | 类别 | 归属与默认可见性 | 入口规则 |
 |---|---|---|
-| 框架正式工具 | 领域包 `Editor/`；共用稳定原语才进 Editor Platform，底座不反向引用领域或 Demo。 | 可全局发现的工作台显式登记到 Hub；需要兼容时保留 `Window/AbilityKit/<领域>` 薄入口。项目无关的独立命令才放 `Tools/AbilityKit/Framework/<领域>`。 |
-| 项目正式 / Demo 工具 | 项目或 `demo.*.editor` 包；随包示例安装器放 `Samples~`，仅在导入样例后服务样例。 | 项目正式工作流进入项目工作台；示例以 `Tools/AbilityKit/Demos/<项目>` 或样例自身入口呈现。不混进框架默认列表，不让框架包反向依赖示例。 |
+| 框架正式工具 | 领域包 `Editor/`；共用稳定原语才进 Editor Platform，底座不反向引用领域或 Demo。 | 可全局发现的工作台显式登记到 Hub；需要兼容时保留 `Window/AbilityKit/<领域>` 薄入口。框架直达入口及项目无关的独立命令使用 `Tools/AbilityKit/框架/<领域>`。 |
+| 项目正式 / Demo 工具 | 项目或 `demo.*.editor` 包；随包示例安装器放 `Samples~`，仅在导入样例后服务样例。 | 项目正式工作流进入项目工作台；示例以 `Tools/AbilityKit/示例/<项目>` 或样例自身入口呈现。不混进框架默认列表，不让框架包反向依赖示例。 |
 | 诊断 / 运行时观察 | 归所属领域 Editor 模块；稳定、有人维护的调试视图可保留。 | 放领域工作台诊断页或显式诊断区，默认只观察。需要启动测试宿主、注入状态或导出时单独标出副作用。 |
 | 批处理 / 内部支撑 | 对应模块拥有执行与结果契约；仓库包装器由 `tools/README.md` 导航。 | `-executeMethod`、门禁步骤、私有辅助 API 不自动变成菜单，不从 UI 或 `Selection` 猜运行参数。 |
 | 临时修补 / 待退役 | 一次性脚本按仓库规范放 `local/tools/<主题>/`；确实依赖 Editor API 的探针在隔离工程使用。 | 不新增常驻菜单、热键、自动初始化或默认 Hub 入口。历史写操作先核对消费者；需要兼容时标明替代入口与退役条件，不复制实现。 |
 
 `Assets/Create/AbilityKit/...`、`GameObject/AbilityKit/...`、`Assets/AbilityKit/...` 分别服务资源创建、场景创建和选中资产操作；可保留相应上下文入口，不机械迁移到 Hub。新增全局窗口和快捷键须说明使用频率与上下文不足之处，并核查冲突；优先在已有工作台加页签，不增加平行工作台。显示名称可本地化，稳定工具标识、批处理方法和兼容映射由所属模块维护，不建手抄全量索引。
+
+AbilityKit 自有工具的可见菜单分类和操作名统一用中文，保留 `AbilityKit` 品牌、Unity 原生根级及 `MOBA`、`HFSM`、`Excel` 等产品名和必要缩写。同一领域只保留一套路径，能在所属模块内共用常量时不另写根路径，例如 `Tools/AbilityKit/示例/MOBA/`。改名不修改稳定工具 ID、快捷键、批处理方法、资产路径或窗口行为；同步路径调用、校验声明与现行使用说明。以下批次中出现的旧英文菜单名用于追溯，当下入口以本节和对应源码为准。
 
 **可见性、启停和写入授权分开。** 若在 Hub 增加「显示示例导航」，应默认关闭并作为个人偏好，只影响已显式登记的示例导航，不改变原菜单、包加载、批处理或正在运行的会话。功能启停由项目工作台负责，已有设置复用同一状态来源；打开或显示入口不得自动启动预览、测试或热重载。写入类操作仍须单独确认，不能以启用示例或诊断作为写入授权。
 
@@ -251,6 +253,16 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 - **保留依赖**：其余 32 个未跟踪脚本不动。英雄迁移和表现修补存在同目录导入，也有本地调用方按文件路径加载迁移脚本；单有历史文档引用不证明它仍在执行。能写生产表、归属未明或仍有引用的存量须逐项复核，不因脚本未跟踪而迁移。
 - **验证（静态）**：归档前后哈希一致、原路径不再存在、归档路径被 Git 忽略；未执行探针、迁移、导出或发布。日常入口不变，见 [MOBA 生产配置说明](../../../LubanConfig/Moba/README.md)。
 
+### 5.22 MOBA 示例与行为树直达菜单
+
+- `Play Skill Scenario` 与 `Preview Skill Scenario` 统一到 `Tools/AbilityKit/Demos/Moba`，执行和启用校验共用新路径；场景预览逻辑不变。
+- 行为树的编辑器和运行时观察统一到 `Tools/AbilityKit/Framework/行为树`。Hub 沿用原模块、贡献 ID 和窗口打开方法，资产创建、导出及校验上下文不变；未发现当前仓库自动化调用旧菜单路径，不留平行直达菜单。
+
+### 5.23 AbilityKit 菜单中文命名
+
+- 现行工具中心为 `Window/AbilityKit/工具中心`，示例为 `Tools/AbilityKit/示例`，行为树直达入口为 `Tools/AbilityKit/框架/行为树`。本次统一自有工具菜单名称，不改 Unity 原生菜单、声明式资产类型名称或窗口界面语言设置。
+- 协议迁移跳转复用协议工作台菜单路径，显式 Hub 贡献和编辑器执行／校验仍对应同一命令；不增设多语言平行菜单。
+
 ## 六、目标架构与收敛顺序（演进计划）
 
 ### 6.1 目标端态
@@ -271,7 +283,8 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 |---|---|
 | Platform 底座 | `Unity/Packages/com.abilitykit.base.editor/Editor/Platform/` |
 | Platform 程序集边界 | `.../Editor/Platform/AbilityKit.Editor.Platform.asmdef` |
-| Legacy 层 | `Unity/Packages/com.abilitykit.base.editor/Editor/Framework/` |
+| 池监视器 | `Unity/Packages/com.abilitykit.base.editor/Editor/PoolExtension/` |
+| 标签管理器及导出 | `Unity/Packages/com.abilitykit.gameplaytags/Editor/GameplayTags/` |
 | BT 接入样例（最完整） | `com.abilitykit.behaviortree/Editor/Bootstrap/EditorModule.cs`、`Authoring/Documents/`、`Export/`、`Synchronization/` |
 | HFSM 平行导出抽象（待收敛） | `com.abilitykit.hfsm/Editor/Export/` |
 | Ability 新旧两代（待收敛） | `com.abilitykit.ability/Editor/Utilities/`（旧导出链）vs `TriggerAuthoring*`（新子系统） |
@@ -306,4 +319,4 @@ AbilityKit.Editor.Platform -X-> 任一领域 Editor/Runtime 程序集
 
 *文档类型：Canonical 设计 + 演进计划 | 事实基线：2026-11-25（§5 入口盘点及局部 EditMode，E0–E3）；其余历史证据不晋级*
 
-*文档版本：v1.23 | 最后更新：2026-11-25*
+*文档版本：v1.25 | 最后更新：2026-11-29*

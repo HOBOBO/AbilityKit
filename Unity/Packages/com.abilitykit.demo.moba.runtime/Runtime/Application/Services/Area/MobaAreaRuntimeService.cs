@@ -70,6 +70,38 @@ namespace AbilityKit.Demo.Moba.Services.Area
             return new MobaAreaRuntimeLocalRollbackState(CaptureRollbackCheckpoint(), events.ToArray());
         }
 
+        /// <summary>
+        /// 封存已结算区域，确认来源和精确保留引用均由同一截面覆盖。
+        /// </summary>
+        internal MobaAreaRuntimeRollbackCheckpoint CaptureCandidateState(in MobaSkillCastRuntimeServiceSnapshot casts)
+        {
+            var checkpoint = CaptureRollbackCheckpoint();
+            var retained = new HashSet<long>();
+            foreach (var area in checkpoint.Areas)
+            {
+                if (area.SpawnFrame > CurrentFrame || !_executionContexts.TryGet(area.SourceContextId, out var source) ||
+                    source.IsEnded || source.Kind != MobaExecutionKind.AreaSpawn || source.ConfigId != area.TemplateId ||
+                    source.SourceActorId != area.OwnerActorId || source.RootContextId != area.RootContextId ||
+                    source.OwnerContextId != area.OwnerContextId)
+                    throw new InvalidOperationException("区域来源上下文与已提交元数据不匹配。");
+
+                var runtime = area.ToInfo().SkillRuntimeHandle;
+                if (!runtime.IsValid) continue;
+                if (runtime.RootContextId != area.RootContextId ||
+                    !_skillRuntimeRetainsByAreaId.TryGetValue(area.AreaId, out var bound) ||
+                    !Array.Exists(casts.Retains, retain => retain.IsValid && retain.RetainId == bound.RetainId &&
+                        retain.Runtime.Equals(runtime) && retain.Runtime.RootContextId == area.RootContextId &&
+                        retain.Child.Kind == MobaSkillRuntimeChildKind.Area && retain.Child.ChildId == area.AreaId &&
+                        retain.Child.ContextId == area.SourceContextId && retain.Child.ConfigId == area.TemplateId) ||
+                    !retained.Add(bound.RetainId))
+                    throw new InvalidOperationException("区域缺少精确的施法保留引用。");
+            }
+            foreach (var retain in casts.Retains)
+                if (retain.Child.Kind == MobaSkillRuntimeChildKind.Area && !retained.Contains(retain.RetainId))
+                    throw new InvalidOperationException("区域保留引用缺少活动元数据。");
+            return checkpoint;
+        }
+
         internal void RestoreRollbackCheckpoint(MobaAreaRuntimeRollbackCheckpoint checkpoint)
         {
             ApplyRollbackCheckpoint(checkpoint, clearPendingEvents: true);

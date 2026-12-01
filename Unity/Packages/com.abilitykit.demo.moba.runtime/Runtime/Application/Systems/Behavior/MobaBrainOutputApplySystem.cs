@@ -141,9 +141,7 @@ namespace AbilityKit.Demo.Moba.Systems
         private bool IsSkillReady(global::ActorEntity actor, int slot, int expectedSkillId)
         {
             if (!actor.hasSkillLoadout || actor.skillLoadout.ActiveSkills == null) return false;
-            var index = slot - 1;
-            if (index < 0 || index >= actor.skillLoadout.ActiveSkills.Length) return false;
-            var runtime = actor.skillLoadout.ActiveSkills[index];
+            var runtime = AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, slot);
             if (runtime == null) return false;
             var effectiveSkillId = _loadout != null && _loadout.TryGetSkillId(actor.actorId.Value, slot, out var resolved)
                 ? resolved : runtime.SkillId;

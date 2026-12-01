@@ -16,35 +16,55 @@ namespace AbilityKit.BattleScenario.Editor
     public sealed partial class BattleScenarioWindow
     {
         [SerializeField] private string _caseSearch = string.Empty;
+        [SerializeField] private string _caseGroupDirectory = string.Empty;
+        [SerializeField] private string _caseTag = string.Empty;
         [SerializeField] private bool _caseLibraryExpanded = true;
-        private readonly List<CaseLibraryEntry> _caseLibrary = new List<CaseLibraryEntry>();
+        private readonly List<BattleScenarioCaseEntry> _caseLibrary = new List<BattleScenarioCaseEntry>();
         private Vector2 _caseLibraryScroll;
         private string? _caseLibraryError;
         private EditorSnapshot? _cleanDraft;
         private string? _savedCaseSource;
         private string _savedScenePath = string.Empty;
         private string? _savedSceneSource;
+        private double _nextDraftStateRefresh;
+        private bool _displayDraftDirty;
+        private bool _displayReportStale;
 
         private void DrawExecutionToolbar()
         {
+            var compact = position.width < 650f;
+            if (compact)
+            {
+                using var row = new EditorGUILayout.HorizontalScope(EditorStyles.toolbar);
+                DrawDraftActions();
+                GUILayout.FlexibleSpace();
+                DrawSavedStatus();
+            }
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                GUILayout.Label("当前草稿", EditorStyles.miniBoldLabel);
-                if (GUILayout.Button(new GUIContent("配置校验", "校验当前编辑内容，无需保存"), EditorStyles.toolbarButton, GUILayout.Width(68)))
-                    ValidateCurrent();
-                using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
-                    DrawDraftReplayMenu();
-
-                GUILayout.Space(12);
-                GUILayout.Label(new GUIContent("已保存用例", _casePath.Length == 0 ? "先选择或保存用例" : _casePath), EditorStyles.miniBoldLabel);
-                using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || _casePath.Length == 0))
+                if (!compact)
                 {
+                    DrawDraftActions();
+                    GUILayout.Space(12f);
+                }
+                using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !HasSavedDraft || _displayDraftDirty))
+                {
+                    if (BattleScenarioEditorIntegration.OpenSkillPreview != null)
+                    {
+                        if (GUILayout.Button("技能预览", EditorStyles.toolbarButton, GUILayout.Width(70)))
+                            OpenSavedSkillPreview();
+                    }
+                    if (BattleScenarioEditorIntegration.AlternateSkillPreview?.Invoke(_tags) is { } alternate &&
+                        GUILayout.Button(alternate.Label, EditorStyles.toolbarButton)) OpenSavedSkillPreview(alternate: true);
                     using (new EditorGUI.DisabledScope(BattleScenarioEditorIntegration.PlaySavedCase == null))
                     {
-                        if (GUILayout.Button("技能预览", EditorStyles.toolbarButton, GUILayout.Width(70))) PlaySavedCase(previewOnly: true);
+                        if (BattleScenarioEditorIntegration.OpenSkillPreview == null &&
+                            GUILayout.Button("技能预览", EditorStyles.toolbarButton, GUILayout.Width(70))) PlaySavedCase(previewOnly: true);
                         if (GUILayout.Button("播放 ▾", EditorStyles.toolbarDropDown, GUILayout.Width(60)))
                         {
                             var menu = new GenericMenu();
+                            menu.AddItem(new GUIContent("游戏场景预览（无 HUD）"), false,
+                                () => PlaySavedCase(previewOnly: true));
                             menu.AddItem(new GUIContent("交互播放（保留 HUD 与手动输入）"), false,
                                 () => PlaySavedCase(previewOnly: false));
                             menu.ShowAsContext();
@@ -58,32 +78,52 @@ namespace AbilityKit.BattleScenario.Editor
                 }
 
                 GUILayout.FlexibleSpace();
-                var label = _casePath.Length == 0 ? "未选保存用例" : Path.GetFileName(_casePath);
-                GUILayout.Label(new GUIContent(label, _casePath), EditorStyles.miniLabel);
+                if (!compact) DrawSavedStatus();
             }
         }
 
-        private void DrawCaseLibrary()
+        private void DrawDraftActions()
+        {
+            if (GUILayout.Button(new GUIContent("配置校验", "校验当前编辑内容，无需保存"), EditorStyles.toolbarButton, GUILayout.Width(68)))
+                ValidateCurrent();
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode)) DrawDraftReplayMenu();
+        }
+
+        private void DrawSavedStatus()
+        {
+            var label = !HasSavedDraft ? "未保存 · 先保存" : _displayDraftDirty ? "有修改 · 先保存" : "已保存";
+            var tooltip = !HasSavedDraft ? "先选择用例，或保存当前草稿。" : _displayDraftDirty
+                ? "保存后可预览、运行断言；如修改了引用场景，请先保存场景。" : _casePath;
+            GUILayout.Label(new GUIContent(label, tooltip), EditorStyles.miniBoldLabel);
+        }
+
+        private void DrawCaseLibrary(float maxHeight)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                _caseLibraryExpanded = EditorGUILayout.Foldout(_caseLibraryExpanded, "用例库", true);
+                _caseLibraryExpanded = EditorGUILayout.Foldout(_caseLibraryExpanded, $"用例库（{_caseLibrary.Count}）", true);
                 if (GUILayout.Button("刷新", GUILayout.Width(44))) RefreshCaseLibrary();
             }
             if (!_caseLibraryExpanded) return;
-            _caseSearch = EditorGUILayout.TextField(_caseSearch, EditorStyles.toolbarSearchField);
-            if (!string.IsNullOrEmpty(_caseLibraryError)) EditorGUILayout.HelpBox(_caseLibraryError, MessageType.Warning);
-            var matches = 0;
-            _caseLibraryScroll = EditorGUILayout.BeginScrollView(_caseLibraryScroll, GUILayout.MaxHeight(260));
-            foreach (var entry in FilterCases(_caseSearch))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                matches++;
-                var selected = string.Equals(entry.Path, _casePath, StringComparison.OrdinalIgnoreCase);
-                if (GUILayout.Button(new GUIContent((selected ? "● " : "") + entry.Label, entry.Tooltip), EditorStyles.miniButton))
-                    SelectCase(entry.Path);
+                var search = BattleScenarioCaseLibraryView.DrawSearch(_caseSearch);
+                if (search != _caseSearch) _caseLibraryScroll = Vector2.zero;
+                _caseSearch = search;
             }
-            if (matches == 0) EditorGUILayout.LabelField("没有匹配用例（名称 / 英雄 / 槽位 / 标签）", EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.EndScrollView();
+            if (BattleScenarioCaseLibraryView.DrawFilters(_caseLibrary, ref _caseGroupDirectory, ref _caseTag))
+                _caseLibraryScroll = Vector2.zero;
+            if (!string.IsNullOrEmpty(_caseLibraryError)) EditorGUILayout.HelpBox(_caseLibraryError, MessageType.Warning);
+            var visible = BattleScenarioCaseEntry.Filter(_caseLibrary, _caseSearch, _caseGroupDirectory, _caseTag).ToArray();
+            EditorGUILayout.LabelField($"显示 {visible.Length} / {_caseLibrary.Count} 项", EditorStyles.miniLabel);
+            using var scroll = new EditorGUILayout.ScrollViewScope(_caseLibraryScroll, GUILayout.MaxHeight(Mathf.Max(64f, maxHeight)));
+            _caseLibraryScroll = scroll.scrollPosition;
+            BattleScenarioCaseLibraryView.DrawEntries(visible, entry =>
+            {
+                var selected = string.Equals(entry.Path, _casePath, StringComparison.OrdinalIgnoreCase);
+                if (BattleScenarioCaseLibraryView.DrawRow(entry.Label, entry.Metadata, entry.Tooltip, selected) && !selected)
+                    SelectCase(entry.Path);
+            });
         }
 
         private void RefreshCaseLibrary()
@@ -95,56 +135,21 @@ namespace AbilityKit.BattleScenario.Editor
             {
                 try
                 {
-                    if (Directory.Exists(directory))
-                        foreach (var file in Directory.EnumerateFiles(directory, "*.battlescenario", SearchOption.AllDirectories))
-                            paths.Add(Path.GetFullPath(file));
+                    foreach (var entry in BattleScenarioCaseEntry.ReadDirectory(directory))
+                        if (paths.Add(entry.Path)) _caseLibrary.Add(entry);
                 }
                 catch (Exception error)
                 {
                     _caseLibraryError = "用例目录读取失败：" + error.Message;
                 }
             }
-            if (File.Exists(_casePath)) paths.Add(_casePath);
-            foreach (var path in paths.OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).ThenBy(value => value, StringComparer.Ordinal))
-                _caseLibrary.Add(ReadCaseEntry(path));
+            if (File.Exists(_casePath) && paths.Add(_casePath))
+                _caseLibrary.Add(BattleScenarioCaseEntry.Read(_casePath, Path.GetFileName(_casePath)));
             Repaint();
         }
 
-        internal IEnumerable<CaseLibraryEntry> FilterCases(string search)
-        {
-            var query = search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            return _caseLibrary.Where(entry => entry.Matches(query));
-        }
-
-        private static CaseLibraryEntry ReadCaseEntry(string path)
-        {
-            var fileName = Path.GetFileNameWithoutExtension(path);
-            var entry = new CaseLibraryEntry { Path = path, Label = fileName, Tooltip = path };
-            entry.Terms.Add(fileName);
-            try
-            {
-                var document = BattleScenarioCodec.Load(path);
-                if (!string.IsNullOrWhiteSpace(document.DisplayName)) entry.Label = document.DisplayName;
-                entry.Terms.AddRange(new[] { document.DisplayName, document.CaseId });
-                entry.Terms.AddRange(document.Tags);
-                entry.Tooltip += "\n" + string.Join(" · ", document.Tags);
-                try
-                {
-                    if (BattleScenarioEditorIntegration.SearchTerms != null)
-                        entry.Terms.AddRange(BattleScenarioEditorIntegration.SearchTerms(document));
-                }
-                catch (Exception error)
-                {
-                    entry.Tooltip += "\n项目搜索词不可用：" + error.Message;
-                }
-            }
-            catch (Exception error)
-            {
-                entry.Label += "（读取失败）";
-                entry.Tooltip += "\n" + error.Message;
-            }
-            return entry;
-        }
+        internal IEnumerable<BattleScenarioCaseEntry> FilterCases(string search) =>
+            BattleScenarioCaseEntry.Filter(_caseLibrary, search);
 
         private void SelectCase(string path)
         {
@@ -178,7 +183,7 @@ namespace AbilityKit.BattleScenario.Editor
                 LoadDocument(document, path, scenePath, scene);
                 _undoStack.Clear();
                 RememberSavedCase(source, scenePath, sceneSource);
-                _traceNodes = null;
+                ClearWorkspaceReport();
                 _result = "已加载：" + path;
                 return true;
             }
@@ -195,37 +200,76 @@ namespace AbilityKit.BattleScenario.Editor
             _savedCaseSource = source;
             _savedScenePath = scenePath;
             _savedSceneSource = sceneSource;
+            _nextDraftStateRefresh = 0;
         }
 
-        private bool IsDraftDirty()
+        private bool HasSavedDraft => !string.IsNullOrEmpty(_casePath) && _savedCaseSource != null;
+
+        private bool IsDraftDirty() => _cleanDraft != null && !SameDraft(CaptureEditorSnapshot(), _cleanDraft);
+
+        private static bool SameDraft(EditorSnapshot left, EditorSnapshot right) =>
+            left.DocumentJson == right.DocumentJson && left.ScenePath == right.ScenePath && left.SceneId == right.SceneId &&
+            left.SceneDisplayName == right.SceneDisplayName && left.CasePath == right.CasePath;
+
+        private void RefreshDisplayDraftState()
         {
-            var current = CaptureEditorSnapshot();
-            return _cleanDraft != null && (current.DocumentJson != _cleanDraft.DocumentJson ||
-                current.ScenePath != _cleanDraft.ScenePath || current.SceneId != _cleanDraft.SceneId ||
-                current.SceneDisplayName != _cleanDraft.SceneDisplayName || current.CasePath != _cleanDraft.CasePath);
+            if (Event.current.type != EventType.Layout || EditorApplication.timeSinceStartup < _nextDraftStateRefresh) return;
+            _nextDraftStateRefresh = EditorApplication.timeSinceStartup + 0.25;
+            try
+            {
+                var current = CaptureEditorSnapshot();
+                _displayDraftDirty = _cleanDraft != null && !SameDraft(current, _cleanDraft);
+                _displayReportStale = _reportDraft != null && !SameDraft(current, _reportDraft);
+            }
+            catch
+            {
+                _displayDraftDirty = _displayReportStale = true;
+            }
         }
+
+        private static bool FileMatchesSavedText(string path, string? saved) =>
+            saved != null && File.Exists(path) && File.ReadAllText(path) == saved;
 
         internal bool TryGetSavedCasePath(out string path)
         {
             path = string.Empty;
-            if (_casePath.Length == 0 || _savedCaseSource == null)
+            if (!HasSavedDraft)
                 _result = "请先选择或保存用例。";
             else if (IsDraftDirty())
                 _result = "当前有未保存的修改。请先保存用例及其引用场景，或重新加载用例。";
-            else if (!File.Exists(_casePath) || File.ReadAllText(_casePath) != _savedCaseSource ||
-                (_savedSceneSource != null && (!File.Exists(_savedScenePath) || File.ReadAllText(_savedScenePath) != _savedSceneSource)))
+            else if (!FileMatchesSavedText(_casePath, _savedCaseSource) ||
+                (_savedSceneSource != null && !FileMatchesSavedText(_savedScenePath, _savedSceneSource)))
                 _result = "磁盘上的用例或引用场景已变化，请重新加载用例。";
             else
                 path = _casePath;
             return path.Length != 0;
         }
 
-        internal void PlaySavedCase(bool previewOnly)
+        internal void OpenSavedSkillPreview(bool alternate = false)
         {
-            _traceNodes = null;
             try
             {
-                if (!TryGetSavedCasePath(out var path)) return;
+                if (!TryGetSavedCasePath(out var path)) { OpenWorkspaceMessage(); return; }
+                var open = alternate ? BattleScenarioEditorIntegration.AlternateSkillPreview?.Invoke(_tags)?.Open :
+                    BattleScenarioEditorIntegration.OpenSkillPreview;
+                if (open == null) _result = "项目未注册独立技能预览窗口。";
+                else
+                {
+                    open(path);
+                    _result = "已打开技能预览：" + Path.GetFileName(path);
+                }
+            }
+            catch (Exception error)
+            {
+                _result = "无法打开技能预览：" + error.Message;
+            }
+        }
+
+        internal void PlaySavedCase(bool previewOnly)
+        {
+            try
+            {
+                if (!TryGetSavedCasePath(out var path)) { OpenWorkspaceMessage(); return; }
                 var play = BattleScenarioEditorIntegration.PlaySavedCase;
                 if (play == null) _result = "项目未注册画面播放入口。";
                 else if (!play(path, previewOnly)) _result = "未启动播放。";
@@ -237,18 +281,6 @@ namespace AbilityKit.BattleScenario.Editor
             }
         }
 
-        internal sealed class CaseLibraryEntry
-        {
-            public string Path = string.Empty;
-            public string Label = string.Empty;
-            public string Tooltip = string.Empty;
-            public readonly List<string> Terms = new List<string>();
-
-            public bool Matches(string[] query) => query.All(token => Terms.Any(term => !string.IsNullOrEmpty(term) &&
-                (token.Length == 1 && char.IsLetter(token[0]) && token[0] <= 127
-                    ? term.Split(' ', '-', '_').Contains(token, StringComparer.OrdinalIgnoreCase)
-                    : term.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)));
-        }
     }
 }
 #endif

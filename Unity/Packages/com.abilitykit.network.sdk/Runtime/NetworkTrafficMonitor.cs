@@ -47,6 +47,12 @@ namespace AbilityKit.Network.Sdk.Observability
 
         public IReadOnlyList<NetworkTrafficEvent> Snapshot() => _buffer.Snapshot();
 
+        /// <summary>
+        /// 读取本监视器的新快照；内容未变化时返回 null，首次读取传 null 游标。
+        /// </summary>
+        public IReadOnlyList<NetworkTrafficEvent>? SnapshotIfChanged(ref long? revision) =>
+            _buffer.SnapshotIfChanged(ref revision);
+
         public IReadOnlyList<NetworkTrafficInspectionRow> Inspect() => _inspector.Inspect(_buffer);
 
         public NetworkTrafficCaptureFilter CreateSamplingFilter(NetworkTrafficConnectionContext context) =>

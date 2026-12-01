@@ -10,8 +10,11 @@ using AbilityKit.BattleScenario;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.EnvironmentModel;
+using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Buffs;
+using AbilityKit.Demo.Moba.Services.Map;
+using AbilityKit.Demo.Moba.Services.StateMachine;
 using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Triggering;
@@ -20,7 +23,9 @@ using AbilityKit.Game.Battle.Moba.Config;
 using AbilityKit.Game.Battle.Testing;
 using AbilityKit.Game.Battle.Vfx;
 using AbilityKit.Game.Flow;
+using AbilityKit.Game.Battle.Shared.Assets;
 using AbilityKit.Protocol.Moba;
+using MobaPresentationCueSnapshotCodec = AbilityKit.Protocol.Moba.StateSync.MobaPresentationCueSnapshotCodec;
 using AbilityKit.Triggering.Eventing;
 using NUnit.Framework;
 using UnityEditor;
@@ -214,6 +219,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.IsNotNull(Camera.main);
                 var flow = GameEntry.Instance.Get<GameFlowDomain>();
                 Assert.AreEqual("moba.skill_preview", flow.CurrentBattleProfileId);
+                var provider = ResourcesBattleAssetDependencyProvider.Default;
+                Assert.AreNotSame(provider, flow.PresentationAssets.SelectPreloadDependencies(provider),
+                    "Pure preview must opt out of catalog-wide prefab preloading.");
                 AssertLocalDebugPanelVisibility(false);
                 Assert.IsTrue(GameEntry.Instance.TryGet(out BattleContext context));
                 Assert.IsTrue(context.CanSubmitGameplayInput);
@@ -261,6 +269,128 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureWeaponStages(caseId, new[] { 90013004 },
                 new[] { 90013005 }, new[] { 90013007 }, new[] { 32010401 }, new[] { 2 },
                 new[] { "Jhin_R_Cast" }, new Vector3(7f, 0f, -4f), new Vector3(8f, 0f, 16f).normalized);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JinxPassive_HeroKill_BoostsRealMovementAndReturnsToBaseline()
+        {
+            const string caseId = "jinx-passive-hero-kill";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJinxTakedownMovement(caseId);
+        }
+
+        private static IEnumerator CaptureJinxTakedownMovement(string caseId)
+        {
+            const int buffId = 30020020;
+            var directory = CreatePreviewEvidenceDirectory(caseId);
+            var samples = new List<string>();
+            var lastFrame = -1;
+            var hasPrevious = false;
+            var previousX = 0f;
+            var boostedStep = 0f;
+            var normalStep = 0f;
+            MobaTraceRegistry trace = null;
+            yield return WaitForPlayback(caseId, () =>
+            {
+                if (!TryGetPreviewContext(lastFrame, out var context) || !context.Session.TryGetWorld(out var world)) return;
+                var isNextFrame = context.LastFrame == lastFrame + 1;
+                lastFrame = context.LastFrame;
+                trace ??= world.Services.Resolve<MobaTraceRegistry>();
+                if (!world.Services.Resolve<MobaActorRegistry>().TryGet(context.LocalActorId, out var actor)) return;
+                var x = actor.transform.Value.Position.X;
+                var step = x - previousX;
+                previousX = x;
+                var canMeasure = hasPrevious && isNextFrame;
+                hasPrevious = true;
+                if (!canMeasure || Mathf.Abs(step) < .001f || !Object.FindObjectsOfType<Animator>().Any(animator =>
+                    animator.isInitialized && animator.GetCurrentAnimatorClipInfo(0).Any(clip => clip.clip.name == "Jinx_Model_Walk"))) return;
+                var boosted = actor.hasBuffs && actor.buffs.Active.Any(buff => buff.BuffId == buffId);
+                if (boosted && step > 0)
+                {
+                    if (boostedStep == 0) Capture(directory, "boosted-walk", lastFrame, samples);
+                    boostedStep = Mathf.Max(boostedStep, step);
+                }
+                if (!boosted && boostedStep > 0 && step < 0)
+                {
+                    if (normalStep == 0) Capture(directory, "normal-walk", lastFrame, samples);
+                    normalStep = Mathf.Max(normalStep, -step);
+                }
+            }, previewOnly: true);
+
+            samples.Add($"boostedStep={boostedStep:F4} normalStep={normalStep:F4}");
+            File.WriteAllLines(Path.Combine(directory, "samples.txt"), samples);
+            Assert.That(normalStep, Is.GreaterThan(0f), directory);
+            Assert.That(boostedStep, Is.GreaterThan(normalStep * 1.10f), directory);
+            Assert.That(TraceFrames(trace, MobaExecutionKind.BuffApply, buffId), Has.Length.EqualTo(1), directory);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JinxQ_ToggleOnly_PlaysBothSourceClipsAndChangesAttackCandidate()
+        {
+            const string caseId = "jinx-q-toggle-only";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJinxQToggle(caseId);
+        }
+
+        private static IEnumerator CaptureJinxQToggle(string caseId)
+        {
+            const int weaponModeParameterId = 4;
+            const int basicAttackSlot = 5;
+            var directory = CreatePreviewEvidenceDirectory(caseId);
+            var samples = new List<string>();
+            var clips = new[] { "Jinx_Model_Idle_Minigun", "Jinx_Model_SpellQ_MinigunToRocket",
+                "Jinx_Model_Idle_Rocket", "Jinx_Model_SpellQ_RocketToMinigun", "Jinx_Model_Idle_Minigun" };
+            var candidateIds = new[] { 30020002, 30020003, 30020003, 30020002, 30020002 };
+            var modes = new[] { 0f, 1f, 1f, 0f, 0f };
+            var firstFrames = new List<int>();
+            var reachedMidClip = new bool[clips.Length];
+            Animator model = null;
+            MobaTraceRegistry trace = null;
+            var lastFrame = -1;
+            yield return WaitForPlayback(caseId, () =>
+            {
+                if (!TryGetPreviewContext(lastFrame, out var context) || !context.Session.TryGetWorld(out var world)) return;
+                lastFrame = context.LastFrame;
+                trace ??= world.Services.Resolve<MobaTraceRegistry>();
+                if (model == null)
+                    model = Object.FindObjectsOfType<Animator>().FirstOrDefault(animator => animator.isInitialized &&
+                        animator.GetComponentInChildren<SkinnedMeshRenderer>() != null);
+                if (model == null) return;
+                var currentClips = model.GetCurrentAnimatorClipInfo(0);
+                var next = firstFrames.Count;
+                if (next < clips.Length && currentClips.Any(info => info.clip.name == clips[next]) &&
+                    world.Services.Resolve<MobaCharacterHfsmParameterService>().Resolve(context.LocalActorId, weaponModeParameterId) == modes[next])
+                {
+                    var loadout = world.Services.Resolve<MobaSkillLoadoutService>();
+                    Assert.IsTrue(loadout.TryResolveSlot(context.LocalActorId, basicAttackSlot, out var attack), directory);
+                    Assert.AreEqual(candidateIds[next], attack.EffectiveSkillId, directory);
+                    firstFrames.Add(lastFrame);
+                    samples.Add($"frame={lastFrame} clip={clips[next]} mode={modes[next]} attack={attack.EffectiveSkillId}");
+                    if (next % 2 == 0) Capture(directory, $"stage-{next}-idle", lastFrame, samples);
+                }
+
+                var stage = firstFrames.Count - 1;
+                if (stage >= 0 && stage % 2 == 1 && !reachedMidClip[stage] &&
+                    currentClips.Any(info => info.clip.name == clips[stage]) &&
+                    model.GetCurrentAnimatorStateInfo(0).normalizedTime >= .5f)
+                {
+                    reachedMidClip[stage] = true;
+                    Capture(directory, $"stage-{stage}-switch", lastFrame, samples);
+                }
+            }, previewOnly: true);
+
+            File.WriteAllLines(Path.Combine(directory, "samples.txt"), samples);
+            Assert.That(firstFrames, Has.Count.EqualTo(clips.Length), directory);
+            Assert.IsTrue(reachedMidClip[1] && reachedMidClip[3], directory);
+            Assert.IsNotNull(trace, directory);
+            var casts = TraceFrames(trace, MobaExecutionKind.SkillCast, 30020101);
+            Assert.That(casts, Has.Length.EqualTo(2), directory);
+            Assert.That(firstFrames[1], Is.InRange(casts[0], casts[1] - 1), directory);
+            Assert.That(firstFrames[3], Is.GreaterThanOrEqualTo(casts[1]), directory);
+            Assert.That(trace.GetNodesByKind((int)MobaExecutionKind.ProjectileLaunch), Is.Empty, directory);
+            Assert.That(trace.GetNodesByKind((int)MobaExecutionKind.DamageApply), Is.Empty, directory);
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
@@ -375,13 +505,26 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var ids = new[] { 90013016, 90013022, 90013023, 90013024 };
             var impacts = new List<PresentationCueData>();
             var matched = new HashSet<int>();
-            var peakBounceY = float.NegativeInfinity;
-            yield return CaptureScenarioVfx(caseId, ids.Take(expectedHits).Append(flightVfxId).ToArray(), (_, effects) =>
+            var arrivals = new List<(int Vfx, int Instance, int Frame)>();
+            var flightEnded = false;
+            var flightSamples = new List<(int Frame, int Instance, Vector3 Position)>();
+            var firstBouncePeakY = float.NegativeInfinity;
+            yield return CaptureScenarioVfx(caseId, ids.Take(expectedHits).Append(flightVfxId).ToArray(), (context, effects) =>
             {
-                if (impacts.Count > 0)
+                var flight = effects.SingleOrDefault(effect => effect.VfxId == flightVfxId);
+                if (flight != null)
                 {
-                    foreach (var flight in effects.Where(effect => effect.VfxId == flightVfxId))
-                        peakBounceY = Mathf.Max(peakBounceY, flight.transform.position.y);
+                    Assert.IsFalse(flightEnded, "The flight must remain continuous until the last impact.");
+                    flightSamples.Add((context.LastFrame, flight.GetInstanceID(), flight.transform.position));
+                }
+                else if (flightSamples.Count > 0)
+                {
+                    Assert.That(arrivals, Has.Count.EqualTo(expectedHits), "Flight recycled before the last impact.");
+                    flightEnded = true;
+                }
+                if (expectedHits > 1 && arrivals.Count == 1 && flight != null)
+                {
+                    firstBouncePeakY = Mathf.Max(firstBouncePeakY, flight.transform.position.y);
                 }
                 for (var index = 0; index < ids.Length; index++)
                 {
@@ -389,26 +532,64 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     Assert.That(instances, Has.Length.LessThanOrEqualTo(1), "A hit visual must not spawn twice.");
                     if (instances.Length == 0) continue;
                     Assert.Less(index, expectedHits);
+                    var branchName = $"FX_Q_Explosion_{index + 1}";
+                    var branch = instances[0].GetComponentsInChildren<Transform>(true).SingleOrDefault(node => node.name == branchName);
+                    Assert.That(branch, Is.Not.Null, branchName);
+                    Assert.That(branch.gameObject.activeInHierarchy, Is.True, branchName);
+                    var inactiveLayers = branch.GetComponentsInChildren<Transform>(true)
+                        .Where(node => !node.gameObject.activeSelf).Select(node => node.name);
+                    Assert.That(inactiveLayers, Is.EquivalentTo(new[] { "PS_SmokeGround" }), branchName);
                     var impact = impacts.FirstOrDefault(cue => cue.VfxId == ids[index]);
                     if (impact.Positions == null || impact.Positions.Count != 1) continue;
                     var point = impact.Positions[0];
                     var actual = instances[0].transform.position;
                     Assert.That(Vector2.Distance(new Vector2(actual.x, actual.z), new Vector2(point.X, point.Z)),
                         Is.LessThan(0.15f));
-                    matched.Add(ids[index]);
+                    if (matched.Add(ids[index]))
+                    {
+                        Assert.IsNotNull(flight, $"Flight is missing at impact {index + 1}.");
+                        Assert.That(Vector3.Distance(flight.transform.position, new Vector3(point.X, point.Y, point.Z)),
+                            Is.LessThan(0.02f), $"Flight has not arrived at impact {index + 1}.");
+                        arrivals.Add((ids[index], instances[0].GetInstanceID(), context.LastFrame));
+                    }
+                    else
+                    {
+                        Assert.That(instances[0].GetInstanceID(), Is.EqualTo(arrivals.Single(arrival => arrival.Vfx == ids[index]).Instance));
+                    }
                 }
             }, cues => impacts.AddRange(cues.Where(cue => cue.Domain == PresentationCueDomain.Projectile &&
                 cue.Stage == PresentationCueStage.Executed && cue.TemplateId == 32010101)),
-                forbiddenIds: ids.Skip(expectedHits).ToArray());
+                forbiddenIds: ids.Skip(expectedHits).ToArray(), sampleEveryRender: true);
             impacts = impacts.GroupBy(cue => (cue.InstanceId, cue.SourceFrame, cue.LifecycleReason, cue.VfxId, cue.TargetActorId))
                 .Select(group => group.First()).ToList();
+            foreach (var impact in impacts)
+            {
+                var point = impact.Positions[0];
+                TestContext.WriteLine(System.FormattableString.Invariant($"hit {impact.LifecycleReason} @{impact.SourceFrame}: {point.X:F3},{point.Y:F3},{point.Z:F3}"));
+            }
+            foreach (var sample in flightSamples)
+                TestContext.WriteLine(System.FormattableString.Invariant($"flight @{sample.Frame}: {sample.Position.x:F3},{sample.Position.y:F3},{sample.Position.z:F3}"));
+            Assert.That(flightSamples.Select(sample => sample.Instance).Distinct().Count(), Is.EqualTo(1));
+            Assert.IsTrue(flightEnded, "Flight must be released after showing the last impact.");
+            CollectionAssert.AreEqual(ids.Take(expectedHits), arrivals.Select(arrival => arrival.Vfx));
+            foreach (var arrival in arrivals)
+                TestContext.WriteLine($"arrival {arrival.Vfx} @{arrival.Frame}");
             CollectionAssert.AreEqual(ids.Take(expectedHits).ToArray(), impacts.Select(cue => cue.VfxId).ToArray());
             CollectionAssert.AreEqual(Enumerable.Range(1, expectedHits), impacts.Select(cue => cue.LifecycleReason));
+            if (expectedHits == 4)
+                CollectionAssert.AreEqual(new[] { 4, 14, 12 }, impacts.Zip(impacts.Skip(1), (a, b) => b.SourceFrame - a.SourceFrame));
             Assert.AreEqual(1, impacts.Select(cue => cue.InstanceId).Distinct().Count());
             Assert.AreEqual(expectedHits, impacts.Select(cue => cue.TargetActorId).Distinct().Count());
             CollectionAssert.AreEquivalent(ids.Take(expectedHits), matched);
             if (expectedHits > 1)
-                Assert.Greater(peakBounceY, 1.5f, "The moving grenade must rise again after the first impact.");
+            {
+                var firstImpactY = impacts[0].Positions[0].Y;
+                var secondImpactY = impacts[1].Positions[0].Y;
+                Assert.That(firstBouncePeakY - firstImpactY, Is.GreaterThan(0.3f),
+                    "The flight view must visibly rise between the first two impacts.");
+                Assert.That(Mathf.Max(firstBouncePeakY, secondImpactY) - firstImpactY, Is.InRange(0.7f, 1.4f),
+                    "The first rebound, including its final hit point, must stay below the previous high arc.");
+            }
         }
 
         [UnityTest]
@@ -436,6 +617,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 if (remaining > 0 && !amounts.Contains(remaining)) amounts.Add(remaining);
                 foreach (var effect in effects.Where(effect => effect.VfxId == 90037018 || effect.VfxId == 90037019))
                 {
+                    if (effect.VfxId == 90037019)
+                        AssertSourceLayers(effect.transform, "Fx_ShieldUp", "Fx_ShieldUp/Fx_HorizontalLines");
                     var position = effect.transform.position;
                     var center = new Vector2(position.x, position.z);
                     if (Vector2.Distance(center, new Vector2(7, -4)) < 0.15f &&
@@ -453,6 +636,106 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.AreEqual(2, cues.Count(cue => cue.VfxId == 90037019 && cue.TargetActorId == ally));
             CollectionAssert.AreEquivalent(new[] { 90037018, 90037019 }, casterEffects);
             Assert.IsTrue(allyShieldVisible, "ShieldUp must also render at the ally contact target.");
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator LuxW_RoundTrip_RendersWeaponActivationOnLaunchAndReturn()
+        {
+            const string caseId = "lux-w";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureLuxWWeaponActivation(caseId);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator LuxW_CasterDies_RetiresProjectileWithoutReturnEffects()
+        {
+            const string caseId = "lux-w-no-return";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureLuxWWithoutReturn(caseId);
+        }
+
+        private static IEnumerator CaptureLuxWWithoutReturn(string caseId)
+        {
+            var playback = new AttachedEffectPlayback(caseId, 90037020);
+            var flight = new PreviewEffectSample("outbound", "W_Missile_Position", 90037017);
+            var allyShield = new PreviewEffectSample("ally-shield", "Lux_DarkStar_W_ShieldUp", 90037019,
+                filter: node => DistanceOnGround(node.position, new Vector3(7, 0, 1)) < .15f);
+            var catchShield = new PreviewEffectSample("return-shield", "Lux_DarkStar_W_ShieldReturn", 90037018);
+            var allyAmounts = new HashSet<float>();
+            var deathFrame = -1;
+            var lastShield = 0f;
+            yield return playback.ObserveWithContext(context =>
+            {
+                Assert.IsTrue(context.Session.TryGetWorld(out var world));
+                var actors = world.Services.Resolve<MobaPlayerActorMapService>();
+                if (!actors.TryGetActorId(new PlayerId("preview_target"), out var allyId)) return;
+                lastShield = world.Services.Resolve<MobaShieldService>().GetTotalRemaining(allyId);
+                if (lastShield > 0f) allyAmounts.Add(lastShield);
+                if (deathFrame < 0 && world.Services.Resolve<MobaActorRegistry>().TryGet(context.LocalActorId, out var caster) &&
+                    caster.GetMobaAttrs().Hp <= 0f)
+                    deathFrame = context.LastFrame;
+            }, flight, allyShield, catchShield);
+
+            var launch = playback.FindFrame(MobaExecutionKind.ProjectileLaunch, 32070301);
+            var hit = playback.FindFrame(MobaExecutionKind.ProjectileHit, 32070301);
+            Assert.That(launch, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            Assert.That(hit, Is.GreaterThan(launch), playback.Directory);
+            Assert.That(deathFrame, Is.GreaterThan(hit), playback.Directory);
+            Assert.That(allyAmounts, Has.Count.EqualTo(1), playback.Directory);
+            Assert.That(lastShield, Is.Zero, playback.Directory);
+            flight.AssertPlayed(playback.Directory);
+            allyShield.AssertPlayed(playback.Directory);
+            Assert.That(flight.Moved, Is.True, playback.Directory);
+            Assert.That(playback.RequestFrames, Has.Count.EqualTo(1), playback.Directory);
+            Assert.That(catchShield.FirstFrame, Is.EqualTo(-1), playback.Directory);
+        }
+
+        private static IEnumerator CaptureLuxWWeaponActivation(string caseId)
+        {
+            const int mainAsset = 90037020;
+            const int altAsset = 90037021;
+            const string mainPrefab = "Lux_DarkStar_W_WeaponActivation";
+            const string altPrefab = "Lux_DarkStar_W_WeaponActivationAlt";
+            const string hand = "root/spine/chest/R_Shoulder/R_UpArm/R_ForeArm/R_Hand/";
+            var playback = new AttachedEffectPlayback(caseId, mainAsset);
+            var launch = new PreviewEffectSample("weapon-launch", mainPrefab, mainAsset,
+                filter: _ => playback.RequestFrames.Count == 1);
+            var returned = new PreviewEffectSample("weapon-return", mainPrefab, mainAsset,
+                filter: _ => playback.RequestFrames.Count == 2);
+            var alt = new PreviewEffectSample("weapon-alt", altPrefab, altAsset);
+            var shield = new PreviewEffectSample("return-shield", "Lux_DarkStar_W_ShieldReturn", 90037018);
+            var resolvedSockets = new HashSet<string>();
+            yield return playback.ObserveWithContext(context =>
+            {
+                foreach (var instance in Object.FindObjectsOfType<Transform>().Where(node => launch.Matches(node) || alt.Matches(node)))
+                {
+                    var state = instance.GetComponent<AbilityKit.Game.Platform.Unity.Presentation.UnityPresentationInstanceState>();
+                    if (state == null || state.AttachmentTarget == null) continue;
+                    var socket = launch.Matches(instance)
+                        ? "WEAPON/BUFFBONE_GLB_WEAPON_1/BUFFBONE_CSTM_WEAPON_4"
+                        : "WEAPON_b/BUFFBONE_CSTM_WEAPON_1/BUFFBONE_CSTM_WEAPON_2";
+                    var animator = state.AttachmentTarget.GetComponentInParent<Animator>();
+                    Assert.That(animator, Is.Not.Null, playback.Directory);
+                    Assert.That(state.AttachmentTarget, Is.EqualTo(animator.transform.Find(hand + socket)), playback.Directory);
+                    Assert.That(state.Request.Attachment.ActorId, Is.EqualTo(context.LocalActorId), playback.Directory);
+                    resolvedSockets.Add(socket);
+                }
+            }, launch, returned, alt, shield);
+
+            var launchFrame = playback.FindFrame(MobaExecutionKind.ProjectileLaunch, 32070301);
+            Assert.That(launchFrame, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            Assert.That(resolvedSockets, Has.Count.EqualTo(2), playback.Directory);
+            Assert.That(playback.RequestFrames, Has.Count.EqualTo(2), playback.Directory);
+            Assert.That(playback.CastingClips, Does.Contain("Lux_Model_SpellW"), playback.Directory);
+            Assert.That(launch.FirstFrame, Is.InRange(launchFrame, launchFrame + 4), playback.Directory);
+            Assert.That(returned.FirstFrame, Is.InRange(shield.FirstFrame - 2, shield.FirstFrame + 2), playback.Directory);
+            Assert.That(returned.FirstFrame, Is.GreaterThan(launch.LastFrame), playback.Directory);
+            launch.AssertPlayed(playback.Directory);
+            returned.AssertPlayed(playback.Directory);
+            alt.AssertPlayed(playback.Directory);
+            shield.AssertPlayed(playback.Directory);
         }
 
         [UnityTest]
@@ -473,6 +756,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureKarthusR(caseId, interrupted: true);
         }
 
+        [UnityTest]
+        public IEnumerator KarthusR_Stunned_ReleasesWarningsWithoutImpact()
+        {
+            const string caseId = "karthus-r-stun-interrupt";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureKarthusR(caseId, interrupted: true);
+        }
+
         private static IEnumerator CaptureKarthusR(string caseId, bool interrupted)
         {
             var warnings = new HashSet<int>();
@@ -481,6 +773,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var ids = interrupted ? new[] { 90036013 } : new[] { 90036013, 90036012 };
             yield return CaptureScenarioVfx(caseId, ids, (_, effects) =>
             {
+                foreach (var effect in effects)
+                    AssertKarthusRPhaseParticles(effect);
                 foreach (var impact in effects.Where(effect => effect.VfxId == 90036012))
                 {
                     var position = impact.transform.position;
@@ -506,9 +800,29 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             }
         }
 
+        private static void AssertKarthusRPhaseParticles(BattleVfxPoolableTag effect)
+        {
+            var channel = effect.transform.Find("R_Channel/Fx_R");
+            Assert.That(channel, Is.Not.Null);
+            foreach (var path in new[] { "PS_LightningBolt", "PS_BeamFlashShape", "PS_GlowBeam_Flare",
+                "PS_SeekingBeam/PS_StarsGround", "PS_SeekingBeam2/PS_StarsGround", "PS_SeekingBeam3/PS_StarsGround" })
+            {
+                var inactive = channel.Find(path);
+                Assert.That(inactive, Is.Not.Null, path);
+                Assert.IsFalse(inactive.gameObject.activeSelf, path);
+            }
+
+            var impact = effect.VfxId == 90036012;
+            var visiblePath = impact ? "PS_GlowBeam" : "PS_SeekingBeam/PS_GlowSeekingBeam";
+            var visible = channel.Find(visiblePath).GetComponent<ParticleSystem>();
+            Assert.IsTrue(visible.gameObject.activeInHierarchy && visible.emission.enabled, visiblePath);
+            if (impact)
+                Assert.IsFalse(effect.transform.Find("Fx_SpellR_Explosion/PS_GlowFAST").gameObject.activeSelf);
+        }
+
         private static IEnumerator CaptureScenarioVfx(string caseId, int[] ids,
             System.Action<BattleContext, BattleVfxPoolableTag[]> observe,
-            System.Action<PresentationCueData[]> observeCues, int[] forbiddenIds = null)
+            System.Action<PresentationCueData[]> observeCues, int[] forbiddenIds = null, bool sampleEveryRender = false)
         {
             var directory = Path.GetFullPath(Path.Combine(Application.dataPath,
                 "../../local/Logs/moba-presentation-scenarios",
@@ -524,7 +838,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 if (!GameEntry.IsInitialized || !GameEntry.Instance.TryGet(out BattleContext context)) return;
                 subscription ??= context.FrameSnapshots.Subscribe<PresentationCueData[]>(MobaOpCodes.Snapshot.PresentationCue,
                     (_, entries) => observeCues(entries));
-                if (context.LastFrame == lastFrame || Camera.main == null) return;
+                if ((!sampleEveryRender && context.LastFrame == lastFrame) || Camera.main == null) return;
                 lastFrame = context.LastFrame;
                 var active = Object.FindObjectsOfType<BattleVfxPoolableTag>()
                     .Where(tag => tag.gameObject.activeInHierarchy && (pixels.ContainsKey(tag.VfxId) ||
@@ -657,30 +971,79 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureJhinWMark(caseId);
         }
 
-        private static IEnumerator CaptureJhinWMark(string caseId)
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JhinW_FromScenario_RootsHeroMarkedByTeammate()
+        {
+            const string caseId = "jhin-w-ally-marked-hero";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJhinWMark(caseId, teammate: true);
+        }
+
+        private static IEnumerator CaptureJhinWMark(string caseId, bool teammate = false)
         {
             var directory = CreatePreviewEvidenceDirectory(caseId);
             var samples = new List<string>();
             var mark = new PreviewEffectSample("mark", "Jhin_Mark_Buff", 90031002);
+            var impact = new PreviewEffectSample("w-impact", "Jhin_Battlecast_W_Hit", 90013017);
             var lastFrame = -1;
             MobaTraceRegistry trace = null;
+            var firstRootedFrame = -1;
+            var lastRootedFrame = -1;
+            var start = new Vector3(7f, 0f, 0f);
+            var final = start;
+            var markFollowedTarget = false;
             yield return WaitForPlayback(caseId, () =>
             {
                 if (!TryGetPreviewContext(lastFrame, out var context) || !context.Session.TryGetWorld(out var world)) return;
                 lastFrame = context.LastFrame;
                 trace ??= world.Services.Resolve<MobaTraceRegistry>();
+                if (!world.Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId("preview_target"), out var targetId) ||
+                    !world.Services.Resolve<MobaActorRegistry>().TryGet(targetId, out var target)) return;
+                var position = target.transform.Value.Position;
+                final = new Vector3(position.X, position.Y, position.Z);
+                var control = world.Services.Resolve<IMobaTagResultQueryService>().GetResultFlags(targetId);
+                if ((control & MobaTagResultFlags.CannotMove) != 0)
+                {
+                    if (firstRootedFrame < 0) firstRootedFrame = lastFrame;
+                    lastRootedFrame = lastFrame;
+                    Assert.That(DistanceOnGround(final, start), Is.LessThan(.05f), directory);
+                }
                 var active = Object.FindObjectsOfType<Transform>();
-                foreach (var instance in active.Where(mark.Matches))
-                    Assert.That(DistanceOnGround(instance.position, new Vector3(7f, 0f, 0f)), Is.LessThan(.3f), directory);
+                var targetShell = active.FirstOrDefault(node => node.name == $"Shell_Character_1002_{targetId}");
+                if (targetShell != null)
+                {
+                    foreach (var instance in active.Where(mark.Matches))
+                    {
+                        Assert.That(DistanceOnGround(instance.position, targetShell.position), Is.LessThan(.3f), directory);
+                        markFollowedTarget |= DistanceOnGround(targetShell.position, start) > .5f;
+                    }
+                }
                 mark.Observe(active, lastFrame, directory, samples);
+                impact.Observe(active, lastFrame, directory, samples);
             }, previewOnly: true);
             samples.Add(mark.Summary);
+            samples.Add(impact.Summary);
+            samples.Add($"root frames={firstRootedFrame}..{lastRootedFrame} final target={final}");
             File.WriteAllLines(Path.Combine(directory, "samples.txt"), samples);
             Assert.IsNotNull(trace, directory);
             var roots = TraceFrames(trace, MobaExecutionKind.BuffApply, 30010222);
             Assert.That(roots, Has.Length.EqualTo(1), directory);
             mark.AssertPlayed(directory);
+            impact.AssertPlayed(directory);
+            Assert.That(firstRootedFrame, Is.InRange(roots[0], roots[0] + 3), directory);
+            Assert.That(lastRootedFrame, Is.GreaterThan(firstRootedFrame), directory);
+            Assert.That(final.x, Is.GreaterThan(start.x + .3f), "Target must move after the root expires. " + directory);
+            Assert.IsTrue(markFollowedTarget, "The mark must follow the visible target model after it moves. " + directory);
             Assert.That(mark.FirstFrame, Is.LessThan(roots[0]), directory);
+            if (teammate)
+            {
+                var allyHits = TraceFrames(trace, MobaExecutionKind.DamageApply, 30030101);
+                var wCasts = TraceFrames(trace, MobaExecutionKind.SkillCast, 30010201);
+                Assert.That(allyHits, Has.Length.EqualTo(1), directory);
+                Assert.That(wCasts, Has.Length.EqualTo(1), directory);
+                Assert.That(mark.FirstFrame, Is.InRange(allyHits[0], wCasts[0] - 1), directory);
+            }
             Assert.That(mark.LastFrame, Is.GreaterThan(roots[0] + 90), directory);
         }
 
@@ -715,9 +1078,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         private static IEnumerator CaptureJhinTrapThrows(string caseId, int expectedThrows, bool verifyResample = false)
         {
             const int skillId = 30010301;
+            const int explosionVfxId = 90013018;
             var position = new Vector2(0f, -6f);
-            var stages = new[] { (Id: 90013003, Label: "flight"), (Id: 90013019, Label: "ground"),
-                (Id: 90031011, Label: "charge"), (Id: 90013018, Label: "explosion") };
+            var stages = new[]
+            {
+                (Id: 90013003, Label: "flight", BodyPath: (string)null),
+                (Id: 90013019, Label: "ground", BodyPath: "Trap_1/pCylinder1"),
+                (Id: 90031011, Label: "charge", BodyPath: "FX_E_Charge/Trap_1/pCylinder1"),
+                (Id: explosionVfxId, Label: "explosion", BodyPath: (string)null),
+            };
             var directory = CreatePreviewEvidenceDirectory(caseId);
             var samples = new List<string>();
             var castFrames = new List<int>();
@@ -752,8 +1121,27 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     if (!activations.TryGetValue(tag.VfxId, out var history)) continue;
                     if (!active.TryGetValue(tag, out var activation))
                     {
-                        var label = stages.First(stage => stage.Id == tag.VfxId).Label;
-                        activation = new TrapVfxActivation($"throw-{history.Count + 1}-{label}", lastFrame, tag.transform.position);
+                        if (tag.VfxId == explosionVfxId)
+                        {
+                            var branch = tag.GetComponentsInChildren<Transform>(true)
+                                .SingleOrDefault(node => node.name == "FX_E_Explosion");
+                            Assert.That(branch, Is.Not.Null, directory);
+                            Assert.That(branch.gameObject.activeInHierarchy, Is.True, directory);
+                            var inactiveLayers = branch.GetComponentsInChildren<Transform>(true)
+                                .Where(node => !node.gameObject.activeSelf).Select(node => node.name);
+                            Assert.That(inactiveLayers, Is.EquivalentTo(new[] { "PS_MainSphere" }), directory);
+                        }
+                        var stage = stages.First(item => item.Id == tag.VfxId);
+                        var bodyScale = Vector3.zero;
+                        if (stage.BodyPath != null)
+                        {
+                            var body = tag.transform.Find(stage.BodyPath);
+                            Assert.That(body, Is.Not.Null, $"Missing {stage.Label} trap mesh: {directory}");
+                            Assert.That(body.gameObject.activeInHierarchy && body.TryGetComponent<MeshRenderer>(out var mesh) && mesh.enabled,
+                                Is.True, $"Inactive {stage.Label} trap mesh: {directory}");
+                            bodyScale = body.lossyScale;
+                        }
+                        activation = new TrapVfxActivation($"throw-{history.Count + 1}-{stage.Label}", lastFrame, tag.transform.position, bodyScale);
                         history.Add(activation);
                         active.Add(tag, activation);
                     }
@@ -764,7 +1152,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Capture(directory, "finished", lastFrame, samples);
             File.WriteAllLines(Path.Combine(directory, "samples.txt"), samples.Concat(activations.Values.SelectMany(history => history)
                 .Select(sample => $"{sample.Name}: start={sample.StartFrame} return={sample.ReturnFrame} " +
-                                  $"position={sample.Position} travel={sample.Travel:F2} visiblePixels={sample.Pixels}")));
+                                  $"position={sample.Position} bodyScale={sample.BodyScale.ToString("F4")} " +
+                                  $"travel={sample.Travel:F2} visiblePixels={sample.Pixels}")));
             Assert.IsNotNull(trace, directory);
             var launches = trace.GetNodesByKind((int)MobaExecutionKind.EffectExecution)
                 .Where(node => node.Metadata?.ConfigId == skillId).Select(node => node.CreatedFrame).OrderBy(frame => frame).ToArray();
@@ -784,6 +1173,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     Assert.That(chain[stageIndex].StartFrame, Is.GreaterThan(chain[stageIndex - 1].StartFrame), directory);
                 Assert.That(chain[0].Travel, Is.GreaterThan(0.1f), directory);
                 Assert.That(chain[1].ReturnFrame, Is.InRange(chain[2].StartFrame - 1, chain[2].StartFrame + 1), directory);
+                Assert.That(Vector3.Distance(chain[1].BodyScale, chain[2].BodyScale), Is.LessThan(0.001f),
+                    $"The fuse changes the trap model scale: {chain[1].BodyScale} -> {chain[2].BodyScale}. {directory}");
                 foreach (var sample in chain)
                 {
                     Assert.That(sample.ReturnFrame, Is.GreaterThan(sample.StartFrame), sample.Name);
@@ -805,7 +1196,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(hit.Metadata.TargetActorId, Is.Positive.And.Not.EqualTo(entry.Metadata.TargetActorId), directory);
                 Assert.That(hit.CreatedFrame, Is.EqualTo(detonation.CreatedFrame).And.GreaterThan(entry.CreatedFrame), directory);
                 Assert.That(activations[90031011].Single().StartFrame, Is.InRange(entry.CreatedFrame, entry.CreatedFrame + 4), directory);
-                Assert.That(activations[90013018].Single().StartFrame, Is.InRange(hit.CreatedFrame, hit.CreatedFrame + 4), directory);
+                Assert.That(activations[explosionVfxId].Single().StartFrame, Is.InRange(hit.CreatedFrame, hit.CreatedFrame + 4), directory);
             }
             Debug.Log($"[SkillScenarioCapture] {caseId}: {directory}; {launches.Length} rendered throws.");
         }
@@ -815,15 +1206,17 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             public string Name { get; }
             public int StartFrame { get; }
             public Vector3 Position { get; }
+            public Vector3 BodyScale { get; }
             public int ReturnFrame { get; set; } = -1;
             public float Travel { get; private set; }
             public int Pixels { get; private set; }
 
-            public TrapVfxActivation(string name, int frame, Vector3 position)
+            public TrapVfxActivation(string name, int frame, Vector3 position, Vector3 bodyScale)
             {
                 Name = name;
                 StartFrame = frame;
                 Position = position;
+                BodyScale = bodyScale;
             }
 
             public void Observe(BattleVfxPoolableTag tag, int frame, string directory, List<string> samples)
@@ -837,12 +1230,28 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator GragasQ_FromScenario_RendersOneBarrelAcrossAllStages()
         {
-            PrepareCapture("gragas-q");
+            const string caseId = "gragas-q";
+            PrepareCapture(caseId);
             yield return new EnterPlayMode();
-            yield return CapturePlayback("gragas-q", 30050201, 32050201, 90035007,
+            yield return CaptureGragasQ(caseId, 0, 4, 8, 14, 20, 28, 40, 60, 67, 72, 78, 85, 95, 110, 135);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator GragasQ_NaturalExpiry_RendersOneBarrelThroughDetonation()
+        {
+            const string caseId = "gragas-q-natural-expiry";
+            PrepareCapture(caseId);
+            yield return new EnterPlayMode();
+            yield return CaptureGragasQ(caseId, 0, 8, 16, 25, 60, 90, 120, 132, 139, 145, 151, 159, 172, 187, 215);
+        }
+
+        private static IEnumerator CaptureGragasQ(string caseId, params int[] offsets)
+        {
+            yield return CapturePlayback(caseId, 30050201, 32050201, 90035007,
                 new CastPresentationProbe("Gragas_Model_SpellQ", flightVfxId: 90035009,
-                    deployedClip: "Q_deployed", detonationClip: "Q_detonating"),
-                0, 4, 8, 14, 20, 28, 40, 60, 67, 72, 78, 85, 95, 110, 135);
+                    deployedClip: "Q_deployed", detonationClip: "Q_detonating",
+                    inactiveImpactLayers: new[] { "FX_Q_Explosion/PS_Impact_BubblesBig", "FX_Q_Explosion/PS_Impact_BeerDrops" }),
+                offsets);
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
@@ -852,7 +1261,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return new EnterPlayMode();
             yield return CapturePlayback("gragas-r", 30050501, 32050501, 90035012,
                 new CastPresentationProbe("Gragas_Model_SpellR", flightVfxId: 90035013,
-                    impactBranch: "BeerShockwave_1", impactPosition: new Vector2(7f, 2f), expectFlightArc: true),
+                    impactBranch: "BeerShockwave_1", impactPosition: new Vector2(7f, 2f), expectFlightArc: true,
+                    inactiveImpactLayers: new[]
+                    {
+                        "Gragas_StarGuardian_R_Impact/FX_R_Impact/PS_Impact_Sparkles_BAK",
+                        "Gragas_StarGuardian_R_Impact/FX_R_Impact/PS_Impact_BeerDrops",
+                    }),
                 0, 5, 9, 12, 16, 20, 24, 28, 32, 37, 45, 60, 90);
         }
 
@@ -888,17 +1302,109 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator GragasPassive_FromScenario_HealsOnFirstAndNextEligibleCast()
+        {
+            const string caseId = "gragas-passive-happy-hour";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureGragasHappyHour(caseId);
+        }
+
+        private static IEnumerator CaptureGragasHappyHour(string caseId)
+        {
+            const int cooldownBuff = 30050090;
+            var barrel = new PreviewEffectSample("barrel", "Q_Barrel", 90035009);
+            var firstDrink = new PreviewEffectSample("first-drink", "Gragas_StarGuardian_W_Cast", 90035016,
+                filter: _ => barrel.FirstFrame < 0);
+            var secondDrink = new PreviewEffectSample("second-drink", "Gragas_StarGuardian_W_Cast", 90035016,
+                filter: _ => barrel.FirstFrame >= 0);
+            var playback = new AttachedEffectPlayback(caseId, firstDrink.AssetId);
+            var healFrames = new List<int>();
+            var previousHp = -1f;
+            MobaSourceBuffToken beforeExpiry = default, afterExpiry = default;
+            var expiry = -1;
+            yield return playback.ObserveWithContext(context =>
+            {
+                if (!context.Session.TryGetWorld(out var world) ||
+                    !world.Services.Resolve<MobaActorRegistry>().TryGet(context.LocalActorId, out var caster)) return;
+
+                var hp = new MobaAttrs(caster).Hp;
+                if (previousHp >= 0f && hp - previousHp > 10f) healFrames.Add(context.LastFrame);
+                previousHp = hp;
+                var buffs = world.Services.Resolve<MobaBuffService>();
+                if (buffs.TryReadSourceBuff(context.LocalActorId, cooldownBuff, context.LocalActorId, out var token))
+                {
+                    if (expiry < 0) beforeExpiry = token;
+                    else afterExpiry = token;
+                }
+                else if (beforeExpiry.RuntimeContextId > 0 && expiry < 0)
+                {
+                    expiry = context.LastFrame;
+                }
+            }, barrel, firstDrink, secondDrink);
+
+            firstDrink.AssertPlayed(playback.Directory);
+            barrel.AssertPlayed(playback.Directory);
+            secondDrink.AssertPlayed(playback.Directory);
+            Assert.That(playback.CastingClips, Does.Contain("Gragas_Model_SpellW"));
+            Assert.That(playback.CastingClips, Does.Contain("Gragas_Model_SpellQ"));
+
+            var drinkCasts = playback.FindTargets(MobaExecutionKind.SkillCast, 30050301).Select(cast => cast.Frame).OrderBy(frame => frame).ToArray();
+            Assert.That(drinkCasts, Has.Length.EqualTo(2), playback.Directory);
+            var barrelCast = playback.FindFrame(MobaExecutionKind.SkillCast, 30050201);
+            Assert.That(healFrames, Has.Count.EqualTo(2), playback.Directory);
+            Assert.That(healFrames[0], Is.InRange(drinkCasts[0], barrelCast - 1), playback.Directory);
+            Assert.That(expiry, Is.InRange(barrelCast + 1, drinkCasts[1] - 1), playback.Directory);
+            Assert.That(afterExpiry.RuntimeContextId, Is.Positive.And.Not.EqualTo(beforeExpiry.RuntimeContextId), playback.Directory);
+            Assert.That(healFrames[1], Is.InRange(drinkCasts[1], secondDrink.LastFrame), playback.Directory);
+            Assert.That(firstDrink.FirstFrame, Is.InRange(drinkCasts[0], barrelCast - 1), playback.Directory);
+            Assert.That(secondDrink.FirstFrame, Is.GreaterThanOrEqualTo(drinkCasts[1]), playback.Directory);
+            File.AppendAllText(Path.Combine(playback.Directory, "samples.txt"),
+                $"firstHeal={healFrames[0]} blockedCast={barrelCast} cooldownExpiry={expiry} secondHeal={healFrames[1]}\n");
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator GragasW_FromScenario_RendersOnlyQualifiedAttackImpact()
         {
             const string caseId = "gragas-w";
             PrepareCapture(caseId, previewOnly: true);
             yield return new EnterPlayMode();
+            yield return CaptureGragasDrink(caseId);
+        }
+
+        private static IEnumerator CaptureGragasDrink(string caseId)
+        {
             var drink = new PreviewEffectSample("drink", "Gragas_StarGuardian_W_Cast", 90035016);
             var impact = new PreviewEffectSample("empowered-hit", "Gragas_StarGuardian_AA_Impact", 90035002);
             var result = new AttachedEffectPlayback(caseId, impact.AssetId);
-            yield return result.Observe(drink, impact);
+            var drinkLayersChecked = false;
+            yield return result.ObserveWithContext(_ =>
+            {
+                if (drinkLayersChecked) return;
+                var instance = Object.FindObjectsOfType<Transform>().FirstOrDefault(drink.Matches);
+                if (instance == null) return;
+
+                var branch = instance.Find("FX_W_Channel");
+                Assert.That(branch, Is.Not.Null, result.Directory);
+                Assert.That(branch.gameObject.activeInHierarchy, Is.True, result.Directory);
+                var inactiveLayers = branch.GetComponentsInChildren<Transform>(true)
+                    .Where(node => !node.gameObject.activeSelf).Select(node => node.name);
+                Assert.That(inactiveLayers, Is.EquivalentTo(new[]
+                {
+                    "PS_Impact_BeerDrops", "PS_Impact_BeerDrinkingShapes",
+                }), result.Directory);
+                drinkLayersChecked = true;
+            }, drink, impact);
+            Assert.That(drinkLayersChecked, Is.True, result.Directory);
             drink.AssertPlayed(result.Directory);
             impact.AssertPlayed(result.Directory);
+            var drinkCast = result.FindFrame(MobaExecutionKind.SkillCast, 30050301);
+            Assert.That(drinkCast, Is.GreaterThanOrEqualTo(0), result.Directory);
+            Assert.That(drink.FirstFrame - drinkCast, Is.InRange(4, 9),
+                $"Drink VFX must wait for the source activation at 1/6s (about 5 ticks at 30 Hz). Cast frame={drinkCast}; {drink.Summary}; {result.Directory}");
+            Assert.That(drink.LastFrame - drink.FirstFrame, Is.InRange(22, 27),
+                $"Drink VFX must retire after the source's scaled 5/6s window. {drink.Summary}; {result.Directory}");
+            Assert.That(drink.ObservedInstances, Is.EqualTo(1), result.Directory);
             Assert.That(result.RequestFrames, Has.Count.EqualTo(1), result.Directory);
             Assert.That(result.CastingClips, Does.Contain("Gragas_Model_SpellW"));
             Assert.That(result.CastingClips, Does.Contain("Gragas_Model_AutoAttack_2"));
@@ -997,13 +1503,44 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureJinxRocket(caseId, closeImpact: true);
         }
 
-        private static IEnumerator CaptureJinxRocket(string caseId, bool closeImpact = false)
+        /// <summary>
+        /// 验证溅射不会额外播放爆炸，且爆炸落在火箭直击处。
+        /// </summary>
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JinxR_Splash_RendersOneExplosionAtDirectImpact()
+        {
+            const string caseId = "jinx-r-splash";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJinxRocket(caseId, directTargetPosition: new Vector3(8f, 0f, -6f));
+        }
+
+        private static IEnumerator CaptureJinxRocket(string caseId, bool closeImpact = false, Vector3? directTargetPosition = null)
         {
             var muzzle = new PreviewEffectSample("rocket-muzzle", "Jinx_R_Cast", 90032028);
-            var flight = new PreviewEffectSample("rocket-flight", "R_Projectile", 90032025);
+            var flight = new PreviewEffectSample("rocket-flight", "R_Projectile", 90032025,
+                assertInstance: AssertJinxRSourceRocket);
             var impact = new PreviewEffectSample("rocket-impact", "Jinx_R_Hit", 90032026);
             var playback = new AttachedEffectPlayback(caseId, muzzle.AssetId);
-            yield return playback.Observe(muzzle, flight, impact);
+            var impacts = new List<ProjectileEventData>();
+            if (directTargetPosition.HasValue)
+            {
+                System.IDisposable subscription = null;
+                try
+                {
+                    yield return playback.ObserveWithContext(context =>
+                    {
+                        subscription ??= context.FrameSnapshots.Subscribe<ProjectileEventData[]>(MobaOpCodes.Snapshot.ProjectileEvent,
+                            (_, entries) => impacts.AddRange(entries.Where(entry => entry.TemplateId == 32020403 &&
+                                entry.Kind == ProjectilePresentationEventKind.Hit)));
+                    }, muzzle, flight, impact);
+                }
+                finally
+                {
+                    subscription?.Dispose();
+                }
+            }
+            else yield return playback.Observe(muzzle, flight, impact);
 
             var launch = playback.FindFrame(MobaExecutionKind.ProjectileLaunch, 32020403);
             var spawn = playback.FindFrame(MobaExecutionKind.EffectExecution, 30020404);
@@ -1029,6 +1566,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 flight.AssertPlayed(playback.Directory);
             }
             Assert.That(impact.FirstFrame, Is.InRange(hit, hit + 4), playback.Directory);
+            if (directTargetPosition.HasValue)
+            {
+                var distinctImpacts = impacts.GroupBy(entry => (entry.ProjectileId, entry.HitCollider, entry.X, entry.Y, entry.Z)).ToArray();
+                Assert.That(distinctImpacts, Has.Length.EqualTo(1), playback.Directory);
+                var collision = distinctImpacts[0].First();
+                Assert.That(impact.ObservedInstances, Is.EqualTo(1), playback.Directory);
+                Assert.That(DistanceOnGround(impact.StartPosition, directTargetPosition.Value), Is.LessThan(1.5f), playback.Directory);
+                Assert.That(DistanceOnGround(impact.StartPosition, new Vector3(collision.X, collision.Y, collision.Z)),
+                    Is.LessThan(0.15f), playback.Directory);
+            }
             muzzle.AssertPlayed(playback.Directory);
             impact.AssertPlayed(playback.Directory);
         }
@@ -1043,6 +1590,94 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JinxW_MapBlocker_RendersBoltBeyondWallAndSlowsTarget()
+        {
+            const string caseId = "jinx-w-map-blocker";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJinxW(caseId, interrupted: false, acrossMapBlocker: true);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JinxR_LongHit_KeepsSourceRocketUntilImpact()
+        {
+            const string caseId = "jinx-r-long-hit";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJinxRocketLongFlight(caseId, expectHit: true);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator JinxR_MaxRange_RetiresSourceRocketWithoutImpact()
+        {
+            const string caseId = "jinx-r-max-range";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureJinxRocketLongFlight(caseId, expectHit: false);
+        }
+
+        private static IEnumerator CaptureJinxRocketLongFlight(string caseId, bool expectHit)
+        {
+            const int projectileId = 32020403;
+            const int skillId = 30020401;
+            var launchPosition = new Vector3(-4f, 0f, -6f);
+            var muzzle = new PreviewEffectSample("rocket-muzzle", "Jinx_R_Cast", 90032028);
+            var flight = new PreviewEffectSample("rocket-late-flight", "R_Projectile", 90032025,
+                assertInstance: AssertJinxRSourceRocket, captureOrigin: launchPosition,
+                captureBranch: node => node.Find("Missile_Rocket"),
+                minimumCaptureDistance: expectHit ? 78f : 237.5f, minimumPixels: 300);
+            var impact = new PreviewEffectSample("rocket-impact", "Jinx_R_Hit", 90032026,
+                captureOrigin: launchPosition);
+            var playback = new AttachedEffectPlayback(caseId, muzzle.AssetId);
+            yield return playback.Observe(muzzle, flight, impact);
+
+            var spawn = playback.FindFrame(MobaExecutionKind.EffectExecution, 30020404);
+            Assert.That(spawn, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            Assert.That(playback.CastingClips, Does.Contain("Jinx_Model_SpellR"), playback.Directory);
+            Assert.That(muzzle.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(muzzle.FirstFrame, Is.InRange(spawn, spawn + 4), playback.Directory);
+            Assert.That(muzzle.Moved, Is.False, playback.Directory);
+            muzzle.AssertPlayed(playback.Directory);
+
+            Assert.That(flight.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(flight.FirstFrame, Is.InRange(spawn, spawn + 4), playback.Directory);
+            Assert.That(Vector3.Dot(muzzle.StartForward, flight.StartForward), Is.GreaterThan(.99f), playback.Directory);
+            Assert.That(DistanceOnGround(launchPosition, flight.EndPosition),
+                Is.InRange(expectHit ? 90f : 248f, expectHit ? 96f : 251f), playback.Directory);
+            flight.AssertPlayed(playback.Directory);
+
+            var hits = playback.FindTargets(MobaExecutionKind.ProjectileHit, projectileId);
+            var damage = playback.FindTargets(MobaExecutionKind.DamageApply, skillId);
+            if (!expectHit)
+            {
+                Assert.That(hits, Is.Empty, playback.Directory);
+                Assert.That(damage, Is.Empty, playback.Directory);
+                Assert.That(impact.ObservedInstances, Is.Zero, playback.Directory);
+                yield break;
+            }
+
+            Assert.That(hits, Has.Count.EqualTo(1), playback.Directory);
+            Assert.That(damage, Has.Count.EqualTo(1), playback.Directory);
+            var hitFrame = hits[0].Frame;
+            Assert.That(hitFrame, Is.GreaterThan(flight.SampleFrame), playback.Directory);
+            Assert.That(damage[0].Frame, Is.EqualTo(hitFrame), playback.Directory);
+            Assert.That(flight.LastFrame, Is.InRange(hitFrame - 4, hitFrame + 4), playback.Directory);
+            Assert.That(impact.FirstFrame, Is.InRange(hitFrame, hitFrame + 4), playback.Directory);
+            Assert.That(impact.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(DistanceOnGround(impact.StartPosition, flight.EndPosition), Is.LessThan(3f), playback.Directory);
+            impact.AssertPlayed(playback.Directory);
+        }
+
+        private static void AssertJinxRSourceRocket(Transform instance)
+        {
+            Assert.That(instance.Find("Missile"), Is.Null, "R must not use the W missile branch.");
+            var rocket = instance.Find("Missile_Rocket/PS_ElectricityMissile");
+            Assert.That(rocket, Is.Not.Null);
+            Assert.That(rocket.gameObject.activeInHierarchy, Is.True);
+            Assert.That(rocket.Find("SE_Missile_SmokeTrails")?.GetComponent<ParticleSystem>(), Is.Not.Null);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator JinxW_Interrupted_RemovesWindupWithoutLaunching()
         {
             const string caseId = "jinx-w-interrupted";
@@ -1051,29 +1686,79 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureJinxW(caseId, interrupted: true);
         }
 
-        private static IEnumerator CaptureJinxW(string caseId, bool interrupted)
+        private static IEnumerator CaptureJinxW(string caseId, bool interrupted, bool acrossMapBlocker = false)
         {
             const int projectileId = 32020203;
-            var flight = new PreviewEffectSample("w-travel", "W_Projectile", 90032027);
+            const int slowId = 30020211;
+            const int mapBlockerId = 1101;
+            const float beyondWallX = 7.85f;
+            var flight = new PreviewEffectSample("w-travel", "W_Projectile", 90032027,
+                minimumAgeFrames: 2, assertInstance: AssertJinxWSourceMissile);
+            var beyondWall = new PreviewEffectSample("w-travel-after-wall", "W_Projectile", 90032027,
+                filter: node => node.position.x > beyondWallX);
             var impact = new PreviewEffectSample("w-impact", "Jinx_W_Hit", 90032024);
             var windup = new PreviewEffectSample("w-windup", "W_ZapRange", 90032030,
                 filter: node => node.Find("ZapRange")?.GetComponent<MeshRenderer>()?.enabled == true);
             var playback = new AttachedEffectPlayback(caseId, impact.AssetId);
-            var widths = new SortedDictionary<int, float>();
+            var windupFrames = new SortedDictionary<int, (float Width, float Alignment)>();
+            var aim = acrossMapBlocker ? Vector3.right : Vector3.forward;
+            var targetId = 0;
+            var baselineSpeed = -1f;
+            var slowedSpeed = -1f;
+            var lastSpeed = -1f;
+            var firstSlowFrame = -1;
+            var restoredFrame = -1;
+            var effects = acrossMapBlocker ? new[] { windup, flight, beyondWall, impact } : new[] { windup, flight, impact };
             yield return playback.ObserveWithContext(context =>
             {
                 var line = GameObject.Find("W_ZapRange(Clone)/ZapRange");
                 if (line != null && line.GetComponent<MeshRenderer>().enabled)
-                    widths[context.LastFrame] = line.transform.localScale.x;
-            }, windup, flight, impact);
+                {
+                    var visibleDirection = Vector3.ProjectOnPlane(
+                        line.transform.position - line.transform.parent.position, Vector3.up).normalized;
+                    windupFrames[context.LastFrame] = (line.transform.localScale.x,
+                        Vector3.Dot(visibleDirection, aim));
+                }
+
+                if (!acrossMapBlocker || !context.Session.TryGetWorld(out var world)) return;
+                if (targetId == 0)
+                {
+                    var map = world.Services.Resolve<IMobaMapRuntimeService>();
+                    Assert.That(map.IsLoaded, Is.True, playback.Directory);
+                    Assert.IsTrue(map.TryGetColliderId(mapBlockerId, out var colliderId), playback.Directory);
+                    Assert.IsTrue(map.TryGetMapObject(colliderId, out var blocker), playback.Directory);
+                    Assert.That(blocker.BlocksMovement, Is.True, playback.Directory);
+                    Assert.That(blocker.ProjectileResponse, Is.EqualTo(AbilityKit.Demo.Moba.Config.BattleDemo.MO.MapProjectileResponse.Block),
+                        playback.Directory);
+                    Assert.That(blocker.Position.X, Is.EqualTo(5f).Within(.01f), playback.Directory);
+                    Assert.That(blocker.Position.Z, Is.EqualTo(2f).Within(.01f), playback.Directory);
+                    Assert.IsTrue(world.Services.Resolve<MobaPlayerActorMapService>()
+                        .TryGetActorId(new PlayerId("preview_target"), out targetId), playback.Directory);
+                }
+                Assert.IsTrue(world.Services.Resolve<MobaActorRegistry>().TryGet(targetId, out var target), playback.Directory);
+                lastSpeed = new MobaAttrs(target).MoveSpeed;
+                var slowed = target.hasBuffs && target.buffs.Active != null &&
+                    target.buffs.Active.Any(buff => buff != null && buff.BuffId == slowId);
+                if (baselineSpeed < 0 && !slowed) baselineSpeed = lastSpeed;
+                if (slowed && firstSlowFrame < 0)
+                {
+                    firstSlowFrame = context.LastFrame;
+                    slowedSpeed = lastSpeed;
+                }
+                if (firstSlowFrame >= 0 && restoredFrame < 0 && !slowed) restoredFrame = context.LastFrame;
+            }, effects);
 
             windup.AssertPlayed(playback.Directory);
             Assert.That(windup.ObservedInstances, Is.EqualTo(1), playback.Directory);
-            Assert.That(Vector3.Dot(windup.StartForward, Vector3.forward), Is.GreaterThan(.99f), playback.Directory);
-            File.WriteAllLines(Path.Combine(playback.Directory, "windup-widths.txt"),
-                widths.Select(sample => $"{sample.Key}: {sample.Value:F4}"));
-            Assert.That(widths.Count, Is.GreaterThanOrEqualTo(3), playback.Directory);
-            Assert.That(widths.Last().Value, Is.LessThan(widths.First().Value * .85f), playback.Directory);
+            File.WriteAllLines(Path.Combine(playback.Directory, "windup-frames.txt"),
+                windupFrames.Select(sample =>
+                    $"{sample.Key}: width={sample.Value.Width:F4} alignment={sample.Value.Alignment:F4}"));
+            Assert.That(windupFrames.Count, Is.GreaterThanOrEqualTo(3), playback.Directory);
+            if (acrossMapBlocker)
+                Assert.That(windupFrames.Last().Value.Alignment, Is.GreaterThan(.99f), playback.Directory);
+            else
+                Assert.That(Vector3.Dot(windup.StartForward, aim), Is.GreaterThan(.99f), playback.Directory);
+            Assert.That(windupFrames.Last().Value.Width, Is.LessThan(windupFrames.First().Value.Width * .85f), playback.Directory);
             var launch = playback.FindFrame(MobaExecutionKind.ProjectileLaunch, projectileId);
             if (interrupted)
             {
@@ -1095,6 +1780,40 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(impact.ObservedInstances, Is.EqualTo(1), playback.Directory);
             flight.AssertPlayed(playback.Directory);
             impact.AssertPlayed(playback.Directory);
+
+            if (!acrossMapBlocker) yield break;
+            File.AppendAllLines(Path.Combine(playback.Directory, "samples.txt"), new[]
+            {
+                $"blocker={mapBlockerId} launch={launch} hit={hit} target={targetId} slow={firstSlowFrame} restored={restoredFrame}",
+                $"speed: before={baselineSpeed} slowed={slowedSpeed} after={lastSpeed}",
+            });
+            Assert.That(flight.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(flight.StartPosition.x, Is.LessThan(2.2f), playback.Directory);
+            Assert.That(Mathf.Abs(beyondWall.StartPosition.z - 2f), Is.LessThan(.25f), playback.Directory);
+            Assert.That(beyondWall.FirstFrame, Is.GreaterThan(flight.FirstFrame).And.LessThan(impact.FirstFrame), playback.Directory);
+            beyondWall.AssertPlayed(playback.Directory);
+            Assert.That(DistanceOnGround(impact.StartPosition, new Vector3(11f, 0f, 2f)), Is.LessThan(1.3f), playback.Directory);
+            var targetHit = (Frame: hit, Target: (long)targetId);
+            Assert.That(playback.FindTargets(MobaExecutionKind.ProjectileHit, projectileId), Is.EqualTo(new[] { targetHit }), playback.Directory);
+            Assert.That(playback.FindTargets(MobaExecutionKind.DamageApply, 30020201), Is.EqualTo(new[] { targetHit }), playback.Directory);
+            Assert.That(playback.FindTargets(MobaExecutionKind.BuffApply, slowId), Is.EqualTo(new[] { targetHit }), playback.Directory);
+            Assert.That(firstSlowFrame, Is.InRange(hit, hit + 4), playback.Directory);
+            Assert.That(baselineSpeed, Is.Positive, playback.Directory);
+            Assert.That(slowedSpeed, Is.GreaterThan(0f).And.LessThan(baselineSpeed), playback.Directory);
+            Assert.That(restoredFrame, Is.GreaterThan(firstSlowFrame), playback.Directory);
+            Assert.That(lastSpeed, Is.EqualTo(baselineSpeed).Within(.01f), playback.Directory);
+        }
+
+        private static void AssertJinxWSourceMissile(Transform instance)
+        {
+            Assert.That(instance.Find("ZapRange"), Is.Null, "The windup line is not the flying missile.");
+            var emitter = instance.Find("Missile/PS_ElectricityMissile");
+            Assert.That(emitter, Is.Not.Null);
+            Assert.That(emitter.gameObject.activeInHierarchy, Is.True);
+            var particles = emitter.GetComponent<ParticleSystem>();
+            Assert.That(particles, Is.Not.Null);
+            Assert.That(particles.main.loop, Is.True);
+            Assert.That(emitter.Find("SE_Missile_GlowTrails")?.GetComponent<ParticleSystem>(), Is.Not.Null);
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
@@ -1115,22 +1834,103 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureAnnieQ(caseId, primed: true);
         }
 
-        private static IEnumerator CaptureAnnieQ(string caseId, bool primed)
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator AnnieQ_LethalHit_RendersImpactAndRefundsCommittedCast()
         {
+            const string caseId = "annie-q-kill-refund";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureAnnieQ(caseId, primed: false, expectRefund: true);
+        }
+
+        private static IEnumerator CaptureAnnieQ(string caseId, bool primed, bool expectRefund = false)
+        {
+            const int skillId = 30030201;
+            const int passiveCounterId = 30030002;
             var capture = new AttachedEffectPlayback(caseId, 90033018);
             var release = new PreviewEffectSample("q-throw", "Void_Annie_Q_Cast", 90033010);
             var flight = new PreviewEffectSample("q-missile", "Void_Annie_Q_Projectile", 90033001);
             var impact = new PreviewEffectSample("q-impact", "Void_Annie_Q_Hit", 90033003);
-            yield return capture.Observe(release, flight, impact);
+            var smokeChecked = false;
+            var initialMana = -1f;
+            var paidMana = -1f;
+            var refundedMana = -1f;
+            var paidCooldownEnd = 0L;
+            var refundedCooldownEnd = 0L;
+            var duration = 0L;
+            var victimId = 0;
+            var lethalFrame = -1;
+            var counterStacks = new List<int>();
+            var readyFrame = -1;
+            var lastReadyFrame = -1;
+            var consumedFrame = -1;
+            yield return capture.ObserveWithContext(context =>
+            {
+                if (!smokeChecked) smokeChecked = ObserveInactivePreviewLayer(impact, "Q_Impact/PS_Smoke", capture.Directory);
+                if (primed && context.Session.TryGetWorld(out var primedWorld))
+                {
+                    var snapshots = primedWorld.Services.Resolve<MobaPresentationCueSnapshotService>();
+                    if (snapshots.TryGetActiveCue($"gameplay-counter:{context.LocalActorId}:{passiveCounterId}", out var cue))
+                    {
+                        var stack = cue.Entry.StackCount;
+                        if (counterStacks.Count == 0 || counterStacks[counterStacks.Count - 1] != stack)
+                            counterStacks.Add(stack);
+                        if (stack == cue.Entry.MaxStackCount)
+                        {
+                            if (readyFrame < 0) readyFrame = context.LastFrame;
+                            lastReadyFrame = context.LastFrame;
+                        }
+                    }
+                    else if (readyFrame >= 0 && consumedFrame < 0)
+                    {
+                        consumedFrame = context.LastFrame;
+                    }
+                }
+                if (!expectRefund || lethalFrame >= 0 || !context.Session.TryGetWorld(out var world)) return;
+                var actors = world.Services.Resolve<MobaActorRegistry>();
+                if (!world.Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId("preview_target"), out victimId) ||
+                    !actors.TryGet(victimId, out var target) || !actors.TryGet(context.LocalActorId, out var caster)) return;
+                var skill = caster.skillLoadout.ActiveSkills.Single(entry => entry?.SkillId == skillId);
+                var mana = new MobaAttrs(caster).Mana;
+                if (skill.CooldownEndTimeMs <= 0)
+                {
+                    initialMana = mana;
+                }
+                else if (new MobaAttrs(target).Hp > 0f)
+                {
+                    paidMana = mana;
+                    paidCooldownEnd = skill.CooldownEndTimeMs;
+                    duration = skill.CooldownDurationMs;
+                }
+                else
+                {
+                    refundedMana = mana;
+                    refundedCooldownEnd = skill.CooldownEndTimeMs;
+                    lethalFrame = context.LastFrame;
+                }
+            }, release, flight, impact);
+            Assert.That(smokeChecked, Is.True, capture.Directory);
 
             var launch = capture.FindFrame(MobaExecutionKind.ProjectileLaunch, 32030101);
-            var hit = capture.FindTargets(MobaExecutionKind.DamageApply, 30030201).Single();
+            var hit = capture.FindTargets(MobaExecutionKind.DamageApply, skillId).Single();
             var stuns = capture.FindTargets(MobaExecutionKind.BuffApply, 30030211);
             Assert.That(launch, Is.GreaterThanOrEqualTo(0), capture.Directory);
             Assert.That(hit.Frame, Is.GreaterThan(launch), capture.Directory);
             Assert.That(hit.Target, Is.Positive, capture.Directory);
             if (primed)
+            {
+                File.AppendAllLines(Path.Combine(capture.Directory, "samples.txt"), new[]
+                {
+                    $"pyromania stacks={string.Join(",", counterStacks)} ready={readyFrame} lastReady={lastReadyFrame} " +
+                    $"launch={launch} hit={hit.Frame} consumed={consumedFrame}",
+                });
+                Assert.That(counterStacks, Is.EqualTo(new[] { 1, 2, 3, 4 }), capture.Directory);
+                Assert.That(readyFrame, Is.InRange(launch - 4, launch + 4), capture.Directory);
+                Assert.That(consumedFrame, Is.InRange(hit.Frame, hit.Frame + 4), capture.Directory);
+                Assert.That(lastReadyFrame, Is.InRange(hit.Frame - 4, consumedFrame - 1), capture.Directory);
+                Assert.That(capture.FindTargets(MobaExecutionKind.DamageApply, 30030301), Is.Empty, capture.Directory);
                 Assert.That(stuns, Is.EqualTo(new[] { hit }), capture.Directory);
+            }
             else
                 Assert.That(stuns, Is.Empty, capture.Directory);
             Assert.That(capture.CastingClips, Does.Contain("Void_Annie_Model_SpellQ"), capture.Directory);
@@ -1145,6 +1945,20 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(Vector2.Distance(new Vector2(7f, 0f), new Vector2(impact.StartPosition.x, impact.StartPosition.z)),
                 Is.LessThan(.25f), capture.Directory);
             impact.AssertPlayed(capture.Directory);
+            if (!expectRefund) yield break;
+
+            File.AppendAllLines(Path.Combine(capture.Directory, "samples.txt"), new[]
+            {
+                $"refund target={victimId} damage={hit.Frame} lethal={lethalFrame} mana={initialMana}->{paidMana}->{refundedMana} " +
+                $"cooldownEndMs={paidCooldownEnd}->{refundedCooldownEnd} durationMs={duration}",
+            });
+            Assert.That(hit.Target, Is.EqualTo((long)victimId), capture.Directory);
+            Assert.That(lethalFrame, Is.InRange(hit.Frame, hit.Frame + 4), capture.Directory);
+            Assert.That(initialMana, Is.EqualTo(60f).Within(.01f), capture.Directory);
+            Assert.That(paidMana, Is.Zero.Within(.01f), capture.Directory);
+            Assert.That(refundedMana, Is.EqualTo(initialMana).Within(.01f), capture.Directory);
+            Assert.That(duration, Is.Positive, capture.Directory);
+            Assert.That(paidCooldownEnd - refundedCooldownEnd, Is.EqualTo(duration / 2), capture.Directory);
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
@@ -1161,6 +1975,57 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             PrepareCapture("annie-e-ally");
             yield return new EnterPlayMode();
             yield return CaptureShield("annie-e-ally", "preview_ally");
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator AnnieE_FromScenario_RetaliatesOnlyOnceAgainstTheSameAttacker()
+        {
+            const string caseId = "annie-e-retaliation";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureAnnieRetaliation(caseId);
+        }
+
+        private static IEnumerator CaptureAnnieRetaliation(string caseId)
+        {
+            const int shieldId = 30030401;
+            const int attackId = 30030101;
+            var directory = CreatePreviewEvidenceDirectory(caseId);
+            var samples = new List<string>();
+            var shield = new PreviewEffectSample("shield", "Void_Annie_E_Shield", 90033004);
+            var impact = new PreviewEffectSample("incoming-hit", "Void_Annie_AA_Hit", 90033017);
+            var lastFrame = -1;
+            var initialAttackerHp = 0f;
+            var finalAttackerHp = 0f;
+            MobaTraceRegistry trace = null;
+            yield return WaitForPlayback(caseId, () =>
+            {
+                if (!TryGetPreviewContext(lastFrame, out var context) || !context.Session.TryGetWorld(out var world)) return;
+                lastFrame = context.LastFrame;
+                trace ??= world.Services.Resolve<MobaTraceRegistry>();
+                if (!world.Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId("preview_attacker"), out var attackerId) ||
+                    !world.Services.Resolve<MobaActorRegistry>().TryGet(attackerId, out var attacker)) return;
+                finalAttackerHp = new MobaAttrs(attacker).Hp;
+                if (initialAttackerHp <= 0f) initialAttackerHp = finalAttackerHp;
+                var active = Object.FindObjectsOfType<Transform>();
+                shield.Observe(active, lastFrame, directory, samples);
+                impact.Observe(active, lastFrame, directory, samples);
+            }, previewOnly: true);
+
+            Assert.IsNotNull(trace, directory);
+            var hits = TraceFrames(trace, MobaExecutionKind.DamageApply, attackId);
+            var retaliation = TraceFrames(trace, MobaExecutionKind.DamageApply, shieldId);
+            samples.Add(shield.Summary);
+            samples.Add(impact.Summary);
+            samples.Add($"hits={string.Join(",", hits)} retaliation={string.Join(",", retaliation)} attackerHp={initialAttackerHp}->{finalAttackerHp}");
+            File.WriteAllLines(Path.Combine(directory, "samples.txt"), samples);
+            Assert.That(hits, Has.Length.EqualTo(2), directory);
+            Assert.That(retaliation, Is.EqualTo(new[] { hits[0] }), directory);
+            Assert.That(finalAttackerHp, Is.LessThan(initialAttackerHp), directory);
+            shield.AssertPlayed(directory);
+            impact.AssertPlayed(directory);
+            Assert.That(shield.FirstFrame, Is.LessThan(hits[0]), directory);
+            Assert.That(shield.LastFrame, Is.GreaterThanOrEqualTo(hits[1] - 2), directory);
         }
 
         private static IEnumerator CaptureShield(string caseId, string targetPlayerId, bool reapplyBaseline = false)
@@ -1245,6 +2110,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator AnnieR_WhenTibbersIsKilled_RendersDetachedDeathAction()
+        {
+            const string caseId = "annie-r-tibbers-timeout";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureAnnieSummon(caseId, expectAttack: false, killSummon: true);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator AnnieR_OwnerDeath_RendersAttacksFromTheSameEnragedSummon()
         {
             const string caseId = "annie-r";
@@ -1279,9 +2153,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var lastFrame = -1;
             var positions = new List<Vector3>();
             var followFrames = new List<(int Frame, Vector3 Owner, Vector3 Pet, long ActionId, string Clip)>();
+            var turnFrames = new List<(float Time, Quaternion Shell, Vector3 RigLocalForward, string Clip)>();
             yield return WaitForPlayback(caseId, () =>
             {
-                if (!TryGetPreviewContext(lastFrame, out var context) || !context.Session.TryGetWorld(out var world)) return;
+                if (!TryGetPreviewContext(-1, out var context) || !context.Session.TryGetWorld(out var world)) return;
                 if (!world.Services.Resolve<MobaSummonService>().TryGetSummons(context.LocalActorId, summons, 30030502)) return;
                 var registry = world.Services.Resolve<MobaActorRegistry>();
                 if (summons.Count != 1 || !registry.TryGet(summons[0], out var pet) ||
@@ -1289,12 +2164,19 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 var shell = GameObject.Find($"Shell_Summon_30030502_{summons[0]}")?.transform;
                 if (shell == null || !pet.hasCharacterHfsm) return;
                 var animator = shell.GetComponentInChildren<Animator>();
+                var clip = animator?.GetCurrentAnimatorClipInfo(0).FirstOrDefault().clip;
+                var rig = animator?.transform.Find("Root");
+                if (rig != null && clip != null)
+                {
+                    var localForward = shell.InverseTransformDirection(rig.forward);
+                    turnFrames.Add((Time.time, shell.rotation, Vector3.ProjectOnPlane(localForward, Vector3.up), clip.name));
+                }
+                if (context.LastFrame == lastFrame) return;
                 var pose = pet.transform.Value;
                 positions.Add(new Vector3(pose.Position.X, pose.Position.Y, pose.Position.Z));
                 lastFrame = context.LastFrame;
                 var action = pet.characterHfsm.Runtime.Action;
                 var move = pet.hasMoveInput ? $"{pet.moveInput.Dx:F3}/{pet.moveInput.Dz:F3}" : "none";
-                var clip = animator?.GetCurrentAnimatorClipInfo(0).FirstOrDefault().clip;
                 var ownerPos = owner.transform.Value.Position;
                 followFrames.Add((lastFrame, new Vector3(ownerPos.X, 0f, ownerPos.Z), positions[positions.Count - 1],
                     action.InstanceId, clip?.name));
@@ -1303,6 +2185,19 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     $"action={action.InstanceId}/{action.SkillId} clip={clip?.name} time={animator?.GetCurrentAnimatorStateInfo(0).normalizedTime:F3}");
             }, previewOnly: true);
             File.WriteAllLines(Path.Combine(directory, "follow-samples.txt"), samples);
+            var resumes = 0;
+            for (var index = 1; index < turnFrames.Count; index++)
+            {
+                var before = turnFrames[index - 1];
+                var after = turnFrames[index];
+                Assert.That(Quaternion.Angle(before.Shell, after.Shell),
+                    Is.LessThanOrEqualTo(540f * (after.Time - before.Time) + 0.5f), directory);
+                if (!before.Clip.EndsWith("_Idle") || !after.Clip.EndsWith("_Run")) continue;
+                resumes++;
+                Assert.That(Vector3.Angle(before.RigLocalForward, after.RigLocalForward), Is.LessThan(5f),
+                    $"The rig changed heading outside the shell turn when following resumed: {directory}");
+            }
+            Assert.That(resumes, Is.GreaterThanOrEqualTo(2), directory);
             Assert.That(positions, Has.Count.GreaterThan(20), directory);
             Assert.That(positions.Min(position => position.z), Is.LessThan(positions[0].z - 2f), directory);
             Assert.That(positions[positions.Count - 1].x, Is.GreaterThan(positions[0].x + 2f), directory);
@@ -1577,38 +2472,145 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(flight.ObservedInstances, Is.EqualTo(1), playback.Directory);
             Assert.That(impact.ObservedInstances, Is.EqualTo(1), playback.Directory);
             Assert.That(displacedFrame, Is.GreaterThan(flight.FirstFrame), playback.Directory);
-            Assert.That(flight.EndPosition.x, Is.GreaterThan(8.5f), playback.Directory);
+            Assert.That(flight.EndPosition.x - flight.StartPosition.x, Is.GreaterThan(1f), playback.Directory);
             Assert.That(impact.FirstFrame, Is.GreaterThan(displacedFrame), playback.Directory);
             Assert.That(DistanceOnGround(impact.StartPosition, new Vector3(10f, 0f, 2f)), Is.LessThan(1f), playback.Directory);
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
-        public IEnumerator LuxQ_TwoTargets_RenderCagesAndClearOnRootExpiry()
+        public IEnumerator VeigarR_FullHealthTarget_RendersImpactAndBaseDamage()
+        {
+            const string caseId = "veigar-r";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarHealthScaling(caseId, 50000f, 175f);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarR_LowHealthTarget_RendersSameImpactAndAmplifiedDamage()
+        {
+            const string caseId = "veigar-r-low-health";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarHealthScaling(caseId, 10000f, 350f);
+        }
+
+        private static IEnumerator CaptureVeigarHealthScaling(string caseId, float initialHp, float expectedDamage)
+        {
+            const int projectileId = 32040501;
+            const int skillId = 30040501;
+            var flight = new PreviewEffectSample("flight", "Veigar_Hextech_R_Projectile", 90034011,
+                assertInstance: node => AssertVeigarBranch(node, "Fx_R_MainMissile"));
+            var impact = new PreviewEffectSample("impact", "Veigar_Hextech_R_Hit", 90034010,
+                assertInstance: node => AssertVeigarBranch(node, "Fx_SpellR_Explosion"));
+            var playback = new AttachedEffectPlayback(caseId, impact.AssetId);
+            var hpInFlight = -1f;
+            var finalHp = -1f;
+            var targetId = 0;
+            yield return playback.ObserveWithContext(context =>
+            {
+                if (!context.Session.TryGetWorld(out var world) ||
+                    !world.Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId("preview_target"), out targetId) ||
+                    !world.Services.Resolve<MobaActorRegistry>().TryGet(targetId, out var target)) return;
+                finalHp = new MobaAttrs(target).Hp;
+                if (hpInFlight < 0 && flight.FirstFrame >= 0 && impact.FirstFrame < 0) hpInFlight = finalHp;
+            }, flight, impact);
+
+            var cast = playback.FindFrame(MobaExecutionKind.SkillCast, skillId);
+            var launch = playback.FindFrame(MobaExecutionKind.ProjectileLaunch, projectileId);
+            var hit = playback.FindTargets(MobaExecutionKind.ProjectileHit, projectileId).Single();
+            var damage = playback.FindTargets(MobaExecutionKind.DamageApply, skillId).Single();
+            File.AppendAllLines(Path.Combine(playback.Directory, "samples.txt"), new[]
+            {
+                $"target={targetId} cast={cast} launch={launch} hit={hit.Frame} damage={damage.Frame} hpInFlight={hpInFlight} finalHp={finalHp}",
+            });
+            flight.AssertPlayed(playback.Directory);
+            impact.AssertPlayed(playback.Directory);
+            Assert.That(flight.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(flight.Moved, Is.True, playback.Directory);
+            Assert.That(impact.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(playback.CastingClips, Does.Contain("Veigar_Model_SpellR"), playback.Directory);
+            Assert.That(cast, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            Assert.That(launch - cast, Is.InRange(8, 10),
+                $"Authoritative release must follow the source activation at 7/24s (around 9 ticks at 30 Hz). {playback.Directory}");
+            Assert.That(flight.FirstFrame, Is.InRange(launch, launch + 4), playback.Directory);
+            Assert.That(launch, Is.GreaterThanOrEqualTo(0).And.LessThan(hit.Frame), playback.Directory);
+            Assert.That(hit.Target, Is.EqualTo(targetId), playback.Directory);
+            Assert.That(damage, Is.EqualTo((hit.Frame, (long)targetId)), playback.Directory);
+            Assert.That(impact.FirstFrame, Is.InRange(hit.Frame, hit.Frame + 4), playback.Directory);
+            Assert.That(flight.LastFrame, Is.LessThanOrEqualTo(impact.FirstFrame + 1), playback.Directory);
+            Assert.That(DistanceOnGround(impact.StartPosition, new Vector3(7f, 0f, 1.5f)), Is.LessThan(1f), playback.Directory);
+            Assert.That(hpInFlight, Is.EqualTo(initialHp).Within(.01f), playback.Directory);
+            Assert.That(finalHp, Is.EqualTo(initialHp - expectedDamage).Within(.01f), playback.Directory);
+
+            static void AssertVeigarBranch(Transform instance, string branch) =>
+                Assert.That(instance.GetComponentsInChildren<Transform>().Any(node => node.name == branch), Is.True, branch);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator LuxQ_TwoTargets_RenderDistinctHitsAndCages()
         {
             const string caseId = "lux-q-two-targets";
             PrepareCapture(caseId, previewOnly: true);
             yield return new EnterPlayMode();
+            yield return CaptureLuxQTwoTargets(caseId);
+        }
+
+        private static IEnumerator CaptureLuxQTwoTargets(string caseId)
+        {
+            const int projectileId = 32070201;
+            const int skillId = 30070201;
+            const int rootId = 30070290;
+            const int markId = 30070090;
+            const int impactAssetId = 90037011;
+            var firstPosition = new Vector3(7f, 0f, -.5f);
+            var secondPosition = new Vector3(7f, 0f, 2f);
+            bool AtFirst(Transform node) => DistanceOnGround(node.position, firstPosition) < .75f;
+            bool AtSecond(Transform node) => DistanceOnGround(node.position, secondPosition) < .75f;
+            bool Elsewhere(Transform node) => !AtFirst(node) && !AtSecond(node);
             var flight = new PreviewEffectSample("flight", "Lux_DarkStar_Q_Projectile", 90037012);
             var first = new PreviewEffectSample("first-cage", "Lux_DarkStar_Q_Cage", 90037010,
-                filter: node => DistanceOnGround(node.position, new Vector3(7f, 0f, -.5f)) < .75f);
+                filter: AtFirst, assertInstance: AssertLuxCageLayers);
             var second = new PreviewEffectSample("second-cage", "Lux_DarkStar_Q_Cage", 90037010,
-                filter: node => DistanceOnGround(node.position, new Vector3(7f, 0f, 2f)) < .75f);
-            var stray = new PreviewEffectSample("stray-cage", "Lux_DarkStar_Q_Cage", 90037010,
-                filter: node => DistanceOnGround(node.position, new Vector3(7f, 0f, -.5f)) >= .75f &&
-                    DistanceOnGround(node.position, new Vector3(7f, 0f, 2f)) >= .75f);
-            var playback = new AttachedEffectPlayback(caseId, first.AssetId);
-            yield return playback.Observe(flight, first, second, stray);
-            flight.AssertPlayed(playback.Directory);
-            first.AssertPlayed(playback.Directory);
-            second.AssertPlayed(playback.Directory);
+                filter: AtSecond, assertInstance: AssertLuxCageLayers);
+            var stray = new PreviewEffectSample("stray-cage", "Lux_DarkStar_Q_Cage", 90037010, filter: Elsewhere);
+            var firstImpact = new PreviewEffectSample("first-hit", "Lux_DarkStar_Q_Hit", impactAssetId, filter: AtFirst);
+            var secondImpact = new PreviewEffectSample("second-hit", "Lux_DarkStar_Q_Hit", impactAssetId, filter: AtSecond);
+            var strayImpact = new PreviewEffectSample("stray-hit", "Lux_DarkStar_Q_Hit", impactAssetId, filter: Elsewhere);
+            var playback = new AttachedEffectPlayback(caseId, impactAssetId);
+            var firstActor = 0;
+            var secondActor = 0;
+            yield return playback.ObserveWithContext(context =>
+            {
+                if (firstActor != 0 && secondActor != 0) return;
+                if (!context.Session.TryGetWorld(out var world)) return;
+                var actors = world.Services.Resolve<MobaPlayerActorMapService>();
+                actors.TryGetActorId(new PlayerId("preview_first"), out firstActor);
+                actors.TryGetActorId(new PlayerId("preview_second"), out secondActor);
+            }, flight, first, second, stray, firstImpact, secondImpact, strayImpact);
+
+            foreach (var effect in new[] { flight, first, second, firstImpact, secondImpact })
+            {
+                effect.AssertPlayed(playback.Directory);
+                Assert.That(effect.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            }
+            Assert.That(playback.CastingClips, Does.Contain("Lux_Model_SpellQ"), playback.Directory);
             Assert.That(flight.Moved, Is.True, playback.Directory);
             Assert.That(first.FirstFrame, Is.GreaterThan(flight.FirstFrame), playback.Directory);
             Assert.That(second.FirstFrame, Is.GreaterThan(first.FirstFrame), playback.Directory);
-            Assert.That(stray.FirstFrame, Is.EqualTo(-1), playback.Directory);
-            var firstRoot = playback.FindFrame(MobaExecutionKind.BuffApply, 30070290);
-            var secondRoot = playback.FindFrame(MobaExecutionKind.BuffApply, 30070290, firstRoot);
-            Assert.That(first.FirstFrame, Is.InRange(firstRoot, firstRoot + 4), playback.Directory);
-            Assert.That(second.FirstFrame, Is.InRange(secondRoot, secondRoot + 4), playback.Directory);
+            Assert.That(stray.ObservedInstances + strayImpact.ObservedInstances, Is.Zero, playback.Directory);
+            Assert.That(firstActor, Is.Positive, playback.Directory);
+            Assert.That(secondActor, Is.Positive.And.Not.EqualTo(firstActor), playback.Directory);
+            var hits = playback.FindTargets(MobaExecutionKind.ProjectileHit, projectileId).OrderBy(hit => hit.Frame).ToArray();
+            Assert.That(hits.Select(hit => hit.Target), Is.EqualTo(new long[] { firstActor, secondActor }), playback.Directory);
+            Assert.That(playback.FindTargets(MobaExecutionKind.DamageApply, skillId), Is.EquivalentTo(hits), playback.Directory);
+            Assert.That(playback.FindTargets(MobaExecutionKind.BuffApply, rootId), Is.EquivalentTo(hits), playback.Directory);
+            Assert.That(playback.FindTargets(MobaExecutionKind.BuffApply, markId), Is.EquivalentTo(hits), playback.Directory);
+            Assert.That(flight.LastFrame, Is.InRange(hits[0].Frame, hits[1].Frame + 4), playback.Directory);
+            Assert.That(firstImpact.FirstFrame, Is.InRange(hits[0].Frame, hits[0].Frame + 4), playback.Directory);
+            Assert.That(secondImpact.FirstFrame, Is.InRange(hits[1].Frame, hits[1].Frame + 4), playback.Directory);
+            Assert.That(first.FirstFrame, Is.InRange(hits[0].Frame, hits[0].Frame + 4), playback.Directory);
+            Assert.That(second.FirstFrame, Is.InRange(hits[1].Frame, hits[1].Frame + 4), playback.Directory);
             Assert.That(first.LastFrame, Is.LessThan(second.LastFrame), playback.Directory);
         }
 
@@ -1634,7 +2636,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         {
             var flight = new PreviewEffectSample("flight", "Lux_DarkStar_E_Projectile", 90037006);
             var field = new PreviewEffectSample("field", "Lux_DarkStar_E_Charge", 90037004);
-            var explosion = new PreviewEffectSample("explosion", "Lux_DarkStar_E_Explosion", 90037005);
+            var explosion = new PreviewEffectSample("explosion", "Lux_DarkStar_E_Explosion", 90037005,
+                assertInstance: instance => AssertSourceLayers(instance,
+                    "FX_E_Explosion/PS_MainSphere", "FX_E_Explosion/PS_Impact_ImpactLight"));
             var playback = new AttachedEffectPlayback(caseId, explosion.AssetId);
             yield return playback.Observe(flight, field, explosion);
             foreach (var effect in new[] { flight, field, explosion })
@@ -1658,11 +2662,110 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             => Vector2.Distance(new Vector2(first.x, first.z), new Vector2(second.x, second.z));
 
         [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarPassive_FromScenario_RendersGrowthOnCasterAfterHit()
+        {
+            const string caseId = "veigar-passive-growth";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarPassive(caseId);
+        }
+
+        private static IEnumerator CaptureVeigarPassive(string caseId)
+        {
+            const int skillId = 30040201;
+            const int buffId = 30040000;
+            const int assetId = 90034021;
+            var casterId = 0;
+            var growth = new PreviewEffectSample("passive-growth", "Veigar_Hextech_Passive_Growth", assetId);
+            var playback = new AttachedEffectPlayback(caseId, assetId);
+            yield return playback.ObserveWithContext(context => casterId = context.LocalActorId, growth);
+
+            var castFrame = playback.FindFrame(MobaExecutionKind.SkillCast, skillId);
+            var damageFrame = playback.FindFrame(MobaExecutionKind.DamageApply, skillId);
+            var buffs = playback.FindTargets(MobaExecutionKind.BuffApply, buffId);
+            Assert.That(castFrame, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            Assert.That(damageFrame, Is.GreaterThan(castFrame), playback.Directory);
+            Assert.That(buffs, Has.Count.EqualTo(1), playback.Directory);
+            Assert.That(buffs[0].Target, Is.EqualTo(casterId), playback.Directory);
+            Assert.That(buffs[0].Frame, Is.EqualTo(damageFrame), playback.Directory);
+            Assert.That(playback.RequestFrames, Has.Count.EqualTo(1), playback.Directory);
+            Assert.That(growth.FirstFrame, Is.InRange(damageFrame, damageFrame + 4), playback.Directory);
+            Assert.That(DistanceOnGround(growth.StartPosition, new Vector3(7f, 0f, -4f)),
+                Is.LessThan(.15f), playback.Directory);
+            growth.AssertPlayed(playback.Directory);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarQ_FromScenario_RendersPalmCharge()
+        {
+            const string caseId = "veigar-q";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarCasterEffect(caseId, 30040201, 90034018, "Q_Charge", "Q", 1,
+                "Pelvis_Translate/R_Hand_Skn/R_Palm_Scale");
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarW_FromScenario_RendersPalmCharge()
+        {
+            const string caseId = "veigar-w";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarCasterEffect(caseId, 30040301, 90034019, "W_Charge", "W", 6,
+                "Pelvis_Translate/R_Hand_Skn/R_Palm_Scale");
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarE_FromScenario_RendersWeaponActivation()
+        {
+            const string caseId = "veigar-e";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarCasterEffect(caseId, 30040401, 90034020, "E_WeaponActivation", "E", 11,
+                "Pelvis_Translate/L_Hand_Skn/Weapon/Weapon_Eye");
+        }
+
+        private static IEnumerator CaptureVeigarCasterEffect(string caseId, int skillId, int assetId,
+            string effectName, string spell, int startFrameOffset, string socketPath)
+        {
+            var effect = new PreviewEffectSample("caster-effect", "Veigar_Hextech_" + effectName, assetId);
+            var playback = new AttachedEffectPlayback(caseId, assetId);
+            yield return playback.ObserveWithContext(_ =>
+            {
+                var instance = Object.FindObjectsOfType<Transform>().FirstOrDefault(effect.Matches);
+                if (instance == null) return;
+                var model = instance.GetComponentInParent<Animator>();
+                Assert.That(model, Is.Not.Null, playback.Directory);
+                var socket = model.transform.Find(socketPath);
+                Assert.That(socket, Is.Not.Null, playback.Directory);
+                Assert.That(instance.parent == socket, Is.True,
+                    $"Expected parent {socketPath}, got {instance.parent?.name}. {playback.Directory}");
+                Assert.That(instance.localPosition.sqrMagnitude, Is.LessThan(.0001f), playback.Directory);
+            }, effect);
+
+            var cast = playback.FindFrame(MobaExecutionKind.SkillCast, skillId);
+            Assert.That(cast, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            Assert.That(playback.CastingClips, Does.Contain("Veigar_Model_Spell" + spell), playback.Directory);
+            effect.AssertPlayed(playback.Directory);
+            Assert.That(effect.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(effect.FirstFrame - cast, Is.EqualTo(startFrameOffset).Within(2), playback.Directory);
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator VeigarW_FromScenario_RendersWarningFallAndImpact()
         {
             PrepareCapture("veigar-w", previewOnly: true);
             yield return new EnterPlayMode();
-            yield return CaptureVeigarArea("veigar-w", 42040301, 90034016, "Warning", "Falling", "Impact");
+            yield return CaptureVeigarArea("veigar-w", 42040301, 90034016, false, "Warning", "Falling", "Impact");
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarW_TargetLeaves_RendersImpactWithoutDamage()
+        {
+            const string caseId = "veigar-w-target-leaves";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarArea(caseId, 42040301, 90034016, true, "Warning", "Falling", "Impact");
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
@@ -1670,14 +2773,27 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         {
             PrepareCapture("veigar-e", previewOnly: true);
             yield return new EnterPlayMode();
-            yield return CaptureVeigarArea("veigar-e", 42040402, 90034017, "Warning", "Boundary");
+            yield return CaptureVeigarArea("veigar-e", 42040402, 90034017, false, "Warning", "Boundary");
         }
 
-        private static IEnumerator CaptureAnnieSummon(string caseId, bool expectAttack, bool expectEnrage = false)
+        /// <summary>
+        /// 验证两侧触边的敌人各受控一次，笼内静止的敌人不受控。
+        /// </summary>
+        [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator VeigarE_FromScenario_StunsBothWalkersDuringOneVisibleCage()
+        {
+            const string caseId = "veigar-e-boundary";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureVeigarArea(caseId, 42040402, 90034017, false, true, "Warning", "Boundary");
+        }
+
+        private static IEnumerator CaptureAnnieSummon(string caseId, bool expectAttack, bool expectEnrage = false,
+            bool killSummon = false)
         {
             const int summonId = 30030502;
             const int enrageBuff = 30030503;
-            var directory = CreatePreviewEvidenceDirectory(caseId);
+            var directory = CreatePreviewEvidenceDirectory(killSummon ? "annie-r-tibbers-killed" : caseId);
             var samples = new List<string>();
             var attacks = new TibbersAttackContinuity();
             var summons = new List<int>();
@@ -1686,6 +2802,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var enragedImpact = new PreviewEffectSample("tibbers-enraged-impact", "Void_Annie_Tibbers_Hit", TibbersHitVfxId);
             var impactRequests = new List<(int frame, int source, int target)>();
             var damageResults = new List<(int frame, int source, int target)>();
+            var despawnEvents = new List<(int actor, int reason)>();
             var subscriptions = new List<System.IDisposable>();
             MobaTraceRegistry trace = null;
             var petId = 0;
@@ -1697,6 +2814,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var firstEnragedCast = -1;
             var lethalApplied = false;
             var despawnFrame = -1;
+            var summonSpawnFrame = -1;
+            var logicalDespawnFrame = -1;
+            var retirementFrame = -1;
+            var retirementPixels = 0;
+            var deathProgress = 0f;
             yield return WaitForPlayback(caseId, () =>
             {
                 if (!TryGetPreviewContext(lastFrame, out var context)) return;
@@ -1708,6 +2830,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     var bus = world.Services.Resolve<IEventBus>();
                     var play = new EventKey<PresentationEventArgs>(TriggeringIdUtil.GetEventEid(MobaPresentationTriggering.Events.Play));
                     var afterDamage = new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply));
+                    var despawn = new EventKey<SummonEventPayload>(TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.Despawned));
+                    subscriptions.Add(bus.Subscribe(despawn, payload =>
+                    {
+                        if (payload.SummonId == summonId)
+                            despawnEvents.Add((payload.SummonActorId, payload.Reason));
+                    }));
                     subscriptions.Add(bus.Subscribe(play, request =>
                     {
                         if (request.TemplateId != TibbersHitVfxId) return;
@@ -1742,6 +2870,21 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     Assert.That(summons, Has.Count.EqualTo(1), directory);
                     Assert.That(petId, Is.EqualTo(0).Or.EqualTo(summons[0]), directory);
                     petId = summons[0];
+                    if (summonSpawnFrame < 0) summonSpawnFrame = lastFrame;
+                    if (killSummon && !lethalApplied && lastFrame >= summonSpawnFrame + 30)
+                    {
+                        var lethal = new AttackInfo
+                        {
+                            AttackerActorId = context.LocalActorId,
+                            TargetActorId = petId,
+                            DamageType = DamageType.Physical,
+                            CritType = CritType.None,
+                            ReasonKind = DamageReasonKind.Environment
+                        };
+                        lethal.BaseDamage.BaseValue = 1000000f;
+                        Assert.IsNotNull(world.Services.Resolve<DamagePipelineService>().Execute(lethal), directory);
+                        lethalApplied = true;
+                    }
                 }
                 if (expectEnrage && !lethalApplied && damageResults.Count >= 3)
                 {
@@ -1761,12 +2904,27 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 }
                 if (petId == 0) return;
                 var shell = active.FirstOrDefault(node => node.name == $"Shell_Summon_{summonId}_{petId}");
+                if (!alive && logicalDespawnFrame < 0) logicalDespawnFrame = lastFrame;
                 if (!alive && shell == null && despawnFrame < 0) despawnFrame = lastFrame;
                 if (shell == null) return;
                 if (petPixels <= 20 && shell.GetComponentInChildren<SkinnedMeshRenderer>() != null)
                     petPixels = System.Math.Max(petPixels, Capture(directory, "tibbers-model", lastFrame,
                         samples, previousBest: petPixels, isolatedBranch: shell));
                 var petAnimator = shell.GetComponentInChildren<Animator>();
+                if (!alive && petAnimator != null && petAnimator.isInitialized)
+                {
+                    var pose = petAnimator.GetCurrentAnimatorStateInfo(0);
+                    if (pose.shortNameHash == Animator.StringToHash("Void_Annie_Tibbers_Death"))
+                    {
+                        if (retirementFrame < 0) retirementFrame = lastFrame;
+                        deathProgress = System.Math.Max(deathProgress, pose.normalizedTime);
+                        Assert.IsFalse(world.Services.Resolve<MobaActorRegistry>().TryGet(petId, out _), directory);
+                        Assert.IsTrue(shell.GetComponentsInChildren<Collider>().All(collider => !collider.enabled), directory);
+                        if (pose.normalizedTime >= .35f && retirementPixels <= 20)
+                            retirementPixels = Capture(directory, "tibbers-death-action", lastFrame,
+                                samples, previousBest: retirementPixels, isolatedBranch: shell);
+                    }
+                }
                 if (world.Services.Resolve<MobaActorRegistry>().TryGet(petId, out var pet))
                     attacks.Observe(pet, petAnimator, lastFrame);
                 if ((attackPose < 0 || (firstEnragedCast >= 0 && enragedPose < 0)) && petAnimator != null && petAnimator.isInitialized &&
@@ -1790,6 +2948,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var hits = TraceFrames(trace, MobaExecutionKind.DamageApply, TibbersBasicAttackSkillId, petId);
             samples.Add($"castPose={castPose} spawn=[{string.Join(",", spawn)}] pet={petId} " +
                 $"attackPose={attackPose} hits=[{string.Join(",", hits)}] despawn={despawnFrame} modelPixels={petPixels}");
+            samples.Add($"logicalDespawn={logicalDespawnFrame} retirement={retirementFrame} deathProgress={deathProgress} deathPixels={retirementPixels}");
+            samples.Add($"despawn events=[{string.Join(",", despawnEvents)}]");
             samples.Add(landing.Summary);
             samples.Add(impact.Summary);
             if (expectEnrage)
@@ -1845,8 +3005,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(attackPose, Is.EqualTo(-1), directory);
                 Assert.That(hits, Is.Empty, directory);
                 Assert.That(impact.FirstFrame, Is.EqualTo(-1), directory);
-                Assert.That(TraceFrames(trace, MobaExecutionKind.SummonDeath, summonId), Is.Empty, directory);
-                Assert.That(despawnFrame - spawn[0], Is.InRange(420, 424), directory);
+                var reason = killSummon ? SummonDespawnReason.Killed : SummonDespawnReason.Timeout;
+                Assert.That(despawnEvents, Is.EqualTo(new[] { (petId, (int)reason) }), directory);
+                if (killSummon)
+                    Assert.That(logicalDespawnFrame - spawn[0], Is.InRange(30, 60), directory);
+                else
+                    Assert.That(logicalDespawnFrame - spawn[0], Is.InRange(420, 424), directory);
+                Assert.That(retirementFrame, Is.InRange(logicalDespawnFrame, logicalDespawnFrame + 4), directory);
+                Assert.That(deathProgress, Is.GreaterThan(.9f), directory);
+                Assert.That(retirementPixels, Is.GreaterThan(20), directory);
+                Assert.That(despawnFrame, Is.GreaterThan(retirementFrame), directory);
             }
         }
 
@@ -1907,7 +3075,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             }
         }
 
-        private static IEnumerator CaptureVeigarArea(string caseId, int areaId, int assetId, params string[] stageNames)
+        private static IEnumerator CaptureVeigarArea(string caseId, int areaId, int assetId, bool targetLeaves,
+            params string[] stageNames)
+            => CaptureVeigarArea(caseId, areaId, assetId, targetLeaves, false, stageNames);
+
+        private static IEnumerator CaptureVeigarArea(string caseId, int areaId, int assetId, bool targetLeaves,
+            bool checkCageContact, params string[] stageNames)
         {
             var directory = CreatePreviewEvidenceDirectory(caseId);
             var samples = new List<string>();
@@ -1916,6 +3089,22 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Transform area = null;
             var lastFrame = -1;
             var returned = -1;
+            var insideFrame = -1;
+            var outsideFrame = -1;
+            var insideId = 0;
+            var walkers = new[]
+            {
+                (PlayerId: new PlayerId("preview_walker"), Sign: 1, ActorId: 0, Stunned: -1, Released: -1),
+                (PlayerId: new PlayerId("preview_opposite"), Sign: -1, ActorId: 0, Stunned: -1, Released: -1),
+            };
+            var inactiveLayersChecked = new HashSet<string>();
+            var inactiveLayers = stages.Length == 3 ? new[]
+            {
+                "Warning/Fx_SpellW/Fx_ShapeCharge/PS_LightGrowCenter",
+                "Warning/Fx_SpellW/Fx_ShapeCharge/PS_SparksSlow",
+                "Warning/Fx_SpellW/Fx_ShapeCharge/PS_Sparks",
+                "Impact/Fx_SpellW_Explosion/PS_GlowFAST",
+            } : new[] { "Boundary/Cage/CageEnveloppe/Sparks" };
             yield return WaitForPlayback(caseId, () =>
             {
                 if (!TryGetPreviewContext(lastFrame, out var context)) return;
@@ -1925,16 +3114,71 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 var active = Object.FindObjectsOfType<Transform>().Where(node => node.name == $"Vfx_{assetId}").ToArray();
                 if (active.Length == 0)
                 {
-                    if (area != null && !area.gameObject.activeInHierarchy && returned < 0) returned = lastFrame;
+                    if (area != null && !area.gameObject.activeInHierarchy && returned < 0)
+                    {
+                        returned = lastFrame;
+                        if (checkCageContact) Capture(directory, "cage-returned", lastFrame, samples);
+                    }
                     return;
                 }
                 if (area == null) area = active[0];
                 Assert.That(active, Is.EqualTo(new[] { area }), directory);
                 Assert.That(Vector2.Distance(new Vector2(7f, 1f), new Vector2(area.position.x, area.position.z)), Is.LessThan(.1f), directory);
+                if (targetLeaves && outsideFrame < 0 &&
+                    world.Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId("preview_target"), out var targetId) &&
+                    world.Services.Resolve<MobaActorRegistry>().TryGet(targetId, out var target))
+                {
+                    var position = target.transform.Value.Position;
+                    if (insideFrame < 0 && Mathf.Abs(position.X - area.position.x) < .25f &&
+                        Mathf.Abs(position.Z - area.position.z) < .25f) insideFrame = lastFrame;
+                    if (insideFrame >= 0 && position.X - area.position.x > 3.5f) outsideFrame = lastFrame;
+                }
                 var envelope = area.Find("Boundary/Cage/CageEnveloppe");
                 if (envelope != null && envelope.gameObject.activeInHierarchy)
+                {
                     Assert.That(envelope.GetComponent<MeshRenderer>().bounds.size.x, Is.InRange(6f, 8f), directory);
+                    for (var column = 2; column <= 6; column++)
+                    {
+                        var path = $"Boundary/Cage/pCube{column}/PS_ShapeVertical/Sparks";
+                        var layer = area.Find(path);
+                        Assert.That(layer, Is.Not.Null, $"{path}: {directory}");
+                        Assert.That(layer.gameObject.activeInHierarchy, Is.True, $"{path}: {directory}");
+                    }
+                }
+                foreach (var path in inactiveLayers)
+                {
+                    var layer = area.Find(path);
+                    Assert.That(layer, Is.Not.Null, $"{path}: {directory}");
+                    if (!layer.parent.gameObject.activeInHierarchy) continue;
+                    Assert.That(layer.gameObject.activeSelf, Is.False, $"{path}: {directory}");
+                    inactiveLayersChecked.Add(path);
+                }
                 foreach (var stage in stages) stage.Observe(area, lastFrame, directory, samples);
+                if (!checkCageContact) return;
+                var players = world.Services.Resolve<MobaPlayerActorMapService>();
+                var registry = world.Services.Resolve<MobaActorRegistry>();
+                Assert.IsTrue(players.TryGetActorId(new PlayerId("preview_inside"), out insideId), directory);
+                Assert.IsTrue(registry.TryGet(insideId, out var inside), directory);
+                var insidePosition = inside.transform.Value.Position;
+                Assert.That(Vector2.Distance(new Vector2(insidePosition.X, insidePosition.Z),
+                    new Vector2(area.position.x, area.position.z)), Is.LessThan(.1f), directory);
+                Assert.That(HasCageStun(inside), Is.False, directory);
+                for (var index = 0; index < walkers.Length; index++)
+                {
+                    ref var observation = ref walkers[index];
+                    Assert.IsTrue(players.TryGetActorId(observation.PlayerId, out observation.ActorId), directory);
+                    Assert.IsTrue(registry.TryGet(observation.ActorId, out var walker), directory);
+                    if (observation.Stunned < 0 && HasCageStun(walker))
+                    {
+                        observation.Stunned = lastFrame;
+                        var position = walker.transform.Value.Position;
+                        Assert.That((position.X - area.position.x) * observation.Sign, Is.InRange(2.5f, 4.3f), directory);
+                        samples.Add($"walker={observation.ActorId} stunned={lastFrame} at ({position.X}, {position.Z}); inside={insideId}");
+                        Capture(directory, $"edge-contact-{observation.PlayerId}", lastFrame, samples);
+                    }
+                    if (observation.Stunned >= 0 && observation.Released < 0 && !HasCageStun(walker))
+                        observation.Released = lastFrame;
+                }
             }, previewOnly: true);
 
             Assert.IsNotNull(trace, directory);
@@ -1942,6 +3186,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var expiry = TraceFrames(trace, MobaExecutionKind.AreaExpire, areaId);
             var damage = TraceFrames(trace, MobaExecutionKind.DamageApply, 30040301);
             samples.Add($"spawn=[{string.Join(",", spawn)}] expiry=[{string.Join(",", expiry)}] damage=[{string.Join(",", damage)}] returned={returned}");
+            if (targetLeaves) samples.Add($"targetInside={insideFrame} targetOutside={outsideFrame}");
+            if (checkCageContact) samples.AddRange(walkers.Select(walker => $"walker={walker.ActorId} released={walker.Released}"));
             samples.AddRange(stages.Select(stage => $"{stage.Name}: frames={stage.First}..{stage.Last} pixels={stage.Pixels}"));
             File.WriteAllLines(Path.Combine(directory, "samples.txt"), samples);
             Assert.That(spawn, Has.Length.EqualTo(1), directory);
@@ -1950,10 +3196,19 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             foreach (var stage in stages) Assert.That(stage.Pixels, Is.GreaterThan(20), $"{stage.Name}: {directory}");
             if (stages.Length == 3)
             {
-                Assert.That(damage, Has.Length.EqualTo(1), directory);
                 Assert.That(stages[1].First, Is.GreaterThan(stages[0].First), directory);
                 Assert.That(stages[1].Last, Is.LessThan(stages[2].First), directory);
-                Assert.That(stages[2].First, Is.InRange(damage[0] - 4, damage[0] + 4), directory);
+                if (targetLeaves)
+                {
+                    Assert.That(insideFrame, Is.GreaterThanOrEqualTo(spawn[0]), directory);
+                    Assert.That(outsideFrame, Is.GreaterThan(insideFrame).And.LessThan(stages[2].First), directory);
+                    Assert.That(damage, Is.Empty, directory);
+                }
+                else
+                {
+                    Assert.That(damage, Has.Length.EqualTo(1), directory);
+                    Assert.That(stages[2].First, Is.InRange(damage[0] - 4, damage[0] + 4), directory);
+                }
             }
             else
             {
@@ -1961,6 +3216,25 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(stages[1].Last, Is.GreaterThanOrEqualTo(expiry[0] - 4), directory);
             }
             Assert.That(returned, Is.GreaterThanOrEqualTo(expiry[0]), directory);
+            Assert.That(inactiveLayersChecked, Is.EquivalentTo(inactiveLayers), directory);
+
+            if (!checkCageContact) yield break;
+            var stuns = trace.GetNodesByKind((int)MobaExecutionKind.BuffApply)
+                .Where(node => node.Metadata?.ConfigId == 32040401).ToArray();
+            Assert.That(stuns.Select(stun => stun.Metadata.TargetActorId),
+                Is.EquivalentTo(walkers.Select(walker => (long)walker.ActorId)), directory);
+            foreach (var walker in walkers)
+            {
+                var stun = stuns.Single(node => node.Metadata.TargetActorId == walker.ActorId);
+                Assert.That(stun.CreatedFrame, Is.InRange(stages[1].First, expiry[0] - 1), directory);
+                Assert.That(walker.Stunned, Is.InRange(stun.CreatedFrame, stun.CreatedFrame + 2), directory);
+                Assert.That(walker.Released, Is.GreaterThan(walker.Stunned).And.LessThan(expiry[0]), directory);
+            }
+            Assert.That(TraceFrames(trace, MobaExecutionKind.AreaSpawn, 42040401), Has.Length.EqualTo(6), directory);
+            Assert.That(TraceFrames(trace, MobaExecutionKind.AreaExpire, 42040401), Has.Length.EqualTo(6), directory);
+
+            static bool HasCageStun(global::ActorEntity actor) => actor.hasBuffs && actor.buffs.Active != null &&
+                actor.buffs.Active.Any(buff => buff != null && buff.BuffId == 32040401);
         }
 
         private sealed class AreaStageSample
@@ -2098,7 +3372,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator KarthusW_RankFive_RendersLongerWallAndDebuffsBothTargets()
         {
-            const string caseId = "karthus-w-rank-one-edge";
+            const string caseId = "karthus-w-rank-five-edge";
             PrepareCapture(caseId, previewOnly: true);
             yield return new EnterPlayMode();
             yield return CaptureKarthusWallEdge(caseId, 5, 12f);
@@ -2108,24 +3382,20 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         {
             const int wallTemplate = 42060301;
             var wallDebuff = 30060390 + rank;
+            var panels = new PreviewEffectSample("cast-panels", "Karthus_Project_W_Cast", 90036019);
+            var flare = new PreviewEffectSample("w-weapon-flare", "Karthus_Project_W_WeaponFlare", 90036021);
             var wall = new PreviewEffectSample("wall", "W_Area", 90036015, minimumAgeFrames: 18);
             var playback = new AttachedEffectPlayback(caseId, 0);
             var inside = 0;
             var outside = 0;
             var contacts = new Dictionary<int, int>();
-            var rankSet = false;
             var measuredLength = 0f;
+            var matchedFlareSocket = false;
             yield return playback.ObserveWithContext(context =>
             {
+                matchedFlareSocket |= CheckKarthusFlareSocket(flare, KarthusWFlareSocket, playback.Directory);
                 if (!context.Session.TryGetWorld(out var world)) return;
                 var registry = world.Services.Resolve<MobaActorRegistry>();
-                if (!rankSet && registry.TryGet(context.LocalActorId, out var caster))
-                {
-                    var skill = caster.skillLoadout.ActiveSkills[1];
-                    Assert.That(skill.SkillId, Is.EqualTo(30060301));
-                    skill.Level = rank;
-                    rankSet = true;
-                }
                 if (inside == 0 || outside == 0)
                 {
                     var actors = world.Services.Resolve<MobaPlayerActorMapService>();
@@ -2155,7 +3425,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(visual.lossyScale.x, Is.EqualTo(6f).Within(.01f), playback.Directory);
                 Assert.That(visual.lossyScale.y, Is.EqualTo(6f).Within(.01f), playback.Directory);
                 measuredLength = endOffsets[1] - endOffsets[0];
-            }, wall);
+            }, panels, flare, wall);
 
             var spawn = playback.FindFrame(MobaExecutionKind.AreaSpawn, wallTemplate);
             var expire = playback.FindFrame(MobaExecutionKind.AreaExpire, wallTemplate);
@@ -2167,6 +3437,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(contacts.Values, Is.All.InRange(spawn, expire - 1), playback.Directory);
             Assert.That(expire - spawn, Is.EqualTo(150).Within(1), playback.Directory);
             Assert.That(playback.CastingClips.Any(clip => clip.Contains("SpellW")), Is.True, playback.Directory);
+            var cast = playback.FindFrame(MobaExecutionKind.SkillCast, 30060301);
+            Assert.That(cast, Is.GreaterThanOrEqualTo(0), playback.Directory);
+            AssertKarthusFlare(flare, matchedFlareSocket, cast, spawn, playback.Directory);
+            panels.AssertPlayed(playback.Directory);
+            Assert.That(panels.ObservedInstances, Is.EqualTo(1), playback.Directory);
+            Assert.That(panels.FirstFrame, Is.InRange(cast + 1, spawn - 1), playback.Directory);
+            Assert.That(panels.LastFrame, Is.LessThan(expire - 100), playback.Directory);
+            Assert.That(DistanceOnGround(panels.StartPosition, new Vector3(7f, 0f, -4f)), Is.LessThan(.15f), playback.Directory);
             wall.AssertPlayed(playback.Directory);
             Assert.That(wall.FirstFrame, Is.InRange(spawn, spawn + 4), playback.Directory);
             Assert.That(wall.LastFrame, Is.InRange(expire - 4, expire + 4), playback.Directory);
@@ -2381,8 +3659,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.IsTrue(MobaBattleScenarioPreview.PreparePreview(GetSkillScenarioFile(caseId), previewOnly));
         }
 
-        private static string GetSkillScenarioFile(string caseId) => Path.GetFullPath(Path.Combine(Application.dataPath, "../../src",
-            "AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation", caseId + ".battlescenario"));
+        private static string GetSkillScenarioFile(string caseId) =>
+            BattleScenarioFiles.FindCase(MobaBattleScenarioRunner.DefaultArchivePresetDirectory(), caseId);
 
         private static void PrepareCapture(string caseId, bool previewOnly = false)
         {
@@ -2397,11 +3675,30 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var dash = new PreviewEffectSample("dash", "E_Dash", 90035003);
             var impact = new PreviewEffectSample("impact", "Gragas_StarGuardian_E_Impact", 90035004);
             var result = new AttachedEffectPlayback(caseId, impact.AssetId);
-            yield return result.Observe(dash, impact);
+            var impactLayersChecked = false;
+            yield return result.ObserveWithContext(_ =>
+            {
+                if (impactLayersChecked) return;
+                var instance = Object.FindObjectsOfType<Transform>().FirstOrDefault(impact.Matches);
+                if (instance == null) return;
+
+                var branch = instance.Find("FX_E_Impact");
+                Assert.That(branch, Is.Not.Null, result.Directory);
+                Assert.That(branch.gameObject.activeInHierarchy, Is.True, result.Directory);
+                var inactiveLayers = branch.GetComponentsInChildren<Transform>(true)
+                    .Where(node => !node.gameObject.activeSelf).Select(node => node.name);
+                Assert.That(inactiveLayers, Is.EquivalentTo(new[]
+                {
+                    "PS_Impact_BeerDrops", "PS_Impact_SwirlsGrow", "PS_Impact_BeerGroundParticle",
+                    "PS_Impact_BubblesSmall", "PS_Impact_BubblesBig", "PS_Impact_Shadow",
+                }), result.Directory);
+                impactLayersChecked = true;
+            }, dash, impact);
             dash.AssertPlayed(result.Directory);
             Assert.That(dash.Moved, Is.True, "Dash effect did not move with the caster.");
             Assert.That(result.CastingClips, Does.Contain("Gragas_Model_SpellE"));
             Assert.That(result.RequestFrames, Has.Count.EqualTo(expectHit ? 1 : 0), result.Directory);
+            Assert.That(impactLayersChecked, Is.EqualTo(expectHit), result.Directory);
             var hit = result.FindFrame(MobaExecutionKind.DamageApply, 30050401);
             if (expectHit)
             {
@@ -2434,14 +3731,46 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             yield return CaptureKarthusQ(caseId, 2);
         }
 
+        private const string KarthusQFlareSocket = "Root/Spine1/Spine2/Spine3/R_Clavicle/R_Shoulder/R_Elbow/R_Hand";
+        private const string KarthusWFlareSocket = "Root/Spine1/Spine2/Spine3/L_Clavicle/L_Shoulder/L_Elbow/L_Hand/Weapon/Buffbone_Glb_Weapon_1";
+
+        private static bool CheckKarthusFlareSocket(PreviewEffectSample sample, string socketPath, string directory)
+        {
+            var instance = Object.FindObjectsOfType<Transform>().FirstOrDefault(sample.Matches);
+            if (instance == null) return false;
+            var animator = instance.GetComponentInParent<Animator>();
+            Assert.That(animator, Is.Not.Null, directory);
+            var socket = animator.transform.Find(socketPath);
+            Assert.That(socket, Is.Not.Null, directory);
+            Assert.That(instance.parent, Is.EqualTo(socket), directory);
+            return true;
+        }
+
+        private static void AssertKarthusFlare(PreviewEffectSample flare, bool matchedSocket, int cast, int release, string directory)
+        {
+            flare.AssertPlayed(directory);
+            Assert.That(matchedSocket, Is.True, directory);
+            Assert.That(flare.ObservedInstances, Is.EqualTo(1), directory);
+            Assert.That(cast, Is.GreaterThanOrEqualTo(0), directory);
+            Assert.That(flare.FirstFrame, Is.InRange(cast, release - 1), directory);
+        }
+
         private static IEnumerator CaptureKarthusQ(string caseId, int targets)
         {
             var warning = new PreviewEffectSample("q-warning", "Q_Warning", 90036006);
-            var explosion = new PreviewEffectSample("q-explosion", "Q_Explosion", 90036008);
+            var explosion = new PreviewEffectSample("q-explosion", "Q_Explosion", 90036008,
+                assertInstance: instance => AssertSourceLayers(instance, "Fx_Q_Explosion",
+                    "Fx_Q_Explosion/PS_Sphere_BB", "Fx_Q_Explosion/PS_Shape_Ground"));
+            var flare = new PreviewEffectSample("q-hand-flare", "Karthus_Project_Q_HandFlare", 90036020);
             var playback = new AttachedEffectPlayback(caseId, 0);
-            yield return playback.Observe(warning, explosion);
+            var matchedFlareSocket = false;
+            yield return playback.ObserveWithContext(_ =>
+                matchedFlareSocket |= CheckKarthusFlareSocket(flare, KarthusQFlareSocket, playback.Directory),
+                flare, warning, explosion);
             warning.AssertPlayed(playback.Directory);
             explosion.AssertPlayed(playback.Directory);
+            AssertKarthusFlare(flare, matchedFlareSocket,
+                playback.FindFrame(MobaExecutionKind.SkillCast, 30060201), warning.FirstFrame, playback.Directory);
             Assert.That(playback.CastingClips, Does.Contain("Karthus_Model_SpellQ"), playback.Directory);
             Assert.That(explosion.FirstFrame, Is.GreaterThan(warning.FirstFrame), playback.Directory);
             Assert.That(Vector2.Distance(new Vector2(warning.StartPosition.x, warning.StartPosition.z),
@@ -2467,13 +3796,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var spirit = new PreviewEffectSample("spirit", "Karthus_Project_Death", 90036003);
             var lateSpirit = new PreviewEffectSample("spirit-after-q", "Karthus_Project_Death", 90036003, minimumAgeFrames: 75);
             var aura = new PreviewEffectSample("death-e-aura", "E_Aura", 90036005);
+            var flare = new PreviewEffectSample("death-q-hand-flare", "Karthus_Project_Q_HandFlare", 90036020);
             var warning = new PreviewEffectSample("death-q-warning", "Q_Warning", 90036006);
             var explosion = new PreviewEffectSample("death-q-impact", "Q_Explosion", 90036008);
             var playback = new AttachedEffectPlayback(caseId, 0);
             var deadFrame = -1;
             var respawnFrame = -1;
+            var matchedFlareSocket = false;
             yield return playback.ObserveWithContext(context =>
             {
+                matchedFlareSocket |= CheckKarthusFlareSocket(flare, KarthusQFlareSocket, playback.Directory);
                 if (!context.Session.TryGetWorld(out var world)) return;
                 var rules = world.Services.Resolve<MobaCombatRulesService>();
                 if (!rules.TryGetActor(context.LocalActorId, out var actor)) return;
@@ -2487,13 +3819,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 {
                     respawnFrame = context.LastFrame;
                 }
-            }, spirit, lateSpirit, aura, warning, explosion);
+            }, spirit, lateSpirit, aura, flare, warning, explosion);
 
             var deathCast = playback.FindFrame(MobaExecutionKind.SkillCast, 30060602);
             var damage = playback.FindFrame(MobaExecutionKind.DamageApply, 30060201);
             Assert.That(deadFrame, Is.GreaterThanOrEqualTo(0), playback.Directory);
             Assert.That(spirit.FirstFrame, Is.InRange(deadFrame, deadFrame + 4), playback.Directory);
             Assert.That(deathCast, Is.GreaterThan(spirit.FirstFrame), playback.Directory);
+            AssertKarthusFlare(flare, matchedFlareSocket, deathCast, warning.FirstFrame, playback.Directory);
             Assert.That(warning.FirstFrame, Is.GreaterThanOrEqualTo(deathCast), playback.Directory);
             Assert.That(damage, Is.GreaterThan(warning.FirstFrame), playback.Directory);
             Assert.That(explosion.FirstFrame, Is.InRange(damage, damage + 4), playback.Directory);
@@ -2550,6 +3883,70 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [UnityTest, Category("SkillPresentationCapture")]
+        public IEnumerator AnniePassive_FromScenario_RendersAndConsumesOneReadyEffect()
+        {
+            const string caseId = "annie-passive-pyromania";
+            PrepareCapture(caseId, previewOnly: true);
+            yield return new EnterPlayMode();
+            yield return CaptureAnniePassive(caseId);
+        }
+
+        private static IEnumerator CaptureAnniePassive(string caseId)
+        {
+            const int assetId = 90033019;
+            var playback = new AttachedEffectPlayback(caseId, 0);
+            var ready = new PreviewEffectSample("passive-ready", "Void_Annie_Passive_Ready", assetId, minimumAgeFrames: 10);
+            var readyFrame = -1;
+            var consumedFrame = -1;
+            var sawThreeStacks = false;
+            yield return playback.ObserveWithContext(context =>
+            {
+                if (!context.Session.TryGetWorld(out var world)) return;
+                var snapshots = world.Services.Resolve<MobaPresentationCueSnapshotService>();
+                var key = $"gameplay-counter:{context.LocalActorId}:30030002";
+                var active = snapshots.TryGetActiveCue(key + ":ready", out var cue);
+                if (snapshots.TryGetActiveCue(key, out var counter) && counter.Entry.StackCount == 3)
+                {
+                    sawThreeStacks = true;
+                    Assert.That(active, Is.False);
+                    Assert.That(ready.FirstFrame, Is.Negative);
+                }
+                if (active && readyFrame < 0)
+                {
+                    readyFrame = context.LastFrame;
+                    Assert.That(counter.Entry.StackCount, Is.EqualTo(4));
+                    Assert.That(cue.Entry.TargetActorId, Is.EqualTo(context.LocalActorId));
+                    AssertReadyBaselines(snapshots, context.LastFrame, assetId, expectedCount: 1);
+                }
+                if (!active && readyFrame >= 0 && consumedFrame < 0)
+                {
+                    consumedFrame = context.LastFrame;
+                    AssertReadyBaselines(snapshots, context.LastFrame, assetId, expectedCount: 0);
+                }
+            }, ready);
+
+            Assert.That(sawThreeStacks, Is.True, playback.Directory);
+            var hits = playback.FindTargets(MobaExecutionKind.DamageApply, 30030301);
+            Assert.That(hits.Select(hit => hit.Target).Distinct().Count(), Is.EqualTo(2), playback.Directory);
+            Assert.That(playback.FindTargets(MobaExecutionKind.BuffApply, 30030211), Is.EquivalentTo(hits), playback.Directory);
+            Assert.That(consumedFrame, Is.InRange(hits[0].Frame, hits[0].Frame + 4), playback.Directory);
+            ready.AssertPlayed(playback.Directory);
+            Assert.That(ready.FirstFrame, Is.InRange(readyFrame, readyFrame + 6), playback.Directory);
+            Assert.That(ready.LastFrame - ready.FirstFrame, Is.GreaterThan(90), playback.Directory);
+            Assert.That(ready.Moved, Is.True, playback.Directory);
+        }
+
+        private static void AssertReadyBaselines(MobaPresentationCueSnapshotService snapshots, int frame, int assetId, int expectedCount)
+        {
+            Assert.That(snapshots.TryCaptureStateSyncBaseline(new FrameIndex(frame), out var stateBaseline), Is.True);
+            Assert.That(snapshots.TryGetActiveBaseline(out var frameBaseline), Is.True);
+            Assert.That(MobaPresentationCueSnapshotCodec.Deserialize(stateBaseline.Payload).Count(cue => cue.VfxId == assetId),
+                Is.EqualTo(expectedCount));
+            Assert.That(MobaPresentationCueSnapshotCodec.Deserialize(frameBaseline.Payload).Count(cue => cue.VfxId == assetId),
+                Is.EqualTo(expectedCount));
+        }
+
+        [UnityTest, Category("SkillPresentationCapture")]
         public IEnumerator AnnieW_FromScenario_RendersDirectionalConeWithoutStuns()
         {
             const string caseId = "annie-w";
@@ -2572,7 +3969,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var cone = new PreviewEffectSample("w-cone", "Void_Annie_W_Area", 90033002,
                 filter: node => Vector3.Dot(node.forward, Vector3.forward) > .9f);
             var playback = new AttachedEffectPlayback(caseId, 0);
-            yield return playback.Observe(cone);
+            var smokeChecked = false;
+            yield return playback.ObserveWithContext(_ =>
+            {
+                if (!smokeChecked) smokeChecked = ObserveInactivePreviewLayer(cone, "W_Area/PS_AAFlame/PS_SmokeLeftOvers", playback.Directory);
+            }, cone);
+            Assert.That(smokeChecked, Is.True, playback.Directory);
             cone.AssertPlayed(playback.Directory);
             Assert.That(playback.CastingClips, Does.Contain("Void_Annie_Model_SpellW"), playback.Directory);
             var hits = playback.FindTargets(MobaExecutionKind.DamageApply, 30030301);
@@ -2581,6 +3983,34 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(hits.Select(hit => hit.Target).Distinct().Count(), Is.EqualTo(2), playback.Directory);
             if (primed) CollectionAssert.AreEquivalent(hits.Select(hit => hit.Target), stuns.Select(stun => stun.Target), playback.Directory);
             else Assert.That(stuns, Is.Empty, playback.Directory);
+        }
+
+        private static bool ObserveInactivePreviewLayer(PreviewEffectSample sample, string path, string directory)
+        {
+            var instance = Object.FindObjectsOfType<Transform>().FirstOrDefault(sample.Matches);
+            if (instance == null) return false;
+
+            var layer = instance.Find(path);
+            Assert.That(layer, Is.Not.Null, $"{path}: {directory}");
+            Assert.That(layer.gameObject.activeSelf, Is.False, $"{path}: {directory}");
+            return true;
+        }
+
+        private static void AssertLuxCageLayers(Transform instance) => AssertSourceLayers(instance,
+            "PS_Cage/PS_CageGlow_Bot/PS_CageShadow_1", "PS_Cage/PS_ContinuousDistortion",
+            "PS_Cage/PS_CageGlow_Top/PS_CageShadow_1", "PS_Cage/PS_ExplosionDistortion_TOP");
+
+        private static void AssertSourceLayers(Transform instance, string activePath, params string[] inactivePaths)
+        {
+            var visible = instance.Find(activePath);
+            Assert.That(visible, Is.Not.Null, activePath);
+            Assert.IsTrue(visible.gameObject.activeInHierarchy, activePath);
+            foreach (var path in inactivePaths)
+            {
+                var hidden = instance.Find(path);
+                Assert.That(hidden, Is.Not.Null, path);
+                Assert.IsFalse(hidden.gameObject.activeSelf, path);
+            }
         }
 
         private sealed class AttachedEffectPlayback
@@ -2653,6 +4083,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             private readonly int _minimumAgeFrames;
             private readonly int _maximumAgeFrames;
             private readonly System.Predicate<Transform> _filter;
+            private readonly System.Action<Transform> _assertInstance;
+            private readonly Vector3? _captureOrigin;
+            private readonly System.Func<Transform, Transform> _captureBranch;
+            private readonly float _minimumCaptureDistance;
+            private readonly int _minimumPixels;
             private readonly HashSet<int> _instances = new HashSet<int>();
             private int _sampleFrame = -1;
             private int _pixels;
@@ -2662,7 +4097,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
 
             public PreviewEffectSample(string label, string prefabName, int assetId,
                 int minimumAgeFrames = 0, int maximumAgeFrames = int.MaxValue,
-                System.Predicate<Transform> filter = null)
+                System.Predicate<Transform> filter = null, System.Action<Transform> assertInstance = null,
+                Vector3? captureOrigin = null, System.Func<Transform, Transform> captureBranch = null,
+                float minimumCaptureDistance = 0f, int minimumPixels = 20)
             {
                 _label = label;
                 _prefabName = prefabName + "(Clone)";
@@ -2670,6 +4107,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 _minimumAgeFrames = minimumAgeFrames;
                 _maximumAgeFrames = maximumAgeFrames;
                 _filter = filter;
+                _assertInstance = assertInstance;
+                _captureOrigin = captureOrigin;
+                _captureBranch = captureBranch;
+                _minimumCaptureDistance = minimumCaptureDistance;
+                _minimumPixels = minimumPixels;
             }
 
             public int AssetId { get; }
@@ -2691,7 +4133,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 _activeCount = matches.Length;
                 _peakInstances = System.Math.Max(_peakInstances, _activeCount);
                 if (_activeCount == 0) return;
-                foreach (var match in matches) _instances.Add(match.GetInstanceID());
+                foreach (var match in matches)
+                {
+                    _assertInstance?.Invoke(match);
+                    _instances.Add(match.GetInstanceID());
+                }
                 var instance = matches[0];
                 LastFrame = frame;
                 EndPosition = instance.position;
@@ -2704,22 +4150,40 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Moved |= (instance.position - _start).sqrMagnitude > 0.04f;
                 var age = frame - FirstFrame;
                 if (age < _minimumAgeFrames || age > _maximumAgeFrames ||
-                    _pixels > 20 || frame < _sampleFrame + 2) return;
-                if (!instance.GetComponentsInChildren<ParticleSystem>().Any(system => system.particleCount > 0) &&
-                    !instance.GetComponentsInChildren<MeshRenderer>().Any(renderer => renderer.enabled))
+                    _pixels > _minimumPixels || frame < _sampleFrame + 2 ||
+                    (_minimumCaptureDistance > 0f &&
+                     DistanceOnGround(_captureOrigin ?? _start, EndPosition) < _minimumCaptureDistance)) return;
+                var branch = _captureBranch == null ? instance : _captureBranch(instance);
+                Assert.IsNotNull(branch, $"Missing capture branch for {_label}.");
+                var camera = Camera.main;
+                var cameraPosition = camera.transform.position;
+                try
                 {
-                    if (Application.isBatchMode) Camera.main.Render();
-                    return;
+                    if (_captureOrigin.HasValue)
+                    {
+                        var offset = instance.position - _captureOrigin.Value;
+                        camera.transform.position += new Vector3(offset.x, 0f, offset.z);
+                    }
+                    if (!branch.GetComponentsInChildren<ParticleSystem>().Any(system => system.particleCount > 0) &&
+                        !branch.GetComponentsInChildren<MeshRenderer>().Any(renderer => renderer.enabled))
+                    {
+                        if (Application.isBatchMode) camera.Render();
+                        return;
+                    }
+                    _sampleFrame = frame;
+                    _pixels = System.Math.Max(_pixels, Capture(directory, _label, frame, samples,
+                        previousBest: _pixels, isolatedBranch: branch));
                 }
-                _sampleFrame = frame;
-                _pixels = System.Math.Max(_pixels, Capture(directory, _label, frame, samples,
-                    previousBest: _pixels, isolatedBranch: instance));
+                finally
+                {
+                    if (_captureOrigin.HasValue) camera.transform.position = cameraPosition;
+                }
             }
 
             public void AssertVisible(string directory)
             {
                 Assert.That(FirstFrame, Is.GreaterThanOrEqualTo(0), $"{Summary}. See {directory}.");
-                Assert.That(_pixels, Is.GreaterThan(20), $"{Summary}. See {directory}.");
+                Assert.That(_pixels, Is.GreaterThan(_minimumPixels), $"{Summary}. See {directory}.");
             }
 
             public void AssertPlayed(string directory)
@@ -2855,6 +4319,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             private readonly Vector2? _impactPosition;
             private readonly int _minImpactBranchFrames;
             private readonly bool _expectFlightArc;
+            private readonly string[] _inactiveImpactLayers;
             private readonly List<float> _flightHeights = new();
             private int _peakFlightInstances;
             private int _cast = -1;
@@ -2881,7 +4346,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
 
             public CastPresentationProbe(string castClip, int flightVfxId, int groundVfxId = 0, int chargeVfxId = 0,
                 string deployedClip = null, string detonationClip = null, string impactBranch = null,
-                Vector2? impactPosition = null, int minImpactBranchFrames = 0, bool expectFlightArc = false)
+                Vector2? impactPosition = null, int minImpactBranchFrames = 0, bool expectFlightArc = false,
+                string[] inactiveImpactLayers = null)
             {
                 _castClip = castClip;
                 _flightVfxId = flightVfxId;
@@ -2893,6 +4359,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 _impactPosition = impactPosition;
                 _minImpactBranchFrames = minImpactBranchFrames;
                 _expectFlightArc = expectFlightArc;
+                _inactiveImpactLayers = inactiveImpactLayers;
             }
 
             public void Observe(int frame, int impactVfxId, string directory, List<string> captures)
@@ -2951,6 +4418,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     {
                         if (_impact < 0)
                         {
+                            if (_inactiveImpactLayers != null)
+                            {
+                                foreach (var path in _inactiveImpactLayers)
+                                {
+                                    var layer = tag.transform.Find(path);
+                                    Assert.That(layer, Is.Not.Null, $"{path}: {directory}");
+                                    Assert.That(layer.gameObject.activeSelf, Is.False, $"{path}: {directory}");
+                                }
+                            }
                             _impact = frame;
                             var position = tag.transform.position;
                             if (_impactPosition.HasValue)

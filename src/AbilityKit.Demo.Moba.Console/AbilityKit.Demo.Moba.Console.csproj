@@ -13,10 +13,12 @@
   <!-- Copy Configs folder to output directory -->
   <ItemGroup>
     <None Include="Configs\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="AbilityKit.Demo.Moba.Tests" />
   </ItemGroup>
 
   <!-- Project references -->
   <ItemGroup>
+    <ProjectReference Include="..\AbilityKit.AI.Inference\AbilityKit.AI.Inference.csproj" />
     <ProjectReference Include="..\AbilityKit.Demo.Moba.Presentation.Contracts\AbilityKit.Demo.Moba.Presentation.Contracts.csproj" />
     <ProjectReference Include="..\AbilityKit.Demo.Moba.Share\AbilityKit.Demo.Moba.Share.csproj" />
     <ProjectReference Include="..\AbilityKit.Demo.Moba.Core\AbilityKit.Demo.Moba.Core.csproj" />

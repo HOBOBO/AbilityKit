@@ -11,16 +11,43 @@ namespace AbilityKit.BattleScenario.Editor
 {
     public sealed partial class BattleScenarioWindow
     {
-        internal static IReadOnlyList<(string Label, LocalStateSyncReplay.SkillReplayCase Recipe)> StateSyncShowcases { get; } = Array.AsReadOnly(new[]
+        internal static IReadOnlyList<(string Label, LocalStateSyncReplay.SkillReplayCase Recipe, string? Hint)> StateSyncShowcases { get; } = Array.AsReadOnly(new[]
         {
-            ("施法与移动/移动＋前摇 · 恢复后追平", LocalStateSyncReplay.SkillReplayCase.BattleCastMoveWindup),
-            ("施法与移动/拉克丝 Q · 发射前拒绝并保留转向", LocalStateSyncReplay.SkillReplayCase.BattleCastMoveRejectBeforeRelease),
-            ("施法与移动/恢复在途前摇", LocalStateSyncReplay.SkillReplayCase.BattleCastWindup),
-            ("施法与移动/权威确认 · 保留 W 冷却，重演 E", LocalStateSyncReplay.SkillReplayCase.BattleCastConfirmed),
-            ("施法与移动/权威拒绝 · 撤销 W，重演 E", LocalStateSyncReplay.SkillReplayCase.BattleCastRejected),
-            ("逻辑弹体/恢复权威在途弹体", LocalStateSyncReplay.SkillReplayCase.BattleFlightRestore),
-            ("逻辑弹体/重演输入并生成", LocalStateSyncReplay.SkillReplayCase.BattleFlightReplay),
-            ("逻辑弹体/权威拒绝且不复活", LocalStateSyncReplay.SkillReplayCase.BattleFlightReject),
+            ("01 拉克丝 Q · 取消前摇，继续转向", LocalStateSyncReplay.SkillReplayCase.BattleCastMoveRejectBeforeRelease,
+                "右轨先抬手，权威还没确认。纠偏时右轨直接取消 Q、保留待确认的转向；可点「纠偏前后」对比。"),
+            ("02A 安妮火球 · 预测吻合，连续飞行", LocalStateSyncReplay.SkillReplayCase.BattleFlightMatch,
+                "看右轨先飞、左轨后出现。同 Tick 交付前后，右轨火球不跳位置、不重新起飞。"),
+            ("02B 安妮火球 · 位置偏差，追平后接续", LocalStateSyncReplay.SkillReplayCase.BattleFlightRestore,
+                "右轨先飞但位置有偏差；权威截面到达时直接切到同 Tick 的正确位置，再继续飞行。"),
+            ("02C 安妮火球 · 误发射，追平后撤销", LocalStateSyncReplay.SkillReplayCase.BattleFlightReject,
+                "右轨先飞，左轨没有火球；权威确认该次发射无效后，右轨撤销火球并继续推进。"),
+            ("02D 安妮火球 · 提前退场，追平后恢复", LocalStateSyncReplay.SkillReplayCase.BattleFlightRestoreAfterExpiry,
+                "右轨火球先到期消失；权威截面仍有同一枚火球，右轨直接在追平后的位置恢复飞行。"),
+            ("03 金克丝 W · 第一次被否决，补按在重演中起手", LocalStateSyncReplay.SkillReplayCase.BattleCastRetryWindup,
+                "右轨先看到首次 W 前摇；纠偏后直接显示补按 W 已追平的前摇。恢复和补按时机可在「逐 Tick 检查」查看。"),
+            ("04A 酒桶 E · 预测吻合，继续冲刺", LocalStateSyncReplay.SkillReplayCase.BattleSkillMotionMatch,
+                "右轨先冲刺，暗轨只显示已提交快照。Tick 14 收到施法前截面，右轨无跳变续跑；Tick 15 确认在途状态，Tick 434 确认终点。"),
+            ("04B 酒桶 E · 首次否决，改向追平", LocalStateSyncReplay.SkillReplayCase.BattleSkillMotionReject,
+                "右轨先向前冲。Tick 17 否决首次 E，右轨直接切到追平后的横向冲刺；Tick 18 无跳变确认在途状态，Tick 434 确认终点。"),
+            ("05 安妮 W × 酒桶 E · 起手被权威拦截", LocalStateSyncReplay.SkillReplayCase.BattleCastDeniedByOpponent,
+                "右轨先预测安妮抬手；权威侧酒桶 E 已命中并拦截 W。迟到截面到达时，右轨直接切换到追平后的姿态，不补放 W。"),
+            ("06A 远端移动 · 方向吻合", LocalStateSyncReplay.SkillReplayCase.RemoteDirectionMatch,
+                "右轨沿已知方向继续走。迟到截面到达后，同 Tick 的预测不跳位，再继续一步。"),
+            ("06B 远端移动 · 迟到反向", LocalStateSyncReplay.SkillReplayCase.RemoteDirectionReverse,
+                "左轨已反向，右轨暂沿旧方向。交付后右轨直接切到追平的位置、继续反向移动；观测超期后只看权威。"),
+            ("07A 远端角色换员 · 追平发布", LocalStateSyncReplay.SkillReplayCase.RosterReplacement,
+                "Tick 14 收到 Tick 12 的新名单：暗轨和预测轨都显示新成员，预测轨直接从追平位置继续。"),
+            ("07B 远端角色换员 · 预测暂停", LocalStateSyncReplay.SkillReplayCase.RosterReplacementMissingProof,
+                "缺少输入终结证明时只保留暗轨；下一次有效交付恢复预测。旧成员不会继续出现在预测轨。"),
+            ("08 固定名单与安妮火球 · 追平后恢复", LocalStateSyncReplay.SkillReplayCase.FixedRosterFlight,
+                "预测火球提前退场。Tick 14 收到 Tick 12 的固定名单与在途火球，右轨直接从追平后的位置继续飞行。"),
+            ("09A 安妮火球 · 命中吻合，等待伤害确认", LocalStateSyncReplay.SkillReplayCase.FirstHitMatch,
+                "预测火球先命中退场，但目标生命值仍取暗轨。收到已结算的权威快照后才确认伤害。"),
+            ("09B 安妮火球 · 误判命中，恢复飞行", LocalStateSyncReplay.SkillReplayCase.FirstHitCorrection,
+                "权威目标偏离弹道。交付后预测轨直接恢复当前 Tick 的火球，而不是从权威锚点重新播放。"),
+            ("诊断配方/权威确认 · 保留 W 冷却，重演 E", LocalStateSyncReplay.SkillReplayCase.BattleCastConfirmed, null),
+            ("诊断配方/权威拒绝 · 撤销 W，重演 E", LocalStateSyncReplay.SkillReplayCase.BattleCastRejected, null),
+            ("诊断配方/安妮火球（本地配方）/重演未确认输入并生成", LocalStateSyncReplay.SkillReplayCase.BattleFlightReplay, null),
         });
 
         private void DrawStateSyncSamplesToolbar()
@@ -44,33 +71,37 @@ namespace AbilityKit.BattleScenario.Editor
         private void DrawStateSyncSampleMenu(Rect anchor)
         {
             var menu = new GenericMenu();
-            var capture = BattleScenarioEditorIntegration.CaptureStateSyncSkillReplay;
-            foreach (var sample in StateSyncShowcases)
+            var canCapture = BattleScenarioEditorIntegration.PrepareStateSyncSkillReplay != null ||
+                BattleScenarioEditorIntegration.CaptureStateSyncSkillReplay != null;
+            for (var index = 0; index < StateSyncShowcases.Count; index++)
             {
-                var item = new GUIContent(sample.Label);
-                if (capture != null)
-                    menu.AddItem(item, false, () => OpenCapturedStateSyncReplay(() => capture(sample.Recipe), sample.Label));
+                var selection = index;
+                var item = new GUIContent(StateSyncShowcases[index].Label);
+                if (canCapture)
+                    menu.AddItem(item, false, () => OpenStateSyncShowcase(selection));
                 else
                     menu.AddDisabledItem(item);
             }
             menu.DropDown(anchor);
         }
 
-        private void OpenCapturedStateSyncReplay(Func<LocalStateSyncReplay> capture,
-            string label)
+        internal BattleScenarioLocalReplayWindow? OpenStateSyncShowcase(int selection)
         {
-            try
+            var prepare = BattleScenarioEditorIntegration.PrepareStateSyncSkillReplay;
+            var capture = BattleScenarioEditorIntegration.CaptureStateSyncSkillReplay;
+            if (prepare == null && capture == null) return null;
+            var sample = StateSyncShowcases[selection];
+            var window = BattleScenarioLocalReplayWindow.OpenShowcasePreparation(Record(), sample.Label, sample.Hint);
+            _result = "已打开本地样例预览，录制状态见预览窗口；未修改草稿。";
+            return window;
+
+            IEnumerable<LocalStateSyncReplay?> Record()
             {
-                var replay = capture();
-                replay.Validate();
-                BattleScenarioLocalReplayWindow.OpenAcceptance(replay, "本地执行 · 正式状态同步客户端",
-                    label, autoPreview: true);
-                _result = "已在本地运行正式状态同步客户端并自动预览，未修改草稿。";
-            }
-            catch (Exception error)
-            {
-                _result = "无法运行本地状态同步样例：" + error.Message;
-                Debug.LogException(error);
+                if (prepare != null)
+                {
+                    foreach (var step in prepare(sample.Recipe)) yield return step;
+                }
+                else yield return capture!(sample.Recipe);
             }
         }
 
@@ -97,13 +128,12 @@ namespace AbilityKit.BattleScenario.Editor
             _savedScenePath = string.Empty;
             _savedSceneSource = null;
             _undoStack.Clear();
-            _traceNodes = null;
+            ClearWorkspaceReport();
             _result = "已载入本地纠偏草稿。修改移动量、交付时间或权威位置后，选择「纠偏演练 → 从当前草稿回放」。";
         }
 
         private void PreviewCorrectionDraft()
         {
-            _traceNodes = null;
             try
             {
                 var scenario = CompileCurrent();

@@ -1,13 +1,22 @@
+using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Vfx;
+using ActorDespawnReason = AbilityKit.Demo.Moba.Share.ActorDespawnReason;
 using EC = AbilityKit.World.ECS;
 
 namespace AbilityKit.Game.Flow
 {
     public sealed partial class BattleContext
     {
+        internal event Action<EC.IEntity, ActorDespawnReason> ActorDespawning;
+
+        internal void NotifyActorDespawning(EC.IEntity entity, ActorDespawnReason reason)
+        {
+            ActorDespawning?.Invoke(entity, reason);
+        }
+
         private readonly BattleEntityContext _entities = new BattleEntityContext();
         private readonly BattlePresentationContext _presentation =
             new BattlePresentationContext();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Battle.Hud;
 using NUnit.Framework;
 using UnityEngine;
@@ -16,7 +17,10 @@ namespace AbilityKit.Game.Test.UnitTest
             int targetActorId,
             PresentationCueStage stage,
             int stackCount = 1,
-            int maxStackCount = 1)
+            int maxStackCount = 1,
+            float elapsedSeconds = 1f,
+            float remainingSeconds = 5f,
+            PresentationCueSnapshotKind snapshotKind = default)
         {
             return new PresentationCueData(
                 stage: stage,
@@ -55,8 +59,186 @@ namespace AbilityKit.Game.Test.UnitTest
                 instanceKey: instanceKey,
                 stackCount: stackCount,
                 maxStackCount: maxStackCount,
-                elapsedSeconds: 1f,
-                remainingSeconds: 5f);
+                elapsedSeconds: elapsedSeconds,
+                remainingSeconds: remainingSeconds,
+                snapshotKind: snapshotKind);
+        }
+
+        [TestCase(30020020, SkillAvailabilityState.Available)]
+        [TestCase(30020020, SkillAvailabilityState.CoolingDown)]
+        [TestCase(30020020, SkillAvailabilityState.Disabled)]
+        [TestCase(30030402, SkillAvailabilityState.Available)]
+        [TestCase(30030402, SkillAvailabilityState.CoolingDown)]
+        [TestCase(30030402, SkillAvailabilityState.Disabled)]
+        public void SkillBuffIcon_UsesItsOwnCueTimerAndDoesNotBlockButtons(int buffId, SkillAvailabilityState availability)
+        {
+            var root = new GameObject("HudTestRoot", typeof(RectTransform), typeof(Canvas));
+            try
+            {
+                var hud = new BattleHudInputUiFactory().Create((RectTransform)root.transform,
+                    root.GetComponent<Canvas>(), null, null, 5);
+                var button = hud.SkillViews[0];
+                var bar = hud.SkillBuffStatusBar;
+                bar.SetActor(1);
+                var instance = $"buff:1:{buffId}:99";
+                bar.Apply(new[] { Cue("Buff", instance, 1, PresentationCueStage.Started) });
+                button.ApplySkillState(new SkillStateData(1, 1, 1, level: 1,
+                    cooldownTotalMs: 10000, cooldownRemainingMs: availability == SkillAvailabilityState.Available ? 0 : 8000,
+                    availability: availability));
+
+                var item = bar.transform.Find("Buff0");
+                Assert.IsTrue(item.gameObject.activeInHierarchy);
+                Assert.AreSame(button.transform.parent, bar.transform.parent);
+                Assert.IsNotNull(item.Find("Icon").GetComponent<Image>().sprite);
+                var ring = item.Find("CountdownRing").GetComponent<Image>();
+                Assert.IsNotNull(ring.sprite);
+                Assert.IsTrue(ring.enabled);
+                Assert.AreEqual(Image.FillMethod.Radial360, ring.fillMethod);
+                Assert.That(ring.fillAmount, Is.EqualTo(5f / 6f).Within(0.001f));
+                foreach (var graphic in item.GetComponentsInChildren<Graphic>(true))
+                    Assert.IsFalse(graphic.raycastTarget);
+
+                bar.Tick(0.25f);
+                Assert.That(ring.fillAmount, Is.EqualTo(4.75f / 6f).Within(0.001f));
+                bar.Apply(new[] { Cue("Buff", instance, 1, PresentationCueStage.Refreshed,
+                    elapsedSeconds: 0f, remainingSeconds: 6f) });
+                Assert.AreEqual(1, bar.transform.childCount);
+                Assert.AreEqual(1f, ring.fillAmount);
+                bar.Apply(new[] { Cue("Buff", instance, 1, PresentationCueStage.Removed) });
+                Assert.IsFalse(item.gameObject.activeSelf);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void SkillBuffStatus_KeepsTextFallbackAndHidesAfterExpiryOrActorChange()
+        {
+            var root = new GameObject("HudTestRoot", typeof(RectTransform));
+            try
+            {
+                var bar = BattleHudSkillBuffStatusBar.Create(root.transform);
+                bar.SetActor(1);
+                bar.Apply(new[] { Cue("Buff", "buff:2:30020020:1", 2, PresentationCueStage.Started) });
+                Assert.AreEqual(0, bar.transform.childCount);
+                bar.Apply(new[] { Cue("Buff", "buff:1:10020001:1", 1, PresentationCueStage.Started,
+                    remainingSeconds: 0.25f) });
+                var item = bar.transform.Find("Buff0");
+                var label = item.Find("Label").GetComponent<Text>();
+                Assert.AreEqual("Speed\n1s", label.text);
+                Assert.IsTrue(item.Find("CountdownRing").GetComponent<Image>().enabled);
+                bar.Tick(0.25f);
+                Assert.IsFalse(item.gameObject.activeSelf);
+                bar.Apply(new[] { Cue("Buff", "buff:1:30020020:1", 1, PresentationCueStage.Started) });
+                Assert.IsTrue(item.gameObject.activeSelf);
+                bar.SetActor(2);
+                Assert.IsFalse(item.gameObject.activeSelf);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(30060090, 7f, "亡灵")]
+        [TestCase(30050090, 12f, "内冷")]
+        [TestCase(32010404, 15f, "谢幕")]
+        [TestCase(30050292, 4f, "酒桶")]
+        [TestCase(30070492, 5f, "奇点")]
+        public void ConfiguredHudWindow_UsesCueTimeAndClearsOnEmptyBaseline(int buffId, float duration, string label)
+        {
+            var root = new GameObject("HudTestRoot", typeof(RectTransform));
+            try
+            {
+                var bar = BattleHudSkillBuffStatusBar.Create(root.transform);
+                bar.SetActor(1);
+                var instance = $"buff:1:{buffId}:99";
+                bar.Apply(new[] { Cue("Buff", instance, 1, PresentationCueStage.Started,
+                    elapsedSeconds: duration / 2f, remainingSeconds: duration / 2f,
+                    snapshotKind: PresentationCueSnapshotKind.ActiveBaseline) });
+                var item = bar.transform.Find("Buff0");
+                Assert.IsNotNull(item);
+                Assert.IsTrue(item.gameObject.activeSelf);
+                StringAssert.StartsWith(label + "\n", item.Find("Label").GetComponent<Text>().text);
+                var ring = item.Find("CountdownRing").GetComponent<Image>();
+                Assert.IsTrue(ring.enabled);
+                Assert.That(ring.fillAmount, Is.EqualTo(0.5f).Within(0.001f));
+
+                bar.Apply(new[] { Cue("Buff", null, 0, PresentationCueStage.Started,
+                    snapshotKind: PresentationCueSnapshotKind.ActiveBaselineEnd) });
+                Assert.IsFalse(item.gameObject.activeSelf);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(4)]
+        [TestCase(5)]
+        public void ConfiguredGragasW_TracksReductionAndEmpoweredAttackIndependently(int rank)
+        {
+            var root = new GameObject("HudTestRoot", typeof(RectTransform));
+            try
+            {
+                var bar = BattleHudSkillBuffStatusBar.Create(root.transform);
+                bar.SetActor(1);
+                var reduction = $"buff:1:{30050380 + rank}:99";
+                var empowered = $"buff:1:{30050390 + rank}:99";
+                bar.Apply(new[] {
+                    Cue("Buff", reduction, 1, PresentationCueStage.Started, elapsedSeconds: 0f, remainingSeconds: 2.5f),
+                    Cue("Buff", empowered, 1, PresentationCueStage.Started, elapsedSeconds: 0f, remainingSeconds: 5f)
+                });
+                var first = bar.transform.Find("Buff0");
+                var second = bar.transform.Find("Buff1");
+                Assert.IsNotNull(second);
+                bar.Tick(1f);
+                Assert.That(first.Find("CountdownRing").GetComponent<Image>().fillAmount, Is.EqualTo(0.6f).Within(0.001f));
+                Assert.That(second.Find("CountdownRing").GetComponent<Image>().fillAmount, Is.EqualTo(0.8f).Within(0.001f));
+
+                bar.Apply(new[] { Cue("Buff", empowered, 1, PresentationCueStage.Removed) });
+                Assert.IsFalse(second.gameObject.activeSelf);
+                Assert.IsTrue(first.gameObject.activeSelf);
+                StringAssert.StartsWith("减伤\n", first.Find("Label").GetComponent<Text>().text);
+                bar.Tick(1.5f);
+                Assert.IsFalse(first.gameObject.activeSelf);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(30020011, "机枪")]
+        [TestCase(30020012, "火箭")]
+        [TestCase(30060490, "亵渎")]
+        public void ConfiguredHudToggle_DoesNotInventAClock(int buffId, string label)
+        {
+            var root = new GameObject("HudTestRoot", typeof(RectTransform));
+            try
+            {
+                var bar = BattleHudSkillBuffStatusBar.Create(root.transform);
+                bar.SetActor(1);
+                var instance = $"buff:1:{buffId}:99";
+                bar.Apply(new[] { Cue("Buff", instance, 1, PresentationCueStage.Started, remainingSeconds: 0f) });
+                bar.Tick(20f);
+                var item = bar.transform.Find("Buff0");
+                Assert.IsNotNull(item);
+                Assert.IsTrue(item.gameObject.activeSelf);
+                Assert.AreEqual(label, item.Find("Label").GetComponent<Text>().text);
+                Assert.IsFalse(item.Find("CountdownRing").GetComponent<Image>().enabled);
+                bar.Apply(new[] { Cue("Buff", instance, 1, PresentationCueStage.Removed) });
+                Assert.IsFalse(item.gameObject.activeSelf);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         [Test]

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 3, "caseId": "jinx-passive-takedown-refresh", "displayName": "金克丝 被动：击杀后助攻刷新加速",
+  "tags": ["skill-presentation", "jinx", "passive"],
+  "sections": {
+    "settings": [
+      {"$type": "AbilityKit.BattleScenario.ExecutionSettingsBlock, AbilityKit.BattleScenario", "settleDurationMs": 1000},
+      {"$type": "AbilityKit.BattleScenario.SetScenarioSeedBlock, AbilityKit.BattleScenario", "seed": 12345}
+    ],
+    "setup": [
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "caster", "heroId": 3002, "attributeTemplateId": 3002, "teamId": 1, "position": {"x": 7, "y": 0, "z": -4}, "playerId": "player_1"},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "ally", "heroId": 3003, "attributeTemplateId": 3003, "teamId": 1, "position": {"x": 10, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "killTarget", "heroId": 3007, "attributeTemplateId": 3007, "teamId": 2, "position": {"x": 6, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "assistTarget", "heroId": 3007, "attributeTemplateId": 3007, "teamId": 2, "position": {"x": 8, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.SetMobaActorAttributeBlock, AbilityKit.Demo.Moba.Environment", "actorAlias": "killTarget", "property": "hp", "value": 1},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.SetMobaActorAttributeBlock, AbilityKit.Demo.Moba.Environment", "actorAlias": "assistTarget", "property": "hp", "value": 80}
+    ],
+    "timeline": [
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 750, "action": "cast_skill", "actorAlias": "caster", "slot": 5, "targetAlias": "killTarget", "position": {"x": 6, "y": 0, "z": 0}, "direction": {"x": -0.25, "y": 0, "z": 1}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 2650, "action": "cast_skill", "actorAlias": "caster", "slot": 5, "targetAlias": "assistTarget", "position": {"x": 8, "y": 0, "z": 0}, "direction": {"x": 0.25, "y": 0, "z": 1}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 3850, "action": "cast_skill", "actorAlias": "ally", "slot": 1, "targetAlias": "assistTarget", "position": {"x": 8, "y": 0, "z": 0}, "direction": {"x": -1, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 8000, "action": "move_direction", "actorAlias": "caster", "direction": {"x": 1, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 8450, "action": "move_direction", "actorAlias": "caster", "direction": {"x": 0, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 11000, "action": "move_direction", "actorAlias": "caster", "direction": {"x": -1, "y": 0, "z": 0}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 11450, "action": "move_direction", "actorAlias": "caster", "direction": {"x": 0, "y": 0, "z": 0}}
+    ],
+    "assertions": [
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "DamageApply", "configId": 30020002, "minCount": 2, "maxCount": 2},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "DamageApply", "configId": 30030201, "minCount": 1, "maxCount": 1},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "BuffApply", "configId": 30020020, "minCount": 1, "maxCount": 1}
+    ]
+  }
+}

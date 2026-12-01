@@ -15,7 +15,7 @@ namespace AbilityKit.Game.Editor.HotReload
         private const string HotfixProjectRelative = "HotUpdateSrc/Hotfix.Ability.Moba/Hotfix.Ability.Moba.csproj";
         private const string OutputDirRelative = "Library/HotUpdate";
 
-        [MenuItem("Tools/AbilityKit/Demos/Moba/Hot Reload/Compile Hotfix")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/热更新/编译热更新代码")]
         public static void CompileHotfix()
         {
             var unityDir = GetUnityProjectDir();
@@ -52,7 +52,7 @@ namespace AbilityKit.Game.Editor.HotReload
             }
         }
 
-        [MenuItem("Tools/AbilityKit/Demos/Moba/Hot Reload/Reload Hotfix")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/热更新/重载热更新代码")]
         public static void ReloadHotfix()
         {
             var unityDir = GetUnityProjectDir();

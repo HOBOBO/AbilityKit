@@ -428,11 +428,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             for (var i = 0; i < diagnostics.Count; i++)
             {
                 var item = diagnostics[i];
-                result.Diagnostics.Add(new TriggerAuthoringDiagnostic(
-                    item.Code,
-                    item.Severity,
-                    prefix + "." + item.Path,
-                    item.Message));
+                result.Diagnostics.Add(item.WithPath(prefix + "." + item.Path));
             }
         }
 

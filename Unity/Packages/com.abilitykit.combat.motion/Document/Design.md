@@ -1,6 +1,6 @@
 ﻿# Motion 模块设计文档（com.abilitykit.combat.motion）
 
-> 本文描述 `com.abilitykit.combat.motion` 的目标、核心抽象、tick 数据流、碰撞求解、快照恢复和对象池设计。
+> 旧版设计说明，保留原路径；正文未纳入 2026-11-27 核校。当前接入契约以[使用文档](./Usage.md)为准。宿主、碰撞后端和恢复所有者的设计边界由仓库 `Docs/design/08-GameplayModules/10-MotionPipeline.md` 维护。
 
 ## 1. 目标与定位
 

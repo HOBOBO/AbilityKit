@@ -11,7 +11,9 @@ namespace AbilityKit.EnvironmentModel
 /// </summary>
 public interface IEnvironmentProfileBinder<THandle>
 {
-    /// <summary>把解析后的环境构建进项目世界，并返回别名 → handle 的绑定结果。</summary>
+    /// <summary>
+    /// 把解析后的环境构建进项目世界，并返回别名 → handle 的绑定结果。
+    /// </summary>
     EnvironmentBindResult<THandle> Bind(in ResolvedEnvironmentProfile profile);
 }
 }

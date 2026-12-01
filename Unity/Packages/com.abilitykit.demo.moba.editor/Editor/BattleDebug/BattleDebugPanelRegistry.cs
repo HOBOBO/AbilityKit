@@ -4,13 +4,16 @@ using System.Reflection;
 
 namespace AbilityKit.Game.Editor
 {
-    internal static class BattleDebugPanelRegistry
+    /// <summary>
+    /// 保存单个查看器的面板实例及其加载错误，面板不会在窗口间共享状态。
+    /// </summary>
+    internal sealed class BattleDebugPanelRegistry
     {
         private const int MaxLoadErrors = 8;
-        private static List<IBattleDebugPanel> _cache;
-        private static List<string> _loadErrors;
+        private List<IBattleDebugPanel> _cache;
+        private List<string> _loadErrors;
 
-        public static IReadOnlyList<string> LoadErrors
+        internal IReadOnlyList<string> LoadErrors
         {
             get
             {
@@ -19,13 +22,13 @@ namespace AbilityKit.Game.Editor
             }
         }
 
-        public static IReadOnlyList<IBattleDebugPanel> GetAll()
+        internal IReadOnlyList<IBattleDebugPanel> GetAll()
         {
             if (_cache == null) Refresh();
             return _cache;
         }
 
-        public static void Refresh()
+        internal void Refresh()
         {
             ClearSessionState();
             _cache = new List<IBattleDebugPanel>();
@@ -71,7 +74,7 @@ namespace AbilityKit.Game.Editor
             _cache.Sort((a, b) => a.Order.CompareTo(b.Order));
         }
 
-        public static void ClearSessionState()
+        internal void ClearSessionState()
         {
             if (_cache == null) return;
             for (var i = 0; i < _cache.Count; i++)

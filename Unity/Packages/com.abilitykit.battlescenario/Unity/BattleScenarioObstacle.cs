@@ -18,12 +18,15 @@ namespace AbilityKit.BattleScenario.Unity
         public Vector3 Size { get => size; set => size = value; }
         public string CollisionProfileId { get => collisionProfileId; set => collisionProfileId = value ?? "default"; }
 
+        /// <summary>
+        /// 将场景组件导出为积木，位置转换到根节点的局部坐标系。
+        /// </summary>
         public PlaceObstacleBlock ToBlock(Transform root)
         {
             var local = root.InverseTransformPoint(transform.position);
             return new PlaceObstacleBlock
             {
-                Id = obstacleId?.Trim() ?? string.Empty,
+                ObstacleId = obstacleId?.Trim() ?? string.Empty,
                 Shape = string.IsNullOrWhiteSpace(shape) ? "box" : shape.Trim(),
                 Size = new TestVector3(size.x, size.y, size.z),
                 Position = new TestVector3(local.x, local.y, local.z),

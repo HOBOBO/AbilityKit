@@ -37,7 +37,8 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
         private bool _settling;
         private int _consumed;
         private readonly Action<int> _consumeBudget;
-        private IProjectileService _projectiles;
+        private IProjectileGameplay _projectiles;
+        private IProjectileNotifications _notifications;
         private MobaProjectileLinkService _links;
         private MobaActorRegistry _registry;
         private IMobaActorSpawnService _actorSpawn;
@@ -100,6 +101,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
         protected override void OnInit()
         {
             Services.TryResolve(out _projectiles);
+            Services.TryResolve(out _notifications);
             Services.TryResolve(out _links);
             Services.TryResolve(out _registry);
             Services.TryResolve(out _actorSpawn);
@@ -136,7 +138,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
             {
                 if (_settling) throw new InvalidOperationException("MOBA notification settlement cannot reenter.");
                 if (_frameGuard?.Failure != null) throw new InvalidOperationException("MOBA session has failed.");
-                if (_projectiles is not IProjectilePendingNotifications pending || _links == null || _registry == null || _areas == null || _time == null || _frameGuard == null)
+                if (_notifications is not IProjectilePendingNotifications pending || _projectiles == null || _links == null || _registry == null || _areas == null || _time == null || _frameGuard == null)
                     throw new InvalidOperationException("MOBA settlement requires notification query, links, actors and Area runtime.");
                 _settling = true;
                 _consumed = 0;
@@ -183,15 +185,15 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
         private int FreezeBatch()
         {
             _spawns.Clear();
-            _projectiles.DrainSpawnEvents(_spawns);
+            _notifications.DrainSpawnEvents(_spawns);
             _arrivals.Clear();
-            if (_projectiles is IProjectileArrivalEventSource arrivals) arrivals.DrainArrivalEvents(_arrivals);
+            if (_notifications is IProjectileArrivalEventSource arrivals) arrivals.DrainArrivalEvents(_arrivals);
             _ticks.Clear();
-            _projectiles.DrainTickEvents(_ticks);
+            _notifications.DrainTickEvents(_ticks);
             _hits.Clear();
-            _projectiles.DrainHitEvents(_hits);
+            _notifications.DrainHitEvents(_hits);
             _exits.Clear();
-            _projectiles.DrainExitEvents(_exits);
+            _notifications.DrainExitEvents(_exits);
             return _spawns.Count + _arrivals.Count + _ticks.Count + _hits.Count + _exits.Count;
         }
 

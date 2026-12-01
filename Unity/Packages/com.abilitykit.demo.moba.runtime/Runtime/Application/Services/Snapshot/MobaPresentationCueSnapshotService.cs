@@ -25,6 +25,7 @@ namespace AbilityKit.Demo.Moba.Services
         private readonly List<MobaPresentationCueSnapshotEntry> _flightEntries = new();
         private readonly Dictionary<string, MobaPresentationCueSnapshotEntry> _reportedFlights = new(StringComparer.Ordinal);
         private readonly HashSet<string> _currentFlightKeys = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Func<(float Elapsed, float Remaining)>> _localBuffClocks = new(StringComparer.Ordinal);
         private readonly List<string> _endedFlightKeys = new();
         private FrameIndex _lastFrame;
         private long _sequence;
@@ -58,6 +59,7 @@ namespace AbilityKit.Demo.Moba.Services
                 _active.Clear();
                 _events.ClearAndTrim();
                 _reportedFlights.Clear();
+                _localBuffClocks.Clear();
             }
 
             _worldId = worldId;
@@ -66,13 +68,50 @@ namespace AbilityKit.Demo.Moba.Services
 
         public bool TryGetActiveCue(string key, out MobaActivePresentationCue active)
         {
-            return _active.TryGet(key, out active);
+            if (!_active.TryGet(key, out active)) return false;
+            if (_localBuffClocks.TryGetValue(key, out var clock))
+            {
+                var entry = active.Entry;
+                (entry.ElapsedSeconds, entry.RemainingSeconds) = clock();
+                active = new MobaActivePresentationCue(active.Key, entry, active.Revision);
+            }
+            return true;
         }
 
         public bool TryGetActiveCue(in MobaPresentationCueSnapshotEntry entry, out MobaActivePresentationCue active)
         {
-            return _active.TryGet(in entry, out active);
+            return TryGetActiveCue(MobaPresentationCueKeys.GetStableKey(in entry), out active);
         }
+
+        /// <summary>
+        /// 在隔离候选的空 Buff 域装回已校验的 HUD 状态，不推进事件序列或发送生命周期事件。
+        /// </summary>
+        internal void RestoreLocalBuffActiveSet(IReadOnlyList<(MobaPresentationCueSnapshotEntry Entry,
+            Func<(float Elapsed, float Remaining)> Clock)> entries)
+        {
+            foreach (var active in _active.Active.Values)
+                if (active.Entry.Domain == (int)PresentationCueDomain.Buff)
+                    throw new InvalidOperationException("候选的 Buff 表现域非空。");
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in entries)
+                if (item.Entry.Domain != (int)PresentationCueDomain.Buff || item.Clock == null ||
+                    item.Entry.Lifetime != (int)PresentationCueLifetime.PersistentState ||
+                    PresentationCueSemantics.Classify(item.Entry.Stage) != PresentationCueTransition.Start ||
+                    string.IsNullOrWhiteSpace(item.Entry.InstanceKey) || !keys.Add(item.Entry.InstanceKey) ||
+                    _active.Contains(item.Entry.InstanceKey) || _localBuffClocks.ContainsKey(item.Entry.InstanceKey))
+                    throw new InvalidOperationException("候选的 Buff 活动提示重复或不属于 Buff 域。");
+
+            foreach (var item in entries)
+            {
+                var entry = item.Entry;
+                entry.WorldId = _worldId;
+                entry.Generation = _generation;
+                _active.Observe(in entry);
+                _localBuffClocks.Add(entry.InstanceKey, item.Clock);
+            }
+        }
+
+        internal bool HasPendingLocalCueEvents => _events.Count != 0;
 
         public void Report(in MobaPresentationCueSnapshotEntry entry)
         {
@@ -87,7 +126,11 @@ namespace AbilityKit.Demo.Moba.Services
 
             _replication.ApplyDefaults(ref normalized);
             _prediction.ApplyServerAuthoritativeDefaults(ref normalized);
-            _active.Observe(in normalized);
+            var change = _active.Observe(in normalized);
+            if (_localBuffClocks.Count != 0 && (change == MobaPresentationCueObserveResult.Stopped ||
+                (change == MobaPresentationCueObserveResult.Updated &&
+                 PresentationCueSemantics.Classify(normalized.Stage) == PresentationCueTransition.Start)))
+                _localBuffClocks.Remove(MobaPresentationCueKeys.GetStableKey(in normalized));
 
             if (_replication.ShouldReplicate(in normalized))
             {
@@ -145,7 +188,7 @@ namespace AbilityKit.Demo.Moba.Services
             _active.CopyActiveTo(active);
             foreach (var item in active)
             {
-                var entry = item.Entry;
+                var entry = _localBuffClocks.Count != 0 && TryGetActiveCue(item.Key, out var current) ? current.Entry : item.Entry;
                 if (entry.CueKind == "projectile.flight_arc") continue;
                 entry.Stage = (int)MobaPresentationCueStage.Started;
                 entry.SnapshotKind = (int)PresentationCueSnapshotKind.ActiveBaseline;
@@ -215,7 +258,11 @@ namespace AbilityKit.Demo.Moba.Services
                 if (!incoming.Contains(key)) removals.Add(key);
             }
 
-            foreach (var key in removals) _active.Remove(key);
+            foreach (var key in removals)
+            {
+                _active.Remove(key);
+                _localBuffClocks.Remove(key);
+            }
         }
 
         public void ReconcileDesiredCueDomain(
@@ -248,7 +295,11 @@ namespace AbilityKit.Demo.Moba.Services
                 if (activeDomain == domain && !incoming.Contains(pair.Key)) removals.Add(pair.Key);
             }
 
-            foreach (var key in removals) _active.Remove(key);
+            foreach (var key in removals)
+            {
+                _active.Remove(key);
+                _localBuffClocks.Remove(key);
+            }
         }
 
         public void Execute(in MobaPresentationCueSnapshotEntry entry)
@@ -374,6 +425,7 @@ namespace AbilityKit.Demo.Moba.Services
         {
             _events.ClearAndTrim();
             _active.Clear();
+            _localBuffClocks.Clear();
             _pool.Clear();
             _flightEntries.Clear();
             _reportedFlights.Clear();

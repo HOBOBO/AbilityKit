@@ -12,6 +12,7 @@ namespace AbilityKit.Demo.Moba.Config.BattleDemo.MO
         public int AttributeTemplateId { get; }
         public IReadOnlyList<int> SkillIds { get; }
         public IReadOnlyList<int> PassiveSkillIds { get; }
+        public IReadOnlyList<int> AdditionalSkillSlots { get; }
 
         public CharacterMO(CharacterDTO dto)
         {
@@ -22,6 +23,7 @@ namespace AbilityKit.Demo.Moba.Config.BattleDemo.MO
             AttributeTemplateId = dto.AttributeTemplateId;
             SkillIds = dto.SkillIds ?? Array.Empty<int>();
             PassiveSkillIds = dto.PassiveSkillIds ?? Array.Empty<int>();
+            AdditionalSkillSlots = Array.AsReadOnly(dto.AdditionalSkillSlots ?? Array.Empty<int>());
         }
     }
 }

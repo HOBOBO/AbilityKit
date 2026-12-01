@@ -351,7 +351,7 @@ flowchart TD
 | 看 Console 装配 | `src/AbilityKit.Demo.Moba.Console/Bootstrap/ConsoleBattleBootstrapper.cs` |
 | 看轻量 ECS | `src/AbilityKit.World.ECS/Impl/EntityWorld.cs` |
 | 看帧同步输入 | `Unity/Packages/com.abilitykit.world.framesync/Runtime/Host/PlayerInputCommand.cs` |
-| 看触发器执行 | `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Runner/TriggerRunner.cs` |
+| 看触发器执行 | `Unity/Packages/com.abilitykit.triggering/Runtime/Runner/TriggerRunner.cs` |
 | 看技能运行时 | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Skills/Cast/Runtime/MobaSkillCastRuntimeService.cs` |
 | 看快照分发 | `Unity/Packages/com.abilitykit.world.snapshot/Runtime/SnapshotRouting/FrameSnapshotDispatcher.cs` |
 | 看预测回滚 | `Unity/Packages/com.abilitykit.world.statesync/Runtime/StateSync/Prediction/Replay/PredictionCoordinator.cs` |

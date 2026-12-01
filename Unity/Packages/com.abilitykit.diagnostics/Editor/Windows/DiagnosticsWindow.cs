@@ -25,7 +25,7 @@ namespace AbilityKit.Diagnostics.Editor.Windows
         private bool _snapshotDirty = true;
         private const double SnapshotRefreshIntervalSeconds = 0.5d;
 
-        [MenuItem("Window/AbilityKit/Diagnostics")]
+        [MenuItem("Window/AbilityKit/诊断")]
         public static void ShowWindow()
         {
             var window = GetWindow<DiagnosticsWindow>("Diagnostics");

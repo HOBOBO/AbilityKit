@@ -1,6 +1,7 @@
 """Publication must reject ownership collisions and restore partial writes."""
 
 import os
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +34,32 @@ class PublicationPlanTests(unittest.TestCase):
         report = self.plan.report(self.root, (path,))
         self.assertEqual("data.json", report["outputs"][0]["path"])
         self.assertEqual([], report["changes"])
+
+    def test_preview_shows_cooldown_owners_and_gates_without_writing_outputs(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "moba-hero-manifest.json").write_text(json.dumps({"heroes": [
+            {"characterId": 10, "acceptanceHeroId": 2}]}), encoding="utf-8")
+        (tools / "moba-hero-acceptance-coverage.json").write_text(json.dumps({"heroes": [
+            {"heroId": 2, "gate": "registered-gate"}]}), encoding="utf-8")
+        target = self.root / "skills.json"
+        before = b'[{"Id":4,"CooldownMs":800}]'
+        target.write_bytes(before)
+        self.plan.add(target, b'[{"Id":4,"CooldownMs":1200}]', "luban-table")
+        added = self.root / "skills.bytes"
+        self.plan.add(added, b"data", "luban-binary")
+        report = self.root / "index.html"
+        tables = {"characters": [{"Id": 10, "Name": "<hero>"}], "skills": [{"Id": 4}]}
+        edges = [{"source": "characters/10", "target": "skills", "targetId": 4}]
+        self.plan.preview(report, self.root, tables, edges, ["bad <flow>"])
+        html = report.read_text(encoding="utf-8")
+        self.assertIn("CooldownMs</td><td>800</td><td>1200", html)
+        self.assertIn("registered-gate", html)
+        self.assertIn("&lt;hero&gt;", html)
+        self.assertIn("bad &lt;flow&gt;", html)
+        self.assertIn("skills.bytes", html)
+        self.assertEqual(before, target.read_bytes())
+        self.assertFalse(added.exists())
 
     def test_failed_second_write_restores_first_and_retired_file(self):
         old = self.root / "old.json"

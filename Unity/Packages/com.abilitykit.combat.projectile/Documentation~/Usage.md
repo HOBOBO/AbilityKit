@@ -2,8 +2,8 @@
 
 > 文档类型：使用指南
 > 适用范围：0.1.0 当前 Runtime，含单弹推进与碰撞分文件；依赖见 [package.json](../package.json)。
-> 核校状态：已核校本文的发射、时钟、通知、清理及服务级恢复；旧示例与完整业务绑定未整体核校。
-> 事实基线：2026-11-25；E0 与局部 .NET E3，未新增场景 E4 或 CI E5。
+> 核校状态：部分核校；2026-11-30 复核整帧恢复的准备与提交边界，验证范围见文末。
+> 事实基线：整帧恢复边界为 2026-11-30；其余部分沿用 2026-11-27 公共运行时及 2026-11-25 示例验收。
 
 ## 目标与前置条件
 
@@ -74,7 +74,20 @@ public static class Program
 
 构造 ProjectileService 必须提供 ICollisionService。普通直线发射不需额外 provider；追踪、返程、弹射或 Actor 去重需要对应依赖。手工接入可通过 OnInit(IWorldResolver) 绑定，或直接使用 ProjectileWorld 的 setter；构造函数不自动查找宿主服务。
 
-ProjectileWorldModule 只注册 Scoped 的 IProjectileService，不创建碰撞服务。ProjectileSystemsModule 另安装 ProjectileTickSystem；与自动发现组合时宿主须避免重复安装。TickSystem 优先使用 IFrameTime，否则使用 IWorldClock 与本地递增帧；fallback 不等于受恢复管理的权威帧时钟。
+`ProjectileWorldModule` 注册一个 Scoped 投射物服务，不创建碰撞服务。职责接口均为同一实例的非持有别名，不能分别绑定到不同模拟实例：
+
+| 调用方 | 优先使用 | 边界 |
+| --- | --- | --- |
+| 玩法 | `IProjectileGameplay` | 弹体、区域、发射任务的命令与实时查询 |
+| 帧末结算 | `IProjectileNotifications` | 读取和消费分类通知，不推进模拟 |
+| 宿主驱动 | `IProjectileFrameDriver` | 每个模拟步调用一次 `Tick` |
+| 帧回滚 | `IProjectileRollbackState` | 导入、导出完整服务状态；不替代状态同步的局部恢复 |
+
+`IProjectileService` 保留为聚合接口，原有普通源码调用不需要换入口。成员声明已归入职责接口；自定义实现若用显式接口方法，需改为对应职责接口并重新编译。替换默认服务时应注册 `IProjectileService`，由模块为各职责建立别名。
+
+`ProjectileSystemsModule` 另安装 `ProjectileTickSystem`；与自动发现组合时宿主须避免重复安装。TickSystem 优先使用 `IFrameTime`，否则使用 `IWorldClock` 与本地递增帧；fallback 不等于受恢复管理的权威帧时钟。
+
+Entitas 用于系统安装与执行入口，`ProjectileWorld` 和 `AreaWorld` 不读取 Entitas 组件。本包不再声明 `com.abilitykit.world.ecs` 直接依赖；需要该包的消费者应自行声明。
 
 Tick 固定顺序为 schedules → AreaWorld → ProjectileWorld。调度新建的弹体可同帧移动；物理后由业务事件创建的 Area 在下一次正常 Tick 检测。不会补跑缺失物理帧，不应为补通知重复 Tick。
 
@@ -91,9 +104,15 @@ Tick 固定顺序为 schedules → AreaWorld → ProjectileWorld。调度新建�
 | `Despawn(id)` | 静默移除；需要 Exit 通知时用带 frame/reason 的重载 |
 | `TrySetPosition/ResumeSimulation` | 返回是否成功，不能恢复已到达挂起的弹体 |
 
-调度迟到时每次 Tick 对每个到期任务最多发一批，以下次 frame = 当前 frame + interval 继续，不补发遗漏批次。PatternProvider 返回 null 时任务保留待重试。服务保留模式对象/Provider 引用，调用方保证行为稳定；回调异常向外传播，前面已生成的对象不自动撤销。
+调度迟到时每次 Tick 对每个到期任务最多发一批，以下次 frame = 当前 frame + interval 继续，不补发遗漏批次。PatternProvider 返回 null 时任务保留待重试。服务保留模式对象/Provider 引用，调用方保证行为稳定。批次发完后才更新任务游标；若逐个创建时中途抛错，本任务此前已建的弹体及 Spawn 通知保留，游标尚未推进，直接重试可能重复发射。
 
 命中默认 ExitOnHit，Pierce/Bounce 由 kind/param 和预算控制。碰撞体忽略、冷却、Actor 身份及分类响应分层处理；OncePerActor/PerLeg 需身份 provider，追踪和弹射需目标 provider。稳定选取由宿主负责。单步最多处理 8 次接触扫描，不代表无限密度穿透保证。
+
+### 命中回调与失败
+
+过滤器或 `IProjectileCollisionResponseResolver` 先处理候选接触；通过冷却、身份历史和本步去重检查后，接纳的命中才更新计数并入队 Hit。达到该步骤后才调用需要的 `IProjectileHitPolicy.ShouldExitOnHit`；显式 `HitAndContinue` / `HitAndStop` 不调用该策略，分别继续或强制退出。同步决策回调与帧后读到的命中通知不是同一接口。
+
+`Tick` 不隔离这些扩展回调的异常。若策略或后续弹射目标选择抛错，Hit、计数和冷却可能已写入，但弹体还没有完成本次位置、寿命更新或移除。宿主不应把这组通知当作完整帧输出，也不应原地重跑同一帧；停止推进，按自身检查点或清理策略收敛。包不撤销已写入状态，也不补偿回调中的外部副作用。不要在这些同步回调里重入 `Tick` 或原地修改服务的活动列表。
 
 ## 通知队列与 Area 生命周期
 
@@ -101,11 +120,24 @@ Drain 将队列**追加**到调用方 List 并清空队列，传 null 不消费�
 
 Arrival 通过 IProjectileArrivalEventSource 获取。PendingNotificationCount 统计十类临时通知，不含未来任务。通知不执行伤害、Trigger 或表现，不替宿主绑定实体。
 
+`Drain` 转交给调用方后，服务不追踪分发是否成功，后续清理或恢复也不能撤回调用方已有的记录。`PendingNotificationCount == 0` 只说明服务队列已空，不说明调用方 List 或玩法提交已经处理完毕。
+
 Area 使用 SpawnArea(params, frame)，正常 Tick 产生 Enter/Stay/Exit/Expire。ConsumeOnFirstEnter 的业务接纳需调用 TryConsumeAreaEnter / TryAcceptAreaEnter；候选 Enter 不等于效果已提交。ActiveCount 只统计投射物，不含 Area 和 schedules。
 
-- DespawnArea(id, frame) 是玩法移除，会产生 Expire。
-- IAreaRollbackService.CancelArea(id) 静默取消并删除未消费的对应 Spawn 通知，不撤回此前产生/消费的 Enter 或外部效果。
-- Dispose 当前只清空通知和调度，不清空活动 ProjectileWorld/AreaWorld。结束时停止驱动，按业务语义删除或以空载荷导入静默清空，再释放外部绑定与引用；不能在复用服务上把 Dispose 当完整重置。
+`AreaWorld` 持有区域、检测历史和共享认领状态；`ProjectileService` 负责在统一 Tick 内推进它、缓存通知，并把区域快照与调度和弹体快照一起恢复。宿主负责消费通知并提交玩法效果。区域快照保留活动列表的处理顺序，不按区域 ID 重排；这不等于宿主的业务结算顺序。
+
+### 选择清理入口
+
+| 入口 | 移除与通知边界 |
+| --- | --- |
+| `Despawn(id)` / `Despawn(id, frame, reason)` | 前者无新增 Exit，后者成功时入队 Exit。两者都不撤回已入队的 Spawn、Hit 等通知。 |
+| `DespawnArea(id, frame)` | 玩法移除，入队 Expire，不是失败补偿。 |
+| `IAreaRollbackService.CancelArea(id)` | 成功移除仍活动的区域时，删除该区域未消费的 Spawn，不新增 Expire；不撤回已入队的 Enter 等其他通知或外部效果。 |
+| `CancelSchedule(id)` | 只取消该任务的未来批次，不撤回已有弹体及通知。 |
+| `Dispose()` | 只清通知和调度，不清活动弹体、区域或宿主资源；不能用来重置服务。 |
+| `ImportRollback(frame, null)` 或空载荷 | 静默清空本服务内的活跃对象、未来任务及队列，不产生退出或到期通知；不是新建服务或释放宿主对象的替代品。 |
+
+关闭时先停止驱动。需要正常业务结束就显式移除并消费应处理的通知；只需静默清空时用空载荷；外部来源、碰撞体及引用仍由原所有者释放。
 
 ## 可选恢复契约
 
@@ -121,7 +153,13 @@ Area 使用 SpawnArea(params, frame)，正常 Tick 产生 Enter/Stay/Exit/Expire
 
 内建 SingleShot/Burst/Fan/Scatter 支持值描述。自定义 pattern/provider 需描述与 IProjectileSchedulePatternResolver；计划发射显式 HitPolicy 实例不支持捕获，应使用可恢复 kind/param。自定义 filter 须按 key 或值描述绑定目标世界，不能静默回退默认过滤。
 
-非空服务快照仅接受当前版本并校验帧、名单和依赖；旧版拒绝。Import 的 null/空载荷是静默清空。预检不承诺外部 resolver 副作用或跨 provider 原子事务，宿主仍要处理失败。帧同步和状态同步由会话分别选择输入重演或权威基线恢复；本包不决定同步模式，不提供输入确认或可靠事件水位。
+全量 `ExportRollback` 不要求通知队列已空，但也不会保存队列。由宿主选择一致的捕获点：在把检查点作为已完成帧之前，确认通知及其派生业务已按各自所有权处理，不能期待导入后补发。
+
+非空服务快照仅接受当前版本并校验帧、名单和依赖；旧版拒绝。协调器预检不调用策略工厂或过滤器解析器。导入在写入服务前解析快照、构造策略、准备任务和过滤器绑定；这些步骤拒绝时保留原物理、任务、分配器和待消费通知。提交仅安装已准备的状态，成功后清空原通知，不重播事件。
+
+该保证只覆盖本服务的准备失败，不保证提交期间的系统故障、扩展的外部副作用或跨 Provider 失败可回退。恢复失败后不要继续推进或发布通知，仍由宿主决定重建或重同步。帧同步和状态同步由会话分别选择输入重演或权威基线恢复；本包不决定同步模式，不提供输入确认或可靠事件水位。
+
+`CaptureLocalFlightCut` / `RestoreLocalFlightCut` 是单独的受限入口，不替代全量服务快照。它只覆盖符合约束的零枚或单枚未命中直线弹体，拒绝待消费通知、调度与区域状态，导入必须面向空候选。两侧指定碰撞层没有碰撞体、过滤器正确重绑等条件由宿主保证。
 
 ## 常见问题与验证范围
 
@@ -133,6 +171,6 @@ Area 使用 SpawnArea(params, frame)，正常 Tick 产生 Enter/Stay/Exit/Expire
 | 自定义策略捕获失败 | 是否缺值描述/解析器，或保存不可恢复实例 |
 | Dispose 后仍有活动对象 | Dispose 不清物理状态，需显式删除或空载荷导入 |
 
-2026-11-25 在 Windows / .NET 10 Release 经 core-stability 的 Combat projectile deterministic kinematics tests 单步运行直属 suite，非完整 gate。完整示例编译运行，覆盖调度、命中、Exit、服务恢复与两次一致执行。
+2026-11-30 在 Windows / .NET 10 Release 执行 `core-stability` 的 `Combat projectile deterministic kinematics tests` 单步，108 项通过，覆盖任务过滤器准备失败不写入、共享及任务独占过滤器的恢复。2026-11-25 的完整示例与限制探针为历史证据，本次未重跑。
 
 源码：[服务](../Runtime/Projectile/Services/ProjectileService.cs)、[服务恢复](../Runtime/Projectile/Services/ProjectileService.Rollback.cs)、[单弹推进](../Runtime/Projectile/Runtime/ProjectileWorld.TickProcessing.cs)、[碰撞处理](../Runtime/Projectile/Runtime/ProjectileWorld.Collision.cs)。未执行 Unity GUI/Player、干净 UPM 安装、完整技能/表现/绑定恢复、跨平台确定性、压力预算或 CI；旧资料见[历史索引](../Document/README.md)。

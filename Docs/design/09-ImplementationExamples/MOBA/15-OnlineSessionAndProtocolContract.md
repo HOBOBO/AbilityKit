@@ -33,7 +33,7 @@ MOBA 联机链路分成三层协议，不应混成一个“大 start game”对�
 
 MOBA 房间身份存在一个兼容边界：客户端与 HTTP catalog 仍使用 `roomType="moba"`，而 Orleans Contracts 的规范值是 `GameplayRoomTypes.Moba = "battle"`。`RoomDirectoryGrain` 和 `RoomGameplayRegistry` 会把 `moba` 正规化为 `battle`，所以持久化 Room、adapter 和 battle world 都应以 `battle` 为事实；协议层不能把两个字符串当成两种玩法。
 
-MOBA 正式锁步仅使用 `moba-settled-frame-sync-v2`：服务端路线为 `BattleWorldWithFrameSync`，客户端依据战局发布的 `Moba.SettledFrameSyncV2` 绑定结算流，再提交玩家输入。实时、补帧和观战共享同一结算协议，不回退旧锁步。独立的 `moba-state-sync-authority` 不是锁步兼容路径；“能请求 full snapshot/可靠事件恢复”也不能反推 Room 采用 StateSync 模板。
+MOBA 正式锁步仅使用 `moba-settled-frame-sync-v2`：服务端路线为 `BattleWorldWithFrameSync`，参战客户端依据战局发布的 `Moba.SettledFrameSyncV2` 绑定结算流，再提交玩家输入。实时、补帧和观战共享同一结算协议，不回退旧锁步。观战订阅是独立只读身份，当前只有接口与验证消费者，未接入正式大厅；见[观战订阅与参战身份](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#85-观战订阅与参战身份)。独立的 `moba-state-sync-authority` 不是锁步兼容路径；“能请求 full snapshot/可靠事件恢复”也不能反推 Room 采用 StateSync 模板。
 
 > **正式多人模式启动流程**：旧的直接 `StartBattle`（opCode 106）已废弃。客户端必须使用分阶段流程 `BeginLoading` → `ReportAssetsLoaded` → 最后一名成员上报时尝试即时 commit → 订阅 `RoomStateChanged` 推送。服务端 Tick 只承担超时和恢复性补偿，不是正常 commit 的唯一入口。详见 [第 11 节 正式多人模式启动协议](#11-正式多人模式启动协议)。
 

@@ -2,10 +2,13 @@ using System;
 using AbilityKit.Ability;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba;
+using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Gameplay;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Triggering.Cue;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Services.StateMachine;
 using AbilityKit.Modifiers;
@@ -63,7 +66,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var thresholdValue = args.PreserveThreshold ? args.Threshold : args.ResetValue;
             variables.Set(scopedKey, thresholdValue);
             UpdateHfsmParameter(ctx, args, scopeValue, args.Threshold);
-            ReportCounterCue(ctx, args.KeyId, scopeValue, thresholdValue, args.Threshold);
+            ReportCounterCue(ctx, args.KeyId, scopeValue, thresholdValue, args.Threshold, args.ReadyPresentationTemplateId);
             if (args.TriggerId <= 0)
             {
                 ClearHfsmSourceOnThreshold(ctx, args, scopeValue);
@@ -138,7 +141,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             int keyId,
             int actorId,
             double value,
-            double threshold)
+            double threshold,
+            int readyPresentationTemplateId = 0)
         {
             if (keyId <= 0 || actorId <= 0 || threshold <= 0d ||
                 !ctx.Context.TryResolve<MobaPresentationCueSnapshotService>(out var snapshots) || snapshots == null)
@@ -149,6 +153,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var count = (int)Math.Max(0d, Math.Min((double)int.MaxValue, value));
             var max = (int)Math.Min((double)int.MaxValue, threshold);
             var key = $"gameplay-counter:{actorId}:{keyId}";
+            ReportReadyPresentation(ctx, snapshots, key, actorId, value >= threshold, readyPresentationTemplateId);
             var isActive = snapshots.TryGetActiveCue(key, out _);
             if (count == 0 && !isActive) return;
             var stage = count == 0
@@ -176,6 +181,40 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 Scale = 1f,
             };
             snapshots.Report(in entry);
+        }
+
+        private static void ReportReadyPresentation(
+            ExecCtx<IWorldResolver> ctx,
+            MobaPresentationCueSnapshotService snapshots,
+            string counterKey,
+            int actorId,
+            bool ready,
+            int templateId)
+        {
+            var key = counterKey + ":ready";
+            var active = snapshots.TryGetActiveCue(key, out var existing);
+            if (!ready)
+            {
+                if (active)
+                {
+                    var entry = existing.Entry;
+                    entry.Revision = 0;
+                    snapshots.Remove(in entry);
+                }
+                return;
+            }
+
+            if (active || templateId <= 0 || !ctx.Context.TryResolve<MobaConfigDatabase>(out var configs) || configs == null ||
+                !configs.GetTable<PresentationTemplateMO>().TryGet(templateId, out var template) || template.AssetId <= 0)
+                return;
+
+            MobaPresentationRequestReporter.ReportPlay(snapshots, configs, new PresentationEventArgs
+            {
+                TemplateId = templateId,
+                RequestKey = key,
+                SourceActorId = actorId,
+                TargetActorId = actorId,
+            });
         }
 
         private static bool TryReadPayloadDouble(ExecCtx<IWorldResolver> ctx, object triggerArgs, int fieldId, out double value)

@@ -57,6 +57,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.Motion", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.SkillLibrary", "AbilityKit.Combat.SkillLibrary\AbilityKit.Combat.SkillLibrary.csproj", "{A1000029-0029-0029-0029-000000000029}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.SkillLibrary.Tests", "AbilityKit.Combat.SkillLibrary.Tests\AbilityKit.Combat.SkillLibrary.Tests.csproj", "{8E7336CC-8A17-44BF-BD13-985E688773D4}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.Targeting", "AbilityKit.Combat.Targeting\AbilityKit.Combat.Targeting.csproj", "{A1000030-0030-0030-0030-000000000030}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Samples", "AbilityKit.Samples\AbilityKit.Samples.csproj", "{A1000031-0031-0031-0031-000000000031}"
@@ -625,6 +627,18 @@ Global
 		{A1000029-0029-0029-0029-000000000029}.Release|x64.Build.0 = Release|Any CPU
 		{A1000029-0029-0029-0029-000000000029}.Release|x86.ActiveCfg = Release|Any CPU
 		{A1000029-0029-0029-0029-000000000029}.Release|x86.Build.0 = Release|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Debug|x64.Build.0 = Debug|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Debug|x86.Build.0 = Debug|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Release|x64.ActiveCfg = Release|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Release|x64.Build.0 = Release|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Release|x86.ActiveCfg = Release|Any CPU
+		{8E7336CC-8A17-44BF-BD13-985E688773D4}.Release|x86.Build.0 = Release|Any CPU
 		{A1000030-0030-0030-0030-000000000030}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{A1000030-0030-0030-0030-000000000030}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A1000030-0030-0030-0030-000000000030}.Debug|x64.ActiveCfg = Debug|Any CPU

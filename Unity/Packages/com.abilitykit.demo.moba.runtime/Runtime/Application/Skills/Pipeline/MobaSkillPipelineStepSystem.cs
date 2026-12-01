@@ -19,7 +19,7 @@ namespace AbilityKit.Demo.Moba.Systems
         private MobaCombatRulesService _combatRules;
         private MobaBuffService _buffs;
         private MobaSkillCastRuntimeService _casts;
-        private IProjectileService _projectiles;
+        private IProjectileGameplay _projectiles;
         private MobaAreaRuntimeService _areas;
         private readonly System.Collections.Generic.List<SkillPipelineRunner.RunningSnapshot> _running =
             new System.Collections.Generic.List<SkillPipelineRunner.RunningSnapshot>();

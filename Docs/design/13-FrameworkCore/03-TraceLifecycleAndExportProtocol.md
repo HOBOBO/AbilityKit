@@ -250,12 +250,13 @@ Observer 失败由 Context 注册表逐个隔离，不能否决或回滚已提�
 
 | 职责 | 文件 |
 |---|---|
-| 注册表、树结构、生命周期、清理 | `Unity/Packages/com.abilitykit.trace/Runtime/TraceTreeRegistry.Core.cs` |
-| 通用接口、元数据与根状态 | `Unity/Packages/com.abilitykit.trace/Runtime/TraceInterfaces.cs` |
-| Scope 与扩展方法 | `Unity/Packages/com.abilitykit.trace/Runtime/TraceTreeScope.cs` |
-| 查询快照和注册表事件 | `Unity/Packages/com.abilitykit.trace/Runtime/TraceRegistryRuntime.cs` |
-| 导出选项与 DTO | `Unity/Packages/com.abilitykit.trace/Runtime/TraceTreeExport.cs` |
-| 来源与生命周期原因 | `Unity/Packages/com.abilitykit.trace/Runtime/TraceOrigin.cs` |
+| 注册表、树结构、生命周期、清理 | `Unity/Packages/com.abilitykit.trace/Runtime/Registry/TraceTreeRegistry.Core.cs` |
+| 通用接口、元数据与根状态 | `Unity/Packages/com.abilitykit.trace/Runtime/Registry/TraceInterfaces.cs` |
+| Scope 与扩展方法 | `Unity/Packages/com.abilitykit.trace/Runtime/Scopes/TraceTreeScope.cs` |
+| 非泛型查询快照、注册目录和事件 | `Unity/Packages/com.abilitykit.trace/Runtime/Registry/TraceRegistryRuntime.cs` |
+| 泛型查询快照 | `Unity/Packages/com.abilitykit.trace/Runtime/Query/TraceSnapshot.cs` |
+| 导出选项与 DTO | `Unity/Packages/com.abilitykit.trace/Runtime/Export/TraceTreeExport.cs` |
+| 来源与生命周期原因 | `Unity/Packages/com.abilitykit.trace/Runtime/Context/TraceOrigin.cs` |
 | Editor 树视图 | `Unity/Packages/com.abilitykit.trace/Editor/Windows/TraceTreeWindow.cs` |
 | MOBA Context 生命周期源 | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Execution/MobaExecutionContextRegistry.cs` |
 | MOBA Trace Adapter 入口 | `Unity/Packages/com.abilitykit.demo.moba.trace.adapter/Runtime/MobaTraceAdapterModule.cs` |

@@ -273,6 +273,8 @@ MOBA 战斗标签只由活跃 `IContinuous` 的 `ApplicationTags` 提供；Buff�
 
 ### 2.2 验收（必须，不是可选）
 
+**战斗预设归档：** 先按[预设目录规范](../../../Docs/design/09-ImplementationExamples/MOBA/31-MobaBattleScenarioSkillAcceptanceWorkflow.md#预设目录规范)选组。技能预览放 `Flows/SkillPresentation/<hero>/`（通用预览按功能分组），技能验收、冒烟和预测用例不混入预览组。目录管归属，标签用于跨组筛选，不复制用例；文件基名与 `caseId` 各自保持唯一。迁移保留这两个标识，检查相对战场引用、测试及构建路径，并用父目录 Console 批跑验证可发现性（Unity 专属场景单独验收）。诊断证据不放进预设库。
+
 | 步骤 | 位置 |
 |---|---|
 | Unity EditMode 验收 fixture | `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Test/UnitTest/Acceptance/Heroes/<Hero>/<Hero>SkillAcceptanceTests.cs` |

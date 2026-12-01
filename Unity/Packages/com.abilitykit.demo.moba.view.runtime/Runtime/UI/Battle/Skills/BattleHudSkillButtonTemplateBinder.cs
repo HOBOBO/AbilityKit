@@ -34,9 +34,9 @@ namespace AbilityKit.Game.Flow
             return _resolver.TryFindLoadout(res, playerId, out loadout);
         }
 
-        public int ResolveSkillButtonCount(in BattlePlayerLoadout loadout)
+        public IReadOnlyList<int> ResolveSlots(in BattlePlayerLoadout loadout)
         {
-            return _resolver.ResolveSkillButtonCount(loadout);
+            return _resolver.ResolveSlots(loadout);
         }
 
         public bool TryApply(
@@ -52,15 +52,15 @@ namespace AbilityKit.Game.Flow
             var pending = new ResolvedSkillButtonTemplate[skillViews.Count];
             for (var i = 0; i < skillViews.Count; i++)
             {
-                var slot = i + 1;
                 var view = skillViews[i];
+                var slot = SkillButtonView.ResolveInputSlot(view, i);
                 if (view == null)
                 {
                     Log.Warning($"[BattleHudSkillButtonTemplateBinder] skip apply: slot={slot} view is null.");
                     return false;
                 }
 
-                if (!BattleHudSkillButtonTemplateResolver.TryResolveSkillId(loadout, slot, out var skillId))
+                if (!_resolver.TryResolveSkillId(loadout, slot, out var skillId))
                 {
                     Log.Warning($"[BattleHudSkillButtonTemplateBinder] skip apply: slot={slot} skill id resolve failed. playerId={loadout.PlayerId}, basicAttackSkillId={loadout.BasicAttackSkillId}, skillCount={(loadout.SkillIds != null ? loadout.SkillIds.Length : 0)}");
                     return false;
@@ -81,7 +81,7 @@ namespace AbilityKit.Game.Flow
             for (var i = 0; i < pending.Length; i++)
             {
                 var resolved = pending[i];
-                var slot = i + 1;
+                var slot = SkillButtonView.ResolveInputSlot(resolved.View, i);
                 _skillSpecs[slot] = resolved.Spec;
                 Log.Info($"[BattleHudSkillButtonTemplateBinder] slot={slot} skillId={(resolved.Skill != null ? resolved.Skill.Id : resolved.Spec.SkillId)}, templateId={(resolved.Template != null ? resolved.Template.Id : 0)}, enableAim={resolved.Spec.EnableAim}");
                 _applier.Apply(resolved.View, resolved.Template, resolved.Spec);
@@ -95,11 +95,10 @@ namespace AbilityKit.Game.Flow
             _skillSpecs.Clear();
         }
 
-        public bool TryApplySlotSkill(int slot, int skillId, IReadOnlyList<SkillButtonView> skillViews,
+        public bool TryApplySlotSkill(int slot, int skillId, SkillButtonView view,
             IReadOnlyDictionary<int, int> skillLevels = null)
         {
-            if (skillId <= 0 || skillViews == null || slot <= 0 || slot > skillViews.Count ||
-                skillViews[slot - 1] == null) return false;
+            if (skillId <= 0 || view == null || slot <= 0) return false;
             var sameSkill = _skillSpecs.TryGetValue(slot, out var current) && current.SkillId == skillId;
             if (sameSkill && (!_resolver.TryResolveBasicAttackRange(skillId, skillLevels, out var range) ||
                     current.Range == range)) return false;
@@ -111,7 +110,7 @@ namespace AbilityKit.Game.Flow
             }
 
             _skillSpecs[slot] = spec;
-            _applier.Apply(skillViews[slot - 1], template, spec);
+            _applier.Apply(view, template, spec);
             return true;
         }
 

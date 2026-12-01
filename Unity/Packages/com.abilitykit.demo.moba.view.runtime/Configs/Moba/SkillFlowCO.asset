@@ -880,9 +880,9 @@ MonoBehaviour:
       rid: -2
     RequiredBuffQualificationId: 0
     Phases:
-    - rid: 277262132933820416
-    - rid: 277262132933820417
-    - rid: 277262132933820418
+    - rid: 277262339027763200
+    - rid: 277262339027763201
+    - rid: 277262339027763202
   - Id: 30020002
     Name: Jinx - Pow-Pow Basic Attack
     PipelineContinuousTagTemplateId: 0
@@ -893,10 +893,10 @@ MonoBehaviour:
     PreserveCharacterCastContext: 0
     UseCommitCooldownFactor: 0
     BasicAttack:
-      rid: 277262132933820419
+      rid: 277262339027763203
     RequiredBuffQualificationId: 0
     Phases:
-    - rid: 277262132933820420
+    - rid: 277262339027763204
   - Id: 30020003
     Name: Jinx - Fishbones Basic Attack
     PipelineContinuousTagTemplateId: 0
@@ -907,10 +907,10 @@ MonoBehaviour:
     PreserveCharacterCastContext: 0
     UseCommitCooldownFactor: 0
     BasicAttack:
-      rid: 277262132933820421
+      rid: 277262339027763205
     RequiredBuffQualificationId: 0
     Phases:
-    - rid: 277262132933820422
+    - rid: 277262339027763206
   - Id: 30020201
     Name: Jinx - Zap!
     PipelineContinuousTagTemplateId: 0
@@ -1350,7 +1350,7 @@ MonoBehaviour:
     - rid: 277261958716588059
   - Id: 30060501
     Name: Karthus 30060501
-    PipelineContinuousTagTemplateId: 3018
+    PipelineContinuousTagTemplateId: 3020
     ChildChannelId: 0
     RecastChannelId: 0
     QueueRecastInFlight: 0
@@ -1484,12 +1484,116 @@ MonoBehaviour:
     - rid: 277261957319884821
     - rid: 277261957319884822
     - rid: 277261957319884823
+  - Id: 6001
+    Name: Summoner - flash
+    PipelineContinuousTagTemplateId: 0
+    ChildChannelId: 0
+    RecastChannelId: 0
+    QueueRecastInFlight: 0
+    ContinueThroughControl: 0
+    PreserveCharacterCastContext: 0
+    UseCommitCooldownFactor: 0
+    BasicAttack:
+      rid: -2
+    RequiredBuffQualificationId: 0
+    Phases:
+    - rid: 909000060010
+    - rid: 909000060011
+    - rid: 909000060012
+  - Id: 6002
+    Name: Summoner - recover
+    PipelineContinuousTagTemplateId: 0
+    ChildChannelId: 0
+    RecastChannelId: 0
+    QueueRecastInFlight: 0
+    ContinueThroughControl: 0
+    PreserveCharacterCastContext: 0
+    UseCommitCooldownFactor: 0
+    BasicAttack:
+      rid: -2
+    RequiredBuffQualificationId: 0
+    Phases:
+    - rid: 909000060020
+    - rid: 909000060021
+    - rid: 909000060022
   legacyDataList: []
   references:
     version: 2
     RefIds:
     - rid: -2
       type: {class: , ns: , asm: }
+    - rid: 909000060010
+      type: {class: SkillEconomyPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
+      data:
+        PhaseId: summoner_flash_reserve
+        Operation: 0
+        ResourceType: 2
+        ResourceAmount: 0
+        UseResolvedResourceCost: 1
+        ChargeCost: 1
+        MaxCharges: 1
+        ChargeRecoveryMs: 0
+        StartSkillCooldown: 1
+        SkillCooldownMs: 0
+        UseResolvedSkillCooldown: 1
+        CooldownGroup: 
+        SharedCooldownMs: 0
+        GlobalCooldownMs: 0
+        IgnoreGlobalCooldown: 0
+        IgnoreResourceCostCheck: 0
+        IgnoreResourceConsumption: 0
+        RefundBeforeCommit: 1
+        RequireExplicitCommit: 1
+        FailReason: skill_economy_reserve_failed
+    - rid: 909000060011
+      type: {class: SkillCommitPointPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
+      data:
+        PhaseId: summoner_flash_commit
+        CommitId: cast
+        RequireEconomyReservation: 1
+    - rid: 909000060012
+      type: {class: SkillRulePlanPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
+      data:
+        PhaseId: summoner_flash_effect
+        TriggerIds: 71170000
+        AbortOnFailure: 1
+        FailReason: summoner_effect_failed
+    - rid: 909000060020
+      type: {class: SkillEconomyPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
+      data:
+        PhaseId: summoner_recover_reserve
+        Operation: 0
+        ResourceType: 2
+        ResourceAmount: 0
+        UseResolvedResourceCost: 1
+        ChargeCost: 1
+        MaxCharges: 1
+        ChargeRecoveryMs: 0
+        StartSkillCooldown: 1
+        SkillCooldownMs: 0
+        UseResolvedSkillCooldown: 1
+        CooldownGroup: 
+        SharedCooldownMs: 0
+        GlobalCooldownMs: 0
+        IgnoreGlobalCooldown: 0
+        IgnoreResourceCostCheck: 0
+        IgnoreResourceConsumption: 0
+        RefundBeforeCommit: 1
+        RequireExplicitCommit: 1
+        FailReason: skill_economy_reserve_failed
+    - rid: 909000060021
+      type: {class: SkillCommitPointPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
+      data:
+        PhaseId: summoner_recover_commit
+        CommitId: cast
+        RequireEconomyReservation: 1
+    - rid: 909000060022
+      type: {class: SkillRulePlanPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
+      data:
+        PhaseId: summoner_recover_effect
+        TriggerIds: 72170000
+        AbortOnFailure: 1
+        FailReason: summoner_effect_failed
     - rid: 914110140001
       type: {class: SkillRulePlanPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
@@ -1535,6 +1639,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events: []
         MobaLogicTimeline: {fileID: 0}
     - rid: 277261807049244673
@@ -1546,6 +1652,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10010001
@@ -1576,6 +1684,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10010901
@@ -1611,6 +1721,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10010901
@@ -1656,6 +1768,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10020001
@@ -1686,6 +1800,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10020101
@@ -1716,6 +1832,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10020201
@@ -1746,6 +1864,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10020301
@@ -1762,6 +1882,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10030001
@@ -1792,6 +1914,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10030101
@@ -1822,6 +1946,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10030201
@@ -1852,6 +1978,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10030301
@@ -1868,6 +1996,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10040011
@@ -1898,6 +2028,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10040101
@@ -1914,6 +2046,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10040112
@@ -1944,6 +2078,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10040201
@@ -1974,6 +2110,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10040301
@@ -1990,6 +2128,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10050001
@@ -2020,6 +2160,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10050101
@@ -2050,6 +2192,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10050201
@@ -2080,6 +2224,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10050301
@@ -2096,6 +2242,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10060001
@@ -2126,6 +2274,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10060101
@@ -2156,6 +2306,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10060201
@@ -2186,6 +2338,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10060301
@@ -2202,6 +2356,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10070001
@@ -2232,6 +2388,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10070101
@@ -2248,6 +2406,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10070112
@@ -2278,6 +2438,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10070201
@@ -2308,6 +2470,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10070301
@@ -2324,6 +2488,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10080001
@@ -2354,6 +2520,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10080101
@@ -2370,6 +2538,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10080112
@@ -2400,6 +2570,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10080201
@@ -2430,6 +2602,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10080301
@@ -2460,6 +2634,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10080401
@@ -2490,6 +2666,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010101
@@ -2520,6 +2698,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010201
@@ -2549,6 +2729,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010301
@@ -2593,6 +2775,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010401
@@ -2623,6 +2807,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010411
@@ -2645,6 +2831,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010601
@@ -2667,6 +2855,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010602
@@ -2689,6 +2879,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010603
@@ -2711,6 +2903,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010604
@@ -2727,6 +2921,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030101
@@ -2757,6 +2953,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030201
@@ -2787,6 +2985,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030301
@@ -2817,6 +3017,8 @@ MonoBehaviour:
           RecoveryStartMs: 0
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030401
@@ -2833,6 +3035,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10010901
@@ -2863,6 +3067,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10010311
@@ -2888,6 +3094,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 10010321
@@ -2904,6 +3112,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30010014
@@ -3037,6 +3247,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030501
@@ -3076,13 +3288,6 @@ MonoBehaviour:
             AbortOnFailure: 0
             EventTag: jinx_w_cast
         MobaLogicTimeline: {fileID: 4900000, guid: 87d32620fe5e92941a7ecd8f99931fab, type: 3}
-    - rid: 2772618989299302470
-      type: {class: SkillTimelineWindupDTO, ns: AbilityKit.Demo.Moba.Share.Config, asm: AbilityKit.Demo.Moba.Share}
-      data:
-        AuthoredMs: 500
-        BaseMs: 600
-        MinimumMs: 400
-        AttackSpeedPercentAtMinimum: 250
     - rid: 277261898929930248
       type: {class: SkillRulePlanPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
@@ -3106,6 +3311,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30020303
@@ -3136,6 +3343,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30020403
@@ -3181,6 +3390,8 @@ MonoBehaviour:
           RecoveryStartMs: 250
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30040101
@@ -3234,6 +3445,8 @@ MonoBehaviour:
           RecoveryStartMs: 250
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30040201
@@ -3280,6 +3493,8 @@ MonoBehaviour:
           RecoveryStartMs: 250
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30040301
@@ -3333,6 +3548,8 @@ MonoBehaviour:
           RecoveryStartMs: 250
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30040401
@@ -3360,11 +3577,13 @@ MonoBehaviour:
         PhaseId: veigar_r_cast
         Timeline:
           DurationMs: 1583
-          RecoveryStartMs: 250
+          RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
-          - AtMs: 0
+          - AtMs: 292
             EffectId: 30040501
             ExecuteMode: 0
             AbortOnFailure: 0
@@ -3415,6 +3634,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30050101
@@ -3467,6 +3688,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30050001
@@ -3524,6 +3747,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 3018
           CastGateEndMs: 1000
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30050301
@@ -3581,6 +3806,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30050001
@@ -3638,6 +3865,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30050001
@@ -3695,6 +3924,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30050601
@@ -3747,6 +3978,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30050701
@@ -3799,6 +4032,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30050702
@@ -3851,6 +4086,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30050703
@@ -3903,6 +4140,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30050704
@@ -3955,6 +4194,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30050705
@@ -4007,6 +4248,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30070101
@@ -4059,6 +4302,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30070201
@@ -4111,6 +4356,8 @@ MonoBehaviour:
           RecoveryStartMs: 250
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30070301
@@ -4163,6 +4410,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30070401
@@ -4215,6 +4464,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30070402
@@ -4267,6 +4518,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 3018
           CastGateEndMs: 1000
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30070500
@@ -4324,6 +4577,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 300
             EffectId: 30060100
@@ -4376,6 +4631,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30060201
@@ -4428,6 +4685,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30060201
@@ -4480,6 +4739,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30060301
@@ -4532,6 +4793,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30060301
@@ -4584,6 +4847,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30060401
@@ -4636,6 +4901,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30060604
@@ -4688,6 +4955,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30060511
@@ -4745,6 +5014,8 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 250
             EffectId: 30060511
@@ -4757,21 +5028,21 @@ MonoBehaviour:
             AbortOnFailure: 1
             EventTag: karthus_30060605_submit
         MobaLogicTimeline: {fileID: 4900000, guid: cc609f6e2f3b8ae4380ec5d81a255a48, type: 3}
-    - rid: 277262132933820416
+    - rid: 277262339027763200
       type: {class: SkillRulePlanPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: skill_30020101_release
         TriggerIds: 9373a635
         AbortOnFailure: 1
         FailReason: skill_release_failed
-    - rid: 277262132933820417
+    - rid: 277262339027763201
       type: {class: SkillRulePlanPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: skill_30020101_commit
         TriggerIds: 9473a6350512ca01
         AbortOnFailure: 1
         FailReason: skill_commit_failed
-    - rid: 277262132933820418
+    - rid: 277262339027763202
       type: {class: SkillTimelinePhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: jinx_q_switch_presentation_window
@@ -4780,14 +5051,18 @@ MonoBehaviour:
           RecoveryStartMs: -1
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events: []
         MobaLogicTimeline: {fileID: 4900000, guid: b1191a2a347b1a9498f09767adf8d7e3, type: 3}
-    - rid: 277262132933820419
+    - rid: 277262339027763203
       type: {class: BasicAttackFlowDTO, ns: AbilityKit.Demo.Moba.Share.Config, asm: AbilityKit.Demo.Moba.Share}
       data:
         RangeLevelSlot: 0
         RangeBonusByLevel: []
-    - rid: 277262132933820420
+        CadenceStacks:
+          rid: 277262339027763207
+    - rid: 277262339027763204
       type: {class: SkillTimelinePhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: skill_30020002_attack
@@ -4796,6 +5071,8 @@ MonoBehaviour:
           RecoveryStartMs: 100
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 100
             EffectId: 30020201
@@ -4803,7 +5080,7 @@ MonoBehaviour:
             AbortOnFailure: 1
             EventTag: basic_attack_launch
         MobaLogicTimeline: {fileID: 4900000, guid: 67a95f41fcbeae549a41ee82cd773792, type: 3}
-    - rid: 277262132933820421
+    - rid: 277262339027763205
       type: {class: BasicAttackFlowDTO, ns: AbilityKit.Demo.Moba.Share.Config, asm: AbilityKit.Demo.Moba.Share}
       data:
         RangeLevelSlot: 1
@@ -4813,7 +5090,9 @@ MonoBehaviour:
         - 1.4
         - 1.7
         - 2
-    - rid: 277262132933820422
+        CadenceStacks:
+          rid: 277262339027763208
+    - rid: 277262339027763206
       type: {class: SkillTimelinePhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: skill_30020003_attack
@@ -4822,6 +5101,8 @@ MonoBehaviour:
           RecoveryStartMs: 100
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 100
             EffectId: 30020202
@@ -4829,6 +5110,46 @@ MonoBehaviour:
             AbortOnFailure: 1
             EventTag: basic_attack_launch
         MobaLogicTimeline: {fileID: 4900000, guid: 87efe85c0e70d4c45ab306417f8cd019, type: 3}
+    - rid: 277262339027763207
+      type: {class: BasicAttackCadenceStacksDTO, ns: AbilityKit.Demo.Moba.Share.Config, asm: AbilityKit.Demo.Moba.Share}
+      data:
+        StackKey: 19030
+        DecayStepMs: 2500
+        LevelSlot: 1
+        FirstStackPercentByLevel:
+        - 15
+        - 27.5
+        - 40
+        - 52.5
+        - 65
+        StackWeights:
+        - 1
+        - 0.5
+        - 0.5
+        AddStackOnLaunch: 1
+        FirstLaunchModeBuffId: 0
+        FirstLaunchReceiptKey: 0
+        BonusFactor: 1
+    - rid: 277262339027763208
+      type: {class: BasicAttackCadenceStacksDTO, ns: AbilityKit.Demo.Moba.Share.Config, asm: AbilityKit.Demo.Moba.Share}
+      data:
+        StackKey: 19030
+        DecayStepMs: 2500
+        LevelSlot: 1
+        FirstStackPercentByLevel:
+        - 15
+        - 27.5
+        - 40
+        - 52.5
+        - 65
+        StackWeights:
+        - 1
+        - 0.5
+        - 0.5
+        AddStackOnLaunch: 0
+        FirstLaunchModeBuffId: 30020012
+        FirstLaunchReceiptKey: 19031
+        BonusFactor: 0.9
     - rid: 300301020000000001
       type: {class: SkillEconomyPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
@@ -4867,6 +5188,8 @@ MonoBehaviour:
           RecoveryStartMs: 0
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030102
@@ -4883,6 +5206,8 @@ MonoBehaviour:
           RecoveryStartMs: 0
           CastGateTagTemplateId: 0
           CastGateEndMs: 0
+          Windup:
+            rid: -2
           Events:
           - AtMs: 0
             EffectId: 30030102
@@ -4890,3 +5215,10 @@ MonoBehaviour:
             AbortOnFailure: 0
             EventTag: tibbers_basic_attack
         MobaLogicTimeline: {fileID: 4900000, guid: ae2413745d387854e8805eb40cf599cb, type: 3}
+    - rid: 2772618989299302470
+      type: {class: SkillTimelineWindupDTO, ns: AbilityKit.Demo.Moba.Share.Config, asm: AbilityKit.Demo.Moba.Share}
+      data:
+        AuthoredMs: 500
+        BaseMs: 600
+        MinimumMs: 400
+        AttackSpeedPercentAtMinimum: 250

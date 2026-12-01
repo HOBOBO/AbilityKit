@@ -7,7 +7,7 @@ namespace AbilityKit.Ability.Explain.Editor
     {
         private AbilityExplainWindowPresenter _presenter;
 
-        [MenuItem("Window/AbilityKit/Ability Explain")]
+        [MenuItem("Window/AbilityKit/能力说明")]
         public static void Open()
         {
             var w = GetWindow<AbilityExplainWindow>();

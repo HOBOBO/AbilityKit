@@ -559,6 +559,44 @@ namespace AbilityKit.Context
                 return _entities.Keys.ToList();
         }
 
+        internal List<long> CopyQueryCandidates(IReadOnlyList<QueryCondition> conditions)
+        {
+            lock (_lock)
+            {
+                if (conditions.Count == 0)
+                {
+                    return new List<long>(_entities.Keys);
+                }
+
+                var candidates = new List<long>();
+                foreach (var entityId in _entities.Keys)
+                {
+                    if (MatchesQueryConditions(entityId, conditions))
+                    {
+                        candidates.Add(entityId);
+                    }
+                }
+
+                return candidates;
+            }
+        }
+
+        private bool MatchesQueryConditions(long entityId, IReadOnlyList<QueryCondition> conditions)
+        {
+            for (var index = 0; index < conditions.Count; index++)
+            {
+                var condition = conditions[index];
+                var contains = _entitiesByPropertyType.TryGetValue(condition.PropertyTypeId, out var entities)
+                    && entities.Contains(entityId);
+                if (contains != (condition.Kind == QueryConditionKind.With))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         internal IProperty GetProperty(long entityId, int propertyTypeId)
         {
             lock (_lock)

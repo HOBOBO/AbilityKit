@@ -24,6 +24,7 @@ public sealed partial class DRCharacters : Luban.BeanBase
         {int n0 = _buf.ReadSize(); SkillIds = new System.Collections.Generic.List<int>(n0);for(var i0 = 0 ; i0 < n0 ; i0++) { int _e0;  _e0 = _buf.ReadInt(); SkillIds.Add(_e0);}}
         OmittedFields = _buf.ReadString();
         NullFields = _buf.ReadString();
+        {int n0 = _buf.ReadSize(); AdditionalSkillSlots = new System.Collections.Generic.List<int>(n0);for(var i0 = 0 ; i0 < n0 ; i0++) { int _e0;  _e0 = _buf.ReadInt(); AdditionalSkillSlots.Add(_e0);}}
     }
 
     public static DRCharacters DeserializeDRCharacters(ByteBuf _buf)
@@ -63,6 +64,10 @@ public sealed partial class DRCharacters : Luban.BeanBase
     /// 迁移兼容字段：逗号分隔的原 JSON 显式 null 字段名；新数据通常留空。
     /// </summary>
     public readonly string NullFields;
+    /// <summary>
+    /// Slot,skill ID pairs: 6 Flash; 7 Recover; 8-15 ally actives; 16-21 equipment actives.
+    /// </summary>
+    public readonly System.Collections.Generic.List<int> AdditionalSkillSlots;
    
     public const int __ID__ = 2105456024;
     public override int GetTypeId() => __ID__;
@@ -82,6 +87,7 @@ public sealed partial class DRCharacters : Luban.BeanBase
         + "SkillIds:" + Luban.StringUtil.CollectionToString(SkillIds) + ","
         + "OmittedFields:" + OmittedFields + ","
         + "NullFields:" + NullFields + ","
+        + "AdditionalSkillSlots:" + Luban.StringUtil.CollectionToString(AdditionalSkillSlots) + ","
         + "}";
     }
 }

@@ -130,7 +130,7 @@
 
 快照与回滚只恢复权威表现请求及其键，不序列化本地粒子、Drain 计时或 Unity 对象引用。Cue Unity 端口实现可选的 `IPresentationCueCleanupPort<THandle>`：注册表 Clear 与 ReconcileActiveSet 强制回收失效实例，并清除此前普通 Stop/瞬态播放留下、已退出活动键集合的 Drain 尾部；期望集合中的活动实例保留。清理失败保留引用以供重试。不实现该可选接口的旧端口仍按原 Destroy 契约处理。通用 Unity 后端 ClearAsync 同时推进加载代次，清理前开始、尚未完成加载的请求不会在清理后重新生成对象。本批没有增加粒子时间游标恢复，也不让表现完成影响战斗逻辑。
 
-只读作者入口：Unity 菜单 `Tools/AbilityKit/Demos/Moba/Vfx/Inspect Published Templates`。窗口读取已发布模板，可选择来源对象，检查挂点 fallback、持续跟随、偏移空间、预计世界位置、Prefab × 模板 × 本次倍率 × 来源合成倍率、父缩放、抽象排序、生命周期与资源能力告警。来源倍率由作者输入合成值；窗口不冒充运行时来源账本，也不显示后端专属排序数值。修改仍在 Excel 权威源完成。
+只读作者入口：Unity 菜单 `Tools/AbilityKit/示例/MOBA/特效/检查已发布特效模板`。窗口读取已发布模板，可选择来源对象，检查挂点 fallback、持续跟随、偏移空间、预计世界位置、Prefab × 模板 × 本次倍率 × 来源合成倍率、父缩放、抽象排序、生命周期与资源能力告警。来源倍率由作者输入合成值；窗口不冒充运行时来源账本，也不显示后端专属排序数值。修改仍在 Excel 权威源完成。
 
 第四批时尚未接入的 ActionEditor 选中 Clip、运行时实例诊断与旧 BattleVfx 空间语义收敛，由下述第五批实现。
 
@@ -157,7 +157,7 @@
 
 池复用保留 Prefab 基准，回池清除实例尺寸来源、请求诊断及停止/脱离状态，避免上一次临时缩放污染下一次播放。
 
-检查器仍使用 `Tools/AbilityKit/Demos/Moba/Vfx/Inspect Published Templates`：
+检查器仍使用 `Tools/AbilityKit/示例/MOBA/特效/检查已发布特效模板`：
 
 1. “模板估算”增加“读取 ActionEditor 选中片段”和“跟随 ActionEditor 选择”，通过现有选择 API 读取 `PlayParticle.presentationTemplateId`。未选中该类型、未配置或未发布的模板会明确提示；预览来源对象与额外倍率仍由作者输入，不把它们伪称为运行时值。
 2. “运行时实例”接受场景对象或子节点。两条后端使用 `UnityPresentationInstanceState` 提供实际请求、基础尺寸、有效挂点、最近目标缩放、停止/脱离标记、排序语义与真实 Transform。账本按 SourceId 排序显示各来源的向量、通道、Multiply/Override 和优先级，同时显示当前通道合成值；不适用通道会标记。BattleVfx 的 cue.request / cue.radius 已在账本中，通用后端在账本外应用，两者均只计入一次。

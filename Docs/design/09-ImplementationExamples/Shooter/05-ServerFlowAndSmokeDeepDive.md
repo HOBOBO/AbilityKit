@@ -2,6 +2,8 @@
 
 > 文档类型：Shooter 服务端应用适配与验收证据深潜
 > 事实基线：2026-08-19
+> 部分核校（2026-11-27）：§4.1 与故障矩阵中的 Room commit 条目改为引用服务端权威专题，其余章节保留原事实基线。
+> 同日续核：§4.2–4.3 对齐中途加入、连接清理和重连的服务端契约，未刷新 Smoke 运行证据。
 > 本文聚焦 Shooter 在 Orleans 服务端中的玩法特化边界：Room 如何生成稳定的战斗身份，Battle runtime adapter 如何托管权威世界与同步 payload，以及 Smoke 如何把协议、恢复、投影、玩法终局和 replay 变成可检查证据。通用 Gateway/Room/Battle 主链路见 [Gateway、Room 与 Battle 服务端链路](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md)，端到端接入概览见 [Shooter Gateway、Orleans 与 Smoke](03-GatewayOrleansSmoke.md)。
 
 ## 1. 边界与结论
@@ -101,54 +103,17 @@ flowchart TD
 
 ### 4.1 持久化幂等 commit 与有限回滚
 
-当前正式流程不会在远端初始化前直接把 `_battleId/_worldId` 当成已提交事实。`RoomStateMachine.PrepareCommit` 先建立 `RoomBattleCommitPersistentState`，再由 Room 调用 Battle 初始化，成功后执行 `CommitBattleStarted`：
+Shooter 复用[服务端幂等提交与失败规则](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#52-幂等-battle-commit)：适配器提供战斗初始化参数，Room 在宿主初始化返回后才记录 `InBattle/Committed`。正式加载与兼容直启共用提交，但不共用加载屏障。排查时区分 Room 持久状态、宿主是否已初始化和客户端是否收到了首个权威基线；不能只看某一层成功就判定整个链路成功。
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Room as RoomGrain
-    participant State as RoomStateMachine
-    participant Route as RoomFrameSyncRoute
-    participant Battle as Battle grains
+### 4.2 中途加入与已有成员重连
 
-    Client->>Room: last ReportAssetsLoaded
-    Room->>State: PrepareCommit
-    State-->>Room: Pending CommitId and InitSpecHash
-    Room->>Route: ResolveStartRoute
-    Room->>Battle: Initialize with CommitId and InitSpecHash
-    alt same commit already initialized
-        Battle-->>Room: AlreadyInitialized success
-        Room->>State: CommitBattleStarted
-    else transient failure and attempts below 3
-        Room->>State: RollbackBattleCommit for retry
-    else max attempts reached
-        Room->>State: return to Loading
-    else InitSpecHash mismatch
-        Room->>State: force rollback and increment Generation
-    end
-```
+Shooter 的中途加入由 Room 适配器为新增玩家构造 `PlayerInitInfo`，再交给战斗宿主。已有成员重连不会再加一个玩家。共用的成员持久化、`RestoreRoom` 结果与失败边界见 [服务端中途加入与重连](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#8-late-join-与-reconnect)，不在示例中维护第二套流程。
 
-`CommitId` 固定为 `roomId:generation`，`InitSpecHash` 由初始化参数稳定计算；相同二元组可幂等返回，冲突或 hash mismatch 不允许覆盖已有 world。普通失败最多重试 3 次，超过后回到 Loading；hash mismatch 使用强制回滚并隔离到新 generation。兼容的 `StartBattleAsync()` 会写入 `PhaseReason="LegacyStartBattle"` 后委托同一 commit，所以它不再具有旧版“先写 battleId 再裸调远端”的部分提交实现，但仍绕过正式 staged loading。
-
-正常流程由最后一次 `ReportAssetsLoadedWithResultAsync` 立即调用 `CommitBattleAsync`；`TickAsync` 只承担 Loading 超时、离线清理和 Grain 恢复后 `Starting/Pending` 的补偿推进。
-
-### 4.2 late join 有局部补偿
-
-运行中战斗收到新账户时，Room 先加入 member tracker 和 gameplay state，再构造 `PlayerInitInfo` 调用 Battle join。若 Battle 返回拒绝，Room 会执行：
-
-1. 从 member tracker 删除账户和成员状态；
-2. 调用 gameplay adapter 的 `Leave()` 释放 Shooter player slot；
-3. 抛出异常，让 Gateway 返回失败。
-
-这保证 Room 的成员与 gameplay state 不会因为 Battle 拒绝而永久残留。补偿只覆盖 Room 内写入；若 Battle adapter 在返回拒绝前产生外部副作用，仍需由 Battle 边界自行处理。
-
-已有成员在运行中重入返回 `Reconnect`。`RestoreAsync()` 只恢复已知 member 的在线状态，并依据 `_battleId` 选择 TeamLobby 或 Reconnect，不会把未知账户隐式加入房间。
+确认玩家真正恢复时，应分别观察 Room 返回的 `LateJoin`/`Reconnect`、新连接的状态订阅，以及当前世界全量基线被客户端应用。正式 Unity 的显式全量分支见 [接入概览 §2.1](03-GatewayOrleansSmoke.md#21-正式-unity-路径)；单进程与多进程 Smoke 的恢复策略仍按其各自证据解读。
 
 ### 4.3 断线宽限与整房间回收
 
-Gateway 连接关闭后只把成员标为离线，不立即 Leave 或删除 Room。账号已 rebound 到新连接、或 mapping 已指向其他 room 时，旧连接清理直接跳过；否则成员/mapping 保留，允许在 1 分钟内通过正式 Restore/Reconnect 恢复。owner 离线而 peer 在线时只转移 owner，离线成员本身仍保留。
-
-所有非 Bot 客户端持续离线满 1 分钟后，Room 才进入遗弃清理：先销毁 `BattleLogicHostGrain`，再销毁可能存在的 `BattleFrameSyncGrain`，然后清 mapping、directory 和持久化 state。Shooter 默认没有独立 FrameSync Grain，但清理代码按通用 Room contract 检查 worldId。该过程失败后 30 秒重试且非事务；Smoke 的 reconnect 场景必须在宽限内恢复，长期断线场景则应明确断言 RoomExpired 和资源回收，而不是无限等待旧 battle。
+断线不等于 Leave；一分钟是**整房间**满足遗弃条件后的宽限，不是每个成员固定的重连期限。连接换绑、离线保留和非事务清理以[服务端清理契约](../../12-ServerArchitecture/02-GatewayRoomBattleFlow.md#81-连接关闭离线宽限与遗弃清理)为准。Smoke 的重连场景应在成员仍存在时验证恢复；验证遗弃回收时则显式检查房间与战斗资源结果，不能把旧 battle 不再响应当作完整回收证据。
 
 ## 5. Shooter Battle runtime session
 
@@ -264,7 +229,7 @@ PureState 的合法推进可以是后续 delta、baseline resync 或重复 full 
 |--------|----------|----------|----------|
 | Gateway 未注册 opcode | 返回 `UnhandledOpCode` | Gateway response | registry 覆盖测试 |
 | Gateway 内部超时 | 返回 `Timeout` | status code | 区分 handler 阶段指标 |
-| Room commit 暂时失败 | 持久化 attempt 并有限重试，超过阈值回 Loading | BattleCommit status、attempt、last error | 增加跨进程故障与激活恢复 E4 场景 |
+| Room commit 暂时失败 | 普通回滚记录 attempt，达到上限回 Lobby；未达上限停留在 Starting，不保证自动重试 | BattleCommit status、attempt、last error | 增加跨进程故障与激活恢复 E4 场景 |
 | unsupported sync template | Room 路由到 Battle runtime，Battle 返回 `UnsupportedSyncTemplate`，commit 最终回 Loading | route flag、Battle error、attempt/last error | 在 Room 层提前拒绝以减少无效远端重试，并增加告警 |
 | late join 被 Battle 拒绝 | 回滚 Room member 和 player slot | join 失败、Room snapshot | 验证 Battle 外部副作用 |
 | Shooter Start 在 world 创建后失败 | `StopBattleRuntime` dispose session 并销毁 world | world manager/session 日志与 adapter tests | 覆盖清理异常与重复销毁 |

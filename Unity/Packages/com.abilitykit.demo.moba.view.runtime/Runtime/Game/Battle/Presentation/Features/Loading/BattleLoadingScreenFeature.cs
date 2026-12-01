@@ -55,7 +55,7 @@ namespace AbilityKit.Game.Battle.Presentation.Features.Loading
                 {
                     var manifest = BattleAssetManifestResolver.Resolve(
                         new BattlePlanManifestSource(sessionPort.Plan),
-                        _dependencyProvider);
+                        BattlePresentationAssetOptions.FromHost(ctx.Entry).SelectPreloadDependencies(_dependencyProvider));
                     _runtime.SetCoordinator(new BattleAssetLoadCoordinator(
                         _loadService,
                         () => manifest,

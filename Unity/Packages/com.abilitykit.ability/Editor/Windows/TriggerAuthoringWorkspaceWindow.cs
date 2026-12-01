@@ -61,9 +61,10 @@ namespace AbilityKit.Ability.Editor.Windows
         private TriggerAuthoringTemplateAsset _selectedTemplate;
         private TriggerAuthoringModuleDrawer _moduleDrawer;
         private Vector2 _rightScroll;
-        private TriggerAuthoringProjectValidationResult _validation;
+        private string _projectCheckSummary;
         private TriggerAuthoringProjectAsset _validationProject;
         private EditorDiagnosticCollection _platformDiagnostics = new EditorDiagnosticCollection();
+        private Func<TriggerAuthoringProjectDiagnosticLocation?> _focusedCatalogDiagnostic;
         private readonly Action _selectionChangedHandler;
         [SerializeField] private float _navigationWidth = DefaultNavigationWidth;
         [FormerlySerializedAs("_focusedPage")]
@@ -78,11 +79,36 @@ namespace AbilityKit.Ability.Editor.Windows
         }
 
         [MenuItem("Window/AbilityKit/触发器编辑工作台 %#t")]
-        private static void Open()
+        private static void Open() => GetWorkspaceWindow();
+
+        private static TriggerAuthoringWorkspaceWindow GetWorkspaceWindow()
         {
             var window = GetWindow<TriggerAuthoringWorkspaceWindow>();
             window.titleContent = new GUIContent("触发器编辑器");
             window.minSize = new Vector2(720f, 480f);
+            return window;
+        }
+
+        /// <summary>
+        /// 从任一导出入口打开检查页，显示原项目诊断，不重新校验或导出。
+        /// </summary>
+        internal static void ShowProjectExportFailure(TriggerAuthoringProjectAsset project,
+            IReadOnlyList<TriggerAuthoringDiagnostic> diagnostics, string summary)
+        {
+            if (project == null) return;
+            GetWorkspaceWindow().PresentProjectDiagnostics(project, diagnostics, summary);
+        }
+
+        /// <summary>
+        /// 从模块检查器打开可编辑模板，而非当前规则内的展开预览。
+        /// </summary>
+        internal static void OpenTemplateDiagnostic(TriggerAuthoringTemplateAsset template, string path)
+        {
+            var window = GetWorkspaceWindow();
+            window.SelectTemplate(template, true);
+            window._templateContentPanel.FocusDiagnostic(template, path);
+            window._workspacePage = WorkspacePage.Editor;
+            window.Repaint();
         }
 
         private void OnEnable()
@@ -105,6 +131,7 @@ namespace AbilityKit.Ability.Editor.Windows
             Selection.selectionChanged -= _selectionChangedHandler;
             DisposeModuleDrawer();
             _templateContentPanel.Dispose();
+            _validationPanel.Dispose();
             for (var i = 0; i < _commandRegistrations.Count; i++)
                 _commandRegistrations[i].Dispose();
             _commandRegistrations.Clear();
@@ -304,7 +331,9 @@ namespace AbilityKit.Ability.Editor.Windows
                     DrawResourceManagementPage();
                     break;
                 case WorkspacePage.Review:
-                    DrawRightPane(position.width);
+                    _rightScroll = EditorGUILayout.BeginScrollView(_rightScroll);
+                    DrawValidationCard();
+                    EditorGUILayout.EndScrollView();
                     break;
                 default:
                     DrawCenter(position.width, true);
@@ -341,7 +370,7 @@ namespace AbilityKit.Ability.Editor.Windows
                 },
                 ValidateSelectedProject,
                 ExportSelectedProject,
-                () => CurrentProject != null);
+                () => ProjectForCheck != null);
             for (var i = 0; i < commands.Count; i++)
                 _commandRegistrations.Add(_commands.Register(commands[i]));
         }
@@ -511,13 +540,13 @@ namespace AbilityKit.Ability.Editor.Windows
 
             if (project == null)
                 EditorGUILayout.HelpBox("此内容包尚未分配到项目，在完成分配前不会参与项目校验和运行时导出。", MessageType.Warning);
-            else if (_validation == null || _validationProject != project)
-                EditorGUILayout.HelpBox("当前工作台会话中尚未执行项目校验。", MessageType.Info);
+            else if (_validationProject != project)
+                EditorGUILayout.HelpBox("当前工作台会话中尚无项目检查结果。", MessageType.Info);
             else
                 EditorGUILayout.HelpBox(
                     _platformDiagnostics.ErrorCount == 0
-                        ? "项目校验已通过，包含 " + _platformDiagnostics.WarningCount + " 个警告。"
-                        : "项目校验发现 " + _platformDiagnostics.ErrorCount + " 个错误和 " + _platformDiagnostics.WarningCount + " 个警告。",
+                        ? "最近一次检查没有错误，包含 " + _platformDiagnostics.WarningCount + " 个警告。"
+                        : "最近一次检查发现 " + _platformDiagnostics.ErrorCount + " 个错误和 " + _platformDiagnostics.WarningCount + " 个警告。",
                     _platformDiagnostics.ErrorCount == 0 ? MessageType.Info : MessageType.Error);
 
             using (new EditorGUI.DisabledScope(project == null))
@@ -576,10 +605,11 @@ namespace AbilityKit.Ability.Editor.Windows
         private void DrawValidationCard()
         {
             _validationPanel.Draw(
-                _selectedModule,
-                _validation,
+                ProjectForCheck,
+                _projectCheckSummary,
                 _validationProject,
                 _platformDiagnostics,
+                _focusedCatalogDiagnostic?.Invoke() ?? default,
                 _commands,
                 this);
         }
@@ -663,85 +693,76 @@ namespace AbilityKit.Ability.Editor.Windows
 
         private void ValidateSelectedProject()
         {
-            var project = CurrentProject;
+            var project = ProjectForCheck;
             if (project == null) return;
-            _validation = TriggerAuthoringProjectValidator.Validate(project);
+            var validation = TriggerAuthoringProjectValidator.Validate(project);
+            PresentProjectDiagnostics(project, validation.Diagnostics,
+                $"最近一次校验：{validation.ModuleCount} 个模块，{validation.TemplateCount} 个模板");
+        }
+
+        private void PresentProjectDiagnostics(TriggerAuthoringProjectAsset project,
+            IReadOnlyList<TriggerAuthoringDiagnostic> diagnostics, string summary)
+        {
+            _projectCheckSummary = summary;
             _validationProject = project;
-            _platformDiagnostics = TriggerAuthoringDiagnosticAdapter.Adapt(
-                _validation.Diagnostics,
+            _platformDiagnostics = TriggerAuthoringDiagnosticAdapter.AdaptDiagnostics(
+                diagnostics,
                 project,
-                LocateProjectDiagnostic);
+                diagnostic =>
+                {
+                    var lookup = TriggerAuthoringProjectDiagnosticLocation.Bind(project, diagnostic.Path, diagnostic.ExpandedNodePath);
+                    return () => LocateProjectDiagnostic(project, lookup);
+                });
+            _focusedCatalogDiagnostic = null;
+            _validationPanel.Dispose();
+            _workspacePage = WorkspacePage.Review;
+            _rightScroll = Vector2.zero;
             Repaint();
         }
 
         private void ExportSelectedProject()
         {
-            var project = CurrentProject;
+            var project = ProjectForCheck;
             if (project == null) return;
-            var result = TriggerAuthoringProjectExport.ExportAll(project);
-            var message = "[TriggerAuthoring] Project runtime export " +
-                          (result.Success ? "succeeded. " : "failed. ") + result.BuildMessage();
-            if (result.Success) Debug.Log(message, project);
-            else Debug.LogError(message, project);
-            EditorUtility.DisplayDialog("项目运行时导出", result.BuildMessage(), "确定");
+            TriggerAuthoringProjectExportPreviewWindow.Run(project);
         }
 
-        private void LocateProjectDiagnostic(string path)
+        private void LocateProjectDiagnostic(TriggerAuthoringProjectAsset project,
+            Func<TriggerAuthoringProjectDiagnosticLocation?> lookup)
         {
-            if (_validationProject == null) return;
-
-            UnityEngine.Object target = _validationProject;
-            if (TryReadPathIndex(path, "project.modules[", out var moduleIndex) &&
-                moduleIndex >= 0 &&
-                moduleIndex < _validationProject.Modules.Count &&
-                _validationProject.Modules[moduleIndex] != null)
+            if (_validationProject != project || project == null) return;
+            if (lookup() is not { } location)
             {
-                target = _validationProject.Modules[moduleIndex];
+                _focusedCatalogDiagnostic = null;
+                ShowNotification(new GUIContent("原诊断位置已变化，请重新校验项目。"));
+                Repaint();
+                return;
             }
-            else if (TryReadPathIndex(path, "project.templates[", out var templateIndex) &&
-                     _validationProject.TemplateCatalog != null &&
-                     templateIndex >= 0 &&
-                     templateIndex < _validationProject.TemplateCatalog.Templates.Count &&
-                     _validationProject.TemplateCatalog.Templates[templateIndex] != null)
+            _focusedCatalogDiagnostic = location.ItemIndex >= 0 ? lookup : null;
+            if (location.Asset is TriggerAuthoringModuleAsset module && module.Project == _validationProject)
             {
-                target = _validationProject.TemplateCatalog.Templates[templateIndex];
+                SelectModule(module, false);
+                if (_moduleDrawer.FocusDiagnostic(location.DetailPath))
+                    _workspacePage = WorkspacePage.Editor;
             }
-            else if (!string.IsNullOrEmpty(path) &&
-                     path.StartsWith("project.eventCatalog", StringComparison.Ordinal) &&
-                     _validationProject.EventCatalog != null)
+            else if (location.Asset is TriggerAuthoringTemplateAsset template && template.Project == _validationProject)
             {
-                target = _validationProject.EventCatalog;
+                SelectTemplate(template, false);
+                _templateContentPanel.FocusDiagnostic(template, location.DetailPath);
+                _workspacePage = WorkspacePage.Editor;
             }
-            else if (!string.IsNullOrEmpty(path) &&
-                     path.StartsWith("project.globalBlackboardCatalog", StringComparison.Ordinal) &&
-                     _validationProject.GlobalBlackboardCatalog != null)
+            else if (location.ItemIndex >= 0)
             {
-                target = _validationProject.GlobalBlackboardCatalog;
-            }
-            else if (!string.IsNullOrEmpty(path) &&
-                     path.StartsWith("project.templateCatalog", StringComparison.Ordinal) &&
-                     _validationProject.TemplateCatalog != null)
-            {
-                target = _validationProject.TemplateCatalog;
+                _workspacePage = WorkspacePage.Review;
+                _rightScroll = Vector2.zero;
             }
 
-            Selection.activeObject = target;
-            EditorGUIUtility.PingObject(target);
-        }
-
-        private static bool TryReadPathIndex(
-            string path,
-            string prefix,
-            out int index)
-        {
-            index = -1;
-            if (string.IsNullOrEmpty(path)) return false;
-            var start = path.IndexOf(prefix, StringComparison.Ordinal);
-            if (start < 0) return false;
-            start += prefix.Length;
-            var end = path.IndexOf(']', start);
-            return end > start &&
-                   int.TryParse(path.Substring(start, end - start), out index);
+            if (!(location.Asset is TriggerAuthoringModuleAsset foreignModule && foreignModule.Project != _validationProject) &&
+                !(location.Asset is TriggerAuthoringTemplateAsset foreignTemplate && foreignTemplate.Project != _validationProject))
+                Selection.activeObject = location.Asset;
+            EditorGUIUtility.PingObject(location.Asset);
+            Repaint();
+            if (Event.current != null) GUIUtility.ExitGUI();
         }
 
         private void SelectModule(TriggerAuthoringModuleAsset module, bool syncSelection)
@@ -766,9 +787,7 @@ namespace AbilityKit.Ability.Editor.Windows
                 _moduleDrawer.SetAsset(module);
             }
 
-            _validation = null;
-            _validationProject = null;
-            _platformDiagnostics.Clear();
+            ClearValidationIfProjectChanged(module != null ? module.Project : null);
             _sourceSyncPanel.Invalidate();
             if (syncSelection) Selection.activeObject = module;
         }
@@ -777,10 +796,18 @@ namespace AbilityKit.Ability.Editor.Windows
         {
             _resourcePage = ResourcePage.Templates;
             _selectedTemplate = template;
-            _validation = null;
+            ClearValidationIfProjectChanged(template != null ? template.Project : null);
+            if (syncSelection) Selection.activeObject = template;
+        }
+
+        private void ClearValidationIfProjectChanged(TriggerAuthoringProjectAsset project)
+        {
+            if (_validationProject == project) return;
+            _projectCheckSummary = null;
             _validationProject = null;
             _platformDiagnostics.Clear();
-            if (syncSelection) Selection.activeObject = template;
+            _focusedCatalogDiagnostic = null;
+            _validationPanel.Dispose();
         }
 
         private void CreateTemplate(TriggerAuthoringProjectAsset project)
@@ -914,6 +941,9 @@ namespace AbilityKit.Ability.Editor.Windows
             _resourcePage == ResourcePage.Templates
                 ? _selectedTemplate != null ? _selectedTemplate.Project : null
                 : _selectedModule != null ? _selectedModule.Project : null;
+
+        private TriggerAuthoringProjectAsset ProjectForCheck =>
+            _workspacePage == WorkspacePage.Review && _validationProject != null ? _validationProject : CurrentProject;
 
         private object CurrentSelection =>
             _resourcePage == ResourcePage.Templates

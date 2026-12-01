@@ -2,22 +2,36 @@
 
 独立的 AbilityKit Orleans Gateway 后台前端工程，使用 Vite + Vue 3 + TypeScript。
 
-## 开发
+> 核校范围（2026-11-27）：本地启动配置、开发代理和静态托管已对照源码；未启动服务、重建页面或运行浏览器验收。
 
-```bash
+## 本地开发
+
+先按 [Orleans 本地指南](../Orleans/README.md#本地启动)启动 Host 和 Gateway。使用默认 `dev` 时，Gateway HTTP 端口是 `5001`，不是游戏 TCP 的 `4000`。在 `Server/AdminConsole/` 下用 PowerShell 启动仅供本机访问的前端：
+
+```powershell
 npm install
-npm run dev
+$env:ABILITYKIT_GATEWAY_URL = 'http://localhost:5001'
+npm exec -- vite --host 127.0.0.1 --port 5173
 ```
 
-开发服务器默认使用 Vite proxy 将 `/api` 与 `/debug` 转发到 `http://localhost:5000`。可通过环境变量 `ABILITYKIT_GATEWAY_URL` 指向实际 Gateway。
+打开 `http://127.0.0.1:5173/admin/`（如端口被占用，以 Vite 输出为准）。[`vite.config.ts`](vite.config.ts) 将 `/api` 与 `/debug` 转发到 `ABILITYKIT_GATEWAY_URL`；未设置时代理回退到 `http://localhost:5000`，与 Orleans `dev` profile 不同。换 Gateway 或改端口时，更新变量并重启 Vite。不要把 `VITE_ABILITYKIT_GATEWAY_URL` 当作同一变量：它改变浏览器 API 基址，跨源时不会通过这个开发代理。
 
-## 构建
+仓库 `npm run dev` 脚本会监听 `0.0.0.0`，不要在共享网络把它当作本机隔离入口。后台的会话登录不是管理员鉴权；相关路由不得直接对不可信网络开放。详见[配置与访问边界](../../Docs/design/12-ServerArchitecture/03-WebAdminConsoleDesign.md#63-会话校验与部署边界)。
 
-```bash
-npm run build
+## Gateway 静态托管
+
+前端依赖安装后，在 `Server/AdminConsole/` 单独构建；Gateway 的 .NET 构建不会代跑 Vite。构建会替换 `wwwroot/admin` 的既有前端产物，先确认工作区没有需要保留的产物改动。
+
+```powershell
+$logDir = "../../local/Logs/admin-console/$(Get-Date -Format yyyyMMdd-HHmmss)"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+npm run build 2>&1 | Tee-Object -FilePath "$logDir/build.log"
 ```
 
-构建产物会输出到 `../Orleans/src/AbilityKit.Orleans.Gateway/wwwroot/admin`，因此 Gateway 仍可通过 `/admin` 托管正式后台，同时前端源码与后端 API 工程保持独立。
+构建成功后，`../Orleans/src/AbilityKit.Orleans.Gateway/wwwroot/admin` 下应有 `index.html` 和资源文件。打开 Gateway 的 `/admin`（默认 `http://localhost:5001/admin`）。默认 API 走页面同源，不经 Vite 代理。
+
+- `/admin` 能跳转但页面或资源返回 404：先核对当前运行的 Gateway 是否包含 `wwwroot/admin` 产物。
+- Vite 页面打开但 API 请求失败：先核对代理目标与 Gateway 的实际 HTTP 端口，再按[健康检查与排错](../Orleans/README.md#健康检查与排错)区分 Gateway 未启动和后端业务失败。页面能打开不代表 Orleans 调用成功。
 
 ## 英雄技能批次排查
 

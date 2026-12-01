@@ -31,7 +31,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private string _selectionMessage;
         private readonly List<PresentationScaleSource> _sourceSnapshot = new List<PresentationScaleSource>();
 
-        [MenuItem("Tools/AbilityKit/Demos/Moba/Vfx/Inspect Published Templates")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/特效/检查已发布特效模板")]
         public static void Open() => GetWindow<MobaPresentationTemplateInspector>("VFX Templates");
 
         private void OnEnable() => Reload();

@@ -8,6 +8,8 @@ using AbilityKit.Demo.Moba.Services.Buffs.Lifecycle;
 using AbilityKit.Demo.Moba.Services.Buffs.Runtime;
 using AbilityKit.Trace;
 using MemoryPack;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.StateSync;
@@ -58,6 +60,41 @@ public sealed class MobaBuffContextRecoveryTests : IDisposable
         Assert.Equal(ContextValueSource.Realtime, Read<int>(reference, MobaRuntimeContextKeys.StackCount).Source);
         Assert.False(_contexts.Snapshots.TryGetRecord(id, out _));
         Assert.NotEqual(id, Bind(AddBuff(2)));
+    }
+
+    [Fact]
+    public void V2_buff_export_zeros_padding_and_still_reads_nonzero_padding()
+    {
+        Bind(AddBuff());
+        Bind(AddBuff(2));
+        var canonical = _recovery.ExportState(_frame);
+        var decoded = MemoryPackSerializer.Deserialize<MobaBuffStateRecoveryPayload>(canonical);
+        Assert.Equal(2, decoded.Version);
+        Assert.Equal(2, decoded.Entries.Length);
+
+        var stride = Unsafe.SizeOf<MobaBuffStateRecoveryEntry>();
+        var generationEnd = Marshal.OffsetOf<MobaBuffStateRecoveryEntry>(nameof(MobaBuffStateRecoveryEntry.SkillRuntimeGeneration)).ToInt32() + sizeof(int);
+        var rootStart = Marshal.OffsetOf<MobaBuffStateRecoveryEntry>(nameof(MobaBuffStateRecoveryEntry.SkillRuntimeRootContextId)).ToInt32();
+        var continuousEnd = Marshal.OffsetOf<MobaBuffStateRecoveryEntry>(nameof(MobaBuffStateRecoveryEntry.HasContinuous)).ToInt32() + sizeof(bool);
+        var bytes = MemoryMarshal.AsBytes(decoded.Entries.AsSpan());
+        for (var offset = 0; offset < bytes.Length; offset += stride)
+        {
+            var interFieldPadding = bytes.Slice(offset + generationEnd, rootStart - generationEnd);
+            var tailPadding = bytes.Slice(offset + continuousEnd, stride - continuousEnd);
+            Assert.All(interFieldPadding.ToArray(), value => Assert.Equal((byte)0, value));
+            Assert.All(tailPadding.ToArray(), value => Assert.Equal((byte)0, value));
+            interFieldPadding.Fill(0xCF);
+            tailPadding.Fill(0xA5);
+        }
+
+        var legacy = MemoryPackSerializer.Serialize(decoded);
+        Assert.Equal(canonical.Length, legacy.Length);
+        Assert.False(canonical.SequenceEqual(legacy));
+        Assert.Equal(canonical, MobaBuffStateRecoveryProvider.SerializeCanonicalEntries(decoded.Entries));
+
+        _recovery.ImportState(_frame, legacy);
+        _recovery.ValidateRestoredState(_frame, legacy);
+        Assert.Equal(canonical, _recovery.ExportState(_frame));
     }
 
     [Theory]

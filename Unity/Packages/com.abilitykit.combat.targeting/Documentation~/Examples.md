@@ -60,22 +60,19 @@ var eligibility = new AndRule(
 需求：先选择距离最近的候选；距离相同时，再选择威胁最高的候选。以下为片段：`provider`、`threatScorer` 由项目提供，`distanceScorer` 特指返回正距离平方的项目评分器，故用升序；若使用内置 `DistanceToEntityScorer`，应改为降序。
 
 ```csharp
-var builder = SearchPipelineBuilder.Create()
-    .From(provider)
-    .ScoreBy(
-        distanceScorer,
-        SearchSortDirection.ScoreAscending)
-    .ThenScoreBy(
-        threatScorer,
-        SearchSortDirection.ScoreDescending)
-    .Select(new StreamingTopKByScoreSelector())
-    .Take(3);
-
-var query = builder.Build();
-builder.Dispose();
+SearchQuery query;
+using (var builder = SearchPipelineBuilder.Create())
+{
+    builder.From(provider);
+    builder.ScoreBy(distanceScorer, SearchSortDirection.ScoreAscending);
+    builder.ThenScoreBy(threatScorer, SearchSortDirection.ScoreDescending);
+    builder.Select(new StreamingTopKByScoreSelector());
+    builder.Take(3);
+    query = builder.Build();
+}
 ```
 
-`ScoreBy()` 设置或替换主排序项，`ThenScoreBy()` 按调用顺序追加次级排序项。比较采用严格字典序：只有距离同分才读取威胁排序结果，全部排序项同分后由稳定键升序决胜。每个排序项都可独立指定升序或降序；这与把多个分数乘权重后相加不是同一种语义。
+`ScoreBy()` 清除已有排序项再设主项，`ThenScoreBy()` 按调用顺序追加次级排序项。评估候选时依次计算分数；排序比较时仅在距离同分时才比较威胁分。每项可独立指定方向，全部同分后按稳定键升序决胜；这不同于对分数求加权和。
 
 ## 示例 9：统计钩子（调试候选量/命中量/结果量）
 

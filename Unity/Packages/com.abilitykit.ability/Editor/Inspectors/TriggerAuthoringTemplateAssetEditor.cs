@@ -31,6 +31,11 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private bool _showCondition = true;
         private bool _showActions = true;
         private bool _showDiagnostics = true;
+        private string _diagnosticPath;
+        private Func<bool> _diagnosticStillCurrent;
+        private bool _scrollToDiagnostic;
+        private Rect _diagnosticRow;
+        private int _diagnosticRowSpecificity;
 
         protected override void OnEnable()
         {
@@ -45,11 +50,65 @@ namespace AbilityKit.Ability.Editor.Inspectors
             RebuildCatalogs();
         }
 
+        /// <summary>
+        /// 展开模板源码区段，并在下一次重绘时滚到最具体的可见位置。
+        /// </summary>
+        internal void FocusDiagnostic(string path)
+        {
+            if (_asset == null || string.IsNullOrEmpty(path)) return;
+            _diagnosticPath = TriggerAuthoringProjectDiagnosticLocation.NormalizeTemplatePath(path);
+
+            _diagnosticStillCurrent = TriggerAuthoringProjectDiagnosticLocation.BindTemplateDiagnostic(_asset, _diagnosticPath);
+            _scrollToDiagnostic = true;
+            if (IsDiagnosticAt("condition")) _showCondition = true;
+            if (IsDiagnosticAt("actions")) _showActions = true;
+            if (IsDiagnosticAt("parameters")) _showParameters = true;
+            if (IsDiagnosticAt("definition")) _showDefinition = true;
+            Repaint();
+        }
+
+        private bool IsDiagnosticAt(string section) =>
+            TriggerAuthoringProjectDiagnosticLocation.IsDetailAt(_diagnosticPath, section);
+
+        private void MarkDiagnosticRow(string path, string namedPath = null)
+        {
+            if (_diagnosticPath == null || Event.current.type != EventType.Repaint) return;
+            var specificity = path.Length == 0 || IsDiagnosticAt(path) ? path.Length : -1;
+            if (namedPath != null && IsDiagnosticAt(namedPath)) specificity = Math.Max(specificity, namedPath.Length);
+            if (specificity <= _diagnosticRowSpecificity) return;
+            _diagnosticRow = GUILayoutUtility.GetLastRect();
+            _diagnosticRowSpecificity = specificity;
+        }
+
+        private void DrawDiagnosticFocus()
+        {
+            if (Event.current.type != EventType.Repaint || _diagnosticRowSpecificity < 0) return;
+            if (_scrollToDiagnostic)
+            {
+                _scrollToDiagnostic = false;
+                /*
+                 * 滚动区在下一次绘制时才应用新位置。请求重绘承载当前面板的视图，
+                 * 不依赖鼠标移动，也不把工作台当成普通 Inspector 重绘。
+                 */
+                if (GUI.ScrollTowards(_diagnosticRow, float.PositiveInfinity)) HandleUtility.Repaint();
+            }
+
+            EditorGUI.DrawRect(new Rect(_diagnosticRow.x, _diagnosticRow.y, 3f, _diagnosticRow.height),
+                EditorGUIUtility.isProSkin ? new Color(0.98f, 0.75f, 0.31f) : new Color(0.64f, 0.34f, 0.06f));
+        }
+
         public override void OnInspectorGUI()
         {
             if (_asset == null) return;
 
             PrepareUndoForInput();
+            if (_diagnosticStillCurrent != null && !_diagnosticStillCurrent())
+            {
+                _diagnosticPath = null;
+                _diagnosticStillCurrent = null;
+                _scrollToDiagnostic = false;
+            }
+            _diagnosticRowSpecificity = -1;
             EditorGUI.BeginChangeCheck();
             DrawToolbar();
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
@@ -59,15 +118,18 @@ namespace AbilityKit.Ability.Editor.Inspectors
             var definition = TriggerAuthoringTemplateDefinition.Get(_asset.Template);
             definition.Condition = DrawTemplateTree(
                 "触发条件",
+                "condition",
                 TriggerNodeKind.Condition,
                 definition.Condition,
                 ref _showCondition);
             definition.Actions = DrawTemplateTree(
                 "执行行为",
+                "actions",
                 TriggerNodeKind.Action,
                 definition.Actions,
                 ref _showActions);
             DrawValidation();
+            DrawDiagnosticFocus();
             EditorGUILayout.EndScrollView();
             if (!EditorGUI.EndChangeCheck()) return;
 
@@ -102,7 +164,9 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
             SirenixEditorGUI.BeginBox("模板");
             template.TemplateId = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("template-id"), template.TemplateId);
+            MarkDiagnosticRow(string.Empty, "templateId");
             template.TemplateVersion = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("version"), template.TemplateVersion);
+            MarkDiagnosticRow("templateVersion");
             template.DisplayName = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("display-name"), template.DisplayName);
             template.Description = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("description"), template.Description);
             _asset.Metadata.Author = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("author"), _asset.Metadata.Author);
@@ -116,6 +180,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             var definition = TriggerAuthoringTemplateDefinition.Get(_asset.Template);
             SirenixEditorGUI.BeginBox("完整触发器原型");
             _showDefinition = EditorGUILayout.Foldout(_showDefinition, "入口与执行配置", true);
+            MarkDiagnosticRow("definition");
             if (_showDefinition)
             {
                 EditorGUILayout.HelpBox(
@@ -131,6 +196,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     if (GUILayout.Button(new GUIContent("选择", "从事件目录中选择"), GUILayout.Width(58f)))
                         ShowEventMenu(definition);
                     EditorGUILayout.EndHorizontal();
+                    MarkDiagnosticRow("definition.event");
                 }
                 else
                 {
@@ -267,6 +333,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 _showParameters,
                 "调用输入（" + template.Parameters.Count + "）",
                 true);
+            MarkDiagnosticRow("parameters");
             if (!_showParameters) return;
 
             for (var i = 0; i < template.Parameters.Count; i++)
@@ -287,6 +354,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 parameter.Required = GUILayout.Toggle(parameter.Required, "调用必填", GUILayout.Width(68f));
                 var remove = GUILayout.Button("×", EditorStyles.miniButton, GUILayout.Width(22f));
                 EditorGUILayout.EndHorizontal();
+                if (IsDiagnosticAt("parameters"))
+                    MarkDiagnosticRow($"parameters[{index}]", string.IsNullOrEmpty(parameter.Name) ? null : "parameters." + parameter.Name);
 
                 DrawAllowedSources(parameter);
                 parameter.LocalVariableKey = EditorGUILayout.TextField(
@@ -332,6 +401,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
         private TriggerNodeData DrawTemplateTree(
             string title,
+            string path,
             TriggerNodeKind kind,
             TriggerNodeData root,
             ref bool expanded)
@@ -363,7 +433,9 @@ namespace AbilityKit.Ability.Editor.Inspectors
             EditorGUILayout.EndHorizontal();
 
             if (expanded && root != null)
-                root = DrawNode(root, kind, 0, true);
+                root = DrawNode(root, kind, 0, path);
+            else
+                MarkDiagnosticRow(path);
             SirenixEditorGUI.EndBox();
             return root;
         }
@@ -382,13 +454,14 @@ namespace AbilityKit.Ability.Editor.Inspectors
             else definition.Actions = root;
         }
 
-        private TriggerNodeData DrawNode(TriggerNodeData node, TriggerNodeKind kind, int depth, bool root)
+        private TriggerNodeData DrawNode(TriggerNodeData node, TriggerNodeKind kind, int depth, string path)
         {
             if (node == null) return null;
             EditorGUILayout.BeginVertical(depth == 0 ? EditorStyles.helpBox : SirenixGUIStyles.BoxContainer);
             if (!string.IsNullOrWhiteSpace(node.GroupReference))
             {
                 EditorGUILayout.HelpBox(TriggerAuthoringEditorIntegration.T("template-trees-note"), MessageType.Error);
+                MarkDiagnosticRow(path);
                 node.GroupReference = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("group-reference"), node.GroupReference);
                 if (GUILayout.Button(TriggerAuthoringEditorIntegration.T("clear-group-reference"), EditorStyles.miniButton))
                     node.GroupReference = string.Empty;
@@ -416,17 +489,18 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 ShowNodeTypeMenu(kind, descriptor => ApplyDescriptor(node, descriptor), GUILayoutUtility.GetLastRect());
             var remove = GUILayout.Button(new GUIContent("x", "删除节点"), EditorStyles.miniButtonRight, GUILayout.Width(25f));
             EditorGUILayout.EndHorizontal();
+            MarkDiagnosticRow(path);
             if (remove)
             {
                 EditorGUILayout.EndVertical();
                 return null;
             }
 
-            DrawNodeArguments(node, descriptor);
+            DrawNodeArguments(node, descriptor, path + ".arguments");
             if (kind == TriggerNodeKind.Action &&
                 string.Equals(node.Type, "conditional", StringComparison.OrdinalIgnoreCase))
             {
-                DrawTemplateConditionalBranches(node, depth);
+                DrawTemplateConditionalBranches(node, depth, path);
                 EditorGUILayout.EndVertical();
                 return node;
             }
@@ -436,7 +510,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 EditorGUILayout.HelpBox(
                     "每轮执行前计算结束条件；条件成立时结束循环，最多执行 max_iterations 次。",
                     MessageType.Info);
-                DrawTemplateBranchCondition(node, depth + 1, "结束条件");
+                DrawTemplateBranchCondition(node, depth + 1, "结束条件", path + ".condition");
             }
             if (maxChildren != 0)
             {
@@ -449,10 +523,12 @@ namespace AbilityKit.Ability.Editor.Inspectors
                         ShowNodeCreationMenu(kind, children.Add, GUILayoutUtility.GetLastRect());
                 }
                 EditorGUILayout.EndHorizontal();
+                var childrenPath = path + ".children";
+                MarkDiagnosticRow(childrenPath);
 
                 for (var i = 0; i < children.Count; i++)
                 {
-                    var child = DrawNode(children[i], kind, depth + 1, false);
+                    var child = DrawNode(children[i], kind, depth + 1, $"{childrenPath}[{i}]");
                     if (child == null)
                     {
                         children.RemoveAt(i);
@@ -468,18 +544,23 @@ namespace AbilityKit.Ability.Editor.Inspectors
             return node;
         }
 
-        private void DrawTemplateConditionalBranches(TriggerNodeData root, int depth)
+        private void DrawTemplateConditionalBranches(TriggerNodeData root, int depth, string path)
         {
             root.Children = root.Children ?? new List<TriggerNodeData>();
             root.ElseChildren = root.ElseChildren ?? new List<TriggerNodeData>();
-            DrawTemplateBranchCondition(root, depth + 1, "判断条件");
-            DrawTemplateActionBranch("如果成立时执行", root.Children, depth);
+            DrawTemplateBranchCondition(root, depth + 1, "判断条件", path + ".condition");
+            DrawTemplateActionBranch("如果成立时执行", root.Children, depth, path + ".children");
 
             var branches = new List<TriggerNodeData>();
             TriggerAuthoringConditionalChain.CollectElseIfBranches(root, branches);
+            var branchPath = path;
             for (var i = 0; i < branches.Count; i++)
             {
                 var branch = branches[i];
+                /*
+                 * 界面展平否则如果链；诊断使用源码中逐层嵌套的路径。
+                 */
+                branchPath += ".elseChildren[0]";
                 branch.Children = branch.Children ?? new List<TriggerNodeData>();
                 EditorGUILayout.BeginVertical(EditorStyles.helpBox);
                 EditorGUILayout.BeginHorizontal();
@@ -487,14 +568,15 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 GUILayout.FlexibleSpace();
                 var remove = GUILayout.Button("删除分支", EditorStyles.miniButton, GUILayout.Width(66f));
                 EditorGUILayout.EndHorizontal();
+                MarkDiagnosticRow(branchPath);
                 if (remove)
                 {
                     TriggerAuthoringConditionalChain.RemoveElseIf(root, branch);
                     EditorGUILayout.EndVertical();
                     break;
                 }
-                DrawTemplateBranchCondition(branch, depth + 1, "分支条件");
-                DrawTemplateActionBranch("该分支成立时执行", branch.Children, depth);
+                DrawTemplateBranchCondition(branch, depth + 1, "分支条件", branchPath + ".condition");
+                DrawTemplateActionBranch("该分支成立时执行", branch.Children, depth, branchPath + ".children");
                 EditorGUILayout.EndVertical();
             }
 
@@ -511,10 +593,11 @@ namespace AbilityKit.Ability.Editor.Inspectors
             DrawTemplateActionBranch(
                 "否则执行",
                 TriggerAuthoringConditionalChain.GetFallbackActions(root),
-                depth);
+                depth,
+                branchPath + ".elseChildren");
         }
 
-        private void DrawTemplateBranchCondition(TriggerNodeData node, int depth, string label)
+        private void DrawTemplateBranchCondition(TriggerNodeData node, int depth, string label, string path)
         {
             EditorGUILayout.BeginHorizontal();
             GUILayout.Label(label, EditorStyles.miniBoldLabel);
@@ -522,11 +605,12 @@ namespace AbilityKit.Ability.Editor.Inspectors
             if (node.Condition == null && GUILayout.Button("+ 添加条件", EditorStyles.miniButton, GUILayout.Width(82f)))
                 ShowNodeCreationMenu(TriggerNodeKind.Condition, created => node.Condition = created, GUILayoutUtility.GetLastRect());
             EditorGUILayout.EndHorizontal();
+            if (node.Condition == null) MarkDiagnosticRow(path);
             if (node.Condition != null)
-                node.Condition = DrawNode(node.Condition, TriggerNodeKind.Condition, depth, false);
+                node.Condition = DrawNode(node.Condition, TriggerNodeKind.Condition, depth, path);
         }
 
-        private void DrawTemplateActionBranch(string label, List<TriggerNodeData> actions, int depth)
+        private void DrawTemplateActionBranch(string label, List<TriggerNodeData> actions, int depth, string path)
         {
             EditorGUILayout.BeginHorizontal();
             GUILayout.Label(label + "（" + actions.Count + "）", EditorStyles.miniBoldLabel);
@@ -534,9 +618,10 @@ namespace AbilityKit.Ability.Editor.Inspectors
             if (GUILayout.Button("+ 添加行为", EditorStyles.miniButton, GUILayout.Width(82f)))
                 ShowNodeCreationMenu(TriggerNodeKind.Action, actions.Add, GUILayoutUtility.GetLastRect());
             EditorGUILayout.EndHorizontal();
+            MarkDiagnosticRow(path);
             for (var i = 0; i < actions.Count; i++)
             {
-                var child = DrawNode(actions[i], TriggerNodeKind.Action, depth + 1, false);
+                var child = DrawNode(actions[i], TriggerNodeKind.Action, depth + 1, $"{path}[{i}]");
                 if (child == null)
                 {
                     actions.RemoveAt(i);
@@ -549,13 +634,13 @@ namespace AbilityKit.Ability.Editor.Inspectors
             }
         }
 
-        private void DrawNodeArguments(TriggerNodeData node, TriggerTypeDescriptor descriptor)
+        private void DrawNodeArguments(TriggerNodeData node, TriggerTypeDescriptor descriptor, string path)
         {
             var arguments = node.Arguments ?? (node.Arguments = new List<TriggerArgumentData>());
             if (descriptor == null)
             {
                 EditorGUILayout.HelpBox(TriggerAuthoringEditorIntegration.T("unknown-node-descriptor"), MessageType.Error);
-                DrawRawArguments(arguments);
+                DrawRawArguments(arguments, path);
                 return;
             }
 
@@ -573,6 +658,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                         if (GUILayout.Button(TriggerAuthoringEditorIntegration.T("add"), EditorStyles.miniButton, GUILayout.Width(42f)))
                             arguments.Add(CreateArgument(parameter));
                         EditorGUILayout.EndHorizontal();
+                        MarkDiagnosticRow(path + "." + parameter.Name);
                     }
                     continue;
                 }
@@ -589,6 +675,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     continue;
                 }
                 EditorGUILayout.EndHorizontal();
+                if (IsDiagnosticAt(path)) MarkArgumentRow(path, arguments.IndexOf(argument), argument.Name);
                 argument.Value = argument.Value ?? CreateValue(parameter.Type);
                 TriggerAuthoringValueRefEditor.Draw(argument.Value, parameter, BuildValueContext());
                 EditorGUILayout.EndVertical();
@@ -599,11 +686,15 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 var argument = arguments[i];
                 if (argument == null || HasParameter(descriptor, argument.Name)) continue;
                 EditorGUILayout.HelpBox(TriggerAuthoringEditorIntegration.F("unknown-argument-format", argument.Name), MessageType.Warning);
+                if (IsDiagnosticAt(path)) MarkArgumentRow(path, i, argument.Name);
                 TriggerAuthoringValueRefEditor.Draw(argument.Value ?? (argument.Value = new TriggerValueRefData()), null, BuildValueContext());
             }
         }
 
-        private void DrawRawArguments(List<TriggerArgumentData> arguments)
+        private void MarkArgumentRow(string path, int index, string name) =>
+            MarkDiagnosticRow($"{path}[{index}]", string.IsNullOrEmpty(name) ? null : path + "." + name);
+
+        private void DrawRawArguments(List<TriggerArgumentData> arguments, string path)
         {
             for (var i = 0; i < arguments.Count; i++)
             {
@@ -613,6 +704,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 argument.Name = EditorGUILayout.TextField(argument.Name);
                 var remove = GUILayout.Button("x", EditorStyles.miniButton, GUILayout.Width(22f));
                 EditorGUILayout.EndHorizontal();
+                if (IsDiagnosticAt(path)) MarkArgumentRow(path, i, argument.Name);
                 TriggerAuthoringValueRefEditor.Draw(argument.Value ?? (argument.Value = new TriggerValueRefData()), null, BuildValueContext());
                 EditorGUILayout.EndVertical();
                 if (!remove) continue;
@@ -644,6 +736,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     diagnostic.Severity == TriggerAuthoringDiagnosticSeverity.Error
                         ? MessageType.Error
                         : MessageType.Warning);
+                if (GUILayout.Button("定位源码", EditorStyles.miniButton, GUILayout.Width(70f)))
+                    FocusDiagnostic(diagnostic.Path);
             }
         }
 

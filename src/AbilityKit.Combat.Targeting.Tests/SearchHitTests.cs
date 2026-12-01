@@ -9,9 +9,32 @@ namespace AbilityKit.Combat.Targeting.Tests;
 public sealed class SearchHitTests
 {
     [Fact]
+    public void Value_objects_do_not_equal_null_and_compare_boxed_values()
+    {
+        var id = new EntityId(7);
+        var position = new Vec2(2, 3);
+
+        Assert.False(id.Equals(null));
+        Assert.False(position.Equals(null));
+        Assert.True(id.Equals((object)new EntityId(7)));
+        Assert.True(position.Equals((object)new Vec2(2, 3)));
+    }
+
+    [Fact]
+    public void Target_attributes_normalize_missing_names_to_empty_strings()
+    {
+        Assert.Empty(new TargetRuleAttribute(1).Name);
+        Assert.Empty(new TargetScorerAttribute(1).Name);
+        Assert.Empty(new TargetSelectorAttribute(1).Name);
+        Assert.Empty(new TargetRuleAttribute(1, null).Name);
+        Assert.Empty(new TargetScorerAttribute(1, null).Name);
+        Assert.Empty(new TargetSelectorAttribute(1, null).Name);
+    }
+
+    [Fact]
     public void SearchQuery_uses_defaults_and_normalizes_null_collections()
     {
-        var query = new SearchQuery(new ArrayProvider(), null!, null!, null!, 10);
+        var query = new SearchQuery(new ArrayProvider(), null, null, null, 10);
 
         Assert.Equal(10, query.MaxCount);
         Assert.Empty(query.Rules);
@@ -302,6 +325,21 @@ public sealed class SearchHitTests
     }
 
     [Fact]
+    public void Seeded_random_scorer_uses_zero_when_context_or_seed_is_missing()
+    {
+        var key = new SearchContextKey<int>();
+        var scorer = new SeededHashRandomScorer(key);
+        using var context = new SearchContext();
+        var candidate = new EntityId(7);
+        var expected = new SeededHashRandomScorer(0).Score(default, null, candidate);
+
+        Assert.Equal(expected, scorer.Score(default, null, candidate));
+        Assert.Equal(expected, scorer.Score(default, context, candidate));
+        context.SetData(key, 0);
+        Assert.Equal(expected, scorer.Score(default, context, candidate));
+    }
+
+    [Fact]
     public void Registry_factory_creates_parameterized_components()
     {
         const int scorerId = 0x7F02;
@@ -326,11 +364,14 @@ public sealed class SearchHitTests
     }
 
     [Fact]
-    public void Registry_returns_null_for_parameterized_type_without_factory()
+    public void Registry_type_registration_reserves_id_even_without_a_public_no_arg_constructor()
     {
         const int scorerId = 0x7F04;
         TargetScorerRegistry.Instance.Register(typeof(ParameterizedRegistryScorer));
+        TargetScorerRegistry.Instance.RegisterFactory(scorerId, () => new ConstantScorer(12f));
 
+        Assert.True(TargetScorerRegistry.Instance.TryGet(scorerId, out var type));
+        Assert.Equal(typeof(ParameterizedRegistryScorer), type);
         Assert.Null(TargetScorerRegistry.Instance.Create(scorerId));
     }
 
@@ -339,6 +380,25 @@ public sealed class SearchHitTests
     {
         Assert.Throws<ArgumentNullException>(() =>
             TargetScorerRegistry.Instance.RegisterFactory(0x7F05, null!));
+    }
+
+    [Fact]
+    public void Registry_preserves_null_factory_results_and_keeps_factory_ids_out_of_type_lookup()
+    {
+        const int scorerId = 0x7F07;
+        var registry = TargetScorerRegistry.Instance;
+        var calls = 0;
+        registry.RegisterFactory(scorerId, () =>
+        {
+            calls++;
+            return null;
+        });
+
+        Assert.False(registry.TryGet(scorerId, out var type));
+        Assert.Null(type);
+        Assert.Equal(0, calls);
+        Assert.Null(registry.Create(scorerId));
+        Assert.Equal(1, calls);
     }
 
     [Fact]
@@ -371,6 +431,42 @@ public sealed class SearchHitTests
         {
             Assert.NotNull(TargetScorerRegistry.Instance.Create(firstId + offset));
         }
+    }
+
+    [Fact]
+    public void Context_removes_null_reference_values_and_defaults_missing_reads()
+    {
+        using var context = new SearchContext();
+        var referenceKey = new SearchContextKey<string>();
+        var valueKey = new SearchContextKey<int>();
+        Assert.Equal(nameof(String), referenceKey.Name);
+
+        context.SetData(referenceKey, "value");
+        Assert.True(context.TryGetData(referenceKey, out var value));
+        Assert.Equal("value", value);
+
+        context.SetData<string>(referenceKey, null);
+        Assert.False(context.TryGetData(referenceKey, out value));
+        Assert.Null(value);
+        Assert.False(context.TryGetData(valueKey, out var missing));
+        Assert.Equal(0, missing);
+    }
+
+    [Fact]
+    public void Pool_release_ignores_null_references()
+    {
+        using var context = TargetingPool.RentContext();
+        using var result = TargetingPool.RentResult();
+        var key = new SearchContextKey<int>();
+        context.SetData(key, 7);
+        result.MutableIds.Add(new EntityId(1));
+
+        TargetingPool.Release((SearchContext?)null);
+        TargetingPool.Release((SearchResult?)null);
+
+        Assert.True(context.TryGetData(key, out var value));
+        Assert.Equal(7, value);
+        Assert.Single(result.Ids);
     }
 
     [Fact]
@@ -407,7 +503,10 @@ public sealed class SearchHitTests
 
         Assert.Throws<ObjectDisposedException>(() => pooled.SetData(key, 1));
         Assert.Throws<ObjectDisposedException>(() => pooled.TryGetData(key, out _));
+        Assert.Throws<ObjectDisposedException>(() => _ = pooled.PositionProvider);
         Assert.Throws<ObjectDisposedException>(() => pooled.PositionProvider = TestPositionProvider.Instance);
+        Assert.Throws<ObjectDisposedException>(() => _ = pooled.EntityKeyProvider);
+        Assert.Throws<ObjectDisposedException>(() => _ = pooled.SearchStats);
         Assert.Throws<ObjectDisposedException>(() => pooled.Clear());
 
         using var standalone = new SearchContext();
@@ -438,10 +537,17 @@ public sealed class SearchHitTests
     }
 
     [Fact]
-    public void Disposing_non_pooled_context_does_not_add_it_to_the_pool()
+    public void Releasing_non_pooled_context_does_not_clear_or_add_it_to_the_pool()
     {
-        var standalone = new SearchContext();
+        using var standalone = new SearchContext();
+        var key = new SearchContextKey<int>();
+        standalone.SetData(key, 7);
+        TargetingPool.Release(standalone);
+        Assert.True(standalone.TryGetData(key, out var value));
+        Assert.Equal(7, value);
+
         standalone.Dispose();
+        Assert.False(standalone.TryGetData(key, out _));
 
         var pooled = TargetingPool.RentContext();
         try
@@ -680,6 +786,33 @@ public sealed class SearchHitTests
     }
 
     [Fact]
+    public void TargetQueryDatabase_distinguishes_missing_query_from_successful_empty_result()
+    {
+        const int queryId = 42;
+        var database = new TargetQueryDatabase(engine: null);
+        using var context = new SearchContext();
+
+        Assert.False(database.TryGetFactory(queryId, out var missingFactory));
+        Assert.Null(missingFactory);
+        Assert.False(database.TrySearchIds(queryId, context, out var missingResult));
+        Assert.Null(missingResult);
+
+        var emptyQuery = new SearchQuery(new ArrayProvider(), null!, null!, null!, 0);
+        database.Register(queryId, in emptyQuery);
+        Assert.True(database.TryGetFactory(queryId, out var factory));
+        Assert.IsType<StaticTargetQueryFactory>(factory);
+        Assert.True(database.TrySearchIds(queryId, context, out var result));
+        using (result)
+        {
+            Assert.NotNull(result);
+            Assert.Equal(0, result.Count);
+        }
+
+        database.Register(queryId, (ITargetQueryFactory?)null);
+        Assert.False(database.TryGetFactory(queryId, out _));
+    }
+
+    [Fact]
     public void Pooled_lists_retain_normal_capacity_and_trim_oversized_capacity()
     {
         var list = TargetingPool.RentEntityIdList();
@@ -744,6 +877,29 @@ public sealed class SearchHitTests
     }
 
     [Fact]
+    public void Hit_buffer_reset_clears_prepared_slots_without_discarding_storage()
+    {
+        var buffer = new SearchHitBuffer();
+        Assert.Empty(buffer.Items);
+        buffer.EnsureCapacity(128);
+        buffer.Reset(128);
+
+        buffer.EnsureCapacity(2);
+        var retainedItems = buffer.Items;
+        var scores = new SearchScoreBuffer();
+        retainedItems[0] = new SearchHit(new EntityId(1), 1, scores, 0);
+        retainedItems[1] = new SearchHit(new EntityId(2), 2, scores, 0);
+
+        buffer.Reset(128);
+
+        Assert.Same(retainedItems, buffer.Items);
+        Assert.Equal(default(SearchHit), retainedItems[0]);
+        Assert.Equal(default(SearchHit), retainedItems[1]);
+        buffer.EnsureCapacity(0);
+        Assert.Empty(buffer.Items);
+    }
+
+    [Fact]
     public void Score_buffer_releases_only_oversized_storage()
     {
         var orders = Enumerable
@@ -751,9 +907,9 @@ public sealed class SearchHitTests
             .ToArray();
         var query = new SearchQuery(
             new ArrayProvider(1),
-            null!,
+            null,
             orders,
-            null!,
+            null,
             0);
         using var context = new SearchContext();
         var buffer = new SearchScoreBuffer();
@@ -764,6 +920,44 @@ public sealed class SearchHitTests
 
         buffer.Reset(16);
         Assert.Equal(0, buffer.Capacity);
+    }
+
+    [Fact]
+    public void Score_buffer_does_not_publish_failed_appends_or_scores_from_previous_use()
+    {
+        var orders = new[] { new SearchOrder(new ConstantScorer(7f)), new SearchOrder(new FirstActorNaNScorer()) };
+        var query = new SearchQuery(null, null, orders, null, 0);
+        using var context = new SearchContext();
+        var buffer = new SearchScoreBuffer();
+
+        Assert.Equal(0, buffer.Add(orders, in query, context, new EntityId(2)));
+        Assert.Equal(-1, buffer.Add(orders, in query, context, new EntityId(1)));
+        Assert.Equal(7f, buffer.Get(0, 0, -1f));
+        Assert.Equal(-1f, buffer.Get(2, 0, -1f));
+        Assert.Equal(2, buffer.Add(orders, in query, context, new EntityId(3)));
+
+        buffer.Reset(64);
+        Assert.Equal(0, buffer.Add(null, in query, context, new EntityId(4)));
+        Assert.Equal(-1f, buffer.Get(0, 0, -1f));
+        Assert.Equal(0, buffer.Add(orders, in query, context, new EntityId(4)));
+        Assert.Equal(4f, buffer.Get(0, 1, -1f));
+    }
+
+    [Fact]
+    public void Ordering_uses_entity_key_when_query_is_default()
+    {
+        var query = default(SearchQuery);
+        var scores = new SearchScoreBuffer();
+        var hits = new List<SearchHit>
+        {
+            new SearchHit(new EntityId(1), 20, scores, 0),
+            new SearchHit(new EntityId(2), 10, scores, 0)
+        };
+
+        SearchOrdering.Sort(hits, in query);
+
+        Assert.Equal(new EntityId(2), hits[0].Id);
+        Assert.Equal(new EntityId(1), hits[1].Id);
     }
 
     [Fact]
@@ -949,17 +1143,91 @@ public sealed class SearchHitTests
     }
 
     [Fact]
+    public void Builder_null_configuration_clears_or_ignores_the_documented_fields()
+    {
+        using var builder = SearchPipelineBuilder.Create();
+        var firstRule = new ExcludeEntityRule(new EntityId(1));
+        var secondRule = new ExcludeEntityRule(new EntityId(2));
+        builder.From(new ArrayProvider(1, 2, 3));
+        builder.Filter((ITargetRule?)null);
+        builder.Filter((ITargetRule?[]?)null);
+        builder.Filter(firstRule, null, secondRule);
+        builder.FilterById(int.MinValue);
+        builder.ScoreBy(new ActorIdScorer());
+        builder.ThenScoreBy(new ActorIdGroupScorer());
+        builder.ThenScoreBy(null);
+        Assert.Equal(2, builder.Build().Orders.Count);
+        builder.Select(new TopKByScoreSelector());
+
+        builder.From(null);
+        builder.ScoreBy(null, SearchSortDirection.ScoreAscending);
+        builder.Select(null);
+
+        var query = builder.Build();
+        Assert.Null(query.Provider);
+        Assert.Null(query.Selector);
+        Assert.Empty(query.Orders);
+        Assert.Collection(query.Rules, rule => Assert.Same(firstRule, rule), rule => Assert.Same(secondRule, rule));
+        Assert.Empty(Execute(query));
+
+        builder.ScoreBy(new ActorIdScorer());
+        Assert.Equal(SearchSortDirection.ScoreAscending, Assert.Single(builder.Build().Orders).Direction);
+    }
+
+    [Fact]
+    public void Builder_dispose_resets_configuration_and_allows_reuse_without_mutating_built_query()
+    {
+        var builder = SearchPipelineBuilder.Create();
+        try
+        {
+            var rule = new ExcludeEntityRule(new EntityId(1));
+            builder.From(new ArrayProvider(1, 2, 3));
+            builder.Filter(rule);
+            builder.ScoreBy(new ActorIdScorer(), SearchSortDirection.ScoreAscending);
+            builder.Select(new TopKByScoreSelector());
+            builder.Take(1);
+            builder.DistinctCandidatesByEntityKey();
+            var snapshot = builder.Build();
+
+            builder.Dispose();
+            builder.Dispose();
+            var reset = builder.Build();
+            Assert.Null(reset.Provider);
+            Assert.Null(reset.Selector);
+            Assert.Empty(reset.Rules);
+            Assert.Empty(reset.Orders);
+            Assert.Equal(0, reset.MaxCount);
+            Assert.Equal(SearchDuplicatePolicy.Preserve, reset.DuplicatePolicy);
+
+            builder.Filter(new ExcludeEntityRule(new EntityId(2)));
+            builder.ScoreBy(new ActorIdScorer());
+            using var otherBuilder = SearchPipelineBuilder.Create();
+            otherBuilder.Filter(new ExcludeEntityRule(new EntityId(3)));
+            otherBuilder.ScoreBy(new ActorIdGroupScorer());
+            var reused = builder.Build();
+            Assert.Single(reused.Rules);
+            Assert.Equal(SearchSortDirection.ScoreDescending, Assert.Single(reused.Orders).Direction);
+            Assert.Same(rule, Assert.Single(snapshot.Rules));
+            Assert.Equal(SearchSortDirection.ScoreAscending, Assert.Single(snapshot.Orders).Direction);
+            Assert.Equal(new[] { 2 }, ActorIds(Execute(snapshot)));
+        }
+        finally
+        {
+            builder.Dispose();
+        }
+    }
+
+    [Fact]
     public void Builder_then_score_by_appends_order_and_builds_owned_snapshot()
     {
         var builder = SearchPipelineBuilder.Create();
         SearchQuery query;
         try
         {
-            query = builder
-                .From(new ArrayProvider(21, 12, 22, 11))
-                .ScoreBy(new ActorIdGroupScorer(), SearchSortDirection.ScoreAscending)
-                .ThenScoreBy(new ActorIdScorer(), SearchSortDirection.ScoreDescending)
-                .Build();
+            builder.From(new ArrayProvider(21, 12, 22, 11));
+            builder.ScoreBy(new ActorIdGroupScorer(), SearchSortDirection.ScoreAscending);
+            builder.ThenScoreBy(new ActorIdScorer(), SearchSortDirection.ScoreDescending);
+            query = builder.Build();
         }
         finally
         {

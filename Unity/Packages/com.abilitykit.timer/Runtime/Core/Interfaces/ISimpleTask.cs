@@ -1,5 +1,3 @@
-using System;
-
 namespace AbilityKit.Timer
 {
     /// <summary>
@@ -8,13 +6,19 @@ namespace AbilityKit.Timer
     /// </summary>
     public interface ISimpleTask
     {
-        /// <summary>是否已完成</summary>
+        /// <summary>
+        /// 获取任务是否已经结束。
+        /// </summary>
         bool IsDone { get; }
 
-        /// <summary>执行任务</summary>
+        /// <summary>
+        /// 显式执行任务，具体的执行条件由实现定义。
+        /// </summary>
         void Execute();
 
-        /// <summary>更新任务</summary>
+        /// <summary>
+        /// 使用给定的秒增量更新任务。
+        /// </summary>
         void Update(float deltaTime);
     }
 }

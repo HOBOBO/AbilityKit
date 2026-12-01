@@ -16,8 +16,6 @@ using ApiNodeBase = AbilityKit.BehaviorTree.Nodes.NodeBase;
 using ApiNodeRegistry = AbilityKit.BehaviorTree.Registry.NodeRegistry;
 using ApiNodeState = AbilityKit.BehaviorTree.Definition.NodeState;
 using ApiPropertyValue = AbilityKit.BehaviorTree.Definition.PropertyValue;
-using ApiDebugRegistry = AbilityKit.BehaviorTree.Diagnostics.DebugRegistry;
-using ApiTreeDebugDeltaView = AbilityKit.BehaviorTree.Diagnostics.TreeDebugDeltaView;
 using ApiTreeDefinition = AbilityKit.BehaviorTree.Definition.TreeDefinition;
 using ApiTreeJson = AbilityKit.BehaviorTree.Serialization.TreeJson;
 using ApiExecutionContext = AbilityKit.BehaviorTree.Execution.ExecutionContext;
@@ -254,21 +252,6 @@ namespace AbilityKit.BehaviorTree.Tests
                         $"{type.FullName} stores legacy execution field {field.Name}: {fieldTypeName}");
                 }
             }
-        }
-
-        [Fact]
-        public void NewRuntime_RegistersCanonicalDebugViewDirectly()
-        {
-            ApiDebugRegistry.ClearForTests();
-            using var runtime = ApiTreeRuntime.Create(
-                SucceedTree(),
-                CreateApiRegistry(),
-                options: new ApiTreeRunOptions { DebugName = "canonical-debug" });
-
-            var entry = Assert.Single(ApiDebugRegistry.GetEntries());
-
-            Assert.Same(runtime, entry.View);
-            Assert.IsAssignableFrom<ApiTreeDebugDeltaView>(entry.View);
         }
 
         [Fact]

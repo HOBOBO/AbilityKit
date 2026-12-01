@@ -6,7 +6,7 @@
 
 版本 0.1.0、Unity 2022.3、直接依赖 `com.abilitykit.core` 见 [package.json](package.json)。宿主从其 UPM 来源安装相容包；本地可用 Package Manager 的 **Add package from disk** 选择 package.json。自定义程序集引用 `AbilityKit.Combat.Targeting`；主命名空间是 `AbilityKit.Battle.SearchTarget`，内置组件另有 Rules / Scorers / Selectors 子命名空间。
 
-本轮只验证同源 .NET 10 镜像，未做独立 UPM 安装与 Unity Player 验收。
+本地验证包括同源 .NET 10 测试，以及 Unity 2022.3.62f1 Editor 从本地 UPM 归档安装并执行查询。未验证注册表安装、Unity Player 或升级回退。
 
 ## 首次使用与文档
 
@@ -15,6 +15,7 @@
 - [文档导航](Documentation~/README.md)、[使用指南](Documentation~/Usage.md)：安装后第一条查询和失败处理。
 - [运行时手册](Documentation~/Manual.md)：排序、去重、对象池、目录和性能契约。
 - [组合示例](Documentation~/Examples.md)：基于现有公开 API 的组合方式；示例策略不等于内置组件。
+- [变更记录](CHANGELOG.md)：尚未发布的候选变更。
 - [历史设计](Documentation~/Design/目标查找模块开发设计文档.md)：早期目标，不能作为 API 清单。
 
 引擎不会扫描世界或校验实体代次；无 Provider 得到空结果，缺位置时形状规则不能命中。显式列表查询会清空调用方结果。排序稳定性依赖候选、业务规则与键的一致输入，不代表跨平台完整战斗确定性或零 GC。

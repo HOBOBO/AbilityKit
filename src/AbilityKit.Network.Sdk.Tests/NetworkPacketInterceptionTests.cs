@@ -38,6 +38,26 @@ public sealed class NetworkPacketInterceptionTests
     }
 
     [Fact]
+    public void SnapshotPreservesEnqueueTimeAndOwnsItsPayloadCopy()
+    {
+        var transport = new RecordingTransport();
+        using var client = new NetworkSdkBuilder().UseTransportFactory(() => transport).Build();
+        var interception = new NetworkPacketInterception { Enabled = true };
+        using var binding = interception.Attach(client);
+        client.Open("localhost", 7100);
+        client.SendPacket(42, new ArraySegment<byte>(new byte[] { 1 }));
+
+        var first = Assert.Single(interception.Snapshot());
+        first.Payload[0] = 7;
+        interception.Enabled = false;
+        var stopped = Assert.Single(interception.Snapshot());
+        Assert.Equal(first.QueuedAtUtc, stopped.QueuedAtUtc);
+        Assert.Equal(first.Id, stopped.Id);
+        Assert.Equal(new byte[] { 1 }, stopped.Payload);
+        Assert.Empty(transport.Sent);
+    }
+
+    [Fact]
     public void ReconnectInvalidatesOldPendingPacketsAndReinstallsGate()
     {
         var transports = new List<RecordingTransport>();

@@ -5,6 +5,8 @@ AbilityKit 整体仍处于开发期，0.x 版本不承诺向后兼容；重大�
 
 ## [Unreleased]
 
+- 对象池配置查询与胜出快照不再构建冲突报告；报告中的 `Winner` 与候选列表的胜出标记一致。提供者调用顺序和配置优先级规则不变。
+
 ### 首发支持范围
 
 - 新增[首发支持清单](./Documentation~/FirstReleaseSupport.md)，区分推荐 API、继续维护的高级接口、历史兼容入口与待评审的 Observability。Core 仍为 `0.1.0` 候选，未改运行时、签名基线、版本或发布状态。

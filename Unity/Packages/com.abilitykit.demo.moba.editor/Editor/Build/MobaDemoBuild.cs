@@ -21,10 +21,10 @@ namespace AbilityKit.Game.Editor
             "Packages/com.abilitykit.demo.moba.view.runtime/Composition/Profiles/MobaGameplayCatalog.asset";
         private const string ShooterGameplayCatalogPath =
             "Packages/com.abilitykit.demo.shooter.view.runtime/Composition/Profiles/ShooterGameplayCatalog.asset";
-        private const string MobaMenuPath = "Tools/AbilityKit/Demos/Moba/Builds/Build MOBA Windows IL2CPP";
-        private const string ShooterMenuPath = "Tools/AbilityKit/Demos/Moba/Builds/Build Shooter Windows IL2CPP";
-        private const string MultiplayerMenuPath = "Tools/AbilityKit/Demos/Moba/Builds/Build Starter Windows IL2CPP";
-        private const string AllMenuPath = "Tools/AbilityKit/Demos/Moba/Builds/Build All Windows IL2CPP";
+        private const string MobaMenuPath = "Tools/AbilityKit/示例/MOBA/构建/构建 MOBA（Windows IL2CPP）";
+        private const string ShooterMenuPath = "Tools/AbilityKit/示例/MOBA/构建/构建射击示例（Windows IL2CPP）";
+        private const string MultiplayerMenuPath = "Tools/AbilityKit/示例/MOBA/构建/构建启动器（Windows IL2CPP）";
+        private const string AllMenuPath = "Tools/AbilityKit/示例/MOBA/构建/构建全部（Windows IL2CPP）";
         private const string MobaExecutableName = "AbilityKitMobaDemo.exe";
         private const string ShooterExecutableName = "AbilityKitShooterDemo.exe";
         private const string MultiplayerExecutableName = "AbilityKitMultiplayerDemo.exe";

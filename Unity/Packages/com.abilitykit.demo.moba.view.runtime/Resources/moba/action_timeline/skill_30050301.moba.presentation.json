@@ -50,8 +50,8 @@
                         {
                             "type": "AbilityKit.ActionEditorImpl.PlayParticle",
                             "runtimeType": "presentation",
-                            "start": 0.0,
-                            "length": 1.0,
+                            "start": 0.1666667,
+                            "length": 0.8333333,
                             "blendIn": 0.0,
                             "blendOut": 0.0,
                             "args": {

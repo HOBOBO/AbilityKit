@@ -6,9 +6,14 @@ using AbilityKit.Demo.Moba.EnvironmentModel;
 using AbilityKit.Scenario;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Game.Battle.Testing;
+using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Diagnostics;
+using AbilityKit.Demo.Moba.Gameplay;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Area;
+using AbilityKit.Demo.Moba.Services.Buffs;
+using AbilityKit.Demo.Moba.Services.Projectile;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Smoke;
@@ -26,11 +31,7 @@ public sealed class MobaBattleScenarioWorldRunnerTests
     [InlineData("lux-q-two-targets", 3007, 30070201)]
     public void SevenHeroes_ArchivesAndReopensRealSkillEvidence(string caseId, int heroId, int skillId)
     {
-        var relativeCase = $"src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/{caseId}.battlescenario";
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, relativeCase))) directory = directory.Parent;
-        Assert.NotNull(directory);
-        var scenario = BattleScenarioCompiler.CompileFile(Path.Combine(directory.FullName, relativeCase));
+        var scenario = LoadSkillPresentationScenario(caseId);
         string? json = null;
         var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario, null,
             snapshot => json = MobaBattleDiagnosticArtifactCodec.ExportSnapshotToString(snapshot));
@@ -59,26 +60,370 @@ public sealed class MobaBattleScenarioWorldRunnerTests
 
     [Theory, Trait("Gate", "BattleScenario")]
     [InlineData("veigar-q-two-targets")]
+    [InlineData("veigar-e-boundary")]
     [InlineData("veigar-r-track-displaced-target")]
+    [InlineData("veigar-r-through-terrain")]
     [InlineData("lux-e")]
     [InlineData("lux-e-natural-expiry")]
     [InlineData("lux-q-two-targets")]
+    [InlineData("lux-w-no-return")]
     [InlineData("jhin-r")]
+    [InlineData("jhin-w")]
+    [InlineData("jinx-q-attack-sequence-baseline")]
+    [InlineData("annie-e-retaliation")]
+    [InlineData("annie-r-tibbers-timeout")]
+    [InlineData("annie-r-tibbers-owner-death-timeout")]
+    [InlineData("gragas-passive-happy-hour")]
     public void SkillPresentationScenarios_PassAuthoritativeAssertions(string caseId)
     {
-        var relativeCase = $"src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/{caseId}.battlescenario";
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, relativeCase))) directory = directory.Parent;
-        Assert.NotNull(directory);
-        var scenario = BattleScenarioCompiler.CompileFile(Path.Combine(directory.FullName, relativeCase));
-        var result = MobaBattleScenarioWorldRunner.Run(scenario);
+        var result = MobaBattleScenarioWorldRunner.Run(LoadSkillPresentationScenario(caseId));
         Assert.True(result.Passed, result.Summary);
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void LuxE_QueuedRecastWaitsForLandingWithoutAnotherManaCost()
+    {
+        var samples = new List<(int Frame, float Mana)>();
+        var result = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("lux-e-queued-detonation"), (world, frame) =>
+        {
+            Assert.True(world.TryGetActorId("caster", out var caster));
+            samples.Add((frame, world.GetActorMana(caster)));
+        });
+        Assert.True(result.Result.Passed, result.Result.Summary);
+        var launches = result.TraceRecords.Where(item => item.kind == "ProjectileLaunch" && item.configId == 32070401);
+        var queue = Assert.Single(result.TraceRecords, item => item.kind == "SkillCast" && item.configId == 30070402);
+        var landing = Assert.Single(result.TraceRecords, item => item.kind == "AreaSpawn" && item.configId == 42070401);
+        var damage = Assert.Single(result.TraceRecords, item => item.kind == "DamageApply" && item.configId == 30070401);
+        Assert.True(launches.Max(item => item.frame) < queue.frame && queue.frame < landing.frame,
+            $"Recast must occur during flight: last launch={launches.Max(item => item.frame)}, queue={queue.frame}, landing={landing.frame}");
+        Assert.InRange(damage.frame - landing.frame, 0, 1);
+        var paidMana = samples.Last(sample => sample.Frame < queue.frame).Mana;
+        Assert.True(paidMana < samples[0].Mana);
+        Assert.All(samples.Where(sample => sample.Frame >= queue.frame), sample => Assert.Equal(paidMana, sample.Mana));
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void LuxE_OwnerDeathClearsTheDeployedFieldWithoutDetonation()
+    {
+        var areas = new List<MobaAreaRuntimeInfo>();
+        var samples = new List<(int Frame, float Hp, bool Field, bool Explosion, float TargetHp)>();
+        var result = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("lux-e-owner-death-deployed"), (world, frame) =>
+        {
+            Assert.True(world.TryGetActorId("caster", out var caster));
+            Assert.True(world.TryGetActorId("target", out var target));
+            var areaService = world.Services.Resolve<MobaAreaRuntimeService>();
+            areas.Clear();
+            var hasField = areaService.TryGetAreas(areas, caster, 42070401);
+            areas.Clear();
+            var hasExplosion = areaService.TryGetAreas(areas, caster, 42070402);
+            samples.Add((frame, world.GetActorHp(caster), hasField, hasExplosion, world.GetActorHp(target)));
+        });
+        Assert.True(result.Result.Passed, result.Result.Summary);
+        var death = samples.First(sample => sample.Hp <= 0f).Frame;
+        Assert.True(samples.Last(sample => sample.Frame < death).Field);
+        Assert.True(samples[^1].Frame > death + 150);
+        Assert.All(samples.Where(sample => sample.Frame >= death + 2), sample => Assert.False(sample.Field));
+        Assert.All(samples, sample =>
+        {
+            Assert.False(sample.Explosion);
+            Assert.Equal(samples[0].TargetHp, sample.TargetHp);
+        });
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void VeigarE_LateBoundaryStunOutlivesCage()
+    {
+        var samples = new List<(int Frame, float X, int Stuns)>();
+        var result = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("veigar-e-late-stun"), (world, frame) =>
+        {
+            Assert.True(world.TryGetActorId("walker", out var walker));
+            samples.Add((frame, world.GetActorPosition(walker).X, world.CountActorBuffs(walker, 32040401)));
+        });
+        Assert.True(result.Result.Passed, result.Result.Summary);
+        var contact = Assert.Single(result.TraceRecords, item => item.kind == "BuffApply" && item.configId == 32040401);
+        var cageEnd = Assert.Single(result.TraceRecords, item => item.kind == "AreaExpire" && item.configId == 42040402);
+        Assert.True(contact.frame < cageEnd.frame);
+        var stopped = samples.Last(sample => sample.Frame == cageEnd.frame);
+        Assert.Equal(1, stopped.Stuns);
+        var released = samples.First(sample => sample.Frame > cageEnd.frame && sample.Stuns == 0);
+        Assert.True(released.Frame > cageEnd.frame + 2);
+        Assert.All(samples.Where(sample => sample.Frame > cageEnd.frame && sample.Frame < released.Frame), sample =>
+        {
+            Assert.Equal(1, sample.Stuns);
+            Assert.Equal(stopped.X, sample.X);
+        });
+        Assert.True(samples[^1].X < stopped.X - .1f);
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void KarthusQ_CommittedWarningResolvesAfterOwnerDeath()
+    {
+        var result = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("karthus-q-committed-before-death"));
+        Assert.True(result.Result.Passed, result.Result.Summary);
+        var warning = Assert.Single(result.TraceRecords, item => item.kind == "AreaSpawn" && item.configId == 42060201);
+        var lethal = Assert.Single(result.TraceRecords, item => item.kind == "DamageApply" && item.configId == 30020002);
+        var impact = Assert.Single(result.TraceRecords, item => item.kind == "DamageApply" && item.configId == 30060201);
+        Assert.True(warning.frame < lethal.frame && lethal.frame < impact.frame);
+        Assert.Equal(warning.sourceActorId, impact.sourceActorId);
+        Assert.DoesNotContain(result.TraceRecords, item => item.kind == "SkillCast" && item.configId == 30060602);
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void KarthusE_ZeroManaSpiritKeepsOneAuraThroughToggleUntilRespawn()
+    {
+        var samples = new List<(float Hp, float Mana, float TargetHp, int Auras)>();
+        var result = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("karthus-e-spirit-toggle"), (world, _) =>
+        {
+            Assert.True(world.TryGetActorId("caster", out var caster));
+            Assert.True(world.TryGetActorId("target", out var target));
+            var attrs = new MobaAttrs(world.GetLocalMovementActor("caster"));
+            samples.Add((attrs.Hp, attrs.Mana, world.GetActorHp(target), world.CountActorBuffs(caster, 30060490)));
+        });
+        Assert.True(result.Result.Passed, result.Result.Summary);
+        var toggle = Assert.Single(result.TraceRecords, item => item.kind == "SkillCast" && item.configId == 30060604);
+        var damage = result.TraceRecords.Where(item => item.kind == "DamageApply" && item.configId == 30060401).ToArray();
+        Assert.Contains(damage, item => item.frame < toggle.frame);
+        Assert.Contains(damage, item => item.frame > toggle.frame);
+        var death = samples.FindIndex(sample => sample.Hp <= 0f);
+        Assert.True(death > 0);
+        var respawn = samples.FindIndex(death + 1, sample => sample.Hp > 0f);
+        Assert.True(respawn > death + 2);
+        Assert.All(samples.Skip(death + 1).Take(respawn - death - 1), sample =>
+        {
+            Assert.Equal(0f, sample.Mana);
+            Assert.Equal(1, sample.Auras);
+        });
+        Assert.True(samples[respawn - 1].TargetHp < samples[death].TargetHp);
+        Assert.All(samples.Skip(respawn), sample => Assert.Equal(0, sample.Auras));
+        Assert.Equal(samples[respawn].TargetHp, samples[^1].TargetHp);
+    }
+
+    [Theory, Trait("Gate", "BattleScenario")]
+    [InlineData("gragas-q-owner-death-flight", false)]
+    [InlineData("gragas-q-owner-death-deployed", true)]
+    public void GragasQ_OwnerDeathClearsBarrelWithoutDamage(string caseId, bool deployed)
+    {
+        var areas = new List<MobaAreaRuntimeInfo>();
+        var links = new List<MobaProjectileLinkDiagnostics>();
+        var samples = new List<(int Frame, float Hp, int Barrels, int Areas)>();
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario(caseId), (world, frame) =>
+        {
+            Assert.True(world.TryGetActorId("caster", out var caster));
+            areas.Clear();
+            links.Clear();
+            world.Services.Resolve<MobaAreaRuntimeService>().TryGetAreas(areas, caster, 42050201);
+            world.Services.Resolve<MobaProjectileLinkService>().CopyDiagnosticsTo(links);
+            var barrels = links.Count(link => link.Source.ProjectileConfigId == 32050201 && link.Source.SourceActorId == caster);
+            samples.Add((frame, world.GetActorHp(caster), barrels, areas.Count));
+        });
+
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        var death = samples.First(sample => sample.Hp <= 0f);
+        var beforeDeath = samples.Last(sample => sample.Frame < death.Frame);
+        Assert.Equal(1, beforeDeath.Barrels);
+        Assert.Equal(deployed ? 1 : 0, beforeDeath.Areas);
+        Assert.All(samples.Where(sample => sample.Frame >= death.Frame + 2), sample =>
+        {
+            Assert.Equal(0, sample.Barrels);
+            Assert.Equal(0, sample.Areas);
+        });
+        Assert.DoesNotContain(outcome.TraceRecords, record => record.kind == "DamageApply" && record.configId == 30050201);
+        if (!deployed) Assert.All(samples, sample => Assert.Equal(0, sample.Areas));
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void GragasW_CancelLeavesReductionButNeverArmsTheEmpoweredAttack()
+    {
+        var scenario = LoadSkillPresentationScenario("gragas-w-drink-cancel");
+        var reductionFrames = new List<int>();
+        var attackFrame = -1;
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario, (world, frame) =>
+        {
+            var caster = world.GetLocalMovementActor("caster");
+            if (caster.hasBuffs)
+            {
+                Assert.DoesNotContain(caster.buffs.Active, buff => buff.BuffId == 30050391);
+                if (caster.buffs.Active.Any(buff => buff.BuffId == 30050381)) reductionFrames.Add(frame);
+            }
+            var action = caster.characterHfsm.Runtime.Action;
+            Assert.NotEqual(30050701, action.SkillId);
+            if (attackFrame < 0 && action.SkillId == 30050101) attackFrame = frame;
+        });
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        Assert.Contains(attackFrame, reductionFrames);
+        var expectedFrames = (int)(2.5f * scenario.ResolveExecution().TickRate);
+        Assert.InRange(reductionFrames.Count, expectedFrames - 1, expectedFrames + 1);
+        Assert.Equal(reductionFrames.Count, reductionFrames[^1] - reductionFrames[0] + 1);
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void JhinR_PartialExpiryClearsFinalShotAndRestoresBasicAttack()
+    {
+        var armedFinalShot = false;
+        var sawNormalAttack = false;
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("jhin-r-partial-expiry"), (world, frame) =>
+        {
+            Assert.True(world.TryGetActorId("caster", out var casterId));
+            var caster = world.GetLocalMovementActor("caster");
+            var hfsm = caster.characterHfsm.Runtime;
+            if (world.CountActorBuffs(casterId, 32010405) > 0)
+            {
+                Assert.Equal(1, world.CountActorBuffs(casterId, 32010404));
+                armedFinalShot = true;
+            }
+            Assert.NotEqual(30010502, hfsm.Action.SkillId);
+            if (hfsm.Action.SkillId != 30010601) return;
+            sawNormalAttack = true;
+            Assert.True(armedFinalShot);
+            Assert.Equal("normal", hfsm.Action.ModeId);
+            Assert.False(hfsm.TryGetAimSnapshot("curtain_call", out _, out _));
+            Assert.Equal(0, world.CountActorBuffs(casterId, 32010404));
+            Assert.Equal(0, world.CountActorBuffs(casterId, 32010405));
+            Assert.Equal(0d, world.Services.Resolve<MobaGameplayVariableService>().Get(
+                MobaGameplayVariableKeys.ResolveScopedKey(30010401, casterId)));
+        });
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        Assert.True(sawNormalAttack);
+        Assert.DoesNotContain(outcome.TraceRecords, record => record.kind == "ProjectileLaunch" && record.configId == 32010402);
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void JinxPassive_OldParticipationDoesNotAwardTakedownBoost()
+    {
+        var scenario = LoadSkillPresentationScenario("jinx-passive-participation-expiry");
+        var hp = new List<(int Frame, float Hp)>();
+        (float Move, float Attack)? baseline = null;
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario, (world, frame) =>
+        {
+            Assert.True(world.TryGetActorId("target", out var target));
+            Assert.True(world.TryGetActorId("caster", out var casterId));
+            hp.Add((frame, world.GetActorHp(target)));
+            var attrs = new MobaAttrs(world.GetLocalMovementActor("caster"));
+            baseline ??= (attrs.MoveSpeed, attrs.AttackSpeedR);
+            Assert.Equal(baseline.Value.Move, attrs.MoveSpeed, .001f);
+            Assert.Equal(baseline.Value.Attack, attrs.AttackSpeedR, .001f);
+            Assert.Equal(0, world.CountActorBuffs(casterId, 30020020));
+        });
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        var hit = hp.First(sample => sample.Hp < 80f);
+        var death = hp.First(sample => sample.Hp <= 0f);
+        Assert.True(hit.Hp > 0f, "金克丝先造成非致命伤害。");
+        Assert.True(death.Frame - hit.Frame > 3 * scenario.ResolveExecution().TickRate,
+            "安妮的致命伤害必须在参与窗口结束后结算。");
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void JinxPassive_AssistRefreshesTheSameTakedownBuffWithoutStacking()
+    {
+        const int buffId = 30020020;
+        var scenario = LoadSkillPresentationScenario("jinx-passive-takedown-refresh");
+        var durationFrames = 6 * scenario.ResolveExecution().TickRate;
+        var samples = new List<(int Frame, long Instance, float Remaining, float AttackSpeed, float MoveSpeed,
+            float KillHp, float AssistHp)>();
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario, (world, frame) =>
+        {
+            var caster = world.GetLocalMovementActor("caster");
+            Assert.True(world.TryGetActorId("killTarget", out var killTarget));
+            Assert.True(world.TryGetActorId("assistTarget", out var assistTarget));
+            var buff = caster.hasBuffs ? caster.buffs.Active.SingleOrDefault(item => item.BuffId == buffId) : null;
+            if (buff != null) Assert.Equal(1, buff.StackCount);
+            var attrs = new MobaAttrs(caster);
+            samples.Add((frame, buff?.SourceContextId ?? 0, buff?.Remaining ?? 0f, attrs.AttackSpeedR,
+                attrs.MoveSpeed, world.GetActorHp(killTarget), world.GetActorHp(assistTarget)));
+        });
+
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        var active = samples.Where(sample => sample.Instance != 0).ToArray();
+        Assert.NotEmpty(active);
+        var start = active[0];
+        var refresh = Assert.Single(active.Skip(1).Where((sample, index) => sample.Remaining > active[index].Remaining));
+        var expiry = samples.First(sample => sample.Frame > refresh.Frame && sample.Instance == 0);
+        var baseline = samples[0];
+        var afterOriginalDeadline = samples.Single(sample => sample.Frame == start.Frame + durationFrames + 1);
+
+        Assert.Equal(0f, start.KillHp);
+        Assert.Equal(80f, start.AssistHp);
+        Assert.InRange(samples.Last(sample => sample.Frame < refresh.Frame).AssistHp, .01f, 79.99f);
+        Assert.Equal(0f, refresh.AssistHp);
+        Assert.InRange(refresh.Frame, start.Frame + 1, start.Frame + durationFrames - 1);
+        Assert.InRange(expiry.Frame - refresh.Frame, durationFrames - 1, durationFrames + 1);
+        Assert.Equal(start.Instance, afterOriginalDeadline.Instance);
+        Assert.True(afterOriginalDeadline.MoveSpeed > baseline.MoveSpeed);
+        Assert.Equal(expiry.Frame - start.Frame, active.Length);
+        Assert.All(active, sample =>
+        {
+            Assert.Equal(start.Instance, sample.Instance);
+            Assert.Equal(baseline.AttackSpeed + .25f, sample.AttackSpeed, .001f);
+        });
+        Assert.Equal(baseline.AttackSpeed, expiry.AttackSpeed, .001f);
+        Assert.Equal(baseline.MoveSpeed, expiry.MoveSpeed, .001f);
+    }
+
+    [Fact, Trait("Gate", "BattleScenario")]
+    public void JinxR_SplashDamagesOnlyTheDirectTargetAndNearbyEnemy()
+    {
+        var directId = 0;
+        var splashId = 0;
+        var directHp = 0f;
+        var splashHp = 0f;
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(LoadSkillPresentationScenario("jinx-r-splash"), (world, _) =>
+        {
+            if (!world.TryGetActorId("target", out directId) || !world.TryGetActorId("splash", out splashId)) return;
+            directHp = world.GetActorHp(directId);
+            splashHp = world.GetActorHp(splashId);
+        });
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        var impact = Assert.Single(outcome.TraceRecords, record => record.kind == "ProjectileHit" && record.configId == 32020403);
+        var damage = outcome.TraceRecords.Where(record => record.kind == "DamageApply" && record.configId == 30020401).ToArray();
+        Assert.Equal((long)directId, impact.targetActorId);
+        Assert.Single(damage, record => record.targetActorId == directId && record.frame == impact.frame);
+        Assert.Single(damage, record => record.targetActorId == splashId && record.frame == impact.frame);
+        Assert.True(directHp < splashHp, $"Expected direct hit to deal more damage than splash (remaining HP: direct={directHp}, splash={splashHp}).");
+    }
+
+    private static TestScenario LoadSkillPresentationScenario(string caseId)
+    {
+        const string relativeGroup = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory != null && !Directory.Exists(Path.Combine(directory.FullName, relativeGroup))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        return BattleScenarioCompiler.CompileFile(BattleScenarioFiles.FindCase(Path.Combine(directory.FullName, relativeGroup), caseId));
+    }
+
+    [Theory, Trait("Gate", "MobaConsoleSmoke")]
+    [InlineData("jhin-w-marked-hero")]
+    [InlineData("jhin-w-ally-marked-hero")]
+    public void JhinW_MarkedTargetCannotMoveUntilRootExpires(string caseId)
+    {
+        var scenario = LoadSkillPresentationScenario(caseId);
+        var rootedMoveInput = false;
+        var markBeforeControl = false;
+        var finalX = 7f;
+        var outcome = MobaBattleScenarioWorldRunner.RunDetailed(scenario, (world, frame) =>
+        {
+            if (!world.TryGetActorId("target", out var targetId) ||
+                !world.Services.Resolve<MobaActorRegistry>().TryGet(targetId, out var target)) return;
+            finalX = world.GetActorPosition(targetId).X;
+            var control = world.Services.Resolve<IMobaTagResultQueryService>().GetResultFlags(targetId);
+            if ((control & MobaTagResultFlags.CannotMove) == 0)
+            {
+                if (!rootedMoveInput && world.TryGetActorId("caster", out var casterId))
+                    markBeforeControl |= world.Services.Resolve<MobaBuffService>().TryReadSourceBuff(targetId, 30010221, casterId, out _);
+                return;
+            }
+            rootedMoveInput |= target.hasMoveInput && target.moveInput.Dx > 0f;
+            Assert.InRange(finalX, 6.99f, 7.01f);
+        });
+        Assert.True(outcome.Result.Passed, outcome.Result.Summary);
+        Assert.True(markBeforeControl, "The target must carry a mark owned by Jhin before the root.");
+        Assert.True(rootedMoveInput, "The target must actually receive input while rooted.");
+        Assert.True(finalX > 7.3f, $"Expected movement after unrooting, actual X={finalX}");
     }
 
     [Fact, Trait("Gate", "MobaConsoleSmoke")]
     public void VeigarQ_Local1v1Parity_ConsumesCooldownAndHitsOnce()
     {
-        const string relativeCase = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/veigar-q-1v1-parity.battlescenario";
+        const string relativeCase = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/veigar/veigar-q-1v1-parity.battlescenario";
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory != null && !File.Exists(Path.Combine(directory.FullName, relativeCase))) directory = directory.Parent;
         Assert.NotNull(directory);
@@ -114,7 +459,7 @@ public sealed class MobaBattleScenarioWorldRunnerTests
     [Fact, Trait("Gate", "BattleScenario")]
     public void JhinMagazineDoesNotOwnMovementBetweenRealAttacks()
     {
-        const string relativeCase = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/jhin-basic-attack-locomotion.battlescenario";
+        const string relativeCase = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/jhin/jhin-basic-attack-locomotion.battlescenario";
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory != null && !File.Exists(Path.Combine(directory.FullName, relativeCase))) directory = directory.Parent;
         Assert.NotNull(directory);

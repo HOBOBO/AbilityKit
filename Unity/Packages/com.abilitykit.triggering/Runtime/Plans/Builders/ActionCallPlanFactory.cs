@@ -120,8 +120,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
 
         /// <summary>
-        /// 创建延迟执行的动作
+        /// 创建无参数的延迟动作计划，不在此处登记或执行。
         /// </summary>
+        /// <param name="id">要绑定的动作标识。</param>
         /// <param name="delayMs">延迟时间（毫秒）</param>
         /// <param name="maxExecutions">最大执行次数，-1=无限</param>
         public static ActionCallPlan Delayed(ActionId id, float delayMs, int maxExecutions = 1)
@@ -134,8 +135,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
 
         /// <summary>
-        /// 创建周期执行的动作
+        /// 创建无参数的周期动作计划，不在此处登记或执行。
         /// </summary>
+        /// <param name="id">要绑定的动作标识。</param>
         /// <param name="intervalMs">周期间隔（毫秒）</param>
         /// <param name="maxExecutions">最大执行次数，-1=无限</param>
         /// <param name="canBeInterrupted">是否可中断</param>
@@ -149,8 +151,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
 
         /// <summary>
-        /// 创建持续调度执行的动作（按调度间隔执行，直到外部中断）
+        /// 创建无参数的持续动作计划，不指定间隔或执行次数上限；实际推进由宿主调度器负责。
         /// </summary>
+        /// <param name="id">要绑定的动作标识。</param>
         /// <param name="canBeInterrupted">是否可中断</param>
         public static ActionCallPlan Continuous(ActionId id, bool canBeInterrupted = true)
         {

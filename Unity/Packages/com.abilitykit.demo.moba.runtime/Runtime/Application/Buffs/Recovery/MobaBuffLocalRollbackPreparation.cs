@@ -1,10 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.Continuous;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services.Buffs.Runtime;
+using AbilityKit.Demo.Moba.Services.Buffs.Core;
+using AbilityKit.Demo.Moba.Services.Buffs.Presentation;
 using AbilityKit.Demo.Moba.Services.Buffs.Tagging;
+using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Demo.Moba.Triggering;
+using AbilityKit.Protocol.Moba.StateSync;
 using Newtonsoft.Json;
 
 namespace AbilityKit.Demo.Moba.Services.Buffs
@@ -120,6 +126,12 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
 
         internal IReadOnlyList<BuffContinuousRuntime> PrepareLocalRollback(byte[] state,
             MobaBuffLocalRollbackEntry[] metadata, in MobaSkillRuntimeRollbackPayload targetSkills,
+            IReadOnlyDictionary<long, MobaExecutionContextNode> executionNodes, ISet<long> contextIds) =>
+            PrepareLocalBuffs(acceptParent => ParseAndValidate(state, acceptParent), metadata, targetSkills.Retains, executionNodes, contextIds);
+
+        private IReadOnlyList<BuffContinuousRuntime> PrepareLocalBuffs(
+            Func<Func<MobaBuffStateRecoveryEntry, bool>, MobaBuffStateRecoveryEntry[]> readEntries,
+            MobaBuffLocalRollbackEntry[] metadata, MobaSkillRuntimeRetainRollbackEntry[] retains,
             IReadOnlyDictionary<long, MobaExecutionContextNode> executionNodes, ISet<long> contextIds)
         {
             if (metadata == null) throw new InvalidOperationException("Local Buff metadata is missing.");
@@ -128,11 +140,11 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
                 if (entry == null || !byIdentity.TryAdd((entry.TargetActorId, entry.BuffId, entry.SourceActorId, entry.SourceContextId), entry))
                     throw new InvalidOperationException("Duplicate or invalid local Buff metadata.");
             var targetRetains = new Dictionary<long, MobaSkillRuntimeRetainRollbackEntry>();
-            foreach (var retain in targetSkills.Retains ?? Array.Empty<MobaSkillRuntimeRetainRollbackEntry>())
+            foreach (var retain in retains ?? Array.Empty<MobaSkillRuntimeRetainRollbackEntry>())
                 if (!targetRetains.TryAdd(retain.RetainId, retain))
                     throw new InvalidOperationException("Duplicate target skill retain.");
             var usedRetains = new HashSet<long>();
-            var entries = ParseAndValidate(state, entry =>
+            var entries = readEntries(entry =>
             {
                 if (!byIdentity.TryGetValue((entry.TargetActorId, entry.BuffId, entry.SourceActorId, entry.SourceContextId), out var local))
                     return false;
@@ -208,6 +220,186 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
                 if (retain.ChildKind == (int)MobaSkillRuntimeChildKind.Buff && !usedRetains.Contains(retain.RetainId))
                     throw new InvalidOperationException("Target Buff retain has no matching Buff metadata.");
             return staged.AsReadOnly();
+        }
+
+        /// <summary>
+        /// 封存固定名单中没有额外玩法效果的计时 Buff，按需验证完整的 HUD 活动域。
+        /// 仅复制领域值，不交付帧同步检查点或运行时对象。
+        /// </summary>
+        internal TimedBuffCut CaptureTimedBuffCut(MobaPresentationCueSnapshotService hud = null)
+        {
+            ValidateLocalLifecycleOwnership();
+            var entries = CaptureEntries();
+            var active = hud?.ActiveCues.Values.Where(item => item.Entry.Domain == (int)PresentationCueDomain.Buff)
+                .ToDictionary(item => item.Key, StringComparer.Ordinal);
+            if (entries.Length == 0)
+            {
+                if ((active?.Count ?? 0) != 0 || _skillRuntimes.CaptureRollbackSnapshot().Retains.Any(retain => retain.Child.Kind == MobaSkillRuntimeChildKind.Buff))
+                    throw new InvalidOperationException("本地计时 Buff 截面含有无归属的表现或施法保留引用。");
+                return null;
+            }
+            var metadata = CaptureLocalRollbackEntries();
+            foreach (var state in entries)
+            {
+                if (!state.HasContinuous || !_actors.Contains(state.SourceActorId) ||
+                    !_configs.TryGetBuff(state.BuffId, out var config) || config.ContinuousTagTemplateId != 0 ||
+                    (hud == null && config.PresentationTemplateId != 0) || config.IntervalMs != 0 ||
+                    config.OnAddEffects?.Count > 0 || config.OnRemoveEffects?.Count > 0 || config.OnIntervalEffects?.Count > 0 ||
+                    config.TriggerIds?.Count > 0 || config.Modifiers?.Count > 0 || config.Tags?.Count > 0 ||
+                    config.DispelBlockedByTags?.Count > 0)
+                    throw new InvalidOperationException($"本地计时 Buff {state.BuffId} 含有未覆盖的依赖。");
+            }
+            if (metadata.Any(entry => !entry.DurationRaw.HasValue || entry.State != (int)ContinuousState.Active))
+                throw new InvalidOperationException("本地计时 Buff 不覆盖无限期或暂停的实例。");
+
+            var registry = _runtimeContexts.Registry;
+            var contextIds = registry.GetRollbackEntityIds();
+            if (!contextIds.SequenceEqual(entries.Where(entry => entry.RuntimeContextId != 0)
+                    .Select(entry => entry.RuntimeContextId).OrderBy(id => id)) ||
+                contextIds.Any(id => id <= 0 || id >= registry.NextEntityId))
+                throw new InvalidOperationException("本地计时 Buff 截面不覆盖其他运行时上下文实体。");
+            var cut = new TimedBuffCut(entries, metadata, contextIds, registry.NextEntityId);
+            var prepared = cut.Prepare(this);
+            if (active != null) cut.CaptureHud(this, prepared, active);
+            return cut;
+        }
+
+        /// <summary>
+        /// 本地类型化 Buff 记录，按正式仓库顺序恢复；持续对象注册顺序由提交方恢复。
+        /// </summary>
+        internal sealed class TimedBuffCut
+        {
+            private readonly MobaBuffStateRecoveryEntry[] _entries;
+            private readonly MobaBuffLocalRollbackEntry[] _metadata;
+            private readonly long[] _contextIds;
+            private readonly long _nextContext;
+            private (MobaPresentationCueSnapshotEntry Entry, int SourceVersion, int TargetVersion)[] _hud;
+
+            /// <summary>
+            /// 已验证完整的权威 Buff 活动域，空域也须与未捕获区分。
+            /// </summary>
+            internal bool IncludesHud => _hud != null;
+
+            internal TimedBuffCut(MobaBuffStateRecoveryEntry[] entries, MobaBuffLocalRollbackEntry[] metadata,
+                long[] contextIds, long nextContext)
+            {
+                _entries = entries;
+                _metadata = metadata;
+                _contextIds = contextIds;
+                _nextContext = nextContext;
+            }
+
+            internal IReadOnlyList<BuffContinuousRuntime> Restore(MobaBuffStateRecoveryProvider provider, int tick,
+                MobaPresentationCueSnapshotService hud = null)
+            {
+                if (provider.CaptureEntries().Length != 0 || provider._runtimeContexts.Registry.GetRollbackEntityIds().Length != 0)
+                    throw new InvalidOperationException("候选的 Buff 仓库或运行时上下文非空。");
+                var ordered = Prepare(provider);
+                if (_hud != null)
+                {
+                    if (hud == null) throw new InvalidOperationException("候选缺少 Buff 表现服务。");
+                    var incoming = _hud.ToDictionary(item => item.Entry.InstanceKey, StringComparer.Ordinal);
+                    var restored = new List<(MobaPresentationCueSnapshotEntry, Func<(float, float)>)>(_hud.Length);
+                    foreach (var (buff, expected) in DescribeHud(provider, ordered))
+                    {
+                        if (!incoming.Remove(expected.InstanceKey, out var item) || !MatchesHud(in item.Entry, in expected) ||
+                            !item.Entry.RemainingSeconds.Equals(expected.RemainingSeconds) || !item.Entry.ElapsedSeconds.Equals(expected.ElapsedSeconds) ||
+                            !provider._actors.MatchesEntityVersion(buff.SourceActorId, item.SourceVersion) ||
+                            !provider._actors.MatchesEntityVersion(buff.TargetActorId, item.TargetVersion))
+                            throw new InvalidOperationException("候选计时 Buff 与权威 HUD 提示不匹配。");
+                        restored.Add((expected, () => (buff.ElapsedSeconds, buff.RemainingSeconds)));
+                    }
+                    if (incoming.Count != 0) throw new InvalidOperationException("候选缺少 HUD 提示所属的计时 Buff。");
+                    hud.RestoreLocalBuffActiveSet(restored);
+                }
+                var repository = new BuffRepository();
+                foreach (var buff in ordered)
+                {
+                    provider._actors.TryGet(buff.TargetActorId, out var actor);
+                    var list = repository.GetOrCreateList(actor);
+                    list.Add(buff.Runtime);
+                    BuffRepository.MarkDirty(list);
+                }
+                provider._runtimeContexts.RestoreLocalBuffBindings(_nextContext, _contextIds,
+                    ordered.Select(buff => (buff.Runtime, buff.TargetActorId)).ToArray(), tick);
+                return ordered;
+            }
+
+            /// <summary>
+            /// 用同一提交的正式活动提示证明归属；计时从已封存的 Buff 值读取，而非历史开始提示。
+            /// </summary>
+            internal void CaptureHud(MobaBuffStateRecoveryProvider provider, BuffContinuousRuntime[] ordered,
+                Dictionary<string, MobaActivePresentationCue> active)
+            {
+                var captured = new List<(MobaPresentationCueSnapshotEntry, int, int)>(active.Count);
+                foreach (var (buff, expected) in DescribeHud(provider, ordered))
+                {
+                    if (!active.Remove(expected.InstanceKey, out var present) || !MatchesHud(present.Entry, in expected))
+                        throw new InvalidOperationException("权威计时 Buff 缺少一致的 HUD 活动提示。");
+                    captured.Add((expected, provider._actors.GetEntityVersion(buff.SourceActorId),
+                        provider._actors.GetEntityVersion(buff.TargetActorId)));
+                }
+                if (active.Count != 0) throw new InvalidOperationException("权威 Buff 表现域含有未覆盖的活动提示。");
+                _hud = captured.ToArray();
+            }
+
+            private static IEnumerable<(BuffContinuousRuntime Buff, MobaPresentationCueSnapshotEntry Expected)> DescribeHud(
+                MobaBuffStateRecoveryProvider provider, BuffContinuousRuntime[] ordered)
+            {
+                var reporter = new MobaBuffPresentationCueReporter(provider._configs, null);
+                foreach (var buff in ordered)
+                {
+                    if (!provider._configs.TryGetBuff(buff.BuffId, out var config))
+                        throw new InvalidOperationException("计时 Buff 缺少正式配置。");
+                    if (config.PresentationTemplateId == 0) continue;
+                    if (!reporter.TryDescribeTimedHud(config, buff, out var cue) || !(cue.RemainingSeconds > 0f))
+                        throw new InvalidOperationException("计时 Buff 模板不属于受支持的 HUD 表现。");
+                    yield return (buff, cue);
+                }
+            }
+
+            private static bool MatchesHud(in MobaPresentationCueSnapshotEntry cue, in MobaPresentationCueSnapshotEntry expected) =>
+                cue.Domain == expected.Domain && cue.OwnerKind == expected.OwnerKind && cue.CueKind == expected.CueKind &&
+                cue.Lifetime == expected.Lifetime && cue.InstanceKey == expected.InstanceKey && cue.RequestKey == expected.RequestKey &&
+                cue.InstanceId == expected.InstanceId && cue.SourceActorId == expected.SourceActorId && cue.TargetActorId == expected.TargetActorId &&
+                cue.SourceContextId == expected.SourceContextId && cue.RootContextId == expected.RootContextId &&
+                cue.OwnerContextId == expected.OwnerContextId && cue.OriginKind == expected.OriginKind &&
+                cue.ContextKind == expected.ContextKind && cue.SourceConfigId == expected.SourceConfigId &&
+                cue.ContextEventId == expected.ContextEventId && cue.TemplateId == expected.TemplateId && cue.VfxId == expected.VfxId &&
+                (PresentationCueSemantics.Classify(cue.Stage) is PresentationCueTransition.Start or PresentationCueTransition.KeepActive) &&
+                cue.SfxId == 0 && cue.StackCount == expected.StackCount && cue.MaxStackCount == expected.MaxStackCount &&
+                cue.Targets?.Length == 1 && cue.Targets[0] == expected.TargetActorId &&
+                !(cue.Positions?.Length > 0 || cue.Parameters?.Length > 0 || cue.NumericParamKeys?.Length > 0 || cue.StringParamKeys?.Length > 0) &&
+                cue.OffsetX.Equals(expected.OffsetX) && cue.OffsetY.Equals(expected.OffsetY) && cue.OffsetZ.Equals(expected.OffsetZ) &&
+                cue.DurationMsOverride == expected.DurationMsOverride && cue.Scale.Equals(expected.Scale) &&
+                cue.ColorR.Equals(expected.ColorR) && cue.ColorG.Equals(expected.ColorG) &&
+                cue.ColorB.Equals(expected.ColorB) && cue.ColorA.Equals(expected.ColorA);
+
+            internal BuffContinuousRuntime[] Prepare(MobaBuffStateRecoveryProvider provider)
+            {
+                var nodes = provider._skillRuntimes.ExecutionContextRegistry.CaptureLifecycleSnapshot().ToDictionary(node => node.ContextId);
+                var retains = provider._skillRuntimes.CaptureRollbackSnapshot().Retains
+                    .Where(retain => retain.Child.Kind == MobaSkillRuntimeChildKind.Buff)
+                    .Select(retain => new MobaSkillRuntimeRetainRollbackEntry(retain.RetainId, retain.Runtime.RuntimeId,
+                        retain.Runtime.Generation, retain.Runtime.RootContextId, (int)retain.Child.Kind, retain.Child.ChildId,
+                        retain.Child.ContextId, retain.Child.ConfigId)).ToArray();
+                var prepared = provider.PrepareLocalBuffs(acceptParent =>
+                    provider.ValidateEntries((MobaBuffStateRecoveryEntry[])_entries.Clone(), acceptParent),
+                    _metadata, retains, nodes, new HashSet<long>(_contextIds));
+                var byIdentity = prepared.ToDictionary(buff => (buff.TargetActorId, buff.BuffId, buff.SourceActorId, buff.SourceContextId));
+                foreach (var local in _metadata)
+                {
+                    if (local.RetainId == 0) continue;
+                    var buff = byIdentity[(local.TargetActorId, local.BuffId, local.SourceActorId, local.SourceContextId)];
+                    var child = new MobaSkillRuntimeChildRef(MobaSkillRuntimeChildKind.Buff, buff.SourceContextId,
+                        buff.SourceContextId, buff.BuffId);
+                    if (!provider._skillRuntimes.TryFindRetain(buff.Runtime.SkillRuntimeHandle, in child, out var retain) ||
+                        retain.RetainId != local.RetainId)
+                        throw new InvalidOperationException("本地计时 Buff 缺少精确的施法保留引用。");
+                    buff.Runtime.SkillRuntimeRetainHandle = retain;
+                }
+                return _entries.Select(entry => byIdentity[(entry.TargetActorId, entry.BuffId, entry.SourceActorId, entry.SourceContextId)]).ToArray();
+            }
         }
 
         private static void ValidateLocalContextSource(MobaBuffContextSourceCheckpoint source, in MobaBuffStateRecoveryEntry entry)

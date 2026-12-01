@@ -57,7 +57,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             new PackageDefinition("gameplay", "gameplay", "moba.rules", "gameplay.moba.rules", "MOBA 玩法规则", TriggerModuleKind.Custom)
         };
 
-        [MenuItem("Tools/AbilityKit/Framework/Ability/触发器示例/迁移 MOBA 配置到工作台")]
+        [MenuItem("Tools/AbilityKit/框架/能力/触发器示例/迁移 MOBA 配置到工作台")]
         public static void GenerateFromMenu()
         {
             var result = Generate();
@@ -113,7 +113,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             Debug.Log($"[TriggerAuthoringMobaMigration] Exported production modules to {preview}.");
         }
 
-        [MenuItem("Tools/AbilityKit/MOBA/Publish Trigger Plans")]
+        [MenuItem("Tools/AbilityKit/示例/MOBA/发布触发器执行计划")]
         public static void PublishRuntimeBatch()
         {
             var aggregate = BuildProductionRuntimeAggregate();
@@ -251,7 +251,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             return TriggerPlanAggregateCompiler.Compile(documents);
         }
 
-        [MenuItem("Tools/AbilityKit/Framework/Ability/触发器示例/同步 MOBA P0 复杂技能展示")]
+        [MenuItem("Tools/AbilityKit/框架/能力/触发器示例/同步 MOBA P0 复杂技能展示")]
         public static void SyncP0ShowcaseBatch()
         {
             var project = AssetDatabase.LoadAssetAtPath<TriggerAuthoringProjectAsset>(ProjectAssetPath);

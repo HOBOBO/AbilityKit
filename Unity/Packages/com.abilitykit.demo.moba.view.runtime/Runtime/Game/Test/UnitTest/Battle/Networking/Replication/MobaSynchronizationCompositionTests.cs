@@ -5,6 +5,8 @@ using System.Reflection;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.Host;
+using AbilityKit.Ability.Host.Extensions.FrameSync;
+using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.DI;
@@ -16,20 +18,97 @@ using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.StateSync;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.Worlds.Blueprints;
 using AbilityKit.Game.Battle;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Game.Flow;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Network.Runtime.Sync;
+using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using NUnit.Framework;
 
 namespace AbilityKit.Game.Tests
 {
     public sealed class MobaSynchronizationCompositionTests
     {
+        [Test]
+        public void FrameAndStateSyncWorlds_LoadSameRulePlanAndKeepSeparateClocks()
+        {
+            const int tickRate = 30;
+            const float fixedDelta = 1f / tickRate;
+            using var frames = new FrameJitterBuffer<PlayerInputCommand[]>(delayFrames: 0);
+            var framePlan = BuildLocalRulePlan("rule-index-frame", BattleSyncMode.Lockstep,
+                MobaBattleLaunchSyncMode.FrameSync, BattleViewEventSourceMode.TriggerOnly, tickRate);
+            var statePlan = BuildLocalRulePlan("rule-index-state", BattleSyncMode.SnapshotAuthority,
+                MobaBattleLaunchSyncMode.StateSync, BattleViewEventSourceMode.SnapshotOnly, tickRate);
+            var state = new BattleSessionRemoteDrivenWorldRuntime();
+            var frame = RemoteDrivenWorldRuntimeFactory.Create(new RemoteDrivenWorldRuntimeFactoryOptions(
+                framePlan, fixedDelta, inputDelayFrames: 0, enableClientPrediction: false,
+                resolveRemoteInputs: _ => frames, resolveLocalInputs: null,
+                resolveIdealFrameLimit: _ => frames.TargetFrame, buildRollbackRegistry: null, buildComputeHash: null));
+            try
+            {
+                StateSyncWorldRuntime.EnsureStarted(statePlan, state, fixedDelta);
+                Assert.That(frame.World.Services.TryResolve<TriggerPlanJsonDatabase>(out var frameRules), Is.True);
+                Assert.That(state.World.Services.TryResolve<TriggerPlanJsonDatabase>(out var stateRules), Is.True);
+                Assert.That(stateRules, Is.Not.SameAs(frameRules));
+                Assert.That(frameRules.Records, Is.Not.Empty);
+                Assert.That(frameRules.ContentRevision, Is.Not.Null.And.Not.Empty);
+                Assert.That(stateRules.ContentRevision, Is.EqualTo(frameRules.ContentRevision));
+                CollectionAssert.AreEqual(frameRules.Records.Select(record => (record.TriggerId, record.EventName)),
+                    stateRules.Records.Select(record => (record.TriggerId, record.EventName)));
+
+                Assert.That(frame.World.Services.TryResolve<IFrameTime>(out var frameClock), Is.True);
+                Assert.That(state.World.Services.TryResolve<IFrameTime>(out var stateClock), Is.True);
+                Assert.That(frame.Runtime.Features.TryGetFeature<IClientPredictionDriverStats>(out var stats), Is.True);
+                Assert.That(state.Runtime.Features.TryGetFeature<IClientPredictionDriverStats>(out _), Is.False);
+                var frameBaseline = frameClock.Frame.Value;
+                var stateBaseline = stateClock.Frame.Value;
+                frame.Runtime.Tick(fixedDelta);
+                Assert.That(frameClock.Frame.Value, Is.EqualTo(frameBaseline));
+
+                var nextFrame = frameBaseline + 1;
+                frames.Add(nextFrame, Array.Empty<PlayerInputCommand>());
+                frame.Runtime.Tick(fixedDelta);
+                state.Runtime.Tick(fixedDelta);
+                Assert.That(frames.LastConsumedFrame, Is.EqualTo(nextFrame));
+                Assert.That(frameClock.Frame.Value, Is.EqualTo(nextFrame));
+                Assert.That(stats.TryGetFrames(frame.WorldId, out var confirmed, out var predicted), Is.True);
+                Assert.That(confirmed.Value, Is.EqualTo(nextFrame));
+                Assert.That(predicted.Value, Is.EqualTo(nextFrame));
+                Assert.That(stateClock.Frame.Value, Is.EqualTo(stateBaseline));
+            }
+            finally
+            {
+                state.DestroyWorld(new WorldId(statePlan.World.WorldId));
+                frame.DestroyWorld();
+            }
+        }
+
+        internal static BattleStartPlan BuildLocalRulePlan(string id, BattleSyncMode syncMode,
+            MobaBattleLaunchSyncMode launchSyncMode, BattleViewEventSourceMode viewMode, int tickRate)
+        {
+            var player = new PlayerId("p1");
+            var launch = new MobaBattleLaunchSpec(id, id, id, MobaBattleWorldBlueprint.Type, id, player,
+                mapId: 1, gameplayId: 1, ruleSetId: 0, configVersion: 0, protocolVersion: 0, randomSeed: 123,
+                tickRate: tickRate, inputDelayFrames: 0, launchMode: MobaBattleLaunchMode.ViewFastEnter,
+                syncMode: launchSyncMode, authorityMode: MobaBattleLaunchAuthorityMode.LocalAuthority,
+                players: new[] { new MobaPlayerLoadout(player, 1, 3003, 3003, 1, 30030101,
+                    new[] { 30030201, 30030301, 30030401 }, 0, hasSpawnPosition: 1, enableBrainOnSpawn: false) });
+            var initData = launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode);
+            return BattleStartPlanBuilder.ForWorld(id, MobaBattleWorldBlueprint.Type, id, player.Value, tickRate, 0)
+                .WithHostMode(BattleHostMode.Local)
+                .WithSync(syncMode, viewMode)
+                .WithLaunchSpec(launch)
+                .WithCreateWorld(initData.OpCode, initData.Payload)
+                .Build();
+        }
+
         [Test]
         public void InstalledBattleSystems_HaveOnePhysicsPassBeforeSameFrameConsumers()
         {

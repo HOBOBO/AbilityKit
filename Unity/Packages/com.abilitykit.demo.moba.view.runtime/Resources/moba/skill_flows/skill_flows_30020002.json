@@ -9,7 +9,28 @@
   "PreserveCharacterCastContext": false,
   "UseCommitCooldownFactor": false,
   "BasicAttack": {
-    "RangeLevelSlot": 0
+    "RangeLevelSlot": 0,
+    "CadenceStacks": {
+      "StackKey": 19030,
+      "DecayStepMs": 2500,
+      "LevelSlot": 1,
+      "FirstStackPercentByLevel": [
+        15.0,
+        27.5,
+        40.0,
+        52.5,
+        65.0
+      ],
+      "StackWeights": [
+        1.0,
+        0.5,
+        0.5
+      ],
+      "AddStackOnLaunch": true,
+      "FirstLaunchModeBuffId": 0,
+      "FirstLaunchReceiptKey": 0,
+      "BonusFactor": 1.0
+    }
   },
   "RequiredBuffQualificationId": 0,
   "Phases": [
@@ -19,6 +40,8 @@
       "Timeline": {
         "DurationMs": 1567,
         "RecoveryStartMs": 100,
+        "CastGateTagTemplateId": 0,
+        "CastGateEndMs": 0,
         "Events": [
           {
             "AtMs": 100,

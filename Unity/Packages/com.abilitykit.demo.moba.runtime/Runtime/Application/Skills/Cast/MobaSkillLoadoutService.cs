@@ -82,16 +82,11 @@ namespace AbilityKit.Demo.Moba.Services
             // 可用时优先读取 ECS 组件数据。
             if (_actors != null && _actors.TryGetActorEntity(actorId, out var entity) && entity != null && entity.hasSkillLoadout)
             {
-                var skills = entity.skillLoadout.ActiveSkills;
-                var idx = slot - 1;
-                if (skills != null && idx >= 0 && idx < skills.Length)
+                var runtime = SkillRuntimeSlots.Find(entity.skillLoadout.ActiveSkills, slot);
+                if (runtime != null)
                 {
-                    var rt = skills[idx];
-                    if (rt != null)
-                    {
-                        skillId = rt.SkillId;
-                        return skillId > 0;
-                    }
+                    skillId = runtime.SkillId;
+                    return skillId > 0;
                 }
             }
 

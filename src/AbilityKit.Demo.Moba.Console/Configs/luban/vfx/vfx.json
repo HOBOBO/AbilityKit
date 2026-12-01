@@ -527,7 +527,7 @@
   {
     "Id": 90035016,
     "Resource": "ChampionVfx/10.Gragas_StarGuardian/Gragas_StarGuardian_W_Cast",
-    "DurationMs": 1000
+    "DurationMs": 833
   },
   {
     "Id": 90036001,
@@ -813,5 +813,55 @@
     "Id": 90032030,
     "Resource": "MobaVfx/Jinx/W_ZapRange",
     "DurationMs": 500
+  },
+  {
+    "Id": 90036019,
+    "Resource": "ChampionVfx/11.Karthus_Project/Karthus_Project_W_Cast",
+    "DurationMs": 420
+  },
+  {
+    "Id": 90034018,
+    "Resource": "ChampionVfx/09.Veigar_Hextech/Veigar_Hextech_Q_Charge",
+    "DurationMs": 1542
+  },
+  {
+    "Id": 90034019,
+    "Resource": "ChampionVfx/09.Veigar_Hextech/Veigar_Hextech_W_Charge",
+    "DurationMs": 3125
+  },
+  {
+    "Id": 90034020,
+    "Resource": "ChampionVfx/09.Veigar_Hextech/Veigar_Hextech_E_WeaponActivation",
+    "DurationMs": 1709
+  },
+  {
+    "Id": 90034021,
+    "Resource": "ChampionVfx/09.Veigar_Hextech/Veigar_Hextech_Passive_Growth",
+    "DurationMs": 1833
+  },
+  {
+    "Id": 90037020,
+    "Resource": "ChampionVfx/12.Lux_DarkStar/Lux_DarkStar_W_WeaponActivation",
+    "DurationMs": 2250
+  },
+  {
+    "Id": 90037021,
+    "Resource": "ChampionVfx/12.Lux_DarkStar/Lux_DarkStar_W_WeaponActivationAlt",
+    "DurationMs": 2250
+  },
+  {
+    "Id": 90036020,
+    "Resource": "ChampionVfx/11.Karthus_Project/Karthus_Project_Q_HandFlare",
+    "DurationMs": 983
+  },
+  {
+    "Id": 90036021,
+    "Resource": "ChampionVfx/11.Karthus_Project/Karthus_Project_W_WeaponFlare",
+    "DurationMs": 430
+  },
+  {
+    "Id": 90033019,
+    "Resource": "ChampionVfx/14.Void_Annie/Void_Annie_Passive_Ready",
+    "DurationMs": 0
   }
 ]

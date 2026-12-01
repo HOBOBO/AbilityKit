@@ -35,6 +35,8 @@
       "ProfileId": "moba.skill_preview",
       "Version": 3,
       "AllowedHostModes": ["Local"],
+      "DeferCatalogPrefabPreload": true,
+      "AllowOnDemandPrefabLoad": true,
       "SessionModuleIds": ["session_events", "gateway_room", "snapshot_routing", "session_dispatchers", "session_editor_hooks", "session_lifecycle", "session_net_adapter", "session_replay", "session_tick_loop", "session_plan"],
       "Phases": [
         { "StateId": "Battle.Prepare", "FeatureIds": ["context", "entity", "session", "battle_outcome", "gameplay_presentation", "dungeon_context", "dungeon_scene"], "RetainOnExitFeatureIds": ["context", "entity", "session", "battle_outcome", "gameplay_presentation", "dungeon_context", "dungeon_scene"] },

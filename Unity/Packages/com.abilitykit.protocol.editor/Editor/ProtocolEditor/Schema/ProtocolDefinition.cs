@@ -6,7 +6,7 @@ namespace AbilityKit.ProtocolEditor.Schema
 {
     /// <summary>
     /// 【已冻结 / superseded】旧 ScriptableObject 协议定义双轨入口。
-    /// 唯一正式入口是 YAML Protocol Workspace（Tools/AbilityKit/Framework/Protocol/Protocol Workspace）。
+    /// 唯一正式入口是 YAML Protocol Workspace（Tools/AbilityKit/框架/协议/Protocol Workspace）。
     /// 本类型自 2026-08 起只读保留：仅供既有 .asset 反序列化与
     /// LegacyProtocolDefinitionMigrationWindow 的一次性迁移读取；
     /// CreateAssetMenu 已移除，配套代码生成器（MemoryPack DTO / OpCodes / 路由胶水）已删除。

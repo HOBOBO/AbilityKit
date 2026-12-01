@@ -1,5 +1,27 @@
 [
   {
+    "Id": 6001,
+    "Levels": [
+      {
+        "CooldownMs": 300000,
+        "Cost": 0,
+        "Params": []
+      }
+    ],
+    "ParamNames": []
+  },
+  {
+    "Id": 6002,
+    "Levels": [
+      {
+        "CooldownMs": 120000,
+        "Cost": 0,
+        "Params": []
+      }
+    ],
+    "ParamNames": []
+  },
+  {
     "Id": 10010101,
     "Levels": [
       {

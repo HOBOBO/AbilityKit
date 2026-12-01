@@ -46,6 +46,8 @@ public static class TestScenarioAdapter
                 Action = a.action ?? string.Empty,
                 ActorAlias = a.actorAlias ?? a.alias,
                 Property = a.property,
+                Slot = a.slot,
+                Level = a.level,
                 Value = a.value,
             }).ToArray() ?? Array.Empty<TestSetupAction>(),
             Timeline = Pick(scenario?.timeline, expectation.timeline)?.Where(s => s is not null).Select(s => new TestTimelineStep

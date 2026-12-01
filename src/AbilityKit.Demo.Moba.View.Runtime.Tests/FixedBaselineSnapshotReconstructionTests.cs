@@ -8,6 +8,38 @@ namespace AbilityKit.Demo.Moba.View.Runtime.Tests;
 public sealed class FixedBaselineSnapshotReconstructionTests
 {
     [Fact]
+    public void TypedRemovalRetiresActorWithoutAcceptingLateUpdatesOrBlockingNewActors()
+    {
+        const int owner = 1, retiredProjectile = 2, newProjectile = 3;
+        var generation = Guid.NewGuid();
+        var state = new MobaAuthoritativeSnapshotState();
+        Commit(state, At(1, 0, 10, [Actor(owner, 0), Actor(retiredProjectile, 5)]));
+
+        var omitted = Commit(state, At(2, 1, 11, [Actor(owner, 1)]));
+        Assert.Equal(new[] { (owner, 1f), (retiredProjectile, 5f) }, Poses(omitted));
+        var removed = Commit(state, At(4, 1, 13, [], [retiredProjectile]));
+        Assert.Equal(new[] { (owner, 0f) }, Poses(removed));
+
+        var lateProjectile = At(3, 1, 12, [Actor(retiredProjectile, 8)]);
+        Assert.Equal(MobaSnapshotAdmissionStatus.StaleOrDuplicate, state.PrepareFixed(in lateProjectile, out _));
+        var duplicateRemoval = At(4, 1, 13, [], [retiredProjectile]);
+        Assert.Equal(MobaSnapshotAdmissionStatus.StaleOrDuplicate, state.PrepareFixed(in duplicateRemoval, out _));
+        Assert.Equal(1, state.ActorCount);
+
+        var created = Commit(state, At(5, 1, 14, [Actor(newProjectile, 2)], [retiredProjectile]));
+        Assert.Equal(new[] { (owner, 0f), (newProjectile, 2f) }, Poses(created));
+
+        GatewayStateSyncSnapshot At(long id, long baseline, int tick,
+            GatewayStateSyncActorSnapshot[] actors, int[]? removedIds = null) =>
+            new(9, tick, 0, baseline == 0, actors, FixedBaselineStateSyncProtocol.SchemaVersion,
+                removedActorIds: removedIds, usesFixedBaseline: true, stateStreamGeneration: generation,
+                snapshotId: id, baseSnapshotId: baseline);
+
+        static GatewayStateSyncActorSnapshot Actor(int id, float position) =>
+            new(id, position, 0, 0, 0, 0, 0, 0, 0, 1);
+    }
+
+    [Fact]
     public void RebuildsFromImmutableBaselineAndDropsMissingTransientActor()
     {
         var generation = Guid.NewGuid();

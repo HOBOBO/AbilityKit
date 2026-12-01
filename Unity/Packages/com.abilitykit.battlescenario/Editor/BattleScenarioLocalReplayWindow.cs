@@ -19,12 +19,21 @@ namespace AbilityKit.BattleScenario.Editor
         private const string AcceptanceDirectoryKey = "AbilityKit.BattleScenario.LocalReplay.Directory";
         private static readonly string[] SpeedLabels = { "0.5×", "1×", "2×" };
         private static readonly double[] Speeds = { 0.5, 1, 2 };
+        private static readonly Color AuthorityColor = new Color(0.54f, 0.68f, 0.8f);
+        private static readonly Color ClientColor = new Color(1f, 0.65f, 0.27f);
         private IReadOnlyList<LocalCorrectionPreview.Frame> _frames = Array.Empty<LocalCorrectionPreview.Frame>();
         private LocalStateSyncReplay? _acceptance;
         private LocalStateSyncReplay.Timeline? _acceptanceTimeline;
         private string[] _deliveryLabels = Array.Empty<string>();
         private string _acceptanceSource = string.Empty;
         private string? _acceptanceLabel;
+        private IEnumerator<LocalStateSyncReplay?>? _showcasePreparation;
+        private bool _preparationWasPainted;
+        private string? _preparationMessage;
+        internal bool IsPreparingShowcase => _showcasePreparation != null;
+        internal string? ShowcasePreparationMessage => _preparationMessage;
+        internal string? ShowcaseHint { get; private set; }
+        internal LocalStateSyncReplay? LoadedAcceptance => _acceptance;
         private string? _importError;
         private string _caseId = string.Empty;
         private int _index;
@@ -39,6 +48,10 @@ namespace AbilityKit.BattleScenario.Editor
         private bool _directPreview;
         private bool _hasRecordedActorPose;
         private IActorReplayPreview? _actorProjection;
+        private IActorReplayPreview? _authorityActorProjection;
+        private bool _attemptedAuthorityProjection;
+        private bool _splitProjection;
+        private bool _comparePublication;
         private Bounds _recordedBounds;
         private int FrameCount => _acceptanceTimeline?.Frames.Count ?? _frames.Count;
         private double StepInterval
@@ -47,6 +60,23 @@ namespace AbilityKit.BattleScenario.Editor
             {
                 if (!_directPreview || _acceptanceTimeline == null) return SecondsPerStep / Speeds[_speedIndex];
                 var frame = _acceptanceTimeline.Frames[_index];
+                if (_acceptance?.DualWorldPoseTrack == true) return 0.45 / Speeds[_speedIndex];
+                if (_acceptance is { HasFormalRollbackStages: true, SkillDelivery: { } rollback })
+                {
+                    if (rollback.FormalFlight)
+                        return FlightPreviewHoldSeconds(frame, rollback.DeliveryTick) / Speeds[_speedIndex];
+                    if (rollback.FormalSkillMotion)
+                        return 0.11 / Speeds[_speedIndex];
+                    var hold = frame.Phase switch
+                    {
+                        LocalStateSyncReplay.FramePhase.BeforePublication => 1.35,
+                        _ when frame.Point.DeliveryTick == rollback.DeliveryTick => 1.5,
+                        _ when frame.Point.DeliveryTick == rollback.DeliveryTick + 1 ||
+                            frame.Point.DeliveryTick == rollback.FirstInputTick => 0.85,
+                        _ => 0.14,
+                    };
+                    return hold / Speeds[_speedIndex];
+                }
                 var highlight = frame.Phase == LocalStateSyncReplay.FramePhase.BeforePublication ||
                     frame.Point.Steps is { Length: > 0 } || _acceptance?.SkillDelivery?.DeliveryTick == frame.Point.DeliveryTick ||
                     frame.Point.Presentation?.Phase == "rejected" ||
@@ -60,6 +90,7 @@ namespace AbilityKit.BattleScenario.Editor
         internal static void Open(string caseId, IReadOnlyList<LocalCorrectionPreview.Frame> frames)
         {
             var window = GetWindow<BattleScenarioLocalReplayWindow>();
+            window.EndShowcasePreparation();
             window.titleContent = new GUIContent("本地纠偏回放");
             window.minSize = new Vector2(425, 245);
             window._acceptance = null;
@@ -67,6 +98,7 @@ namespace AbilityKit.BattleScenario.Editor
             window._deliveryLabels = Array.Empty<string>();
             window._acceptanceSource = string.Empty;
             window._acceptanceLabel = null;
+            window.ShowcaseHint = null;
             window._importError = null;
             window._frames = frames;
             window._directPreview = false;
@@ -80,11 +112,38 @@ namespace AbilityKit.BattleScenario.Editor
             window.Show();
         }
 
-        internal static void OpenAcceptance(LocalStateSyncReplay replay, string source, string? label = null, bool autoPreview = false)
+        internal static BattleScenarioLocalReplayWindow OpenAcceptance(LocalStateSyncReplay replay, string source,
+            string? label = null, bool autoPreview = false, string? showcaseHint = null)
         {
             var window = GetWindow<BattleScenarioLocalReplayWindow>();
-            window.SetAcceptance(replay, source, label, autoPreview);
+            window.SetAcceptance(replay, source, label, autoPreview, showcaseHint);
             window.Show();
+            return window;
+        }
+
+        /// <summary>
+        /// 先打开准备页；只有经 Repaint 后才在更新回调中开始录制，不展示任何中间结果。
+        /// </summary>
+        internal static BattleScenarioLocalReplayWindow OpenShowcasePreparation(IEnumerable<LocalStateSyncReplay?> recording,
+            string label, string? hint)
+        {
+            var window = GetWindow<BattleScenarioLocalReplayWindow>();
+            window.EndShowcasePreparation();
+            window.titleContent = new GUIContent("状态同步验收回放");
+            window._acceptance = null;
+            window._acceptanceTimeline = null;
+            window._frames = Array.Empty<LocalCorrectionPreview.Frame>();
+            window._deliveryLabels = Array.Empty<string>();
+            window._acceptanceLabel = label;
+            window._directPreview = false;
+            window.ShowcaseHint = hint;
+            window.SetPreviewMinSize(showRollback: true);
+            window.ResetTimeline(string.Empty);
+            window._showcasePreparation = recording.GetEnumerator();
+            EditorApplication.projectChanged += window.OnShowcaseProjectChanged;
+            window.Show();
+            window.Repaint();
+            return window;
         }
 
         internal static LocalStateSyncReplay? SelectAcceptance(out string source, out string? error)
@@ -112,12 +171,15 @@ namespace AbilityKit.BattleScenario.Editor
             }
         }
 
-        internal void SetAcceptance(LocalStateSyncReplay replay, string source, string? label = null, bool autoPreview = false)
+        internal void SetAcceptance(LocalStateSyncReplay replay, string source, string? label = null, bool autoPreview = false,
+            string? showcaseHint = null)
         {
-            var timeline = replay.BuildTimeline(inspectSteps: !autoPreview);
+            var timeline = replay.BuildPreviewTimeline(autoPreview);
+            EndShowcasePreparation();
             var matchingIndex = autoPreview || _acceptanceTimeline == null ? null : timeline.FindMatchingCheckpoint(_acceptanceTimeline, _index);
             titleContent = new GUIContent("状态同步验收回放");
-            minSize = new Vector2(530, 420);
+            ShowcaseHint = showcaseHint;
+            SetPreviewMinSize(replay.DualWorldPoseTrack || (autoPreview && replay.HasFormalRollbackStages));
             _acceptance = replay;
             _acceptanceTimeline = timeline;
             _acceptanceSource = source;
@@ -125,14 +187,16 @@ namespace AbilityKit.BattleScenario.Editor
             _importError = null;
             _frames = Array.Empty<LocalCorrectionPreview.Frame>();
             _directPreview = autoPreview;
+            _splitProjection = replay.HasFormalRollbackStages || replay.DualWorldPoseTrack;
             _deliveryLabels = new string[replay.Checkpoints.Length];
             ResetTimeline(replay.CaseId);
             for (var index = 0; index < replay.Checkpoints.Length; index++)
             {
                 var point = replay.Checkpoints[index];
                 var replaySteps = point.ReplayTicks.Length == 0 ? string.Empty : $" · 重演 {point.ReplayTicks.Length} Tick";
+                var entry = timeline.Frames[timeline.Deliveries[index].CheckpointFrame].AuthorityDelivery;
                 _deliveryLabels[index] = $"{index + 1}. Tick {point.DeliveryTick} · " +
-                    (replay.SkillDelivery is { } skill ? DescribeSkillTick(skill, point.DeliveryTick) :
+                    (replay.SkillDelivery is { } skill ? DescribeSkillTick(skill, point.DeliveryTick, entry) :
                         point.Presentation is { } sample ? DescribePresentationPhase(sample.Phase) : point.Command + replaySteps);
                 IncludePosition(point.Presentation?.Authority?.Z);
                 IncludePosition(point.Presentation?.View?.Z);
@@ -142,14 +206,14 @@ namespace AbilityKit.BattleScenario.Editor
                 IncludePosition(point.Commit?.MaterializedPosition);
             }
             var hasBounds = false;
-            foreach (var frame in (autoPreview ? replay.BuildTimeline() : timeline).Frames)
+            foreach (var frame in (autoPreview && !replay.HasFormalRollbackStages ? replay.BuildTimeline() : timeline).Frames)
             {
                 IncludePosition(frame.Position);
                 IncludePosition(frame.FlightAuthority?.Z);
                 IncludePosition(frame.FlightPrediction?.Z);
                 IncludePoint(ToFlightPosition(frame.FlightAuthority));
                 IncludePoint(ToFlightPosition(frame.FlightPrediction));
-                IncludePose(frame.Point.AuthorityPose);
+                IncludePose(frame.RecordedAuthorityPose);
                 IncludePose(frame.PredictionPose);
             }
 
@@ -160,7 +224,7 @@ namespace AbilityKit.BattleScenario.Editor
                 _hasRecordedActorPose = true;
             }
             Seek(matchingIndex ?? 0);
-            _showActorProjection = autoPreview && _hasRecordedActorPose;
+            _showActorProjection = (autoPreview || replay.DualWorldPoseTrack) && _hasRecordedActorPose;
             if (autoPreview && !EditorApplication.isPlayingOrWillChangePlaymode) StartPlaying();
 
             void IncludePoint(Vector3? value)
@@ -176,14 +240,16 @@ namespace AbilityKit.BattleScenario.Editor
 
         private void SetPreviewMode(bool direct)
         {
-            var next = _acceptance!.BuildTimeline(inspectSteps: !direct);
-            var matched = next.FindMatchingCheckpoint(_acceptanceTimeline!, _index);
+            var replay = _acceptance!;
+            var next = replay.BuildPreviewTimeline(direct);
+            var matched = next.FindMatchingCheckpoint(_acceptanceTimeline!, _index) ?? 0;
             _acceptanceTimeline = next;
             _directPreview = direct;
-            Seek(matched ?? 0);
+            SetPreviewMinSize(replay.DualWorldPoseTrack || (direct && replay.HasFormalRollbackStages));
+            Seek(matched);
             if (!direct) return;
             _showActorProjection = _hasRecordedActorPose;
-            if (!EditorApplication.isPlayingOrWillChangePlaymode) StartPlaying();
+            if (!replay.HasFormalRollbackStages && !EditorApplication.isPlayingOrWillChangePlaymode) StartPlaying();
         }
 
         private void ResetTimeline(string caseId)
@@ -193,10 +259,16 @@ namespace AbilityKit.BattleScenario.Editor
             _caseId = caseId;
             _index = 0;
             _playing = false;
+            _comparePublication = false;
             _detailScroll = Vector2.zero;
             _minPosition = int.MaxValue;
             _maxPosition = int.MinValue;
             Repaint();
+        }
+
+        private void SetPreviewMinSize(bool showRollback)
+        {
+            minSize = showRollback ? new Vector2(570, ShowcaseHint == null ? 490 : 530) : new Vector2(530, 420);
         }
 
         private void OnEnable() => EditorApplication.update += Tick;
@@ -204,6 +276,7 @@ namespace AbilityKit.BattleScenario.Editor
         private void OnDisable()
         {
             EditorApplication.update -= Tick;
+            EndShowcasePreparation();
             _playing = false;
             CloseActorProjection();
         }
@@ -214,10 +287,14 @@ namespace AbilityKit.BattleScenario.Editor
             _attemptedActorProjection = false;
             _actorProjection?.Dispose();
             _actorProjection = null;
+            _authorityActorProjection?.Dispose();
+            _authorityActorProjection = null;
+            _attemptedAuthorityProjection = false;
         }
 
         private void StartPlaying()
         {
+            _comparePublication = false;
             if (_index == FrameCount - 1) _index = 0;
             _playing = FrameCount > 1;
             _nextStepAt = EditorApplication.timeSinceStartup + StepInterval;
@@ -226,6 +303,14 @@ namespace AbilityKit.BattleScenario.Editor
 
         private void Tick()
         {
+            if (IsPreparingShowcase)
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode)
+                    CancelShowcasePreparation("已停止录制：进入播放模式后请重新打开样例。");
+                else if (_preparationWasPainted && !EditorApplication.isUpdating && !EditorApplication.isCompiling)
+                    AdvanceShowcasePreparation();
+                return;
+            }
             if (!_playing) return;
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
@@ -235,14 +320,113 @@ namespace AbilityKit.BattleScenario.Editor
             }
             var now = EditorApplication.timeSinceStartup;
             if (now < _nextStepAt) return;
-            _index++;
+            _index = _acceptanceTimeline is { } timeline && _directPreview && _acceptance?.SkillDelivery?.FormalSkillMotion == true
+                ? NextMotionShowcaseIndex(timeline, _index)
+                : _index + 1;
             _playing = _index < FrameCount - 1;
             _nextStepAt = now + StepInterval;
             Repaint();
         }
 
+        /// <summary>
+        /// 推进一步录制；只在最终结果通过校验后，一次性安装回放并启播。
+        /// </summary>
+        internal void AdvanceShowcasePreparation()
+        {
+            var recording = _showcasePreparation;
+            if (recording == null) return;
+            try
+            {
+                if (!recording.MoveNext()) throw new InvalidOperationException("录制结束但没有生成完整回放。");
+                if (recording.Current is not { } replay) return;
+                replay.Validate();
+                SetAcceptance(replay, "本地录制 · 正式战斗候选", _acceptanceLabel, autoPreview: true, showcaseHint: ShowcaseHint);
+            }
+            catch (Exception error)
+            {
+                _acceptance = null;
+                _acceptanceTimeline = null;
+                ResetTimeline(string.Empty);
+                CancelShowcasePreparation("无法运行本地状态同步样例：" + error.Message);
+            }
+            finally { Repaint(); }
+        }
+
+        private void OnShowcaseProjectChanged() => CancelShowcasePreparation("录制期间资源发生变化，请重新打开样例。");
+
+        internal void CancelShowcasePreparation(string message)
+        {
+            EndShowcasePreparation();
+            _preparationMessage = message;
+            Repaint();
+        }
+
+        private void EndShowcasePreparation()
+        {
+            var recording = _showcasePreparation;
+            _showcasePreparation = null;
+            _preparationWasPainted = false;
+            _preparationMessage = null;
+            EditorApplication.projectChanged -= OnShowcaseProjectChanged;
+            recording?.Dispose();
+        }
+
+        /// <summary>
+        /// 技能位移的自动预览每 Tick 只停留在最终画面；旧预测仍可手动对照。
+        /// </summary>
+        internal static int NextPlaybackIndex(LocalStateSyncReplay.Timeline timeline, int current, bool publishedOnly)
+        {
+            var next = current + 1;
+            return publishedOnly && next < timeline.Frames.Count
+                ? timeline.Deliveries[timeline.Frames[next].DeliveryIndex].CheckpointFrame
+                : next;
+        }
+
+        /// <summary>
+        /// 自动播放略过长时间静止区间，但保留实际运动、交付和交付后的短观察窗口。
+        /// 手动检查不使用这个游标。
+        /// </summary>
+        internal static int NextMotionShowcaseIndex(LocalStateSyncReplay.Timeline timeline, int current)
+        {
+            const int postDeliveryPreviewTicks = 8;
+            var next = NextPlaybackIndex(timeline, current, publishedOnly: true);
+            var frames = timeline.Frames;
+            if (next >= frames.Count || frames[current].AuthorityDelivery != null || frames[next].AuthorityDelivery != null ||
+                frames[current].PredictionPose is not { } prediction || frames[current].RecordedAuthorityPose is not { } authority)
+                return next;
+
+            var nextTick = frames[next].Point.DeliveryTick;
+            foreach (var delivery in timeline.AuthorityDeliveries)
+                if (nextTick > delivery.DeliveryTick && nextTick - delivery.DeliveryTick <= postDeliveryPreviewTicks)
+                    return next;
+
+            var lastStationary = current;
+            for (var cursor = next; cursor < frames.Count; cursor = NextPlaybackIndex(timeline, cursor, publishedOnly: true))
+            {
+                var frame = frames[cursor];
+                if (frame.AuthorityDelivery != null || frame.Point.Generation != frames[current].Point.Generation ||
+                    frame.AuthorityProjectionTick != frames[current].AuthorityProjectionTick ||
+                    frame.PredictionPose?.Matches(prediction) != true || frame.RecordedAuthorityPose?.Matches(authority) != true)
+                    break;
+                lastStationary = cursor;
+            }
+            return frames[lastStationary].Point.DeliveryTick - frames[current].Point.DeliveryTick > 32 ? lastStationary : next;
+        }
+
         private void OnGUI()
         {
+            if (IsPreparingShowcase || _preparationMessage != null)
+            {
+                EditorGUILayout.LabelField(_acceptanceLabel ?? "本地样例", EditorStyles.boldLabel);
+                EditorGUILayout.HelpBox(_preparationMessage ?? "正在录制正式战斗候选。录制完成后将自动播放权威与预测轨道。",
+                    MessageType.Info);
+                if (IsPreparingShowcase)
+                {
+                    if (Event.current.type == EventType.Repaint) _preparationWasPainted = true;
+                    if (GUILayout.Button("取消录制")) CancelShowcasePreparation("已取消录制，可从样例菜单重新打开。");
+                }
+                return;
+            }
             if (_acceptance is { } replay)
             {
                 DrawAcceptanceHeader(replay);
@@ -261,7 +445,7 @@ namespace AbilityKit.BattleScenario.Editor
                 EditorGUILayout.HelpBox(replay.SkillDelivery?.Fallback != null
                     ? "离线施法降级录制。最终只采用已提交的权威截面；旧预测仅用于对照，不代表当前状态。"
                     : replay.SkillDelivery != null
-                    ? "离线技能逻辑录制。权威参考来自独立世界；重演候选追平后才切换发布轨道。不会执行技能或修改草稿。"
+                    ? "逐 Tick 检查会展示恢复和重演的诊断样本；这些中间状态不会发布到客户端画面。回放不会执行技能或修改草稿。"
                     : replay.HasPresentationTrack
                     ? "仅验收离线表现对账。权威轨道是独立逻辑世界观测，不代表本地已收到确认；不演示逻辑实体回滚。"
                     : replay.HasStepPositions
@@ -276,7 +460,11 @@ namespace AbilityKit.BattleScenario.Editor
             if (FrameCount == 0) return;
 
             if (_acceptanceTimeline is { } timeline)
+            {
                 DrawDeliveryNavigation(timeline);
+                if (_acceptance is { HasFormalRollbackStages: true, SkillDelivery: { } skill })
+                    DrawRollbackNavigation(timeline, skill);
+            }
             else
                 EditorGUILayout.LabelField("用例", _caseId);
 
@@ -306,8 +494,13 @@ namespace AbilityKit.BattleScenario.Editor
             if (target != _index) Seek(target);
             if (_acceptanceTimeline is { } current)
             {
-                DrawActorProjection(current.Frames[_index]);
-                DrawAcceptanceFrame(current.Frames[_index]);
+                var recordedFrame = current.Frames[_index];
+                if (_acceptance?.DualWorldPoseTrack == true) DrawDualWorldPoseTrack(recordedFrame);
+                else
+                {
+                    DrawActorProjection(recordedFrame);
+                    DrawAcceptanceFrame(recordedFrame);
+                }
                 return;
             }
             var frame = _frames[_index];
@@ -320,6 +513,12 @@ namespace AbilityKit.BattleScenario.Editor
 
         private void DrawDirectPreview(LocalStateSyncReplay.Timeline timeline)
         {
+            var rollback = _acceptance is { HasFormalRollbackStages: true } ? _acceptance.SkillDelivery : null;
+            var comparisonTick = timeline.Frames[_index].AuthorityDelivery?.DeliveryTick ?? rollback?.DeliveryTick;
+            var comparison = _hasRecordedActorPose && rollback != null && comparisonTick is int tick
+                ? timeline.GetPublicationPair(tick) : null;
+            if (ShowcaseHint != null)
+                EditorGUILayout.HelpBox("观察点：" + ShowcaseHint, MessageType.Info);
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
@@ -332,13 +531,61 @@ namespace AbilityKit.BattleScenario.Editor
                     }
                 }
                 GUILayout.FlexibleSpace();
+                if (rollback != null)
+                {
+                    var speed = EditorGUILayout.Popup(_speedIndex, SpeedLabels, GUILayout.Width(55));
+                    if (speed != _speedIndex)
+                    {
+                        _speedIndex = speed;
+                        _nextStepAt = EditorApplication.timeSinceStartup + StepInterval;
+                    }
+                    using (new EditorGUI.DisabledScope(_comparePublication || rollback.FormalSkillMotion))
+                        if (_hasRecordedActorPose && GUILayout.Button(_splitProjection ? "切换叠加" : "切换并排"))
+                            _splitProjection = !_splitProjection;
+                    if (comparison.HasValue && GUILayout.Button(new GUIContent(_comparePublication ? "返回回放" : "交付前后",
+                        "并排比较同一 Tick 的旧预测与已发布预测；这不是权威对照。")))
+                    {
+                        _comparePublication = !_comparePublication;
+                        _playing = false;
+                    }
+                }
                 if (GUILayout.Button("逐 Tick 检查")) { SetPreviewMode(false); return; }
             }
 
+            if (rollback != null) DrawRollbackNavigation(timeline, rollback);
+            if (rollback != null && !_comparePublication) DrawRollbackScrubber();
             var frame = timeline.Frames[_index];
+            if (_acceptance?.DualWorldPoseTrack == true)
+            {
+                DrawDualWorldPoseTrack(frame);
+                return;
+            }
             if (frame.Point.Presentation is { } sample)
             {
                 DrawProjectileLanes(frame.Point.DeliveryTick, sample);
+                return;
+            }
+            if (rollback != null)
+            {
+                if (_comparePublication && comparison is { } pair)
+                {
+                    EditorGUILayout.LabelField($"同 Tick {pair.Published.Point.DeliveryTick} · 客户端交付前后", EditorStyles.boldLabel);
+                    EditorGUILayout.LabelField("左侧：交付前的旧预测。右侧：追平后发布的预测。两侧都不是权威轨。", EditorStyles.wordWrappedLabel);
+                    if (rollback.FormalSkillMotion)
+                        EditorGUILayout.LabelField($"旧预测 {DescribeMotionPose(pair.Before.PredictionPose)} → 发布 {DescribeMotionPose(pair.Published.PredictionPose)}");
+                    if (!DrawActorProjection(pair.Published, pair.Before))
+                    {
+                        if (rollback.FormalFlight)
+                            EditorGUILayout.LabelField($"旧预测：{DescribeFlight(pair.Before.FlightPrediction)}   →   发布后：{DescribeFlight(pair.Published.FlightPrediction)}");
+                        if (!rollback.FormalSkillMotion) DrawAcceptanceFrame(pair.Published);
+                    }
+                    return;
+                }
+                var (title, detail) = DescribeRollbackFrame(frame, rollback);
+                EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(detail, EditorStyles.wordWrappedLabel);
+                DrawRollbackTickRail(timeline, frame, rollback);
+                if (!DrawActorProjection(frame)) DrawAcceptanceFrame(frame);
                 return;
             }
             var correction = _acceptance?.SkillDelivery is { Fallback: null, Steps: { Length: > 0 } } skill &&
@@ -356,16 +603,171 @@ namespace AbilityKit.BattleScenario.Editor
                 EditorGUILayout.LabelField(frame.Point.Command, EditorStyles.wordWrappedLabel);
             var rendered = DrawActorProjection(frame);
             if (!rendered) DrawAcceptanceFrame(frame);
-            else if (_acceptance?.SkillDelivery?.FormalFlight == true)
-                EditorGUILayout.LabelField("弹体标记：权威深灰 / 预测橙色", frame.Point.Command);
         }
 
-        private bool DrawActorProjection(LocalStateSyncReplay.Frame frame)
+        private void DrawRollbackScrubber()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(_index <= 0))
+                    if (GUILayout.Button(new GUIContent("◀", "上一条录制画面"), EditorStyles.miniButton, GUILayout.Width(25))) Seek(_index - 1);
+                var target = Mathf.Clamp(EditorGUILayout.IntSlider(new GUIContent("画面", "按录制顺序检查；同一交付 Tick 可包含多个回滚阶段。"),
+                    _index + 1, 1, FrameCount), 1, FrameCount) - 1;
+                if (target != _index) Seek(target);
+                using (new EditorGUI.DisabledScope(_index >= FrameCount - 1))
+                    if (GUILayout.Button(new GUIContent("▶", "下一条录制画面"), EditorStyles.miniButton, GUILayout.Width(25))) Seek(_index + 1);
+                GUILayout.Label($"/ {FrameCount}", EditorStyles.miniLabel, GUILayout.Width(38));
+            }
+        }
+
+        private static void DrawRollbackTickRail(LocalStateSyncReplay.Timeline timeline, LocalStateSyncReplay.Frame frame,
+            LocalStateSyncReplay.SkillDeliveryObservation skill)
+        {
+            var first = timeline.Frames[0].Point.DeliveryTick;
+            var last = timeline.Frames[timeline.Frames.Count - 1].Point.DeliveryTick;
+            var lead = frame.PredictionProjectionTick - frame.AuthorityProjectionTick;
+            var relation = lead > 0 ? $"预测领先 {lead} Tick" : "预测未领先";
+            EditorGUILayout.LabelField($"权威 Tick {frame.AuthorityProjectionTick}  ·  预测 Tick {frame.PredictionProjectionTick}  ·  {relation}",
+                EditorStyles.miniLabel);
+            var rect = GUILayoutUtility.GetRect(1f, 24f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+
+            var rail = new Rect(rect.x + 7f, rect.y + 6f, Mathf.Max(1f, rect.width - 14f), 13f);
+            float At(int tick) => rail.x + rail.width * Mathf.InverseLerp(first, last, tick);
+            var baseline = At(skill.AnchorTick);
+            var target = At(skill.DeliveryTick);
+            EditorGUI.DrawRect(new Rect(baseline, rail.y - 3f, target - baseline, rail.height + 6f), new Color(0.45f, 0.48f, 0.52f, 0.25f));
+            DrawTick(frame.AuthorityProjectionTick, rail.y, AuthorityColor);
+            DrawTick(frame.PredictionProjectionTick, rail.yMax - 2f, ClientColor);
+
+            void DrawTick(int tick, float y, Color color)
+            {
+                EditorGUI.DrawRect(new Rect(rail.x, y, rail.width, 1f), new Color(0.5f, 0.5f, 0.5f, 0.45f));
+                EditorGUI.DrawRect(new Rect(At(tick) - 3f, y - 3f, 6f, 7f), color);
+            }
+        }
+
+        private void DrawRollbackNavigation(LocalStateSyncReplay.Timeline timeline, LocalStateSyncReplay.SkillDeliveryObservation skill)
+        {
+            var firstTick = timeline.Frames[0].Point.DeliveryTick;
+            var current = timeline.Frames[_index];
+            var deliveryTick = current.AuthorityDelivery?.DeliveryTick ?? skill.DeliveryTick;
+            var deliveryIndex = deliveryTick - firstTick;
+            var delivery = timeline.Deliveries[deliveryIndex];
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                DrawPhase("先预测", timeline.Deliveries[skill.FirstInputTick - firstTick].CheckpointFrame,
+                    current.Point.DeliveryTick < skill.DeliveryTick ||
+                    current.Point.DeliveryTick == skill.DeliveryTick && current.Phase == LocalStateSyncReplay.FramePhase.BeforePublication);
+                DrawStage("纠偏前", LocalStateSyncReplay.FramePhase.BeforePublication);
+                if (!_directPreview)
+                {
+                    DrawStage("同 Tick 对照", LocalStateSyncReplay.FramePhase.Compare);
+                    DrawStage("恢复", LocalStateSyncReplay.FramePhase.Anchor);
+                    DrawStage("重演", LocalStateSyncReplay.FramePhase.ReplayTick);
+                }
+                DrawStage("追平后", LocalStateSyncReplay.FramePhase.Checkpoint);
+                if (deliveryIndex + 1 < timeline.Deliveries.Count)
+                    DrawPhase("继续推进", timeline.Deliveries[deliveryIndex + 1].CheckpointFrame, current.DeliveryIndex > deliveryIndex);
+            }
+            if (timeline.AuthorityDeliveries.Count > 1)
+            {
+                using var row = new EditorGUILayout.HorizontalScope();
+                EditorGUILayout.LabelField("权威交付", GUILayout.Width(64));
+                for (var ordinal = 0; ordinal < timeline.AuthorityDeliveries.Count; ordinal++)
+                {
+                    var entry = timeline.AuthorityDeliveries[ordinal];
+                    var index = entry.DeliveryTick - firstTick;
+                    DrawPhase($"第 {ordinal + 1} 次 · {entry.DeliveryTick}", timeline.Deliveries[index].FirstFrame,
+                        current.DeliveryIndex == index);
+                }
+            }
+
+            void DrawStage(string label, LocalStateSyncReplay.FramePhase phase)
+            {
+                for (var index = delivery.FirstFrame; index <= delivery.CheckpointFrame; index++)
+                    if (timeline.Frames[index].Phase == phase)
+                    {
+                        DrawPhase(label, index, current.DeliveryIndex == deliveryIndex && current.Phase == phase);
+                        break;
+                    }
+            }
+
+            void DrawPhase(string label, int index, bool active)
+            {
+                if (GUILayout.Button(active && !_comparePublication ? $"● {label}" : label, EditorStyles.miniButton)) Seek(index);
+            }
+        }
+
+        /// <summary>
+        /// 弹体预览保持固定节奏；交付 Tick 的前后两个样本共用一个 Tick 的播放时长。
+        /// </summary>
+        internal static double FlightPreviewHoldSeconds(LocalStateSyncReplay.Frame frame, int deliveryTick) =>
+            frame.Point.DeliveryTick == deliveryTick ? 0.09 : 0.18;
+
+        private static (string Title, string Detail) DescribeRollbackFrame(LocalStateSyncReplay.Frame frame,
+            LocalStateSyncReplay.SkillDeliveryObservation skill)
+        {
+            var tick = frame.Point.DeliveryTick;
+            var entry = frame.AuthorityDelivery;
+            var anchorTick = entry?.AnchorTick ?? skill.AnchorTick;
+            if (frame.Phase == LocalStateSyncReplay.FramePhase.Checkpoint && tick == skill.DeliveryTick && skill.FormalFlight)
+            {
+                var prior = frame.Point.Skill?.OldPrediction.Flight;
+                var published = frame.FlightPrediction;
+                if (prior != null && published == null && frame.FlightAuthority == null)
+                    return ($"误生弹体已撤销 · Tick {tick}", "权威没有该弹体；追平后的预测也不再显示它。");
+                if (prior == null && frame.FlightAuthority != null && published != null)
+                    return ($"在途弹体已恢复 · Tick {tick}", "右轨在追平后的位置恢复弹体，不从发射点重播。");
+                if (prior != null && published != null)
+                {
+                    if (prior.Matches(published))
+                        return ($"预测吻合 · Tick {tick}", "左轨收到权威弹体；右轨保持当前样本并继续飞行。");
+                    if (prior.ActorId == published.ActorId && prior.EntityVersion == published.EntityVersion &&
+                        prior.ProjectileId == published.ProjectileId &&
+                        (prior.X != published.X || prior.Y != published.Y || prior.Z != published.Z))
+                        return ($"位置已纠正 · Tick {tick}", "右轨直接从追平后的位置继续飞行，不显示中间回退。");
+                }
+            }
+            return frame.Phase switch
+            {
+                LocalStateSyncReplay.FramePhase.BeforePublication => ($"旧预测 · Tick {tick}",
+                    $"纠偏前的客户端画面；权威投影仍停在 Tick {frame.AuthorityProjectionTick}。"),
+                LocalStateSyncReplay.FramePhase.Compare => ($"同 Tick 对照 · Tick {anchorTick}",
+                    $"Tick {tick} 收到迟到截面。将截面与同一 Tick 的历史预测对照：" +
+                    (frame.SkillReference!.Skill!.Authority.Matches(frame.SkillReference.Skill.OldPrediction) ? "录制状态一致。" : "录制状态不同。")),
+                LocalStateSyncReplay.FramePhase.Anchor => ($"恢复权威基线 · Tick {tick} → {anchorTick}",
+                    "候选从提交的截面起步；此处展示恢复结果，还没有切换客户端画面。"),
+                LocalStateSyncReplay.FramePhase.ReplayTick => ($"重演候选 · Tick {frame.PredictionProjectionTick} / {tick}",
+                    GetReplayedInput(frame, skill) is long sequence
+                        ? $"在原 Tick 重演待确认输入 #{sequence}；候选尚未发布。"
+                        : $"推进候选世界；权威保持在 Tick {frame.AuthorityProjectionTick}，候选尚未发布。"),
+                _ when entry != null && frame.Point.Skill!.OldPrediction.Matches(frame.Point.Skill.Published) =>
+                    ($"预测连续 · Tick {tick}", $"左轨已提交 Tick {anchorTick}；右轨在同一 Tick 接续，观测未变。"),
+                _ when entry != null => ($"纠正后发布 · Tick {tick}",
+                    "右轨直接显示当前 Tick 的发布结果，不倒回左轨的权威锚点。"),
+                _ when tick > skill.DeliveryTick => ($"继续推进 · Tick {tick}",
+                    $"从已发布的候选继续预测；权威投影读取最近一次提交（Tick {frame.AuthorityProjectionTick}）。"),
+                _ => ($"本地预测 · Tick {tick}", "权威截面尚未交付；客户端照常驱动本地战斗世界。"),
+            };
+        }
+
+        private void DrawDualWorldPoseTrack(LocalStateSyncReplay.Frame frame)
+        {
+            EditorGUILayout.LabelField(frame.Point.Command, EditorStyles.boldLabel);
+            if (DrawActorProjection(frame)) return;
+            EditorGUILayout.LabelField($"权威参考 · Tick {frame.Point.DeliveryTick}：{DescribeMotionPose(frame.RecordedAuthorityPose)}");
+            EditorGUILayout.LabelField($"客户端已提交 · Tick {frame.Point.AppliedTick}");
+            EditorGUILayout.LabelField(frame.PredictionPose == null ? "未发布预测 · 只看权威参考" :
+                $"已发布预测 · Tick {frame.PredictionProjectionTick}：{DescribeMotionPose(frame.PredictionPose)}");
+        }
+
+        private bool DrawActorProjection(LocalStateSyncReplay.Frame frame, LocalStateSyncReplay.Frame? beforePublication = null)
         {
             if (!_hasRecordedActorPose || _acceptance?.ActorModelId is not int modelId ||
                 BattleScenarioEditorIntegration.CreateActorReplayPreview is not { } createPreview) return false;
 
-            var show = _directPreview || EditorGUILayout.ToggleLeft("3D 双投影对照（仅角色）", _showActorProjection);
+            var show = _directPreview || EditorGUILayout.ToggleLeft("3D 双投影对照", _showActorProjection);
             if (!show)
             {
                 if (_showActorProjection) CloseActorProjection();
@@ -386,32 +788,200 @@ namespace AbilityKit.BattleScenario.Editor
                 return false;
             }
 
+            var needsPair = _acceptance?.DualWorldPoseTrack == true ||
+                (_directPreview && (_splitProjection || beforePublication.HasValue || _acceptance?.SkillDelivery?.FormalSkillMotion == true));
+            if (needsPair && !_attemptedAuthorityProjection)
+            {
+                _attemptedAuthorityProjection = true;
+                try { _authorityActorProjection = createPreview(modelId); }
+                catch (Exception error) { Debug.LogWarning($"[BattleScenario] 权威并排投影初始化失败：{error.Message}"); }
+            }
+            if (needsPair && _authorityActorProjection is { } authorityPreview)
+            {
+                DrawSplitProjection(authorityPreview, _actorProjection, _acceptance!, frame, beforePublication);
+                return true;
+            }
+            if (_acceptance?.DualWorldPoseTrack == true)
+            {
+                EditorGUILayout.HelpBox("未能创建第二个模型投影；以下仍分别显示两条录制轨。", MessageType.Info);
+                return false;
+            }
+            if (beforePublication.HasValue) return false;
+
             var authority = ToUnityPose(frame.AuthorityProjectionPose);
             var prediction = ToUnityPose(frame.PredictionPose);
             var overlapping = frame.SharesAnchorPose || (authority is Pose authorityPose && prediction is Pose predictionPose &&
                 (authorityPose.position - predictionPose.position).sqrMagnitude < 0.000001f);
-            var predictionLabel = frame.Phase switch
-            {
-                LocalStateSyncReplay.FramePhase.Compare or LocalStateSyncReplay.FramePhase.BeforePublication => "旧预测",
-                LocalStateSyncReplay.FramePhase.Anchor or LocalStateSyncReplay.FramePhase.ReplayTick => "重演候选",
-                _ => "预测",
-            };
-            var authorityLabel = frame.Point.HasUndeliveredAuthorityReference ? "参考，未交付" : "已交付";
-            EditorGUILayout.LabelField(overlapping ? "两路位置重合 · 仅绘制原色" :
+            var predictionLabel = DescribePredictionTrack(frame, _acceptance?.SkillDelivery);
+            var authorityLabel = frame.Point.HasUndeliveredAuthorityReference ? "参考，未交付" : $"已提交 Tick {frame.AuthorityProjectionTick}";
+            EditorGUILayout.LabelField(overlapping ? "角色位置重合 · 仅绘制原色角色" :
                 $"权威（深灰）：{(authority.HasValue ? authorityLabel : "无样本")}   {predictionLabel}（原色）：{(prediction.HasValue ? "有样本" : "无样本")}");
+            if (_acceptance?.SkillDelivery?.PreviewCastSkillId != null)
+                EditorGUILayout.LabelField(frame.PredictionCastElapsedMs is int elapsed
+                    ? $"{predictionLabel} · 施法前摇 {elapsed} ms"
+                    : "当前轨道无进行中的施法 · 未播放发射或命中");
+            if (_acceptance?.SkillDelivery?.PreviewFlightTemplateId != null)
+            {
+                var authorityFlightLabel = frame.FlightAuthority == null ? "无弹体" :
+                    FlightPositionsOverlap(frame) ? "与预测重合" : "飞行中";
+                EditorGUILayout.LabelField($"权威（弱化） Tick {frame.AuthorityProjectionTick}：{authorityFlightLabel}　|　" +
+                    $"{predictionLabel}（原色） Tick {frame.PredictionProjectionTick}：{(frame.FlightPrediction == null ? "无弹体" : "飞行中")}");
+            }
             var rect = GUILayoutUtility.GetRect(100f, _directPreview ? 285f : 188f,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(_directPreview));
             if (Event.current.type == EventType.Repaint)
             {
-                if (_actorProjection is IFlightReplayPreview flight)
-                    flight.SetFlightPositions(ToFlightPosition(frame.FlightAuthority), ToFlightPosition(frame.FlightPrediction));
+                if (_actorProjection is IFlightReplayPreview flight && _acceptance is { } replay)
+                    ApplyFlightProjection(flight, frame, replay.SkillDelivery?.PreviewFlightTemplateId, replay.TickRate);
+                ApplyCastProjection(_actorProjection, frame, _acceptance?.SkillDelivery);
                 _actorProjection.Draw(rect, _recordedBounds, overlapping ? null : authority, prediction);
             }
             return true;
         }
 
+        private static string DescribePredictionTrack(LocalStateSyncReplay.Frame frame, LocalStateSyncReplay.SkillDeliveryObservation? skill) =>
+            frame.Phase switch
+            {
+                LocalStateSyncReplay.FramePhase.Compare => "同 Tick 历史预测",
+                LocalStateSyncReplay.FramePhase.BeforePublication => "旧预测",
+                LocalStateSyncReplay.FramePhase.Anchor or LocalStateSyncReplay.FramePhase.ReplayTick => "候选 · 未发布",
+                _ when skill != null && frame.Point.DeliveryTick < skill.DeliveryTick => "本地预测",
+                _ => "已发布预测",
+            };
+
+        private void DrawSplitProjection(IActorReplayPreview leftPreview, IActorReplayPreview rightPreview,
+            LocalStateSyncReplay replay, LocalStateSyncReplay.Frame frame, LocalStateSyncReplay.Frame? beforePublication)
+        {
+            var skill = replay.SkillDelivery;
+            var sight = GUILayoutUtility.GetRect(100f, 224f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            if (Event.current.type != EventType.Repaint) return;
+
+            const float gap = 6f, header = 39f;
+            var width = (sight.width - gap) / 2f;
+            var left = new Rect(sight.x, sight.y + header, width, sight.height - header);
+            var right = new Rect(left.xMax + gap, left.y, left.width, left.height);
+            var predictionTitle = replay.DualWorldPoseTrack && frame.PredictionPose == null ? "未发布预测" :
+                $"{DescribePredictionTrack(frame, skill)}  ·  Tick {frame.PredictionProjectionTick}";
+            DrawHeader(right, predictionTitle,
+                replay.DualWorldPoseTrack && frame.PredictionPose == null ? "方向观测超期 · 只看权威" : ClientDetail(frame), ClientColor);
+            if (beforePublication is { } before)
+            {
+                DrawHeader(left, $"旧预测  ·  Tick {before.PredictionProjectionTick}", ClientDetail(before), ClientColor);
+                DrawPublicationComparison(leftPreview, rightPreview, left, right, _recordedBounds, replay, before, frame);
+            }
+            else
+            {
+                if (replay.DualWorldPoseTrack)
+                    DrawHeader(left, $"权威参考 · Tick {frame.Point.DeliveryTick}",
+                        $"客户端已提交：Tick {frame.Point.AppliedTick}", AuthorityColor);
+                else
+                    DrawHeader(left, $"已提交权威  ·  Tick {frame.AuthorityProjectionTick}",
+                        skill?.FormalFlight == true ? DescribeFlight(frame.FlightAuthority) :
+                        skill?.FormalSkillMotion == true ? DescribeMotionPose(frame.RecordedAuthorityPose) : "仅显示已提交姿态", AuthorityColor);
+                DrawSplitTracks(leftPreview, rightPreview, left, right, _recordedBounds, replay, frame);
+            }
+            string ClientDetail(LocalStateSyncReplay.Frame sample) => skill?.FormalFlight == true ? DescribeFlight(sample.FlightPrediction) :
+                skill?.FormalSkillMotion == true || replay.DualWorldPoseTrack ? DescribeMotionPose(sample.PredictionPose) :
+                sample.PredictionCastElapsedMs is int elapsed ? $"施法前摇 {elapsed} ms" : "无进行中的前摇";
+
+            void DrawHeader(Rect pane, string title, string detail, Color color)
+            {
+                EditorGUI.DrawRect(new Rect(pane.x, sight.y, pane.width, 2f), color);
+                GUI.Label(new Rect(pane.x + 5f, sight.y + 4f, pane.width - 10f, 18f), title, EditorStyles.boldLabel);
+                GUI.Label(new Rect(pane.x + 5f, sight.y + 21f, pane.width - 10f, 16f), detail, EditorStyles.miniLabel);
+            }
+        }
+
+        private static string DescribeFlight(LocalStateSyncReplay.FlightSample? flight) => flight == null ? "无弹体" : "弹体在途";
+
+        private static string DescribeMotionPose(LocalStateSyncReplay.ActorPose? pose) => ToUnityPose(pose) is Pose observed
+            ? $"X {observed.position.x:0.00} / Z {observed.position.z:0.00} · 朝向 {observed.rotation.eulerAngles.y:0.#}°"
+            : "无姿态样本";
+
+        /// <summary>
+        /// 独立绘制两条轨道，使同位置的录制样本也能比较。两台预览相机使用同一录制范围。
+        /// </summary>
+        internal static void DrawSplitTracks(IActorReplayPreview authority, IActorReplayPreview client,
+            Rect authorityRect, Rect clientRect, Bounds recordedBounds, LocalStateSyncReplay replay, LocalStateSyncReplay.Frame frame)
+        {
+            var skill = replay.SkillDelivery;
+            if (authority is IFlightReplayPreview authorityFlight)
+                ApplyFlightProjection(authorityFlight, frame, skill?.PreviewFlightTemplateId, replay.TickRate, FlightTrack.Authority);
+            authority.Draw(authorityRect, recordedBounds, ToUnityPose(frame.RecordedAuthorityPose), null);
+            DrawClientTrack(client, clientRect, recordedBounds, replay, frame);
+        }
+
+        /// <summary>
+        /// 比较同 Tick 的两份客户端录制。两侧均按预测轨取样，不能借用权威弹体或姿态。
+        /// </summary>
+        internal static void DrawPublicationComparison(IActorReplayPreview beforePreview, IActorReplayPreview publishedPreview,
+            Rect beforeRect, Rect publishedRect, Bounds recordedBounds, LocalStateSyncReplay replay,
+            LocalStateSyncReplay.Frame before, LocalStateSyncReplay.Frame published)
+        {
+            DrawClientTrack(beforePreview, beforeRect, recordedBounds, replay, before);
+            DrawClientTrack(publishedPreview, publishedRect, recordedBounds, replay, published);
+        }
+
+        private static void DrawClientTrack(IActorReplayPreview client, Rect clientRect, Bounds recordedBounds,
+            LocalStateSyncReplay replay, LocalStateSyncReplay.Frame frame)
+        {
+            var skill = replay.SkillDelivery;
+            if (client is IFlightReplayPreview clientFlight)
+                ApplyFlightProjection(clientFlight, frame, skill?.PreviewFlightTemplateId, replay.TickRate, FlightTrack.Client);
+            ApplyCastProjection(client, frame, skill);
+            client.Draw(clientRect, recordedBounds, null, ToUnityPose(frame.PredictionPose));
+        }
+
+        private static void ApplyCastProjection(IActorReplayPreview preview, LocalStateSyncReplay.Frame frame,
+            LocalStateSyncReplay.SkillDeliveryObservation? skill)
+        {
+            if (skill?.PreviewCastSkillId is not int skillId) return;
+            if (preview is ICastActionReplayPreview action && skill.PreviewCastingPath is { } path)
+                action.SetPredictedCast(skillId, frame.PredictionCastElapsedMs, path);
+            else if (preview is ICastReplayPreview cast)
+                cast.SetPredictedCast(skillId, frame.PredictionCastElapsedMs);
+        }
+
+        internal enum FlightTrack { Overlay, Authority, Client }
+
         private static Vector3? ToFlightPosition(LocalStateSyncReplay.FlightSample? sample) => sample == null ? null :
             new Vector3(sample.X, sample.Y, sample.Z) * 0.001f;
+
+        internal static void ApplyFlightProjection(IFlightReplayPreview preview, LocalStateSyncReplay.Frame frame,
+            int? templateId, int tickRate, FlightTrack track = FlightTrack.Overlay)
+        {
+            var authority = track == FlightTrack.Client ? null : frame.FlightAuthority;
+            var prediction = track == FlightTrack.Authority ? null : frame.FlightPrediction;
+            var overlapping = track == FlightTrack.Overlay && FlightPositionsOverlap(frame);
+            var hasAuthorityEffect = false;
+            var hasPredictionEffect = false;
+            if (preview is IFlightEffectReplayPreview effect)
+            {
+                var predictionPose = templateId.HasValue ? ToFlightEffectPose(prediction) : null;
+                hasPredictionEffect = effect.SetPredictedFlightEffect(templateId ?? 0, predictionPose,
+                    FlightEffectAgeSeconds(prediction, tickRate));
+                if (preview is IDualFlightEffectReplayPreview dual)
+                {
+                    var authorityPose = templateId.HasValue && !overlapping ? ToFlightEffectPose(authority) : null;
+                    hasAuthorityEffect = dual.SetAuthorityFlightEffect(templateId ?? 0, authorityPose,
+                        FlightEffectAgeSeconds(authority, tickRate));
+                    if (overlapping && hasPredictionEffect) authority = null;
+                }
+            }
+            preview.SetFlightPositions(hasAuthorityEffect ? null : ToFlightPosition(authority),
+                hasPredictionEffect ? null : ToFlightPosition(prediction));
+        }
+
+        private static bool FlightPositionsOverlap(LocalStateSyncReplay.Frame frame) =>
+            frame.FlightAuthority is { } authority && frame.FlightPrediction is { } prediction &&
+            authority.X == prediction.X && authority.Y == prediction.Y && authority.Z == prediction.Z;
+
+        private static Pose? ToFlightEffectPose(LocalStateSyncReplay.FlightSample? sample) =>
+            sample?.PreviewYawMilliradians is int yaw && sample.PreviewAgeTicks.HasValue && ToFlightPosition(sample) is Vector3 position
+                ? new Pose(position, Quaternion.Euler(0f, yaw * (Mathf.Rad2Deg / 1000f), 0f)) : null;
+
+        private static float FlightEffectAgeSeconds(LocalStateSyncReplay.FlightSample? sample, int tickRate) =>
+            tickRate > 0 ? (float)(sample?.PreviewAgeTicks ?? 0) / tickRate : 0f;
 
         private static Pose? ToUnityPose(LocalStateSyncReplay.ActorPose? pose) => pose == null ? null :
             new Pose(new Vector3(pose.X, pose.Y, pose.Z), new Quaternion(pose.Qx, pose.Qy, pose.Qz, pose.Qw));
@@ -519,27 +1089,37 @@ namespace AbilityKit.BattleScenario.Editor
             }
         }
 
-        private static string DescribeSkillTick(LocalStateSyncReplay.SkillDeliveryObservation skill, int tick)
+        private static string DescribeSkillTick(LocalStateSyncReplay.SkillDeliveryObservation skill, int tick,
+            LocalStateSyncReplay.SkillAuthorityDelivery? entry = null)
         {
+            if (entry != null && tick != skill.DeliveryTick) return "收到后续权威结果";
             if (tick == skill.FirstInputTick) return skill.FormalWindup ? "施法按键 · 初次预测" : $"{skill.PrimaryLabel} · 初次预测";
             if (tick == skill.AnchorTick) return "后续权威截面对应 Tick";
-            if (skill.FormalMovement && tick == skill.InputTick) return "移动转向 · 待确认输入";
-            if (!skill.FormalWindup && tick == skill.InputTick) return $"{skill.SecondaryLabel} · 待确认输入";
+            if (tick == skill.InputTick && skill.InputTick > skill.AnchorTick) return $"{skill.PendingInputDisplay} · 待确认输入";
             if (tick == skill.DeliveryTick) return skill.Fallback != null ? "采用权威截面（不重演）" : "收到权威结果";
             return tick < skill.DeliveryTick ? "本地预测" : "发布后观测";
         }
+
+        /// <summary>
+        /// 优先展示步骤中记录的实际输入；仅首交付的旧录像可用原字段补足。
+        /// </summary>
+        private static long? GetReplayedInput(LocalStateSyncReplay.Frame frame, LocalStateSyncReplay.SkillDeliveryObservation skill) =>
+            frame.SkillStep?.InputSequence ?? (frame.Point.DeliveryTick == skill.DeliveryTick &&
+                frame.SkillStep?.Tick == skill.InputTick ? skill.ReplayedSequence : null);
 
         private static void DrawSkillFrame(LocalStateSyncReplay.Frame frame, LocalStateSyncReplay.SkillDeliveryObservation skill)
         {
             var displayPoint = frame.SkillReference ?? frame.Point;
             var observation = displayPoint.Skill!;
-            var corrected = skill.Steps.Length > 0;
             var matches = observation.Authority.Matches(observation.OldPrediction);
             var fallback = frame.Point.DeliveryTick == skill.DeliveryTick ? skill.Fallback : null;
+            var entry = frame.AuthorityDelivery;
+            var anchorTick = entry?.AnchorTick ?? skill.AnchorTick;
             var title = frame.Phase switch
             {
-                LocalStateSyncReplay.FramePhase.Compare => $"同 Tick {skill.AnchorTick} 对照 · {(matches ? "观测匹配" : "观测不匹配")}",
-                LocalStateSyncReplay.FramePhase.Anchor => $"回到权威基线 · Tick {skill.AnchorTick}",
+                LocalStateSyncReplay.FramePhase.BeforePublication => "纠偏前的旧预测",
+                LocalStateSyncReplay.FramePhase.Compare => $"同 Tick {anchorTick} 对照 · {(matches ? "观测匹配" : "观测不匹配")}",
+                LocalStateSyncReplay.FramePhase.Anchor => $"回到权威基线 · Tick {anchorTick}",
                 LocalStateSyncReplay.FramePhase.ReplayTick => $"重演 Tick {displayPoint.DeliveryTick} · 候选未发布",
                 _ when fallback != null => fallback.Reason switch
                 {
@@ -547,15 +1127,15 @@ namespace AbilityKit.BattleScenario.Editor
                     LocalStateSyncReplay.SkillReplayCase.MissingProof => "缺终结证明 · 不重演",
                     _ => "会话换代 · 忽略旧代交付",
                 },
-                _ when frame.Point.DeliveryTick == skill.DeliveryTick => corrected ? "追平并发布" : "权威确认 · 保留原预测",
+                _ when entry != null => observation.OldPrediction.Matches(observation.Published) ? "权威交付 · 预测连续" : "权威交付 · 发布纠正",
                 _ when skill.CastEconomy && frame.Point.DeliveryTick > skill.DeliveryTick => "接管后的预测 Tick",
                 _ => DescribeSkillTick(skill, displayPoint.DeliveryTick),
             };
             EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-            DrawDetail("观测 / 交付 Tick", $"{displayPoint.DeliveryTick} / {skill.DeliveryTick}");
+            DrawDetail("观测 / 交付 Tick", $"{displayPoint.DeliveryTick} / {(entry is null ? "—" : entry.DeliveryTick.ToString())}");
             if (skill.FormalBattleCandidate)
             {
-                DrawDetail("实际提交的权威 Tick", frame.Point.AppliedTick.ToString());
+                DrawDetail("权威投影 Tick", frame.AuthorityProjectionTick.ToString());
                 if (frame.Phase == LocalStateSyncReplay.FramePhase.Compare && matches)
                     DrawDetail("恢复策略", "法力和冷却一致仍构建候选；不据此复用旧世界");
             }
@@ -568,15 +1148,14 @@ namespace AbilityKit.BattleScenario.Editor
                 if (skill.TerminalThroughSequence > 0)
                     DrawDetail("已终结前缀", $"#{skill.TerminalThroughSequence}");
             }
-            else if (frame.Point.DeliveryTick == skill.DeliveryTick)
-                DrawDetail("终结前缀 / 待确认", skill.FormalWindup && !skill.FormalMovement ? $"#{skill.TerminalThroughSequence} / 无" :
-                    $"#{skill.TerminalThroughSequence} / #{skill.PendingSequence}");
+            else if (entry != null && frame.Phase != LocalStateSyncReplay.FramePhase.BeforePublication)
+                DrawDetail("终结前缀 / 待确认", $"{(entry.TerminalThroughSequence == 0 ? "无" : $"#{entry.TerminalThroughSequence}")} / {entry.PendingCount} 条");
             if (!skill.FormalWindup && displayPoint.DeliveryTick == skill.InputTick)
-                DrawDetail("旧预测的待确认输入", FormatSkillInputOutcome(skill.OldInputRejectCode, "已在旧预测中执行"));
-            if (frame.SkillStep is { } inputStep && inputStep.Tick == skill.InputTick)
+                DrawDetail("旧预测的待确认输入", FormatSkillInputOutcome(skill.OldInputRejectCode, "旧预测已处理该输入"));
+            if (frame.SkillStep is { } inputStep && GetReplayedInput(frame, skill) is long sequence)
             {
-                DrawDetail("候选输入", $"按原 Tick 重演 #{skill.ReplayedSequence}（{(skill.FormalMovement ? "移动转向" : skill.SecondaryLabel)}）");
-                if (skill.CastEconomy && !skill.FormalMovement)
+                DrawDetail("候选输入", $"按原 Tick 重演 #{sequence}");
+                if (skill.CastEconomy && (!skill.FormalMovement || skill.PendingInputLabel != null))
                     DrawDetail("候选输入结果", FormatSkillInputOutcome(inputStep.InputRejection, "通过冷却检查并执行"));
             }
             else if (skill.FormalBattleCandidate && frame.SkillStep != null)
@@ -592,7 +1171,7 @@ namespace AbilityKit.BattleScenario.Editor
                     GUILayout.Label("法力", EditorStyles.miniBoldLabel, GUILayout.Width(65));
                     GUILayout.Label(skill.FormalBattleCandidate ? skill.PrimaryLabel : "冷却结束（ms）", EditorStyles.miniBoldLabel, GUILayout.Width(106));
                     GUILayout.Label(skill.FormalBattleCandidate ? skill.SecondaryLabel : "前摇已推进", EditorStyles.miniBoldLabel, GUILayout.Width(85));
-                    if (skill.FormalMovement) GUILayout.Label("位置（X, Z）", EditorStyles.miniBoldLabel);
+                    if (skill.RecordsActorPosition && !skill.FormalFlight) GUILayout.Label("位置（X, Z）", EditorStyles.miniBoldLabel);
                 }
                 else
                 {
@@ -605,7 +1184,8 @@ namespace AbilityKit.BattleScenario.Editor
             if (fallback != null)
                 DrawSkillRow("已采用的权威截面", observation.Published, skill);
             else
-                DrawSkillRow(frame.Phase is LocalStateSyncReplay.FramePhase.Anchor ? "权威基线" : "权威参考", observation.Authority, skill);
+                DrawSkillRow(frame.Phase is LocalStateSyncReplay.FramePhase.Anchor ? "权威基线" :
+                    skill.FormalSkillMotion ? "同 Tick 权威参考（诊断）" : "权威参考", observation.Authority, skill);
             if (frame.Phase != LocalStateSyncReplay.FramePhase.Anchor && (!skill.CastEconomy || displayPoint.DeliveryTick <= skill.DeliveryTick))
                 DrawSkillRow("旧预测", observation.OldPrediction, skill);
             if (frame.SkillStep is { } step)
@@ -614,6 +1194,7 @@ namespace AbilityKit.BattleScenario.Editor
                 DrawSkillRow("实际发布", observation.Published, skill);
             EditorGUILayout.LabelField(skill.FormalMovement ? "移动方向在空 Tick 保持；权威投影不随候选追平推进。" :
                 skill.FormalWindup ? "已终结的按键不重发；— 表示施法已结束或尚未开始。" :
+                skill.FormalFlight ? "弹体只验证飞行、恢复与移除，不验证命中或伤害。" :
                 skill.FormalBattleCandidate ? "冷却为绝对结束时刻（ms）；此样例不恢复伤害或在途效果。" :
                 skill.CastProgressOnly ? "— 表示没有进行中的施法；此样例不观测战斗数值。" :
                 skill.CastEconomy ? "冷却是绝对结束时刻，不是剩余时间；— 表示没有冷却或进行中的施法。" :
@@ -633,7 +1214,8 @@ namespace AbilityKit.BattleScenario.Editor
                 {
                     GUILayout.Label($"{state.ManaRaw / rawPerUnit:0.##}", GUILayout.Width(65));
                     GUILayout.Label(FormatCooldown(state.PrimaryCooldownEndMs), GUILayout.Width(106));
-                    if (skill.FormalBattleCandidate && !skill.FormalWindup && !skill.FormalMovement)
+                    if (skill.FormalBattleCandidate && !skill.FormalWindup && !skill.FormalMovement && !skill.FormalSkillMotion &&
+                        skill.PreviewCastSkillId == null)
                     {
                         GUILayout.Label(FormatCooldown(state.SecondaryCooldownEndMs), GUILayout.Width(85));
                         return;
@@ -642,7 +1224,7 @@ namespace AbilityKit.BattleScenario.Editor
                 if (skill.CastProgressOnly || skill.CastEconomy)
                 {
                     GUILayout.Label(state.CastElapsedMs is int elapsed ? $"{elapsed} ms" : "—", GUILayout.Width(85));
-                    if (skill.FormalMovement) GUILayout.Label($"({state.PositionX:0.###}, {state.PositionZ:0.###})");
+                    if (skill.RecordsActorPosition && !skill.FormalFlight) GUILayout.Label($"({state.PositionX:0.###}, {state.PositionZ:0.###})");
                     return;
                 }
                 GUILayout.Label($"{state.ManaRaw / rawPerUnit:0.##}", GUILayout.Width(65));
@@ -786,6 +1368,7 @@ namespace AbilityKit.BattleScenario.Editor
         {
             _index = target;
             _playing = false;
+            _comparePublication = false;
             Repaint();
         }
 

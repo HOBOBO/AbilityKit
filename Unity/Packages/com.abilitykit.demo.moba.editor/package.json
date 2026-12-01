@@ -8,8 +8,10 @@
   "dependencies": {
     "com.abilitykit.base.editor": "0.1.0",
     "com.abilitykit.ability": "0.1.0",
+    "com.abilitykit.actioneditor.impl": "0.1.0",
     "com.abilitykit.actionschema": "0.1.0",
     "com.abilitykit.diagnostics": "0.1.0",
+    "com.abilitykit.combat.motion": "0.1.0",
     "com.abilitykit.combat.navigation": "0.1.0",
     "com.abilitykit.continuous": "0.1.0",
     "com.abilitykit.demo.moba.host": "0.0.1",
@@ -29,6 +31,7 @@
     "com.abilitykit.host": "0.1.0",
     "com.abilitykit.hotreload": "0.1.0",
     "com.abilitykit.hfsm": "0.1.0",
-    "com.abilitykit.hfsm.core": "0.1.0"
+    "com.abilitykit.hfsm.core": "0.1.0",
+    "com.abilitykit.thirdparty.actioneditor": "0.0.1"
   }
 }

@@ -86,7 +86,8 @@
       30010001,
       30010002,
       30010003,
-      30010004
+      30010004,
+      30010015
     ]
   },
   {
@@ -109,8 +110,10 @@
       30020010
     ],
     "CooldownMs": 0,
-    "Name": "Jinx - Switcheroo mode candidates",
-    "TriggerIds": []
+    "Name": "Jinx - Get Excited and Switcheroo mode candidates",
+    "TriggerIds": [
+      30020020
+    ]
   },
   {
     "Id": 30040000,

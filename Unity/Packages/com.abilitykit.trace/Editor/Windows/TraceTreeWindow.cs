@@ -20,7 +20,7 @@ namespace AbilityKit.Trace.Editor.Windows
         private Vector2 _detailScroll;
         private TraceRootViewData _selectedItem;
 
-        [MenuItem("Window/AbilityKit/Trace Tree")]
+        [MenuItem("Window/AbilityKit/追踪树")]
         public static void ShowWindow()
         {
             var window = GetWindow<TraceTreeWindow>();

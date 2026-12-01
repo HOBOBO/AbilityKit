@@ -257,13 +257,21 @@ namespace AbilityKit.Demo.Moba.Services
                 return MobaSkillInputHandleResult.Accepted("skill.input.running.recast");
             }
 
-            if (_runnerRegistry.TryUpdateRunningInput(actorId, evt.Slot, in evt.AimPos, in evt.AimDir, evt.TargetActorId))
+            if (!IsNewAttackDuringRecovery(actorId, evt.Slot) &&
+                _runnerRegistry.TryUpdateRunningInput(actorId, evt.Slot, in evt.AimPos, in evt.AimDir, evt.TargetActorId))
             {
                 return MobaSkillInputHandleResult.Accepted("skill.input.running.updated");
             }
 
             return TryStartCastFromInput(actorId, in evt, diagnosticCommandId, in summonInputIdentity);
         }
+
+        private bool IsNewAttackDuringRecovery(int actorId, int slot) =>
+            _runnerRegistry.TryGetRunner(actorId, out var runner) && runner.HasNormalRecoveryInSlot(slot) &&
+            _loadout.TryGetSkillId(actorId, slot, out var skillId) &&
+            _services.TryResolve<MobaConfigDatabase>(out var configs) && configs.TryGetSkill(skillId, out var skill) &&
+            skill.SkillType == SkillType.NormalAttack && configs.TryGetSkillFlow(skill.CastFlowId, out var flow) &&
+            flow.BasicAttack != null;
 
         private MobaSkillInputHandleResult HandleHoldInput(int actorId, in SkillInputEvent evt)
         {
@@ -685,6 +693,19 @@ namespace AbilityKit.Demo.Moba.Services
             // check. Keep death-casting permission/deadline checks below active.
             var mask = admission ? skill.ExecutionBlockedResultMask : 0UL;
             return combatRules.CanCastSkill(actorId, mask, skillId, admission, permissionAdvanceSeconds);
+        }
+
+        /// <summary>
+        /// 查询按当前槽位的生效技能和默认施法策略启动新实例时，是否与已在途的施法冲突。
+        /// 不创建、取消或推进施法；不检查冷却、战斗门禁、目标和资源，也不描述对已有实例的输入。
+        /// </summary>
+        public bool HasCastStartConflict(int actorId, int slot)
+        {
+            if (!_runnerRegistry.TryGetRunner(actorId, out var runner) || !runner.HasRunning ||
+                !_loadout.TryGetSkillId(actorId, slot, out var skillId)) return false;
+
+            var policy = _policyResolver.Resolve(skillId, _castPolicy);
+            return runner.HasStartConflict(_services, skillId, slot, in policy);
         }
 
         public bool TryGetRunningBySlot(int actorId, int slot, out SkillPipelineRunner.RunningSnapshot snapshot)

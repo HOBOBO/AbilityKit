@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "caseId": "gragas-e-q-clear",
-  "displayName": "预测回滚前置：古拉加斯 E 落空，接 Q",
+  "displayName": "预测回滚前置：古拉加斯 E 落空后接 Q",
   "tags": ["prediction-prerequisite", "gragas", "veigar"],
   "sections": {
     "settings": [

@@ -15,7 +15,7 @@ Editor 不替换 `PipelineRuntime.Registry` 或 `TraceRecorder`。业务运行�
 
 ## 2. 打开窗口
 
-1. 打开 `Window/AbilityKit/Pipeline Runtime Debugger`。
+1. 打开 `Window/AbilityKit/流水线运行时调试器`。
 2. 进入 Play Mode 并启动任意 `AbilityPipeline<TCtx>` run。
 3. 左侧选择运行实例，右侧查看 Overview、Phases、Trace 和 Context。
 
@@ -187,7 +187,7 @@ Context 页以 `Field | Start | Current` 展示运行开始与当前/结束快�
 |---|---|
 | `Runtime/Debug/PipelineDebugHooks.cs` | Runtime 到观察者的安全通知入口 |
 | `Runtime/Debug/PipelineRunDebugData.cs` | 开始/结束数据和阶段结构协议 |
-| `Runtime/Interface/IPipelineRunControl.cs` | 非泛型运行控制面 |
+| `Runtime/Core/Pipeline/IPipelineRunControl.cs` | 非泛型运行控制面 |
 | `Editor/PipelineEditorInitializer.cs` | 安装和卸载 Editor 观察者 |
 | `Editor/Debug/EditorPipelineRegistry.cs` | 活跃运行、历史、Context 和 Trace 存储 |
 | `Editor/Debug/PipelineRuntimeDebuggerWindow.cs` | 调试窗口 |

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 3, "caseId": "gragas-q-frame-enemy-detonation", "displayName": "敌方古拉加斯 Q：纠正后移除酒桶",
+  "tags": ["skill-presentation", "gragas", "frame-rollback-preview", "frame-rollback-live", "frame-rollback-compare-projectile-lifecycle"],
+  "sections": {
+    "settings": [
+      {"$type": "AbilityKit.BattleScenario.ExecutionSettingsBlock, AbilityKit.BattleScenario", "tickRate": 30, "settleDurationMs": 2500},
+      {"$type": "AbilityKit.BattleScenario.SetScenarioSeedBlock, AbilityKit.BattleScenario", "seed": 12345}
+    ],
+    "setup": [
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "local", "heroId": 1001, "attributeTemplateId": 1001, "teamId": 1, "position": {"x": 7, "y": 0, "z": 1}},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "enemy", "heroId": 3005, "attributeTemplateId": 3005, "teamId": 2, "position": {"x": 7, "y": 0, "z": -4}, "playerId": "player_2"}
+    ],
+    "timeline": [
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 600, "action": "cast_skill", "actorAlias": "enemy", "slot": 1, "position": {"x": 7, "y": 0, "z": 1}, "direction": {"x": 0, "y": 0, "z": 1}},
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 2800, "action": "cast_skill", "actorAlias": "enemy", "slot": 1}
+    ],
+    "assertions": [
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "SkillCast", "configId": 30050201, "minCount": 1, "maxCount": 1},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "AreaSpawn", "configId": 42050201, "minCount": 1, "maxCount": 1},
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "SkillCast", "configId": 30050601, "minCount": 1, "maxCount": 1}
+    ]
+  }
+}

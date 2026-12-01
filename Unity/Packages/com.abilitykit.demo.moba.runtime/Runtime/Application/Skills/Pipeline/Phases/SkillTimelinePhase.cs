@@ -32,6 +32,12 @@ namespace AbilityKit.Demo.Moba.Services
             ToAuthoredMs(_elapsedRaw, _frozenWindupMs) >= _recoveryStartMs &&
             _nextEventIndex >= (_events?.Length ?? 0);
 
+        /// <summary>
+        /// 验证类型化进度的事件已全部消费，恢复后只需继续当前阶段计时。
+        /// </summary>
+        internal bool HasCompletedEffectSchedule(PipelinePhaseRollbackState progress) =>
+            progress.Integers[0] == (_events?.Length ?? 0);
+
         internal void FinishRecovery(SkillPipelineContext context)
         {
             if (!CanHandoff) throw new InvalidOperationException("Timeline is not in normal recovery.");

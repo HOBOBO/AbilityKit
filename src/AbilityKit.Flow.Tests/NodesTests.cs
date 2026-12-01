@@ -366,6 +366,51 @@ public sealed class NodesTests
     }
 
     [Fact]
+    public void AwaitCallback_ignores_a_previous_subscription_in_the_same_run()
+    {
+        var callbacks = new List<Action<bool>>();
+        var node = new AwaitCallbackNode((context, complete) =>
+        {
+            callbacks.Add(complete);
+            return new NoopDisposable();
+        });
+        using var runner = new FlowRunner(new FlowContext());
+        runner.Start(new SequenceNode(node, node));
+
+        callbacks[0](true);
+        Assert.Equal(2, callbacks.Count);
+        Assert.Equal(FlowStatus.Running, runner.Status);
+
+        callbacks[0](false);
+        Assert.Equal(FlowStatus.Running, runner.Status);
+
+        callbacks[1](true);
+        Assert.Equal(FlowStatus.Succeeded, runner.Status);
+    }
+
+    [Fact]
+    public void AwaitCallback_ignores_a_subscription_canceled_by_stop()
+    {
+        var callbacks = new List<Action<bool>>();
+        var node = new AwaitCallbackNode((context, complete) =>
+        {
+            callbacks.Add(complete);
+            return new NoopDisposable();
+        });
+        using var runner = new FlowRunner(new FlowContext());
+        runner.Start(node);
+        runner.Stop();
+        runner.Start(node);
+        Assert.Equal(2, callbacks.Count);
+
+        callbacks[0](false);
+        Assert.Equal(FlowStatus.Running, runner.Status);
+
+        callbacks[1](true);
+        Assert.Equal(FlowStatus.Succeeded, runner.Status);
+    }
+
+    [Fact]
     public void WaitSecondsEvent_zero_seconds_completes_inside_Start_without_reentrant_errors()
     {
         // 2026-08-17 修复：Step 增加重入守卫——Enter 中的同步 Wake 只登记唤醒，
@@ -389,12 +434,11 @@ public sealed class NodesTests
         // 2026-08-17 修复：重入守卫使订阅委托内的同步 complete 不再触发第二次 Enter，
         // 首次完成不丢失，订阅只发生一次。
         var subscribeCount = 0;
-        Action<bool> latest = null;
-        var node = new AwaitCallbackNode((c, complete) =>
+        var node = new AwaitCallbackNode((context, complete) =>
         {
             subscribeCount++;
-            latest = complete;
-            if (subscribeCount == 1) complete(true);
+            complete(true);
+            complete(false);
             return new NoopDisposable();
         });
         using var runner = new FlowRunner(new FlowContext());

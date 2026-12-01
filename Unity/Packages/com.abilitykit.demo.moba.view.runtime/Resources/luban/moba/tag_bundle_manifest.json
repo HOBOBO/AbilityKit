@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "bundleVersion": "52e00d5220772df4849d023a2b1b5182d22872161a74a3387f8f81552a67a83e",
+  "bundleVersion": "aa8367d0d94f26c2453607a4870fc0864a4b2f69053c83c490f9696c4b691f31",
   "tables": {
-    "buffs": "3a6c1e47f4bb15d88f52ba6808e29bb8e30e83b732ffaf482a84d389132ccd8e",
+    "buffs": "0ca63672cb61e185acc5292f678749252faa3bbd7c1486bd9665a5aa5698b693",
     "continuous_processes": "bd9b7928aedb1065b26bf9c910fe20f2343eeab5b1c9ea7c951f054042f3bf4b",
-    "continuous_tag_templates": "56a23bd0db1d7e957813bbc446036b870cb78dc09b56aafcb67d66971071291e",
-    "skills": "ba75faba6fabbd1504040c8083ebd9713ae85fb0b7a0e347299c8f34b028867f",
+    "continuous_tag_templates": "57d0c50943ec4b611517bdd56822769fc1a045ef76aedb5f9dfc53a36eb2aba1",
+    "skills": "e813ee206c7b312275b9d0ba25932e5cd2ecd3ab557ae384d882fadbc412aa5c",
     "tag_behavior_gates": "0a78eccfc7ac0336e3ca2b75029b5cceca1b691dd377b68f9e32cd3a5a6dd4f3",
     "tag_definitions": "4996ac467f1cffe36c22b91d0790353a5f089f66a60901dea44103e3bc6ee4cb",
     "tag_result_flags": "0ec07c600a1557ab186e72d0a9f4ea821c44da915d82d008cb92b27b0e789845",

@@ -8,7 +8,16 @@
         {
           "name": "CastPresentation",
           "active": true,
-          "actionClips": [],
+          "actionClips": [
+            {
+              "resourceKey": "ChampionVfx/09.Veigar_Hextech/Veigar_Hextech_Q_Charge",
+              "presentationTemplateId": 90034018,
+              "startTime": 0.041667,
+              "length": 1.541666,
+              "name": "PlayParticle",
+              "$type": "AbilityKit.ActionEditorImpl.PlayParticle"
+            }
+          ],
           "$type": "AbilityKit.ActionEditorImpl.EffectTrack"
         }
       ]

@@ -18,6 +18,9 @@ namespace AbilityKit.Game.Editor
         private int _nextPageOffset;
         private long _nextRequestId;
         private IReadOnlyList<BattleDiagnosticRuntimeObject> _items;
+        private string _lastSearch;
+        private IReadOnlyList<BattleDiagnosticRuntimeObject> _searchMatches;
+        private bool _selectionPinned;
 
         public BattleDiagnosticRuntimeObjectKind Kind { get; set; }
         public BattleDiagnosticRuntimeObjectState State { get; set; }
@@ -59,7 +62,7 @@ namespace AbilityKit.Game.Editor
         }
 
         public IReadOnlyList<BattleDiagnosticRuntimeObject> RefreshIfNeeded(
-            IBattleDiagnosticReadOnlySession session)
+            IBattleDiagnosticReadOnlySession session, BattleOfflineObjectIndex objectIndex = null, string search = null)
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
 
@@ -72,11 +75,12 @@ namespace AbilityKit.Game.Editor
             var scope = session.SessionInfo.Scope;
             var revision = catalog.RuntimeObjectStoreRevision;
             var filter = CurrentFilter();
+            search = objectIndex == null ? string.Empty : search?.Trim() ?? string.Empty;
             if (_items != null &&
                 ReferenceEquals(_lastSession, session) &&
                 _lastScope.Equals(scope) &&
                 _lastStoreRevision == revision &&
-                _lastFilter.Equals(filter))
+                _lastFilter.Equals(filter) && _lastSearch == search)
             {
                 return _items;
             }
@@ -87,6 +91,9 @@ namespace AbilityKit.Game.Editor
                 filter,
                 new BattleDiagnosticPageRequest(revision, 0, PageSize));
             var result = catalog.QueryRuntimeObjects(query);
+            _lastSearch = search;
+            _searchMatches = search.Length > 0 && CanRetainItems(result.Status) ? objectIndex.Find(filter, search) : null;
+            if (_searchMatches != null) result = SearchPage(query.RequestId, result.Status.StoreRevision, 0);
 
             _lastSession = session;
             _lastScope = scope;
@@ -129,7 +136,8 @@ namespace AbilityKit.Game.Editor
                 NextRequestId(),
                 CurrentFilter(),
                 new BattleDiagnosticPageRequest(_worksetRevision, _nextPageOffset, PageSize));
-            var result = catalog.QueryRuntimeObjects(query);
+            var result = _searchMatches == null
+                ? catalog.QueryRuntimeObjects(query) : SearchPage(query.RequestId, _worksetRevision, _nextPageOffset);
             QueryStatus = result.Status;
             if (!CanRetainItems(result.Status))
             {
@@ -151,15 +159,37 @@ namespace AbilityKit.Game.Editor
             return true;
         }
 
-        public void Select(in BattleDiagnosticRuntimeObject runtimeObject)
+        private BattleDiagnosticQueryResult<BattleDiagnosticRuntimeObject> SearchPage(long requestId, long revision, int offset)
+        {
+            var count = Math.Min(PageSize, _searchMatches.Count - offset);
+            var page = new BattleDiagnosticRuntimeObject[count];
+            for (var index = 0; index < count; index++) page[index] = _searchMatches[offset + index];
+            return BattleDiagnosticQueryResult<BattleDiagnosticRuntimeObject>.FromItems(requestId, revision, page,
+                offset + count < _searchMatches.Count);
+        }
+
+        internal bool FocusOfflineSelection(BattleDiagnosticOfflineSession session, in BattleDiagnosticSelection selection)
+        {
+            if (!selection.BelongsTo(session.SessionInfo.Scope)) return false;
+            var reference = BattleDebugNavigation.ObjectReference(in selection);
+            if (!reference.IsResolved) return false;
+            var entry = session.ResolveRelation(selection.Scope, in reference, selection.Frame).CatalogEntry;
+            if (!entry.HasValue) return false;
+            Select(entry.Value, pin: true);
+            return true;
+        }
+
+        public void Select(in BattleDiagnosticRuntimeObject runtimeObject, bool pin = false)
         {
             Selected = runtimeObject;
+            _selectionPinned = pin;
             RelatedEventStatusMessage = string.Empty;
         }
 
         public void ClearSelection()
         {
             Selected = null;
+            _selectionPinned = false;
             RelatedEventStatusMessage = string.Empty;
         }
 
@@ -353,8 +383,7 @@ namespace AbilityKit.Game.Editor
                 return;
             }
 
-            Selected = null;
-            RelatedEventStatusMessage = string.Empty;
+            if (!_selectionPinned) ClearSelection();
         }
 
         private int FindSelectedIndex()

@@ -25,15 +25,24 @@
 修改影响 Triggering 行为、样例或验收文档时，从仓库根目录运行：
 
 ```powershell
-dotnet test src/AbilityKit.Triggering.Tests/AbilityKit.Triggering.Tests.csproj
-dotnet run --project tools/triggering-consumer/AbilityKit.Triggering.Consumer.csproj
+$logs = "local/Logs/triggering-consumer/$(Get-Date -Format yyyyMMdd-HHmmss)"
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+./tools/run_test_gate.ps1 -Gate core-stability -StepName 'Triggering tests' -ResultsDirectory $logs
+dotnet run --project tools/triggering-consumer/AbilityKit.Triggering.Consumer.csproj 2>&1 |
+    Tee-Object -FilePath "$logs/consumer.log"
 ```
 
-第二条命令通过仓库源码构建独立 .NET 消费者，只编入即时样例，不使用发布包或发布探针，也不替代 Unity 导入 / Player 验证。
+最后一条命令通过仓库源码构建独立 .NET 消费者，只编入即时样例，不使用发布包或发布探针，也不替代 Unity 导入 / Player 验证。
 
-`FlatActionSchedulingAssemblyTests` 固定验收类型化与动态注册前拒绝、直接执行无部分副作用及不消耗触发资格、事件派发失败隔离、宿主显式推进同一实例，以及执行根不受未使用扁平列表影响。
+`FlatActionSchedulingAssemblyTests` 同时守住程序集边界：核心不引用或导出默认调度实现，`AbilityKit.Triggering` 和 `AbilityKit.Core` 不向调度扩展授予内部访问权。行为回归覆盖缺少调度实现时的注册拒绝、即时规则仍可执行，以及宿主使用公开契约提供自己的调度实现。
 
-Unity 的 `TriggerRunnerMainlineTests`、`TriggeringTestHarnessTests` 不引用调度扩展。`com.abilitykit.triggering.actionscheduling` 的 `ActionSchedulerAdapterTests` 显式注入默认管理器，覆盖延迟和周期；`TriggeringRuntimePoolingHotspotScanTests` 在该扩展包源码中检查池化分配点。该扩展的 .NET 回归使用 `core-stability` 门禁的 `Triggering action scheduling tests` 步骤。
+Unity EditMode 的三个接入路径分别保留证据：
+
+| 接入方式 | 测试与判定 |
+| --- | --- |
+| 只用核心 | `TriggerRunnerMainlineTests`、`TriggeringTestHarnessTests` 验证即时规则可派发、未提供调度器时延迟计划在订阅前被拒绝。要证明扩展未安装，须在隔离源码工程运行，另查包锁和 `Library/ScriptAssemblies`；未注入不能当作未安装。 |
+| 使用默认扩展 | `ActionSchedulerAdapterTests` 显式注入 `ActionSchedulerManager`，验证事件派发只登记延迟动作，宿主推进才执行，并覆盖周期动作。扩展的 .NET 回归使用 `core-stability` 门禁的 `Triggering action scheduling tests` 步骤；`TriggeringRuntimePoolingHotspotScanTests` 在扩展源码中检查池化分配点。 |
+| 使用宿主实现 | `TriggeringTestHarnessTests.Publish_DelayedPlan_UsesHostProvidedScheduler` 只使用核心公开调度契约，验证到期前不执行、到期时带原事件载荷和宿主上下文执行一次、再次推进不重复执行。测试实现仅支持单个延迟动作，不是通用调度器。 |
 
 构建通过后，在 Unity Test Runner 中执行 `com.abilitykit.triggering` 的 Editor tests，重点确认以下扫描测试：
 
@@ -53,6 +62,8 @@ Unity 的 `TriggerRunnerMainlineTests`、`TriggeringTestHarnessTests` 不引用�
 | `modifiers` | `core`、`gameplaytags` |
 | `world.di` | `core`、`deterministic`、`com.cysharp.memorypack@1.10.0`、`org.nuget.system.runtime.compilerservices.unsafe@5.0.0` |
 | `continuous`、`deterministic`、`gameplaytags` | 无包依赖声明 |
+
+`com.abilitykit.triggering.actionscheduling` 是独立的可选扩展，不在上述核心源码依赖闭包内。其包声明依赖 `triggering` 和 `core`，运行时程序集关闭自动引用。使用方显式引用该程序集、向 `TriggerRunner<TCtx>` 注入管理器，再自行推进；仅安装扩展不会为核心启用调度。源码依赖检查不等同于发布渠道的干净安装验收。
 
 首发计划分三批，均为 `candidate`：`batch-1-leaves` 提供 `deterministic`、`core`、`gameplaytags`，`batch-2-triggering-dependencies` 提供 `continuous`、`modifiers`、`world.di`，`batch-3-triggering` 只包含 `triggering`。从仓库根目录运行 `node tools/publish/release.js --dry-run --include-candidate` 可预览跨批闭包。上游还没有对应版本的本地标签时，不要用 `--batch` 单独核验下游；即使已有标签，按批次交付前仍须确认上游实际可安装。外部安装的作用域与单 Unsafe 提供者要求见[迁移说明](LegacyMigrationPolicy.md#单提供者迁移)。
 
@@ -81,6 +92,8 @@ Unity 的 `TriggerRunnerMainlineTests`、`TriggeringTestHarnessTests` 不引用�
 **显式计划校验复验（2026-11-25）。** 移除旧自动校验包装器及配置后，Triggering .NET 门禁步骤通过 199 项。新增的本地 JSON 用例覆盖了执行根中 Timeline 动作拒绝、空组合节点警告及对应诊断路径，并确认校验不改写候选记录。禁用 UPM 的隔离探针保留计划 JSON 目录和快照 JSON 编解码器的排除项，Editor、Windows x64 Mono 与 IL2CPP 实跑通过；这些结果不覆盖 Player 中的 JSON 加载或完整 Unity EditMode。结果见 `local/Logs/triggering-explicit-validation-20261125-231253/` 和 `local/Logs/tspl-explicit-validation-1125-231253/results.json`。
 
 **历史记录：UGC 即时准入试点（2026-11-25，已退出核心）。** 当时 Triggering .NET 门禁步骤通过 214 项；隔离源码探针在 Unity Editor、Windows x64 Mono 和 IL2CPP 验证了试点的白名单和超额拒绝。试点未接入正式宿主，数据仅作为历史记录，不计入当前核心包验收，也不证明 UGC 隔离或成品包安装通过。
+
+**扁平动作调度接入复验（2026-11-27）。** Unity 2022.3.62f1 的隔离源码工程用未裁剪的七个自有包运行了 19 项 EditMode 测试；包锁中核心为 `embedded`，不含调度扩展，脚本程序集也未生成该扩展。`Instance2` 另通过 31 项 EditMode 测试，包含默认扩展；两条 .NET 门禁步骤分别通过 192 项和 71 项。隔离工程与 `Instance2` 的结果分别位于 `local/Logs/unity-manual/triggering-isolated-20261127-140712/` 和 `local/Logs/unity-manual/triggering-source-20261127-140619/`。这是源码接入证据，不覆盖发布包干净安装、Player 调度或宿主回滚策略。
 
 ## 常用检查
 

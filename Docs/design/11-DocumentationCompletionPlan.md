@@ -495,8 +495,136 @@ flowchart LR
 | D2 技能与流程 | Continuous、Triggering、Pipeline、Attributes、Flow、HFSM | 2026-11-25 完成包入口和限定使用契约核校；六包选定 .NET 步骤通过；Unity 样例、播放器、完整组合与业务恢复链未覆盖，详见批次记录第 8 节 |
 | D3 世界、同步与网络 | World/ECS、Host、FrameSync、StateSync、Snapshot、Record、Protocol、Network、SDK 与适配器 | 2026-11-25 核心十包见批次记录第 9 节；网络接入与 ECS 适配十四包见第 10 节。两批选定 .NET E3 和完整本地示例分别记录；SDK catalog diagnostic 存在既有 decoder 覆盖失败。支撑三包与旧多人指南在第 11 节完成限定核校，测试 233/234、完整示例 3/3。第 12 节补齐 Protocol Editor/Coordinator 入口及限定契约：279/280 测试通过，兼容基线一致性一项失败；完整本地示例通过，workspace 投影零诊断。Unity、独立安装、真实部署和端到端组合仍未验收，D3 留存缺口，不宣称整域完成 |
 | D4 战斗与工具 | Combat、Context、Dataflow、编辑器与配置工具 | 2026-11-25 已核校上下文与战斗查询、战斗索引与碰撞、运动与导航、时间线、Excel 和 ConfigDatabase / CodeGen / Luban（批次记录第 13–18 节）。配置批次通过 17/19/187 项局部测试、两个示例、所有权 SingleStep 与只读发布一致性；Excel 隔离 Unity 的 11 项仍保持原范围。完整 gate、Unity GUI、独立安装与完整业务/正式发布仍有缺口，不标整域完成 |
-| D5 示例与领域材料 | Tiny、MOBA、Shooter、Orleans、教程、顶层历史材料 | 2026-11-27 完成 [Tiny 三包的入口与限定使用契约核校](../../plans/2026-11-24-DocumentationSystemInventory.md#19-d5-tiny-接入与示例文档2026-11-27)，纯规则样例通过；[独立消费工程的自有大厅](../../plans/2026-11-24-DocumentationSystemInventory.md#20-d5-tiny-独立消费工程2026-11-27) 补验 Unity PlayMode。此前 Room 预检阻断完整 Tiny gate，本批未复验联机；其余领域材料按主题继续 |
+| D5 示例与领域材料 | Tiny、MOBA、Shooter、Orleans、教程、顶层历史材料 | 2026-11-27 完成 [Tiny 三包的入口与限定使用契约核校](../../plans/2026-11-24-DocumentationSystemInventory.md#19-d5-tiny-接入与示例文档2026-11-27)，纯规则样例通过；[独立消费工程的自有大厅](../../plans/2026-11-24-DocumentationSystemInventory.md#20-d5-tiny-独立消费工程2026-11-27) 补验 Unity PlayMode，完整门禁仍待复验。已核校 [Shooter 本地验收入口](../../plans/2026-11-24-DocumentationSystemInventory.md#21-d5-shooter-本地验收入口2026-11-27)，本地验收契约测试通过，未验 Editor 或联机；其余领域材料按主题继续 |
 
 每批先选择一个能力域，核对源码和消费者，再决定原地修复、合并或迁移。未列出的包仍在盘点范围，实际先后按依赖、使用风险与维护归属调整。第三方文档不套用自有运行时契约模板。
 
+Shooter 后续已完成[正式 Unity 接入链的源码与配置核校](../../plans/2026-11-24-DocumentationSystemInventory.md#22-d5-shooter-正式-unity-接入2026-11-27)，覆盖 Starter → Room → Loading → 初始基线的文档口径，不代表真实联机已验收。
+
+Orleans 已完成[本地启动与健康检查的限定核校](../../plans/2026-11-24-DocumentationSystemInventory.md#23-d5-orleans-本地启动与健康检查2026-11-27)：操作留在服务端 README，设计页只复核启动顺序与健康语义；未验证真实服务、角色 placement 或业务可用性。[Admin 后台](../../plans/2026-11-24-DocumentationSystemInventory.md#24-d5-orleans-admin-后台2026-11-27)进一步分开开发代理与静态托管、业务会话与管理员授权、进程内意图与真实运维动作；未运行服务或浏览器。
+
+[Gateway → Room → Battle 开战链路](../../plans/2026-11-24-DocumentationSystemInventory.md#25-d5-gateway--room--battle-开战链路2026-11-27)已按源码区分兼容直启、正式 Loading、服务端提交和客户端初始基线，记录当前 Tick 不保证自动补偿。[中途加入与断线重连](../../plans/2026-11-24-DocumentationSystemInventory.md#26-d5-中途加入与断线重连2026-11-27)已核对成员、连接和 StateSync/FrameSync 恢复入口。[退出、关闭与遗弃回收](../../plans/2026-11-24-DocumentationSystemInventory.md#27-d5-退出关闭与遗弃回收2026-11-27)补清 Room、映射、目录、存储与战斗宿主的释放责任。[战斗终局与客户端退场](../../plans/2026-11-24-DocumentationSystemInventory.md#28-d5-战斗终局与客户端退场2026-11-27)进一步区分权威结算、投递与应用、客户端 teardown 及服务端释放。
+
+[Shooter / MOBA 包内离场与恢复](../../plans/2026-11-24-DocumentationSystemInventory.md#29-d5-shooter--moba-包内离场与恢复2026-11-27)按实际按钮补齐离房、返回、断线与恢复排错；恢复成功分别以 Shooter 全量应用和 MOBA SettledFrame 权威帧追齐为准。[观战入口与身份](../../plans/2026-11-24-DocumentationSystemInventory.md#30-d5-shooter--moba-观战入口与身份2026-11-27)区分只读订阅、晚加入与重连，并记录两套正式大厅均无独立观战入口。[加载取消与重开](../../plans/2026-11-24-DocumentationSystemInventory.md#31-d5-shooter--moba-加载取消与重开2026-11-27)校正代次在重开时递增的规则，补齐两套大厅的房主操作与成员反馈。
+
+[大厅开战前置](../../plans/2026-11-24-DocumentationSystemInventory.md#32-d5-shooter--moba-大厅开战前置2026-11-27)对齐 `Start Match`、玩法准备、Room 拒绝与房主迁移。以上不新增运行验收。加载资源清单作为 D5 待核项保留，不默认接续为下一批。
+
+### 10.1 后续优先级：设计正文与包内使用文档
+
+后续按能力域成对核校：`Docs/design/` 保留架构、跨包边界、设计取舍和证据；`Unity/Packages/<package>/Documentation~/` 保留独立接入、使用步骤、生命周期和排错。先处理会误导调用的过期结论、相互冲突的契约和缺失的使用入口，再统一导航、格式与历史材料。具体归属仍按[文档体系与维护规范](10-EngineeringQuality/20-DocumentationSystemStandard.md)；不因整理目录或导航而刷新未核校的事实。
+
+本轮先复核 [Pipeline 清理与所有权](08-GameplayModules/08-PipelineAndAbilityRuntime.md#7-清理与所有权)和[包使用契约](../../Unity/Packages/com.abilitykit.pipeline/Documentation~/Usage.md#运行与阶段状态)，校正启动补偿、注册表注销和终态回调的旧口径。后续优先继续核对基础框架的设计与使用文档；示例和服务端专题只在有助于说明真实消费者或澄清契约时纳入同批。局部事实核校不替代历史测试或全域验收。
+
 逐包验收记录必须包含：目标文档、适用源码与环境、旧 → 新入口（如有）、已核 API 与流程、实际验证、未覆盖项及后续缺口。不能只写“文档已完成”，也不因文件改名或套模板提升证据等级。
+
+2026-11-27 接续核对 [Flow 设计页](05-CommonModules/05-FlowEngine.md#52-池化与所有权)和[包使用契约](../../Unity/Packages/com.abilitykit.flow/Documentation~/Usage.md#释放与归池)：原路径不变；按 Runner、Session、Host、Context 与池实现修正异常归还旧口径，区分重入拒绝、完成通知与单次运行句柄失效。该批只核对源码和既有断言，未执行跨线程或独立 Unity 场景。
+
+2026-11-27 完成 [HFSM 宿主时钟与退出](05-CommonModules/06-HFSMStateMachine.md#111-宿主时钟与退出契约)、[Flow 的 HFSM 适配](05-CommonModules/05-FlowEngine.md#91-hfsm-适配边界)及 [HFSM](../../Unity/Packages/com.abilitykit.hfsm/Documentation~/Usage.md#装配与推进) / [Flow](../../Unity/Packages/com.abilitykit.flow/Documentation~/Usage.md#兼容-hfsm-事件适配) 包用法的局部核校，原入口不迁移。以 `StateMachineRuntime`、兼容 `StateMachine`、`TransitionAfter` 与 `StateMachineFlowRunner` 为源码依据，区分同帧执行、时钟所有权、强制停止和异常后残留。当前工作区 .NET 单步验证：`core-stability` 的 HFSM 契约 56 项、`foundation-units` 的 Flow 契约 286 项均通过；适配器退出抛错仅由源码确认，未跑完整 gate、Unity 或项目宿主集成。
+
+2026-11-27 完成 [Timer 设计](05-CommonModules/03-TimerFramework.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.timer/Documentation~/Usage.md)的局部核校：以 `SystemTimer`、`DefaultScheduler`、三种任务和 `TimerSchedulerModule` 为准，区分真实计时、宿主推进、总时长截止、取消延后移除和异常立即移除。旧 `Document/` 在盘点记录中仍有链接，原文件改为包内跳转，历史正文可在 `22703ec37` 查阅；空的 `Documentation/` 无已跟踪正文或 GUID 消费者，移除孤立目录元数据。新用法只在 `Documentation~/Usage.md` 维护，包 README 和设计索引均指向该入口。`.NET` 单步验证：Timer 62 项、Host 扩展工程 65 项通过；未跑完整门禁、Unity 或发布安装。
+
+2026-11-27 完成 [对象池设计](05-CommonModules/02-ObjectPool.md)和 [Core 包池化契约](../../Unity/Packages/com.abilitykit.core/Documentation~/Pooling.md)的局部核校，原入口保留。按 `ObjectPool`、`ObjectPool.BulkCleanup`、`PooledObject`、`PoolManager`、`PoolScope` 与 `PoolRegistry` 修正锁内回调及遇错即停的旧描述，区分原池、当前键和实例弱表三种归还路由，补作用域关闭与晚到归还策略。`.NET` 的 `core-stability` → `Core tests and Public API compatibility` 单步 538 项通过；未跑完整门禁、并发关闭、Unity 或真实项目验收。
+
+2026-11-27 完成 [事件系统设计](05-CommonModules/01-EventSystem.md)与 [Core 包事件契约](../../Unity/Packages/com.abilitykit.core/Documentation~/Eventing.md)的局部核校，原入口保留。按 `EventDispatcher`、`Channel<TArgs>` 和 `Pools.TryRelease` 校正局部池误归还，区分普通快照与 `once` 消费、监听异常隔离与全局池收尾异常。`.NET` 的 Core 单步 538 项通过，其中事件相关测试 26 项；局部池查找范围与实际全局池归还异常按源码确认，未重跑 Triggering、Unity 或完整门禁。
+
+2026-11-27 完成 [配置系统设计](05-CommonModules/04-ConfigurationSystem.md#10-热重载与版本模型)和 [Ability 包 ConfigDatabase 使用指南](../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md#4-重载身份与失败契约)的局部核校，原入口保留。对照 `CommitFullReload`、`PreparedIncrementalTableUpdate` 和 `ConfigReloadBus` 区分全量换表、增量成对写入与提交后通知；说明版本不变仍可能部分写入。`.NET` 聚焦复跑 17 项通过；自定义写入失败与订阅异常仅源码确认，未跑 Unity、项目表发布链或完整门禁。
+
+2026-11-27 完成 [HotReload 设计](05-CommonModules/10-HotReloadRuntime.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.hotreload/Documentation~/Usage.md)的拆分与核校。旧 `Document/` 在盘点记录中仍有引用，原文件保留为包内跳转，历史正文及项目装载说明可在 `22703ec37` 查阅。索引和包 README 指向新入口。基于 `HotReloadRuntime`、`HotfixSystemProxy`、overlay、静态注册表及世界释放代码，核对候选失败、旧系统可能部分拆除、实例绑定和显式释放后代理保留。`core-stability` 的 Runtime 单步 13 项通过；未重跑完整门禁、Unity Editor 装载、程序集卸载或联机。
+
+2026-11-27 完成 [Dataflow 设计](05-CommonModules/11-DataflowPipeline.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.dataflow/Documentation~/Usage.md)的拆分与局部核校。跨包状态交接归设计页；原 `Document/` 路径与 `.meta` 保留，正文改为包内跳转，历史内容可在 `22703ec37` 查阅。`core-stability` 的 `Dataflow pipeline tests` 单步 21 项通过；嵌套调用、组合失败、先中断再抛错及 Damage Context 误配按源码核对。历史 Damage 5 项与 Samples 证据不计入本次结果，未跑完整门禁、Unity 或生产场景。
+
+2026-11-27 完成 [GameplayTags 工程设计](08-GameplayModules/12-GameplayTagsHierarchyAndEngineeringBoundaries.md)、[包内使用指南](../../Unity/Packages/com.abilitykit.gameplaytags/Documentation~/Usage.md)和 [Ability 标签服务契约](../../Unity/Packages/com.abilitykit.ability/Documentation~/GameplayTagService.md)的局部核校。修正空容器 Exclude、目录锁范围和 ClearOwner 旧口径，区分来源计数、模板清除与可变借用。旧设计与 `.meta` 原路径保留，正文改为兼容跳转。`foundation-units` GameplayTags 单步 231 项、Ability 来源与清理聚焦 2 项通过；未复跑 Unity、完整门禁或网络格式验收。
+
+2026-11-27 完成 [Targeting 设计](08-GameplayModules/07-TargetingSystem.md)、[包内使用指南](../../Unity/Packages/com.abilitykit.combat.targeting/Documentation~/Usage.md)与手册、示例和导航的局部核校，原路径不变。区分目录装配失败与零命中、默认排序与 Selector 输出、首个合格同键代表与最高分，以及池化引用跨代失效。当前工作区 `.NET` Targeting 79 项通过；目录工厂锁外调用、映射不补选和跨代旧引用风险按源码核对。未复跑历史 D4 示例、Unity、项目选敌链或性能基准。
+
+2026-11-27 完成 [Continuous 设计](08-GameplayModules/11-ContinuousFrameworkDesign.md)和[包内使用指南](../../Unity/Packages/com.abilitykit.continuous/Documentation~/Usage.md)的局部核校，原入口不迁移。区分注册 Binder 补偿与公开通知失败、激活拒绝后保留登记、终止与注销，以及 `Clear` 部分完成后宿主的资源清理责任。`core-stability` 的 `Continuous package tests` 单步 3 项通过；注册、事件异常和批量清理的其余边界按源码核对，未重验完整门禁、Unity、业务关闭或项目恢复。
+
+2026-11-27 完成 [Pipeline 设计](08-GameplayModules/08-PipelineAndAbilityRuntime.md)和[包内使用指南](../../Unity/Packages/com.abilitykit.pipeline/Documentation~/Usage.md)的局部核校，原路径不变。明确阶段列表与扩展点的所有权、启动回调后捕获 Registry、取消和中断顺序，以及终态不等于清理完成。`core-stability` 的 `Pipeline runtime tests` 单步 44 项通过；扩展点排序与终态回调失败按源码核对，未重跑 Ability、Unity、样例或项目技能闭环。
+
+2026-11-27 完成 [Triggering 设计](08-GameplayModules/02-TriggeringSystem.md)与[包内分发和作用域契约](../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#七分发与作用域)的局部核校，原路径不变。纠正实时列表旧口径，区分快照顺序、注销失效、Runner 通知隔离与动作 Enter/Exit 清理。`core-stability` 的 `Triggering tests` 单步 192 项通过；Enter/Exit 双失败按源码核对，未复跑 Unity、调度单步或业务触发链。
+
+2026-11-27 完成 [Attributes 设计](08-GameplayModules/05-AttributeSystem.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.attributes/Documentation~/Usage.md)的局部核校，原路径不变。区分运行时 ID 与稳定键、修饰器排序与外层公式、计算器缓存与属性槽位缓存、静默求值与权威状态恢复。`core-stability` 的 Attributes 和 Modifiers 两个单步分别通过 13、108 项；注册表隔离、订阅异常和外层动态输入失效按源码确认，未重跑完整门禁、Unity 或项目恢复链，不调整数值规则。
+
+2026-11-27 完成 [Damage 设计](08-GameplayModules/06-DamageCalculation.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.combat.damage/Documentation~/Usage.md)的局部核校，原路径不变。区分 Request、领域 Context 与 typed slot，明确误配 Context 也可能报告成功、非成功输出仅供诊断、计算与实际结算分属不同层。手工 Damage suite 5 项和 `core-stability` 的 Dataflow 单步 21 项通过；Context 误配、脏 Context 残留和部分写入按源码确认。未重跑 D4 示例、完整门禁、Unity 或业务结算，不调整伤害规则。
+
+2026-11-27 完成 [Projectile 设计](08-GameplayModules/04-ProjectileSystem.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.combat.projectile/Documentation~/Usage.md)的局部核校，原路径不变。区分命中回调部分写入、通知交接、玩法移除与静默清理、全量服务快照与 `LocalFlightCut`。`core-stability` 的 Projectile 单步 98 项通过；回调异常和服务部分导入的补偿边界按源码核对，未复跑旧示例、Unity、项目结算或双同步链，不调整命中规则。
+
+2026-11-27 完成 [碰撞系统设计](13-FrameworkCore/01-CollisionSystemDesign.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.combat.collision.abstractions/Documentation~/Usage.md)的局部核校，原路径不变。区分缺少可选端口和未命中、遍历顺序和显式排序、Grid 过滤前截断和输出容量，以及碰撞体释放与服务 Dispose。`core-stability` 的 Collision 单步 26 项通过；能力探测、顺序、容量和生命周期按源码核对。未复跑历史示例、Unity、项目消费者或压力预算，不调整项目碰撞规则。
+
+2026-11-27 完成 [网格导航设计](13-FrameworkCore/05-DeterministicGridNavigation.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.combat.navigation/Documentation~/Usage.md)的局部核校，原路径不变。纠正序号回绕旧口径，区分换图与旧引用、目标投影与寻路成功、弹堆预算与总耗时、路径与移动执行。直属 `.NET` suite 13 项通过；装配、投影和简化边界按源码确认，未重跑历史示例、Unity、项目烘焙或移动恢复，不调整项目移动规则。
+
+2026-11-27 完成 [Motion Pipeline 设计](08-GameplayModules/10-MotionPipeline.md)与[包内使用指南](../../Unity/Packages/com.abilitykit.combat.motion/Document/Usage.md)的局部核校，保留 `Document/` 路径。区分完成通知、静默解绑与归池，纠正穿透仍做终点检查及 Provider 失败不一定停用碰撞的口径，明确局部值、引用次序与完整成员名单的恢复边界。直属 `.NET 10 Debug` suite `72/72`；求解降级与名单校验边界按源码核对，未复跑指南示例、Unity、MOBA 或双同步链，不调整移动规则。
+
+2026-11-27 完成 [EntityManager 与 SkillLibrary 索引设计](08-GameplayModules/09-EntityAndSkillIndexing.md)及 [EntityManager](../../Unity/Packages/com.abilitykit.combat.entitymanager/Documentation~/Usage.md)、[SkillLibrary](../../Unity/Packages/com.abilitykit.combat.skilllibrary/Documentation~/Usage.md)使用指南的局部核校，原路径不变。明确晚加索引回填、部分写入、原地修改、别名键删除、查询引用失效与宿主重建责任。直属 .NET 10 Debug EntityManager suite `3/3` 仅 DTO；两个指南示例和索引限制探针通过，SkillLibrary 无专属 suite。未执行 Unity、实际业务集成或热重载验收，未改实现。
+
+2026-11-27 完成 [BehaviorTree 包设计](13-FrameworkCore/07-BehaviorTreePackageDesign.md)与[包内观察指南](../../Unity/Packages/com.abilitykit.behaviortree/Documentation~/BehaviorTree-P3-Observation.md)的局部核校。纠正退役 API、拓扑构建时点、节点随机流、快照预检和尽力回退的口径；区分调试登记与执行启停、单步采样与逻辑推进、离线记录与运行态快照。`core-stability` Runtime 单步 `171/171`；Editor 按源码核对，未运行 Unity、示例、真实业务链或完整门禁。
+
+2026-11-27 完成 [Behavior 行为执行包文档](../../Unity/Packages/com.abilitykit.behavior/Document/Behavior行为执行模块开发设计文档.md)及 [Continuous 协作边界](08-GameplayModules/11-ContinuousFrameworkDesign.md#72-与-behavior-包的协作)的局部核校，保留旧路径。区分本 Tick 输出与缓冲残留、反向注册序推进与同步清理、直接 Phase 解绑与资源释放，以及先发 Behavior 回调再发 Continuous 结束通知。Behavior 隔离生命周期 `3/3`，Continuous 门禁单步 `3/3`；原 MOBA 测试工程编译阻断，跨包联动和异常收尾按源码核对，未执行 Unity 或项目恢复链。
+
+2026-11-27 完成 [Triggering 的可选动作调度交接](08-GameplayModules/02-TriggeringSystem.md#53-可选扁平动作调度的交接)与 [ActionScheduling 包使用指南](../../Unity/Packages/com.abilitykit.triggering.actionscheduling/README.md)的局部核校，保留原入口。区分规则注册、派发时预检与登记、登记上下文与推进上下文、分槽替换与停机清理。Windows / .NET 10 Debug 的 `core-stability` 两个单步分别通过：`Triggering action scheduling tests` 71/71、`Triggering tests` 192/192。未运行 Unity、项目链或完整门禁，未改执行规则。
+
+2026-11-27 完成 [ActionTimeline 数据协议与播放边界](05-CommonModules/08-ActionTimelineDataAndPlayback.md)与 [ActionSchema 包使用指南](../../Unity/Packages/com.abilitykit.actionschema/Documentation~/README.md)的局部核校，原路径不变。区分先校验再分层、DTO 内容校验与严格加载、项目 Clip 准入与公共 `TriggerLog` 播放，明确非原子双写、重置与 sink 失败后的部分进度。Windows / .NET 10 Debug 指南示例与 7 项本地探针通过，未复跑 Unity、MOBA 消费链或完整门禁，未改实现。
+
+2026-11-27 完成 [ActionEditorImpl 包内导出链路](../../Unity/Packages/com.abilitykit.actioneditor.impl/Document/ActionEditorImpl动作编辑器运行实现模块开发设计文档.md#四导出链路)与 [ActionTimeline 编辑器导出契约](05-CommonModules/08-ActionTimelineDataAndPlayback.md#4-编辑器导出契约)局部核校，保留原路径。区分编辑源保存、普通导出、单选/目录批量刷新、清单绑定及 Flow 全量发布；补列分层校验、双写、阶段映射和发布出错后的磁盘状态。按源码核对，未执行 Unity 菜单、清单批处理或正式发布，未改实现。
+
+2026-11-27 完成 [Excel Sync 使用指南](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#失败后的检查与重跑)与 [Excel / ScriptableObject 同步设计](05-CommonModules/09-ExcelScriptableObjectSync.md)的局部核校。明确整表构造和赋值、按列位置读取 Base、Excel 保存后刷新基线，以及批量结果不代表写入是否发生。增加失败后重跑检查，未改同步规则；仅按源码核对，未重跑 Unity、历史探针或 Buff gate。
+
+2026-11-27 完成 [Data Browser 操作指南](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#data-browser-操作)与 [编辑及同步交接](05-CommonModules/09-ExcelScriptableObjectSync.md#31-data-browser-的编辑与同步交接)的局部核校。明确目标切换后的参数和选中键、行比较与实际合并、SO 编辑与保存、同步按钮调用与失败检查。仅按源码核对，未运行 Unity GUI、批量编辑或 Buff gate，未改实现。
+
+2026-11-28 完成 [Excel Sync 首次接入](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#首次接入)与 [生成和批处理设计](05-CommonModules/09-ExcelScriptableObjectSync.md#7-生成与批处理)的局部核校。区分 Row/Table/Raw 写入、编译与类型可见、Table Asset 创建与模板引用持久化，补齐一键入口的失败范围和分步重跑检查。仅按源码核对，未执行 Unity 生成、绑定或 Buff gate，未改生成规则。
+
+2026-11-28 完成 [Excel Sync 工作簿初始化指南](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#从-so-初始化带类型工作簿)与 [带类型表头设计](05-CommonModules/09-ExcelScriptableObjectSync.md#73-工作簿初始化与带类型表头)的局部核校。区分类型行与值 codec、先保存后回读、已有工作簿三方导出与项目发布；按实际 options 纠正文档中的项目布局，并明确项目迁移入口的跳过范围。未改实现，仅按源码核对，未跑 Unity、headless 或生产发布。
+
+2026-11-28 完成 [Excel Sync 字段绑定与 Codec](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#字段绑定与自定义-codec)和 [值转换与比较设计](05-CommonModules/09-ExcelScriptableObjectSync.md#41-值转换与比较不共享同一语义)局部核校。区分列映射、注册优先级、读写分隔符、宽松解码与文本比较；Windows / .NET 10 Debug 的 6 项局部探针通过。三方合并按源码核对，未运行 Unity、EPPlus 合并或 Buff gate，未改实现。
+
+2026-11-28 完成 [Excel Sync 自定义后端接入](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#接入自定义后端)与 [Backend 边界](05-CommonModules/09-ExcelScriptableObjectSync.md#8-backend-与并发边界)局部核校。区分导入、Bootstrap、EPPlus 固定三方合并和保存后基线重读，明确 reader 的列位置兼容要求和回读失败后的重跑前检查。仅按源码核对，未运行自定义后端往返、Unity 或 Buff gate，未改实现。
+
+2026-11-28 完成 [Excel Sync 逐资产使用指南](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#逐资产导入与导出)与 [逐资产读写设计](05-CommonModules/09-ExcelScriptableObjectSync.md#51-逐资产读写的身份与提交边界)局部核校。区分目录搜索与主键路径、导入同键更新与导出同键保留、剩余资产或工作簿旧行，以及失败时的持久化状态。仅按源码核对，未运行 Unity 逐资产读写或异常注入，未改实现。
+
+2026-11-28 完成 [Excel Sync 校验入口与排查](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#校验入口与排查)与 [类型、表头与生成预检的边界](05-CommonModules/09-ExcelScriptableObjectSync.md#42-类型表头与生成预检的边界)局部核校。补齐模板、Data Browser 与底层接口的生效差异，纠正数组类型兼容说明，记录归一化预检通过但实际主键定位失败及 Raw 只生成匹配列的边界。仅按源码核对，未运行 Unity、工作簿探针或 Raw 生成，未改实现。
+
+2026-11-28 完成 [Excel Sync 旧版入口与切换检查](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#旧版入口与切换检查)及 [旧版入口的兼容边界](05-CommonModules/09-ExcelScriptableObjectSync.md#74-旧版入口的兼容边界)局部核校，并更新包内索引。区分旧模板目录、本机根目录、类型校验与编译续跑，说明旧入口仍保留但新配置应使用模板管理器；仅按源码核对，未运行 Unity 或切换旧资产，未迁移文件或移除入口。
+
+2026-11-28 完成 [Excel Sync 建表向导使用说明](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#从-excel-试用建表向导)及 [建表向导的生成与导入边界](05-CommonModules/09-ExcelScriptableObjectSync.md#75-建表向导的生成与导入边界)局部核校，并更新包内索引。明确类型推导、手动编译交接、按短名选择类型、建表先于导入；普通导入建立基线，向导不创建项目模板。仅按源码核对，未运行 Unity 向导或编译生成文件，未改实现。
+
+2026-11-28 完成 [Excel Sync 扫描 Excel 与项目默认项](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#扫描-excel-与项目默认项)及 [模板扫描与默认项的生效时点](05-CommonModules/09-ExcelScriptableObjectSync.md#76-模板扫描与默认项的生效时点)局部核校。明确递归扫描和工作簿级去重、读取失败告警、扫描时复制与执行时回退的差异，并列出扫描后需人工确认的参数。仅按源码核对，未运行 Unity 扫描，未改实现。
+
+2026-11-28 完成 [模板选择与批量操作范围](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#模板选择与批量操作范围)及 [批量操作的目标范围与配置写入](05-CommonModules/09-ExcelScriptableObjectSync.md#77-批量操作的目标范围与配置写入)局部核校。明确隐藏选中项仍可执行、禁用不阻止所选操作、全局菜单使用单例及启用范围，并区分配置保存和基线数据重建。仅按源码核对，未运行 Unity 菜单或验证重开后的配置，未改实现。
+
+2026-11-28 完成 [类型命名、输出与绑定](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#类型命名输出与绑定)与 [类型、文件与基线的定位规则](05-CommonModules/09-ExcelScriptableObjectSync.md#78-类型文件与基线的定位规则)局部核校。区分同名类型与同路径文件、绑定资产与生成配置及基线查找，明确各入口是否跳过已有绑定。仅按源码核对，未运行 Unity 同名生成、资产移动或重绑，未改实现。
+
+2026-11-28 完成 [Excel Sync 最小试用](../../Unity/Packages/com.abilitykit.excel-sync/Documentation~/Usage.md#最小试用与预期结果)与[测试与验证](05-CommonModules/09-ExcelScriptableObjectSync.md#9-测试与验证)的文档收口。首次生成、同步、冲突和源表切换各自列出观察点；区分历史 MOBA 记录、隔离探针、门禁声明与待人工验证项。仅核对文档、历史记录和测试入口，未运行 Unity 或门禁，不提升证据等级。
+
+2026-11-28 完成 [配置系统多源选择](05-CommonModules/04-ConfigurationSystem.md#64-多源选择策略)与 [ConfigDatabase 宿主交接](../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md#从发布产物到宿主启动)局部核校。明确注册表与组表声明、Console / Unity 默认 Luban Profile、分组回退条件，以及加载失败与业务校验阻断的区别。仅按源码核对，未运行宿主、发布或门禁，未改实现。
+
+2026-11-28 完成 [配置验证与启动阻断](05-CommonModules/04-ConfigurationSystem.md#8-配置验证与启动阻断)及 [Console TriggerPlan 装配](05-CommonModules/04-ConfigurationSystem.md#91-console-端)局部核校。补齐默认必需校验器、合约失败与报告阻断、历史报告消费；纠正 Console 先读必需聚合包、再用规则覆盖的加载图，区分单文件容错与最终建库失败。仅按源码和测试入口核对，未运行宿主或测试，未改通用 ConfigDatabase 使用契约。
+
+2026-11-28 完成 [ET 逻辑层](05-CommonModules/04-ConfigurationSystem.md#92-et-逻辑层)、[测试与工具](05-CommonModules/04-ConfigurationSystem.md#93-测试与工具)和[包内 DTO 数组使用契约](../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md#用-dto-数组构建测试或工具配置)局部核校。纠正 ET 默认名单走 Luban groups 的调用图，区分房间名单、临时库与 World 启动；明确夹具允许缺表时会用空表替换，而不是保留旧行或绕过业务校验。仅按源码和已有断言核对，未运行宿主或测试，未改实现。
+
+2026-11-29 完成[新增业务表](05-CommonModules/04-ConfigurationSystem.md#111-新增一张业务配置表)、[新增平台加载方式](05-CommonModules/04-ConfigurationSystem.md#113-新增平台加载方式)与[包内自定义配置来源](../../Unity/Packages/com.abilitykit.ability/Documentation~/ConfigDatabase.md#接入自定义配置来源)的静态核校。区分发布清单和运行时声明、特性组名和生产分组、宿主装配和包级来源适配；未修改实现、生成物或配置，未运行导出、宿主或测试。
+
+2026-11-29 完成[行为配置与 Schema](05-CommonModules/04-ConfigurationSystem.md#7-triggerplan-与-actionschema)、[新增配置驱动 Action](05-CommonModules/04-ConfigurationSystem.md#112-新增配置驱动-action)及 [Triggering 包内接入](../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#配置驱动-action)局部核校。明确执行槽、静态 Schema、编辑器描述符与生成清单的边界；纠正普通 Schema 的具名解析回落说明。仅核对源码和测试入口，未运行生成器、宿主或测试，未改实现。
+
+2026-11-29 完成[触发器系统的 JSON 计划加载与注册](08-GameplayModules/02-TriggeringSystem.md#6-json-计划加载与注册)局部核校，并在[包内正式入口](../../Unity/Packages/com.abilitykit.triggering/Documentation~/FormalApiBoundary.md#首发稳定入口)补清换库不重绑。移除过时的 `RegisterAll` 和通知异常说明，区分普通全局事件、玩法事件、OwnerBound 和按 ID 执行的绑定与释放。仅查源码和测试入口，未运行宿主、测试或热重载，未改实现。
+
+2026-11-29 完成 [MOBA 玩法中的规则计划协作](08-GameplayModules/02-TriggeringSystem.md#7-moba-玩法中的规则计划协作)局部核校。区分领域条件、计划 Predicate、动作拒绝、执行根结果与异常，补齐正式 Effect 会话路由、集合借用与释放、逐项技能提交补偿；仅核对源码和测试入口，未运行宿主或测试，未改实现或包级契约。
+
+2026-11-29 完成[持续触发计划调和](08-GameplayModules/02-TriggeringSystem.md#8-持续触发计划调和)局部核校。区分被动技能的 Actor 期望组件、调和服务的提交缓存、Continuous Binder 的生命周期绑定及订阅服务持有的句柄和黑板租约。补清暂停只关门禁、结束才清理，以及相同期望不自动重试。仅核对源码和测试断言，未运行宿主或测试，未改实现或包级契约。
+
+2026-11-29 完成 [Continuous 帧驱动](08-GameplayModules/11-ContinuousFrameworkDesign.md#64-mobacontinuousticksystem帧驱动)与 [Triggering 协作](08-GameplayModules/11-ContinuousFrameworkDesign.md#71-与-triggering-包的协作)局部核校。区分 World 步长、`OwnerBound` 事件订阅和按 ID 执行的间隔计划；补齐过程复用、到期停止与请求被拒绝时的语义，保留旧适配器的兼容定位。仅核对源码和既有断言，未运行宿主、测试或恢复链，未改实现或包级契约。
+
+2026-11-29 完成 [Periodic 周期模型](08-GameplayModules/11-ContinuousFrameworkDesign.md#53-periodic周期模型)及 [Buff/Projectile/Motion 协作](08-GameplayModules/11-ContinuousFrameworkDesign.md#73-与-buffprojectilemotion-的协作)局部核校。纠正周期到点后“重置余额”的旧说明，区分单持续体补跑上限与上下文缺失跳过；替换不存在的投射物持续体类型，分清 Buff 容器、Motion source、发射过程、弹体与 Actor 的推进和清理。仅核对源码和既有断言，未运行宿主或测试，未改实现或包级契约。
+
+2026-11-29 完成 [Stack 堆叠模型](08-GameplayModules/11-ContinuousFrameworkDesign.md#52-stack堆叠模型)、[Cue 表现模型](08-GameplayModules/11-ContinuousFrameworkDesign.md#54-cue表现提示模型)及 [Buff Apply 与提交](08-GameplayModules/03-BuffSystem.md#6-apply-生命周期主线)局部核校。区分策略算出的剩余时间与当前持续体采用的时长，纠正 Replace 先清理旧实例的旧说明，明确各阶段 Cue 发出方与上报条件。仅查源码和既有单元断言，未运行宿主、测试或客户端播放，未改实现或包级契约。
+
+2026-11-29 完成 [Tag 标签模型](08-GameplayModules/11-ContinuousFrameworkDesign.md#55-tag标签规则模型)、[Modifier 修饰器模型](08-GameplayModules/11-ContinuousFrameworkDesign.md#56-modifier修饰器模型)及 [Buff 的来源与标签摘要](08-GameplayModules/03-BuffSystem.md#8-持续行为标签与属性技能参数修饰)局部核校。区分准入、标签调和和本帧执行门禁；补齐显式投影层数、按来源撤销、动态重投影与失败补偿，纠正 Buff 上下文 ID 等于投影来源 ID 的旧说明。仅查源码和既有断言，未运行宿主或测试，未改实现或包级契约。
+
+2026-11-29 完成 [MOBA 管理器](08-GameplayModules/11-ContinuousFrameworkDesign.md#61-mobacontinuousmanager业务层管理器)、[运行时基类](08-GameplayModules/11-ContinuousFrameworkDesign.md#62-mobacontinuousruntimebase运行时基类)和 [Buff 运行时](08-GameplayModules/11-ContinuousFrameworkDesign.md#63-buffcontinuousruntimebuff-的运行时)局部核校。用实际服务装配、状态转换、定点时钟和 Buff 回写责任替代简化类图；明确实例钩子、管理器通知和服务释放的边界，并更新源码入口路径。仅查源码和既有断言，未运行宿主、测试或恢复链，未改实现或包级契约。
+
+2026-11-30 完成 [Continuous 公共配置与状态](08-GameplayModules/11-ContinuousFrameworkDesign.md#32-icontinuousconfig配置接口)、[管理器接口与策略](08-GameplayModules/11-ContinuousFrameworkDesign.md#41-管理器接口)和[包内使用契约](../../Unity/Packages/com.abilitykit.continuous/Documentation~/Usage.md#生命周期与所有者)局部核校。明确终态、注销和资源释放的区别，补齐可选配置的消费者、显式标签策略及具体管理器 API 边界；仅静态核对，不改源码或运行行为，不复跑测试。
+
+2026-11-30 完成 [Continuous 约束与扩展点](08-GameplayModules/11-ContinuousFrameworkDesign.md#8-设计约束与扩展点)及[包内策略/Binder 装配](../../Unity/Packages/com.abilitykit.continuous/Documentation~/Usage.md#可选策略接口)局部核校。区分默认管理器的显式安装、MOBA 私有投影注册表与固定间隔处理装配，补齐增删策略和 Binder 不补发通知、也不撤销已有副作用的边界。仅按源码与既有测试入口核对，未改实现，未运行宿主、测试或包外消费验证。
+
+2026-11-30 完成 [MOBA 固定间隔与 Pipeline-backed 的边界](09-ImplementationExamples/MOBA/11-PlanActionsAndContinuousRuntimeDeepDive.md#固定间隔与-pipeline-backed-的边界)及 [Pipeline 停止契约](../../Unity/Packages/com.abilitykit.pipeline/Documentation~/Usage.md#停止-run)局部核校。默认发射序列走 Projectile 帧调度，施法由 Runner 直接推进；通用包装器未找到仓库 C# 构造调用方，不列为正式宿主现行入口。补齐外壳提前结束后 `Cancel()` 仍需 Run 推进的收尾边界。仅静态核对，未运行宿主、测试或恢复链，未改实现。
+
+下一批建议核对 [MOBA Continuous 查询与视图](09-ImplementationExamples/MOBA/11-PlanActionsAndContinuousRuntimeDeepDive.md#8-mobacontinuousruntimequeryservice把持续运行时变成可查询视图)，区分管理器活跃列表、生命周期原因留存、标签规则解释和只读字段的实际来源。

@@ -30,7 +30,7 @@ internal static class JinxProjectilePresentationReplay
     internal static LocalStateSyncReplay Record(bool accepted)
     {
         var scenario = BattleScenarioCompiler.CompileFile(Path.Combine(AppContext.BaseDirectory,
-            "Flows", "SkillPresentation", "jinx-w.battlescenario"));
+            "Flows", "SkillPresentation", "jinx", "jinx-w.battlescenario"));
         var visualReference = Observe(scenario, expectedCast: true);
         var authority = Observe(accepted ? scenario : WithoutCast(scenario), accepted);
         var firstTick = visualReference.Keys.Min();

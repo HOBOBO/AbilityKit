@@ -21,6 +21,7 @@ public sealed partial class DRBuffHudTemplates : Luban.BeanBase
         ShortName = _buf.ReadString();
         ShowCountdown = _buf.ReadBool();
         ShowDisabledHint = _buf.ReadBool();
+        IconResource = _buf.ReadString();
     }
 
     public static DRBuffHudTemplates DeserializeDRBuffHudTemplates(ByteBuf _buf)
@@ -45,9 +46,13 @@ public sealed partial class DRBuffHudTemplates : Luban.BeanBase
     /// </summary>
     public readonly bool ShowCountdown;
     /// <summary>
-    /// Show skill-disable hint for this Buff.
+    /// Use the muted unavailable style without affecting skill input.
     /// </summary>
     public readonly bool ShowDisabledHint;
+    /// <summary>
+    /// Optional Unity Resources sprite path. Blank uses a compact label badge.
+    /// </summary>
+    public readonly string IconResource;
    
     public const int __ID__ = -581163869;
     public override int GetTypeId() => __ID__;
@@ -64,6 +69,7 @@ public sealed partial class DRBuffHudTemplates : Luban.BeanBase
         + "ShortName:" + ShortName + ","
         + "ShowCountdown:" + ShowCountdown + ","
         + "ShowDisabledHint:" + ShowDisabledHint + ","
+        + "IconResource:" + IconResource + ","
         + "}";
     }
 }

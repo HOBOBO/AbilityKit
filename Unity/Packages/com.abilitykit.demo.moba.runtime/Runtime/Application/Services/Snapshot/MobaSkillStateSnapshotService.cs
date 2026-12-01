@@ -99,9 +99,10 @@ namespace AbilityKit.Demo.Moba.Services
                 {
                     var runtime = activeSkills[i];
                     if (runtime == null || runtime.SkillId <= 0) continue;
+                    var slot = runtime.ResolveSlot(i);
 
                     var effectiveSkillId = _slotCandidates?.Resolve(
-                            actorId, i + 1, runtime.SkillId, _characterParameters).EffectiveSkillId
+                            actorId, slot, runtime.SkillId, _characterParameters).EffectiveSkillId
                         ?? runtime.SkillId;
 
                     MobaSkillEconomyService.RefreshCharges(runtime, nowMs);
@@ -111,7 +112,7 @@ namespace AbilityKit.Demo.Moba.Services
                     var chargeEndTimeMs = runtime.MaxCharges > 1 && runtime.CurrentCharges <= 0
                         ? runtime.NextChargeRecoveryTimeMs
                         : 0L;
-                    var independentRecast = _loadout?.IsIndependentRecastReady(actorId, i + 1, effectiveSkillId) == true;
+                    var independentRecast = _loadout?.IsIndependentRecastReady(actorId, slot, effectiveSkillId) == true;
                     var effectiveEndTimeMs = Math.Max(independentRecast ? 0L : runtime.CooldownEndTimeMs,
                         Math.Max(sharedEndTimeMs, Math.Max(globalEndTimeMs, chargeEndTimeMs)));
                     var isCoolingDown = effectiveEndTimeMs > nowMs;
@@ -121,13 +122,13 @@ namespace AbilityKit.Demo.Moba.Services
                     var sharedRemainingMs = ClampToInt(sharedEndTimeMs - nowMs);
                     var globalRemainingMs = ClampToInt(globalEndTimeMs - nowMs);
                     var chargeRecoveryRemainingMs = ClampToInt(runtime.NextChargeRecoveryTimeMs - nowMs);
-                    ResolveCastingState(actorId, i + 1, runtime.SkillId,
+                    ResolveCastingState(actorId, slot, runtime.SkillId,
                         out var castingState, out var castElapsedMs, out var castTotalMs,
                         out var castTier, out var castMaxTier);
                     _entries.Add(new MobaSkillStateSnapshotEntry
                     {
                         ActorId = actorId,
-                        Slot = i + 1,
+                        Slot = slot,
                         SkillId = effectiveSkillId,
                         Level = runtime.Level,
                         CooldownTotalMs = totalMs,

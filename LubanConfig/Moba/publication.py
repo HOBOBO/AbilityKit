@@ -6,7 +6,95 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass
+from html import escape
 from pathlib import Path
+
+
+_MISSING = object()
+
+
+def _indexed(rows):
+    if not isinstance(rows, list):
+        return None
+    for key in ("Id", "RowId", "BrainId"):
+        if all(isinstance(row, dict) and type(row.get(key)) is int for row in rows):
+            indexed = {row[key]: row for row in rows}
+            if len(indexed) == len(rows):
+                return indexed
+    return None
+
+
+def _fields(before, after, prefix=""):
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in sorted(before.keys() | after.keys()):
+            yield from _fields(before.get(key, _MISSING), after.get(key, _MISSING),
+                               f"{prefix}.{key}" if prefix else key)
+    elif before != after:
+        yield prefix or "文档", before, after
+
+
+def _json_changes(before, after):
+    old_rows, new_rows = _indexed(before), _indexed(after)
+    if old_rows is None or new_rows is None:
+        return [(None, field, old, new) for field, old, new in _fields(before, after)]
+    return [(identity, field, old, new) for identity in sorted(old_rows.keys() | new_rows.keys())
+            for field, old, new in _fields(old_rows.get(identity, _MISSING), new_rows.get(identity, _MISSING))]
+
+
+def _display(value):
+    if value is _MISSING:
+        return "—"
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return escape(text if len(text) <= 600 else text[:600] + "…（已截断）")
+
+
+def _affected_rows(seeds, edges, tables, root):
+    reverse = {}
+    for edge in edges:
+        source = edge["source"].split("/")
+        if len(source) >= 2 and source[1].isdigit():
+            reverse.setdefault((edge["target"], edge["targetId"]), set()).add((source[0], int(source[1])))
+    affected = set(seeds)
+    pending = list(seeds)
+    while pending:
+        for dependent in reverse.get(pending.pop(), set()) - affected:
+            affected.add(dependent)
+            pending.append(dependent)
+    manifest = json.loads((root / "tools/moba-hero-manifest.json").read_text(encoding="utf-8-sig"))
+    coverage = json.loads((root / "tools/moba-hero-acceptance-coverage.json").read_text(encoding="utf-8-sig"))
+    gates = {row["heroId"]: row for row in coverage["heroes"]}
+    registered = {row["characterId"]: gates.get(row["acceptanceHeroId"]) for row in manifest["heroes"]}
+    rows = []
+    for table, identity in sorted(affected):
+        if table not in ("characters", "skills"):
+            continue
+        entry = next((row for row in tables.get(table, ()) if row.get("Id") == identity), {})
+        fixture = registered.get(identity) if table == "characters" else None
+        rows.append(("英雄" if table == "characters" else "技能", identity, entry.get("Name", ""),
+                     fixture["gate"] if fixture else "未定位专属门禁"))
+    return rows
+
+
+def write_publication_preview(path, blockers=(), artifacts=(), affected=()):
+    blockers_html = "".join(f"<li><pre>{escape(error)}</pre></li>" for error in blockers)
+    status = "存在阻断，不能发布" if blockers else "预检通过（未发布）"
+    rows = "".join(f"<tr><td>{kind}</td><td>{identity}</td><td>{escape(str(name))}</td><td>{escape(gate)}</td></tr>"
+                   for kind, identity, name, gate in affected)
+    groups = "".join(artifacts)
+    html = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>MOBA 内容发布预检</title>
+<style>
+body{{font:15px system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:1100px;color:#182439;background:#f2f5fa}}
+section{{margin:1rem 0;padding:1rem 1.25rem;border:1px solid #ccd6e4;border-radius:8px;background:white}}
+summary{{cursor:pointer;padding:.55rem 0;overflow-wrap:anywhere}} table{{width:100%;border-collapse:collapse}}
+th,td{{text-align:left;padding:.45rem;vertical-align:top;border-bottom:1px solid #dce3ec;overflow-wrap:anywhere}}
+pre{{white-space:pre-wrap;overflow-wrap:anywhere}} strong{{color:{'#aa2525' if blockers else '#166449'}}}
+</style><h1>MOBA 内容发布预检</h1><p><strong>{status}</strong> · 仅比较当前源与磁盘上的发布基线，不写正式产物。</p>
+<section><h2>阻断项</h2>{'<ul>' + blockers_html + '</ul>' if blockers else '<p>未发现阻断。</p>'}</section>
+<section><h2>影响范围与建议验收</h2><p>先跑 <code>moba-content-contracts</code>。下方基于当前配置引用推导，不代表已运行或覆盖所有间接影响。</p>
+{'<table><tr><th>类型</th><th>ID</th><th>名称</th><th>建议门禁</th></tr>' + rows + '</table>' if rows else '<p>未定位到具体英雄或技能；仍应检查下方产物。</p>'}</section>
+<section><h2>待变更产物 · {len(artifacts)} 项</h2>{groups or '<p>没有可列出的产物差异。</p>'}</section></html>"""
+    path.write_text(html, encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -78,6 +166,37 @@ class PublicationPlan:
         return {"sources": source_rows, "outputs": outputs,
                 "changes": [str(item.destination.relative_to(root)).replace("\\", "/")
                             for item in self.differences()]}
+
+    def preview(self, path, root, tables, edges, blockers):
+        root = Path(root).resolve()
+        artifacts, seeds = [], set()
+        for artifact in sorted(self.differences(), key=lambda entry: str(entry.destination)):
+            target, content = artifact.destination, artifact.content
+            relative = target.relative_to(root).as_posix()
+            baseline = target.read_bytes() if target.is_file() else None
+            action = "移除" if content is None else "新增" if baseline is None else "更新"
+            header = f"{action} · {escape(relative)} <small>（{escape(artifact.owner)}）</small>"
+            details = ""
+            if target.suffix == ".json":
+                try:
+                    previous = json.loads(baseline) if baseline is not None else []
+                    next_value = json.loads(content) if content is not None else []
+                    changes = _json_changes(previous, next_value)
+                    seeds.update((target.stem, identity) for identity, _, _, _ in changes
+                                 if identity is not None and target.stem in tables)
+                    items = "".join(f"<tr><td>{identity if identity is not None else '—'}</td><td>{escape(field)}</td>"
+                                    f"<td>{_display(old)}</td><td>{_display(new)}</td></tr>"
+                                    for identity, field, old, new in changes[:150])
+                    if items:
+                        details = ("<table><tr><th>记录 ID</th><th>字段</th><th>当前发布值</th><th>候选值</th></tr>"
+                                   + items + "</table>" + (f"<p>仅显示前 150 / {len(changes)} 条。</p>" if len(changes) > 150 else ""))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    details = "<p>无法解析 JSON 基线，请检查产物。</p>"
+            old_hash = hashlib.sha256(baseline).hexdigest() if baseline is not None else "无"
+            new_hash = hashlib.sha256(content).hexdigest() if content is not None else "无"
+            artifacts.append(f"<details><summary>{header}</summary>{details}"
+                             f"<pre>基线 SHA-256：{old_hash}\n候选 SHA-256：{new_hash}</pre></details>")
+        write_publication_preview(path, blockers, artifacts, _affected_rows(seeds, edges, tables, root))
 
     @staticmethod
     def _pending_file(target, content):

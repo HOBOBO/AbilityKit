@@ -267,6 +267,24 @@ public sealed class ExecutionRootOutcomeBaselineTests
     }
 
     [Theory]
+    [InlineData(ShortCircuitReason.None, ETriggerShortCircuitReason.None)]
+    [InlineData(ShortCircuitReason.StopPropagation, ETriggerShortCircuitReason.StopPropagation)]
+    [InlineData(ShortCircuitReason.Cancel, ETriggerShortCircuitReason.Cancel)]
+    [InlineData(ShortCircuitReason.ParentBlocked, ETriggerShortCircuitReason.None)]
+    [InlineData(ShortCircuitReason.ConditionFailed, ETriggerShortCircuitReason.ConditionFailed)]
+    [InlineData(ShortCircuitReason.ActionInterrupted, ETriggerShortCircuitReason.None)]
+    [InlineData(ShortCircuitReason.LimitReached, ETriggerShortCircuitReason.None)]
+    [InlineData(ShortCircuitReason.GuardFailed, ETriggerShortCircuitReason.None)]
+    [InlineData(ShortCircuitReason.InterruptedByHigherPriority, ETriggerShortCircuitReason.InterruptedByHigherPriority)]
+    [InlineData(ShortCircuitReason.InterruptedByFailedCondition, ETriggerShortCircuitReason.InterruptedByFailedCondition)]
+    [InlineData((ShortCircuitReason)(-1), ETriggerShortCircuitReason.None)]
+    public void Observer_and_cue_reason_projection_preserves_only_supported_reasons(
+        ShortCircuitReason reason, ETriggerShortCircuitReason expected)
+    {
+        Assert.Equal(expected, TriggerRunnerCueDispatcher.ProjectObserverAndCueReason(reason));
+    }
+
+    [Theory]
     [InlineData("Lifecycle", false)]
     [InlineData("Observer", false)]
     [InlineData("Trace", false)]
@@ -311,6 +329,12 @@ public sealed class ExecutionRootOutcomeBaselineTests
         bus.Publish(Event, new object(), control);
 
         Assert.Equal(new[] { "Lifecycle", "Observer", "Trace", hardStop ? "Interrupted" : "Skipped" }, hooks.Calls);
+        var originalReason = hardStop ? ShortCircuitReason.Cancel : ShortCircuitReason.InterruptedByHigherPriority;
+        var projectedReason = hardStop ? ETriggerShortCircuitReason.Cancel : ETriggerShortCircuitReason.InterruptedByHigherPriority;
+        Assert.Equal(originalReason, Assert.Single(lifecycle.ShortCircuitReasons));
+        Assert.Equal(originalReason, Assert.Single(hooks.TracedShortCircuitReasons));
+        Assert.Equal(projectedReason, Assert.Single(hooks.ObserverShortCircuitReasons));
+        Assert.Equal(projectedReason, Assert.Single(hooks.CueShortCircuitReasons));
         Assert.Equal(0, blockedAttempts);
         Assert.Equal(hardStop ? 0 : 1, unrelatedAttempts);
         Assert.Equal(hardStop, control.IsHardStopped);
@@ -622,6 +646,7 @@ public sealed class ExecutionRootOutcomeBaselineTests
     {
         public List<int> Completed { get; } = new();
         public List<string> Failures { get; } = new();
+        public List<ShortCircuitReason> ShortCircuitReasons { get; } = new();
         public (int Executed, int ShortCircuited) DispatchCounts { get; private set; }
         public Action<string>? ShortCircuit { get; init; }
         public Action? BeforeEvaluate { get; init; }
@@ -657,7 +682,10 @@ public sealed class ExecutionRootOutcomeBaselineTests
         public void OnBeforeExecute<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order) { }
         public void OnAfterExecute<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order) { }
         public void OnShortCircuit<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, ShortCircuitReason reason)
-            => ShortCircuit?.Invoke("Lifecycle");
+        {
+            ShortCircuitReasons.Add(reason);
+            ShortCircuit?.Invoke("Lifecycle");
+        }
         public void OnScopeTransition(string fromScope, string toScope) { }
         public void OnConditionPassed<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int conditionId, string conditionName) { }
         public void OnConditionFailed<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int conditionId, string conditionName)
@@ -669,6 +697,9 @@ public sealed class ExecutionRootOutcomeBaselineTests
     {
         public List<string> Calls { get; } = new();
         public List<string> Failures { get; } = new();
+        public List<ETriggerShortCircuitReason> ObserverShortCircuitReasons { get; } = new();
+        public List<ShortCircuitReason?> TracedShortCircuitReasons { get; } = new();
+        public List<ETriggerShortCircuitReason> CueShortCircuitReasons { get; } = new();
         public Action? ActionExecuting { get; init; }
         public Action? BeforeAction { get; init; }
         public Action? ConditionFailure { get; init; }
@@ -684,15 +715,32 @@ public sealed class ExecutionRootOutcomeBaselineTests
                 throw new InvalidOperationException($"测试短路通知异常：{hook}");
         }
 
-        public void OnShortCircuit<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, ETriggerShortCircuitReason reason, in ExecCtx<object> ctx) => Visit("Observer");
+        public void OnShortCircuit<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, ETriggerShortCircuitReason reason, in ExecCtx<object> ctx)
+        {
+            ObserverShortCircuitReasons.Add(reason);
+            Visit("Observer");
+        }
         public void RecordTrigger<TArgs>(TraceScope scope, TriggerTraceRecord record)
         {
-            if (record.Kind == TriggerRecordKind.ShortCircuited) Visit("Trace");
+            if (record.Kind == TriggerRecordKind.ShortCircuited)
+            {
+                TracedShortCircuitReasons.Add(record.ShortCircuitReason);
+                Visit("Trace");
+            }
             if (record.Kind == TriggerRecordKind.Evaluated) EvaluationTrace?.Invoke(record);
             if (record.Kind == TriggerRecordKind.Executed) ExecutionTrace?.Invoke(record.Priority);
         }
-        public void OnInterrupted(in TriggerCueContext context) => Visit("Interrupted");
-        public void OnSkipped(in TriggerCueContext context) => Visit("Skipped");
+        public void OnInterrupted(in TriggerCueContext context)
+        {
+            CueShortCircuitReasons.Add(context.InterruptReason);
+            Visit("Interrupted");
+        }
+
+        public void OnSkipped(in TriggerCueContext context)
+        {
+            CueShortCircuitReasons.Add(context.InterruptReason);
+            Visit("Skipped");
+        }
         public void OnConditionPassed(in TriggerCueContext context) { }
         public void OnConditionFailed(in TriggerCueContext context) => CueFailure?.Invoke();
         public void OnBeforeAction(in TriggerCueContext context, int actionIndex) => BeforeAction?.Invoke();

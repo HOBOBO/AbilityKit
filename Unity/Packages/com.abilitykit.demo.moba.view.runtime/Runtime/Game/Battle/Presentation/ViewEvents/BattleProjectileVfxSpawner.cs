@@ -16,7 +16,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         private readonly EC.IEntity _vfxNode;
         private readonly BattleVfxPresentationService _presentation;
         private readonly Dictionary<int, EC.IEntityId> _phaseHandles = new Dictionary<int, EC.IEntityId>();
-        private ActorStatePresentationBinding[] _phaseBindings;
+        private BattleProjectilePhaseAnimation _phaseAnimation;
 
         public BattleProjectileVfxSpawner(EC.IECWorld world, BattleVfxManager vfx, in EC.IEntity vfxNode)
         {
@@ -64,40 +64,32 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
         public bool HasPhaseBinding(in ProjectileEventData entry)
         {
-            if (_phaseBindings == null)
-            {
-                var text = Resources.Load<TextAsset>("moba/actor_state_presentations");
-                _phaseBindings = text != null ? ActorStatePresentationBinding.Load(text.text) : System.Array.Empty<ActorStatePresentationBinding>();
-            }
-            foreach (var binding in _phaseBindings)
-                if (binding.ProfileId == entry.ProfileId && binding.StatePath == entry.StatePath) return true;
-            return false;
+            _phaseAnimation ??= new BattleProjectilePhaseAnimation();
+            return _phaseAnimation.Find(entry.ProfileId, entry.StatePath) != null;
+        }
+
+        internal bool TryRetainFlight(int actorId, out EC.IEntityId handle, out Transform transform)
+        {
+            transform = null;
+            if (!_phaseHandles.TryGetValue(actorId, out handle) || !_world.IsAlive(handle)) return false;
+            var entity = _world.Wrap(handle);
+            if (!entity.TryGetRef(out BattlePresentationLifetimeComponent lifetime) || lifetime == null ||
+                !entity.TryGetRef(out BattleViewGameObjectComponent view) || view?.GameObject == null) return false;
+            lifetime.RetainProjectileFlight = true;
+            transform = view.GameObject.transform;
+            return true;
         }
 
         public bool ApplyPhase(in ProjectileEventData entry)
         {
-            if (!HasPhaseBinding(in entry) || !_phaseHandles.TryGetValue(entry.ProjectileActorId, out var handle) ||
+            _phaseAnimation ??= new BattleProjectilePhaseAnimation();
+            var binding = _phaseAnimation.Find(entry.ProfileId, entry.StatePath);
+            if (binding == null || !_phaseHandles.TryGetValue(entry.ProjectileActorId, out var handle) ||
                 !_world.IsAlive(handle)) return false;
             var entity = _world.Wrap(handle);
             if (!entity.TryGetRef(out BattleViewGameObjectComponent view) || view.GameObject == null) return false;
-            foreach (var binding in _phaseBindings)
-            {
-                if (binding.ProfileId != entry.ProfileId || binding.StatePath != entry.StatePath) continue;
-                var normalized = Mathf.Clamp01(entry.LocalSeconds / binding.PlaybackDurationSeconds);
-                var hash = Animator.StringToHash(binding.AnimatorState);
-                var applied = false;
-                foreach (var animator in view.GameObject.GetComponentsInChildren<Animator>(true))
-                {
-                    if (animator.runtimeAnimatorController == null || !animator.HasState(0, hash)) continue;
-                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                    animator.speed = 0;
-                    animator.Play(hash, 0, normalized);
-                    animator.Update(0);
-                    applied = true;
-                }
-                return applied;
-            }
-            return false;
+            return BattleProjectilePhaseAnimation.Sample(
+                view.GameObject.GetComponentsInChildren<Animator>(true), binding, entry.LocalSeconds);
         }
 
         public void ClearPhaseHandles()
@@ -146,6 +138,51 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             if (projectileActorId <= 0) return 0;
 
             return _vfx.DestroyVfxByFollowTargetActorId(_vfxNode, projectileActorId);
+        }
+    }
+
+    /// <summary>
+    /// 从已发布的阶段绑定按逻辑时间采样投射物动画，供正式表现和隔离视口共用。
+    /// </summary>
+    internal sealed class BattleProjectilePhaseAnimation
+    {
+        private readonly ActorStatePresentationBinding[] _bindings;
+
+        internal BattleProjectilePhaseAnimation()
+        {
+            var text = Resources.Load<TextAsset>("moba/actor_state_presentations");
+            _bindings = text != null ? ActorStatePresentationBinding.Load(text.text) : System.Array.Empty<ActorStatePresentationBinding>();
+        }
+
+        internal ActorStatePresentationBinding Find(string profileId, string statePath)
+        {
+            foreach (var binding in _bindings)
+                if (binding.ProfileId == profileId && binding.StatePath == statePath) return binding;
+            return null;
+        }
+
+        internal static bool Sample(Animator[] animators, ActorStatePresentationBinding binding, float localSeconds,
+            bool preview = false)
+        {
+            var normalized = Mathf.Clamp01(localSeconds / binding.PlaybackDurationSeconds);
+            var hash = Animator.StringToHash(binding.AnimatorState);
+            var applied = false;
+            foreach (var animator in animators)
+            {
+                if (animator.runtimeAnimatorController == null || !animator.HasState(0, hash)) continue;
+                if (preview)
+                {
+                    animator.applyRootMotion = false;
+                    animator.fireEvents = false;
+                    animator.enabled = true;
+                }
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.speed = 0;
+                animator.Play(hash, 0, normalized);
+                animator.Update(0);
+                applied = true;
+            }
+            return applied;
         }
     }
 }

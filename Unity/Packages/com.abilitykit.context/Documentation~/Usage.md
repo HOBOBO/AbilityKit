@@ -99,7 +99,8 @@ internal static class Program
 - `Get<T>` 返回原对象引用。注册表的锁不保护属性内部可变字段；直接修改对象不会自动产生 Updated，需按宿主规则通过 `Set` 发布变化。
 - `BeginFlow` 创建 Running 流程；默认 `Dispose` 置 Completed，异常离开 using 也不会自动置 Failed，需要调用者显式 `Fail()`。完成、取消或失败都不级联销毁实体或子 Flow；最终由所有者 `Destroy` / `Clear`。
 - `Clear()` 清理实体和 Flow；长寿命全局订阅由订阅方成对 `Subscribe` / `Unsubscribe`，不把 Clear 当作解除所有观察关系的接口。
-- 查询返回本次结果集合，不是响应式视图；整条 Query 并非事务。事件锁外同步派发，观察者异常逐个隔离，通过 `EventHandlerException` 可选报告，不能否决已发生的状态变化。
+- 查询返回本次结果集合，不是响应式视图。`With` / `Without` 在一次注册表扫描中确定候选，不复制各属性索引；结果沿用注册表枚举顺序，不额外排序。`Where` 在锁外按添加顺序对每个候选短路执行，异常直接传播；带类型的谓词读取执行时的当前属性。回调不会改变本次候选或谓词列表，但整条查询并非事务。
+- 事件锁外同步派发，观察者异常逐个隔离，通过 `EventHandlerException` 可选报告，不能否决已发生的状态变化。
 
 `ContextRegistry` 的单次操作受锁保护，但全局 `PropertyTypeRegistry` 无并发保护。应在启动期串行注册类型；并发查询和结构变更、属性变更仍由宿主约束。`FlowContext` 只组织流程，不等同于其他包同名的执行 Context。
 

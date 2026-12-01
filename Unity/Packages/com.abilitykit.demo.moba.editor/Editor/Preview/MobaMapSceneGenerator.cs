@@ -25,11 +25,11 @@ namespace AbilityKit.Game.Editor
         private const string GeneratedMobaPath = "Assets/Generated/Moba";
         private const string MapRootName = "GeneratedBattleMap";
 
-        internal const string MenuRoot = "Tools/AbilityKit/Demos/Moba/Map/";
-        private const string RefreshMenuPath = MenuRoot + "预检并刷新地图 Prefab（Map 1）";
+        internal const string MenuRoot = "Tools/AbilityKit/示例/MOBA/地图/";
+        private const string RefreshMenuPath = MenuRoot + "预检并刷新地图预制体（地图 1）";
         private const int InteractiveMapId = 1;
 
-        [MenuItem(MenuRoot + "校验地图与兵线（Map 1）", priority = 10)]
+        [MenuItem(MenuRoot + "校验地图与兵线（地图 1）", priority = 10)]
         private static void ValidateMapAndMinionRoutesMenu()
         {
             ValidateMapAndMinionRoutes(InteractiveMapId);

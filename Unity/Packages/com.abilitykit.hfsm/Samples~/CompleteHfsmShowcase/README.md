@@ -2,7 +2,7 @@
 
 本 Sample 同时覆盖巡逻抢占、分层战斗、显式复活触发、逻辑帧推进、快照恢复、编辑器导出和运行时观察。Unity 2022.3+ 项目在 Package Manager 的 AbilityKit HFSM 包中导入 **Complete HFSM Showcase**。
 
-1. 执行 `AbilityKit/HFSM/Samples/Create Complete Showcase Scene`，打开生成的 `Assets/HfsmShowcase/HfsmShowcase.unity`。首次执行生成 `Graphs/PatrolAndBlock.asset`、`Graphs/HierarchicalCombat.asset`、`Actions/ShowcaseActions.asset` 和相应 `Runtime/*.json`；再次执行只重导出已有编辑资产，不重建场景或覆盖图和动作资产。
+1. 执行 `AbilityKit/HFSM/示例/创建完整展示场景`，打开生成的 `Assets/HfsmShowcase/HfsmShowcase.unity`。首次执行生成 `Graphs/PatrolAndBlock.asset`、`Graphs/HierarchicalCombat.asset`、`Actions/ShowcaseActions.asset` 和相应 `Runtime/*.json`；再次执行只重导出已有编辑资产，不重建场景或覆盖图和动作资产。
 2. 选中场景代理，在 Inspector 点 `Open Graph Editor` 编辑状态、层级、优先级和绑定键；点 `Select Composite Actions` 在 Inspector 展开修改 Sequence、Parallel、Wait、Log、Play 树。修改后分别点 `Export Current Graph` 和 `Export Composite Actions`。非法图、缺少的状态绑定或无效动作树会阻止导出，不覆盖对应运行时 JSON。
 3. 进入 Play Mode，修改 Moving、Blocked、Health、Has Target、Target Distance；三个代理的标签和颜色显示活动状态。Inspector 中的 `Current Action`、`Action Local Frame`、`Last Action Log`、`Log Frame` 显示复合行为进度（最近日志仅显示本次状态驻留期间的日志）。`Step One Tick` 可单步；`Save Checkpoint` / `Restore Checkpoint` 恢复动作进度而不重放已执行 Log；死亡后点 `Respawn` 验证触发转移。
 4. 从对应代理点 `Open Runtime Monitor`，观察 HFSM 活动层级、转移记录与持续时间；再次从另一个代理打开会选中该代理。Monitor 查看状态，Inspector 查看状态内行为进度，Console 查看全部 Log。无 Animator 时 Play 仍输出意图和局部帧，绑定含对应状态的 Animator 后按帧 seek；场景不提供动画资源。

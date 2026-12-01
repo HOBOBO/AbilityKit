@@ -12,6 +12,9 @@ namespace AbilityKit.Network.Sdk.Observability
     /// <summary>Resolved view of one captured packet for editor, diagnostics, or export layers.</summary>
     public sealed class NetworkTrafficInspectionRow
     {
+        private readonly ProtocolDecodeResult _decode;
+        private readonly Lazy<ProtocolDecodeResult>? _deferredDecode;
+
         internal NetworkTrafficInspectionRow(
             NetworkTrafficEvent traffic,
             IReadOnlyList<ProtocolMessageDefinition> candidates,
@@ -19,7 +22,15 @@ namespace AbilityKit.Network.Sdk.Observability
         {
             Traffic = traffic ?? throw new ArgumentNullException(nameof(traffic));
             Candidates = candidates ?? throw new ArgumentNullException(nameof(candidates));
-            Decode = decode;
+            _decode = decode;
+        }
+
+        internal NetworkTrafficInspectionRow(NetworkTrafficEvent traffic,
+            IReadOnlyList<ProtocolMessageDefinition> candidates, Func<ProtocolDecodeResult> decode)
+        {
+            Traffic = traffic;
+            Candidates = candidates;
+            _deferredDecode = new Lazy<ProtocolDecodeResult>(decode);
         }
 
         /// <summary>Original immutable transport observation.</summary>
@@ -38,7 +49,7 @@ namespace AbilityKit.Network.Sdk.Observability
         public bool IsAmbiguous => Candidates.Count > 1;
 
         /// <summary>Decoded payload value or a contained diagnostic explaining why decoding failed.</summary>
-        public ProtocolDecodeResult Decode { get; }
+        public ProtocolDecodeResult Decode => _deferredDecode?.Value ?? _decode;
     }
 
     /// <summary>
@@ -69,7 +80,16 @@ namespace AbilityKit.Network.Sdk.Observability
 
         /// <summary>Inspects an existing stable sequence of captured traffic events.</summary>
         public IReadOnlyList<NetworkTrafficInspectionRow> Inspect(
-            IReadOnlyList<NetworkTrafficEvent> traffic)
+            IReadOnlyList<NetworkTrafficEvent> traffic) => Inspect(traffic, false);
+
+        /// <summary>
+        /// 先解析列表所需的协议目录，仅在读取某行 Decode 时解码并缓存结果。
+        /// </summary>
+        public IReadOnlyList<NetworkTrafficInspectionRow> InspectDeferred(
+            IReadOnlyList<NetworkTrafficEvent> traffic) => Inspect(traffic, true);
+
+        private IReadOnlyList<NetworkTrafficInspectionRow> Inspect(
+            IReadOnlyList<NetworkTrafficEvent> traffic, bool deferDecode)
         {
             if (traffic == null) throw new ArgumentNullException(nameof(traffic));
 
@@ -78,13 +98,13 @@ namespace AbilityKit.Network.Sdk.Observability
             {
                 var item = traffic[i] ?? throw new ArgumentException(
                     "Traffic collections cannot contain null events.", nameof(traffic));
-                rows[i] = InspectOne(item);
+                rows[i] = InspectOne(item, deferDecode);
             }
 
             return rows;
         }
 
-        private NetworkTrafficInspectionRow InspectOne(NetworkTrafficEvent traffic)
+        private NetworkTrafficInspectionRow InspectOne(NetworkTrafficEvent traffic, bool deferDecode)
         {
             var direction = traffic.Direction == NetworkTrafficDirection.Outbound
                 ? ProtocolDirection.ClientToServer
@@ -96,6 +116,14 @@ namespace AbilityKit.Network.Sdk.Observability
                 direction,
                 kind);
 
+            return deferDecode
+                ? new NetworkTrafficInspectionRow(traffic, candidates, () => Decode(traffic, candidates))
+                : new NetworkTrafficInspectionRow(traffic, candidates, Decode(traffic, candidates));
+        }
+
+        private ProtocolDecodeResult Decode(NetworkTrafficEvent traffic,
+            IReadOnlyList<ProtocolMessageDefinition> candidates)
+        {
             ProtocolDecodeResult decode;
             if (candidates.Count == 0)
                 decode = ProtocolDecodeResult.Failed(
@@ -115,7 +143,7 @@ namespace AbilityKit.Network.Sdk.Observability
                 decode = _decoders.Decode(traffic.CatalogId, candidates[0], payload);
             }
 
-            return new NetworkTrafficInspectionRow(traffic, candidates, decode);
+            return decode;
         }
 
         private static ProtocolPacketKind? TryGetPacketKind(NetworkPacketFlags flags)

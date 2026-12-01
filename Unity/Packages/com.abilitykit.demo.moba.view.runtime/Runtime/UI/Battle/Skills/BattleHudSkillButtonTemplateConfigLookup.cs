@@ -39,6 +39,11 @@ namespace AbilityKit.Game.Flow
             return true;
         }
 
+        public IReadOnlyList<int> GetAdditionalSkillSlots(int heroId) =>
+            TryGetConfigs(out var configs) && configs.TryGetCharacter(heroId, out var character)
+                ? character.AdditionalSkillSlots
+                : System.Array.Empty<int>();
+
         public bool TryResolveBasicAttackRange(int skillId, IReadOnlyDictionary<int, int> skillLevels, out float range)
         {
             range = 0f;

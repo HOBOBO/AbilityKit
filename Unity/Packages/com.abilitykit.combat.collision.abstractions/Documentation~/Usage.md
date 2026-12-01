@@ -2,8 +2,8 @@
 
 > 文档类型：使用指南
 > 适用范围：0.1.0 当前 Runtime；环境与依赖见 [package.json](../package.json)。
-> 核校状态：已核校本文的碰撞体生命周期、后端选择、查询输出与限制；旧说明保留背景。
-> 事实基线：2026-11-25；E0 与局部 .NET E3，不外推 Unity、性能或跨平台验收。
+> 核校状态：部分核校；2026-11-27 复核碰撞体所有权、可选能力、查询结果与 Grid 容量，验证范围见文末。
+> 事实基线：2026-11-27 公共查询契约；可运行示例保留 2026-11-25 的验收证据。
 
 ## 目标与前置条件
 
@@ -60,14 +60,22 @@ public static class Program
 | 入口 | 当前契约 |
 | --- | --- |
 | `Add(transform, localShape, layerId)` | 保存局部形状与世界变换；不要烘焙世界坐标后再次传非单位变换 |
-| `UpdateTransform/Shape/Layer`、`Update` | 更新已有碰撞体；无效或已删除 ID 返回 false |
+| `UpdateTransform/Shape/Layer`、`Update` | 更新已有碰撞体；`Update` 同时更新变换和局部形状，不改变层；无效或已删除 ID 返回 `false` |
 | `Remove` | 返回是否成功，不发业务事件；ID 从 1 递增、不复用、不跨世界通用 |
-| `Raycast` | 返回最近命中，未命中时 false 且 hit=default；等距没有跨后端统一次级排序 |
-| `OverlapSphere` | 追加至调用方 List，返回本次添加数量；null 列表抛 ArgumentNullException |
+| `Raycast` | 返回参与检测的候选中的最近命中；未命中时 `false` 且 `hit = default` |
+| `OverlapSphere` | 追加至调用方 List，返回本次新增数量；`null` 列表抛 `ArgumentNullException` |
 | `IColliderBoundsSource.CopyColliderBounds` | 追加保守中心/半径描述，不是完整几何或业务身份快照 |
 | `CollisionService.Dispose` | 当前无清理动作；世界也没有统一 Dispose/Clear 接口 |
 
-ColliderShape 支持 Sphere、Aabb、Capsule、OBB。Naive/Grid 均实现可选 ISphereSweepCollisionWorld、IOrientedBoxSweepCollisionWorld 和 IShapeOverlapCollisionWorld；第三方实现需按能力检查。形状重叠支持 XZ 圆、扇形、矩形、环形，最终判定使用碰撞体保守中心/半径，不能当作完整三维精确相交。
+注册时保存 `(所属世界, ColliderId)` 与业务对象的映射，在查询前显式同步变换、形状和层。Naive 直接读保存的值；Grid 的变换或形状更新也会同步广相登记，层更新只影响后续过滤。移除后清除业务映射和旧 ID 引用；`Dispose` 不执行这一流程，重建世界也不能沿用旧 ID。
+
+### 查询能力与排序
+
+`ICollisionWorld` 只保证基础 `Raycast` 和 `OverlapSphere`。Naive/Grid 都实现 `ISphereSweepCollisionWorld`、`IOrientedBoxSweepCollisionWorld` 和 `IShapeOverlapCollisionWorld`；对注入的世界用 `is` 检查所需端口。**端口缺失不是一次查询未命中。** 支持端口但返回 `false` 或 `0`，也不应因此改用另一种几何；只有业务明确允许近似时，才为不支持的端口设计并声明回退。`IColliderBoundsSource` 与 `ICollisionWorldDebugView` 也是独立的可选能力，不是业务快照。
+
+射线与扫掠在遇到等距候选时保留遍历中先命中的一项；单结果 API 不提供自行重排等距候选的机会。重叠查询仅按遍历顺序追加，不保证按距离或 ID 排序；需要选择第一项时，在本次有效结果上执行显式业务排序。更换后端或在 Grid 中移动对象，均可能改变遍历次序。
+
+`ColliderShape` 支持 Sphere、Aabb、Capsule、OBB。`OverlapShape` 支持 XZ 圆、扇形、矩形、环形，用碰撞体中心与近似半径判定，不能当作完整三维精确相交。
 
 Sphere/Capsule 半径及 OBB 半尺寸使用缩放最大绝对分量保守处理；AABB 变换后重建保守包围盒。球扫掠的 Capsule 分支使用近似，不承诺所有形状精确 CCD。
 
@@ -83,7 +91,11 @@ Sphere/Capsule 半径及 OBB 半尺寸使用缩放最大绝对分量保守处理
 | Grid | GridCollisionWorld；CellSize > 0，InitialCapacity 至少为正且足够覆盖最坏候选数 |
 | DynamicAabbTree | 工厂仍返回 Grid；树数据结构存在不等于 tree-backed world 已交付 |
 
-**Grid 的 InitialCapacity 也是查询候选上限。** Entry 可扩容，但查询数组不跟随扩容；候选超限没有提示，可能静默漏检。应按最坏局部密度规划并对照 Naive，不能仅理解为预分配。负 Z 的 Cell Key 符号扩展也可能导致大量键冲突，坐标范围、密度及性能预算须独立验证。
+### Grid 候选截断
+
+**`InitialCapacity` 限制的是过滤前的候选，不是最终命中数。** Entry 可扩容，但查询缓冲不会跟着扩容。Grid 先按单元及单元内顺序收集、去重并截断，再检查 `LayerFilter`、忽略名单和窄相几何；被过滤的候选也会占名额。世界查询不会报告截断，扩大输出 List 也无济于事。即使返回零命中，也不能据此排除候选因截断而遗漏。
+
+按最坏查询覆盖范围和候选密度配置 Grid，用代表性数据对照 Naive；不能靠排序恢复缺失候选，也不能靠窄化 `LayerFilter` 解决截断。负 Z 的 Cell Key 符号扩展还可能导致键冲突，坐标范围、密度和性能预算须独立验证。
 
 ## 常见问题与运行边界
 
@@ -99,6 +111,6 @@ Sphere/Capsule 半径及 OBB 半尺寸使用缩放最大绝对分量保守处理
 
 ## 验证范围与关联文档
 
-2026-11-25 在 Windows / .NET 10 Release 通过 core-stability 的 Combat collision deterministic query tests 单步，非完整 gate。完整示例编译运行；本地探针另复现层位冲突、矩阵不参与查询和候选截断，复现限制不表示已修复。
+2026-11-27 在 Windows / .NET 10 Debug 执行 `core-stability` 的 `Combat collision deterministic query tests` 单步，26 项通过，覆盖选定几何原语、定点射线和扫掠。后端能力、等距/追加顺序、过滤前截断以及更新与释放责任按源码核对，不计作专项测试。2026-11-25 的完整示例与限制探针为历史证据，本次未重跑。
 
 源码：[世界/Naive](../Runtime/Math/CollisionWorld.cs)、[Grid](../Runtime/Collision/GridCollisionWorld.cs)、[过滤器](../Runtime/Collision/LayerFilter.cs)、[工厂](../Runtime/Collision/CollisionWorldFactory.cs)。未执行 Unity GUI/Player、干净 UPM 安装、完整业务、跨平台比对、压力预算或 CI，旧正文见[历史说明](../Document/CombatCollision碰撞抽象模块开发设计文档.md)。

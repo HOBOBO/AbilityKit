@@ -15,8 +15,10 @@ namespace AbilityKit.Timer
         private readonly Fixed64 _periodRaw;
         private readonly Fixed64 _durationRaw;
         private Fixed64 _elapsedRaw;
-        private Fixed64 _nextFireRaw;
+        private Fixed64 _lastFireRaw;
         private int _executionCount;
+
+        private bool ReachedExecutionLimit => _maxExecutions > 0 && _executionCount >= _maxExecutions;
 
         /// <summary>
         /// 获取累计推进时间的浮点秒数视图。
@@ -37,7 +39,7 @@ namespace AbilityKit.Timer
             {
                 if (_canceled) return TaskState.Canceled;
                 if (_completed) return TaskState.Completed;
-                if (_maxExecutions > 0 && _executionCount >= _maxExecutions) return TaskState.Completed;
+                if (ReachedExecutionLimit) return TaskState.Completed;
                 if (_duration > 0 && _elapsedRaw >= _durationRaw) return TaskState.Completed;
                 return TaskState.Running;
             }
@@ -46,17 +48,7 @@ namespace AbilityKit.Timer
         /// <summary>
         /// 获取任务是否已取消、已完成或达到时长或次数上限。
         /// </summary>
-        public override bool IsCompleted
-        {
-            get
-            {
-                if (_canceled) return true;
-                if (_completed) return true;
-                if (_maxExecutions > 0 && _executionCount >= _maxExecutions) return true;
-                if (_duration > 0 && _elapsedRaw >= _durationRaw) return true;
-                return false;
-            }
-        }
+        public override bool IsCompleted => State != TaskState.Running;
 
         /// <summary>
         /// 获取已经结束的触发次数，不包含仍在执行中的回调。
@@ -84,28 +76,31 @@ namespace AbilityKit.Timer
             _maxExecutions = maxExecutions;
             _durationRaw = DeterministicMathBridge.ToFixed(durationSeconds);
             _elapsedRaw = Fixed64.Zero;
-            _nextFireRaw = _periodRaw;
+            _lastFireRaw = Fixed64.Zero;
             _executionCount = 0;
         }
 
         /// <summary>
         /// 累加秒增量并补齐本次已到期且不晚于截止的触发；回调主动停止任务后不再补触发。
         /// </summary>
+        /// <remarks>
+        /// 只计算已到期的触发时刻，不预加未来周期；累计时间本身仍受定点范围限制。
+        /// </remarks>
         public override void Update(float deltaTime)
         {
-            if (IsCompleted || _canceled) return;
+            if (IsCompleted) return;
 
             _elapsedRaw += DeterministicMathBridge.ToFixed(deltaTime);
+            var dueThrough = _duration > 0 && _durationRaw < _elapsedRaw ? _durationRaw : _elapsedRaw;
+            if (dueThrough < _periodRaw) return;
 
-            while (_nextFireRaw <= _elapsedRaw)
+            var latestPriorFire = dueThrough - _periodRaw;
+            while (_lastFireRaw <= latestPriorFire)
             {
-                if (_maxExecutions > 0 && _executionCount >= _maxExecutions) break;
-                if (_duration > 0 && _nextFireRaw > _durationRaw) break;
-
                 _callback?.Invoke();
                 _executionCount++;
-                if (_canceled || _completed) break;
-                _nextFireRaw += _periodRaw;
+                _lastFireRaw += _periodRaw;
+                if (_canceled || _completed || ReachedExecutionLimit) break;
             }
         }
     }

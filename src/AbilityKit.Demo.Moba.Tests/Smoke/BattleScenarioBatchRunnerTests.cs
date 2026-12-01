@@ -245,13 +245,98 @@ public sealed class BattleScenarioBatchRunnerTests
     }
 
     [Fact]
+    public void LatestEvidenceCli_OverwritesByFilenameAndRetainsEvidenceWhenAnInputBreaks()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "bf-latest-" + Guid.NewGuid().ToString("N"));
+        var firstDirectory = Path.Combine(root, "场景 A");
+        var secondDirectory = Path.Combine(root, "presets B");
+        Directory.CreateDirectory(firstDirectory);
+        Directory.CreateDirectory(secondDirectory);
+        try
+        {
+            var first = Path.Combine(firstDirectory, "scenario-one.battlescenario");
+            var second = Path.Combine(secondDirectory, "scenario-two.battlescenario");
+            var manifest = Path.Combine(root, "scenarios.json");
+            var output = Path.Combine(root, "latest evidence");
+            var firstEvidence = Path.Combine(output, "scenario-one.json");
+            var secondEvidence = Path.Combine(output, "scenario-two.json");
+            BattleScenarioCodec.SaveScene(Path.Combine(firstDirectory, "duel.battlescene"), new BattleSceneDocument { SceneId = "duel" });
+            BattleScenarioCodec.Save(first, new BattleScenarioDocument { CaseId = "unrelated-id", ScenarioRef = "duel" });
+            BattleScenarioCodec.Save(second, new BattleScenarioDocument
+            {
+                CaseId = "assertion-fails",
+                Sections = new BattleScenarioSections
+                {
+                    Assertions = new List<BattleBlock>
+                    {
+                        new AssertTraceBlock { Kind = "DamageApply", ConfigId = 999999, MinCount = 1 },
+                    },
+                },
+            });
+
+            JArray Run(int expectedExitCode, params string[] files)
+            {
+                var receipt = Path.Combine(root, Guid.NewGuid().ToString("N") + ".json");
+                File.WriteAllText(manifest, JsonConvert.SerializeObject(files));
+                Assert.Equal(expectedExitCode, Program.Main(new[] { "--latest-evidence", manifest, output, receipt }));
+                return JArray.Parse(File.ReadAllText(receipt));
+            }
+
+            var single = Assert.Single(Run(0, first));
+            Assert.Equal("no-assertions", (string?)single["status"]);
+            Assert.True((bool)single["updated"]!);
+            Assert.NotNull(MobaBattleDiagnosticArtifactCodec.ImportSnapshot(File.ReadAllText(firstEvidence)));
+
+            File.WriteAllText(firstEvidence, "stale");
+            var multiple = Run(2, first, second);
+            Assert.Equal(new[] { "no-assertions", "failed" }, multiple.Select(entry => (string?)entry["status"]));
+            Assert.All(multiple, entry => Assert.True((bool)entry["updated"]!));
+            var lastGood = File.ReadAllText(firstEvidence);
+            Assert.NotNull(MobaBattleDiagnosticArtifactCodec.ImportSnapshot(lastGood));
+            Assert.NotNull(MobaBattleDiagnosticArtifactCodec.ImportSnapshot(File.ReadAllText(secondEvidence)));
+            Assert.Equal(2, Directory.GetFileSystemEntries(output).Length);
+
+            File.WriteAllText(first, "{");
+            var broken = Assert.Single(Run(2, first));
+            Assert.Equal("error", (string?)broken["status"]);
+            Assert.False((bool)broken["updated"]!);
+            Assert.Equal(lastGood, File.ReadAllText(firstEvidence));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void LatestEvidenceCli_RejectsSameBasenameBeforeWriting()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "bf-latest-duplicate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var manifest = Path.Combine(root, "scenarios.json");
+            var output = Path.Combine(root, "latest");
+            var receipt = Path.Combine(root, "receipt.json");
+            File.WriteAllText(manifest, JsonConvert.SerializeObject(new[]
+            {
+                Path.Combine(root, "a", "same.battlescenario"), Path.Combine(root, "b", "SAME.battlescenario"),
+            }));
+            Assert.Equal(2, Program.Main(new[] { "--latest-evidence", manifest, output, receipt }));
+            Assert.False(File.Exists(receipt));
+            Assert.False(Directory.Exists(output));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void BatchCli_ReceiptIdentifiesPublishedBatchEvenWhenCaseFails()
     {
         var directory = Path.Combine(Path.GetTempPath(), "bf-receipt-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
-            File.WriteAllText(Path.Combine(directory, "invalid.battlescenario"), "{");
+            var nested = Path.Combine(directory, "hero", "skill");
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, "invalid.battlescenario"), "{");
+            File.WriteAllText(Path.Combine(directory, "not-selected.battlescenario"), "{");
             var resultRoot = Path.Combine(directory, "analysis library");
             var receipt = Path.Combine(directory, "run-id.txt");
             var exit = Program.Main(new[] { "--batch", directory, "--output-dir", resultRoot,
@@ -278,12 +363,36 @@ public sealed class BattleScenarioBatchRunnerTests
     }
 
     [Fact]
+    public void BatchRun_RejectsDuplicateFileNamesAcrossGroupsBeforeRunning()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "bf-duplicate-" + Guid.NewGuid().ToString("N"));
+        var first = Path.Combine(root, "one");
+        var second = Path.Combine(root, "two");
+        Directory.CreateDirectory(first);
+        Directory.CreateDirectory(second);
+        try
+        {
+            File.WriteAllText(Path.Combine(first, "same.battlescenario"), "{");
+            File.WriteAllText(Path.Combine(second, "SAME.battlescenario"), "{");
+            var error = Assert.Throws<InvalidDataException>(() => BattleScenarioBatchRunner.RunDirectory(root));
+            Assert.Contains(Path.Combine("one", "same.battlescenario"), error.Message);
+            Assert.Contains(Path.Combine("two", "SAME.battlescenario"), error.Message);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public void BatchRun_DirectoryOfFlows_AggregatesVerdict()
     {
         var dir = Path.Combine(Path.GetTempPath(), "bf-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
         {
+            var nested = Path.Combine(dir, "z-group", "deep");
+            Directory.CreateDirectory(nested);
             var later = new BattleScenarioDocument
             {
                 CaseId = "later-case",
@@ -294,7 +403,7 @@ public sealed class BattleScenarioBatchRunnerTests
                 },
             };
             var earlier = new BattleScenarioDocument { CaseId = "earlier-case" };
-            BattleScenarioCodec.SaveScene(Path.Combine(dir, "shared-duel.battlescene"), new BattleSceneDocument
+            BattleScenarioCodec.SaveScene(Path.Combine(nested, "shared-duel.battlescene"), new BattleSceneDocument
             {
                 SceneId = "shared-duel",
                 Sections = new BattleScenarioSections
@@ -306,7 +415,7 @@ public sealed class BattleScenarioBatchRunnerTests
                     },
                 },
             });
-            BattleScenarioCodec.Save(Path.Combine(dir, "z-later.battlescenario"), later);
+            BattleScenarioCodec.Save(Path.Combine(nested, "z-later.battlescenario"), later);
             BattleScenarioCodec.Save(Path.Combine(dir, "a-earlier.battlescenario"), earlier);
 
             var result = BattleScenarioBatchRunner.RunDirectory(dir);

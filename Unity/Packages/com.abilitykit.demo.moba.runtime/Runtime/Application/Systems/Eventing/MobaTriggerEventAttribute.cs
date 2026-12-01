@@ -57,6 +57,7 @@ namespace AbilityKit.Demo.Moba.Systems
     [MobaTriggerEvent("summon.", typeof(SummonEventPayload), isPrefix: true)]
     [MobaTriggerEvent("unit.", typeof(UnitEventPayload), isPrefix: true)]
     [MobaTriggerEvent(MobaUnitTriggering.Events.Die, typeof(UnitDieEventPayload))]
+    [MobaTriggerEvent(MobaUnitTriggering.Events.HeroTakedown, typeof(HeroTakedownEventPayload))]
     [MobaTriggerEvent(MobaStructureEvents.Damaged, typeof(MobaStructureEventArgs))]
     [MobaTriggerEvent(MobaStructureEvents.Destroyed, typeof(MobaStructureEventArgs))]
     [MobaTriggerEvent(MobaMinionEvents.BaseDamage, typeof(MobaMinionBaseDamageEvent))]

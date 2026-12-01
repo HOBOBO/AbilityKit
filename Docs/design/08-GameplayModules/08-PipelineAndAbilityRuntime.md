@@ -2,7 +2,8 @@
 
 > 文档类型：Canonical 设计（Pipeline/Ability 组合边界）
 > 事实基线：2026-08-16
-> 文档版本：v3.2
+> 文档版本：v3.3
+> 局部核校：2026-11-27 对照跨帧 Run 的阶段装配、执行顺序和故障清理。Ability 与项目集成保留原验证范围。
 >
 > 本文以 `com.abilitykit.pipeline` 和 `com.abilitykit.ability` 当前源码为依据，解释通用阶段管线如何运行、Ability 能力面如何与其组合，以及 MOBA 技能 runner 属于何种项目特化。Pipeline 是执行骨架，不是技能、Buff 或 Trigger 的统一业务实现。
 
@@ -54,10 +55,10 @@ Pipeline 适合表达：
 | 通用管线 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Core/Pipeline/AbilityPipeline.cs`、`Unity/Packages/com.abilitykit.pipeline/Runtime/Core/Pipeline/AbilityPipeline.Run.cs` | 定义并创建运行句柄；Run 负责阶段推进、终态与清理 |
 | 运行阶段创建 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Core/Pipeline/AbilityPipelinePhaseRuntime.cs` | 为每次运行创建或兼容复用阶段 |
 | 即时管线 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Core/Pipeline/InstantAbilityPipeline.cs` | 同步执行仅即时阶段的管线 |
-| 上下文协议 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Interface/IAbilityPipelineContext.cs` | 共享数据、阶段 ID、状态和中断字段 |
-| 运行句柄 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Interface/IAbilityPipelineRun.cs` | Tick、Pause、Resume、Interrupt 和 Cancel |
-| 阶段协议 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Interface/IAbilityPipelinePhase.cs` | 执行、更新、完成、重置、错误和子阶段 |
-| 运行实例工厂 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Interface/IAbilityPipelinePhaseInstanceFactory.cs` | 从定义阶段创建运行态阶段 |
+| 上下文协议 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Context/IAbilityPipelineContext.cs` | 共享数据、阶段 ID、状态和中断字段 |
+| 运行句柄 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Core/Pipeline/IAbilityPipelineRun.cs` | Tick、Pause、Resume、Interrupt 和 Cancel |
+| 阶段协议 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Phase/Core/IAbilityPipelinePhase.cs` | 执行、更新、完成、重置、错误和子阶段 |
+| 运行实例工厂 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Phase/Core/IAbilityPipelinePhaseInstanceFactory.cs` | 从定义阶段创建运行态阶段 |
 | 组合阶段 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Phase` | Sequence、Parallel、Conditional、Repeat、Delay、Timeline、WaitUntil 等 |
 | 运行时上下文 | `Unity/Packages/com.abilitykit.pipeline/Runtime/PipelineRuntime.cs` | 独立 registry、trace recorder 和池配置 |
 | 生命周期注册表 | `Unity/Packages/com.abilitykit.pipeline/Runtime/Lifecycle/PipelineRegistry.cs` | 活跃运行注册、查询和全局中断 |
@@ -145,6 +146,8 @@ sequenceDiagram
 
 阶段列表本身按运行隔离并池化；列表隔离不能弥补列表元素仍被复用的问题。
 
+阶段定义顺序由装配方负责。`Start` / `AttachRun` 创建本次运行列表，但扩展点和业务事件仍由定义持有。阶段扩展点按 ID 匹配、按添加顺序执行，`order` 参数当前不参与排序。项目配置不应依赖该参数重新排序，也不应在运行中修改事件或扩展点来实现每次施法的个别逻辑；每次运行的数据应归 Context 或独立阶段实例。
+
 ### 4.2 Context 的数据与备份边界
 
 `IAbilityPipelineContext` 是一次运行的访问面。需要备份或回滚的项目应另有一份能独立捕获的上下文状态，按[业务状态与执行职责规范](../10-EngineeringQuality/12-BusinessStateAndExecutionBoundaries.md)实现捕获、只读校验、替换与重绑。Context 的实时对象、调试视图和上下文状态是不同的产物。
@@ -164,11 +167,13 @@ Runtime 未强制上述写入限制。现有用法与首个收敛候选见[Conte
 flowchart TD
     Tick[Tick] --> Running{状态为 Executing}
     Running -->|否| Return[无副作用返回]
-    Running -->|是| Cancelled{已取消或上下文中断}
+    Running -->|是| Cancelled{已取消}
     Cancelled -->|是| Fail[进入 Failed]
     Cancelled -->|否| Paused{运行已暂停}
     Paused -->|是| Return
-    Paused -->|否| Active{有跨帧当前阶段}
+    Paused -->|否| Aborted{上下文已中断}
+    Aborted -->|是| Fail
+    Aborted -->|否| Active{有跨帧当前阶段}
     Active -->|是| Update[OnUpdate]
     Update --> CompleteNow{阶段完成}
     CompleteNow -->|否| Return
@@ -184,7 +189,7 @@ flowchart TD
 
 每个 Tick 只对当前跨帧阶段调用一次 `OnUpdate`，但会在同一 Tick 内连续执行后续可同步完成的阶段，直到遇到未完成阶段或管线结束。阶段的 `ShouldExecute` 为 false 时直接跳过，不产生 phase start/complete 事件。
 
-阶段执行异常由运行对象捕获：先尝试调用阶段 `HandleError`；若错误处理器也失败，两者会包装成 `AggregateException`，再写入 fail reason、发出 phase/pipeline failure 事件和 trace，最后清理。这里不能写成“错误处理异常被吞掉”。但事件委托、trace recorder 和 debug hook 本身没有统一异常隔离，它们抛错时可能打断后续通知或清理，必须作为另一类宿主风险处理。
+Run 仍在执行且能定位失败阶段时，会尝试调用 `HandleError`；若它也失败，将两个异常合并成 `AggregateException`。失败通知并非保护区：例如 `OnPhaseError` 抛错会跳过后续 fail reason、事件和清理。`PipelineDebugHooks` 对各个订阅者隔离异常，但业务事件、Registry 事件和可替换的 trace recorder 不享有这项保障。
 
 ---
 
@@ -206,7 +211,7 @@ stateDiagram-v2
 |------|----------|----------|
 | `Pause` | 设置运行句柄 `IsPaused` 和 context `IsPaused` | `State` 仍保持 `Executing` |
 | `Resume` | 清除两个暂停布尔值 | 非暂停或非执行状态幂等 |
-| `Interrupt` | 通知当前可中断阶段和直接子阶段，设置 `IsAborted`，立即失败 | 不存在独立 Interrupted 终态 |
+| `Interrupt` | 先通知当前可中断阶段；仅当它不实现中断接口时，回退通知可中断的直接子阶段；随后设置 `IsAborted` 并失败 | 中断回调抛错可提前停止；不存在独立 Interrupted 终态 |
 | `Cancel` | 只设置取消请求 | 下一次 `Tick` 才进入 `Failed` 并清理 |
 | context abort | Tick 开头或阶段执行后检测 | 进入 `Failed` |
 | 异常 | 记录异常和 fail reason | 进入 `Failed` |
@@ -214,33 +219,35 @@ stateDiagram-v2
 
 `EAbilityPipelineState` 虽然定义了 `Ready` 和 `Paused`，通用 `Run` 实现创建时直接进入 `Executing`，暂停时也不会把状态写成 `Paused`。调用方判断暂停必须使用 `IsPaused`，不能只检查状态枚举。
 
-运行句柄进入 `Completed` 或 `Failed` 后，控制方法按接口约定保持幂等。Cancel 是延迟终止；如果外部取消后不再 Tick，运行仍会保留在 registry 中且 context 不会释放。持有者必须保证继续推进一次，或按业务使用立即 `Interrupt`。
+`Tick`、`Pause`、`Resume`、`Interrupt` 和 `Release` 对终态不再推进或清理；`Cancel` 只写取消标志。外部请求取消后若不再 Tick，运行仍未终止，也不会走正常注销或 Context 释放。宿主应安排一次 Tick，或按业务用 `Interrupt`，两者不等价：取消不调用阶段中断钩子。
 
 ---
 
 ## 7. 清理与所有权
 
-终态统一执行以下清理：
+正常完成或失败且已进入 `Cleanup()` 时，执行以下清理：
 
 1. 调用定义侧 `ReleaseContext`。
-2. 从 `PipelineRuntime.Registry` 注销运行。
+2. 从本次 Run 创建时捕获的注册表注销运行。
 3. 清空并归还本次运行阶段列表。
 
-`ReleaseContext` 异常会被吞掉，并进入 `finally` 尝试 registry 注销和列表归还。但这两步并非彼此隔离：当前 `finally` 先调用 `Registry.Unregister`，再归还阶段列表；如果 Registry 的 ended 事件抛异常，列表归还不会执行。该设计只能保证 ReleaseContext 失败不会阻止进入基础设施清理，不能保证任意清理扩展点失败后仍完整收尾。项目应让 Registry 观察者不抛异常，并在自己的 context 池、registry 事件和 release 实现中提供诊断。
+`ReleaseContext` 抛出的异常会被捕获；注册表注销外还有一层 `finally` 归还阶段列表，注销抛错不会跳过这一步。默认注册表先移除 Run，再触发 ended 事件；自定义注册表在实际移除前抛错时不能保证已注销。项目应让注册表观察者不抛异常，并在自己的 Context 池和释放实现中提供诊断。
 
-上述保证只覆盖已经进入 `Cleanup()` 的路径。阶段实例创建或 `Reset` 中途失败时，`CreateRunPhases` 没有归还已经租出的列表；Run 构造又依次执行 start 事件、Registry 注册、debug hook 和 trace，任一步失败都没有构造补偿。`OnPipelineStart` 失败发生在注册前；Registry started 事件失败则可能发生在 owner 已加入 registry 之后；后续 debug/trace 失败同样可能留下注册项和阶段列表。完成路径先把状态写成 `Completed`，再调用完成事件和 trace，最后才 Cleanup；如果这些回调抛错，外层异常处理看到的已不是 `Executing`，会跳过错误处理和 Cleanup。因此生命周期回调应当无异常，或由项目包装诊断隔离；公共 Pipeline 当前不提供回调事务。
+启动失败与终态清理是两条路径。`CreateRunPhases` 在工厂或 `Reset` 失败时归还列表；`Start` / `AttachRun` 在 Run 构造失败时归还已组装列表。Registry 在启动回调或 Attach 初始化之后捕获，进入登记与启动诊断后失败会尝试注销。框架不替调用方释放 Context，也不撤销工厂、初始化或业务回调产生的副作用。现有[启动失败断言](../../../src/AbilityKit.Pipeline.Tests/PipelineRunLifecycleTests.cs)覆盖工厂、重置、启动事件及启动 trace 抛错时的列表归还、原异常及 Context 归属。
 
-控制操作也遵循“先写局部状态，再通知”的非事务语义。Pause/Resume 在事件前修改 run 与 context 标志，事件失败后状态仍已改变；Interrupt 则先调用当前阶段和直接子阶段的 `OnInterrupt`，其中任一回调失败都可能阻止 `Context.IsAborted`、失败事件和 Cleanup。这里的子阶段遍历只覆盖当前阶段暴露的直接 `SubPhases`，不会递归遍历更深层级。需要统一关闭的宿主应保存运行句柄并逐个 Interrupt，同时隔离阶段、事件、trace 与 registry 观察者异常。
+完成/失败通知仍在 `Cleanup()` 前执行。终态已写入后，业务事件或 trace 抛错可跳过收尾。例如正常完成通知抛错，会被 `Tick` 的异常捕获接住，但 `HandlePhaseError` 遇到已完成状态直接返回，不会补做清理。`Release()` 只丢弃仍在执行的 Run，也不释放 Context；对终态无效。实际用法见 [Pipeline 包使用契约](../../../Unity/Packages/com.abilitykit.pipeline/Documentation~/Usage.md#启动与终态清理)。
+
+Pause/Resume 在事件前修改 Run 与 Context 标志；事件失败不还原。Interrupt 的阶段通知在设置 `Context.IsAborted` 之前，抛错可能使 Run 仍在执行。宿主应保存自己的运行句柄，逐个终止并核对领域资源；默认 Registry 的广播不替宿主完成关闭。
 
 | 失败点 | 已发生状态 | 未保证动作 |
 |------|------------|------------|
-| 阶段工厂或 `Reset` | 已租阶段列表，可能已有部分运行阶段 | 列表归还、已建阶段清理 |
-| start 事件 | Context 已进入 Executing | Registry 注册、trace、Cleanup |
-| Registry started/debug/trace | Registry 可能已登记 run | 构造回滚、context 释放、列表归还 |
+| 阶段工厂或 `Reset` | 归还列表，可能已创建部分阶段 | 已建阶段或共享阶段副作用回滚 |
+| start 事件 / Attach 初始化 | Context 已写入 `Executing`，列表归还 | Context 释放或状态回滚 |
+| 注册或启动诊断抛错 | Run 尝试注销，列表归还 | 自定义注册表可靠注销、Context 释放 |
 | Pause/Resume 事件 | 暂停标志已切换 | trace 与调用方成功确认 |
 | 阶段 Interrupt | 阶段可能已部分中断 | Context abort、Fail、Cleanup |
 | 完成/失败事件或 trace | 终态可能已经写入 | 后续通知与 Cleanup |
-| Registry ended 事件 | Context release 已尝试，Registry owner 已移除 | 阶段列表归还 |
+| 默认 Registry ended 事件 | Context 释放已尝试，owner 已移除，阶段列表仍归还 | 其余事件订阅者得到通知 |
 
 ```mermaid
 flowchart LR
@@ -361,7 +368,7 @@ MOBA 的 `SkillPipelineRunner` 是通用 Pipeline 的参考接入，不是公共
 
 ## 14. 验证现状与最低契约
 
-2026-08-16 当次 `AbilityKit.Pipeline.Tests` 为 `3/3`：两项只覆盖 `AbilityPipelinePhaseId`，一项覆盖即时阶段执行与错误处理双失败聚合；`AbilityKit.Ability.Tests` 为 `4/4`，覆盖 TriggerEvent 构造与 Effect 定点时间累计。Ability 工程构建仍有 Entitas 版本解析和旧框架兼容 warning。该证据说明公共包已有局部 E3 契约入口，但没有覆盖跨帧 run、Registry、组合阶段、回调异常、池化和关闭语义。
+2026-11-27 `core-stability` 的 `Pipeline runtime tests` 单步 44 项通过，覆盖跨帧运行、失败聚合、阶段装配、Registry 归属、启动失败及诊断隔离等局部契约。扩展点 `order`、终态回调绕过清理和部分控制回调边界按源码核对，未新增专项用例。2026-08-16 的 Ability `4/4` 是历史证据，本轮未重跑 Ability、Unity、随包样例或完整项目技能链。
 
 公共包至少应持续验证：
 
@@ -420,4 +427,4 @@ MOBA 的 `SkillPipelineRunner` 是通用 Pipeline 的参考接入，不是公共
 
 ---
 
-*文档类型：Canonical 设计（Pipeline/Ability 组合边界） | 事实基线：2026-08-16 | 证据等级：E0-E4（E4 仅限日期化 Smoke 路径） | 文档版本：v3.2*
+*本轮证据为 E0 与局部 E3；既有 E4 只适用于历史 Smoke 实际覆盖的路径。*

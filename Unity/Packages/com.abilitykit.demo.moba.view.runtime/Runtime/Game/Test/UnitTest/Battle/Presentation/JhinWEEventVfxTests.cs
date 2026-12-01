@@ -156,8 +156,8 @@ namespace AbilityKit.Game.Tests
                 {
                     Assert.IsFalse(first);
                     Assert.Less(new Vector2(meshBounds.center.x, meshBounds.center.z).magnitude, 0.1f);
-                    Assert.That(Mathf.Max(meshBounds.size.x, meshBounds.size.z), Is.InRange(0.45f, 0.75f),
-                        "Both flight and landing must use the smaller trap size.");
+                    Assert.That(Mathf.Max(meshBounds.size.x, meshBounds.size.z), Is.InRange(0.225f, 0.375f),
+                        "Both flight and landing meshes must use the half-size trap, independent of the effect bounds.");
                 }
                 if (name.Contains("_R_"))
                 {
@@ -200,7 +200,7 @@ namespace AbilityKit.Game.Tests
                 pixels.Apply();
                 var count = pixels.GetPixels32().Count(p => p.r > 20 || p.g > 20 || p.b > 20);
                 Assert.Greater(count, 40, "The authored effect must produce visible pixels, not just have a renderer component.");
-                var output = Path.GetFullPath(Path.Combine(Application.dataPath, "../../local/jhin-we"));
+                var output = Path.GetFullPath(Path.Combine(Application.dataPath, "../../local/Logs/jhin-we"));
                 Directory.CreateDirectory(output);
                 File.WriteAllBytes(Path.Combine(output, name + "-" + Mathf.RoundToInt(seconds * 1000) + ".png"), pixels.EncodeToPNG());
             }

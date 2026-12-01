@@ -976,8 +976,13 @@ namespace AbilityKit.Game.Tests
             }
         }
 
-        [Test]
-        public void TibbersSpawnSnapshot_CreatesLinkedModelAndDespawnReleasesView()
+        [TestCase(ActorDespawnReason.SummonKilled, true)]
+        [TestCase(ActorDespawnReason.SummonTimeout, true)]
+        [TestCase(ActorDespawnReason.SummonReplacedByLimit, false)]
+        [TestCase(ActorDespawnReason.SceneCleanup, false)]
+        [TestCase(ActorDespawnReason.RollbackCleanup, false)]
+        public void TibbersSpawnSnapshot_CreatesLinkedModelAndDespawnReleasesView(
+            ActorDespawnReason reason, bool expectRetirement)
         {
             using (var harness = MobaSkillConfigTestHarness.CreateForSinglePlayer(
                        new[] { AnnieRSkillId },
@@ -1125,9 +1130,14 @@ namespace AbilityKit.Game.Tests
                     AssertAnimatorState(shell, "Void_Annie_Tibbers_Death");
 
                     var entityId = entity.Id;
+                    var collider = shell.AddComponent<BoxCollider>();
+                    var timeline = new ViewTimeline();
+                    timeline.Register(shell.GetComponent<MonoCharacterHfsmView>());
+                    context.ActorDespawning += (despawning, cause) => binder.OnActorDespawning(despawning, cause, timeline);
                     BattleSnapshotEntityApplier.ApplyDespawn(context, new[]
                     {
-                        new ActorDespawnData(tibbersActorId, ActorDespawnReason.SummonKilled)
+                        new ActorDespawnData(tibbersActorId, reason),
+                        new ActorDespawnData(tibbersActorId, reason)
                     });
                     // The presentation feature receives this through EntityDestroyed.
                     binder.OnDestroyed(entityId);
@@ -1136,6 +1146,23 @@ namespace AbilityKit.Game.Tests
                     Assert.IsFalse(lookup.TryResolve(world,
                         new EntityBattleNetId(tibbersActorId), out _));
                     Assert.IsFalse(binder.TryGetShellGameObject(entityId, out _));
+                    Assert.IsFalse(binder.TryGetAttachRoot(new EntityBattleNetId(tibbersActorId), out _));
+                    if (!expectRetirement)
+                    {
+                        Assert.IsTrue(shell == null);
+                        return;
+                    }
+
+                    Assert.IsTrue(shell.activeInHierarchy);
+                    Assert.IsFalse(collider.enabled);
+                    Assert.AreEqual(0, shell.GetComponent<MonoViewHandle>().ActorId);
+                    AssertAnimatorState(shell, "Void_Annie_Tibbers_Death");
+                    binder.TickInterpolation(context, context, 2.5f);
+                    timeline.SeekAll(300, 1f / 30f);
+                    Assert.That(shell.GetComponentInChildren<Animator>().GetCurrentAnimatorStateInfo(0).normalizedTime,
+                        Is.EqualTo(.5f).Within(.02f));
+                    binder.TickInterpolation(context, context, 2.6f);
+                    Assert.IsTrue(shell == null, "The detached shell must be released once playback completes.");
                 }
                 finally
                 {

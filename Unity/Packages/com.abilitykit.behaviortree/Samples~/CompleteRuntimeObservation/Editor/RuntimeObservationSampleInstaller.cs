@@ -100,7 +100,7 @@ namespace AbilityKit.BehaviorTree.Samples.CompleteRuntimeObservation.Editor
 
             EditorUtility.DisplayDialog(
                 "BehaviorTree Sample",
-                "已创建示例 GameObject 并绑定 authoring JSON。\n进入 Play Mode 后右键该组件 Start Runtime，再打开 Window > AbilityKit > Behavior Tree Observation 观察。",
+                "已创建示例 GameObject 并绑定 authoring JSON。\n进入 Play Mode 后右键该组件 Start Runtime，再打开 Tools > AbilityKit > 框架 > 行为树 > 运行时观察。",
                 "OK");
         }
 

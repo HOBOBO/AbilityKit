@@ -3,9 +3,63 @@ using Xunit;
 
 namespace AbilityKit.BattleScenario.Tests;
 
-/// <summary>DSL 解析：文本语句 → 积木。验证中性动词 + 断言动词委托。</summary>
+/// <summary>
+/// 验证场景 DSL 的文本解析、文档诊断和项目积木委托。
+/// </summary>
 public sealed class BattleScenarioDslParserTests
 {
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData("\r")]
+    public void Parse_ReadsEachPhysicalLine(string newline)
+    {
+        var text = string.Join(newline, "# comment", "seed 47", "", "env arena");
+        var blocks = BattleScenarioDslParser.Parse(text);
+
+        Assert.Collection(blocks,
+            block => Assert.Equal(47, Assert.IsType<SetScenarioSeedBlock>(block).Seed),
+            block => Assert.Equal("arena", Assert.IsType<SetEnvironmentBlock>(block).ProfileId));
+    }
+
+    [Fact]
+    public void ParseDocument_ReportsPhysicalLineAcrossMixedLineEndings()
+    {
+        const string text = "# comment\r\ncase actual\rscene arena\ntag smoke smoke\r\n\rseed NaN";
+        var factoryCalls = new System.Collections.Generic.List<string>();
+
+        var error = Assert.Throws<System.ArgumentException>(() => BattleScenarioDslParser.ParseDocument(
+            "draft", text, (verb, _) => { factoryCalls.Add(verb); return null; }));
+
+        Assert.Contains("第 6 行", error.Message);
+        Assert.IsType<System.FormatException>(error.InnerException);
+        Assert.Empty(factoryCalls);
+    }
+
+    [Fact]
+    public void Parse_KeepsNumericErrorType()
+    {
+        Assert.Throws<System.FormatException>(() => BattleScenarioDslParser.Parse("seed NaN"));
+    }
+
+    [Fact]
+    public void DocumentDslKeepsExplicitAimAndReportsTheFailingLine()
+    {
+        var document = BattleScenarioDslParser.ParseDocument("draft", @"# test
+case quick-test
+cast caster slot=3 at=600ms pos=7,0,1 dir=0,0,1");
+        Assert.Equal("quick-test", document.CaseId);
+        var step = Assert.IsType<TimelineStepBlock>(Assert.Single(document.Sections.Timeline));
+        Assert.Equal(3, step.Slot);
+        Assert.Equal(600, step.AtMs);
+        Assert.Equal(7f, step.Position!.Value.X);
+        Assert.Equal(1f, step.Direction!.Value.Z);
+
+        var error = Assert.Throws<System.ArgumentException>(() => BattleScenarioDslParser.ParseDocument("draft", @"# test
+cast caster slot=3 at=600ms pos=7,0"));
+        Assert.Contains("第 2 行", error.Message);
+    }
+
     [Fact]
     public void Parse_NeutralVerbs_ProducesBlocks()
     {

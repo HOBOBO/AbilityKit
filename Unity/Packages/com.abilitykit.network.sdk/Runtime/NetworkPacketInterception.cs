@@ -12,7 +12,7 @@ namespace AbilityKit.Network.Sdk.Observability
     public sealed class PendingNetworkPacket
     {
         internal PendingNetworkPacket(long id, string connectionId, string catalogId, int generation,
-            NetworkPacketHeader header, byte[] payload)
+            NetworkPacketHeader header, byte[] payload, DateTimeOffset? queuedAtUtc = null)
         {
             Id = id;
             ConnectionId = connectionId;
@@ -20,7 +20,7 @@ namespace AbilityKit.Network.Sdk.Observability
             Generation = generation;
             Header = header;
             Payload = payload;
-            QueuedAtUtc = DateTimeOffset.UtcNow;
+            QueuedAtUtc = queuedAtUtc ?? DateTimeOffset.UtcNow;
         }
 
         public long Id { get; }
@@ -76,7 +76,7 @@ namespace AbilityKit.Network.Sdk.Observability
                 {
                     var packet = queued.Packet;
                     result.Add(new PendingNetworkPacket(packet.Id, packet.ConnectionId, packet.CatalogId,
-                        packet.Generation, packet.Header, (byte[])packet.Payload.Clone()));
+                        packet.Generation, packet.Header, (byte[])packet.Payload.Clone(), packet.QueuedAtUtc));
                 }
                 result.Sort((a, b) => a.Id.CompareTo(b.Id));
                 return result;

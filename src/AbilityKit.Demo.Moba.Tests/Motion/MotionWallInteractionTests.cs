@@ -46,6 +46,17 @@ public sealed class MotionWallInteractionTests
     }
 
     [Fact]
+    public void Nearest_free_landing_returns_no_movement_when_projection_fails()
+    {
+        var world = new MockProjectionWorld { IsInside = point => point.X > 0f };
+        var solver = new ConfigurableMotionSolver(world, (_, in _, in _, _) => MotionConstraints.Disabled);
+
+        var result = solver.Resolve(1, Vec3.Zero, new Vec3(4f, 0f, 0f), ContinuousPassCompletionPolicy());
+
+        Assert.Equal(Vec3.Zero, result.AppliedDelta);
+    }
+
+    [Fact]
     public void Continuous_dash_passes_through_wall_over_multiple_frames()
     {
         var world = new GridCollisionWorld(cellSize: 2f, initialCapacity: 16);

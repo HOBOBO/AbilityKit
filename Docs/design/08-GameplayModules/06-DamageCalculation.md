@@ -1,9 +1,9 @@
 # 8.6 伤害计算
 
 > 文档类型：Canonical 设计（含 MOBA 结算示例）
-> 事实基线：2026-08-16
-> 文档版本：v3.2
-> 核校状态：部分核校；2026-11-25 核对通用 Damage/Dataflow 使用边界及下述限制，MOBA 主体保留原事实基线，未在本批重验。
+> 事实基线：通用 Damage/Dataflow 契约 2026-11-27；MOBA 示例保留 2026-08 历史基线。
+> 文档版本：v3.3
+> 核校状态：部分核校；本批复核公共计算的输入绑定、失败与结果读取，不重验 MOBA 结算。
 >
 > 基于真实源码说明 AbilityKit 的伤害计算模型：既包括通用 `AbilityKit.Combat` 伤害数据流管线，也包括 `com.abilitykit.demo.moba.runtime` 中的 MOBA 伤害服务、减伤、护盾、触发事件与快照输出。
 
@@ -13,7 +13,7 @@
 
 通用计算的安装、参数、复用和结果语义以 [Damage 使用指南](../../../Unity/Packages/com.abilitykit.combat.damage/Documentation~/Usage.md)为操作入口；[Dataflow 使用指南](../../../Unity/Packages/com.abilitykit.dataflow/Documentation~/Usage.md)维护阶段执行、typed slot、异常与 Abort 契约。本文继续负责“通用计算 → 项目结算 → 事件/快照”的跨包所有权，MOBA 的独立 Fixed64 结算不等同于通用 float 链。
 
-2026-11-25 Damage 手工 suite 5/5、Dataflow gate SingleStep 20/20，两个包的完整指南示例编译运行成功。另用本地可控探针复现四项当前行为：暴击阶段新增标记在下一阶段丢失；Final=100 / HP=50 / Shield=10 得到 Actual=90、Overkill=50；Mixed 跳过精确类型分支；IgnoreShield 标志未消费。它们是明确限制，局部测试通过不代表已经修复。本批未修改机制、源码或基线，详见 [D4 记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#13-d4-上下文数据流与战斗查询核校记录2026-11-25)。
+2026-11-25 的 [D4 记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#13-d4-上下文数据流与战斗查询核校记录2026-11-25)保留了当次 suite、完整示例与本地探针。探针曾复现暴击标记丢失、护盾覆盖生命钳制、Mixed 不拆分、IgnoreShield 未消费；这些是实现限制，不是已修复项。2026-11-27 的复核与验证范围见[证据状态](#84-证据状态与已知限制)，不将旧探针或示例计入本次结果。
 
 证据限 E0 与局部 E3；未覆盖 Unity、独立安装、数值/Flags 全矩阵、跨端确定性、完整扣血或恢复链。MOBA 历史测试不以本次通用包结果刷新。
 
@@ -40,6 +40,7 @@
       - [减伤阶段](#减伤阶段)
       - [最终阶段](#最终阶段)
       - [溢出阶段](#溢出阶段)
+    - [4.4 失败产物与业务结算边界](#44-失败产物与业务结算边界)
   - [5. MOBA 伤害管线 AbilityKit.Demo.Moba](#5-moba-伤害管线-abilitykitdemomoba)
     - [5.1 战斗入口](#51-战斗入口)
     - [5.2 伤害构造](#52-伤害构造)
@@ -85,7 +86,7 @@ AbilityKit 里的“伤害计算”不是单一公式，而是分层职责：
 
 | 层级 | 稳定职责 | 项目必须定义的策略 |
 |------|----------|--------------------|
-| Combat Damage 框架 | Request/Result、数据槽、处理阶段和可插拔计算顺序 | 不修改角色 HP，不决定护盾、死亡、吸血、事件顺序和表现 |
+| Combat Damage 框架 | Request/Result、数据槽、处理阶段和可插拔计算顺序；按输入计算护盾与溢出字段 | 不提交护盾消耗和生命变更，不决定死亡、吸血、事件顺序和表现 |
 | 项目应用层 | 公式目录、属性读取、护盾/免疫、生命修改、死亡判定、事件事务、快照与诊断 | 必须规定计算值与实际应用值的关系，以及失败后的副作用边界 |
 | MOBA 示例 | `DamagePipelineService`、`MobaDamageService`、Shield、事件总线和 Snapshot 的一套编排 | 不是公共 Damage Pipeline 的固定公式或默认结算协议 |
 
@@ -198,7 +199,7 @@ MOBA 侧还保留了一个“可逐阶段覆盖”的数值系统：
 
 这条管线的设计特征是：
 
-- 处理器之间通过 `DamageCalculationContext.Result` 累积领域结果，通过 typed slot 注入可选参数；
+- 请求与结果异形，基础 Dataflow 不会将 `DamageResult` 当作下个阶段的 `DamageRequest`。每阶段收到原 Request；本包通过 `DamageCalculationContext.Result` 显式累积结果，通过 typed slot 注入可选参数；
 - 计算过程可中断；
 - 每一步都可独立替换；
 - 每个处理器只持有本次调用的局部结果，同一只读 Pipeline 配合隔离 Context 可并发执行。
@@ -218,7 +219,7 @@ MOBA 侧还保留了一个“可逐阶段覆盖”的数值系统：
 - `MagicResistPenetrationPercent`
 - `TargetShield`
 
-这说明通用管线并不依赖固定实体模型，而是通过上下文槽注入外部战斗状态。
+调用方负责将三组数据绑定到同一笔计算：身份、基础值和类型由 `Execute` 的 Request 提供；攻击力、抗性、当前生命来自领域 Context 属性；加成、穿透、护盾、暴击输入来自 `DamageSlots`。默认链不读 `Context.Request`、`Context.Source` 或 `TargetMaxHealth`，也不会从实体引用自动提取数值。
 
 Dataflow Context 以 `(slot.Name, typeof(T))` 为键，同名不同类型槽位不会覆盖。伤害领域槽位保留在 `DamageSlots`；通用 Dataflow 包不再提供 `Damage/Heal/Common` 这类越界预定义槽位。
 
@@ -230,7 +231,7 @@ Dataflow Context 以 `(slot.Name, typeof(T))` 为键，同名不同类型槽位�
 
 - 攻击者不能为空；
 - 目标不能为空；
-- 基础伤害值必须大于 0；当前 DOT 条件本身也要求正值，不豁免非正基础值。
+- 基础伤害值 `<= 0` 时中断；当前 DOT 条件不豁免非正基础值。这不是 `IsFinite` 校验，NaN 不会被该比较拒绝。
 
 不合法时直接 `Abort()`。
 
@@ -272,7 +273,7 @@ final = damage * (1 - reduction)
 
 #### 最终阶段
 
-`CalculateFinalDamageProcessor` 把最终值向下取整，避免浮点误差扩散。
+`CalculateFinalDamageProcessor` 对 `RawDamage` 向下取整，不做有限值或非负校验，也不提供跨平台确定性保证。
 
 #### 溢出阶段
 
@@ -281,6 +282,14 @@ final = damage * (1 - reduction)
 - 计算是否超过目标当前生命值；
 - 区分 `Overkill` 与 `ActualDamage`；
 - 先按正的目标生命计算溢出和 ActualDamage，再按 FinalDamage 处理正护盾；护盾分支可能覆盖先前的生命钳制。生命非正时跳过此分支。该输出不等于已经提交的真实扣血。
+
+### 4.4 失败产物与业务结算边界
+
+领域 Context 是阶段累积状态的载体，不是事务。缺失 Context 时，基础 Dataflow 会创建普通 Context；普通 Context 也满足类型签名，但 Damage 的阶段不能读写 `Context.Result`，会各自从 Request 构造结果。即使返回成功且跑完八阶段，前序数值也可能没有传下来。入口由宿主保证 Context 类型正确、每笔独占、复用前重置，不能由阶段数反推绑定正确。
+
+执行状态和阶段返回值由 [Dataflow](../05-CommonModules/11-DataflowPipeline.md) 负责：预先 Abort 不执行阶段；验证阶段 Abort 后正常返回时，仍计为一个已完成阶段；自定义阶段抛错时返回此前最后一次完整输出。如果失败阶段改过 Context，`Context.Result` 可能比 `Output` 更新，两者都不能当作可结算结果。详细排错见[包内结果读取](../../../Unity/Packages/com.abilitykit.combat.damage/Documentation~/Usage.md#结果读取)。
+
+只有在输入绑定正确且计算成功时，项目才读取 `Output` 进入自己的结算流程。目标有效性、免疫、计算后状态是否仍适用、护盾和生命的写入、失败补偿以及事件和快照发布，均由项目定义。`ActualDamage` 是计算输出字段，不是结算凭证；Dataflow 的失败也不会撤销自定义阶段已经造成的世界变更。
 
 ---
 
@@ -503,6 +512,7 @@ sequenceDiagram
 sequenceDiagram
     participant Input as DamageRequest
     participant Pipe as DamageCalculationPipeline
+    participant Ctx as DamageCalculationContext
     participant V as ValidateDamageProcessor
     participant C as CalculateCriticalProcessor
     participant B as CalculateBaseDamageProcessor
@@ -510,12 +520,18 @@ sequenceDiagram
     participant O as Overkill Processor
 
     Input->>Pipe: Execute(request, context)
-    Pipe->>V: Validate
-    Pipe->>C: CalculateCritical
-    Pipe->>B: CalculateBaseDamage
-    Pipe->>R: ApplyDamageBonus / Armor / MagicResist
-    Pipe->>O: CalculateFinalDamage / Overkill
-    Pipe-->>Input: DamageResult
+    Pipe->>V: Process(原 Request, Context)
+    V->>Ctx: 写回 Result（验证中断也可写回）
+    alt 未中断且后续阶段正常完成
+        Pipe->>C: Process(原 Request, Context)
+        Pipe->>B: Process(原 Request, Context)
+        Pipe->>R: ApplyDamageBonus / Armor / MagicResist
+        Pipe->>O: CalculateFinalDamage / Overkill
+        O->>Ctx: 写回最终阶段 Result
+        Pipe-->>Input: 成功，Output 为最终阶段返回值
+    else 中断或异常
+        Pipe-->>Input: 中断或失败，附最后已返回的输出（如有）
+    end
 ```
 
 ---
@@ -552,7 +568,7 @@ sequenceDiagram
 - **E0 实现**：通用 Damage Request/Result、计算管线和 MOBA 结算服务均有源码入口。
 - **E1 示例**：MOBA PlanAction、属性读取、护盾、事件和快照展示完整接入方式。
 - **E2 集成**：技能、投射物、Buff/Trigger、角色血量和死亡链真实消费伤害编排。
-- **E3 契约**：2026-08-17 当次 `AbilityKit.Combat.Damage.Tests` 为 `5/5`，覆盖默认 Request、默认八阶段、无效请求首阶段 Abort、Context 完整 Clear 和同一 Pipeline 并发结果隔离；`AbilityKit.Dataflow.Tests` `20/20` 另行覆盖 Abort/Failure、执行快照、typed slot、Builder/Clone/Composite。CritRoll、护盾、负值和 Unity 场景仍未形成专项矩阵，MOBA 的伤害、生命值和护盾测试属于另一个项目级结算实现。
+- **E3 契约（2026-11-27，`.NET 10`）**：`AbilityKit.Combat.Damage.Tests` 5 项通过，覆盖 Request、默认八阶段、首阶段 Abort、Context 清理和独立 Context 的并发隔离；`core-stability` 的 `Dataflow pipeline tests` 单步 21 项通过，覆盖通用中断、失败和执行快照等契约。Context 类型误配、未重置字段残留和 Damage 自定义阶段部分写入按当前源码核对，不算专项测试覆盖。未复跑完整门禁、Unity、业务扣血或恢复链。
 - **E4 场景**：P0 Smoke/Unity artifact 只能作为其日期化覆盖战斗路径的场景证据；当前 MOBA 主工程 `279/305` 在 World 创建前阻断，不能证明当次伤害结算已重新运行。
 - **E5 门禁**：尚无统一公式兼容、数值预算、跨端重放和完整结算事务的发布门禁。
 
@@ -560,4 +576,4 @@ sequenceDiagram
 
 ---
 
-*文档类型：Canonical 设计（含 MOBA 结算示例） | 事实基线：主体 2026-08-17，D4 通用包限定核校 2026-11-25 | 最后更新：2026-11-25 | 证据等级：通用 Runtime 局部 E3 + MOBA 历史项目证据分层 | 文档版本：v3.2*
+*文档类型：Canonical 设计（含 MOBA 结算示例） | 最后更新：2026-11-27 | 证据等级：通用 Runtime 局部 E3，MOBA 历史项目证据另计 | 文档版本：v3.3*

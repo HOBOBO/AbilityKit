@@ -2,6 +2,7 @@ using AbilityKit.Game.Flow.Battle.View;
 using AbilityKit.Game.Flow.Modules;
 using AbilityKit.World.ECS;
 using System;
+using ActorDespawnReason = AbilityKit.Demo.Moba.Share.ActorDespawnReason;
 
 namespace AbilityKit.Game.Flow
 {
@@ -10,6 +11,7 @@ namespace AbilityKit.Game.Flow
     {
         private readonly ViewBindingControllerFactory _controllers;
         private readonly ViewInterpolationSettingsApplier _interpolationSettings;
+        private Action<IEntity, ActorDespawnReason> _onActorDespawning;
 
         public ViewBindingSubFeature(
             ViewBindingControllerFactory controllers = null,
@@ -26,6 +28,12 @@ namespace AbilityKit.Game.Flow
 
             runtime.Binder?.Clear();
             runtime.Binder = _controllers.CreateBinder(runtime);
+            if (runtime.Context != null)
+            {
+                runtime.Context.ActorDespawning -= _onActorDespawning;
+                _onActorDespawning = (entity, reason) => runtime.Binder?.OnActorDespawning(entity, reason, runtime.Timeline);
+                runtime.Context.ActorDespawning += _onActorDespawning;
+            }
             _interpolationSettings.Apply(ctx.Phase, runtime.Binder);
             if (runtime is ConfirmedBattleViewFeature sideView && sideView.IsPredictionView)
                 runtime.Binder.InterpolationEnabled = false;
@@ -46,6 +54,9 @@ namespace AbilityKit.Game.Flow
             runtime.EntityDestroyedSubscription?.Dispose();
             runtime.EntityDestroyedSubscription = null;
 
+            if (runtime.Context != null) runtime.Context.ActorDespawning -= _onActorDespawning;
+            _onActorDespawning = null;
+
             runtime.Binder?.Clear();
             runtime.Binder = null;
         }
@@ -60,7 +71,10 @@ namespace AbilityKit.Game.Flow
                 runtime.Binder.InterpolationEnabled = false;
         }
 
-        public void RebindAll(in FeatureModuleContext<TFeature> ctx) { }
+        public void RebindAll(in FeatureModuleContext<TFeature> ctx)
+        {
+            ctx.Feature?.Binder?.ClearSummonRetirements();
+        }
     }
 
     internal sealed class ViewBindingControllerFactory

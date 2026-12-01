@@ -109,6 +109,35 @@ wait 100 at=200
     }
 
     [Fact]
+    public void CompositeBlock_PreservesDepthFirstDeclarationOrderWithoutSortingByTime()
+    {
+        var scenario = BattleScenarioCompiler.Compile("nested-order", new BattleBlock[]
+        {
+            new TimelineStepBlock { AtMs = 300, Action = "before" },
+            new BattleCompositeBlock
+            {
+                Children = new BattleBlock[]
+                {
+                    new TimelineStepBlock { AtMs = 200, Action = "first-child" },
+                    new BattleCompositeBlock
+                    {
+                        Children = new BattleBlock[]
+                        {
+                            new TimelineStepBlock { AtMs = 100, Action = "nested-child" },
+                        },
+                    },
+                    new TimelineStepBlock { AtMs = 200, Action = "last-child" },
+                },
+            },
+            new TimelineStepBlock { AtMs = 50, Action = "after" },
+        });
+
+        Assert.Equal(new[] { "before", "first-child", "nested-child", "last-child", "after" },
+            scenario.Timeline.Select(step => step.Action));
+        Assert.Equal(new[] { 300, 200, 100, 200, 50 }, scenario.Timeline.Select(step => step.AtMs));
+    }
+
+    [Fact]
     public void Library_RegistersAndResolvesBlocks()
     {
         var library = new BattleBlockLibrary()
@@ -116,6 +145,48 @@ wait 100 at=200
 
         Assert.True(library.TryGet("standard-jungle-test", out var block));
         Assert.Equal("标准野怪测试", block.DisplayName);
+    }
+
+    [Fact]
+    public void ObstacleTemplate_RegistersAndClonesWithoutConflatingIdentifiers()
+    {
+        BattleBlock template = Assert.Single(BattleBlockPalette.Groups["环境"].OfType<PlaceObstacleBlock>());
+        var library = new BattleBlockLibrary().Add(template);
+        Assert.True(library.TryGet("place-obstacle", out var registered));
+
+        var clone = Assert.IsType<PlaceObstacleBlock>(BattleScenarioCodec.CloneBlock(registered));
+        clone.ObstacleId = "wall";
+        Assert.Equal("place-obstacle", ((BattleBlock)clone).Id);
+        Assert.Equal("place-obstacle", clone.TemplateId);
+        Assert.Equal("place-obstacle", Assert.IsType<PlaceObstacleBlock>(template).ObstacleId);
+        var scenario = BattleScenarioCompiler.Compile("obstacle-template", new BattleBlock[] { clone });
+        Assert.Equal("wall", Assert.Single(scenario.Obstacles).Id);
+    }
+
+    [Fact]
+    public void ObstacleAsset_OldIdRemainsTheObstacleIdentifier()
+    {
+        var document = BattleScenarioCodec.Parse("""
+            {
+              "caseId": "legacy-obstacle",
+              "sections": {
+                "setup": [
+                  { "$type": "AbilityKit.BattleScenario.PlaceObstacleBlock, AbilityKit.BattleScenario", "id": "old-wall" }
+                ]
+              }
+            }
+            """);
+        var obstacle = Assert.IsType<PlaceObstacleBlock>(Assert.Single(document.Sections.Setup));
+        Assert.Equal("old-wall", obstacle.ObstacleId);
+        Assert.Empty(obstacle.TemplateId);
+
+        obstacle.Id = "edited-wall";
+        var json = BattleScenarioCodec.Serialize(document);
+        Assert.Contains("\"id\": \"edited-wall\"", json);
+        Assert.DoesNotContain("\"templateId\"", json);
+        Assert.DoesNotContain("\"obstacleId\"", json);
+        var scenario = BattleScenarioCompiler.Compile(BattleScenarioCodec.Parse(json));
+        Assert.Equal("edited-wall", Assert.Single(scenario.Obstacles).Id);
     }
 
     [Fact]

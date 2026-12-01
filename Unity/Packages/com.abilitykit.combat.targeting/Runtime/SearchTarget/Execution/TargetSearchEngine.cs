@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 
@@ -43,7 +44,8 @@ namespace AbilityKit.Battle.SearchTarget
             var stats = context.SearchStats;
             stats?.Reset();
 
-            if (query.Provider == null)
+            var provider = query.Provider;
+            if (provider == null)
             {
                 stats?.OnResult(0);
                 return;
@@ -51,7 +53,7 @@ namespace AbilityKit.Battle.SearchTarget
 
             if (query.HasMaxCount && query.Selector is IStreamingTopKByScoreSelector)
             {
-                SearchStreamingTopK(in query, context, results, keyProvider, stats);
+                SearchStreamingTopK(in query, provider, context, results, keyProvider, stats);
                 return;
             }
 
@@ -64,7 +66,7 @@ namespace AbilityKit.Battle.SearchTarget
             {
                 var evaluator = new CandidateEvaluator(context, scoreBuffer, keyProvider, stats, seenKeys);
                 var consumer = new FullSearchConsumer(in query, hits, in evaluator);
-                query.Provider.ForEachCandidate(in query, context, ref consumer);
+                provider.ForEachCandidate(in query, context, ref consumer);
 
                 if (hits.Count > 0)
                 {
@@ -128,10 +130,11 @@ namespace AbilityKit.Battle.SearchTarget
 
         private static void SearchStreamingTopK(
             in SearchQuery query,
+            ICandidateProvider provider,
             SearchContext context,
             List<EntityId> results,
-            IEntityKeyProvider keyProvider,
-            ISearchStats stats)
+            IEntityKeyProvider? keyProvider,
+            ISearchStats? stats)
         {
             var hitBuffer = TargetingPool.RentHitBuffer(query.MaxCount);
             var scoreBuffer = TargetingPool.RentScoreBuffer();
@@ -142,7 +145,7 @@ namespace AbilityKit.Battle.SearchTarget
             {
                 var evaluator = new CandidateEvaluator(context, scoreBuffer, keyProvider, stats, seenKeys);
                 var consumer = new StreamingTopKConsumer(in query, hitBuffer.Items, scoreBuffer, in evaluator);
-                query.Provider.ForEachCandidate(in query, context, ref consumer);
+                provider.ForEachCandidate(in query, context, ref consumer);
                 consumer.WriteResults(results);
                 stats?.OnResult(results.Count);
             }
@@ -155,7 +158,7 @@ namespace AbilityKit.Battle.SearchTarget
         }
 
         private static bool PassRules(in SearchQuery query, SearchContext context, EntityId id,
-            ISearchStats stats)
+            ISearchStats? stats)
         {
             var rules = query.Rules;
             if (rules == null || rules.Count == 0) return true;
@@ -174,8 +177,8 @@ namespace AbilityKit.Battle.SearchTarget
             return true;
         }
 
-        private static void ReportDecision(ISearchStats stats, EntityId id,
-            SearchCandidateDecision decision, int ruleIndex = -1, string ruleName = null,
+        private static void ReportDecision(ISearchStats? stats, EntityId id,
+            SearchCandidateDecision decision, int ruleIndex = -1, string? ruleName = null,
             float? primaryScore = null)
         {
             if (stats is ISearchDetailedStats detailed)
@@ -190,20 +193,23 @@ namespace AbilityKit.Battle.SearchTarget
             }
         }
 
+        /// <summary>
+        /// 统一执行候选过滤、评分、去重登记和统计，不负责最终选择。
+        /// </summary>
         private readonly struct CandidateEvaluator
         {
             private readonly SearchContext _context;
             private readonly SearchScoreBuffer _scoreBuffer;
-            private readonly IEntityKeyProvider _keyProvider;
-            private readonly ISearchStats _stats;
-            private readonly HashSet<ulong> _seenKeys;
+            private readonly IEntityKeyProvider? _keyProvider;
+            private readonly ISearchStats? _stats;
+            private readonly HashSet<ulong>? _seenKeys;
 
             public CandidateEvaluator(
                 SearchContext context,
                 SearchScoreBuffer scoreBuffer,
-                IEntityKeyProvider keyProvider,
-                ISearchStats stats,
-                HashSet<ulong> seenKeys)
+                IEntityKeyProvider? keyProvider,
+                ISearchStats? stats,
+                HashSet<ulong>? seenKeys)
             {
                 _context = context;
                 _scoreBuffer = scoreBuffer;
@@ -256,6 +262,9 @@ namespace AbilityKit.Battle.SearchTarget
             }
         }
 
+        /// <summary>
+        /// 收集所有合格命中，供排序或自定义选择器消费。
+        /// </summary>
         private readonly struct FullSearchConsumer : ICandidateConsumer
         {
             private readonly SearchQuery _query;
@@ -278,6 +287,9 @@ namespace AbilityKit.Battle.SearchTarget
             }
         }
 
+        /// <summary>
+        /// 按遍历顺序消费候选，仅保留当前最优的有限数量命中。
+        /// </summary>
         private struct StreamingTopKConsumer : ICandidateConsumer
         {
             private readonly SearchQuery _query;

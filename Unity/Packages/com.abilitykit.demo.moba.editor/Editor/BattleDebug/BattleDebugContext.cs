@@ -29,7 +29,12 @@ namespace AbilityKit.Game.Editor
             BattleDiagnosticWorkspaceState workspaceState = null,
             float availableContentWidth = 0f,
             Action<BattleContext> onHashMismatchChanged = null,
-            Action<BattleDiagnosticTraceNodeSummary, long> openTraceActorAttributes = null)
+            Action<BattleDiagnosticTraceNodeSummary, long> openTraceActorAttributes = null,
+            Action refreshPanels = null,
+            Action<BattleDiagnosticSelection> openObject = null,
+            BattleOfflineObjectIndex objectIndex = null,
+            BattleOfflineTraceSequence traceSequence = null,
+            Action focusTrace = null)
         {
             Facade = facade;
             SelectedId = selectedId;
@@ -50,6 +55,11 @@ namespace AbilityKit.Game.Editor
             AvailableContentWidth = availableContentWidth;
             OnHashMismatchChanged = onHashMismatchChanged;
             OpenTraceActorAttributes = openTraceActorAttributes;
+            RefreshPanels = refreshPanels;
+            OpenObject = openObject;
+            ObjectIndex = objectIndex;
+            TraceSequence = traceSequence;
+            FocusTrace = focusTrace;
         }
 
         public IBattleDebugFacade Facade { get; }
@@ -71,6 +81,11 @@ namespace AbilityKit.Game.Editor
         public float AvailableContentWidth { get; }
         public Action<BattleContext> OnHashMismatchChanged { get; }
         public Action<BattleDiagnosticTraceNodeSummary, long> OpenTraceActorAttributes { get; }
+        internal Action RefreshPanels { get; }
+        internal Action<BattleDiagnosticSelection> OpenObject { get; }
+        internal BattleOfflineObjectIndex ObjectIndex { get; }
+        internal BattleOfflineTraceSequence TraceSequence { get; }
+        internal Action FocusTrace { get; }
 
         public bool HasSelection => SelectedId.IsValid;
         public bool HasRuntimeSelection => SelectedId.IsValid && SelectedUnit != null;
@@ -96,7 +111,12 @@ namespace AbilityKit.Game.Editor
                 WorkspaceState,
                 availableContentWidth,
                 OnHashMismatchChanged,
-                OpenTraceActorAttributes);
+                OpenTraceActorAttributes,
+                RefreshPanels,
+                OpenObject,
+                ObjectIndex,
+                TraceSequence,
+                FocusTrace);
         }
     }
 }

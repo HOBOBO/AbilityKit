@@ -1,4 +1,5 @@
 using System;
+using AbilityKit.Demo.Moba.Components;
 using System.Collections.Generic;
 using AbilityKit.BehaviorTree.Blackboard;
 using AbilityKit.BehaviorTree.Definition;
@@ -255,9 +256,10 @@ namespace AbilityKit.Demo.Moba.Services.Behavior.BTree
             {
                 var runtime = skills[i];
                 if (runtime == null || runtime.SkillId <= 0) continue;
+                var slot = runtime.ResolveSlot(i);
                 var effectiveSkillId = runtime.SkillId;
                 if (_runtime.SkillLoadout != null &&
-                    _runtime.SkillLoadout.TryResolveSlot((int)behavior.OwnerId.Value, i + 1, out var slotSkill))
+                    _runtime.SkillLoadout.TryResolveSlot((int)behavior.OwnerId.Value, slot, out var slotSkill))
                     effectiveSkillId = slotSkill.EffectiveSkillId;
                 if (!config.TryGetSkill(effectiveSkillId, out var skill) || skill == null) continue;
 
@@ -268,9 +270,9 @@ namespace AbilityKit.Demo.Moba.Services.Behavior.BTree
                 if (!(range > 0f) || float.IsInfinity(range)) continue;
                 maxConfiguredRange = Math.Max(maxConfiguredRange, range);
                 if (runtime.CooldownEndTimeMs > nowMs &&
-                    _runtime.SkillLoadout?.IsIndependentRecastReady((int)behavior.OwnerId.Value, i + 1, skill.Id) != true) continue;
+                    _runtime.SkillLoadout?.IsIndependentRecastReady((int)behavior.OwnerId.Value, slot, skill.Id) != true) continue;
 
-                candidates.Add(new MobaSkillSelectionCandidate(skill.Id, i + 1, range));
+                candidates.Add(new MobaSkillSelectionCandidate(skill.Id, slot, range));
             }
 
             if (MobaBrainSkillSelectionPolicies.TrySelect(

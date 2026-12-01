@@ -58,10 +58,48 @@ namespace AbilityKit.Triggering.ActionScheduling.Tests
         }
 
         /// <summary>
-        /// 内置实现按动作配置的间隔和次数推进，不将该行为作为核心要求。
+        /// 拒绝非法增量后，待执行动作仍按原定的毫秒进度完成。
         /// </summary>
-        [Test]
-        public void PeriodicPlan_UsesScheduleSubPlanForIntervalsAndMaxExecutions()
+        [TestCase(-1f)]
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void InvalidDelta_LeavesPendingActionOnItsOriginalDeadline(float invalidDeltaMs)
+        {
+            var manager = new ActionSchedulerManager();
+            using var harness = new TriggeringTestHarness<int>(3, flatActionScheduler: manager);
+            var calls = 0;
+            var key = new EventKey<int>(1003);
+            var actionId = new ActionId(2003);
+            harness.RegisterAction<NamedAction0<int, object, int>>(actionId, (_, _, _) => calls++);
+            var plan = new TriggerPlan<int>(0, 0, 3003, actions: new[] { actionId.Delayed(10f) });
+
+            harness.RegisterPlan(key, in plan);
+            harness.Publish(key, 0);
+            manager.Update(9f, null);
+            var error = Assert.Throws<System.ArgumentOutOfRangeException>(() => manager.Update(invalidDeltaMs, null));
+            Assert.That(error.ParamName, Is.EqualTo("deltaTimeMs"));
+            manager.Update(0f, null);
+            Assert.That(calls, Is.Zero);
+            Assert.That(manager.TotalActionCount, Is.EqualTo(1));
+
+            manager.Update(1f, null);
+            manager.Update(0f, null);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(manager.SchedulerCount, Is.Zero);
+        }
+
+        /// <summary>
+        /// 内置实现按实际执行时刻重算间隔，不补执行跨过的周期。
+        /// </summary>
+        [TestCase(EActionScheduleMode.Periodic, 10f)]
+        [TestCase(EActionScheduleMode.Periodic, 35f)]
+        [TestCase(EActionScheduleMode.Periodic, 16_777_216f)]
+        [TestCase(EActionScheduleMode.Continuous, 10f)]
+        [TestCase(EActionScheduleMode.Continuous, 35f)]
+        [TestCase(EActionScheduleMode.Continuous, 16_777_216f)]
+        public void RepeatingPlan_UsesActualExecutionForIntervalsAndMaxExecutions(
+            EActionScheduleMode mode, float firstExecutionAtMs)
         {
             var manager = new ActionSchedulerManager();
             using var harness = new TriggeringTestHarness<int>(3, flatActionScheduler: manager);
@@ -71,7 +109,7 @@ namespace AbilityKit.Triggering.ActionScheduling.Tests
             harness.RegisterAction<NamedAction0<int, object, int>>(
                 actionId, (_, _, ctx) => observed.Add(ctx.Context));
             var call = new ActionCallPlan(
-                actionId, 0, default, default, null, EActionScheduleMode.Periodic, 10f, 2, true,
+                actionId, 0, default, default, null, mode, 10f, 2, true,
                 EActionExecutionPolicy.Immediate);
             var plan = new TriggerPlan<int>(0, 0, 3002, actions: new[] { call });
 
@@ -79,13 +117,14 @@ namespace AbilityKit.Triggering.ActionScheduling.Tests
             harness.Publish(key, 0);
             manager.Update(9f, null);
             Assert.That(observed, Is.Empty);
-            manager.Update(1f, null);
+            manager.Update(firstExecutionAtMs - 9f, null);
             Assert.That(observed, Is.EqualTo(new[] { 3 }));
             manager.Update(9f, null);
             Assert.That(observed, Is.EqualTo(new[] { 3 }));
             manager.Update(1f, null);
             manager.Update(10f, null);
             Assert.That(observed, Is.EqualTo(new[] { 3, 3 }));
+            Assert.That(manager.TotalActionCount, Is.Zero);
             manager.Clear();
         }
     }

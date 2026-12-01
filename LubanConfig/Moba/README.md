@@ -25,6 +25,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 `tools/annotate_workbooks.py` 会维护工作簿注释，不属于只读预检；影响分析工具先看 `tools/modifier_impact_report.py --help`，按实际输出参数把运行报告放在 `local/Logs/`。不要把写入型维护工具与测试一起无差别执行。
 
+技能按钮旁的本地角色 Buff 状态由 `Production/Datas/moba-buff-hud.xlsx` 配置。`IconResource` 填 Unity `Resources` 下的 Sprite 路径（不含扩展名）；留空时沿用 `ShortName`/`Name` 文字样式。`ShowCountdown` 在图标样式下显示剩余时长环，在文字样式下显示秒数。显示依赖 Buff 生命周期 Cue，因此 Buff 行应绑定已有的表现模板；只需 HUD 时可用 `Buff HUD status (no world VFX)` 模板，无需接入 3D 特效。技能按钮的冷却和禁用不影响这条状态栏。
+
 ## 导出规则扩展
 
 生产入口是 `export_pipeline.py`；`export_moba_configs.ps1` 仅转发到该入口，不再读取 `MiniTemplate` 或写入旧的 `.generated` 目录。`Production/export_rules.json` 按顺序登记业务模块，通用调度器 `pipeline_rules.py` 只负责加载、分阶段执行和检查生成代码冲突。业务规则位于 `business/`，按角色、技能、Buff、投射物、召唤物、表现、场景、标签和修饰器拆分。
@@ -91,6 +93,10 @@ bean 的 `*字段名` 是列表：第一、二行的字段名与类型横跨成�
 `migrations/migrate_strong_types.py` 记录这次一次性迁移步骤，日常改表无需运行。调整 bean/enum 定义时，先用 `python LubanConfig/Moba/export_pipeline.py --check-baseline` 对照运行时 JSON，再发布并检查二进制加载；不要编辑生成的 C# 或发布副本。
 
 ## 日常流程
+
+### 发布前审阅（只读）
+
+在 Unity 打开「Tools → AbilityKit → 示例 → MOBA → 预检内容发布…」，或执行 `python -X utf8 LubanConfig/Moba/export_pipeline.py --preview-publication`。报告和独立暂存目录位于 `local/Logs/moba-publication-preview/`。报告以当前磁盘产物为基线，列出 JSON 字段差异、Unity/Console 待变更产物、引用能定位到的英雄/技能及建议门禁。代码和二进制只显示文件及哈希。预检也检查已发布的 Flow、Trigger 和状态机副本，不预览尚未发布的编辑器草稿；预检通过不代表门禁已运行，不会写正式产物，也不替代下文的发布顺序。
 
 ### Projectile hit subtype filter
 

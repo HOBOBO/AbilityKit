@@ -49,34 +49,26 @@ namespace AbilityKit.Protocol.Catalog
             new ProtocolDecodeResult(false, null, error, failureKind);
     }
 
+    /// <summary>
+    /// 按独立的目录标识和消息标识保存解码委托；注册锁不覆盖委托执行。
+    /// </summary>
     public sealed class ProtocolPayloadDecoderRegistry
     {
         private readonly object _gate = new object();
-        private readonly Dictionary<string, ProtocolPayloadDecoder> _decoders =
-            new Dictionary<string, ProtocolPayloadDecoder>(StringComparer.Ordinal);
+        private readonly Dictionary<(string CatalogId, string MessageId), ProtocolPayloadDecoder> _decoders =
+            new Dictionary<(string CatalogId, string MessageId), ProtocolPayloadDecoder>();
 
+        /// <summary>
+        /// 注册解码器；同一目录标识和消息标识已注册时抛出异常，不覆盖已有委托。
+        /// </summary>
         public void Register(string catalogId, string messageId, ProtocolPayloadDecoder decoder)
         {
-            if (string.IsNullOrWhiteSpace(catalogId))
-                throw new ArgumentException("Catalog id is required.", nameof(catalogId));
-            if (string.IsNullOrWhiteSpace(messageId))
-                throw new ArgumentException("Message id is required.", nameof(messageId));
-            if (decoder == null) throw new ArgumentNullException(nameof(decoder));
-
-            var key = Qualify(catalogId, messageId);
-            lock (_gate)
-            {
-                if (_decoders.ContainsKey(key))
-                    throw new InvalidOperationException($"A payload decoder for '{key}' is already registered.");
-                _decoders.Add(key, decoder);
-            }
+            if (!TryRegister(catalogId, messageId, decoder))
+                throw new InvalidOperationException($"A payload decoder for '{catalogId}/{messageId}' is already registered.");
         }
 
         /// <summary>
-        /// Registers a decoder unless the same catalog/message has already been installed.
-        /// This is the composition-friendly entry point for protocol modules: application
-        /// startup may call several module registration methods more than once without making
-        /// initialization order part of the protocol contract.
+        /// 校验参数并尝试注册；同一身份已存在时返回假，保留首次注册的委托。
         /// </summary>
         public bool TryRegister(string catalogId, string messageId, ProtocolPayloadDecoder decoder)
         {
@@ -86,16 +78,13 @@ namespace AbilityKit.Protocol.Catalog
                 throw new ArgumentException("Message id is required.", nameof(messageId));
             if (decoder == null) throw new ArgumentNullException(nameof(decoder));
 
-            var key = Qualify(catalogId, messageId);
             lock (_gate)
-            {
-                if (_decoders.ContainsKey(key)) return false;
-                _decoders.Add(key, decoder);
-                return true;
-            }
+                return _decoders.TryAdd((catalogId, messageId), decoder);
         }
 
-        /// <summary>Returns whether a decoder is registered without invoking it.</summary>
+        /// <summary>
+        /// 查询该身份是否已有解码器，不执行委托。
+        /// </summary>
         public bool IsRegistered(string catalogId, string messageId)
         {
             if (string.IsNullOrWhiteSpace(catalogId)) return false;
@@ -103,10 +92,13 @@ namespace AbilityKit.Protocol.Catalog
 
             lock (_gate)
             {
-                return _decoders.ContainsKey(Qualify(catalogId, messageId));
+                return _decoders.ContainsKey((catalogId, messageId));
             }
         }
 
+        /// <summary>
+        /// 按身份解码，不检查目录的版本范围和载荷上限，仅用于可信的本地调用。
+        /// </summary>
         public ProtocolDecodeResult Decode(
             string catalogId,
             string messageId,
@@ -116,11 +108,8 @@ namespace AbilityKit.Protocol.Catalog
         }
 
         /// <summary>
-        /// Decodes a payload after enforcing the catalog message's schema-version range and
-        /// maximum payload size. Use this overload at transport and inspection boundaries so
-        /// malformed or oversized input is rejected before a decoder can allocate or parse it.
-        /// A null schema version skips only the version check, which is useful for captures whose
-        /// transport header does not carry a protocol version; the payload limit is always applied.
+        /// 先检查消息版本和载荷上限，再调用已注册的解码器。
+        /// 未提供线上版本时只跳过版本检查，仍检查大小；载荷结构由解码委托验证。
         /// </summary>
         public ProtocolDecodeResult Decode(
             string catalogId,
@@ -168,7 +157,7 @@ namespace AbilityKit.Protocol.Catalog
             ProtocolPayloadDecoder? decoder;
             lock (_gate)
             {
-                if (!_decoders.TryGetValue(Qualify(catalogId, messageId), out decoder))
+                if (!_decoders.TryGetValue((catalogId, messageId), out decoder))
                     return ProtocolDecodeResult.Failed(
                         "No payload decoder is registered.",
                         ProtocolDecodeFailureKind.DecoderNotRegistered);
@@ -185,8 +174,5 @@ namespace AbilityKit.Protocol.Catalog
                     ProtocolDecodeFailureKind.DecoderException);
             }
         }
-
-        private static string Qualify(string catalogId, string messageId) =>
-            $"{catalogId ?? string.Empty}/{messageId ?? string.Empty}";
     }
 }

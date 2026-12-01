@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3, "caseId": "karthus-w-jinx-walk", "displayName": "Karthus W / Jinx walk",
+  "schemaVersion": 3, "caseId": "karthus-w-jinx-walk", "displayName": "状态同步前置：金克丝步行穿过卡尔萨斯 W",
   "tags": ["state-sync", "local-replay"],
   "sections": {
     "settings": [

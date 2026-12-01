@@ -90,6 +90,7 @@ namespace AbilityKit.Game.Flow
         public MobaBattleState CurrentBattlePhase => _core.CurrentBattlePhase;
         public MobaFlowStateSnapshot CurrentState => _core.CurrentState;
         public string CurrentBattleProfileId => _core.CurrentBattleProfileId;
+        internal BattlePresentationAssetOptions PresentationAssets => _core.PresentationAssets;
         public int CurrentGameplayId => _core.CurrentGameplayId;
         public IReadOnlyList<string> CurrentSessionModuleIds => _core.CurrentSessionModuleIds;
         public bool IsFaulted => _core.IsFaulted;

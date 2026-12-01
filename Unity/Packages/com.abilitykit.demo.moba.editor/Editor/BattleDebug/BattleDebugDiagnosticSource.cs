@@ -11,14 +11,22 @@ namespace AbilityKit.Game.Editor
         private BattleDiagnosticSessionSnapshot _offlineSnapshot;
         private BattleDiagnosticOfflineSession _offlineSession;
         private string _offlineFilePath;
+        private BattleOfflineObjectIndex _objectIndex;
+        private BattleOfflineTraceSequence _traceSequence;
 
         public bool IsOffline => _offlineSession != null;
         public IBattleDiagnosticReadOnlySession Session => _offlineSession;
+        internal BattleOfflineObjectIndex ObjectIndex => _offlineSession == null
+            ? null : _objectIndex ??= new BattleOfflineObjectIndex(_offlineSnapshot, _offlineSession);
+        internal BattleOfflineTraceSequence TraceSequence => _offlineSession == null
+            ? null : _traceSequence ??= new BattleOfflineTraceSequence(_offlineSnapshot);
         public IReadOnlyList<BattleDiagnosticActorSummary> Actors =>
             _offlineSnapshot?.State.Actors ?? Array.Empty<BattleDiagnosticActorSummary>();
         public int LatestCompleteFrame =>
             _offlineSnapshot?.State.Frame ?? BattleDiagnosticFrames.Invalid;
         public bool HasEvents => _offlineSnapshot?.Events.Events.Count > 0;
+        internal BattleOfflineInvestigation CreateInvestigation() => _offlineSession == null
+            ? null : new BattleOfflineInvestigation(_offlineSnapshot, _offlineSession);
         public BattleDiagnosticHealthSnapshot? HealthSnapshot =>
             _offlineSnapshot == null
                 ? (BattleDiagnosticHealthSnapshot?)null
@@ -98,6 +106,8 @@ namespace AbilityKit.Game.Editor
             var previous = _offlineSession;
             _offlineSnapshot = snapshot;
             _offlineSession = session;
+            _objectIndex = null;
+            _traceSequence = null;
             _offlineFilePath = filePath ?? string.Empty;
             previous?.Dispose();
         }
@@ -107,6 +117,8 @@ namespace AbilityKit.Game.Editor
             var previous = _offlineSession;
             _offlineSnapshot = null;
             _offlineSession = null;
+            _objectIndex = null;
+            _traceSequence = null;
             _offlineFilePath = null;
             previous?.Dispose();
         }

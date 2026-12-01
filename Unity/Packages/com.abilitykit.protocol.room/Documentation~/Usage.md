@@ -7,7 +7,7 @@
 
 ## 1. 目标与前置条件
 
-本包定义跨客户端和服务端共享的消息形状，不执行登录、房间状态机、输入调度、快照导入或重连。版本、Unity 条件和直接依赖以 [package.json](../package.json) 为准。[运行程序集](../Runtime/com.abilitykit.protocol.room.asmdef) 另引用 MemoryPack；安装本包不能代替安装相容的第三方程序集和生成支持。.NET 镜像使用 MemoryPack 1.21.0，本地验证不证明任意 Unity/MemoryPack 组合都可用。
+本包定义跨客户端和服务端共享的消息形状，不执行登录、房间状态机、输入调度、快照导入或重连。版本、Unity 条件和直接依赖以 [package.json](../package.json) 为准。[运行程序集](../Runtime/com.abilitykit.protocol.room.asmdef) 引用 `MemoryPack`；Room 清单也补齐了该 Unity 版 MemoryPack 未声明的 Unsafe 编译依赖。包来源配置见 [README](../README.md#安装与首次使用)。.NET 镜像单独使用 NuGet 的 MemoryPack 1.21.0，两套装配的版本与验证结果不可互代。
 
 主要入口：
 
@@ -74,13 +74,21 @@ Console.WriteLine("room protocol local roundtrip passed");
 
 ## 5. 固定基线信封与恢复边界
 
-`FixedBaselineStateSyncProtocol.SchemaVersion` 当前为 4，表示外层 payload 是固定基线信封，不是玩法投影版本。固定头为 36 字节，总长度上限为 4 MiB；内层投影版本由独立字段保存。
+房间快照的版本与限额分别由以下契约定义，不可互代：
+
+| 项目 | 归属与含义 |
+| --- | --- |
+| 外层快照版本 | `WireStateSyncSnapshotPush.SchemaVersion` 为 `FixedBaselineStateSyncProtocol.SchemaVersion`（4）时，`Payload` 是固定基线信封。不要把同值的玩法版本直接写入外层。 |
+| 内层投影版本 | 信封头独立保存，固定基线信封接受 0 至 3。玩法若还需要标识内部编码，使用玩法自身的负载契约，不由 Room 解释。 |
+| 目录版本与预算 | 目录声明消息支持范围和完整 DTO 的字节预算，不决定上述字段的含义。信封本身最多 4 MiB；完整快照还含外壳及实体列表，发送方须另行校验整条消息的大小。 |
+
+信封头固定为 36 字节：16 字节 generation（与 `Guid.TryWriteBytes` 默认顺序相同）、8 字节快照 ID、8 字节基线 ID、4 字节内层版本。整数均为小端，头后紧跟原样复制的投影字节。
 
 `Encode` 只检查 payload 长度并复制字节，不校验 generation/快照 ID 等语义。因此 Encode 成功的字节也可能被 TryDecode 拒绝。TryDecode 要求：
 
 1. 总长度在 36 字节至 4 MiB 之间，generation 非空。
 2. `snapshotId > 0`，`0 <= baseSnapshotId < snapshotId`。
-3. `0 <= projectionSchemaVersion < 4`。
+3. `0 <= projectionSchemaVersion <= 3`。
 
 成功时复制内层 payload；失败时部分 out 参数可能已赋值，以 bool 为准，失败结果不可提交。codec 不检查客户端是否持有对应基线，不重建差量、不导入世界，也不更新接收游标。
 
@@ -99,6 +107,6 @@ Console.WriteLine("room protocol local roundtrip passed");
 
 2026-11-25 核对上述源码、生成 catalog 与消费者；.NET 本地完整示例 1/1 通过，Room 选定测试 77/77、SDK 149/150；具体命令与日志记录在仓库 D3 支撑批次。SDK catalog diagnostic 既有用例指出 `subscribe-state-sync-movement-proof.request/response` 缺 decoder；业务 codec 与诊断 decoder 的覆盖不能混称。本批不补 runtime 或生成物。
 
-未发现独立的本包测试工程，不虚构包级 suite；消费者测试也不覆盖每个 DTO 或所有坏数据。未运行完整 gate、Unity Editor/Player、Mono/IL2CPP、隔离安装、真实 Gateway、跨版本部署、性能或 CI。证据仅为 E0 与本地局部 E3，不新增 E4/E5。
+2026-11-29 在 Unity 2022.3.62f1 干净工程中通过本地注册表验证：项目清单仅声明 Room，Unity 自动安装 MemoryPack 及 Unsafe，编译并通过快照与固定基线信封的本地往返探针。此结果仅覆盖工作区归档和 Editor，不代表目标发布渠道、Unity Player、Mono/IL2CPP、真实 Gateway 或跨版本部署已验证。现有消费者测试也不覆盖每个 DTO 或所有坏数据。
 
 返回[文档索引](README.md)；安装前提见[包入口](../README.md)。

@@ -3,6 +3,7 @@
 > 文档类型：运行时装配、部署配置与生产边界设计
 > 事实基线：2026-08-16
 > 结论口径：当前配置模型可用于本地与验收拓扑，不代表角色 placement 或外部存储已经闭环
+> 部分核校（2026-11-27）：仅 §5.1 的本地启动顺序和健康语义按当前源码复核；其余章节保留原事实基线。操作步骤见 [Orleans 本地使用指南](../../../Server/Orleans/README.md)。
 
 ## 1. 能力定位
 
@@ -116,6 +117,19 @@ Gateway 入口同样很薄，核心是把 HTTP/TCP 接入与 Orleans Client 连�
 
 Gateway 不应持有房间/战斗状态。它可以做协议解析、会话上下文、请求路由、错误映射和后台聚合，但状态归属应落到 Grain。
 
+### 5.1 本地启动顺序与健康语义
+
+本地启动由 [profile 启动器](../../../Server/Orleans/tools/start_abilitykit.ps1)解析配置，再由[开发启动脚本](../../../Server/Orleans/tools/start_orleans_dev.ps1)发起 Host 进程。脚本等待第一个 Silo 配置项的 Orleans client gateway 端口可连通，再启动独立的 HTTP/TCP Gateway，并把该端口传给它的 Orleans Client。等待超时时默认跳过 Gateway；底层脚本的 `-ForceStartGateway` 只绕过这一步，不保证 Orleans Client 能连接。
+
+| 观察点 | 当前能确认什么 | 不能据此确认什么 |
+| --- | --- | --- |
+| Orleans client gateway 端口可连通 | 本地目标端口接受了 TCP 连接 | 所有 Silo 已加入集群、Grain 可调用或按角色放置 |
+| `/health/live` | Gateway HTTP 路由能应答，返回 `Alive` | Orleans Client 或游戏 TCP 可用 |
+| `/health/ready` | Gateway HTTP 路由能根据本地配置和进程环境构造 `Ready` 报告 | Grain、持久化存储或业务链路已经就绪 |
+| 游戏 TCP 端口可连通 | 客户端目标端口接受了 TCP 连接 | 登录、房间成员状态和战斗数据链路正确 |
+
+[健康端点实现](../../../Server/Orleans/src/AbilityKit.Orleans.Gateway/HttpApi/AbilityKitGatewayHealthEndpoints.cs)未在 `/health/ready` 内主动探测下游。启动器先请求 `/health/ready`，未通过时回退到 `/health/live`，再独立检查游戏 TCP；因此 `Gateway HTTP and TCP: OK` 可能只对应 liveness 成功和 TCP 可达。业务可用性需要按实际拓扑另行验证，见第 9 节。本轮未运行服务进程或业务 Smoke。
+
 ## 6. 部署角色与运行 profile
 
 当前源码已经为多角色部署留出模型。下表描述的是逻辑意图，不是 Orleans 运行时已经执行的放置规则：
@@ -156,7 +170,7 @@ Battle 状态不应默认持久化为普通 Grain state。原因是战斗 Tick �
 
 Room activation 的恢复还有一条独立生命周期：`OnActivateAsync` 从 room store 恢复状态后重新计算遗弃清理截止时间，并注册一次性 Orleans timer；每次持久化和恢复也会刷新 timer。存在清理截止时间时，Grain 用 `DelayDeactivation(due + 1 minute)` 保持 activation 足够久，正常重连或状态变化则取消并重算。`TickAsync` 同步检查相同策略，因此显式房间时钟和后台 timer 是同一规则的两个触发入口，不是两套清理语义。
 
-遗弃清理是有序补偿流程，不是事务：先调用 `IBattleLogicHostGrain.DestroyAsync()`，再调用 `IBattleFrameSyncGrain.DestroyAsync()`，随后清 account-room mapping、目录和 room store，最后把 activation 内状态标为 `Expired` 并 `DeactivateOnIdle()`。任一步骤抛出时 timer 会在至少 30 秒后重试，但已经完成的远端副作用不会回滚。外部 store/集群部署必须让各步骤保持幂等，并为部分完成、重复 Destroy 和长期重试建立指标与人工补偿入口。
+遗弃清理按已提交的战斗标识释放宿主与存储，不是事务；**房主关闭不执行同一套回收**。入口差异、重试和可观察结果以[退出、关闭与遗弃回收](02-GatewayRoomBattleFlow.md#83-退出关闭与遗弃回收)为准。外部 store/集群部署必须让各步骤保持幂等，并为部分完成、重复 Destroy 和长期重试建立指标与人工补偿入口。
 
 ## 8. 运行模式
 

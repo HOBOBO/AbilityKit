@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "sceneId": "lux-q-duel",
+  "displayName": "训练空地：拉克丝与单个敌方目标",
+  "sections": {
+    "setup": [
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "caster", "heroId": 3007, "attributeTemplateId": 3007, "teamId": 1, "position": {"x": 7, "y": 0, "z": -4}, "playerId": "player_1"},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "target", "heroId": 1001, "attributeTemplateId": 1001, "teamId": 2, "position": {"x": 7, "y": 0, "z": 1}}
+    ]
+  }
+}

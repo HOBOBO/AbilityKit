@@ -205,6 +205,30 @@ public sealed class AreaArmingAndConsumptionTests
     }
 
     [Fact]
+    public void Rollback_preserves_enter_order_after_swap_back_removal()
+    {
+        var collision = new MutableCollisionWorld(new ColliderId(7));
+        var world = new AreaWorld(collision);
+        var parameters = new AreaSpawnParams(1, Vec3.Zero, 3, 10, -1, 0);
+        var spawns = new List<AreaSpawnEvent>();
+        var removed = world.Spawn(in parameters, 0, spawns);
+        var earlier = world.Spawn(in parameters, 0, spawns);
+        var later = world.Spawn(in parameters, 0, spawns);
+        Assert.True(world.Cancel(removed));
+        var checkpoint = world.ExportRollback(0);
+        var enters = new List<AreaEnterEvent>();
+
+        world.Tick(1, enters, new(), new(), new());
+        Assert.Equal(new[] { later, earlier }, enters.ConvertAll(entry => entry.Area));
+
+        world.ImportRollback(checkpoint);
+        Assert.Equal(checkpoint, world.ExportRollback(0));
+        enters.Clear();
+        world.Tick(1, enters, new(), new(), new());
+        Assert.Equal(new[] { later, earlier }, enters.ConvertAll(entry => entry.Area));
+    }
+
+    [Fact]
     public void GroupClaims_AreClearedAfterLastAreaIsRemoved()
     {
         var collision = new MutableCollisionWorld(new ColliderId(7));

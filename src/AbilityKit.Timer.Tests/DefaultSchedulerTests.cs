@@ -5,6 +5,69 @@ namespace AbilityKit.Timer.Tests;
 
 public sealed class DefaultSchedulerTests
 {
+    [Theory]
+    [InlineData(-0.125f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    [InlineData(2147483648f)]
+    [InlineData(float.MaxValue)]
+    public void Invalid_step_does_not_update_callbacks_or_remove_pending_tasks(float invalidStep)
+    {
+        var scheduler = new DefaultScheduler();
+        var continuousSteps = new List<float>();
+        var delayCalls = 0;
+        var periodicCalls = 0;
+        var delay = scheduler.ScheduleDelay(() => delayCalls++, 0.5f);
+        var periodic = scheduler.SchedulePeriodic(() => periodicCalls++, 0.5f);
+        var continuous = scheduler.ScheduleContinuous(continuousSteps.Add);
+        scheduler.Tick(0.25f);
+        var queued = scheduler.ScheduleDelay(() => delayCalls++, 2f);
+        var canceled = scheduler.ScheduleDelay(() => throw new InvalidOperationException("Canceled task ran."), 0f);
+        canceled.RequestCancel();
+
+        Assert.Throws<ArgumentOutOfRangeException>("deltaTime", () => scheduler.Tick(invalidStep));
+
+        Assert.Equal(0.25f, delay.ElapsedTime);
+        Assert.Equal(0.25f, periodic.ElapsedTime);
+        Assert.Equal(0.25f, continuous.ElapsedTime);
+        Assert.Equal(0f, queued.ElapsedTime);
+        Assert.Equal(new[] { 0.25f }, continuousSteps);
+        Assert.Equal(5, scheduler.Count);
+        Assert.Equal(0, delayCalls);
+        Assert.Equal(0, periodicCalls);
+
+        scheduler.Tick(0.25f);
+
+        Assert.Equal(1, delayCalls);
+        Assert.Equal(1, periodicCalls);
+        Assert.Equal(new[] { 0.25f, 0.25f }, continuousSteps);
+        Assert.Equal(3, scheduler.Count);
+    }
+
+    [Fact]
+    public void Unrepresentable_step_is_rejected_even_when_the_queue_is_empty()
+    {
+        var scheduler = new DefaultScheduler();
+
+        Assert.Throws<ArgumentOutOfRangeException>("deltaTime", () => scheduler.Tick(float.MaxValue));
+        Assert.Equal(0, scheduler.Count);
+    }
+
+    [Fact]
+    public void Largest_representable_float_step_reaches_the_callback_unchanged()
+    {
+        var scheduler = new DefaultScheduler();
+        var receivedSteps = new List<float>();
+        var step = MathF.BitDecrement(2147483648f);
+        scheduler.ScheduleContinuous(receivedSteps.Add, durationSeconds: 1f);
+
+        scheduler.Tick(step);
+
+        Assert.Equal(new[] { step }, receivedSteps);
+        Assert.Equal(0, scheduler.Count);
+    }
+
     [Fact]
     public void Count_tracks_scheduled_tasks()
     {

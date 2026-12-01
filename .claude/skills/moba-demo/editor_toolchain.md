@@ -43,7 +43,7 @@
 - `ConfigValidator` — 配置校验
 - `MobaConfigJsonExporter` — SO → JSON 导出
 - `MobaConfigJsonFolderSync`（`Editor/Moba/`）— SO 与 JSON 双向同步
-- `MobaPresentationTemplateInspector` — 从 `Tools/AbilityKit/Demos/Moba/Vfx/Inspect Published Templates` 只读检查已发布模板和运行时实例。特效配置维护与发布见 [Luban MOBA 配置入口](../../../LubanConfig/Moba/README.md)，不新增 Unity 导出菜单。
+- `MobaPresentationTemplateInspector` — 从 `Tools/AbilityKit/示例/MOBA/特效/检查已发布特效模板` 只读检查已发布模板和运行时实例。特效配置维护与发布见 [Luban MOBA 配置入口](../../../LubanConfig/Moba/README.md)，不新增 Unity 导出菜单。
 - HUD Prefab 结构生成和离线审计分开管理：前者从 MOBA 的 `HUD` 菜单预检后确认；Lux 表现与角色动画时序审计用无菜单批处理，运行时显式指定 `local/Logs/` 下的独立采样目录。用法、兼容行为与写入边界见[包内说明](../../../Unity/Packages/com.abilitykit.demo.moba.editor/Document/README.md#表现资源维护与离线复核)。
 - Karthus、Lux、Gragas 的资源 `Inspect` 仅作历史复现，不纳入日常发布或默认门禁；报告路径见[历史英雄资源检查](../../../Unity/Packages/com.abilitykit.demo.moba.editor/Document/README.md#历史英雄资源检查)。复现旧迁移时显式传入报告文件，不回读固定旧路径。
 - `MobaStateMachineAuthoringWindow` — 项目正式工作台，从 `Window/AbilityKit/MOBA 状态机编辑器` 保存、只读校验和预检后发布；不另建直写菜单。批处理保留 `MobaStateMachinePublisher.Publish` / `Check`；创作和发布细节见 [MOBA 状态机创作与发布](../../../Docs/MobaStateMachineAuthoring.md)。
@@ -57,7 +57,7 @@
 
 - **FrameSync/**：`FrameSyncTestWindow`（战斗调试 → 数据与工具 → 同步诊断 → 帧同步测试；启动和连接仍是窗口内的显式操作）
 - **HotReload/**：`HotReloadMenu` / `UnityHotfixLogger`
-- **Preview/**：`EditorGameFlowPumpWindow`（战斗调试 → 数据与工具 → 预览 → 编辑器驱动；打开不启动）／`MobaDemoSceneMenu`（`Open Demo Scene` / `Play Existing Demo Scene` 只使用既有场景，不生成资产）。跨 MOBA、Shooter 的装配写入只从 `Tools/AbilityKit/Demos/Build Package-Owned Gameplay Composition` 预检确认；不在项目菜单重复暴露，不从预览或播放触发。
+- **Preview/**：`EditorGameFlowPumpWindow`（战斗调试 → 数据与工具 → 预览 → 编辑器驱动；打开不启动）／`MobaDemoSceneMenu`（`Open Demo Scene` / `Play Existing Demo Scene` 只使用既有场景，不生成资产）。跨 MOBA、Shooter 的装配写入只从 `Tools/AbilityKit/示例/生成包内玩法装配` 预检确认；不在项目菜单重复暴露，不从预览或播放触发。
 - **示例维护**：战斗调试 → 数据与工具 → 示例维护。P1/P2 先用 `MobaShowcaseMaintenance` 查看输入和写入范围，再显式确认；保留原 `SyncBatch`，不另建直写菜单，不与生产发布混用。
 - **SceneGizmos/**：`ActorBuffGizmoDrawer` / `ActorCombatGizmoDrawer` / `NavigationGizmoDrawer` / `MobaSceneGizmoSettings` / `MobaGizmoSettingsPersistence`；设置入口由 `BattleDebugSceneOverlayPanel` 提供。
 - **CollisionDebug/**：`CollisionWorldGizmoDrawer`
@@ -79,7 +79,7 @@
 
 ## 战斗几何可视化开关
 
-统一入口为 `Tools/AbilityKit/Demos/Moba/Battle/战斗调试` →「场景叠加」。开关沿用已有 `EditorPrefs` 设置；编辑模式可调整，收起面板不会关闭任何叠加层。后续新增 MOBA 场景叠加开关集中在此，不新增逐项菜单。
+统一入口为 `Tools/AbilityKit/示例/MOBA/战斗/战斗调试` →「场景叠加」。开关沿用已有 `EditorPrefs` 设置；编辑模式可调整，收起面板不会关闭任何叠加层。后续新增 MOBA 场景叠加开关集中在此，不新增逐项菜单。
 
 - 「碰撞世界」：逻辑碰撞世界中的角色和地图碰撞体。
 - 「攻击范围」：角色技能选择范围预览。

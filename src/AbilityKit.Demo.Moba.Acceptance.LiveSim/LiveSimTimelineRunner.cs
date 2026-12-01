@@ -8,6 +8,7 @@ using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.LogicWorld;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Protocol.Moba;
+using AbilityKit.Protocol.Moba.StateSync;
 
 namespace AbilityKit.Demo.Moba.Acceptance.LiveSim;
 
@@ -60,6 +61,16 @@ public sealed class LiveSimTimelineRunner
             return 0d;
         }
 
+        if (string.Equals(step.action, "move_direction", StringComparison.OrdinalIgnoreCase))
+        {
+            if (step.direction == null || !_setup.TryGetPlayerId(step.actorAlias, out var playerId))
+                throw new InvalidOperationException($"Scenario move_direction requires a bound actor and direction. actorAlias={step.actorAlias}");
+            SubmitPlayerInput(playerId, MobaOpCodes.Input.Move, MobaMoveCodec.Serialize(step.direction.x, step.direction.z),
+                $"timeline action={step.action} atMs={step.atMs} actorAlias={step.actorAlias}");
+            _setup.Tick(1);
+            return _setup.FixedDelta * 1000d;
+        }
+
         if (IsSkillAction(step.action))
         {
             SubmitSkillInputAndGetResult(
@@ -104,21 +115,26 @@ public sealed class LiveSimTimelineRunner
                              && !IsZeroVector(direction);
         var aimPos = ignorePressAim ? default : ToVec3(position);
         var aimDir = ignorePressAim ? default : ToVec3(direction);
+        var skillInput = new SkillInputEvent(slot: slot, phase: phase, targetActorId: resolvedTargetActorId, aimPos: in aimPos, aimDir: in aimDir);
+        SubmitPlayerInput(playerId, MobaOpCodes.Input.SkillInput, SkillInputCodec.Serialize(in skillInput),
+            $"{context}, actorAlias={actorAlias}, slot={slot}, phase={phase}");
+    }
 
+    private void SubmitPlayerInput(PlayerId playerId, int opCode, byte[] payload, string context)
+    {
         var services = _bootstrapper.RuntimeServices
             ?? throw new InvalidOperationException("RuntimeServices unavailable.");
         if (!services.TryResolve<IMobaInputCoordinator>(out var input) || input == null)
             throw new InvalidOperationException("IMobaInputCoordinator must be resolvable from the console world.");
 
         var castFrame = new FrameIndex(_bootstrapper.Context.LastFrame + 1);
-        var skillInput = new SkillInputEvent(slot: slot, phase: phase, targetActorId: resolvedTargetActorId, aimPos: in aimPos, aimDir: in aimDir);
-        var command = new PlayerInputCommand(castFrame, playerId, MobaOpCodes.Input.SkillInput, SkillInputCodec.Serialize(in skillInput));
+        var command = new PlayerInputCommand(castFrame, playerId, opCode, payload);
         var result = input.TrySubmit(castFrame, new[] { command });
 
         if (!result.Succeeded)
-            throw new InvalidOperationException($"Scenario skill input rejected. {context}, actorAlias={actorAlias}, slot={slot}, phase={phase}, castFrame={castFrame.Value}, result={result}");
+            throw new InvalidOperationException($"Scenario input rejected. {context}, frame={castFrame.Value}, result={result}");
         if (result.HandledCount <= 0)
-            throw new InvalidOperationException($"Scenario skill input not handled. {context}, result={result}");
+            throw new InvalidOperationException($"Scenario input not handled. {context}, result={result}");
     }
 
     private static string ResolveActorAlias(string actorAlias)

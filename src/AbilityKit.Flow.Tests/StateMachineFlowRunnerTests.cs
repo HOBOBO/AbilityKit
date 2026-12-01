@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using AbilityKit.Ability.Flow;
 using AbilityKit.HFSM;
 using Xunit;
@@ -14,10 +13,10 @@ public sealed class StateMachineFlowRunnerTests
         public int LogicCount;
         public int ExitCount;
 
-        public CountingState(Action<CountingState> onLogic = null)
+        public CountingState(Action<CountingState>? onLogic = null, Action<CountingState>? onExit = null)
             : base(onEnter: s => ((CountingState)s).EnterCount++,
                    onLogic: s => { ((CountingState)s).LogicCount++; onLogic?.Invoke((CountingState)s); },
-                   onExit: s => ((CountingState)s).ExitCount++)
+                   onExit: s => { ((CountingState)s).ExitCount++; onExit?.Invoke((CountingState)s); })
         {
         }
     }
@@ -152,6 +151,146 @@ public sealed class StateMachineFlowRunnerTests
         runner.Dispose();
 
         Assert.Equal(1, a.ExitCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Stop_or_dispose_clears_events_when_exit_throws(bool dispose)
+    {
+        var events = new FlowEventQueue<string>();
+        var error = new InvalidOperationException("state exit failed");
+        var exitCount = 0;
+        var eventsAtExit = -1;
+        var machine = new StateMachine<string, string, string>();
+        machine.AddState("A", new State(onExit: _ =>
+        {
+            exitCount++;
+            eventsAtExit = events.Count;
+            events.Enqueue("queued by exit");
+            throw error;
+        }));
+        machine.SetStartState("A");
+        using var runner = new StateMachineFlowRunner<string, string, string>(new FlowContext(), machine, events);
+
+        runner.Start();
+        events.Enqueue("pending before exit");
+
+        var caught = Assert.Throws<InvalidOperationException>(() =>
+        {
+            if (dispose) runner.Dispose();
+            else runner.Stop();
+        });
+
+        Assert.Same(error, caught);
+        Assert.Equal(1, eventsAtExit);
+        Assert.Equal(0, events.Count);
+        runner.Stop();
+        runner.Dispose();
+        Assert.Equal(1, exitCount);
+    }
+
+    [Fact]
+    public void Step_dispatches_events_enqueued_by_transition_callbacks_before_logic()
+    {
+        var events = new FlowEventQueue<string>();
+        var machine = new StateMachine<string, string, string>();
+        var first = new CountingState(onExit: current =>
+        {
+            if (current.ExitCount == 1)
+                events.Enqueue("back");
+        });
+        var second = new CountingState();
+        machine.AddState("A", first);
+        machine.AddState("B", second);
+        machine.SetStartState("A");
+        machine.AddTriggerTransition("go", new Transition<string>("A", "B"));
+        machine.AddTriggerTransition("back", new Transition<string>("B", "A"));
+        using var runner = new StateMachineFlowRunner<string, string, string>(new FlowContext(), machine, events);
+
+        runner.Start();
+        events.Enqueue("go");
+        runner.Step(0f);
+
+        Assert.Equal(0, events.Count);
+        Assert.Equal(2, first.EnterCount);
+        Assert.Equal(1, first.LogicCount);
+        Assert.Equal(1, second.EnterCount);
+        Assert.Equal(0, second.LogicCount);
+    }
+
+    [Fact]
+    public void Stop_rejects_restart_from_exit_and_allows_next_host_start()
+    {
+        StateMachineFlowRunner<string, string, string> runner = null!;
+        Exception? restartError = null;
+        var state = new CountingState(onExit: current =>
+        {
+            if (current.ExitCount == 1)
+                restartError = Record.Exception(runner.Start);
+        });
+        var machine = new StateMachine<string, string, string>();
+        machine.AddState("A", state);
+        machine.SetStartState("A");
+        var events = new FlowEventQueue<string>();
+        runner = new StateMachineFlowRunner<string, string, string>(new FlowContext(), machine, events);
+
+        runner.Start();
+        events.Enqueue("pending");
+        runner.Stop();
+        runner.Step(0f);
+
+        Assert.IsType<InvalidOperationException>(restartError);
+        Assert.Equal(1, state.EnterCount);
+        Assert.Equal(0, state.LogicCount);
+        Assert.Equal(0, events.Count);
+
+        runner.Start();
+        runner.Step(0f);
+        runner.Dispose();
+
+        Assert.Equal(2, state.EnterCount);
+        Assert.Equal(1, state.LogicCount);
+        Assert.Equal(2, state.ExitCount);
+    }
+
+    [Theory]
+    [InlineData("Start")]
+    [InlineData("Stop")]
+    [InlineData("Step")]
+    [InlineData("Dispose")]
+    public void Step_rejects_reentry_and_releases_guard_after_callback_failure(string operation)
+    {
+        Action reenter = null!;
+        var state = new CountingState(current =>
+        {
+            if (current.LogicCount == 1)
+                reenter();
+        });
+        var machine = new StateMachine<string, string, string>();
+        machine.AddState("A", state);
+        machine.SetStartState("A");
+        var events = new FlowEventQueue<string>();
+        using var runner = new StateMachineFlowRunner<string, string, string>(new FlowContext(), machine, events);
+        reenter = operation switch
+        {
+            "Start" => runner.Start,
+            "Stop" => runner.Stop,
+            "Step" => () => runner.Step(0f),
+            "Dispose" => runner.Dispose,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+
+        runner.Start();
+        Assert.Throws<InvalidOperationException>(() => runner.Step(0f));
+        Assert.Equal(1, state.LogicCount);
+        Assert.Equal(0, state.ExitCount);
+
+        runner.Step(0f);
+        runner.Stop();
+
+        Assert.Equal(2, state.LogicCount);
+        Assert.Equal(1, state.ExitCount);
     }
 
     [Fact]

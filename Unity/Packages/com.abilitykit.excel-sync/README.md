@@ -8,7 +8,7 @@
 
 ## 安装与首次使用
 
-在支持该包的项目包源中安装，或在 Unity Package Manager 选择本目录的 `package.json`。创建 `ExcelSyncProjectConfig` 资产（菜单 `Assets > Create > 工具 > Excel > Excel同步项目配置`），配置 Excel 根目录、代码输出目录和 Asset 输出目录；随后打开 `Tools > AbilityKit > Framework > Excel > 模板管理器`。首次接入应按生成壳代码、补齐 Row 字段、等待 Unity 编译完成、创建并绑定 Table Asset、导入的顺序操作。生成器不会自动等待首次编译；最小试用与预期结果见[使用指南](Documentation~/Usage.md#最小试用与预期结果)。
+在支持该包的项目包源中安装，或在 Unity Package Manager 选择本目录的 `package.json`。创建 `ExcelSyncProjectConfig` 资产（菜单 `Assets > Create > 工具 > Excel > Excel同步项目配置`），配置 Excel 根目录、代码输出目录和 Asset 输出目录；随后打开 `Tools > AbilityKit > 框架 > Excel > 模板管理器`。首次接入应按生成壳代码、补齐 Row 字段、等待 Unity 编译完成、创建并绑定 Table Asset、导入的顺序操作。生成器不会自动等待首次编译；最小试用与预期结果见[使用指南](Documentation~/Usage.md#最小试用与预期结果)。
 
 导入会建立 `.excelBaseline.asset`；导出要求 Excel 文件、已绑定资产和既有 baseline。冲突会写 `.conflicts.json` 并中止该工作簿保存。批量操作不是跨表事务，导出也不替代业务校验和发布审查。
 

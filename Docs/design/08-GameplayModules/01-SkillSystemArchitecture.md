@@ -72,7 +72,7 @@ AbilityKit 的技能系统不是单个包中的封闭系统，而是一个跨模
 | Pipeline 上下文 | `SkillPipelineContext` | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Skills/Pipeline/SkillPipelineContext.cs` |
 | 通用 Skill Pipeline Builder | `SkillPipelineBuilder` | `Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Domain/Ability/Pipeline/Skill/SkillPipelineBuilder.cs` |
 | Effect 生命周期 | `EffectContainer` | `Unity/Packages/com.abilitykit.ability/Runtime/Ability/Effect/EffectContainer.cs` |
-| Trigger 主线 | `TriggerRunner<TCtx>` | `Unity/Packages/com.abilitykit.triggering/Runtime/Triggering/Runner/TriggerRunner.cs` |
+| Trigger 主线 | `TriggerRunner<TCtx>` | `Unity/Packages/com.abilitykit.triggering/Runtime/Runner/TriggerRunner.cs` |
 
 ---
 

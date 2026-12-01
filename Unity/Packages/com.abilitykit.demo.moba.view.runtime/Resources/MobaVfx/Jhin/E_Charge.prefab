@@ -42514,7 +42514,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0.37259868, y: -0.6009729, z: 0.6009746, w: 0.3726008}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 0.5, y: 0.5, z: 0.5}
+  m_LocalScale: {x: 0.2109375, y: 0.2109375, z: 0.2109375}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 3655005058450043673}

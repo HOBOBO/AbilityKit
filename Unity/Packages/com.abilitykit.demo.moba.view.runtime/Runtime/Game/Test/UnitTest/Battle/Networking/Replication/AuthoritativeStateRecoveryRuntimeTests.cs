@@ -2,10 +2,14 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
+using AbilityKit.Ability.Config;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host.Extensions.FrameSync;
+using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
+using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.Host.Framework;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.Abstractions;
@@ -14,19 +18,27 @@ using AbilityKit.Ability.World.Management;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba;
+using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.EntitasAdapters;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.EntityConstruction;
 using AbilityKit.Demo.Moba.Services.EntityManager;
 using AbilityKit.Demo.Moba.Services.Projection;
 using AbilityKit.Demo.Moba.Services.StateImport;
+using AbilityKit.Demo.Moba.Util.Converter;
+using AbilityKit.Demo.Moba.View.Config;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.Worlds.Blueprints;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.Game.Battle.Entity;
+using AbilityKit.Game.Battle.Hierarchy;
 using AbilityKit.Game.Battle.Vfx;
 using AbilityKit.Game.Battle;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Game.Flow;
+using AbilityKit.Game.Flow.Battle.View;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Game.Platform.Unity.Presentation;
 using AbilityKit.Network.Abstractions;
@@ -40,6 +52,7 @@ using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Protocol.Room;
 using AbilityKit.World.ECS;
+using DamageEventData = AbilityKit.Demo.Moba.Share.DamageEventData;
 using SnapshotDispatcher = AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher;
 using NUnit.Framework;
 using UnityEngine.TestTools;
@@ -49,6 +62,101 @@ namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class AuthoritativeStateRecoveryRuntimeTests
     {
+        /// <summary>
+        /// 复用发现描述后仍由各世界独立解析输出器，并保留优先级、同优先级排序及去重规则。
+        /// </summary>
+        [Test]
+        public void SnapshotEmitterCache_KeepsOrderingAndWorldOwnership()
+        {
+            var despawnType = typeof(MobaActorDespawnSnapshotService);
+            var damageType = typeof(MobaDamageEventSnapshotService);
+            var first = MobaSnapshotEmitterRegistry.CreateDefault();
+            var second = MobaSnapshotEmitterRegistry.CreateDefault();
+            using var firstWorld = CreateContainer();
+            using var secondWorld = CreateContainer();
+
+            var firstEmitters = first.ResolveEmitters(firstWorld);
+            var secondEmitters = second.ResolveEmitters(secondWorld);
+            var expectedOrder = new[] { despawnType, damageType };
+            Assert.That(firstEmitters.Select(emitter => emitter.GetType()), Is.EqualTo(expectedOrder));
+            Assert.That(secondEmitters.Select(emitter => emitter.GetType()), Is.EqualTo(expectedOrder));
+            for (int index = 0; index < firstEmitters.Count; index++)
+            {
+                Assert.That(firstEmitters[index], Is.Not.SameAs(secondEmitters[index]));
+            }
+
+            first.Register(-1, damageType);
+            first.Register(-1, despawnType);
+            first.Register(-1, despawnType);
+            var tiedOrder = expectedOrder.OrderBy(type => type.AssemblyQualifiedName, StringComparer.Ordinal);
+            Assert.That(first.ResolveEmitters(firstWorld).Select(emitter => emitter.GetType()),
+                Is.EqualTo(tiedOrder.Concat(expectedOrder)));
+            Assert.That(second.ResolveEmitters(secondWorld), Is.EqualTo(secondEmitters));
+
+            WorldContainer CreateContainer()
+            {
+                var runGate = new MobaLogicWorldRunGateService();
+                return new WorldContainer(new[]
+                {
+                    new WorldServiceDescriptor(despawnType, WorldLifetime.Singleton, _ => new MobaActorDespawnSnapshotService(runGate)),
+                    new WorldServiceDescriptor(damageType, WorldLifetime.Singleton, _ => new MobaDamageEventSnapshotService(runGate))
+                });
+            }
+        }
+
+        /// <summary>
+        /// 部分失败只登记当轮可用类型；完整结果与完整空结果均按程序集实例复用。
+        /// </summary>
+        [Test]
+        public void SnapshotEmitterCache_RetriesPartialDiscoveryAndCachesCompleteResults()
+        {
+            var emitterAssembly = typeof(MobaSnapshotEmitterRegistry).Assembly;
+            var emptyAssembly = typeof(AuthoritativeStateRecoveryRuntimeTests).Assembly;
+            var despawnType = typeof(MobaActorDespawnSnapshotService);
+            var damageType = typeof(MobaDamageEventSnapshotService);
+            int emitterReads = 0;
+            int emptyReads = 0;
+            var cache = new MobaSnapshotEmitterRegistry.ExternalDescriptorCache(assembly =>
+            {
+                if (assembly == emitterAssembly)
+                {
+                    if (++emitterReads == 1)
+                    {
+                        throw new ReflectionTypeLoadException(new[] { despawnType, null }, new Exception[] { new TypeLoadException() });
+                    }
+
+                    return new[] { despawnType, damageType };
+                }
+
+                Assert.That(assembly, Is.SameAs(emptyAssembly));
+                emptyReads++;
+                return Array.Empty<Type>();
+            });
+
+            var partial = new MobaSnapshotEmitterRegistry();
+            cache.RegisterInto(emitterAssembly, partial);
+            Assert.That(partial.ContainsRegistration(30, despawnType), Is.True);
+            Assert.That(partial.ContainsRegistration(60, damageType), Is.False);
+            Assert.That(partial.Count, Is.EqualTo(1));
+
+            var complete = new MobaSnapshotEmitterRegistry();
+            cache.RegisterInto(emitterAssembly, complete);
+            cache.RegisterInto(emptyAssembly, complete);
+            var reused = new MobaSnapshotEmitterRegistry();
+            cache.RegisterInto(emitterAssembly, reused);
+            cache.RegisterInto(emptyAssembly, reused);
+            foreach (var registry in new[] { complete, reused })
+            {
+                Assert.That(registry.Count, Is.EqualTo(2));
+                Assert.That(registry.ContainsRegistration(30, despawnType), Is.True);
+                Assert.That(registry.ContainsRegistration(60, damageType), Is.True);
+            }
+
+            Assert.That(emitterReads, Is.EqualTo(2));
+            Assert.That(emptyReads, Is.EqualTo(1));
+            Assert.That(partial.Count, Is.EqualTo(1));
+        }
+
         /// <summary>
         /// 在进程内把真实世界投影送入正式恢复端口，验证逻辑名单、插值视图与提交边界。
         /// </summary>
@@ -1089,6 +1197,486 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
+        [TestCase(false, false, false, false)]
+        [TestCase(true, false, false, false)]
+        [TestCase(true, true, false, false)]
+        [TestCase(true, false, true, false, TestName = "HostedLocalStateSync_ConsecutiveDeliveriesSwitchOnlyAtPublishedTicks")]
+        [TestCase(true, false, true, true, TestName = "HostedLocalStateSync_ConsecutiveDeliveriesWithVerifiedConfigDescriptions")]
+        public void HostedLocalStateSync_CatchesUpAndFallsBackWithoutMovingAuthorityClock(
+            bool useHud, bool correctPrediction, bool consecutive, bool reuseDescriptions)
+            => RunHostedStateSync(useHud, correctPrediction, consecutive, reuseDescriptions);
+
+        /// <summary>
+        /// 重复或迟到的权威交付不重建候选、不推进确认或重置预测投影；后续有效交付仍可追平。
+        /// </summary>
+        [Test]
+        public void HostedLocalStateSync_DuplicateAndOlderDeliveriesDoNotRebuildOrRewind()
+            => RunHostedStateSync(useHud: true, correctPrediction: false, consecutive: true, reuseDescriptions: false,
+                verifyIgnoredDeliveries: true);
+
+        [Test]
+        public void HostedLocalStateSync_ConfigAssemblyPairedAttribution()
+        {
+            Measure(reuse: false);
+            Measure(reuse: true);
+            for (var pair = 1; pair <= 4; pair++)
+            {
+                var reverse = pair % 2 == 0;
+                var first = Measure(reuse: reverse);
+                var second = Measure(reuse: !reverse);
+                var baseline = reverse ? second : first;
+                var reused = reverse ? first : second;
+                Assert.That(reused.Select(sample => sample.Stage), Is.EqualTo(baseline.Select(sample => sample.Stage)));
+                for (var stage = 0; stage < baseline.Count; stage++)
+                {
+                    Report(pair, reverse, "default", baseline[stage]);
+                    Report(pair, reverse, "reuse", reused[stage]);
+                }
+            }
+
+            static List<HostedConfigTiming> Measure(bool reuse)
+            {
+                var samples = new List<HostedConfigTiming>();
+                RunHostedStateSync(useHud: true, correctPrediction: false, consecutive: true, reuseDescriptions: reuse,
+                    onTiming: samples.Add);
+                Assert.That(samples.Select(sample => sample.Stage), Is.EqualTo(new[] { "initial", "catch-up", "correction", "resumed" }));
+                return samples;
+            }
+
+            static void Report(int pair, bool reverse, string arm, HostedConfigTiming sample) => TestContext.WriteLine(
+                FormattableString.Invariant($"config-pair={pair} order={(reverse ? "BA" : "AB")} arm={arm} stage={sample.Stage} verify_ms={sample.Verification:F3} load_ms={sample.Load:F3} remaining_ms={sample.Remaining:F3} assembly_ms={sample.Assembly:F3} delivery_ms={sample.Delivery:F3} hits={sample.Hits}"));
+        }
+
+        private readonly struct HostedConfigTiming
+        {
+            internal readonly string Stage;
+            internal readonly double Verification, Load, Remaining, Assembly, Delivery;
+            internal readonly int Hits;
+
+            internal HostedConfigTiming(string stage, long verification, long profile, long assembly, long delivery, int hits)
+            {
+                var toMilliseconds = 1000d / System.Diagnostics.Stopwatch.Frequency;
+                Stage = stage;
+                Verification = verification * toMilliseconds;
+                Load = (profile - verification) * toMilliseconds;
+                Remaining = (assembly - profile) * toMilliseconds;
+                Assembly = assembly * toMilliseconds;
+                Delivery = delivery * toMilliseconds;
+                Hits = hits;
+            }
+        }
+
+        /// <summary>
+        /// 仅在配对测试中记录每个世界自己的配置加载跨度，不替换默认组装配的逻辑。
+        /// </summary>
+        private sealed class MeasuredConfigLoadProfile : IMobaConfigLoadProfile
+        {
+            private readonly IMobaConfigLoadProfile _inner;
+            internal MeasuredConfigLoadProfile(IMobaConfigLoadProfile inner) => _inner = inner;
+            internal long Elapsed { get; private set; }
+            internal int Calls { get; private set; }
+            public string Name => _inner.Name;
+
+            public void Load(MobaConfigDatabase database) => Load(database, null);
+
+            public void Load(MobaConfigDatabase database, IMobaConfigLoadPipeline pipeline)
+            {
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                _inner.Load(database, pipeline);
+                Elapsed += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                Calls++;
+            }
+        }
+
+        private static void RunHostedStateSync(bool useHud, bool correctPrediction, bool consecutive, bool reuseDescriptions,
+            Action<HostedConfigTiming> onTiming = null, bool verifyIgnoredDeliveries = false)
+        {
+            const float delta = 1f / 30;
+            var plan = CreateLocalProofPlan(scoped: true);
+            var candidatePlan = AbilityKit.Game.Tests.MobaSynchronizationCompositionTests.BuildLocalRulePlan(
+                "hosted-candidate", BattleSyncMode.SnapshotAuthority, MobaBattleLaunchSyncMode.StateSync,
+                BattleViewEventSourceMode.SnapshotOnly, 30);
+            var stream = Guid.NewGuid();
+            var inputGeneration = Guid.NewGuid();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var transport = new NetworkTransport(new NetworkTransportOptions
+            {
+                ConnectionFactory = () => new StubConnection(), StateSyncInputGeneration = inputGeneration,
+            });
+            using var worlds = new LocalTypedWorldInstaller();
+            var feature = new BattleSessionFeature(null, null, null, worlds);
+            var runtime = (BattleSessionRuntime)typeof(BattleSessionFeature)
+                .GetField("_runtime", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(feature);
+            var port = (ISessionTickLoopPort)feature;
+            var context = BattleContext.Rent();
+            runtime.State.Plan = context.Plan = plan;
+            runtime.Handles.Session = logic;
+            runtime.Handles.Phase.Ctx = context;
+            context.Session = logic;
+            var features = new TestFeatureStore();
+            features.Set(context);
+            var phase = new GamePhaseContext(null, features, null);
+            var inputFeature = new BattleInputFeature();
+            inputFeature.OnAttach(in phase);
+            var hud = (IBattleHudInputSink)context;
+            var recovery = runtime.Recovery;
+            using var configTrial = reuseDescriptions ? new LocalCandidateConfigDescriptionReuse() : null;
+            try
+            {
+                recovery.AttachStateSyncTransport(transport, 1, null, context, in plan, delta, _ => { }, () => { });
+                using var reference = CreateWorld("hosted-reference");
+                var registry = Resolve<MobaActorRegistry>(reference);
+                var actorId = registry.CopyActorIdsInOrder().Single();
+                Assert.That(registry.TryGet(actorId, out var actor), Is.True);
+                context.ApplyLocalActorIdentity(actorId);
+                var economy = new LocalStateSyncCastEconomy(
+                    actor.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue, Slot(2), Slot(3));
+                var scope = new LocalStateSyncCastScope(recovery.LocalReplayGeneration, 1, stream, inputGeneration,
+                    1, actorId, registry.GetEntityVersion(actorId));
+                var factoryFails = false;
+                var candidateBuilds = 0;
+                var reads = new List<int>();
+                var assemblyTime = 0L;
+                var deliveryTime = 0L;
+                MeasuredConfigLoadProfile measured = null;
+                var session = useHud ? feature.AttachHostedLocalHudBattleCast(in scope, CreateCandidate, observeCastProgress: true)
+                    : feature.AttachHostedLocalBattleCast(in scope, CreateCandidate, tick =>
+                    {
+                        reads.Add(tick);
+                        return (tick == 13 ? new SkillInputEvent(3, SkillInputPhase.Press,
+                            targetActorId: actorId, targetFrame: tick, inputSequence: 1) : (SkillInputEvent?)null, null);
+                    }, observeCastProgress: true);
+                session.MeasureRecovery = useHud;
+                Assert.That(context.InputRuntime.UsesHostedStateSyncHud, Is.EqualTo(useHud));
+
+                port.TickSimulationFrame(delta);
+                Assert.That(reads, Is.Empty);
+                Assert.That(Deliver(1, 0, 10, true), Is.EqualTo(LocalStateSyncCastResult.Published),
+                    session.LastCandidateFailure?.ToString());
+                ReportTiming("initial");
+                var original = session.PublishedWorld;
+                var pressTick = correctPrediction ? 12 : 13;
+                var unsupportedTick = pressTick - 1;
+                for (var tick = 11; tick <= 14; tick++)
+                {
+                    if (useHud && tick == unsupportedTick) hud.SubmitHudSkillClick(1);
+                    if (useHud && tick == pressTick) hud.SubmitHudSkillClick(3);
+                    if (useHud) inputFeature.Tick(in phase, delta);
+                    port.TickSimulationFrame(delta);
+                    if (tick == unsupportedTick) Assert.That(session.PendingCount, Is.Zero, "未覆盖槽位不得消耗序号或撤下预测。");
+                    if (useHud && tick == pressTick) Assert.That(session.LastInputRejection, Is.Null);
+                }
+                Assert.That(inputFeature.SkillSubmitAttemptCount, Is.Zero, "本地 HUD 不重复进入常规命令路由。");
+                Assert.That(inputFeature.MoveSubmitAttemptCount, Is.Zero);
+                Assert.That(session.PendingCount, Is.EqualTo(1));
+                if (!useHud) Assert.That(reads, Is.EqualTo(new[] { 11, 12, 13, 14 }));
+                var before = session.Observation;
+                Assert.That(runtime.Simulation.RemoteDrivenLastTickedFrame, Is.EqualTo(10));
+                Assert.That(Deliver(2, 1, 12, true, through: correctPrediction ? 1 : 0, positionX: correctPrediction ? 3 : 0),
+                    Is.EqualTo(LocalStateSyncCastResult.Published),
+                    session.LastCandidateFailure?.ToString());
+                ReportTiming("catch-up");
+                Assert.That(session.LastReplay.Select(step => (step.Tick, step.Input)),
+                    Is.EqualTo(new (int, long?)[] { (13, correctPrediction ? (long?)null : 1), (14, null) }));
+                Assert.That(session.PublishedTick, Is.EqualTo(14));
+                if (correctPrediction)
+                {
+                    Assert.That(session.Observation.Position.X, Is.EqualTo(3f));
+                    Assert.That(session.Observation.CastElapsedMs, Is.Null);
+                }
+                else if (useHud)
+                {
+                    Assert.That(session.Observation.Position, Is.EqualTo(before.Position));
+                    Assert.That(session.Observation.CastElapsedMs, Is.EqualTo(before.CastElapsedMs));
+                    Assert.That(session.Observation.Economy.ManaRaw, Is.EqualTo(before.Economy.ManaRaw));
+                }
+                var published = session.PublishedWorld;
+                Assert.That(published, Is.Not.SameAs(original));
+                port.TickSimulationFrame(delta);
+                Assert.That(session.PublishedWorld, Is.SameAs(published));
+                Assert.That(session.PublishedTick, Is.EqualTo(15));
+                Assert.That(runtime.Simulation.RemoteDrivenLastTickedFrame, Is.EqualTo(12));
+
+                if (consecutive)
+                {
+                    context.RuntimeWorldId = new WorldId(plan.World.WorldId);
+                    context.HasRuntimeWorldId = true;
+                    var projection = feature.CreateHostedStateSyncPredictionProjectionSource();
+                    Assert.That(projection, Is.Not.Null);
+                    AssertProjected(15, 0f);
+                    port.TickSimulationFrame(delta);
+                    AssertProjected(16, 0f);
+
+                    Assert.That(Deliver(3, 1, 14, true, through: 1, positionX: 3),
+                        Is.EqualTo(LocalStateSyncCastResult.Published), session.LastCandidateFailure?.ToString());
+                    ReportTiming("correction");
+                    Assert.That(session.LastReplay.Select(step => (step.Tick, step.Input)),
+                        Is.EqualTo(new (int, long?)[] { (15, null), (16, null) }));
+                    Assert.That(session.TerminalThrough, Is.EqualTo(1));
+                    Assert.That(session.Observation.CastElapsedMs, Is.Null);
+                    AssertProjected(16, 3f);
+                    var corrected = session.PublishedWorld;
+
+                    hud.SubmitHudSkillClick(3);
+                    inputFeature.Tick(in phase, delta);
+                    port.TickSimulationFrame(delta);
+                    Assert.That(session.PublishedWorld, Is.SameAs(corrected));
+                    AssertProjected(17, 3f);
+                    port.TickSimulationFrame(delta);
+                    Assert.That(session.PendingCount, Is.EqualTo(1));
+
+                    if (verifyIgnoredDeliveries)
+                    {
+                        var builds = candidateBuilds;
+                        var replay = session.LastReplay.ToArray();
+                        Assert.That(Deliver(3, 1, 14, true, through: 1, positionX: 3),
+                            Is.EqualTo(LocalStateSyncCastResult.Ignored), "同一权威版本不得重复触发和解。");
+                        Assert.That(Deliver(2, 1, 12, true),
+                            Is.EqualTo(LocalStateSyncCastResult.Ignored), "迟到的旧版本不得覆盖已提交世界。");
+                        Assert.That(candidateBuilds, Is.EqualTo(builds));
+                        Assert.That(session.PublishedWorld, Is.SameAs(corrected));
+                        Assert.That(session.LastReplay, Is.EqualTo(replay));
+                        Assert.That(session.PendingCount, Is.EqualTo(1));
+                        Assert.That(session.TerminalThrough, Is.EqualTo(1));
+                        Assert.That(runtime.Simulation.RemoteDrivenLastTickedFrame, Is.EqualTo(14));
+                        Assert.That(recovery.ResolveCommittedProjection().ExtractFull(actorId).PosX, Is.EqualTo(3f));
+                        AssertProjected(18, 3f);
+                    }
+
+                    Assert.That(Deliver(4, 1, 16, false, positionX: 4), Is.EqualTo(LocalStateSyncCastResult.AuthorityOnly));
+                    Assert.That(projection.TryGetProjection(out _, out _), Is.False);
+                    Assert.That(runtime.Simulation.RemoteDrivenLastTickedFrame, Is.EqualTo(16));
+                    Assert.That(recovery.ResolveCommittedProjection().ExtractFull(actorId).PosX, Is.EqualTo(4f));
+                    Assert.That(session.TerminalThrough, Is.EqualTo(1));
+                    Assert.That(session.PendingCount, Is.EqualTo(1));
+
+                    Assert.That(Deliver(5, 0, 17, true, through: 2, positionX: 4),
+                        Is.EqualTo(LocalStateSyncCastResult.Published), session.LastCandidateFailure?.ToString());
+                    ReportTiming("resumed");
+                    Assert.That(session.LastReplay.Select(step => (step.Tick, step.Input)),
+                        Is.EqualTo(new (int, long?)[] { (18, null) }));
+                    Assert.That(session.PendingCount, Is.Zero);
+                    Assert.That(session.TerminalThrough, Is.EqualTo(2));
+                    AssertProjected(18, 4f);
+                    var resumed = session.PublishedWorld;
+                    port.TickSimulationFrame(delta);
+                    Assert.That(session.PublishedWorld, Is.SameAs(resumed));
+                    Assert.That(runtime.Simulation.RemoteDrivenLastTickedFrame, Is.EqualTo(17));
+                    AssertProjected(19, 4f);
+                    return;
+
+                    void AssertProjected(int tick, float position)
+                    {
+                        Assert.That(projection.TryGetProjection(out var producer, out var observedTick), Is.True);
+                        Assert.That(observedTick, Is.EqualTo(tick));
+                        Assert.That(producer.ExtractFull(actorId).PosX, Is.EqualTo(position));
+                    }
+                }
+
+                recovery.HandleSnapshot(Snapshot(3, 1, 13));
+                Assert.That(session.PublishedWorld, Is.Null);
+                Assert.That(session.PendingCount, Is.EqualTo(correctPrediction ? 0 : 1));
+                Assert.That(session.PublishedTick, Is.EqualTo(13));
+                factoryFails = true;
+                Assert.That(Deliver(4, 1, 13, true, through: 1), Is.EqualTo(LocalStateSyncCastResult.CandidateFailed));
+                Assert.That(session.PublishedWorld, Is.Null);
+                Assert.That(session.PendingCount, Is.Zero);
+                factoryFails = false;
+                Assert.That(Deliver(5, 0, 14, true, through: 1), Is.EqualTo(LocalStateSyncCastResult.Published),
+                    session.LastCandidateFailure?.ToString());
+                Assert.That(session.PublishedTick, Is.EqualTo(15));
+
+                if (useHud) hud.SubmitHudSkillClick(3);
+                recovery.BeginGeneration(new ControllableTransport(), null, context, in plan, delta,
+                    _ => 0, () => false, _ => { }, () => { });
+                Assert.That(recovery.HostedBattleCast, Is.Null);
+                Assert.That(context.InputRuntime.UsesHostedStateSyncHud, Is.False);
+                Assert.That(BattleHudInputSource.TryConsumeSkillClick(context, out _), Is.False);
+                Assert.That(session.PublishedWorld, Is.Null);
+                Assert.That(Deliver(6, 0, 16, true, through: 1), Is.EqualTo(LocalStateSyncCastResult.Ignored));
+                port.TickSimulationFrame(delta);
+                if (!useHud) Assert.That(reads, Is.EqualTo(new[] { 11, 12, 13, 14, 15 }));
+
+                EntitasWorld CreateCandidate()
+                {
+                    candidateBuilds++;
+                    if (factoryFails) return null;
+                    measured = null;
+                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var candidate = CreateWorld("hosted-candidate", configTrial,
+                        onTiming == null ? null : profile => measured = profile);
+                    assemblyTime = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                    return candidate;
+                }
+
+                void ReportTiming(string stage)
+                {
+                    if (!useHud) return;
+                    Assert.That(session.LastRecoveryTiming.HasValue, Is.True);
+                    var timing = session.LastRecoveryTiming.Value;
+                    Assert.That(timing.Restore, Is.GreaterThanOrEqualTo(assemblyTime));
+                    if (configTrial != null)
+                    {
+                        Assert.That(configTrial.Hits, stage == "initial" ? Is.Zero : Is.Positive);
+                        Assert.That(configTrial.Fallbacks, Is.Zero);
+                    }
+                    if (onTiming != null)
+                    {
+                        var verification = configTrial?.LastVerificationTicks ?? 0;
+                        Assert.That(measured, Is.Not.Null);
+                        Assert.That(measured.Calls, Is.EqualTo(1));
+                        Assert.That(measured.Elapsed, Is.GreaterThan(verification).And.LessThanOrEqualTo(assemblyTime));
+                        if (configTrial != null && stage != "initial") Assert.That(verification, Is.Positive);
+                        onTiming(new HostedConfigTiming(stage, verification, measured.Elapsed, assemblyTime, deliveryTime,
+                            configTrial?.Hits ?? 0));
+                        return;
+                    }
+                    var toMilliseconds = 1000d / System.Diagnostics.Stopwatch.Frequency;
+                    TestContext.WriteLine($"{stage}: assembly={assemblyTime * toMilliseconds:F3}ms, " +
+                        $"import={(timing.Restore - assemblyTime) * toMilliseconds:F3}ms, " +
+                        $"replay={timing.Replay * toMilliseconds:F3}ms, ticks={timing.ReplayTicks}, " +
+                        $"publish={timing.Publish * toMilliseconds:F3}ms, delivery={deliveryTime * toMilliseconds:F3}ms, " +
+                        $"description_hits={configTrial?.Hits ?? 0}");
+                }
+
+                GatewayStateSyncSnapshot Snapshot(long revision, long baseline, int tick, float positionX = 0) => LocalFixedSnapshot(
+                    stream, revision, baseline, tick, new[]
+                    {
+                        new GatewayStateSyncActorSnapshot(actorId, positionX, 0, 0, 0, 0, 0, 100, 100, 1,
+                            (int)SpawnEntityKind.Character, 3003, 1),
+                    });
+
+                LocalStateSyncCastResult Deliver(long revision, long baseline, int tick, bool proved, long through = 0, float positionX = 0)
+                {
+                    var snapshot = Snapshot(revision, baseline, tick, positionX);
+                    var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
+                    var coverage = LocalStateSyncBattleCastCoverage.Settled(in stamp);
+                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var result = feature.DeliverHostedLocalBattleSnapshot(session, in snapshot, in stamp, in economy,
+                        proved ? new LocalStateSyncCastTerminalProof(in stamp, through) : null, in coverage);
+                    deliveryTime = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                    return result;
+                }
+
+                LocalStateSyncCastSlot Slot(int number)
+                {
+                    var slot = actor.skillLoadout.ActiveSkills[number - 1];
+                    return new LocalStateSyncCastSlot(number, slot.SkillId, slot.Level, 0, 0);
+                }
+            }
+            finally
+            {
+                inputFeature.OnDetach(in phase);
+                recovery.Dispose();
+                runtime.Simulation.DisposeRemoteDrivenWorld();
+                runtime.Replication.Dispose();
+                BattleContext.Return(context);
+            }
+
+            EntitasWorld CreateWorld(string id, LocalCandidateConfigDescriptionReuse reuse = null,
+                Action<MeasuredConfigLoadProfile> observeProfile = null)
+            {
+                var options = SessionMobaWorldBootstrapFactory.CreateWorldOptions(candidatePlan, new WorldId(id));
+                new MobaBattleWorldBlueprint().Configure(options);
+                if (observeProfile != null)
+                {
+                    options.ServiceBuilder.Register<IMobaConfigLoadProfile>(WorldLifetime.Singleton, services =>
+                    {
+                        var loader = services.Resolve<ITextAssetLoader>();
+                        var profile = new MeasuredConfigLoadProfile(reuse?.CreateProfile(loader) ??
+                            new LubanGroupsMobaConfigLoadProfile(loader));
+                        observeProfile(profile);
+                        return profile;
+                    });
+                }
+                else if (reuse != null)
+                    options.ServiceBuilder.Register<IMobaConfigLoadProfile>(WorldLifetime.Singleton,
+                        services => reuse.CreateProfile(services.Resolve<ITextAssetLoader>()));
+                var world = new EntitasWorld(options);
+                try { world.Initialize(); return world; }
+                catch { world.Dispose(); throw; }
+            }
+        }
+
+        /// <summary>
+        /// 确认伤害只随已提交的权威 Tick 展示一次，不依赖预测候选恢复成功。
+        /// </summary>
+        [Test]
+        public void HostedLocalStateSync_PresentsOnlyCommittedDamageOnce()
+        {
+            const int actorId = 7;
+            var inputGeneration = Guid.NewGuid();
+            var snapshotStream = Guid.NewGuid();
+            var damageStream = Guid.NewGuid();
+            var plan = CreateLocalProofPlan(scoped: true);
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, worlds, inputGeneration);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            var recovery = fixture.Runtime;
+            var scope = new LocalStateSyncCastScope(recovery.LocalReplayGeneration, 1, snapshotStream,
+                inputGeneration, actorId, actorId, 1);
+            var session = recovery.AttachLocalBattleCast(in scope, 1f / 30, () => null);
+            recovery.BindHostedBattleCast(session, _ => default);
+            var economy = new LocalStateSyncCastEconomy(0, new LocalStateSyncCastSlot(1, 10, 1, 0, 0),
+                new LocalStateSyncCastSlot(2, 20, 1, 0, 0));
+            var presentation = new EntityWorld();
+            fixture.Context.EntityWorld = presentation;
+            var vfxRoot = presentation.Create("state-sync-confirmed-damage");
+            var root = new GameObject("StateSyncConfirmedDamageTest");
+            var hierarchy = root.AddComponent<BattleViewHierarchyRoot>().Manager;
+            var texts = new BattleFloatingTextSystem(new BattleWorldFloatingTextFactory(hierarchy));
+            try
+            {
+                var sink = new BattleViewEventSink(fixture.Context, new BattleEntityQuery(presentation, new BattleEntityLookup()),
+                    null, null, vfxRoot, texts, null);
+                recovery.BindHostedConfirmedDamage(session, damageStream, sink.OnConfirmedStateSyncDamage,
+                    () => sink.SetConfirmedStateSyncDamage(false));
+                sink.SetConfirmedStateSyncDamage(true);
+                var activeTexts = hierarchy.GetCategoryRoot(BattleViewCategory.ActiveFloatingText);
+                var damage = new DamageEventData(99, actorId, 0, 0, 36, 64, false);
+                var entry = new LocalStateSyncConfirmedDamage(damageStream, 1, 11, 1, in damage);
+                Assert.That(recovery.DeliverHostedConfirmedDamage(session, in entry), Is.False);
+                Assert.That(Commit(1, 0, 10, 100), Is.EqualTo(LocalStateSyncCastResult.CandidateFailed));
+                sink.OnDamageResult(new DamageResult { TargetActorId = actorId, Value = 36 });
+                sink.OnDamageEventSnapshot(null, new[] { damage });
+                Assert.That(recovery.DeliverHostedConfirmedDamage(session, in entry), Is.False);
+                Assert.That(activeTexts.childCount, Is.Zero);
+
+                Assert.That(Commit(2, 1, 11, 64), Is.EqualTo(LocalStateSyncCastResult.CandidateFailed));
+                Assert.That(session.AuthorityTick, Is.EqualTo(11));
+                Assert.That(session.HasPrediction, Is.False);
+                Assert.That(activeTexts.childCount, Is.Zero);
+                Assert.That(recovery.DeliverHostedConfirmedDamage(session, in entry), Is.True);
+                Assert.That(activeTexts.childCount, Is.EqualTo(1));
+                Assert.That(activeTexts.GetChild(0).GetComponent<TextMesh>().text, Is.EqualTo("-36"));
+                Assert.That(recovery.DeliverHostedConfirmedDamage(session, in entry), Is.False);
+
+                var wrongLifetime = new LocalStateSyncConfirmedDamage(damageStream, 2, 11, 2, in damage);
+                var repeatedSequence = new LocalStateSyncConfirmedDamage(damageStream, 2, 11, 1, in damage);
+                Assert.That(recovery.DeliverHostedConfirmedDamage(session, in wrongLifetime), Is.True);
+                Assert.That(recovery.DeliverHostedConfirmedDamage(session, in repeatedSequence), Is.False);
+                sink.OnDamageEventSnapshot(null, new[] { damage });
+                Assert.That(activeTexts.childCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                texts.Clear();
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+
+            LocalStateSyncCastResult Commit(long revision, long baseline, int tick, float hp)
+            {
+                var snapshot = LocalFixedSnapshot(snapshotStream, revision, baseline, tick,
+                    new[] { ActorSnapshot(actorId, 1, hp: hp) });
+                var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
+                var coverage = LocalStateSyncBattleCastCoverage.Settled(in stamp);
+                return recovery.CommitLocalBattleCastSnapshot(session, in snapshot, in stamp, in economy,
+                    new LocalStateSyncCastTerminalProof(in stamp, 0), in coverage);
+            }
+        }
+
         [Test]
         public void LocalTypedStateSync_BattleCastUsesCommittedOwnerAndDoesNotUndoCommitOnFactoryFailure()
         {
@@ -1104,7 +1692,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 inputGeneration, actorId, actorId, 1);
             var creations = 0;
             var session = fixture.Runtime.AttachLocalBattleCast(in scope, 1f / 30, () => { creations++; return null; });
-            var snapshot = LocalFixedSnapshot(stream, 1, 0, 10, new[] { ActorSnapshot(actorId, 42f) });
+            var snapshot = LocalFixedSnapshot(stream, 1, 0, 10, new[] { ActorSnapshot(actorId, 42f, hp: 64f) });
             var stamp = new LocalStateSyncCastStamp(in scope, 10, 1);
             var economy = new LocalStateSyncCastEconomy(0, new LocalStateSyncCastSlot(1, 10, 1, 0, 0),
                 new LocalStateSyncCastSlot(2, 20, 1, 0, 0));
@@ -1114,11 +1702,26 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.That(fixture.Runtime.CommitLocalBattleCastSnapshot(session, in snapshot, in stamp, in economy, proof, in coverage),
                 Is.EqualTo(LocalStateSyncCastResult.CandidateFailed));
             Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(10));
+            var actors = Resolve<MobaActorRegistry>(fixture.PlaybackWorld);
+            Assert.That(actors.TryGet(actorId, out var actor), Is.True);
+            Assert.That(MobaActorResourceReader.TryRead(actor, ResourceType.Hp, 0, out var hp, out var maxHp), Is.True);
+            Assert.That(hp, Is.EqualTo(64f));
+            Assert.That(maxHp, Is.EqualTo(100f));
+            var projection = fixture.Runtime.ResolveCommittedProjection();
+            Assert.That(projection.ExtractFull(actorId).Hp, Is.EqualTo(64f));
             Assert.That(session.Observation.Position.X, Is.EqualTo(42f));
             Assert.That(session.HasPrediction, Is.False);
             Assert.That(session.LastReplay, Is.Empty);
             Assert.That(fixture.Runtime.CommitLocalBattleCastSnapshot(session, in snapshot, in stamp, in economy, proof, in coverage),
                 Is.EqualTo(LocalStateSyncCastResult.Ignored));
+            Assert.That(creations, Is.EqualTo(1));
+
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 2, 1, 11, new[] { ActorSnapshot(actorId, 43f, hp: 27f) }));
+            Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(11));
+            Assert.That(actors.TryGet(actorId, out var updatedActor), Is.True);
+            Assert.That(updatedActor, Is.SameAs(actor));
+            Assert.That(projection.ExtractFull(actorId).Hp, Is.EqualTo(27f));
+            Assert.That(projection.ExtractFull(actorId).HpMax, Is.EqualTo(100f));
             Assert.That(creations, Is.EqualTo(1));
         }
 
@@ -1376,6 +1979,378 @@ namespace AbilityKit.Game.Test.UnitTest
             new GatewayStateSyncMovementProof(input, 1, 1, stream, revision, baseline, tick, 1, 7, 1,
                 10f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 5f, true, true);
 
+        [Test]
+        public void LocalTypedStateSync_ExplicitRemovalRetiresProjectileBeforeLaterCreation()
+        {
+            const int owner = 7101, projectile = 7102, laterProjectile = 7103;
+            var plan = CreateLocalProofPlan();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, worlds);
+            fixture.BeginGeneration(plan: plan);
+            var stream = Guid.NewGuid();
+            var ownerState = ActorSnapshot(owner, 1f);
+            var projectileState = ActorSnapshot(projectile, 2f, SpawnEntityKind.Projectile);
+
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 1, 0, 10, new[] { ownerState, projectileState }));
+            var projection = fixture.Runtime.ResolveCommittedProjection();
+            Assert.That(projection.ExtractFull(projectile).ActorId, Is.EqualTo(projectile));
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 2, 1, 11, Array.Empty<GatewayStateSyncActorSnapshot>()));
+            AssertProjectedActors(fixture, owner, projectile);
+
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 4, 1, 13,
+                Array.Empty<GatewayStateSyncActorSnapshot>(), new[] { projectile }));
+            AssertProjectedActors(fixture, owner);
+            Assert.That(projection.ExtractSpawn(projectile).ActorId, Is.Zero);
+
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 3, 1, 12, new[] { projectileState }));
+            Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(13));
+            AssertProjectedActors(fixture, owner);
+
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 5, 1, 14,
+                new[] { ActorSnapshot(laterProjectile, 3f, SpawnEntityKind.Projectile) }, new[] { projectile }));
+            Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(14));
+            AssertProjectedActors(fixture, owner, laterProjectile);
+            Assert.That(projection.ExtractFull(projectile).ActorId, Is.Zero);
+            Assert.That(projection.ExtractFull(laterProjectile).ActorId, Is.EqualTo(laterProjectile));
+        }
+
+        /// <summary>
+        /// 在同一权威提交中验证混合名单变化；未更新的基线成员不能被误删。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LocalTypedStateSync_CommitsMixedRosterInOneDelivery(bool incremental)
+        {
+            const int owner = 7201, retained = 7202, retired = 7203, retiredProjectile = 7204;
+            const int added = 7205, addedProjectile = 7206;
+            var plan = CreateLocalProofPlan();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, worlds);
+            fixture.BeginGeneration(plan: plan);
+            var stream = Guid.NewGuid();
+            var retainedRow = ActorSnapshot(retained, 2f);
+            var retiredRow = ActorSnapshot(retired, 3f);
+            var retiredFlight = ActorSnapshot(retiredProjectile, 4f, SpawnEntityKind.Projectile);
+            var baseline = new[] { ActorSnapshot(owner, 1f), retainedRow, retiredRow, retiredFlight };
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 1, 0, 10, baseline));
+            var world = fixture.PlaybackWorld;
+            var actors = Resolve<MobaActorRegistry>(world);
+            var projection = fixture.Runtime.ResolveCommittedProjection();
+            AssertRoster(owner, retained, retired, retiredProjectile);
+            Assert.That(actors.TryGet(owner, out var previousOwner), Is.True);
+            Assert.That(actors.TryGet(retained, out var previousRetained), Is.True);
+            var ownerVersion = actors.GetEntityVersion(owner);
+            var retainedVersion = actors.GetEntityVersion(retained);
+
+            var updatedOwner = ActorSnapshot(owner, 11f);
+            var newActor = ActorSnapshot(added, 5f);
+            var newProjectile = ActorSnapshot(addedProjectile, 6f, SpawnEntityKind.Projectile);
+            var complete = new[] { updatedOwner, retainedRow, newActor, newProjectile };
+            var mixed = incremental
+                ? LocalFixedSnapshot(stream, 3, 1, 12, new[] { updatedOwner, newActor, newProjectile },
+                    new[] { retired, retiredProjectile })
+                : LocalFixedSnapshot(stream, 3, 0, 12, complete);
+            fixture.Runtime.HandleSnapshot(mixed);
+            Assert.That(fixture.PlaybackWorld, Is.SameAs(world));
+            Assert.That(Resolve<IFrameTime>(world).Frame.Value, Is.EqualTo(12));
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(12));
+            AssertRoster(owner, retained, added, addedProjectile);
+            Assert.That(actors.TryGet(owner, out var currentOwner), Is.True);
+            Assert.That(actors.TryGet(retained, out var currentRetained), Is.True);
+            Assert.That(currentOwner, Is.SameAs(previousOwner));
+            Assert.That(currentRetained, Is.SameAs(previousRetained));
+            Assert.That(actors.MatchesEntityVersion(owner, ownerVersion), Is.True);
+            Assert.That(actors.MatchesEntityVersion(retained, retainedVersion), Is.True);
+            AssertPosition(actors, owner, 11f);
+            AssertPosition(actors, retained, 2f);
+            AssertPosition(actors, added, 5f);
+            AssertPosition(actors, addedProjectile, 6f);
+            foreach (var actorId in new[] { retired, retiredProjectile })
+            {
+                Assert.That(actors.TryGet(actorId, out var retiring), Is.True);
+                Assert.That(retiring.hasActorDespawnRequest, Is.True);
+                Assert.That(projection.ExtractSpawn(actorId).ActorId, Is.Zero);
+                Assert.That(projection.ExtractFull(actorId).ActorId, Is.Zero);
+            }
+
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 2, 0, 11, baseline));
+            Assert.That(Resolve<IFrameTime>(world).Frame.Value, Is.EqualTo(12));
+            AssertRoster(owner, retained, added, addedProjectile);
+            fixture.Runtime.HandleSnapshot(LocalFixedSnapshot(stream, 4, 0, 13, complete));
+            Assert.That(Resolve<IFrameTime>(world).Frame.Value, Is.EqualTo(13));
+            AssertRoster(owner, retained, added, addedProjectile);
+
+            void AssertRoster(params int[] ids)
+            {
+                var rows = new List<ActorProjectionData>();
+                projection.ExtractAll(rows);
+                Assert.That(rows.Select(row => row.ActorId), Is.EqualTo(ids));
+                AssertProjectedActors(fixture, ids);
+            }
+        }
+
+        /// <summary>
+        /// 以真实私有装配验证 07 的失败撤轨、同代退场隔离及旧代候选失效。
+        /// </summary>
+        [TestCase("missing-description")]
+        [TestCase("retired-id")]
+        [TestCase("late-generation")]
+        public void HostedLocalStateSync_RosterReplacementFailureBoundaries(string failure)
+        {
+            const int hero = 3003, firstSlot = 2, anchorTick = 12, headTick = 14;
+            const float delta = 1f / 30;
+            var loadouts = new[] { Loadout(1, 1, 100), Loadout(2, 2, 103), Loadout(3, 2, 107), Loadout(4, 2, 110) };
+            var plan = CreateLocalProofPlan(scoped: true);
+            var inputGeneration = Guid.NewGuid();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var installer = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, installer, inputGeneration);
+            fixture.Context.Plan = plan;
+            fixture.AttachStateSyncTransport(in plan, () => { });
+            var recovery = fixture.Runtime;
+            using var reference = Build("reference");
+            using var originalReference = Build("original-reference");
+            var registry = Resolve<MobaActorRegistry>(reference);
+            var initialIds = registry.CopyActorIdsInOrder().ToArray();
+            var ownerId = initialIds[0];
+            var retiringId = initialIds[1];
+            var stream = Guid.NewGuid();
+            var originalScope = new LocalStateSyncCastScope(recovery.LocalReplayGeneration, 1, stream, inputGeneration,
+                1, ownerId, 1);
+            var builds = 0;
+            var replaceGeneration = false;
+            EntitasWorld lateCandidate = null;
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> nextSession = null;
+            var session = Attach(in originalScope);
+            Step(reference, 1);
+            Step(originalReference, 1);
+            Assert.That(Deliver(session, reference, 1, 1, retiringId, loadouts[1], 0), Is.EqualTo(LocalStateSyncCastResult.Published),
+                session.LastCandidateFailure?.ToString());
+            var initialCandidate = PublishedWorld(session);
+
+            for (var tick = 2; tick < anchorTick; tick++)
+            {
+                if (tick == anchorTick - 1) Retire(retiringId);
+                Step(reference, tick);
+                recovery.TickHostedBattleCast();
+            }
+            var replacementId = Spawn(loadouts[2]);
+            Step(reference, anchorTick);
+            while (session.ClockTick < headTick)
+            {
+                var before = session.ClockTick;
+                recovery.TickHostedBattleCast();
+                Assert.That(session.ClockTick, Is.EqualTo(before + 1));
+            }
+            Assert.That(session.PendingCount, Is.EqualTo(2));
+            Assert.That(PublishedWorld(session), Is.SameAs(initialCandidate));
+            AssertCommitted(initialIds);
+
+            replaceGeneration = failure == "late-generation";
+            var result = Deliver(session, reference, anchorTick, 2, replacementId, loadouts[2],
+                failure == "retired-id" ? (long?)null : 1, describe: failure != "missing-description");
+            if (failure == "late-generation")
+            {
+                Assert.That(result, Is.EqualTo(LocalStateSyncCastResult.Ignored), session.LastCandidateFailure?.ToString());
+                Assert.That(lateCandidate, Is.Not.Null);
+                Assert.That(lateCandidate.Contexts, Is.Null, "换代后完成的私有候选必须释放。");
+                Assert.That(initialCandidate.Contexts, Is.Null);
+                Assert.That(session.HasPrediction, Is.False);
+                Assert.That(session.LastReplay, Is.Empty);
+                Assert.That(recovery.HostedBattleCast, Is.SameAs(nextSession));
+                Assert.That(nextSession.Scope.Generation, Is.Not.EqualTo(originalScope.Generation));
+                Assert.That(nextSession.HasPrediction, Is.False);
+                Assert.That(builds, Is.EqualTo(2));
+                var nextTick = anchorTick + 1;
+                Step(reference, nextTick);
+                Assert.That(Deliver(nextSession, reference, nextTick, 1, replacementId, loadouts[2], 0),
+                    Is.EqualTo(LocalStateSyncCastResult.Published), nextSession.LastCandidateFailure?.ToString());
+                Assert.That(nextSession.PublishedTick, Is.EqualTo(nextTick));
+                var current = PublishedWorld(nextSession);
+                for (var tick = 2; tick <= headTick; tick++) Step(originalReference, tick);
+                Assert.That(Deliver(session, originalReference, headTick, 3, retiringId, loadouts[1], 1),
+                    Is.EqualTo(LocalStateSyncCastResult.Ignored));
+                Assert.That(builds, Is.EqualTo(3));
+                Assert.That(nextSession.AuthorityTick, Is.EqualTo(nextTick));
+                Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(nextTick));
+                AssertCommitted(ownerId, replacementId);
+                recovery.TickHostedBattleCast();
+                Assert.That(nextSession.PublishedTick, Is.EqualTo(headTick));
+                Assert.That(PublishedWorld(nextSession), Is.SameAs(current));
+                return;
+            }
+
+            AssertAuthorityOnly(result, anchorTick, replacementId);
+            Assert.That(initialCandidate.Contexts, Is.Null);
+            var recoveredId = replacementId;
+            var recoveredLoadout = loadouts[2];
+            if (failure == "retired-id")
+            {
+                for (var tick = 2; tick <= headTick; tick++) Step(originalReference, tick);
+                AssertAuthorityOnly(Deliver(session, originalReference, headTick, 3, retiringId, loadouts[1], 2), headTick, retiringId);
+                Retire(replacementId);
+                Step(reference, anchorTick + 1);
+                recoveredLoadout = loadouts[3];
+                recoveredId = Spawn(recoveredLoadout);
+            }
+            var recoveryTick = failure == "retired-id" ? 15 : headTick;
+            for (var tick = Resolve<IFrameTime>(reference).Frame.Value + 1; tick <= recoveryTick; tick++) Step(reference, tick);
+            Assert.That(Deliver(session, reference, recoveryTick, 4, recoveredId, recoveredLoadout, 2),
+                Is.EqualTo(LocalStateSyncCastResult.Published), session.LastCandidateFailure?.ToString());
+            Assert.That(builds, Is.EqualTo(2));
+            Assert.That(session.TerminalThrough, Is.EqualTo(2));
+            Assert.That(session.PendingCount, Is.Zero);
+            Assert.That(session.PublishedTick, Is.EqualTo(recoveryTick));
+            AssertCommitted(ownerId, recoveredId);
+            var published = PublishedWorld(session);
+            Assert.That(Resolve<MobaActorRegistry>(published).CopyActorIdsInOrder(), Is.EqualTo(new[] { ownerId, recoveredId }));
+            recovery.TickHostedBattleCast();
+            Assert.That(session.PublishedTick, Is.EqualTo(recoveryTick + 1));
+            Assert.That(PublishedWorld(session), Is.SameAs(published));
+            Assert.That(session.AuthorityTick, Is.EqualTo(recoveryTick));
+
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> Attach(in LocalStateSyncCastScope scope)
+            {
+                var attached = recovery.AttachLocalBattleCast(in scope, delta, () => throw new InvalidOperationException(),
+                    createEmptyRosterWorld: CreateCandidate);
+                recovery.BindHostedBattleCast(attached, tick => (tick is 12 or 13 ? new SkillInputEvent(firstSlot, SkillInputPhase.Press,
+                    targetFrame: tick, inputSequence: tick - 11) : (SkillInputEvent?)null, null));
+                return attached;
+            }
+
+            EntitasWorld CreateCandidate()
+            {
+                var world = Build($"private-{++builds}", empty: true);
+                if (!replaceGeneration) return world;
+                replaceGeneration = false;
+                lateCandidate = world;
+                try
+                {
+                    fixture.AttachStateSyncTransport(in plan, () => { });
+                    var nextScope = new LocalStateSyncCastScope(recovery.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration,
+                        1, ownerId, 1);
+                    nextSession = Attach(in nextScope);
+                    return world;
+                }
+                catch { world.Dispose(); throw; }
+            }
+
+            void AssertAuthorityOnly(LocalStateSyncCastResult adoption, int tick, int remoteId)
+            {
+                Assert.That(adoption, Is.EqualTo(LocalStateSyncCastResult.AuthorityOnly), session.LastCandidateFailure?.ToString());
+                Assert.That(session.AuthorityTick, Is.EqualTo(tick));
+                Assert.That(session.PublishedWorld, Is.Null);
+                Assert.That(session.LastReplay, Is.Empty);
+                Assert.That(session.TerminalThrough, Is.Zero);
+                Assert.That(session.PendingCount, Is.EqualTo(2));
+                Assert.That(builds, Is.EqualTo(1));
+                AssertCommitted(ownerId, remoteId);
+            }
+
+            void AssertCommitted(params int[] expected)
+            {
+                var producer = recovery.ResolveCommittedProjection();
+                Assert.That(producer, Is.Not.Null);
+                Assert.That(CaptureLocalActors(producer).Select(actor => actor.ActorId).OrderBy(id => id), Is.EqualTo(expected));
+            }
+
+            LocalStateSyncCastResult Deliver(LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> target,
+                EntitasWorld source, int tick, long revision, int remoteId, MobaPlayerLoadout remote, long? through, bool describe = true)
+            {
+                var actors = Resolve<MobaActorRegistry>(source);
+                var rows = new[] { ownerId, remoteId }.Select(id =>
+                {
+                    Assert.That(actors.TryGet(id, out var actor), Is.True);
+                    var pose = actor.transform.Value;
+                    var hp = actor.resourceContainer.Value.Map[ResourceType.Hp];
+                    return new GatewayStateSyncActorSnapshot(id, pose.Position.X, pose.Position.Y, pose.Position.Z,
+                        Mathf.Atan2(pose.Forward.X, pose.Forward.Z), 0, 0, hp.Current.ToSingle(), hp.LastMax.ToSingle(),
+                        (int)actor.team.Value, (int)SpawnEntityKind.Character, hero, id == ownerId ? 1 : int.Parse(remote.PlayerId.Value));
+                }).ToArray();
+                var scope = target.Scope;
+                var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
+                var snapshot = LocalFixedSnapshot(scope.Stream, revision, 0, tick, rows);
+                Assert.That(actors.TryGet(ownerId, out var owner), Is.True);
+                var economy = new LocalStateSyncCastEconomy(owner.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue,
+                    Slot(firstSlot), Slot(firstSlot + 1));
+                var coverage = describe ? LocalStateSyncBattleCastCoverage.ForRoster(LocalStateSyncBattleRosterCut.CaptureAssembly(
+                    source.Services, in stamp, rows, new Dictionary<int, MobaPlayerLoadout> { [ownerId] = loadouts[0], [remoteId] = remote })) : default;
+                return recovery.CommitLocalBattleCastSnapshot(target, in snapshot, in stamp, in economy,
+                    through.HasValue ? new LocalStateSyncCastTerminalProof(in stamp, through.Value) : (LocalStateSyncCastTerminalProof?)null, in coverage);
+
+                LocalStateSyncCastSlot Slot(int number)
+                {
+                    var slot = owner.skillLoadout.ActiveSkills[number - 1];
+                    return new LocalStateSyncCastSlot(number, slot.SkillId, slot.Level, slot.CooldownEndTimeMs, slot.CooldownDurationMs);
+                }
+            }
+
+            void Retire(int id)
+            {
+                Assert.That(registry.TryGet(id, out var actor), Is.True);
+                actor.AddActorDespawnRequest(0, 0, ActorDespawnReason.SceneCleanup, 0, 0);
+            }
+
+            int Spawn(MobaPlayerLoadout loadout)
+            {
+                var id = Resolve<ActorIdAllocator>(reference).Next();
+                var spec = MobaConverter.ToActorBuildSpec(id, in loadout);
+                var request = MobaActorSpawnRequest.FromSpec(in spec);
+                var initializer = Resolve<ActorEntityInitPipeline>(reference);
+                request.Initializer = (actor, _) =>
+                {
+                    if (!initializer.TryInitializeFromLoadout(actor, in loadout, out var error)) throw new InvalidOperationException(error);
+                };
+                Assert.That(Resolve<IMobaActorSpawnService>(reference).TrySpawn(in request, out var spawn), Is.True, spawn.Error);
+                return id;
+            }
+
+            static EntitasWorld PublishedWorld(LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> target) =>
+                (EntitasWorld)((LocalStateSyncBattleCastWorld)target.PublishedWorld).ProjectionWorld;
+
+            static void Step(EntitasWorld world, int tick)
+            {
+                ((FrameTime)Resolve<IFrameTime>(world)).StepTo(new FrameIndex(tick), delta);
+                world.Tick(delta);
+                if (tick != 1) return;
+                var actors = Resolve<MobaActorRegistry>(world);
+                Assert.That(actors.TryGet(actors.CopyActorIdsInOrder()[0], out var owner), Is.True);
+                owner.skillLoadout.ActiveSkills[firstSlot - 1].CooldownEndTimeMs = 10_000;
+            }
+
+            static MobaPlayerLoadout Loadout(int player, int team, float z) => new(new PlayerId(player.ToString()), team, hero, hero,
+                1, 30030101, new[] { 30030201, 30030301, 30030401 }, player - 1, hasSpawnPosition: 1, spawnX: 100,
+                spawnZ: z, enableBrainOnSpawn: false);
+
+            EntitasWorld Build(string name, bool empty = false)
+            {
+                var player = loadouts[0].PlayerId;
+                var launch = new MobaBattleLaunchSpec(name, name, name, MobaBattleWorldBlueprint.Type, name, player,
+                    mapId: 1, gameplayId: 1, ruleSetId: 0, configVersion: 0, protocolVersion: 0, randomSeed: 123,
+                    tickRate: 30, inputDelayFrames: 0, launchMode: MobaBattleLaunchMode.ViewFastEnter,
+                    syncMode: MobaBattleLaunchSyncMode.StateSync, authorityMode: MobaBattleLaunchAuthorityMode.LocalAuthority,
+                    players: new[] { loadouts[0], loadouts[1] });
+                var init = launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode);
+                var worldPlan = BattleStartPlanBuilder.ForWorld(name, MobaBattleWorldBlueprint.Type, name, player.Value, 30, 0)
+                    .WithHostMode(BattleHostMode.Local).WithSync(BattleSyncMode.SnapshotAuthority, BattleViewEventSourceMode.SnapshotOnly)
+                    .WithLaunchSpec(launch).WithCreateWorld(init.OpCode, init.Payload).Build();
+                var options = SessionMobaWorldBootstrapFactory.CreateWorldOptions(worldPlan, new WorldId(name));
+                if (empty) options.ServiceBuilder.RegisterInstance<IMobaGameStartPort>(new EmptyRosterGameStart());
+                new MobaBattleWorldBlueprint().Configure(options);
+                var world = new EntitasWorld(options);
+                try { world.Initialize(); return world; }
+                catch { world.Dispose(); throw; }
+            }
+        }
+
+        private sealed class EmptyRosterGameStart : IMobaGameStartPort
+        {
+            public MobaGameStartResult TryStartGame(in MobaGameStartSpec spec) => MobaGameStartResult.Success;
+            public void Dispose() { }
+        }
+
         private static BattleStartPlan CreateLocalProofPlan(bool scoped = false)
         {
             var world = new BattleStartPlanWorldOptions("typed-state-playback", "battle", "offline", "p1", 30, 0);
@@ -1439,8 +2414,8 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         private static GatewayStateSyncSnapshot LocalFixedSnapshot(Guid generation, long id, long baseline,
-            int frame, GatewayStateSyncActorSnapshot[] actors) =>
-            FixedSnapshot(generation, id, baseline, frame, schemaVersion: 1, actors: actors);
+            int frame, GatewayStateSyncActorSnapshot[] actors, int[] removedActorIds = null) =>
+            FixedSnapshot(generation, id, baseline, frame, schemaVersion: 1, actors: actors, removedActorIds: removedActorIds);
 
         private static void AssertPosition(MobaActorRegistry actors, int actorId, float x)
         {
@@ -1476,14 +2451,15 @@ namespace AbilityKit.Game.Test.UnitTest
         private static GatewayStateSyncSnapshot FixedSnapshot(Guid generation, long snapshotId, long baseSnapshotId,
             int frame, string eventEpoch = "epoch-1",
             int schemaVersion = GatewayStateSyncSnapshot.CurrentSchemaVersion,
-            GatewayStateSyncActorSnapshot[] actors = null, GatewayStateSyncMovementProof? movementProof = null) => new GatewayStateSyncSnapshot(
+            GatewayStateSyncActorSnapshot[] actors = null, GatewayStateSyncMovementProof? movementProof = null,
+            int[] removedActorIds = null) => new GatewayStateSyncSnapshot(
             1UL, frame, 0d, baseSnapshotId == 0, actors ?? new[] { ActorSnapshot(7, frame) },
-            schemaVersion, eventEpoch: eventEpoch,
+            schemaVersion, removedActorIds: removedActorIds, eventEpoch: eventEpoch,
             usesFixedBaseline: true, stateStreamGeneration: generation, snapshotId: snapshotId,
             baseSnapshotId: baseSnapshotId, movementProof: movementProof);
 
         private static GatewayStateSyncActorSnapshot ActorSnapshot(int actorId, float x,
-            SpawnEntityKind kind = SpawnEntityKind.Character)
+            SpawnEntityKind kind = SpawnEntityKind.Character, float hp = 100f)
         {
             return new GatewayStateSyncActorSnapshot(
                 actorId: actorId,
@@ -1493,7 +2469,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 rotation: 0f,
                 velocityX: 0f,
                 velocityZ: 0f,
-                hp: 100f,
+                hp: hp,
                 hpMax: 100f,
                 teamId: 1,
                 kind: (int)kind,
@@ -1648,8 +2624,10 @@ namespace AbilityKit.Game.Test.UnitTest
                 services.RegisterType<MobaEntityManager, MobaEntityManager>(WorldLifetime.Singleton);
                 services.RegisterType<IMobaActorSpawnService, MobaActorSpawnService>(WorldLifetime.Singleton);
                 services.RegisterType<IActorProjectionProducer, MobaActorProjectionProducer>(WorldLifetime.Singleton);
-                services.Register<MobaLogicWorldStateImporter>(WorldLifetime.Singleton, resolver =>
-                    new MobaLogicWorldStateImporter(resolver.Resolve<MobaActorRegistry>(), resolver.Resolve<IMobaActorSpawnService>(), null));
+                services.Register<ActorEntityInitPipeline>(WorldLifetime.Scoped, resolver => new ActorEntityInitPipeline(resolver));
+                services.Register<MobaLogicWorldStateImporter>(WorldLifetime.Scoped, resolver =>
+                    new MobaLogicWorldStateImporter(resolver.Resolve<MobaActorRegistry>(), resolver.Resolve<IMobaActorSpawnService>(),
+                        null, resolver.Resolve<ActorEntityInitPipeline>()));
                 var options = new WorldCreateOptions(worldId, worldType) { ServiceBuilder = services };
                 options.SetEntitasContextsFactory(new MobaEntitasContextsFactory());
                 var world = new RemoteDrivenWorldRuntime(worldId, worlds, runtime, runtime.CreateWorld(options));

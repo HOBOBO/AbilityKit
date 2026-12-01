@@ -4,6 +4,8 @@
 > 事实基线：2026-08-20
 > Shooter 示例从单篇概览拆成多个专题。它展示 AbilityKit 机制如何被项目应用层组合为网络同步、服务端权威、Svelto 模拟、快照、Gateway/Orleans 与 Smoke 闭环；其业务编排是参考实现，不是框架默认应用套件。
 
+使用与验收入口：[Editor 本地矩阵](../../../../Unity/Packages/com.abilitykit.demo.shooter.editor/Documentation~/README.md)、[View Runtime 验收 API](../../../../Unity/Packages/com.abilitykit.demo.shooter.view.runtime/Documentation~/README.md)、[仓库批处理与绑定说明](../../../Shooter验收外壳绑定说明.md)。本地矩阵与真实 Gateway/Orleans 路径分开验收；本导航增补不刷新历史正文的事实基线。
+
 ## 1. 拆分理由
 
 Shooter 示例包含多个独立设计点，并已进一步拆成客户端同步、网络模块、Svelto 性能模式、表现会话/视图管线、插值/混合预测、逻辑层流程、战斗玩法内核与服务端验收深潜：
@@ -136,7 +138,9 @@ sequenceDiagram
 
 ### 3.1 当前默认闭环不是所有策略的并集
 
-总图列出了 Shooter 项目能选择的控制器和 payload，但一次 Room commit 只会解析一个服务端模板。当前默认链路为：
+总图列出的是可选能力；一次 Room commit 只解析一个模板。**Starter 正式多人入口和服务端缺省不是同一配置**：Starter 当前场景绑定 `mass-battle-lod-aoi-sample-block`，服务端没有收到模板选择时使用 `state-sync-authority`。两者的入口、资产与执行路径见[正式 Unity 路径](03-GatewayOrleansSmoke.md#21-正式-unity-路径)。本节的默认值说明于 2026-11-27 按源码和资产核对；不改变全篇基线。
+
+以下是 `state-sync-authority` 的服务端缺省链，不是 Starter 场景的默认链：
 
 ```text
 state-sync-authority
@@ -147,7 +151,7 @@ state-sync-authority
   -> client binds authoritative interpolation controller
 ```
 
-其他模板必须显式选择：`predict-rollback-authority` 使用每帧 full packed snapshot；batch/mass/pure-state 模板使用 PureState baseline/delta；`mass-battle-lod-aoi` 还启用 observer AOI `24/30`。因此“Shooter 支持 PredictRollback”是项目能力事实，“Shooter 默认 PredictRollback”则是错误结论。
+其他模板由房间创建参数或场景 Profile 选择：`predict-rollback-authority` 使用每帧 full packed snapshot；batch/mass/pure-state 模板使用 PureState baseline/delta；样本块变体另见 [PureState 多帧样本块](18-PureStateMultiSampleBlocks.md)。不能从客户端控制器名或快照存在与否推断主同步时钟。
 
 Room 启动还有独立约束：`ShooterGameplay` 默认最多 2 人、至少 2 人，`ShooterRoomGameplayAdapter.CanStart` 要求当前所有成员 ready。本地 runtime 的 `ShooterStartGamePayload` 即使包含两个模拟玩家，也不能替代第二个 Room account 的 join/ready；网络 Smoke 必须单独证明房间身份条件成立。
 

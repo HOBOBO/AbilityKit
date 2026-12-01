@@ -12,19 +12,21 @@ namespace AbilityKit.Game.Flow
         private const int MaxVisibleItems = 4;
         private const float ItemWidth = 58f;
         private const float ItemHeight = 30f;
+        private const float IconSize = 34f;
 
         private readonly Dictionary<string, Status> _active = new Dictionary<string, Status>();
         private readonly Dictionary<int, BuffHudRow> _templates = new Dictionary<int, BuffHudRow>();
         private readonly HashSet<string> _baselineKeys = new HashSet<string>();
         private readonly List<string> _scratchKeys = new List<string>();
         private readonly List<string> _activeKeys = new List<string>();
-        private readonly Text[] _views = new Text[MaxVisibleItems];
+        private readonly Item[] _views = new Item[MaxVisibleItems];
+        private Sprite _ringSprite;
         private RectTransform _root;
         private int _actorId;
 
         public static BattleHudSkillBuffStatusBar Create(Transform parent)
         {
-            var go = new GameObject("SkillBuffStatusBar", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(RectMask2D), typeof(BattleHudSkillBuffStatusBar));
+            var go = new GameObject("SkillBuffStatusBar", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(BattleHudSkillBuffStatusBar));
             go.transform.SetParent(parent, false);
             var rect = (RectTransform)go.transform;
             rect.anchorMin = rect.anchorMax = new Vector2(1f, 0f);
@@ -37,6 +39,7 @@ namespace AbilityKit.Game.Flow
             layout.childControlWidth = layout.childControlHeight = false;
             var view = go.GetComponent<BattleHudSkillBuffStatusBar>();
             view._root = rect;
+            view._ringSprite = Resources.Load<Sprite>("ui/battle/buff_countdown_ring");
             view.LoadTemplates();
             return view;
         }
@@ -106,14 +109,24 @@ namespace AbilityKit.Game.Flow
                     if (!_templates.TryGetValue(buffId, out var template)) continue;
                     var label = string.IsNullOrEmpty(template.ShortName) ? template.Name : template.ShortName;
                     var remaining = Mathf.Max(0f, entry.RemainingSeconds);
+                    if (template.ShowCountdown && remaining <= 0f)
+                    {
+                        _active.Remove(entry.InstanceKey);
+                        continue;
+                    }
                     _active[entry.InstanceKey] = new Status(
                         label,
                         remaining,
-                        template.ShowCountdown && remaining > 0f,
+                        template.ShowCountdown,
                         template.ShowDisabledHint,
                         entry.StackCount,
                         new Color(0.12f, 0.2f, 0.24f, 0.94f),
-                        0);
+                        0)
+                    {
+                        Icon = template.Icon,
+                        IsBuffBadge = true,
+                        Total = remaining + Mathf.Max(0f, entry.ElapsedSeconds)
+                    };
                 }
                 if (entry.SnapshotKind == PresentationCueSnapshotKind.ActiveBaseline)
                     _baselineKeys.Add(entry.InstanceKey);
@@ -133,10 +146,12 @@ namespace AbilityKit.Game.Flow
 
         private void Update()
         {
-            var dt = Time.unscaledDeltaTime;
+            Tick(Time.unscaledDeltaTime);
+        }
+
+        internal void Tick(float dt)
+        {
             _scratchKeys.Clear();
-            _activeKeys.Clear();
-            foreach (var key in _active.Keys) _activeKeys.Add(key);
             for (var i = 0; i < _activeKeys.Count; i++)
             {
                 var key = _activeKeys[i];
@@ -146,7 +161,13 @@ namespace AbilityKit.Game.Flow
                 if (status.ShowCountdown && status.Remaining <= 0f) _scratchKeys.Add(key);
             }
             for (var i = 0; i < _scratchKeys.Count; i++) _active.Remove(_scratchKeys[i]);
-            if (AnyCountdownBoundaryChanged()) Refresh();
+            if (_scratchKeys.Count > 0 || AnyCountdownBoundaryChanged())
+            {
+                Refresh();
+                return;
+            }
+            for (var i = 0; i < MaxVisibleItems && i < _activeKeys.Count; i++)
+                SetRingFill(_views[i], _active[_activeKeys[i]]);
         }
 
         private void LoadTemplates()
@@ -155,7 +176,13 @@ namespace AbilityKit.Game.Flow
             if (asset == null) return;
             var data = JsonUtility.FromJson<Catalog>("{\"Items\":" + asset.text + "}");
             if (data?.Items == null) return;
-            foreach (var row in data.Items) if (row != null) _templates[row.Id] = row;
+            foreach (var row in data.Items)
+            {
+                if (row == null) continue;
+                if (!string.IsNullOrWhiteSpace(row.IconResource))
+                    row.Icon = Resources.Load<Sprite>(row.IconResource);
+                _templates[row.Id] = row;
+            }
         }
 
         private void Refresh()
@@ -172,21 +199,39 @@ namespace AbilityKit.Game.Flow
             {
                 var key = _activeKeys[i];
                 if (!_active.TryGetValue(key, out var status)) continue;
-                var text = _views[index];
-                if (text == null) _views[index] = text = CreateItem(index);
-                text.gameObject.SetActive(true);
-                text.GetComponent<Image>().color = status.Color;
+                var item = _views[index] ?? (_views[index] = CreateItem(index));
+                item.Root.gameObject.SetActive(true);
+                var hasIcon = status.Icon != null;
+                item.Root.sizeDelta = status.IsBuffBadge ? new Vector2(IconSize, IconSize) : new Vector2(ItemWidth, ItemHeight);
+                item.Background.enabled = !hasIcon;
+                item.Background.color = status.ShowDisabledHint ? new Color(0.18f, 0.2f, 0.23f, 0.94f) : status.Color;
+                item.Icon.sprite = status.Icon;
+                item.Icon.enabled = hasIcon;
+                item.Icon.color = status.ShowDisabledHint ? new Color(0.6f, 0.6f, 0.6f) : Color.white;
+                item.RingTrack.enabled = item.Ring.enabled = status.ShowCountdown && _ringSprite != null;
+                item.Ring.color = status.ShowDisabledHint ? new Color(0.65f, 0.71f, 0.79f) : new Color(0.96f, 0.8f, 0.35f);
+                SetRingFill(item, status);
+                var text = item.Label;
+                text.enabled = !hasIcon || status.StackCount > 1;
                 var countdown = status.ShowCountdown ? Mathf.CeilToInt(status.Remaining) + "s" : string.Empty;
                 var stacks = status.StackCount > 1 ? " x" + status.StackCount : string.Empty;
                 var disabled = status.ShowDisabledHint ? "禁用" : string.Empty;
-                var detail = disabled.Length > 0 ? disabled : stacks + countdown;
+                var detail = disabled.Length > 0 && !status.ShowCountdown ? disabled : stacks + countdown;
                 text.text = string.IsNullOrEmpty(detail) ? status.Label : status.Label + "\n" + detail;
+                if (hasIcon) text.text = status.StackCount > 1 ? status.StackCount.ToString() : string.Empty;
+                text.alignment = hasIcon ? TextAnchor.LowerRight : TextAnchor.MiddleCenter;
                 status.ShownSeconds = status.ShowCountdown ? Mathf.CeilToInt(status.Remaining) : 0;
                 _active[key] = status;
                 index++;
             }
             for (; index < MaxVisibleItems; index++)
-                if (_views[index] != null) _views[index].gameObject.SetActive(false);
+                if (_views[index] != null) _views[index].Root.gameObject.SetActive(false);
+        }
+
+        private static void SetRingFill(Item item, Status status)
+        {
+            if (item.Ring.enabled)
+                item.Ring.fillAmount = status.Total > 0f ? Mathf.Clamp01(status.Remaining / status.Total) : 0f;
         }
 
         private bool AnyCountdownBoundaryChanged()
@@ -196,30 +241,103 @@ namespace AbilityKit.Game.Flow
             return false;
         }
 
-        private Text CreateItem(int index)
+        private Item CreateItem(int index)
         {
-            var go = new GameObject("Buff" + index, typeof(RectTransform), typeof(Image), typeof(LayoutElement), typeof(Text));
+            var go = new GameObject("Buff" + index, typeof(RectTransform), typeof(Image));
             go.transform.SetParent(_root, false);
-            go.GetComponent<Image>().color = new Color(0.12f, 0.2f, 0.24f, 0.94f);
-            var layout = go.GetComponent<LayoutElement>(); layout.preferredWidth = ItemWidth; layout.preferredHeight = ItemHeight;
-            var text = go.GetComponent<Text>(); text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); text.fontSize = 10; text.alignment = TextAnchor.MiddleCenter; text.color = Color.white; text.raycastTarget = false; text.horizontalOverflow = HorizontalWrapMode.Overflow; text.verticalOverflow = VerticalWrapMode.Truncate;
-            return text;
+            var root = (RectTransform)go.transform;
+            var background = go.GetComponent<Image>();
+            background.raycastTarget = false;
+            var icon = CreateImage("Icon", root, 4f);
+            icon.preserveAspect = true;
+            var track = CreateImage("RingTrack", root, 0f);
+            track.sprite = _ringSprite;
+            track.color = new Color(0.1f, 0.12f, 0.17f, 0.95f);
+            var ring = CreateImage("CountdownRing", root, 0f);
+            ring.sprite = _ringSprite;
+            ring.type = Image.Type.Filled;
+            ring.fillMethod = Image.FillMethod.Radial360;
+            ring.fillOrigin = (int)Image.Origin360.Top;
+            ring.fillClockwise = true;
+            var label = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            label.transform.SetParent(root, false);
+            BattleHudRectTransformLayout.StretchToParent(label.rectTransform);
+            label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.fontSize = 10;
+            label.color = Color.white;
+            label.raycastTarget = false;
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            return new Item(root, background, icon, track, ring, label);
+        }
+
+        private static Image CreateImage(string name, RectTransform parent, float inset)
+        {
+            var image = new GameObject(name, typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            image.transform.SetParent(parent, false);
+            BattleHudRectTransformLayout.StretchToParent(image.rectTransform);
+            image.rectTransform.offsetMin = Vector2.one * inset;
+            image.rectTransform.offsetMax = -Vector2.one * inset;
+            image.raycastTarget = false;
+            return image;
         }
 
         private void OnDisable()
         {
-            _active.Clear();
-            _scratchKeys.Clear();
-            _activeKeys.Clear();
-            _baselineKeys.Clear();
+            Clear();
         }
 
         [Serializable] private sealed class Catalog { public BuffHudRow[] Items; }
-        [Serializable] private sealed class BuffHudRow { public int Id; public string Name; public string ShortName; public bool ShowCountdown; public bool ShowDisabledHint; }
+        [Serializable] private sealed class BuffHudRow
+        {
+            public int Id;
+            public string Name;
+            public string ShortName;
+            public bool ShowCountdown;
+            public bool ShowDisabledHint;
+            public string IconResource;
+            [NonSerialized] public Sprite Icon;
+        }
+
+        private sealed class Item
+        {
+            public readonly RectTransform Root;
+            public readonly Image Background;
+            public readonly Image Icon;
+            public readonly Image RingTrack;
+            public readonly Image Ring;
+            public readonly Text Label;
+
+            public Item(RectTransform root, Image background, Image icon, Image ringTrack, Image ring, Text label)
+            {
+                Root = root;
+                Background = background;
+                Icon = icon;
+                RingTrack = ringTrack;
+                Ring = ring;
+                Label = label;
+            }
+        }
+
         private struct Status
         {
+            public Sprite Icon;
+            public bool IsBuffBadge;
+            public float Total;
             public string Label; public float Remaining; public bool ShowCountdown; public bool ShowDisabledHint; public int StackCount; public int ShownSeconds; public Color Color; public int Priority;
-            public Status(string label, float remaining, bool countdown, bool disabled, int stackCount, Color color, int priority) { Label = label; Remaining = remaining; ShowCountdown = countdown; ShowDisabledHint = disabled; StackCount = stackCount; Color = color; Priority = priority; ShownSeconds = countdown ? Mathf.CeilToInt(remaining) : 0; }
+            public Status(string label, float remaining, bool countdown, bool disabled, int stackCount, Color color, int priority)
+            {
+                Icon = null;
+                IsBuffBadge = false;
+                Total = 0f;
+                Label = label;
+                Remaining = remaining;
+                ShowCountdown = countdown;
+                ShowDisabledHint = disabled;
+                StackCount = stackCount;
+                Color = color;
+                Priority = priority;
+                ShownSeconds = countdown ? Mathf.CeilToInt(remaining) : 0;
+            }
         }
     }
 }

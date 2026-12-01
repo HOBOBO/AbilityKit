@@ -1,13 +1,13 @@
 # Combat Damage 使用指南
 
 > 文档类型：使用指南
-> 适用范围：`com.abilitykit.combat.damage` 0.1.0，2026-11-25 Runtime 与 .NET 10 镜像
-> 核校状态：部分核校；默认八阶段、Context、结果与限制已对照源码，局部 E3 见第 6 节
-> 事实基线：2026-11-25；不包含项目实际扣血或完整战斗验收
+> 适用范围：`com.abilitykit.combat.damage` 0.1.0，Runtime 与同源 .NET 10 工程
+> 核校状态：部分核校；2026-11-28 复核上下文误配的失败边界，验证范围见第 6 节
+> 事实基线：2026-11-27（公共计算契约）；不包含项目实际扣血或完整战斗验收
 
 ## 1. 目标与前置条件
 
-计算输入为 `DamageRequest`，执行上下文必须显式使用 `DamageCalculationContext`，输出是 `DataflowResult<DamageResult>`。项目负责攻击者/目标的身份、有效性、属性读取与最终应用；本包只检查引用非空和基础值，不访问实体系统、不改生命。
+将 `DamageRequest` 和本笔 `DamageCalculationContext` 一起传给 `Execute`，用 `DataflowResult<DamageResult>` 判断执行结果。项目负责攻击者与目标的身份、有效性、属性读取与最终应用；默认链只做有限输入检查，不访问实体系统、不改生命。
 
 安装与 Unity 程序集见[包 README](../README.md)，版本和依赖见 [package.json](../package.json)。使用 `AbilityKit.Combat` 命名空间；不能把文件名 DamageData 当作类型名。
 
@@ -58,7 +58,7 @@ internal static class Program
 
 | 顺序 | 阶段 | 当前行为 |
 | --- | --- | --- |
-| 1 | ValidateDamage | Attacker/Target 为空或 BaseValue 不为正则 Abort；DOT 标志不会豁免非正基础值 |
+| 1 | ValidateDamage | Attacker/Target 为空或 BaseValue `<= 0` 则 Abort；DOT 不豁免非正值，该比较也不拒绝 NaN |
 | 2 | CalculateCritical | 读取 CritChance、CritRoll、CritMultiplier；命中条件为 chance > 0 且 roll < chance，随机值由宿主注入 |
 | 3 | CalculateBaseDamage | Physical 加 AttackerPhysicalDamage，Magic 加 AttackerMagicDamage；按当前请求暴击标记乘倍数 |
 | 4 | ApplyDamageBonus | RawDamage 乘百分比加成，再加固定值；BonusDamage 记录累计加成 |
@@ -68,15 +68,31 @@ internal static class Program
 
 减伤系数为 `100 / (100 + effectiveResistance)`。PreArmorDamage 在基础伤害阶段更新，此后加成不会同步刷新它；RawDamage 会持续改写到减伤后的值，不始终代表原始伤害。FinalDamage、ActualDamage、ShieldDamage、Overkill 是计算字段，不是已提交事件或实际生命变更。
 
-这是 `DamageRequest -> DamageResult` 异形 Dataflow：每阶段仍收到原 Request，`DamageProcessor` 从 Context.Result 取累积结果，在 OnAfterProcess 写回。当前 Execute 签名要求 context 参数；传 null 会创建普通 DataflowContext，不能代替领域 Context，否则阶段间结果不累计。Context.Request 是外部可填字段，默认链不会自动将它设置为本次 request。
+### 输入绑定
+
+| 数据 | 默认管线从哪里读 |
+| --- | --- |
+| 来源、攻击者、目标、基础值、伤害类型与标志 | `Execute(request, context)` 的 `request`；`Context.Request` 不参与默认计算，也不会被入口自动赋值。`Context.SetSource(...)` 不会替换 `request.Source`。 |
+| 攻击者攻击力、目标护甲/魔抗/当前生命 | 本笔 `DamageCalculationContext` 对应属性；包不会根据 Request 的对象引用自动解析这些数值。`TargetMaxHealth` 不参与默认计算。 |
+| 暴击随机值、加成、穿透、护盾 | 通过 `context.SetData(DamageSlots.…, value)` 注入；`CritRoll` 默认 `1`，`CritChance` 默认 `0`，`CritMultiplier` 默认 `1.5`，其他这些数值默认 `0`。槽位按名称和类型区分，不做完整值域校验。 |
+
+这是 `DamageRequest -> DamageResult` 异形 Dataflow：每阶段都收到原 Request；`DamageProcessor` 从 `Context.Result` 取累计结果，重绑 `Result.Request`，并在 `OnAfterProcess` 写回。传入普通 `DataflowContext` 或 `null` 时，默认管线在第一个阶段的入口校验失败：`HasError == true`、`ProcessedCount == 0`、`FailedProcessorIndex == 0`，错误参数为 `context`，没有可用于结算的输出。已中断的 Context 仍由 Dataflow 在进入阶段前短路。
 
 ## 4. 生命周期、失败与扩展
 
-- 每笔执行独占领域 Context。Reset / Clear 同时清除基础槽位、Source、Abort、Request/Result 和攻击/目标数值；再填本笔属性。若直接复用不清理，减免、加成或结果字段可能残留。
+- 每笔执行使用新 Context，或在上笔执行结束后先 `Reset()` / `Clear()` 再注入本笔数据。入口不会自动清除槽位、`Source`、Abort、Request/Result 或领域数值；直接复用可能读取旧输入或保留旧结果字段，例如本笔不再溢出时的 `Overkill`。
 - Request / Result 是 struct，但 Source/Attacker/Target 是引用，复制不隔离其对象。不要跨延迟边界持有已失效的业务对象；本包不管理或释放这些引用。
-- 先检查 IsSuccess、IsAborted、HasError。验证失败计为完成 1 阶段，部分结果中仍带请求；异常由 Dataflow 记录失败阶段和上个完整输出，不回滚 Context 或业务副作用。
-- 可构建自定义 DamageCalculationPipeline 并 AddProcessor；继承 DamageProcessor 时遵守 Context.Result 的读写协议。内置管线可在配置固定、每笔独立 Context 的条件下共享；自定义 Processor 自行保证可重入，不在运行时并发修改列表。
-- CritRoll 默认 1，CritChance 默认 0，CritMultiplier 默认 1.5；TargetShield、加成与穿透默认 0。槽位是名称加类型标识，数值不由本包做完整值域验证。
+- 自定义 `DamageCalculationPipeline` 可用 `AddProcessor` 组装。派生自 `DamageProcessor` 的阶段会在执行钩子前校验 Context；自行实现接口或覆盖 `Process` 时，须自行维持上下文和累计结果的契约。只返回阶段结果但不写回 `Context.Result`，不会让后续 `DamageProcessor` 读到该结果。内置管线可在配置固定、每笔独立 Context 的条件下共享；自定义 Processor 自行保证可重入，不在运行时并发修改列表。
+
+### 结果读取
+
+| 返回状态 | 含义与处理 |
+| --- | --- |
+| `IsSuccess` | 已运行完所配置的阶段。入口绑定正确时，从 `Output` 读**本次计算值**；不要只读 `Context.Result`，也不要把 `ActualDamage` 当作已扣生命。 |
+| `IsAborted` | Context 入口已 Abort 时不运行阶段，`ProcessedCount == 0`、`Output` 为 `default`；默认验证阶段主动 Abort 并正常返回时计 `1`，`Output.Request` 保留本次请求。中断输出仅供诊断。 |
+| `HasError` | 阶段抛错时读 `Error`、`FailedProcessorIndex`（从 0 开始）和可用的 `FailedProcessorName`。`ProcessedCount` 与 `Output` 只反映此前正常返回的阶段，无一完成时为 `0` 和 `default`。即使该阶段先 Abort 再抛错，仍是失败。 |
+
+中断或异常都不回滚 `Context` 已有的写入或自定义处理器副作用，`Context.Result` 可能与 `Output` 不同。不要用非成功输出进行结算，也不要在未检查副作用、未重置 Context 的情况下原地重试。项目须用自身状态校验和结算规则应用结果。
 
 ## 5. 当前限制与迁移注意
 
@@ -92,6 +108,6 @@ internal static class Program
 
 ## 6. 验证范围与关联文档
 
-2026-11-25 核对 [Request/Result](../Runtime/Damage/Data/DamageData.cs)、[Context](../Runtime/Damage/Data/DamageCalculationContext.cs)、[枚举](../Runtime/Damage/Enum/DamageEnums.cs)和[全部默认阶段](../Runtime/Damage/Processor/DamageProcessors.cs)。同源 .NET suite、本页完整示例和限制探针结果由仓库 D4 记录维护，证据限 E0 与局部 E3。
+2026-11-27 核对 [Request/Result](../Runtime/Damage/Data/DamageData.cs)、[Context](../Runtime/Damage/Data/DamageCalculationContext.cs)与[默认阶段](../Runtime/Damage/Processor/DamageProcessors.cs)。2026-11-28 的同源 `.NET` 用例覆盖普通或缺失 Context 的失败诊断，以及直接调用派生处理器时在钩子前拒绝误配。脏 Context 字段残留和自定义阶段的部分写入仍按源码核对，不承诺事务回滚。
 
 没有运行 Unity、独立安装、完整结算、跨平台确定性或性能验收；局部测试通过不代表第 5 节限制已修复。返回[包内导航](README.md)。

@@ -1,3 +1,5 @@
+#nullable enable
+
 using System;
 using AbilityKit.Triggering.Runtime.Executable;
 
@@ -9,7 +11,7 @@ namespace AbilityKit.Triggering.Runtime.ActionScheduler
     /// </summary>
     internal sealed class QueuedActionExecutor : ActionExecutorBase
     {
-        private ActionExecutorBase _inner;
+        private ActionExecutorBase? _inner;
         private int _queuePriority;
         private bool _isQueued;
 
@@ -37,7 +39,10 @@ namespace AbilityKit.Triggering.Runtime.ActionScheduler
             _isQueued = false;
         }
 
-        internal ActionExecutorBase Inner => _inner;
+        /// <summary>
+        /// 当前绑定的内部执行器；尚未初始化或已经重置时为空。
+        /// </summary>
+        internal ActionExecutorBase? Inner => _inner;
 
         /// <summary>
         /// 首次进入时同步调用内部执行器；同一包装器重入时跳过，不保存本次请求。

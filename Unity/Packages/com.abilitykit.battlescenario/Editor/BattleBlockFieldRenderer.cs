@@ -6,6 +6,17 @@ using AbilityKit.BattleScenario;
 namespace AbilityKit.BattleScenario.Editor
 {
     /// <summary>
+    /// 为工作区卡片提供只读摘要；不写入用例，也不参与编译。
+    /// </summary>
+    public interface IBattleBlockCardSummary
+    {
+        /// <summary>
+        /// 尝试把项目积木映射为可阅读的条件或输入描述。
+        /// </summary>
+        bool TryDescribe(BattleBlock block, out string caption);
+    }
+
+    /// <summary>
     /// 项目自定义积木的字段渲染钩子：框架窗口不知道项目积木（如 MOBA 断言积木）的字段语义，
     /// 项目实现它用下拉框/必填等友好控件渲染，替代框架的反射兜底。
     /// </summary>
@@ -21,13 +32,46 @@ namespace AbilityKit.BattleScenario.Editor
         public BattleBlockFieldContext(
             IReadOnlyList<BattleBlock> authoring,
             IReadOnlyList<BattleBlock> setup)
+            : this(authoring, setup, null)
+        {
+        }
+
+        /// <summary>
+        /// 指定当前阶段；未指定时展示全部字段。
+        /// </summary>
+        public BattleBlockFieldContext(
+            IReadOnlyList<BattleBlock> authoring,
+            IReadOnlyList<BattleBlock> setup,
+            BattleBlockSection? focusedSection)
+            : this(authoring, setup, focusedSection, null)
+        {
+        }
+
+        /// <summary>
+        /// 使用工作区已经展开的环境投影，供角色与配置查询复用。
+        /// </summary>
+        public BattleBlockFieldContext(
+            IReadOnlyList<BattleBlock> authoring,
+            IReadOnlyList<BattleBlock> setup,
+            BattleBlockSection? focusedSection,
+            IReadOnlyList<BattleBlock>? expandedSetup)
         {
             Authoring = authoring ?? Array.Empty<BattleBlock>();
             Setup = setup ?? Array.Empty<BattleBlock>();
+            FocusedSection = focusedSection;
+            ExpandedSetup = expandedSetup ?? Array.Empty<BattleBlock>();
         }
 
         public IReadOnlyList<BattleBlock> Authoring { get; }
         public IReadOnlyList<BattleBlock> Setup { get; }
+        /// <summary>
+        /// 工作区中作者步骤产生的环境积木；只用于读取，不属于引用场景资产。
+        /// </summary>
+        public IReadOnlyList<BattleBlock> ExpandedSetup { get; }
+        /// <summary>
+        /// 当前工作区阶段，或全部步骤。
+        /// </summary>
+        public BattleBlockSection? FocusedSection { get; }
     }
 
     /// <summary>Optional richer renderer contract for fields that depend on other blocks in the document.</summary>

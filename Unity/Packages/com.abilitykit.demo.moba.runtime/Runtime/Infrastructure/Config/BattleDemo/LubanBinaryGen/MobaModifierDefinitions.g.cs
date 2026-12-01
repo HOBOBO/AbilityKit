@@ -57,6 +57,8 @@ namespace AbilityKit.Demo.Moba.Services
             { 1000026, new ModifierDefinitionEntry(1000026, "SunShangxiangArmorBreak", 1, 0, 0, 1, 1) },
             { 1000027, new ModifierDefinitionEntry(1000027, "SunShangxiangSkill2ArmorBreak", 1, 0, 0, 1, 1) },
             { 1000028, new ModifierDefinitionEntry(1000028, "VeigarPhenomenalEvilPowerPerStack", 1, 0, 0, 1, 1) },
+            { 1002010, new ModifierDefinitionEntry(1002010, "JinxTakedownMoveSpeed", 1, 0, 0, 1, 1) },
+            { 1002011, new ModifierDefinitionEntry(1002011, "JinxTakedownAttackSpeed", 1, 0, 0, 1, 1) },
             { 1005001, new ModifierDefinitionEntry(1005001, "GragasSampledBarrelSlow", 1, 0, 0, 1, 1) },
             { 1006001, new ModifierDefinitionEntry(1006001, "KarthusWallMagicResistance", 1, 0, 0, 1, 1) },
             { 1006011, new ModifierDefinitionEntry(1006011, "KarthusWallSlow1", 1, 0, 0, 1, 1) },

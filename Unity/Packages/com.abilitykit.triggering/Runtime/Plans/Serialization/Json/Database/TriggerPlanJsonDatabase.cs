@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -43,6 +45,44 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public interface ITextLoader
         {
             bool TryLoad(string id, out string text);
+        }
+
+        /// <summary>
+        /// 为一个稳定发布入口保留最后一次成功加载的运行时 JSON 文本及其内容版本。
+        /// </summary>
+        /// <remarks>
+        /// 仅复用摘要，不持有解析结果、运行时记录或 Cue。按精确文本比较，最多保留一份
+        /// 不超过 2097152 个 UTF-16 代码单元的文本；丢弃此缓存实例即可释放该引用。
+        /// </remarks>
+        public sealed class RuntimeContentRevisionCache
+        {
+            internal const int MaxSourceLength = 2 * 1024 * 1024;
+            private volatile Entry _last;
+
+            internal string Find(string source)
+            {
+                var entry = _last;
+                return entry != null && string.Equals(source, entry.Source, StringComparison.Ordinal)
+                    ? entry.Revision
+                    : null;
+            }
+
+            internal void Remember(string source, string revision)
+            {
+                _last = new Entry(source, revision);
+            }
+
+            private sealed class Entry
+            {
+                internal readonly string Source;
+                internal readonly string Revision;
+
+                internal Entry(string source, string revision)
+                {
+                    Source = source;
+                    Revision = revision;
+                }
+            }
         }
 
         public readonly struct Record
@@ -204,7 +244,13 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         /// <summary>
         /// 从指定加载器读取必需的 JSON 文本，并替换当前计划数据。
         /// </summary>
-        public void Load(ITextLoader loader, string id)
+        public void Load(ITextLoader loader, string id) => Load(loader, id, null);
+
+        /// <summary>
+        /// 读取当前 JSON 并重新装配记录；可选地复用默认设置下相同运行时文档的内容版本。
+        /// 自定义 JSON 设置、源文档及超限文档仍完整计算版本。
+        /// </summary>
+        public void Load(ITextLoader loader, string id, RuntimeContentRevisionCache revisionCache)
         {
             if (loader == null) throw new ArgumentNullException(nameof(loader));
             if (string.IsNullOrEmpty(id)) throw new ArgumentException(nameof(id));
@@ -214,24 +260,37 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
                 throw new InvalidOperationException($"Trigger plan json not found or empty: {id}");
             }
 
-            LoadFromJson(json, id);
+            LoadFromJson(json, id, revisionCache);
         }
 
         /// <summary>
         /// 读取 JSON 并替换记录与索引；解析或转换失败不替换已有存储。
         /// </summary>
-        public void LoadFromJson(string json, string sourceName = null)
+        public void LoadFromJson(string json, string sourceName = null) => LoadFromJson(json, sourceName, null);
+
+        private void LoadFromJson(string json, string sourceName, RuntimeContentRevisionCache revisionCache)
         {
-            var store = TriggerPlanJsonReader.Read(json, sourceName, CreateCue, out var dto);
-            Publish(store, dto);
+            var isCacheCandidate = revisionCache != null && json != null &&
+                json.Length <= RuntimeContentRevisionCache.MaxSourceLength && JsonConvert.DefaultSettings == null;
+            var store = TriggerPlanJsonReader.Read(json, sourceName, CreateCue, out var dto, out var format);
+            var canReuse = isCacheCandidate && format == TriggerPlanJsonFormat.Runtime && JsonConvert.DefaultSettings == null;
+            var cached = canReuse ? revisionCache.Find(json) : null;
+            var revision = cached ?? ComputeRevision(dto);
+            Publish(store, revision);
+            if (canReuse && cached == null)
+            {
+                revisionCache.Remember(json, revision);
+            }
         }
 
-        internal void LoadFromDto(TriggerPlanDatabaseDto dto) => Publish(TriggerPlanJsonReader.Read(dto, CreateCue), dto);
+        internal void LoadFromDto(TriggerPlanDatabaseDto dto) =>
+            Publish(TriggerPlanJsonReader.Read(dto, CreateCue), ComputeRevision(dto));
 
-        private void Publish(TriggerPlanRecordStore<Record> store, TriggerPlanDatabaseDto dto)
+        private static string ComputeRevision(TriggerPlanDatabaseDto dto) =>
+            HashRevision(dto == null ? JValue.CreateNull() : JToken.FromObject(dto, new JsonSerializer()));
+
+        private void Publish(TriggerPlanRecordStore<Record> store, string revision)
         {
-            var revision = HashRevision(dto == null ? JValue.CreateNull() :
-                JToken.FromObject(dto, new JsonSerializer()));
             _store = store;
             ContentRevision = revision;
             MutationVersion++;
@@ -240,17 +299,42 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         private static string HashRevision(JToken value)
         {
             using var hash = SHA256.Create();
-            var bytes = Encoding.UTF8.GetBytes(Canonicalize(value).ToString(Formatting.None));
+            var bytes = Encoding.UTF8.GetBytes(RenderCanonicalRevision(value));
             return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", string.Empty);
         }
 
-        private static JToken Canonicalize(JToken value)
+        internal static string RenderCanonicalRevision(JToken value)
+        {
+            using var buffer = new StringWriter(CultureInfo.InvariantCulture);
+            using var writer = new JsonTextWriter(buffer) { Formatting = Formatting.None };
+            WriteCanonicalRevision(writer, value);
+            return buffer.ToString();
+        }
+
+        private static void WriteCanonicalRevision(JsonWriter writer, JToken value)
         {
             if (value is JObject obj)
-                return new JObject(obj.Properties().OrderBy(property => property.Name, StringComparer.Ordinal)
-                    .Select(property => new JProperty(property.Name, Canonicalize(property.Value))));
-            if (value is JArray array) return new JArray(array.Select(Canonicalize));
-            return value;
+            {
+                writer.WriteStartObject();
+                foreach (var property in obj.Properties().OrderBy(property => property.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteCanonicalRevision(writer, property.Value);
+                }
+
+                writer.WriteEndObject();
+            }
+            else if (value is JArray array)
+            {
+                writer.WriteStartArray();
+                foreach (var item in array)
+                    WriteCanonicalRevision(writer, item);
+                writer.WriteEndArray();
+            }
+            else
+            {
+                value.WriteTo(writer);
+            }
         }
 
         private ITriggerCue CreateCue(TriggerCueDescriptor descriptor) => CueFactory.Create(in descriptor);

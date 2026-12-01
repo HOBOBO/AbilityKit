@@ -321,11 +321,7 @@ namespace AbilityKit.Demo.Moba.Services
         private static int ResolveSkillId(ActorEntity entity, int slot)
         {
             if (entity == null || !entity.hasSkillLoadout || slot <= 0) return 0;
-            var skills = entity.skillLoadout.ActiveSkills;
-            var index = slot - 1;
-            return skills != null && index < skills.Length && skills[index] != null
-                ? skills[index].SkillId
-                : 0;
+            return AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.Find(entity.skillLoadout.ActiveSkills, slot)?.SkillId ?? 0;
         }
 
         private static MobaActionAckReason ResolveAckReason(in MobaSkillInputHandleResult skillResult)

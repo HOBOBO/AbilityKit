@@ -160,7 +160,7 @@ namespace AbilityKit.Game.Flow
                 return "技能正在释放";
             if (ContainsAny(detail, "outofrange", "out of range", "outside cast range"))
                 return "超出施法范围";
-            if (ContainsAny(detail, "targetmissing", "target missing", "no valid target"))
+            if (ContainsAny(detail, "noeligibletarget", "targetmissing", "target missing", "no valid target"))
                 return "没有有效目标";
             if (ContainsAny(detail, "invalidslot", "missingskill", "skill not found"))
                 return "技能不可用";

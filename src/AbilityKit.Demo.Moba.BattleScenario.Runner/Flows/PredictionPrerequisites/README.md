@@ -60,14 +60,16 @@
 
 `MobaLocalProjectilePresentationReconciliationTests` 复用正式 `jinx-w.battlescenario`。参考弹道与权威弹道由独立逻辑世界运行，通过只读投射物查询逐 Tick 采样。验收夹具把参考轨迹交给纯表现端口，以本地模拟结果驱动现有 Cue 对账器和实例注册表。拒绝分支显式交付拒绝结果，不把「没有观测到弹体」当作拒绝证明。
 
-- **确认**：Tick 37 创建预测表现，Tick 38 更新轨迹，Tick 39 提升原句柄为确认态；重复确认不创建第二份。Tick 43 权威弹体退出时释放句柄，迟到确认不使它复活。
-- **拒绝**：Tick 39 立即移除预测表现，重复拒绝不重复释放；Tick 40–43 的后续预测更新不再创建实例。确认的权威场景恰好一次伤害，拒绝的权威场景没有弹体或伤害。
+- **确认**：当前录制在 Tick 55 创建预测表现，Tick 56 更新轨迹，Tick 57 提升原句柄为确认态；重复确认不创建第二份。Tick 61 权威弹体退出时释放句柄，迟到确认不使它复活。
+- **拒绝**：Tick 57 立即移除预测表现，重复拒绝不重复释放；Tick 58–61 的后续预测更新不再创建实例。确认的权威场景恰好一次伤害，拒绝的权威场景没有弹体或伤害。
 
-可通过「导入验收…」打开纯表现录制。逐 Tick 检查展示轨迹、表现句柄、对账动作和实例计数；Tick 39 是样例交付时点，不是权威首次观测到弹体的时点。
+可通过「导入验收…」打开纯表现录制。逐 Tick 检查展示轨迹、表现句柄、对账动作和实例计数；交付固定在首次观测弹体后两 Tick，不固定到开战后的绝对帧号。
 
 重录：`dotnet run --project src/AbilityKit.Demo.Moba.BattleScenario.Runner -- --statesync-jinx-presentation local/Logs/jinx-w-presentation`。Runner 与测试共用录制路径，每个分支录两次并确认一致后写出两个 `jinx-w-local-presentation.*.statesync-replay.json`。可用「导入验收…」直接打开；更新内置录制时只复制这两个 JSON 到 `Unity/Packages/com.abilitykit.battlescenario/Editor/ReplaySamples/`，保留 `.meta`。
 
 此验证不在客户端预测或回滚逻辑投射物、碰撞、命中、伤害或控制，也不代表正式会话或 Unity 弹体渲染已接入。
+
+穿地形单独使用 `SkillPresentation/jinx/jinx-w-through-terrain.battlescenario` 的运行断言：场景把世界层墙体放在施法者与敌人之间，留足前摇和飞行时间，验证弹体穿过墙体后命中并各结算一次伤害、减速。当前纯技能播放不消费场景障碍物；普通飞行和中断画面分别用 `jinx-w`、`jinx-w-interrupted` 预览。
 
 ## 已退役：仅普通移动纠偏
 

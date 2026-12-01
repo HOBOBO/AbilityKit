@@ -836,13 +836,17 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         var scores = services.Resolve<MobaGameplayVariableService>();
         var provider = new MobaGameplayRollbackProvider(gameplay, scores,
             services.Resolve<MobaUnitDeathSubscriber>());
+        var scopedKey = MobaGameplayVariableKeys.ResolveScopedKey(30_000, 1);
+        Assert.True(scopedKey < 0);
         scores.Set(1002, 2d);
+        scores.Set(scopedKey, 3d);
         gameplay.Tick(0.5f);
         var elapsedRaw = gameplay.ElapsedRaw;
         var frame = new FrameIndex(1);
         var snapshot = provider.Export(frame);
 
         scores.Set(1002, 4d);
+        scores.Set(scopedKey, 5d);
         Assert.True(gameplay.End("test", (int)Team.Team1));
         provider.ValidateImport(frame, snapshot);
         provider.Import(frame, snapshot);
@@ -853,6 +857,7 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal(0f, gameplay.GetClockState().RemainingSeconds);
         Assert.True(gameplay.GetClockState().ElapsedMilliseconds > 0);
         Assert.Equal(2d, scores.Get(1002));
+        Assert.Equal(3d, scores.Get(scopedKey));
         Assert.Equal(0, gameplay.LastResult.WinTeamId);
     }
 

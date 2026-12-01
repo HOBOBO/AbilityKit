@@ -18,6 +18,12 @@
 - 给轨道和事件类型采用稳定且明确的名字，读写双方使用相同的 ID 派生约定和负载 codec。按消费者拆分轨道，不把调试日志当作权威输入。自定义轨道见 [Battle Log Sample](../Samples~/BattleLogSample/Runtime/BattleLogRecordSample.cs)。
 - 同一帧可以有多条快照。需要完整读取时使用 `TryGetSnapshots`；兼容接口 `TryGetSnapshot` 只返回第一条。消费方负责将记录匹配到自身的恢复流程，读取成功不表示模拟已恢复。
 
+### 离线事件时钟
+
+`FixedStepReplayClock` 接受有限正步长（秒）和有限非负的速度倍率及时间增量。一次 `TryConsume` 最多推进一帧；传零可消费余量，零倍率只停止加入新时间。`BasicReplayController` 在播放时依帧序与轨道内顺序分发事件，依靠零增量调用继续消费余量；暂停由控制器负责。定位只重置读帧位置并清空余量，不应用目标帧事件，下次从后一帧消费。
+
+无效数值、累积时间非有限或因浮点精度而无法扣除步长时，时钟抛出 `ArgumentOutOfRangeException`；帧号到达 `int.MaxValue` 后再推进会抛出 `OverflowException`。失败的单次时钟调用不改变余量或帧号；同一次控制器更新中更早已完成的分发不会撤销。该时钟不限制每次更新的回放帧数，不可用作权威模拟时钟。
+
 ## 纯内存完整示例
 
 此例不写文件、不驱动模拟，只证明自定义事件可被序列化再读取。名称与载荷为本地示例约定；默认工厂只自动建立启用的 inputs/statehash/snapshots 轨道，自定义轨道必须先加入容器。

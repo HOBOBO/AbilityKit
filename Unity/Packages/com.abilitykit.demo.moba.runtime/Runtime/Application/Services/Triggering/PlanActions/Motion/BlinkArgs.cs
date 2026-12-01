@@ -26,17 +26,27 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly bool ApplyToCaster;
 
         /// <summary>
-        /// 是否可穿墙：true 时行进忽略墙体，但终点落障碍物内会沿方向投影到边界。
+        /// 是否可穿墙：为真时跳过途中墙体检测，终点仍独立校正。
         /// </summary>
         public readonly bool PassThroughWalls;
 
-        public BlinkArgs(float distance, int directionMode = 0, int priority = 15, bool applyToCaster = true, bool passThroughWalls = false)
+        /// <summary>
+        /// 终点重叠时是否选最近的安全采样点；默认沿施法方向回退。
+        /// </summary>
+        public readonly bool ProjectToNearestFree;
+
+        /// <summary>
+        /// 构造瞬时位移请求；途中穿墙与终点修正独立配置。
+        /// </summary>
+        public BlinkArgs(float distance, int directionMode = 0, int priority = 15,
+            bool applyToCaster = true, bool passThroughWalls = false, bool projectToNearestFree = false)
         {
             Distance = distance;
             DirectionMode = directionMode;
             Priority = priority;
             ApplyToCaster = applyToCaster;
             PassThroughWalls = passThroughWalls;
+            ProjectToNearestFree = projectToNearestFree;
         }
 
         public static BlinkArgs Default => new BlinkArgs(0f, 0, 15, true, false);

@@ -38,6 +38,7 @@ namespace AbilityKit.BattleScenario.Editor
         /// </summary>
         [JsonProperty("positionLabel", NullValueHandling = NullValueHandling.Ignore)] internal string? PositionLabel = null;
         [JsonProperty("actorModelId", NullValueHandling = NullValueHandling.Ignore)] internal int? ActorModelId = null;
+        [JsonProperty("dualWorldPoseTrack", DefaultValueHandling = DefaultValueHandling.Ignore)] internal bool DualWorldPoseTrack;
         [JsonProperty("skillDelivery", NullValueHandling = NullValueHandling.Ignore)] internal SkillDeliveryObservation? SkillDelivery;
         [JsonProperty(Required = Required.Always)] internal Checkpoint[] Checkpoints = Array.Empty<Checkpoint>();
 
@@ -58,10 +59,21 @@ namespace AbilityKit.BattleScenario.Editor
             return replay;
         }
 
-        internal Timeline BuildTimeline(bool inspectSteps = true)
+        internal bool HasFormalRollbackStages => SkillDelivery is
+            { FormalBattleCandidate: true, Fallback: null, Steps: { Length: > 0 } };
+
+        /// <summary>
+        /// 直接预览只播放已对外可见的状态；逐 Tick 检查另外展开未发布的恢复与重演样本。
+        /// </summary>
+        internal Timeline BuildPreviewTimeline(bool direct) =>
+            BuildTimeline(inspectSteps: !direct, includeOldPrediction: HasFormalRollbackStages);
+
+        internal Timeline BuildTimeline(bool inspectSteps = true, bool includeOldPrediction = false)
         {
             var frames = new List<Frame>(Checkpoints.Length);
             var deliveries = new DeliveryRange[Checkpoints.Length];
+            var skillDeliveries = SkillDelivery?.GetAuthorityDeliveries() ?? Array.Empty<SkillAuthorityDelivery>();
+            var nextSkillDelivery = 0;
             for (var deliveryIndex = 0; deliveryIndex < Checkpoints.Length; deliveryIndex++)
             {
                 var point = Checkpoints[deliveryIndex];
@@ -69,24 +81,33 @@ namespace AbilityKit.BattleScenario.Editor
                 var prior = deliveryIndex > 0 ? Checkpoints[deliveryIndex - 1] : null;
                 if (prior?.Generation != point.Generation) prior = null;
                 var previousPrediction = prior?.Prediction;
-                if (inspectSteps && SkillDelivery is { Fallback: null } skill && point.DeliveryTick == skill.DeliveryTick)
+                SkillAuthorityDelivery? authorityDelivery = null;
+                if (nextSkillDelivery < skillDeliveries.Length && skillDeliveries[nextSkillDelivery].DeliveryTick == point.DeliveryTick)
                 {
-                    var anchor = Checkpoints[skill.AnchorTick - Checkpoints[0].DeliveryTick];
-                    frames.Add(new Frame(point, deliveryIndex, FramePhase.Compare, skillReference: anchor));
-                    if (skill.Steps.Length > 0)
+                    var primary = nextSkillDelivery == 0;
+                    authorityDelivery = skillDeliveries[nextSkillDelivery++];
+                    var changed = !point.Skill!.OldPrediction.Matches(point.Skill.Published);
+                    if (prior != null && (primary || changed) &&
+                        (includeOldPrediction || !inspectSteps && (SkillDelivery!.FormalFlight ||
+                            point.Skill.OldPrediction.Pose != null && prior.AuthorityPose != null)))
+                        frames.Add(new Frame(point, deliveryIndex, FramePhase.BeforePublication, previousPose: prior.AuthorityPose,
+                            previousFlight: prior.CommittedFlight, previousAppliedTick: prior.AppliedTick,
+                            authorityDelivery: authorityDelivery));
+                    if (inspectSteps && SkillDelivery!.Fallback == null)
                     {
-                        frames.Add(new Frame(point, deliveryIndex, FramePhase.Anchor, skillReference: anchor));
-                        foreach (var step in skill.Steps)
+                        var firstTick = Checkpoints[0].DeliveryTick;
+                        var anchor = Checkpoints[authorityDelivery.AnchorTick - firstTick];
+                        if (primary || changed)
+                            frames.Add(new Frame(point, deliveryIndex, FramePhase.Compare, skillReference: anchor, authorityDelivery: authorityDelivery));
+                        if (authorityDelivery.Steps.Length > 0)
                         {
-                            var reference = Checkpoints[step.Tick - Checkpoints[0].DeliveryTick];
-                            frames.Add(new Frame(point, deliveryIndex, FramePhase.ReplayTick, skillReference: reference, skillStep: step));
+                            frames.Add(new Frame(point, deliveryIndex, FramePhase.Anchor, skillReference: anchor, authorityDelivery: authorityDelivery));
+                            foreach (var step in authorityDelivery.Steps)
+                                frames.Add(new Frame(point, deliveryIndex, FramePhase.ReplayTick,
+                                    skillReference: Checkpoints[step.Tick - firstTick], skillStep: step, authorityDelivery: authorityDelivery));
                         }
                     }
                 }
-                if (!inspectSteps && SkillDelivery?.DeliveryTick == point.DeliveryTick && prior != null &&
-                    (SkillDelivery.FormalFlight || point.Skill?.OldPrediction.Pose != null && prior.AuthorityPose != null))
-                    frames.Add(new Frame(point, deliveryIndex, FramePhase.BeforePublication, previousPose: prior.AuthorityPose,
-                        previousFlight: prior.CommittedFlight));
                 if (inspectSteps && point.Steps is { Length: > 0 } steps)
                 {
                     var comparison = point.ComparisonTick.HasValue ? FindComparison(deliveryIndex, point) : prior;
@@ -98,9 +119,10 @@ namespace AbilityKit.BattleScenario.Editor
                         frames.Add(new Frame(point, deliveryIndex, FramePhase.ReplayTick, step, previousPrediction));
                 }
                 deliveries[deliveryIndex] = new DeliveryRange(firstFrame, frames.Count);
-                frames.Add(new Frame(point, deliveryIndex, FramePhase.Checkpoint, previousPrediction: previousPrediction));
+                frames.Add(new Frame(point, deliveryIndex, FramePhase.Checkpoint, previousPrediction: previousPrediction,
+                    authorityDelivery: authorityDelivery));
             }
-            return new Timeline(CaseId, frames, deliveries);
+            return new Timeline(CaseId, frames, deliveries, skillDeliveries);
         }
 
         internal void Validate()
@@ -110,10 +132,12 @@ namespace AbilityKit.BattleScenario.Editor
             if (string.IsNullOrWhiteSpace(CaseId) || string.IsNullOrWhiteSpace(Variant) || TickRate <= 0 || Checkpoints.Length == 0)
                 throw new InvalidDataException("本地状态同步回放缺少用例、变体、Tick 频率或检查点。");
             if (ActorModelId.HasValue && (ActorModelId <= 0 ||
-                (Version != CurrentVersion && SkillDelivery?.FormalMovement != true && SkillDelivery?.FormalFlight != true)))
+                (Version != CurrentVersion && SkillDelivery?.RecordsActorPosition != true)))
                 throw new InvalidDataException("演员投影需要有效模型标识和逐 Tick 回放格式。");
             if ((Version == SkillTrackVersion) != (SkillDelivery != null))
                 throw new InvalidDataException("技能轨道需要独立的交付观测和对应回放版本。");
+            if (DualWorldPoseTrack && (Version != CurrentVersion || !ActorModelId.HasValue))
+                throw new InvalidDataException("双世界姿态轨需要逐 Tick 录制与模型。");
 
             var previousTick = 0;
             for (var index = 0; index < Checkpoints.Length; index++)
@@ -136,33 +160,48 @@ namespace AbilityKit.BattleScenario.Editor
                         throw new InvalidDataException("技能预览需要每个 Tick 的已提交权威姿态。");
                 }
                 else ValidatePose(point.AuthorityPose, point.Authority);
+                if (DualWorldPoseTrack && point.AuthorityPose == null)
+                    throw new InvalidDataException("双世界姿态轨不能缺少权威参考。");
                 ValidatePose(point.PredictionPose, point.Prediction);
                 if (point.Steps != null)
                     foreach (var step in point.Steps) ValidatePose(step.AfterPose, step.After);
                 previousTick = point.DeliveryTick;
             }
-            if (SkillDelivery is { } skill) ValidateSkillDelivery(skill);
+            if (SkillDelivery is { } skill)
+            {
+                ValidateSkillDelivery(skill);
+                ValidateAdditionalDeliveries(skill);
+            }
         }
 
         private void ValidateSkillDelivery(SkillDeliveryObservation skill)
         {
             var firstTick = Checkpoints[0].DeliveryTick;
             var lastTick = Checkpoints[Checkpoints.Length - 1].DeliveryTick;
-            var inputRangeValid = skill.FormalWindup && !skill.FormalMovement
+            var inputRangeValid = skill.TerminalOnly || (skill.FormalWindup && !skill.FormalMovement)
                 ? skill.FormalBattleCandidate && skill.InputTick == 0 && skill.PendingSequence == 0 &&
                     !skill.ReplayedSequence.HasValue && skill.OldInputRejectCode == null
                 : skill.InputTick > skill.AnchorTick && skill.DeliveryTick > skill.InputTick &&
                     skill.PendingSequence > skill.TerminalThroughSequence;
-            if (!inputRangeValid || skill.FirstInputTick < firstTick || skill.AnchorTick <= skill.FirstInputTick ||
+            var startsFromPreCast = skill.FormalSkillMotion && skill.TerminalThroughSequence == 0 &&
+                skill.InputTick == skill.FirstInputTick && skill.AnchorTick < skill.FirstInputTick;
+            if (!inputRangeValid || skill.FirstInputTick < firstTick || skill.AnchorTick < firstTick ||
+                (skill.AnchorTick <= skill.FirstInputTick && !startsFromPreCast) ||
                 skill.DeliveryTick <= skill.AnchorTick || skill.DeliveryTick > lastTick || skill.TerminalThroughSequence < 0 ||
                 string.IsNullOrWhiteSpace(skill.PrimaryLabel) ||
                 string.IsNullOrWhiteSpace(skill.SecondaryLabel) || (skill.CastEconomy && skill.CastProgressOnly) ||
                 (skill.FormalBattleCandidate && (!skill.CastEconomy || skill.Fallback != null)) ||
                 (skill.FormalMovement && !skill.FormalBattleCandidate) ||
+                (skill.FormalSkillMotion && (!skill.FormalBattleCandidate || skill.FormalFlight || skill.FormalMovement ||
+                    skill.FormalWindup || !ActorModelId.HasValue)) ||
+                (skill.PreviewCastSkillId.HasValue && (skill.PreviewCastSkillId <= 0 || !skill.FormalBattleCandidate || !ActorModelId.HasValue)) ||
+                (skill.PreviewCastingPath != null && (!skill.PreviewCastSkillId.HasValue || skill.PreviewCastingPath.Length > 128 ||
+                    !skill.PreviewCastingPath.StartsWith("life/alive/action/casting.", StringComparison.Ordinal))) ||
+                (skill.PreviewFlightTemplateId.HasValue && (skill.PreviewFlightTemplateId <= 0 || !skill.FormalFlight || !ActorModelId.HasValue)) ||
                 (skill.FormalFlight && (!skill.FormalBattleCandidate || skill.FormalMovement || skill.FormalWindup)))
                 throw new InvalidDataException("技能交付的输入序号、名称或 Tick 范围无效。");
 
-            var recordsPosition = skill.FormalMovement || (skill.FormalFlight && ActorModelId.HasValue);
+            var recordsPosition = skill.RecordsActorPosition && (!skill.FormalFlight || ActorModelId.HasValue);
             for (var index = 0; index < Checkpoints.Length; index++)
             {
                 var point = Checkpoints[index];
@@ -191,7 +230,7 @@ namespace AbilityKit.BattleScenario.Editor
                 return;
             }
 
-            if (skill.TerminalThroughSequence == 0)
+            if (skill.TerminalThroughSequence == 0 && !startsFromPreCast)
                 throw new InvalidDataException("技能和解需要已终结的输入前缀。");
             var matches = anchor.Authority.Matches(anchor.OldPrediction);
             if (skill.FormalWindup && (!anchor.Authority.CastElapsedMs.HasValue || !anchor.OldPrediction.CastElapsedMs.HasValue))
@@ -204,7 +243,7 @@ namespace AbilityKit.BattleScenario.Editor
             }
 
             if (skill.Steps.Length != skill.DeliveryTick - skill.AnchorTick ||
-                ((!skill.FormalWindup || skill.FormalMovement) && skill.ReplayedSequence != skill.PendingSequence))
+                (!skill.TerminalOnly && skill.ReplayedSequence != skill.PendingSequence))
                 throw new InvalidDataException("技能重演必须覆盖锚点后的所有 Tick 和仍待终结的输入。");
             for (var index = 0; index < skill.Steps.Length; index++)
             {
@@ -212,6 +251,7 @@ namespace AbilityKit.BattleScenario.Editor
                 if (step == null || step.Tick != skill.AnchorTick + index + 1 || !step.State.IsValid ||
                     step.State.PositionX.HasValue != recordsPosition || !HasExpectedSkillPose(step.State) ||
                     (!skill.FormalFlight && step.State.Flight != null) ||
+                    (step.InputSequence.HasValue && (step.Tick != skill.InputTick || step.InputSequence != skill.ReplayedSequence)) ||
                     (step.InputRejection != null &&
                         (!skill.CastEconomy || step.Tick != skill.InputTick || string.IsNullOrWhiteSpace(step.InputRejection))))
                     throw new InvalidDataException("技能重演缺少连续的候选观测。");
@@ -220,6 +260,60 @@ namespace AbilityKit.BattleScenario.Editor
                 throw new InvalidDataException("技能重演后的发布结果与最后一个候选状态不一致。");
             if (skill.FormalBattleCandidate && deliveryPoint.AppliedTick != skill.AnchorTick)
                 throw new InvalidDataException("正式战斗候选的追平不得推进已提交的权威 Tick。");
+        }
+
+        /// <summary>
+        /// 校验后续权威交付的数据边界，不规定特定技能、终结数量或表现结果。
+        /// </summary>
+        private void ValidateAdditionalDeliveries(SkillDeliveryObservation skill)
+        {
+            if (skill.LegacyFinalConfirmation != null && skill.AdditionalDeliveries != null)
+                throw new InvalidDataException("回放不能混用两种后续交付格式。");
+            var deliveries = skill.GetAuthorityDeliveries();
+            if (deliveries.Length < 2) return;
+            var firstTick = Checkpoints[0].DeliveryTick;
+            var lastTick = Checkpoints[Checkpoints.Length - 1].DeliveryTick;
+            if (!skill.FormalBattleCandidate || skill.Fallback != null)
+                throw new InvalidDataException("后续交付需要可观测的正式候选轨道。");
+            for (var ordinal = 1; ordinal < deliveries.Length; ordinal++)
+            {
+                var previous = deliveries[ordinal - 1];
+                var delivery = deliveries[ordinal];
+                if (delivery == null || delivery.DeliveryTick <= previous.DeliveryTick || delivery.DeliveryTick > lastTick ||
+                    delivery.AnchorTick < previous.AnchorTick || delivery.AnchorTick > delivery.DeliveryTick ||
+                    delivery.TerminalThroughSequence < previous.TerminalThroughSequence || delivery.PendingCount < 0 ||
+                    delivery.Steps == null || delivery.Steps.Length != delivery.DeliveryTick - delivery.AnchorTick)
+                    throw new InvalidDataException("后续权威交付的顺序、范围或终结观测无效。");
+                var published = Checkpoints[delivery.DeliveryTick - firstTick];
+                if (published.AppliedTick != delivery.AnchorTick ||
+                    published.Generation != Checkpoints[delivery.AnchorTick - firstTick].Generation ||
+                    published.Generation != Checkpoints[previous.DeliveryTick - firstTick].Generation)
+                    throw new InvalidDataException("后续权威交付与已提交 Tick 或会话代际不符。");
+                for (var tick = previous.DeliveryTick; tick < delivery.DeliveryTick; tick++)
+                    if (Checkpoints[tick - firstTick].AppliedTick != previous.AnchorTick ||
+                        Checkpoints[tick - firstTick].Generation != published.Generation)
+                        throw new InvalidDataException("两次交付之间的权威轨推进到了未记录的提交。");
+                long lastInput = delivery.TerminalThroughSequence;
+                for (var index = 0; index < delivery.Steps.Length; index++)
+                {
+                    var step = delivery.Steps[index];
+                    if (step == null || step.Tick != delivery.AnchorTick + index + 1 || step.State?.IsValid != true ||
+                        step.State.PositionX.HasValue != published.Skill!.Published.PositionX.HasValue ||
+                        !HasExpectedSkillPose(step.State) || (!skill.FormalFlight && step.State.Flight != null) ||
+                        (step.InputSequence.HasValue && step.InputSequence.Value <= lastInput) ||
+                        (step.InputRejection != null && (!step.InputSequence.HasValue || string.IsNullOrWhiteSpace(step.InputRejection))))
+                        throw new InvalidDataException("后续权威交付缺少连续的候选观测或重演了已终结输入。");
+                    lastInput = step.InputSequence ?? lastInput;
+                }
+                var result = delivery.Steps.Length == 0 ? published.Skill!.Authority : delivery.Steps[delivery.Steps.Length - 1].State;
+                if (!result.Matches(published.Skill!.Published))
+                    throw new InvalidDataException("后续交付的最终候选与发布观测不一致。");
+            }
+            var lastDelivery = deliveries[deliveries.Length - 1];
+            var lastGeneration = Checkpoints[lastDelivery.DeliveryTick - firstTick].Generation;
+            for (var index = lastDelivery.DeliveryTick - firstTick + 1; index < Checkpoints.Length; index++)
+                if (Checkpoints[index].AppliedTick != lastDelivery.AnchorTick || Checkpoints[index].Generation != lastGeneration)
+                    throw new InvalidDataException("最后一次交付之后出现了未记录的权威提交。");
         }
 
         private bool HasExpectedSkillPose(SkillState state) => state.Pose is { } pose
@@ -396,8 +490,48 @@ namespace AbilityKit.BattleScenario.Editor
             [JsonProperty("formalBattleCandidate", DefaultValueHandling = DefaultValueHandling.Ignore)] internal bool FormalBattleCandidate;
             [JsonProperty("formalWindup", DefaultValueHandling = DefaultValueHandling.Ignore)] internal bool FormalWindup;
             [JsonProperty("formalMovement", DefaultValueHandling = DefaultValueHandling.Ignore)] internal bool FormalMovement;
+            [JsonProperty("formalSkillMotion", DefaultValueHandling = DefaultValueHandling.Ignore)] internal bool FormalSkillMotion;
             [JsonProperty("formalFlight", DefaultValueHandling = DefaultValueHandling.Ignore)] internal bool FormalFlight;
+            internal bool TerminalOnly => FormalBattleCandidate && !FormalMovement && PendingSequence == 0;
+            internal bool RecordsActorPosition => FormalMovement || FormalSkillMotion || FormalFlight ||
+                (TerminalOnly && PreviewCastSkillId.HasValue);
+            [JsonProperty("pendingInputLabel", NullValueHandling = NullValueHandling.Ignore)] internal string? PendingInputLabel;
+            internal string PendingInputDisplay => PendingInputLabel ?? (FormalMovement ? "移动转向" : SecondaryLabel);
+            [JsonProperty("previewCastSkillId", NullValueHandling = NullValueHandling.Ignore)] internal int? PreviewCastSkillId;
+            [JsonProperty("previewCastingPath", NullValueHandling = NullValueHandling.Ignore)] internal string? PreviewCastingPath;
+            [JsonProperty("previewFlightTemplateId", NullValueHandling = NullValueHandling.Ignore)] internal int? PreviewFlightTemplateId;
             [JsonProperty("fallback", NullValueHandling = NullValueHandling.Ignore)] internal SkillFallbackObservation? Fallback;
+            [JsonProperty("finalConfirmation", NullValueHandling = NullValueHandling.Ignore)] internal SkillAuthorityDelivery? LegacyFinalConfirmation;
+            [JsonProperty("additionalDeliveries", NullValueHandling = NullValueHandling.Ignore)] internal SkillAuthorityDelivery[]? AdditionalDeliveries;
+            [JsonProperty(Required = Required.Always)] internal SkillReplayStep[] Steps = Array.Empty<SkillReplayStep>();
+
+            /// <summary>
+            /// 将既有首交付字段和旧版收招记录映射到同一条交付时间线。
+            /// </summary>
+            internal SkillAuthorityDelivery[] GetAuthorityDeliveries()
+            {
+                var additional = AdditionalDeliveries ?? (LegacyFinalConfirmation is { } legacy
+                    ? new[] { legacy } : Array.Empty<SkillAuthorityDelivery>());
+                var deliveries = new SkillAuthorityDelivery[additional.Length + 1];
+                deliveries[0] = new SkillAuthorityDelivery
+                {
+                    AnchorTick = AnchorTick, DeliveryTick = DeliveryTick, TerminalThroughSequence = TerminalThroughSequence,
+                    PendingCount = Fallback?.RetainedInputCount ?? (PendingSequence > 0 ? 1 : 0), Steps = Steps,
+                };
+                Array.Copy(additional, 0, deliveries, 1, additional.Length);
+                return deliveries;
+            }
+        }
+
+        /// <summary>
+        /// 本地一次权威交付的边界和实际候选步进；交付前后状态引用同 Tick 检查点。
+        /// </summary>
+        internal sealed class SkillAuthorityDelivery
+        {
+            [JsonProperty(Required = Required.Always)] internal int AnchorTick;
+            [JsonProperty(Required = Required.Always)] internal int DeliveryTick;
+            [JsonProperty(Required = Required.Always)] internal long TerminalThroughSequence;
+            [JsonProperty(Required = Required.Always)] internal int PendingCount;
             [JsonProperty(Required = Required.Always)] internal SkillReplayStep[] Steps = Array.Empty<SkillReplayStep>();
         }
 
@@ -407,8 +541,18 @@ namespace AbilityKit.BattleScenario.Editor
         internal enum SkillReplayCase
         {
             Confirmed, Rejected, HistoryGap, MissingProof, GenerationChanged, EconomyConfirmed, EconomyRejected,
-            BattleCastConfirmed, BattleCastRejected, BattleCastWindup, BattleCastMoveWindup, BattleCastMoveRejectBeforeRelease,
+            BattleCastConfirmed, BattleCastRejected,
+            /// <summary>
+            /// 仅供自动化验证在途施法逻辑恢复，不作为预览配方；保留枚举值兼容既有录像。
+            /// </summary>
+            BattleCastWindup,
+            BattleCastMoveWindup, BattleCastMoveRejectBeforeRelease,
             BattleFlightRestore, BattleFlightReplay, BattleFlightReject,
+            BattleCastRetryWindup, BattleFlightMatch, BattleFlightRestoreAfterExpiry,
+            BattleSkillMotionMatch, BattleSkillMotionReject, BattleCastDeniedByOpponent,
+            RemoteDirectionMatch, RemoteDirectionReverse,
+            RosterReplacement, RosterReplacementMissingProof, FixedRosterFlight,
+            FirstHitMatch, FirstHitCorrection,
         }
 
         /// <summary>
@@ -438,6 +582,7 @@ namespace AbilityKit.BattleScenario.Editor
         /// </summary>
         internal sealed class SkillReplayStep
         {
+            [JsonProperty("inputSequence", NullValueHandling = NullValueHandling.Ignore)] internal long? InputSequence;
             [JsonProperty(Required = Required.Always)] internal int Tick;
             [JsonProperty(Required = Required.Always)] internal SkillState State = null!;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] internal string? InputRejection;
@@ -482,7 +627,11 @@ namespace AbilityKit.BattleScenario.Editor
         {
             [JsonProperty(Required = Required.Always)] internal int ProjectileId, ActorId, EntityVersion, LifeLeft, X, Y, Z;
             [JsonProperty(Required = Required.Always)] internal long DistanceLeftRaw;
-            internal bool IsValid => ProjectileId > 0 && ActorId > 0 && EntityVersion > 0 && LifeLeft >= 0 && DistanceLeftRaw > 0;
+            [JsonProperty("previewYawMilliradians", NullValueHandling = NullValueHandling.Ignore)] internal int? PreviewYawMilliradians;
+            [JsonProperty("previewAgeTicks", NullValueHandling = NullValueHandling.Ignore)] internal int? PreviewAgeTicks;
+            internal bool IsValid => ProjectileId > 0 && ActorId > 0 && EntityVersion > 0 && LifeLeft >= 0 && DistanceLeftRaw > 0 &&
+                PreviewYawMilliradians.HasValue == PreviewAgeTicks.HasValue &&
+                (!PreviewYawMilliradians.HasValue || PreviewYawMilliradians is >= -3142 and <= 3142 && PreviewAgeTicks >= 0);
 
             internal bool Matches(FlightSample? other) => other != null && ProjectileId == other.ProjectileId &&
                 ActorId == other.ActorId && EntityVersion == other.EntityVersion && LifeLeft == other.LifeLeft &&
@@ -559,12 +708,31 @@ namespace AbilityKit.BattleScenario.Editor
             private readonly ActorPose? _previewAuthorityPose;
             internal readonly Checkpoint? SkillReference;
             internal readonly SkillReplayStep? SkillStep;
+            internal readonly SkillAuthorityDelivery? AuthorityDelivery;
             internal readonly FlightSample? FlightAuthority;
             internal readonly FlightSample? FlightPrediction;
+            internal readonly int AuthorityProjectionTick;
+
+            internal int PredictionProjectionTick => Phase switch
+            {
+                FramePhase.Anchor => AuthorityProjectionTick,
+                FramePhase.Compare or FramePhase.ReplayTick => SkillReference?.DeliveryTick ?? Point.DeliveryTick,
+                _ => Point.DeliveryTick,
+            };
+
+            internal int? PredictionCastElapsedMs => Phase switch
+            {
+                FramePhase.BeforePublication => Point.Skill?.OldPrediction.CastElapsedMs,
+                FramePhase.Compare => SkillReference?.Skill?.OldPrediction.CastElapsedMs,
+                FramePhase.Anchor => SkillReference?.Skill?.Authority.CastElapsedMs,
+                FramePhase.ReplayTick => SkillStep?.State.CastElapsedMs,
+                _ => Point.Skill?.Published.CastElapsedMs,
+            };
 
             internal Frame(Checkpoint point, int deliveryIndex, FramePhase phase, ReplayStep? step = null,
                 int? previousPrediction = null, ActorPose? previousPose = null,
-                Checkpoint? skillReference = null, SkillReplayStep? skillStep = null, FlightSample? previousFlight = null)
+                Checkpoint? skillReference = null, SkillReplayStep? skillStep = null, FlightSample? previousFlight = null,
+                int? previousAppliedTick = null, SkillAuthorityDelivery? authorityDelivery = null)
             {
                 Point = point;
                 DeliveryIndex = deliveryIndex;
@@ -573,6 +741,8 @@ namespace AbilityKit.BattleScenario.Editor
                 PreviousPrediction = previousPrediction;
                 SkillReference = skillReference;
                 SkillStep = skillStep;
+                AuthorityDelivery = authorityDelivery;
+                AuthorityProjectionTick = previousAppliedTick ?? point.AppliedTick;
                 FlightAuthority = phase == FramePhase.BeforePublication ? previousFlight : point.CommittedFlight;
                 FlightPrediction = phase switch
                 {
@@ -600,7 +770,9 @@ namespace AbilityKit.BattleScenario.Editor
             /// </summary>
             internal bool SharesAnchorPose => Phase == FramePhase.Anchor && PredictionPose != null;
 
-            internal ActorPose? AuthorityProjectionPose => SharesAnchorPose ? null : _previewAuthorityPose;
+            internal ActorPose? RecordedAuthorityPose => _previewAuthorityPose;
+
+            internal ActorPose? AuthorityProjectionPose => SharesAnchorPose ? null : RecordedAuthorityPose;
         }
 
         /// <summary>
@@ -627,12 +799,31 @@ namespace AbilityKit.BattleScenario.Editor
             private readonly string _caseId;
             internal IReadOnlyList<Frame> Frames { get; }
             internal IReadOnlyList<DeliveryRange> Deliveries { get; }
+            internal IReadOnlyList<SkillAuthorityDelivery> AuthorityDeliveries { get; }
 
-            internal Timeline(string caseId, IReadOnlyList<Frame> frames, IReadOnlyList<DeliveryRange> deliveries)
+            internal Timeline(string caseId, IReadOnlyList<Frame> frames, IReadOnlyList<DeliveryRange> deliveries,
+                IReadOnlyList<SkillAuthorityDelivery> authorityDeliveries)
             {
                 _caseId = caseId;
                 Frames = frames;
                 Deliveries = deliveries;
+                AuthorityDeliveries = authorityDeliveries;
+            }
+
+            /// <summary>
+            /// 提取同一次交付的旧预测与发布帧，不把恢复基线或未发布的候选当成发布结果。
+            /// </summary>
+            internal (Frame Before, Frame Published)? GetPublicationPair(int deliveryTick)
+            {
+                if (Frames.Count == 0) return null;
+                var offset = (long)deliveryTick - Frames[0].Point.DeliveryTick;
+                if (offset < 0 || offset >= Deliveries.Count) return null;
+                var delivery = Deliveries[(int)offset];
+                var before = Frames[delivery.FirstFrame];
+                var published = Frames[delivery.CheckpointFrame];
+                if (before.Phase != FramePhase.BeforePublication || published.Phase != FramePhase.Checkpoint ||
+                    published.Point.DeliveryTick != deliveryTick) return null;
+                return (before, published);
             }
 
             internal int? FindMatchingCheckpoint(Timeline previous, int previousFrame)

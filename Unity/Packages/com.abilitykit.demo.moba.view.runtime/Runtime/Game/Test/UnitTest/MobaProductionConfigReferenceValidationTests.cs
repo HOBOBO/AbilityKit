@@ -1,6 +1,13 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using AbilityKit.Ability.Config;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Game.Flow;
+using AbilityKit.Demo.Moba.Config.BattleDemo;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Behavior;
@@ -9,6 +16,8 @@ using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Testing;
 using AbilityKit.Demo.Moba.View.Config;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
 
@@ -56,6 +65,302 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 Assert.That(database.GetCharacter(heroId), Is.Not.Null, $"hero {heroId}");
             }
+        }
+
+        [Test]
+        public void LubanConfigGroups_FrozenContentDescriptionReuseComparison()
+        {
+            var assets = new FrozenConfigSources(new ResourcesTextAssetLoader());
+            var tables = MobaRuntimeConfigTableRegistry.Tables.Select(table => table.FilePath).ToArray();
+            var baseline = Load(reuse: false).Database;
+            assets.Seal();
+            var primed = Load(reuse: true);
+            Assert.That(primed.Hits, Is.Zero);
+            Assert.That(assets.Descriptions.Count, Is.GreaterThan(0));
+
+            for (var pair = 0; pair < 4; pair++)
+            {
+                var first = Load(reuse: pair % 2 != 0);
+                var second = Load(reuse: pair % 2 == 0);
+                var cold = pair % 2 == 0 ? first : second;
+                var warm = pair % 2 == 0 ? second : first;
+                Assert.That(cold.Hits, Is.Zero);
+                Assert.That(warm.Hits, Is.EqualTo(assets.Descriptions.Count));
+                Assert.That(warm.Database, Is.Not.SameAs(cold.Database));
+                for (var heroId = 1001; heroId <= 1006; heroId++)
+                {
+                    var expected = baseline.GetCharacter(heroId);
+                    var actual = warm.Database.GetCharacter(heroId);
+                    Assert.That(actual, Is.Not.SameAs(cold.Database.GetCharacter(heroId)));
+                    Assert.That(actual.SkillIds, Is.Not.SameAs(cold.Database.GetCharacter(heroId).SkillIds));
+                    Assert.That(actual.SkillIds, Is.EqualTo(expected.SkillIds));
+                    Assert.That(actual.PassiveSkillIds, Is.EqualTo(expected.PassiveSkillIds));
+                    Assert.That(actual.AttributeTemplateId, Is.EqualTo(expected.AttributeTemplateId));
+                }
+                TestContext.WriteLine(FormattableString.Invariant(
+                    $"pair={pair + 1} order={(pair % 2 == 0 ? "AB" : "BA")} cold_ms={cold.Ms:F3} warm_ms={warm.Ms:F3} hits={warm.Hits}"));
+            }
+
+            Assert.Throws<InvalidOperationException>(() => assets.TryLoadText("uncaptured-config", out _));
+            var differentSources = new FrozenConfigSources(new ResourcesTextAssetLoader());
+            Assert.That(differentSources.Descriptions, Is.Empty);
+
+            (MobaConfigDatabase Database, double Ms, int Hits) Load(bool reuse)
+            {
+                var timer = Stopwatch.StartNew();
+                var groups = MobaLubanConfigGroups.Create(assets, tables).ToArray();
+                DescriptionTrial deserializer = null;
+                if (reuse)
+                {
+                    var binaryGroup = Array.FindIndex(groups, group => group.Deserializer is MobaLubanBinaryGroupDeserializer);
+                    Assert.That(binaryGroup, Is.GreaterThanOrEqualTo(0));
+                    var group = groups[binaryGroup];
+                    Assert.That(group.Tables.Select(table => table.DtoType).Distinct().Count(), Is.EqualTo(group.Tables.Count));
+                    deserializer = new DescriptionTrial((MobaLubanBinaryGroupDeserializer)group.Deserializer, assets.Descriptions);
+                    groups[binaryGroup] = new ConfigGroup(group.Name, group.Loader, deserializer, group.Tables.ToArray());
+                }
+                var database = new MobaConfigDatabase(textAssetLoader: assets);
+                database.LoadFromGroups(groups);
+                timer.Stop();
+                return (database, timer.Elapsed.TotalMilliseconds, deserializer?.Hits ?? 0);
+            }
+        }
+
+        [Test]
+        public void LocalCandidateConfigReuse_ResourceChangeInvalidatesReuseAndBadDescriptionFallsBack()
+        {
+            var assets = new SkillFlowTextOverlay(new ResourcesTextAssetLoader());
+            using var trial = new LocalCandidateConfigDescriptionReuse();
+            var first = Load();
+            Assert.That(trial.Hits, Is.Zero);
+            Load();
+            var expectedHits = trial.Hits;
+            Assert.That(expectedHits, Is.GreaterThan(0));
+
+            Assert.That(assets.TryLoadText(SkillFlowTextOverlay.Path, out var original), Is.True);
+            var flows = JArray.Parse(original);
+            var row = (JObject)flows[0];
+            var flowId = row.Value<int>("Id");
+            var originalName = first.GetSkillFlow(flowId).Name;
+            var revisedName = originalName + " (局部测试资源换版)";
+            row["Name"] = revisedName;
+            assets.Replacement = flows.ToString(Formatting.None);
+
+            var revised = Load();
+            Assert.That(trial.Hits, Is.Zero, "相同加载器上的内容变化也必须使上一版全部失效。");
+            Assert.That(revised.GetSkillFlow(flowId).Name, Is.EqualTo(revisedName));
+            Assert.That(first.GetSkillFlow(flowId).Name, Is.EqualTo(originalName));
+
+            var version = typeof(LocalCandidateConfigDescriptionReuse).GetField("_version", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(trial);
+            var descriptions = (Dictionary<Type, string>)version.GetType().GetProperty("Descriptions",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(version);
+            descriptions[typeof(CharacterDTO)] = "{";
+            var fallback = Load();
+            Assert.That(trial.Fallbacks, Is.EqualTo(1));
+            Assert.That(trial.Hits, Is.EqualTo(expectedHits - 1));
+            Assert.That(fallback.Version, Is.EqualTo(revised.Version), "坏描述不应造成额外提交。");
+            Assert.That(fallback.GetCharacter(1001).SkillIds, Is.EqualTo(revised.GetCharacter(1001).SkillIds));
+            Assert.That(fallback.GetCharacter(1001).SkillIds, Is.Not.SameAs(revised.GetCharacter(1001).SkillIds));
+            Assert.That(fallback.GetSkillFlow(flowId).Name, Is.EqualTo(revisedName));
+
+            var retried = Load();
+            Assert.That(trial.Fallbacks, Is.Zero);
+            Assert.That(trial.Hits, Is.EqualTo(expectedHits - 1), "坏描述已逐出，下次按源重建。");
+            Assert.That(retried.GetCharacter(1001).SkillIds, Is.EqualTo(revised.GetCharacter(1001).SkillIds));
+            Load();
+            Assert.That(trial.Hits, Is.EqualTo(expectedHits));
+
+            MobaConfigDatabase Load()
+            {
+                var database = new MobaConfigDatabase(textAssetLoader: assets);
+                trial.CreateProfile(assets).Load(database);
+                return database;
+            }
+        }
+
+        [TestCase(1, LocalCandidateConfigDescriptionReuse.MaxPayloadBytes)]
+        [TestCase(LocalCandidateConfigDescriptionReuse.MaxEntries, 1)]
+        public void LocalCandidateConfigReuse_CapacityBypassesWithoutDroppingConfiguration(int entries, int payload)
+        {
+            var assets = new ResourcesTextAssetLoader();
+            using var trial = new LocalCandidateConfigDescriptionReuse(entries, payload);
+            var original = new MobaConfigDatabase(textAssetLoader: assets);
+            new LubanGroupsMobaConfigLoadProfile(assets).Load(original);
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var candidate = new MobaConfigDatabase(textAssetLoader: assets);
+                trial.CreateProfile(assets).Load(candidate);
+                Assert.That(trial.HasRetainedVersion, Is.False);
+                Assert.That(trial.Hits, Is.Zero);
+                Assert.That(candidate.Version, Is.EqualTo(original.Version));
+                Assert.That(candidate.GetCharacter(1001).SkillIds, Is.EqualTo(original.GetCharacter(1001).SkillIds));
+            }
+        }
+
+        [Test]
+        public void LocalCandidateConfigReuse_DisposeReleasesVersionAndKeepsOriginalLoading()
+        {
+            var assets = new ResourcesTextAssetLoader();
+            using var trial = new LocalCandidateConfigDescriptionReuse();
+            var profile = trial.CreateProfile(assets);
+            profile.Load(new MobaConfigDatabase(textAssetLoader: assets));
+            Assert.That(trial.HasRetainedVersion, Is.True);
+            trial.Dispose();
+
+            var candidate = new MobaConfigDatabase(textAssetLoader: assets);
+            profile.Load(candidate);
+            Assert.That(trial.HasRetainedVersion, Is.False);
+            Assert.That(trial.Hits, Is.Zero);
+            Assert.That(candidate.GetCharacter(1001), Is.Not.Null);
+        }
+
+        [Test]
+        public void LocalCandidateConfigReuse_VerificationFaultFallsBackAndOriginalFailureStillSurfaces()
+        {
+            var assets = new SkillFlowTextOverlay(new ResourcesTextAssetLoader());
+            using var trial = new LocalCandidateConfigDescriptionReuse();
+            var profile = trial.CreateProfile(assets);
+            profile.Load(new MobaConfigDatabase(textAssetLoader: assets));
+            Assert.That(trial.HasRetainedVersion, Is.True);
+
+            assets.RemainingReadFailures = 1;
+            var fallback = new MobaConfigDatabase(textAssetLoader: assets);
+            profile.Load(fallback);
+            Assert.That(trial.HasRetainedVersion, Is.False);
+            Assert.That(trial.Hits, Is.Zero);
+            Assert.That(fallback.GetCharacter(1001), Is.Not.Null);
+
+            profile.Load(new MobaConfigDatabase(textAssetLoader: assets));
+            assets.RemainingReadFailures = 2;
+            var actual = Assert.Catch(() => profile.Load(new MobaConfigDatabase(textAssetLoader: assets)));
+            Assert.That(trial.HasRetainedVersion, Is.False);
+            Assert.That(assets.RemainingReadFailures, Is.Zero);
+            assets.RemainingReadFailures = 1;
+            var expected = Assert.Catch(() => new LubanGroupsMobaConfigLoadProfile(assets)
+                .Load(new MobaConfigDatabase(textAssetLoader: assets)));
+            Assert.That(actual.GetType(), Is.EqualTo(expected.GetType()));
+            Assert.That(actual.Message, Is.EqualTo(expected.Message));
+        }
+
+        /// <summary>
+        /// 测试用资源覆盖，只改变正式加载器读取的本地技能流文本，不写发布资源。
+        /// </summary>
+        private sealed class SkillFlowTextOverlay : ITextAssetLoader
+        {
+            internal const string Path = MobaConfigPaths.DefaultResourcesDir + "/" + MobaConfigPaths.SkillFlowsFile + ".json";
+            private readonly ITextAssetLoader _inner;
+            internal SkillFlowTextOverlay(ITextAssetLoader inner) => _inner = inner;
+            internal string Replacement { get; set; }
+            internal int RemainingReadFailures { get; set; }
+
+            public bool TryLoadText(string path, out string text)
+            {
+                if (path == Path && RemainingReadFailures > 0)
+                {
+                    RemainingReadFailures--;
+                    throw new IOException("定向配置资源读取失败。");
+                }
+                if (path != Path || Replacement == null) return _inner.TryLoadText(path, out text);
+                text = Replacement;
+                return true;
+            }
+
+            public bool TryLoadBytes(string path, out byte[] bytes) => _inner.TryLoadBytes(path, out bytes);
+        }
+
+        /// <summary>
+        /// 仅用于对照试验：两组共享同一封存资源版本，未采集的依赖拒绝读取。
+        /// </summary>
+        private sealed class FrozenConfigSources : ITextAssetLoader
+        {
+            private readonly Dictionary<string, string> _text = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, byte[]> _binary = new(StringComparer.Ordinal);
+            private ITextAssetLoader _source;
+
+            internal FrozenConfigSources(ITextAssetLoader source) => _source = source;
+            internal Dictionary<Type, string> Descriptions { get; } = new();
+            internal void Seal() => _source = null;
+
+            internal bool Matches(ITextAssetLoader source)
+            {
+                foreach (var entry in _text)
+                    if (!string.Equals(entry.Value, source.TryLoadText(entry.Key, out var text) ? text : null, StringComparison.Ordinal))
+                        return false;
+                foreach (var entry in _binary)
+                {
+                    var current = source.TryLoadBytes(entry.Key, out var data) ? data : null;
+                    if (entry.Value == null ? current != null : current == null || !entry.Value.AsSpan().SequenceEqual(current))
+                        return false;
+                }
+                return true;
+            }
+
+            public bool TryLoadText(string path, out string text)
+            {
+                if (!_text.TryGetValue(path, out text))
+                {
+                    if (_source == null) throw new InvalidOperationException($"未封存的配置文本：{path}");
+                    _text[path] = text = _source.TryLoadText(path, out var value) ? value : null;
+                }
+                return text != null;
+            }
+
+            public bool TryLoadBytes(string path, out byte[] bytes)
+            {
+                if (!_binary.TryGetValue(path, out var data))
+                {
+                    if (_source == null) throw new InvalidOperationException($"未封存的配置资源：{path}");
+                    _binary[path] = data = _source.TryLoadBytes(path, out var value) ? (byte[])value.Clone() : null;
+                }
+                bytes = data == null ? null : (byte[])data.Clone();
+                return bytes != null;
+            }
+        }
+
+        /// <summary>
+        /// 按类型复用当前资源版本的表描述，仍为每次配置提交重新生成 DTO。
+        /// </summary>
+        private sealed class DescriptionTrial : ConfigGroupDeserializerBase
+        {
+            private readonly MobaLubanBinaryGroupDeserializer _inner;
+            private readonly Dictionary<Type, string> _descriptions;
+
+            internal DescriptionTrial(MobaLubanBinaryGroupDeserializer inner, Dictionary<Type, string> descriptions)
+            {
+                _inner = inner;
+                _descriptions = descriptions;
+            }
+
+            internal int Hits { get; private set; }
+            internal int Fallbacks { get; private set; }
+
+            public override Array DeserializeFromBytes(byte[] bytes, Type dtoType)
+            {
+                if (_descriptions.TryGetValue(dtoType, out var description))
+                {
+                    try
+                    {
+                        var reused = _inner.CreateRows(description, dtoType);
+                        Hits++;
+                        return reused;
+                    }
+                    catch (JsonException)
+                    {
+                        _descriptions.Remove(dtoType);
+                        Fallbacks++;
+                        return _inner.DeserializeFromBytes(bytes, dtoType);
+                    }
+                }
+                description = _inner.DescribeTable(bytes, dtoType);
+                var rows = _inner.CreateRows(description, dtoType);
+                _descriptions.Add(dtoType, description);
+                return rows;
+            }
+
+            public override Array DeserializeFromText(string text, Type dtoType) => _inner.DeserializeFromText(text, dtoType);
+
+            public override bool CanHandle(Type dtoType) => _inner.CanHandle(dtoType);
         }
 
         private const string GatewayConfigPath =

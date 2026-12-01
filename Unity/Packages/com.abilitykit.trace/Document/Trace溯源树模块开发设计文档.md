@@ -56,15 +56,16 @@ MOBA 动作前后观察另使用 `moba.action.execution` 受管类型，metadata
 
 | 路径 | 职责 |
 |------|------|
-| `Runtime/TraceTreeRegistry.Core.cs` | 溯源树注册表核心实现 |
-| `Runtime/TraceTreeScope.cs` | Begin/End 作用域辅助 |
-| `Runtime/TraceSnapshot.cs` | 泛型节点快照和查询返回结构 |
-| `Runtime/TraceRegistryRuntime.cs` | 运行时注册目录、生命周期事件、非泛型节点视图 |
-| `Runtime/TraceOrigin.cs` | 创建节点时的来源参数 |
-| `Runtime/TraceInterfaces.cs` | 元数据、叶子数据、上下文来源、状态模型 |
+| `Runtime/Registry/` | 树结构与生命周期、存储契约、注册目录、事件与非泛型节点视图 |
+| `Runtime/Scopes/` | 根与子节点的保留引用和作用域收尾 |
+| `Runtime/Context/` | 创建节点的来源参数与 Context 属性桥 |
+| `Runtime/Query/` | 泛型节点查询结果 |
+| `Runtime/Export/` | 诊断导出选项、遍历与 DTO |
 | `Editor/Windows` | Trace Tree 编辑器窗口和 ViewModel |
 | `Editor/Plugins` | 节点详情、树可视化插件 |
 | `Editor/Config` | TraceTree 编辑器配置 |
+
+`Runtime/` 各职责目录仍编入同一个 `AbilityKit.Trace` 程序集；`Editor/` 独立编译，不改变运行时依赖方向。
 
 ---
 
@@ -107,6 +108,8 @@ public abstract class TraceTreeRegistry<T> : TraceTreeRegistryBase
 ### 4.4 TraceRegistryDirectory 与事件
 
 `TraceRegistryDirectory` 维护当前运行时可见的 `TraceTreeRegistryBase` 实例。注册表构造时会自动注册，`Dispose()` 时自动移除；业务也可以显式调用 `Register`/`Unregister` 管理生命周期。
+
+`Registries` 是按登记顺序排列的实时只读视图，不是快照；枚举期间不得修改目录。如需保留当次发现的结果，用 `CopyTo` 复制注册表引用。目录只负责发现，不释放注册表，也不提供并发同步。
 
 `TraceRegistryEvent` 用于订阅溯源树生命周期变化，适合桥接到诊断面板、采样器、遥测或回放工具，而不需要修改具体业务注册表。
 
@@ -168,9 +171,11 @@ MOBA 效果执行服务保留 RootScope 和 CurrentActionScope，而非创建作
 
 Revision 为单调查询版本，创建、结束、引用变化、清理及回滚变更提高版本；它不是业务状态版本，也不保证 Metadata 被直接修改时自动通知。业务元数据更新应走现有更新 API，跨线程抓取不能靠 Revision 替代线程同步。
 
-`ExportRoot`/`ExportRoots` 提供 DTO、节点/深度上限及截断标志，不等于磁盘序列化协议。TreePreOrder 从根向后代展示，TryBuildChain 则从当前节点向根返回。当前按根枚举仍可能扫描全部节点，全根导出可能接近 O(R*N)；尚无自动历史淘汰调度。
+`ExportRoot`/`ExportRoots` 提供 DTO、节点/深度上限及截断标志，不等于磁盘序列化协议。`TreePreOrder` 从根开始迭代遍历，同层兄弟按上下文 ID 升序访问；`TryBuildChain` 则从当前节点向根返回。深度先于节点数筛选，两项上限只约束输出。单根导出在需要树顺序或深度筛选时建立一次父子索引；按根枚举仍可能扫描全部节点，全根导出可能接近 O(R*N)，尚无自动历史淘汰调度。
 
-RegistryEvent 目前直接调用订阅者，没有基础包级异常隔离。MOBA 诊断桥接在内部捕获采集异常，但其他订阅者仍可能让已提交写操作抛出异常；这是当前风险，不应把文档当成已修复保证。Clear 通过 OnClearing 在节点索引仍存在时逐项清理当前节点对应的 metadata/leaf 映射，再清结构、调用 OnClear 并通知 RegistryCleared；保留 ID 游标，不批量清除共享存储的其他条目。自定义存储或清理 hook 抛异常时不保证清理原子性，不能把这个契约理解为任意外部存储事务。
+`TryGetRootStats` 迭代遍历指定根的树结构，统计节点总数、活动数、结束数和最大深度。根深度为零；统计不处理其他根、不读取业务元数据，也不依赖导出的节点或深度上限。
+
+`RegistryEvent` 同步逐个调用订阅者。基础包将单个订阅者的异常交给可选的 `ObserverException` 回调，异常不会阻止其他订阅者收到通知。`Clear` 通过 `OnClearing` 在节点索引仍存在时逐项清理当前节点对应的 metadata/leaf 映射，再清结构、调用 `OnClear` 并通知 `RegistryCleared`；保留 ID 游标，不批量清除共享存储的其他条目。自定义存储或清理 hook 抛异常时不保证清理原子性，不能把这个契约理解为任意外部存储事务。
 
 ---
 

@@ -98,7 +98,7 @@ namespace AbilityKit.Demo.Moba.Systems
                     (actor.moveInput.Dx != 0f || actor.moveInput.Dz != 0f) &&
                     (_rules == null || _rules.CanMove(actor.actorId.Value));
                 var basicAttackSlot = actor.hasSkillLoadout
-                    ? actor.skillLoadout.ActiveSkills?.Length ?? 0
+                    ? SkillRuntimeSlots.ResolveBasicAttackSlot(actor.skillLoadout.ActiveSkills)
                     : 0;
                 if (!actor.hasCharacterHfsm)
                 {

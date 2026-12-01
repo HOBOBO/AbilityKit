@@ -168,6 +168,7 @@ namespace AbilityKit.BehaviorTree.Tests
                 runtime.Enable();
 
                 var entry = AbilityKit.BehaviorTree.Diagnostics.DebugRegistry.GetEntries().Single();
+                Assert.Same(runtime, entry.View);
                 Assert.Equal("canonical", entry.View.DisplayName);
 
                 var deltaView = Assert.IsAssignableFrom<AbilityKit.BehaviorTree.Diagnostics.TreeDebugDeltaView>(entry.View);
@@ -178,6 +179,29 @@ namespace AbilityKit.BehaviorTree.Tests
             }
 
             Assert.Equal(0, AbilityKit.BehaviorTree.Diagnostics.DebugRegistry.Count);
+        }
+
+        [Fact]
+        public void RegistryCount_DoesNotAllocateWhileRegistrationsAreLive()
+        {
+            DebugRegistry.ClearForTests();
+            var definition = new TreeBuilder()
+                .Node("root", BuiltInNodeTypes.Succeed)
+                .Root("root");
+            using var runtime = TreeRuntime.Create(definition, TestNodeTypes.CreateRegistry(), null,
+                new TreeRunOptions { DebugName = "count" });
+            var expected = DebugRegistry.Count;
+            var actual = 0;
+            var before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var sample = 0; sample < 64; sample++)
+            {
+                actual += DebugRegistry.Count;
+            }
+            var allocated = System.GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(1, expected);
+            Assert.Equal(64, actual);
+            Assert.Equal(0L, allocated);
         }
 
         [Fact]
@@ -217,9 +241,8 @@ namespace AbilityKit.BehaviorTree.Tests
             Assert.Equal("b", entries[1].View.DisplayName);
 
             first.Dispose();
-            var afterDispose = DebugRegistry.GetEntries();
-            Assert.Single(afterDispose);
-            Assert.Equal("b", afterDispose[0].View.DisplayName);
+            DebugRegistry.CopyEntries(entries);
+            Assert.Same(second, Assert.Single(entries).View);
             second.Dispose();
         }
 

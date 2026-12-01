@@ -29,6 +29,9 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         public bool HasCompletionCollisionPolicy => true;
         public MotionCollisionConstraints CompletionCollisionPolicy => CollisionPolicy;
         internal void Bind(MobaMotionContinuousRuntime owner) { _owner = owner; }
+        internal FixedDeltaMotionExactState CaptureExactMotion() => _inner.CaptureExactState();
+        internal bool HitClaimed => _hitClaimed;
+        internal void RestoreHitClaim(bool claimed) => _hitClaimed = claimed;
         public void Tick(int id, ref MotionState state, float dt, ref Vec3 desired) => _inner.Tick(id, ref state, dt, ref desired);
         public void Cancel() => _inner.Cancel();
         public bool TryClaimCollision()

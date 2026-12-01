@@ -15,7 +15,7 @@ namespace AbilityKit.Triggering.Editor.CodeGen
     {
         private const string OutputPath = "Packages/com.abilitykit.triggering/Runtime/Generated/Triggering.GeneratedIds.cs";
 
-        [MenuItem("Tools/AbilityKit/Framework/Triggering/Codegen/Generate Ids")]
+        [MenuItem("Tools/AbilityKit/框架/触发器/代码生成/生成标识符")]
         public static void GenerateIds()
         {
             try

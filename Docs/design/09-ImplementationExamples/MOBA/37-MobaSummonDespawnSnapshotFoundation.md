@@ -36,6 +36,12 @@ Direct callers such as `MobaSummonService.TryDespawn`, owner-death cleanup, and 
 
 For Annie's Tibbers-like summon this gives the required sequence: authoritative expiration or death releases Brain and summon bookkeeping, emits lifecycle/VFX events, and sends one actor-despawn snapshot so every client releases the same presentation object. A prediction rollback still suppresses that gameplay path and reconstructs from checkpoint state.
 
+## Client-only retirement animation
+
+On `SummonTimeout` and `SummonKilled`, the client can detach the existing model before destroying the view entity. A summon opts in with an entity-level, non-looping `life/dead` → `dead.play` action binding with an explicit frame count. Playback uses the binding's frame rate (or the catalog rate) and reuses the same pose and shell, not a second summon. Tibbers uses the linked 120-frame clip at 24 fps. Missing bindings and other despawn reasons keep the immediate removal behavior.
+
+The detached shell has no actor binding, active colliders, frame-seek registration or skill cue ownership. It is recycled at the end of the clip or discarded from active presentation on view reset/rebind. The authority, targeting, snapshot format and summon lifetime do not change. Battle Scenario `annie-r-tibbers-timeout` includes enough observation time to verify the separate model cleanup after the logical timeout.
+
 ## Verification
 
 `MobaActorBrainChaseSmokeTests.Summon_with_chase_brain_moves_toward_nearest_enemy` now resolves `MobaActorDespawnSnapshotService`, explicitly despawns the Brain-driven summon, decodes the pending snapshot, and verifies the summon actor id and `SummonManualRemove` reason. The focused commands are:

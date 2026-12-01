@@ -47,6 +47,7 @@ namespace AbilityKit.Game.Flow
             if (_ctx == null || _ctx.Session == null) return;
             if (_ctx.Plan.RunModeOptions.EnableInputReplay) return;
             if (!_ctx.CanSubmitGameplayInput) return;
+            if (_ctx.InputRuntime.UsesHostedStateSyncHud) return;
 
             var plan = _ctx.Plan;
             var identity = (IBattleInputSessionIdentityPort)_ctx;

@@ -44,7 +44,8 @@ var catalog = new EnvironmentProfileCatalog()
     });
 
 catalog.ThrowIfInvalid();
-catalog.TryResolve("jungle-camp", jungleExpander, out var resolved);
+if (!catalog.TryResolve("jungle-camp", jungleExpander, out var resolved))
+    throw new InvalidOperationException("Environment profile 'jungle-camp' could not be resolved.");
 // resolved.Primitives = 显式原语 + 展开后的常用组原语（扁平、有序）
 var result = binder.Bind(in resolved);   // 项目把原语翻译成实体，返回别名 → handle
 result.TryGetHandle("j1", out var j1);   // 拿到 caster/target 再施放技能、观测
@@ -59,6 +60,8 @@ result.TryGetHandle("j1", out var j1);   // 拿到 caster/target 再施放技能
 
 ## 说明
 
+- 注册完成后先调用 `Validate()` 汇总问题，或调用 `ThrowIfInvalid()` 中止装配，再用 `TryResolve()` 合并。每个独立继承环只报告一次，提示中的配置是首次检测到该环的入口，不一定是环成员。取值域、选择、参数和原语集合不能为 `null`；不需要选择、参数或原语时使用空集合。选择和参数的键在同一配置层内按不区分大小写的规则保持唯一，跨继承层覆盖仍然允许。`TryResolve()` 不代替全量校验。
+- 解析遇到空白或未知标识、断裂或成环的继承链、配置层缺失集合时返回 `false`，不调用展开器。展开器返回 `false` 时继续合并；返回 `true` 却没有提供结果列表时，解析失败且不交付部分结果。展开器自身抛出的异常仍向调用方传播。
 - 纯 C#（`noEngineReferences`）、无 Unity、无实体系统依赖——可在 .NET 直接测试。
 - 原语字段（`EntityKind`、`Components` 键、`Tag`、`Operation`）都是不透明 token，框架不认识 MOBA 的实体系统；
   它只透传，由 binder 解释执行。这正是与 DSL 里 `TestActor`/`TestObstacle` 同一套「载体中立」词汇。

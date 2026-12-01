@@ -34,7 +34,7 @@ if (oversized.FailureKind != ProtocolDecodeFailureKind.PayloadTooLarge)
 
 ## 注册和失败分类
 
-decoder 键为 catalog ID + message ID；`Register` 重复抛异常，`TryRegister` 遇已有键返回假，不比较委托是否相同。目录、metadata、decoder 注册是不同步骤；有目录不代表已有 decoder，更不代表完成连接握手。
+目录的消息 ID 查询与 decoder 注册均使用 `(catalog ID, message ID)`，逐项进行区分大小写的序号比较；标识中的分隔符只是普通字符。decoder 的 `Register` 对同键重复注册抛异常，`TryRegister` 返回假；两者均保留首次注册的委托。目录、metadata、decoder 注册是不同步骤；有目录不代表已有 decoder，更不代表完成连接握手。
 
 网络接收使用 `Decode(catalogId, definition, payload, schemaVersion)`：先核版本范围与最大字节数，再找 decoder。版本传 null 只跳过版本检查，仍查大小；不能把“不带版本”当作已协商。旧的字符串 message ID 重载没有目录约束，只适合兼容或本地可信调用。
 

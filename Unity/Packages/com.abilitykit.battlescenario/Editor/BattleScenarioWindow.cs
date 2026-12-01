@@ -28,7 +28,6 @@ namespace AbilityKit.BattleScenario.Editor
         private readonly List<BattleBlock> _assertions = new List<BattleBlock>();
         private readonly List<string> _tags = new List<string>();
         private readonly List<SceneLibraryEntry> _sceneLibrary = new List<SceneLibraryEntry>();
-        private readonly Dictionary<string, bool> _groupFoldouts = new Dictionary<string, bool>();
         private string _caseDirectory = "Assets/BattleScenarios";
         private string _caseId = "preview-case";
         private string _displayName = string.Empty;
@@ -42,14 +41,7 @@ namespace AbilityKit.BattleScenario.Editor
         private IReadOnlyList<BattleScenarioTraceNode>? _traceNodes;
         private readonly Dictionary<long, bool> _traceFoldouts = new Dictionary<long, bool>();
         private readonly Stack<EditorSnapshot> _undoStack = new Stack<EditorSnapshot>();
-        private List<BattleBlock>? _dragSourceList;
-        private int _dragSourceIndex = -1;
         private bool _developerMode;
-        private Vector2 _paletteScroll;
-        private Vector2 _authoringScroll;
-        private Vector2 _setupScroll;
-        private Vector2 _timelineScroll;
-        private Vector2 _assertionsScroll;
         private Vector2 _resultScroll;
         private Vector2 _traceScroll;
 
@@ -57,7 +49,7 @@ namespace AbilityKit.BattleScenario.Editor
         public static void Open()
         {
             var window = GetWindow<BattleScenarioWindow>("战斗测试用例编辑器");
-            window.minSize = new Vector2(1180, 560);
+            window.minSize = new Vector2(BattleScenarioEditorLayout.MinimumWindowWidth, 350f);
             window.Show();
         }
 
@@ -73,100 +65,87 @@ namespace AbilityKit.BattleScenario.Editor
         private void OnGUI()
         {
             HandleUndoShortcut();
+            RefreshDisplayDraftState();
             DrawToolbar();
             DrawExecutionToolbar();
-            DrawStateSyncSamplesToolbar();
-            DrawSettings();
-            var internalWorkspace = _developerMode && _authoring.Count == 0;
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(230)))
-                {
-                    DrawCaseLibrary();
-                    DrawPalette(internalWorkspace);
-                }
-                if (internalWorkspace)
-                {
-                    DrawSection(_setup, "① 构建前置", ref _setupScroll);
-                    DrawSection(_timeline, "② 流程驱动", ref _timelineScroll);
-                    DrawSection(_assertions, "③ 验收断言", ref _assertionsScroll);
-                }
-                else
-                {
-                    DrawSection(_authoring, "测试步骤", ref _authoringScroll);
-                }
-            }
-            DrawAuthoringSummary();
-            DrawResult();
-            ResetDragIfReleasedOutside();
-        }
-
-        private void ResetDragIfReleasedOutside()
-        {
-            var evt = Event.current;
-            if (evt != null && evt.type == EventType.MouseUp && _dragSourceList != null)
-            {
-                _dragSourceList = null;
-                _dragSourceIndex = -1;
-            }
+            if (_developerMode) DrawStateSyncSamplesToolbar();
+            DrawWorkspace();
         }
 
         private void DrawToolbar()
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                if (GUILayout.Button("存为模板", EditorStyles.toolbarButton, GUILayout.Width(60))) SaveAsTemplate();
-                if (_developerMode && GUILayout.Button("DSL", EditorStyles.toolbarButton, GUILayout.Width(40))) ParseDsl();
-                if (GUILayout.Button("保存", EditorStyles.toolbarButton, GUILayout.Width(48))) SaveCase();
+                if (GUILayout.Button(new GUIContent("保存用例", "已有路径直接保存；新用例先选择路径。"), EditorStyles.toolbarButton, GUILayout.Width(68))) SaveCase();
                 if (GUILayout.Button("浏览用例…", EditorStyles.toolbarButton, GUILayout.Width(76))) LoadCase();
-                if (GUILayout.Button("保存场景", EditorStyles.toolbarButton, GUILayout.Width(60))) SaveScene();
-                if (GUILayout.Button("加载场景", EditorStyles.toolbarButton, GUILayout.Width(60))) LoadScene();
-                if (GUILayout.Button("清空", EditorStyles.toolbarButton, GUILayout.Width(48)))
-                {
-                    PushUndo();
-                    _settings.Clear();
-                    _authoring.Clear();
-                    _setup.Clear();
-                    _timeline.Clear();
-                    _assertions.Clear();
-                    _result = string.Empty;
-                    _traceNodes = null;
-                    _displayName = string.Empty;
-                    _executionProfileId = "default";
-                    _tags.Clear();
-                    _scenarioRef = string.Empty;
-                    _scenePath = string.Empty;
-                    _sceneId = string.Empty;
-                    _sceneDisplayName = string.Empty;
-                    _casePath = string.Empty;
-                }
+                if (BattleScenarioEditorIntegration.AcceptanceTemplates.Count > 0 &&
+                    GUILayout.Button("验收模板…", EditorStyles.toolbarButton, GUILayout.Width(76))) OpenAcceptanceTemplates();
+                if (GUILayout.Button("场景操作", EditorStyles.toolbarDropDown, GUILayout.Width(80))) DrawSceneActions();
+                if (GUILayout.Button("更多", EditorStyles.toolbarDropDown, GUILayout.Width(62))) DrawMoreCaseActions();
                 GUILayout.FlexibleSpace();
-                _developerMode = GUILayout.Toggle(_developerMode, "开发者模式", EditorStyles.toolbarButton, GUILayout.Width(76));
-                if (_developerMode)
-                {
-                    EditorGUILayout.LabelField("Scenario", EditorStyles.miniLabel, GUILayout.Width(48));
-                    var scenarioRef = EditorGUILayout.TextField(_scenarioRef, EditorStyles.toolbarTextField, GUILayout.Width(140));
-                    if (!string.Equals(scenarioRef, _scenarioRef, StringComparison.Ordinal))
-                    {
-                        _scenarioRef = scenarioRef;
-                        _scenePath = string.Empty;
-                        _sceneId = string.Empty;
-                        _sceneDisplayName = string.Empty;
-                    }
-                }
-                EditorGUILayout.LabelField("CaseId", EditorStyles.miniLabel, GUILayout.Width(40));
-                _caseId = EditorGUILayout.TextField(_caseId, EditorStyles.toolbarTextField, GUILayout.Width(140));
             }
+            if (!_developerMode) return;
+            using var row = new EditorGUILayout.HorizontalScope(EditorStyles.toolbar);
+            GUILayout.Label("场景引用", EditorStyles.miniLabel, GUILayout.Width(70f));
+            var scenarioRef = EditorGUILayout.TextField(_scenarioRef, EditorStyles.toolbarTextField, GUILayout.MinWidth(0f));
+            if (string.Equals(scenarioRef, _scenarioRef, StringComparison.Ordinal)) return;
+            _scenarioRef = scenarioRef;
+            _scenePath = string.Empty;
+            _sceneId = string.Empty;
+            _sceneDisplayName = string.Empty;
+        }
+
+        private void DrawSceneActions()
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("保存场景…"), false, SaveScene);
+            menu.AddItem(new GUIContent("加载场景…"), false, LoadScene);
+            menu.DropDown(GUILayoutUtility.GetLastRect());
+        }
+
+        private void DrawMoreCaseActions()
+        {
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("另存为／选择目录…"), false, () => SaveCase(saveAs: true));
+            menu.AddItem(new GUIContent("存为模板…"), false, SaveAsTemplate);
+            menu.AddItem(new GUIContent("开发者模式"), _developerMode, () => { _developerMode = !_developerMode; Repaint(); });
+            if (_developerMode) menu.AddItem(new GUIContent("导入 DSL…"), false, ParseDsl);
+            menu.AddSeparator(string.Empty);
+            menu.AddItem(new GUIContent("清空草稿"), false, ClearCurrentDraft);
+            menu.DropDown(GUILayoutUtility.GetLastRect());
+        }
+
+        private void ClearCurrentDraft()
+        {
+            PushUndo();
+            _settings.Clear();
+            _authoring.Clear();
+            _setup.Clear();
+            _timeline.Clear();
+            _assertions.Clear();
+            _result = string.Empty;
+            ClearWorkspaceReport();
+            ResetWorkspaceBrowse();
+            _displayName = string.Empty;
+            _executionProfileId = "default";
+            _tags.Clear();
+            _scenarioRef = string.Empty;
+            _scenePath = string.Empty;
+            _sceneId = string.Empty;
+            _sceneDisplayName = string.Empty;
+            _casePath = string.Empty;
+            Repaint();
         }
 
         private void DrawSettings()
         {
             EditorGUILayout.BeginVertical();
             EditorGUILayout.LabelField("用例信息", EditorStyles.boldLabel);
-            _displayName = EditorGUILayout.TextField("Display Name", _displayName);
+            _displayName = EditorGUILayout.TextField("显示名称", _displayName);
+            _caseId = EditorGUILayout.TextField("用例 ID", _caseId);
             var tags = string.Join(", ", _tags);
             EditorGUI.BeginChangeCheck();
-            tags = EditorGUILayout.TextField("Tags", tags);
+            tags = EditorGUILayout.TextField("标签", tags);
             if (EditorGUI.EndChangeCheck())
             {
                 _tags.Clear();
@@ -183,14 +162,10 @@ namespace AbilityKit.BattleScenario.Editor
                 : profile.DisplayName + " (" + profile.Id + ")").ToArray();
             var profileIndex = Array.FindIndex(profiles,
                 profile => string.Equals(profile.Id, _executionProfileId, StringComparison.OrdinalIgnoreCase));
-            if (profileIndex < 0) profileIndex = 0;
-            profileIndex = EditorGUILayout.Popup("Execution Profile", profileIndex, profileLabels);
-            if (profiles.Length != 0) _executionProfileId = profiles[profileIndex].Id;
-            if (_developerMode)
+            if (profiles.Length != 0)
             {
-                if (_settings.Count == 0)
-                    EditorGUILayout.HelpBox("显式执行设置会覆盖 Execution Profile。", MessageType.None);
-                for (var i = 0; i < _settings.Count; i++) DrawBlockItem(_settings, i);
+                var next = EditorGUILayout.Popup("执行配置", profileIndex, profileLabels);
+                if (next >= 0) _executionProfileId = profiles[next].Id;
             }
             EditorGUILayout.EndVertical();
         }
@@ -209,7 +184,7 @@ namespace AbilityKit.BattleScenario.Editor
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.PrefixLabel("Battle Scene");
+                EditorGUILayout.PrefixLabel("引用场景");
                 EditorGUI.BeginChangeCheck();
                 var next = EditorGUILayout.Popup(selected, labels);
                 if (EditorGUI.EndChangeCheck())
@@ -230,126 +205,6 @@ namespace AbilityKit.BattleScenario.Editor
                     tooltip = "刷新场景库",
                 };
                 if (GUILayout.Button(refresh, GUILayout.Width(24))) RefreshSceneLibrary();
-            }
-        }
-
-        private void DrawAuthoringSummary()
-        {
-            if (_authoring.Count == 0) return;
-            try
-            {
-                var expanded = BattleScenarioAuthoringExpander.Expand(_authoring);
-                EditorGUILayout.LabelField(
-                    $"展开结果：构建 {expanded.Setup.Count} · 动作 {expanded.Timeline.Count} · 验证 {expanded.Assertions.Count}",
-                    EditorStyles.miniLabel);
-            }
-            catch (Exception ex)
-            {
-                EditorGUILayout.HelpBox("作者节点展开失败：" + ex.Message, MessageType.Warning);
-            }
-        }
-
-        private void DrawPalette(bool includeInternal)
-        {
-            EditorGUILayout.LabelField("积木调色板", EditorStyles.boldLabel);
-            _paletteScroll = EditorGUILayout.BeginScrollView(_paletteScroll);
-
-            foreach (var group in BattleBlockPalette.Groups)
-            {
-                var templates = group.Value
-                    .Where(template => includeInternal || BattleBlockPalette.IsAuthorFacing(template))
-                    .ToArray();
-                if (templates.Length == 0) continue;
-                var expanded = _groupFoldouts.TryGetValue(group.Key, out var e) ? e : true;
-                expanded = EditorGUILayout.Foldout(expanded, group.Key, true);
-                _groupFoldouts[group.Key] = expanded;
-                if (!expanded) continue;
-
-                EditorGUI.indentLevel++;
-                foreach (var template in templates)
-                {
-                    if (GUILayout.Button(template.DisplayName))
-                    {
-                        PushUndo();
-                        AddTemplate(template);
-                    }
-                }
-                EditorGUI.indentLevel--;
-            }
-
-            EditorGUILayout.EndScrollView();
-        }
-
-        private void DrawSection(List<BattleBlock> blocks, string title, ref Vector2 scroll)
-        {
-            EditorGUILayout.BeginVertical(GUILayout.MinWidth(240));
-            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-            scroll = EditorGUILayout.BeginScrollView(scroll);
-
-            for (var i = 0; i < blocks.Count; i++)
-            {
-                DrawBlockItem(blocks, i);
-            }
-
-            if (blocks.Count == 0)
-                EditorGUILayout.HelpBox("（空）", MessageType.None);
-
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.EndVertical();
-        }
-
-        private void DrawBlockItem(List<BattleBlock> blocks, int index)
-        {
-            var block = blocks[index];
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-
-            EditorGUILayout.BeginHorizontal();
-            var handleRect = GUILayoutUtility.GetRect(GUIContent.none, EditorStyles.label, GUILayout.Width(16));
-            EditorGUI.LabelField(handleRect, "≡");
-            EditorGUILayout.LabelField(BlockLabel(block), EditorStyles.boldLabel);
-            GUILayout.FlexibleSpace();
-            var remove = GUILayout.Button("×", GUILayout.Width(22));
-            EditorGUILayout.EndHorizontal();
-
-            HandleDrag(blocks, index, handleRect);
-
-            if (remove)
-            {
-                PushUndo();
-                blocks.RemoveAt(index);
-            }
-            else
-            {
-                DrawBlockFields(block);
-            }
-
-            EditorGUILayout.EndVertical();
-        }
-
-        /// <summary>拖拽手柄重排：在「≡」按下开始拖拽，拖到同列表另一个「≡」上释放即重排。</summary>
-        private void HandleDrag(List<BattleBlock> blocks, int index, Rect handleRect)
-        {
-            var evt = Event.current;
-            if (evt.type == EventType.MouseDown && handleRect.Contains(evt.mousePosition))
-            {
-                _dragSourceList = blocks;
-                _dragSourceIndex = index;
-                evt.Use();
-            }
-            else if (evt.type == EventType.MouseDrag && ReferenceEquals(_dragSourceList, blocks))
-            {
-                Repaint();
-            }
-            else if (evt.type == EventType.MouseUp && _dragSourceList != null)
-            {
-                if (ReferenceEquals(_dragSourceList, blocks) && handleRect.Contains(evt.mousePosition) && _dragSourceIndex != index)
-                {
-                    PushUndo();
-                    MoveBlock(blocks, _dragSourceIndex, index);
-                }
-                _dragSourceList = null;
-                _dragSourceIndex = -1;
-                evt.Use();
             }
         }
 
@@ -418,7 +273,6 @@ namespace AbilityKit.BattleScenario.Editor
             _authoring.Clear();
             _authoring.AddRange(doc.Authoring);
             LoadSections(doc.Sections);
-            _traceNodes = null;
             _result = "已撤销";
         }
 
@@ -428,12 +282,12 @@ namespace AbilityKit.BattleScenario.Editor
         private static readonly string[] SkillActions = { "cast_skill", "wait", "move_to", "move_direction", "cancel", "press", "release", "hold" };
         private static readonly string[] EndConditions = { TestEndConditionKinds.TimelineComplete, TestEndConditionKinds.Duration };
 
-        private void DrawBlockFields(BattleBlock block)
+        private void DrawBlockFields(BattleBlock block, BattleBlockFieldContext context)
         {
             if (BattleBlockFieldRendererRegistry.Renderer is IContextualBattleBlockFieldRenderer contextualRenderer &&
                 contextualRenderer.TryDrawFields(
                     block,
-                    new BattleBlockFieldContext(_authoring, _setup)))
+                    context))
             {
                 return;
             }
@@ -453,6 +307,9 @@ namespace AbilityKit.BattleScenario.Editor
                     return;
                 case CommandBlock command when command.Name == LocalCorrectionPreview.Move || command.Name == LocalCorrectionPreview.Correct:
                     DrawCorrectionCommand(command);
+                    return;
+                case CommandBlock command:
+                    DrawWorkspaceCommand(command);
                     return;
                 case DuelSetupBlock duel:
                     duel.EnvironmentProfileId = EditorGUILayout.TextField("Environment", duel.EnvironmentProfileId);
@@ -484,35 +341,45 @@ namespace AbilityKit.BattleScenario.Editor
                     spawn.TeamId = EditorGUILayout.IntField("TeamId", spawn.TeamId);
                     return;
                 case TimelineStepBlock step:
-                    step.AtMs = EditorGUILayout.IntField("AtMs", step.AtMs);
+                    EditorGUILayout.LabelField("时间与动作", EditorStyles.boldLabel);
+                    step.AtMs = EditorGUILayout.IntField("触发时间（ms）", step.AtMs);
                     var actionIndex = System.Array.IndexOf(SkillActions, step.Action);
-                    if (actionIndex < 0) actionIndex = 0;
-                    actionIndex = EditorGUILayout.Popup("Action", actionIndex, SkillActions);
-                    step.Action = SkillActions[actionIndex];
-                    step.ActorAlias = EditorGUILayout.TextField("ActorAlias", step.ActorAlias);
+                    var actionLabels = new[] { actionIndex < 0 ? $"未预设：{step.Action}" : "选择动作" }
+                        .Concat(SkillActions.Select(LocalAction)).ToArray();
+                    var nextAction = EditorGUILayout.Popup("输入命令", actionIndex + 1, actionLabels) - 1;
+                    if (nextAction >= 0 && nextAction != actionIndex) step.Action = SkillActions[nextAction];
+                    EditorGUI.BeginChangeCheck();
+                    var actorAlias = EditorGUILayout.TextField("执行者别名", step.ActorAlias ?? string.Empty);
+                    if (EditorGUI.EndChangeCheck()) step.ActorAlias = actorAlias;
                     if (step.Action == "move_direction")
                     {
-                        var direction = step.Direction.GetValueOrDefault();
-                        var value = EditorGUILayout.Vector2Field("Direction (X/Z)", new Vector2((float)direction.X, (float)direction.Z));
-                        step.Direction = new AbilityKit.Scenario.TestVector3(value.x, 0, value.y);
+                        step.Direction = DrawOptionalScenarioVector("移动方向", step.Direction);
                     }
-                    else
+                    else if (step.Action != "wait")
                     {
-                        step.TargetAlias = EditorGUILayout.TextField("TargetAlias", step.TargetAlias);
-                        step.Slot = EditorGUILayout.IntField("Slot", step.Slot);
+                        EditorGUI.BeginChangeCheck();
+                        var targetAlias = EditorGUILayout.TextField("目标别名", step.TargetAlias ?? string.Empty);
+                        if (EditorGUI.EndChangeCheck()) step.TargetAlias = targetAlias;
+                        if (step.Action != "move_to") step.Slot = EditorGUILayout.IntField("技能槽位", step.Slot);
+                        step.Position = DrawOptionalScenarioVector("目标位置", step.Position);
+                        if (step.Action != "move_to") step.Direction = DrawOptionalScenarioVector("瞄准方向", step.Direction);
                     }
                     return;
                 case WaitBlock wait:
-                    wait.AtMs = EditorGUILayout.IntField("AtMs", wait.AtMs);
-                    wait.DurationMs = EditorGUILayout.IntField("DurationMs", wait.DurationMs);
+                    wait.AtMs = EditorGUILayout.IntField("触发时间（ms）", wait.AtMs);
+                    wait.DurationMs = EditorGUILayout.IntField("等待时长（ms）", wait.DurationMs);
                     return;
                 case MoveToBlock move:
-                    move.AtMs = EditorGUILayout.IntField("AtMs", move.AtMs);
-                    move.ActorAlias = EditorGUILayout.TextField("ActorAlias", move.ActorAlias);
+                    move.AtMs = EditorGUILayout.IntField("触发时间（ms）", move.AtMs);
+                    move.ActorAlias = EditorGUILayout.TextField("执行者别名", move.ActorAlias);
+                    move.Position = DrawOptionalScenarioVector("目的地", move.Position);
                     return;
                 case PlaceObstacleBlock obstacle:
-                    obstacle.Id = EditorGUILayout.TextField("Id", obstacle.Id);
-                    obstacle.Shape = EditorGUILayout.TextField("Shape", obstacle.Shape);
+                    obstacle.ObstacleId = EditorGUILayout.TextField("障碍标识", obstacle.ObstacleId);
+                    obstacle.Shape = EditorGUILayout.TextField("形状", obstacle.Shape);
+                    obstacle.CollisionProfileId = EditorGUILayout.TextField("碰撞配置", obstacle.CollisionProfileId);
+                    obstacle.Position = DrawScenarioVector("位置", obstacle.Position);
+                    obstacle.Size = DrawScenarioVector("尺寸", obstacle.Size);
                     return;
                 case BattleCompositeBlock composite:
                     EditorGUILayout.LabelField($"复合积木（{composite.Children.Count} 个子积木）");
@@ -533,6 +400,46 @@ namespace AbilityKit.BattleScenario.Editor
                 else if (value is bool b) prop.SetValue(block, EditorGUILayout.Toggle(prop.Name, b));
                 else if (value is Enum en) prop.SetValue(block, EditorGUILayout.EnumPopup(prop.Name, en));
             }
+        }
+
+        private static void DrawWorkspaceCommand(CommandBlock command)
+        {
+            EditorGUILayout.LabelField("命令与路由", EditorStyles.boldLabel);
+            command.Name = EditorGUILayout.TextField("命令名", command.Name);
+            command.AtMs = EditorGUILayout.IntField("触发时间（ms）", command.AtMs);
+            EditorGUI.BeginChangeCheck();
+            var actor = EditorGUILayout.TextField("执行者别名（可选）", command.ActorAlias ?? string.Empty);
+            if (EditorGUI.EndChangeCheck()) command.ActorAlias = actor;
+            EditorGUI.BeginChangeCheck();
+            var target = EditorGUILayout.TextField("目标别名（可选）", command.TargetAlias ?? string.Empty);
+            if (EditorGUI.EndChangeCheck()) command.TargetAlias = target;
+            if (command.Parameters.Count == 0) return;
+
+            GUILayout.Space(6f);
+            EditorGUILayout.LabelField("已有命令参数", EditorStyles.boldLabel);
+            Dictionary<string, string>? changes = null;
+            foreach (var parameter in command.Parameters)
+            {
+                EditorGUI.BeginChangeCheck();
+                var value = EditorGUILayout.DelayedTextField(parameter.Key, parameter.Value);
+                if (!EditorGUI.EndChangeCheck()) continue;
+                changes ??= new Dictionary<string, string>(command.Parameters);
+                changes[parameter.Key] = value;
+            }
+            if (changes != null) command.Parameters = changes;
+        }
+
+        internal static TestVector3? DrawOptionalScenarioVector(string label, TestVector3? value)
+        {
+            if (!EditorGUILayout.ToggleLeft(label + "（显式指定）", value.HasValue)) return null;
+            return DrawScenarioVector(label, value.GetValueOrDefault());
+        }
+
+        private static TestVector3 DrawScenarioVector(string label, TestVector3 value)
+        {
+            EditorGUI.BeginChangeCheck();
+            var edited = EditorGUILayout.Vector3Field(label, new Vector3((float)value.X, (float)value.Y, (float)value.Z));
+            return EditorGUI.EndChangeCheck() ? new TestVector3(edited.x, edited.y, edited.z) : value;
         }
 
         private static bool IsInitOnly(System.Reflection.PropertyInfo property)
@@ -558,22 +465,148 @@ namespace AbilityKit.BattleScenario.Editor
             return result.ToArray();
         }
 
-        private void DrawResult()
+        private void DrawResult(float width)
         {
-            EditorGUILayout.LabelField("结果", EditorStyles.boldLabel);
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.BeginVertical(GUILayout.Width(340));
-            _resultScroll = EditorGUILayout.BeginScrollView(_resultScroll, GUILayout.Height(170));
-            EditorGUILayout.TextArea(_result, GUILayout.ExpandHeight(true));
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.EndVertical();
+            var text = _showWorkspaceMessage ? _result : _workspaceReport;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                if (GUILayout.Button("‹ 返回编辑", EditorStyles.toolbarButton, GUILayout.Width(78f)))
+                {
+                    _workspacePage = _pageBeforeReport;
+                    RefreshResultView();
+                }
+                if (_showWorkspaceMessage)
+                {
+                    if (GUILayout.Button("查看执行报告", EditorStyles.toolbarButton, GUILayout.Width(90f)))
+                    {
+                        OpenWorkspaceReport();
+                        RefreshResultView();
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(_result) &&
+                    GUILayout.Button("最近操作", EditorStyles.toolbarButton, GUILayout.Width(74f)))
+                {
+                    OpenWorkspaceMessage();
+                    RefreshResultView();
+                }
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(text)))
+                    if (GUILayout.Button(_showWorkspaceMessage ? "复制消息" : "复制报告", EditorStyles.toolbarButton, GUILayout.Width(68f)))
+                        EditorGUIUtility.systemCopyBuffer = text;
+            }
+            if (_showWorkspaceMessage)
+                EditorGUILayout.LabelField("最近操作", EditorStyles.boldLabel);
+            else if (_reportKind != WorkspaceReportKind.None)
+            {
+                DrawWorkspaceReportOverview();
+                if (_traceNodes is { Count: > 0 }) DrawResultTabs();
+            }
+            if (_showResultTrace)
+            {
+                using var traceScroll = new EditorGUILayout.ScrollViewScope(_traceScroll);
+                _traceScroll = traceScroll.scrollPosition;
+                DrawTraceTree();
+                return;
+            }
+            using var resultScroll = new EditorGUILayout.ScrollViewScope(_resultScroll);
+            _resultScroll = resultScroll.scrollPosition;
+            if (string.IsNullOrWhiteSpace(text))
+                EditorGUILayout.HelpBox("先校验草稿，或保存用例后运行断言。", MessageType.Info);
+            else if (!_showWorkspaceMessage && _reportIssues.Count > 0)
+            {
+                EditorGUILayout.LabelField($"需处理的问题（{_reportIssues.Count}）", EditorStyles.boldLabel);
+                for (var index = 0; index < _reportIssues.Count; index++)
+                    DrawReportText($"{index + 1}. {_reportIssues[index]}", width);
+            }
+            else if (!_showWorkspaceMessage && _reportFailures.Count > 0)
+            {
+                DrawWorkspaceAssertionFailures(width);
+                var showRaw = EditorGUILayout.Foldout(_showRawAssertionReport, "原始报告（含其他判定）", true);
+                if (showRaw != _showRawAssertionReport)
+                {
+                    _showRawAssertionReport = showRaw;
+                    RefreshResultView();
+                }
+                if (_showRawAssertionReport) DrawReportText(text, width);
+            }
+            else
+                DrawReportText(text, width);
+        }
 
-            EditorGUILayout.BeginVertical();
-            _traceScroll = EditorGUILayout.BeginScrollView(_traceScroll, GUILayout.Height(170));
-            DrawTraceTree();
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.EndHorizontal();
+        private void DrawWorkspaceAssertionFailures(float width)
+        {
+            EditorGUILayout.LabelField($"溯源断言问题（{_reportFailures.Count}）", EditorStyles.boldLabel);
+            foreach (var (failure, row) in _reportFailures)
+            {
+                using var card = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+                if (row != null)
+                    GUILayout.Label(row.SourceTitle, EditorStyles.wordWrappedMiniLabel);
+                DrawReportText("预期：" + failure.Expected, width - 12f);
+                EditorGUILayout.HelpBox(failure.Actual, MessageType.Warning);
+                if (row == null) continue;
+                using var actions = new EditorGUILayout.HorizontalScope();
+                using var disabled = new EditorGUI.DisabledScope(_displayReportStale || _reportDraft == null);
+                if (GUILayout.Button("定位原断言 ↗", EditorStyles.miniButton, GUILayout.Width(108f)))
+                {
+                    if (!TryLocateReportAssertion(row)) _displayReportStale = true;
+                    RefreshResultView();
+                }
+            }
+        }
+
+        private static void DrawReportText(string text, float width) =>
+            EditorGUILayout.SelectableLabel(text, EditorStyles.wordWrappedLabel,
+                GUILayout.MinHeight(EditorStyles.wordWrappedLabel.CalcHeight(new GUIContent(text), Mathf.Max(200, width - 28f)) + 12));
+
+        private void DrawWorkspaceReportOverview()
+        {
+            var source = _reportKind switch
+            {
+                WorkspaceReportKind.DraftValidation => "配置校验 · 编辑中的草稿",
+                WorkspaceReportKind.SavedAssertions => "运行断言 · 已保存用例",
+                _ => "批量运行 · 目录内的用例"
+            };
+            var (verdict, severity, next) = _reportOutcome switch
+            {
+                WorkspaceReportOutcome.Passed when _reportKind == WorkspaceReportKind.DraftValidation =>
+                    ("配置校验通过", MessageType.Info, "只检查了配置，未运行战斗。"),
+                WorkspaceReportOutcome.Passed => ("断言通过", MessageType.Info, ""),
+                WorkspaceReportOutcome.InvalidConfiguration => ("配置校验未通过", MessageType.Warning, "请根据下方问题修改配置；本次未运行战斗。"),
+                WorkspaceReportOutcome.AssertionsFailed => ("断言未通过", MessageType.Warning, "用例已执行，请核对报告中的预期与实际；可查看本次采集的溯源。"),
+                WorkspaceReportOutcome.ExecutionError => ("运行异常", MessageType.Error, "未得到有效的执行判定；请先检查下方错误。"),
+                _ => ("批量运行结束", MessageType.Info, "各用例是否通过以下方报告为准。")
+            };
+            using var card = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+            EditorGUILayout.LabelField(source + (string.IsNullOrWhiteSpace(_reportCaseTitle) ? string.Empty : " · " + _reportCaseTitle), EditorStyles.wordWrappedMiniLabel);
+            if (_reportOutcome == WorkspaceReportOutcome.AssertionsFailed && !(_traceNodes is { Count: > 0 }))
+                next = "用例已执行，请核对报告中的预期与实际；本次没有可展示的溯源。";
+            EditorGUILayout.HelpBox(string.IsNullOrEmpty(next) ? verdict : verdict + "：" + next, severity);
+            if (_displayReportStale && _reportDraft != null)
+                EditorGUILayout.HelpBox("这是旧报告，当前草稿已有修改。请重新校验，或保存后重新运行断言。", MessageType.Warning);
+            if (_reportOutcome == WorkspaceReportOutcome.AssertionsFailed)
+            {
+                using var actions = new EditorGUILayout.HorizontalScope();
+                if (GUILayout.Button("检查验收断言 ↗", EditorStyles.miniButton, GUILayout.Width(120f)))
+                {
+                    _workspacePage = WorkspacePage.Assertions;
+                    RefreshResultView();
+                }
+            }
+        }
+
+        private void RefreshResultView()
+        {
+            GUI.FocusControl(null);
+            Repaint();
+            GUIUtility.ExitGUI();
+        }
+
+        private void DrawResultTabs()
+        {
+            var trace = GUILayout.Toolbar(_showResultTrace ? 1 : 0, ResultTabs, EditorStyles.toolbarButton) == 1;
+            if (trace == _showResultTrace) return;
+            _showResultTrace = trace;
+            RefreshResultView();
         }
 
         private void DrawTraceTree()
@@ -619,62 +652,101 @@ namespace AbilityKit.BattleScenario.Editor
             EditorGUI.indentLevel = 0;
         }
 
-        private void ValidateCurrent()
+        internal void ValidateCurrent()
         {
             _traceNodes = null;
+            _traceFoldouts.Clear();
             try
             {
                 var scenario = CompileCurrent();
-                var errors = TestScenarioValidator.Validate(scenario);
-                _result = errors.Count == 0
-                    ? FormatScenario(scenario)
-                    : "校验失败：\n" + string.Join("\n", errors);
+                var errors = ValidateCompiledScenario(scenario);
+                if (errors.Count == 0)
+                {
+                    _result = "草稿校验通过";
+                    PublishWorkspaceReport(_result + "\n\n" + FormatScenario(scenario), WorkspaceReportKind.DraftValidation,
+                        WorkspaceReportOutcome.Passed, open: false);
+                }
+                else
+                {
+                    _result = "草稿校验未通过";
+                    PublishWorkspaceReport(_result + "\n\n" + string.Join("\n", errors), WorkspaceReportKind.DraftValidation,
+                        WorkspaceReportOutcome.InvalidConfiguration, open: true, issues: errors);
+                }
             }
             catch (Exception ex)
             {
-                _result = "校验异常：" + ex.Message;
+                _result = "草稿校验未通过";
+                PublishWorkspaceReport(_result + "\n\n" + ex.Message, WorkspaceReportKind.DraftValidation,
+                    WorkspaceReportOutcome.InvalidConfiguration, open: true, issues: new[] { ex.Message });
             }
         }
 
         internal void RunSavedAssertions()
         {
-            _traceNodes = null;
-            TestScenario scenario;
+            string path;
             try
             {
-                if (!TryGetSavedCasePath(out var path)) return;
-                scenario = BattleScenarioCompiler.CompileFile(path);
+                if (!TryGetSavedCasePath(out path))
+                {
+                    OpenWorkspaceMessage();
+                    return;
+                }
             }
             catch (Exception ex)
             {
-                _result = "编译异常：" + ex.Message;
+                _result = "无法读取已保存用例：" + ex.Message;
+                OpenWorkspaceMessage();
                 return;
             }
 
-            var errors = TestScenarioValidator.Validate(scenario);
-            if (errors.Count > 0)
-            {
-                _result = "编译校验失败：\n" + string.Join("\n", errors);
-                return;
-            }
-
-            var runner = BattleScenarioRunnerRegistry.Runner;
-            if (runner == null)
-            {
-                _result = "项目未注册断言运行器。";
-                return;
-            }
-
+            _traceNodes = null;
+            _traceFoldouts.Clear();
+            var outcome = WorkspaceReportOutcome.ExecutionError;
+            IReadOnlyList<string>? issues = null;
+            IReadOnlyList<BattleScenarioAssertionFailure>? failures = null;
             try
             {
+                TestScenario scenario;
+                IReadOnlyList<string> errors;
+                try
+                {
+                    scenario = BattleScenarioCompiler.CompileFile(path);
+                    errors = ValidateCompiledScenario(scenario);
+                }
+                catch (Exception error)
+                {
+                    outcome = WorkspaceReportOutcome.InvalidConfiguration;
+                    issues = new[] { error.Message };
+                    _result = "编译校验失败：\n" + error.Message;
+                    return;
+                }
+                if (errors.Count > 0)
+                {
+                    outcome = WorkspaceReportOutcome.InvalidConfiguration;
+                    issues = errors;
+                    _result = "编译校验失败：\n" + string.Join("\n", errors);
+                    return;
+                }
+                var runner = BattleScenarioRunnerRegistry.Runner;
+                if (runner == null)
+                {
+                    _result = "项目未注册断言运行器。";
+                    return;
+                }
                 var runResult = runner.Run(scenario);
-                _result = (runResult.Passed ? "[通过] " : "[未通过] ") + runResult.Summary;
+                outcome = runResult.Passed ? WorkspaceReportOutcome.Passed : WorkspaceReportOutcome.AssertionsFailed;
+                _result = (runResult.Passed ? "断言通过" : "断言未通过") + " · " + FocusCaseTitle + "\n\n" + runResult.Summary;
                 _traceNodes = runResult.Trace;
+                if (!runResult.Passed) failures = runResult.AssertionFailures;
             }
             catch (Exception ex)
             {
                 _result = "运行异常：" + ex.Message;
                 _traceNodes = null;
+            }
+            finally
+            {
+                PublishWorkspaceReport(_result, WorkspaceReportKind.SavedAssertions, outcome, open: true, issues: issues, failures: failures);
             }
         }
 
@@ -684,7 +756,7 @@ namespace AbilityKit.BattleScenario.Editor
             if (batchRunner == null)
             {
                 _result = "未注册 IBattleScenarioBatchRunner（项目在编辑器里注册自己的批量运行器，如 MobaBattleScenarioRunner）。";
-                _traceNodes = null;
+                OpenWorkspaceMessage();
                 return;
             }
 
@@ -697,6 +769,8 @@ namespace AbilityKit.BattleScenario.Editor
             }
 
             _traceNodes = null;
+            _traceFoldouts.Clear();
+            var outcome = WorkspaceReportOutcome.Completed;
             try
             {
                 _result = "批量运行: " + directory + "\n\n" + batchRunner.RunDirectory(directory);
@@ -704,7 +778,9 @@ namespace AbilityKit.BattleScenario.Editor
             catch (Exception ex)
             {
                 _result = "批量运行异常：" + ex.Message;
+                outcome = WorkspaceReportOutcome.ExecutionError;
             }
+            PublishWorkspaceReport(_result, WorkspaceReportKind.Batch, outcome, open: true);
         }
 
         private void SaveAsTemplate()
@@ -735,56 +811,128 @@ namespace AbilityKit.BattleScenario.Editor
             dialog.ShowUtility();
         }
 
+        private void OpenAcceptanceTemplates()
+        {
+            var dialog = CreateInstance<AcceptanceTemplateDialog>();
+            dialog.titleContent = new GUIContent("从验收模板新建用例");
+            dialog.minSize = new Vector2(430, 240);
+            dialog.Templates = BattleScenarioEditorIntegration.AcceptanceTemplates.ToArray();
+            dialog.OnCreate = CreateAcceptanceDraft;
+            dialog.ShowUtility();
+        }
+
+        internal void CreateAcceptanceDraft(BattleScenarioAcceptanceTemplate template)
+        {
+            var draft = CompileDslDraft(template.Dsl, template.ResolveScenePath());
+            draft.Document.DisplayName = template.Title;
+            var developerMode = _developerMode;
+            PushUndo();
+            LoadDocument(draft.Document, string.Empty, draft.ScenePath, draft.Scene);
+            _developerMode = developerMode;
+            _traceNodes = null;
+            _result = "已生成验收草稿：" + template.Title;
+            Repaint();
+        }
+
         private void ParseDsl()
         {
+            RefreshSceneLibrary();
             var dialog = CreateInstance<DslDialog>();
-            dialog.OnParse = text =>
+            dialog.titleContent = new GUIContent("DSL → 战斗预设");
+            dialog.minSize = new Vector2(580, 440);
+            dialog.ScenePaths = _sceneLibrary.Select(item => item.Path).ToArray();
+            dialog.SceneOptions = new[] { "使用文本内场景 / 自包含环境" }.Concat(_sceneLibrary.Select(item => item.Label)).ToArray();
+            dialog.OnValidate = (text, scene) => ScenarioCodec.Serialize(CompileDslDraft(text, scene).Scenario);
+            dialog.OnImport = (text, scene) =>
             {
-                try
-                {
-                    var document = BattleScenarioRunnerRegistry.DocumentDslParser(_caseId, text);
-                    PushUndo();
-                    _caseId = document.CaseId;
-                    _displayName = document.DisplayName;
-                    _executionProfileId = document.ExecutionProfileId;
-                    _scenarioRef = document.ScenarioRef;
-                    _tags.Clear();
-                    _tags.AddRange(document.Tags);
-                    _scenePath = string.Empty;
-                    _sceneId = string.Empty;
-                    _sceneDisplayName = string.Empty;
-                    _casePath = string.Empty;
-                    _authoring.Clear();
-                    LoadSections(document.Sections.HasBlocks
-                        ? document.Sections
-                        : BattleScenarioSections.FromBlocks(document.Blocks));
-                    _traceNodes = null;
-                    _result = "已从 DSL 解析 " + document.GetOrderedBlocks().Count + " 个积木";
-                }
-                catch (Exception ex)
-                {
-                    _result = "DSL 解析失败：" + ex.Message;
-                }
+                var draft = CompileDslDraft(text, scene);
+                PushUndo();
+                LoadDocument(draft.Document, string.Empty, draft.ScenePath, draft.Scene);
+                _traceNodes = null;
+                _result = "已导入 DSL 草稿";
+            };
+            dialog.OnSave = (text, scene) =>
+            {
+                var draft = CompileDslDraft(text, scene);
+                var path = EditorUtility.SaveFilePanel("另存为战斗预设", CaseSaveDirectory(_casePath), draft.Document.CaseId, "battlescenario");
+                if (string.IsNullOrEmpty(path)) return false;
+                SaveDslPreset(draft.Document, draft.ScenePath, path);
+                SelectCase(path);
+                return true;
             };
             dialog.ShowUtility();
         }
 
-        private void SaveCase()
+        internal (BattleScenarioDocument Document, string ScenePath, BattleSceneDocument? Scene, TestScenario Scenario)
+            CompileDslDraft(string text, string? selectedScene = null)
         {
-            if (!string.IsNullOrWhiteSpace(_scenarioRef) && _setup.Count != 0 && string.IsNullOrEmpty(_scenePath))
+            var document = BattleScenarioRunnerRegistry.DocumentDslParser(_caseId, text);
+            if (!string.IsNullOrEmpty(selectedScene) && !string.IsNullOrWhiteSpace(document.ScenarioRef))
+                throw new InvalidOperationException("场景只能从下拉框或 DSL 的 scene 语句中选择一次。");
+
+            var ownerPath = string.IsNullOrEmpty(_casePath) ? Path.Combine(_caseDirectory, "dsl-draft.battlescenario") : _casePath;
+            var sceneRef = selectedScene ?? document.ScenarioRef;
+            var scenePath = string.IsNullOrWhiteSpace(sceneRef) ? string.Empty : BattleScenarioCodec.ResolveScenePath(ownerPath, sceneRef);
+            var scene = scenePath.Length == 0 ? null : BattleScenarioCodec.LoadScene(scenePath);
+            document.ScenarioRef = scenePath.Length == 0 ? string.Empty : MakeRelativeAssetReference(ownerPath, scenePath);
+            var scenario = BattleScenarioCompiler.Compile(document, _ => scene!);
+            var errors = ValidateCompiledScenario(scenario);
+            if (errors.Count != 0) throw new InvalidOperationException(string.Join("\n", errors));
+            return (document, scenePath, scene, scenario);
+        }
+
+        internal static IReadOnlyList<string> ValidateCompiledScenario(TestScenario scenario)
+        {
+            var errors = TestScenarioValidator.Validate(scenario);
+            if (errors.Count != 0) return errors;
+            return BattleScenarioEditorIntegration.ValidateProjectScenario?.Invoke(scenario) ?? Array.Empty<string>();
+        }
+
+        internal static void SaveDslPreset(BattleScenarioDocument document, string scenePath, string path)
+        {
+            document.ScenarioRef = scenePath.Length == 0 ? string.Empty : MakeRelativeAssetReference(path, scenePath);
+            BattleScenarioDocumentValidator.ThrowIfInvalid(document);
+            EditorAtomicFileWriter.WriteAllText(path, BattleScenarioCodec.Serialize(document));
+        }
+
+        private void SaveCase(bool saveAs = false)
+        {
+            var path = _casePath;
+            if (saveAs || string.IsNullOrEmpty(path))
             {
-                _result = "当前 Setup 尚未绑定场景资产，请先保存或加载场景。";
-                return;
+                var directory = CaseSaveDirectory(path);
+                var name = string.IsNullOrEmpty(path) ? _caseId : Path.GetFileNameWithoutExtension(path);
+                path = EditorUtility.SaveFilePanel("保存战斗测试用例", directory, name, "battlescenario");
             }
-            if (!string.IsNullOrWhiteSpace(_scenarioRef) && _setup.Count != 0 && !SceneSetupMatchesFile())
-            {
-                _result = "当前 Setup 包含尚未保存的场景修改，请先保存场景。";
-                return;
-            }
-            var path = EditorUtility.SaveFilePanel("保存战斗测试用例", _caseDirectory, _caseId + ".battlescenario", "battlescenario");
-            if (string.IsNullOrEmpty(path)) return;
+            if (!string.IsNullOrEmpty(path)) TrySaveCaseToPath(path);
+        }
+
+        private string CaseSaveDirectory(string path) => Directory.Exists(_caseGroupDirectory) ? _caseGroupDirectory :
+            string.IsNullOrEmpty(path) ? _caseDirectory : Path.GetDirectoryName(path) ?? _caseDirectory;
+
+        internal bool TrySaveCaseToPath(string path)
+        {
             try
             {
+                path = Path.GetFullPath(path);
+                if (!string.IsNullOrEmpty(_casePath) && PathsEqual(path, _casePath) && !FileMatchesSavedText(path, _savedCaseSource))
+                {
+                    _result = "磁盘上的用例已变化或已删除。请另存草稿，或重新加载用例。";
+                    OpenWorkspaceMessage();
+                    return false;
+                }
+                if (!string.IsNullOrWhiteSpace(_scenarioRef) && _setup.Count != 0 && string.IsNullOrEmpty(_scenePath))
+                {
+                    _result = "当前环境尚未绑定场景资产，请先保存或加载场景。";
+                    OpenWorkspaceMessage();
+                    return false;
+                }
+                if (!string.IsNullOrWhiteSpace(_scenarioRef) && !string.IsNullOrEmpty(_scenePath) && !SceneSetupMatchesFile())
+                {
+                    _result = "引用场景有尚未保存的修改，请先保存场景。";
+                    OpenWorkspaceMessage();
+                    return false;
+                }
                 var document = CreateCaseDocument();
                 if (!string.IsNullOrEmpty(_scenePath)) document.ScenarioRef = MakeRelativeAssetReference(path, _scenePath);
                 BattleScenarioDocumentValidator.ThrowIfInvalid(document);
@@ -798,10 +946,13 @@ namespace AbilityKit.BattleScenario.Editor
                 RememberSavedCase(source, scenePath, sceneSource);
                 RefreshCaseLibrary();
                 _result = "已保存: " + path;
+                return true;
             }
             catch (Exception error)
             {
                 _result = "保存失败：" + error.Message;
+                OpenWorkspaceMessage();
+                return false;
             }
         }
 
@@ -932,24 +1083,6 @@ namespace AbilityKit.BattleScenario.Editor
             _ => _setup,
         };
 
-        /// <summary>把调色板模板加入流程：复合积木（宏）递归展开成子积木；原子积木克隆后按 Section 落入对应区块。</summary>
-        private void AddTemplate(BattleBlock template)
-        {
-            if (!_developerMode || _authoring.Count != 0)
-            {
-                _authoring.Add(BattleScenarioCodec.CloneBlock(template));
-            }
-            else if (template is BattleCompositeBlock composite)
-            {
-                foreach (var child in composite.Children)
-                    AddTemplate(child);
-            }
-            else
-            {
-                ListFor(template.Clone()).Add(template.Clone());
-            }
-        }
-
         private void LoadBlocks(IEnumerable<BattleBlock> blocks)
         {
             _settings.Clear();
@@ -1031,6 +1164,7 @@ namespace AbilityKit.BattleScenario.Editor
 
         private void LoadDocument(BattleScenarioDocument document, string ownerPath, string scenePath, BattleSceneDocument? scene)
         {
+            ResetWorkspaceBrowse();
             _caseId = document.CaseId;
             _displayName = document.DisplayName;
             _executionProfileId = document.ExecutionProfileId;
@@ -1159,25 +1293,94 @@ namespace AbilityKit.BattleScenario.Editor
             }
         }
 
+        /// <summary>
+        /// 让作者确认预设的场景、操作与预期；不要求输入 DSL 或配置 ID。
+        /// </summary>
+        private sealed class AcceptanceTemplateDialog : EditorWindow
+        {
+            internal BattleScenarioAcceptanceTemplate[] Templates = Array.Empty<BattleScenarioAcceptanceTemplate>();
+            internal Action<BattleScenarioAcceptanceTemplate>? OnCreate;
+            private int _selection;
+            private string _error = string.Empty;
+
+            private void OnGUI()
+            {
+                if (Templates.Length == 0 || OnCreate == null) return;
+                EditorGUI.BeginChangeCheck();
+                _selection = EditorGUILayout.Popup("验收模板", _selection, Templates.Select(template => template.Title).ToArray());
+                if (EditorGUI.EndChangeCheck()) _error = string.Empty;
+                var template = Templates[_selection];
+                DrawDetail("场景", template.Scene);
+                DrawDetail("操作", template.Input);
+                DrawDetail("预期结果", template.ExpectedResult);
+                EditorGUILayout.HelpBox("生成后可保存并运行断言，也可打开技能视口查看表现。当前草稿可撤销恢复。", MessageType.Info);
+                if (_error.Length > 0) EditorGUILayout.HelpBox(_error, MessageType.Error);
+                if (!GUILayout.Button("生成用例草稿")) return;
+                try
+                {
+                    OnCreate(template);
+                    Close();
+                }
+                catch (Exception error) { _error = error.Message; }
+            }
+
+            private static void DrawDetail(string label, string text)
+            {
+                EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(text, EditorStyles.wordWrappedLabel);
+            }
+        }
+
         /// <summary>「DSL」文本输入对话框：用一行行命令描述场景，解析成积木。</summary>
         private sealed class DslDialog : EditorWindow
         {
-            public string DslText = string.Empty;
-            public Action<string>? OnParse;
+            private string _dslText = string.Empty;
+            private string _expanded = string.Empty;
+            private string _error = string.Empty;
+            private Vector2 _scroll;
+            private int _sceneIndex;
+            internal string[] ScenePaths = Array.Empty<string>();
+            internal string[] SceneOptions = Array.Empty<string>();
+            internal Func<string, string?, string>? OnValidate;
+            internal Action<string, string?>? OnImport;
+            internal Func<string, string?, bool>? OnSave;
 
             private void OnGUI()
             {
                 EditorGUILayout.LabelField("DSL 场景描述", EditorStyles.boldLabel);
-                EditorGUILayout.HelpBox("每行一个命令：env / spawn / cast / wait / obstacle / assert…", MessageType.Info);
-                DslText = EditorGUILayout.TextArea(DslText, GUILayout.Height(220));
-                EditorGUILayout.BeginHorizontal();
-                if (GUILayout.Button("解析"))
+                EditorGUILayout.HelpBox("每行一个命令，先校验并查看展开，再导入草稿或另存为预设。", MessageType.Info);
+                EditorGUI.BeginChangeCheck();
+                _sceneIndex = EditorGUILayout.Popup("场景", _sceneIndex, SceneOptions);
+                _dslText = EditorGUILayout.TextArea(_dslText, GUILayout.Height(135));
+                if (EditorGUI.EndChangeCheck())
                 {
-                    OnParse?.Invoke(DslText);
-                    Close();
+                    _expanded = string.Empty;
+                    _error = string.Empty;
                 }
-                if (GUILayout.Button("取消")) Close();
-                EditorGUILayout.EndHorizontal();
+                var scene = _sceneIndex == 0 ? null : ScenePaths[_sceneIndex - 1];
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("校验并查看展开")) TryAction(() => _expanded = OnValidate?.Invoke(_dslText, scene) ?? string.Empty);
+                    using (new EditorGUI.DisabledScope(_expanded.Length == 0))
+                    {
+                        if (GUILayout.Button("导入草稿")) TryAction(() => { OnImport?.Invoke(_dslText, scene); Close(); });
+                        if (GUILayout.Button("另存为预设…")) TryAction(() => { if (OnSave?.Invoke(_dslText, scene) == true) Close(); });
+                    }
+                }
+                if (_error.Length > 0) EditorGUILayout.HelpBox(_error, MessageType.Error);
+                if (_expanded.Length == 0) return;
+                using (var scroll = new EditorGUILayout.ScrollViewScope(_scroll))
+                {
+                    _scroll = scroll.scrollPosition;
+                    EditorGUILayout.SelectableLabel(_expanded, EditorStyles.textArea,
+                        GUILayout.Height(EditorStyles.textArea.CalcHeight(new GUIContent(_expanded), Mathf.Max(200, position.width - 25))));
+                }
+            }
+
+            private void TryAction(Action action)
+            {
+                try { _error = string.Empty; action(); }
+                catch (Exception error) { _expanded = string.Empty; _error = error.Message; }
             }
         }
     }

@@ -18,21 +18,31 @@ namespace AbilityKit.EnvironmentModel
 /// </summary>
 public sealed class EnvironmentProfile
 {
-    /// <summary>唯一 Profile id，大小写不敏感。</summary>
+    /// <summary>
+    /// 唯一配置标识，比较时不区分大小写。
+    /// </summary>
     public string Id { get; init; } = string.Empty;
 
-    /// <summary>可选的基础 Profile，其取值/参数/原语会先合并（派生者覆盖）。</summary>
+    /// <summary>
+    /// 可选的基础配置；派生层覆盖同名取值及参数，原语从基础到派生依次追加。
+    /// </summary>
     public string? BaseProfileId { get; init; }
 
-    /// <summary>关注点 id → 取值。取值在解析时对照 Catalog 的关注点取值域做校验。</summary>
+    /// <summary>
+    /// 关注点标识到取值的映射；注册表校验取值域及同层重复键。不使用时传入空字典。
+    /// </summary>
     public IReadOnlyDictionary<string, string> Selections { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>自由参数（位置、等级、数值覆盖），原样透传给 binder。</summary>
+    /// <summary>
+    /// 透传给绑定器的自由参数，键在同一层内按不区分大小写的规则保持唯一。
+    /// </summary>
     public IReadOnlyDictionary<string, string> Parameters { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>显式的构建原语（载体中立，字段为不透明 token）。</summary>
+    /// <summary>
+    /// 由绑定器解释字段的显式构建原语；未声明原语时传入空列表。
+    /// </summary>
     public IReadOnlyList<EnvironmentPrimitive> Primitives { get; init; } = Array.Empty<EnvironmentPrimitive>();
 }
 }

@@ -968,18 +968,33 @@ namespace AbilityKit.Ability.Editor.Utilities
             string code,
             TriggerAuthoringDiagnosticSeverity severity,
             string path,
-            string message)
+            string message,
+            bool expandedNodePath = false)
         {
             Code = code;
             Severity = severity;
             Path = path;
             Message = message;
+            ExpandedNodePath = expandedNodePath;
         }
 
         public string Code { get; }
         public TriggerAuthoringDiagnosticSeverity Severity { get; }
         public string Path { get; }
         public string Message { get; }
+        internal bool ExpandedNodePath { get; }
+
+        internal TriggerAuthoringDiagnostic WithPath(string path) =>
+            new TriggerAuthoringDiagnostic(Code, Severity, path, Message, ExpandedNodePath);
+
+        internal static void MarkExpandedNodes(List<TriggerAuthoringDiagnostic> diagnostics, int start)
+        {
+            for (var index = start; index < diagnostics.Count; index++)
+            {
+                var item = diagnostics[index];
+                diagnostics[index] = new TriggerAuthoringDiagnostic(item.Code, item.Severity, item.Path, item.Message, true);
+            }
+        }
     }
 
     internal static class TriggerAuthoringValidator
@@ -1100,6 +1115,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                         TriggerNodeKind.Action,
                         out var expandedActions,
                         out _))
+                {
+                    var start = diagnostics.Count;
                     ValidateTriggerReferenceNode(
                         diagnostics,
                         module,
@@ -1110,6 +1127,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                         eventDefinition,
                         context.GlobalBlackboard,
                         context.Templates);
+                    TriggerAuthoringDiagnostic.MarkExpandedNodes(diagnostics, start);
+                }
             }
 
             return diagnostics;
@@ -1514,7 +1533,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         }
 
         private static void ValidateGroups(
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            List<TriggerAuthoringDiagnostic> diagnostics,
             TriggerAuthoringModuleData module,
             IReadOnlyList<TriggerNodeGroupData> groups,
             TriggerNodeKind kind,
@@ -1567,7 +1586,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         }
 
         private static void ValidateResolvedNode(
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            List<TriggerAuthoringDiagnostic> diagnostics,
             TriggerAuthoringModuleData module,
             TriggerNodeData node,
             TriggerNodeKind expectedKind,
@@ -1594,6 +1613,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 return;
             }
 
+            var start = diagnostics.Count;
             ValidateNode(
                 diagnostics,
                 expanded,
@@ -1617,6 +1637,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     globalBlackboard,
                     references);
             }
+            TriggerAuthoringDiagnostic.MarkExpandedNodes(diagnostics, start);
         }
 
         private static void ValidateReferenceShape(
@@ -1673,7 +1694,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         }
 
         private static void ValidateEmbeddedActionFlow(
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            List<TriggerAuthoringDiagnostic> diagnostics,
             TriggerAuthoringModuleData module,
             TriggerNodeData node,
             string path,

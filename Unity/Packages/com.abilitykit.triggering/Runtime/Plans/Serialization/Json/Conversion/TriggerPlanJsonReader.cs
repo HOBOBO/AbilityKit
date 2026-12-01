@@ -14,13 +14,14 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
 
         internal static TriggerPlanRecordStore<TriggerPlanJsonDatabase.Record> Read(
             string json, string sourceName, Func<TriggerCueDescriptor, ITriggerCue> createCue,
-            out TriggerPlanJsonDatabase.TriggerPlanDatabaseDto dto)
+            out TriggerPlanJsonDatabase.TriggerPlanDatabaseDto dto, out TriggerPlanJsonFormat format)
         {
             if (string.IsNullOrEmpty(json))
                 throw new InvalidOperationException($"Trigger plan json is empty: {sourceName ?? "<json>"}");
 
             var result = _parser.Parse(json, sourceName);
             dto = result.Dto;
+            format = result.Format;
             if (result.Success && dto != null)
                 return Read(dto, createCue);
 

@@ -19,9 +19,10 @@
 ## 文档与限制
 
 - [包内文档索引](Documentation~/README.md)与[使用指南](Documentation~/Usage.md)。
+- [查询能力与排序](Documentation~/Usage.md#查询能力与排序)、[Grid 候选截断](Documentation~/Usage.md#grid-候选截断)。
 - [变更记录](CHANGELOG.md)。
 - [历史开发说明](Document/CombatCollision碰撞抽象模块开发设计文档.md)。
 
-查询掩码实际只有 32 位，层号应限定为 0–31；层矩阵不自动参与查询。Grid 构造容量同时限制查询候选缓冲，超限可能漏检；DynamicAabbTree 工厂分支当前仍返回 Grid。详细限制见指南。
+查询掩码实际只有 32 位，层号应限定为 0–31；层矩阵不自动参与查询。Grid 构造容量限制过滤前的候选缓冲，超限可能漏检且不报告；`DynamicAabbTree` 工厂分支当前仍返回 Grid。详细限制见指南。
 
-> 核校状态：2026-11-25 对照当前 Runtime、.NET 镜像及限定测试核校；不代表跨平台确定性、性能或发布验收。
+> 核校状态：部分核校；2026-11-27 复核公共查询和生命周期。首次使用示例保留 2026-11-25 验收，不代表跨平台确定性、性能或发布验收。

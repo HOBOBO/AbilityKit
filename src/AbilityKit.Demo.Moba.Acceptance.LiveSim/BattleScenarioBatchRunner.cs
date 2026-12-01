@@ -27,7 +27,7 @@ public sealed class BattleScenarioCaseResult
     public int NetworkTraceCount { get; set; }
 }
 
-/// <summary>批量运行一个目录下的 .battlescenario：逐个 加载 → 编译 → headless 跑 → 汇总。</summary>
+/// <summary>批量运行当前目录和子目录的 .battlescenario：逐个加载、编译并在 Console 世界运行，最后汇总。</summary>
 public static class BattleScenarioBatchRunner
 {
     public static BattleScenarioBatchResult RunDirectory(string directory)
@@ -39,9 +39,8 @@ public static class BattleScenarioBatchRunner
         if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"流程目录不存在: {directory}");
 
         var result = new BattleScenarioBatchResult();
-        var files = Directory.GetFiles(directory, "*.battlescenario")
+        var files = BattleScenarioFiles.ListCases(directory)
             .Where(path => caseFiles == null || caseFiles.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase))
-            .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();
         if (caseFiles != null && caseFiles.Any(name => !files.Any(path =>
                 string.Equals(name, Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase))))
@@ -49,24 +48,7 @@ public static class BattleScenarioBatchRunner
         var caseIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in files)
         {
-            var run = new BattleScenarioCaseRun { Path = file, CaseId = Path.GetFileNameWithoutExtension(file) };
-            try
-            {
-                var doc = BattleScenarioCodec.Load(file);
-                run.CaseId = doc.CaseId;
-                if (publish != null && !caseIds.Add(doc.CaseId))
-                    throw new InvalidDataException($"重复的场景 ID：{doc.CaseId}");
-                run.Scenario = BattleScenarioCompiler.Compile(doc, reference =>
-                    BattleScenarioCodec.LoadScene(BattleScenarioCodec.ResolveScenePath(file, reference)));
-                run.Outcome = captureEvidence == true
-                    ? MobaBattleScenarioWorldRunner.RunDetailed(run.Scenario, null,
-                        snapshot => run.Snapshot = snapshot, error => run.EvidenceError = error.Message)
-                    : MobaBattleScenarioWorldRunner.RunDetailed(run.Scenario);
-            }
-            catch (Exception ex)
-            {
-                run.Error = ex.Message;
-            }
+            var run = RunFile(file, captureEvidence == true, caseIds);
 
             var outcome = run.Outcome;
             result.Cases.Add(new BattleScenarioCaseResult
@@ -84,6 +66,29 @@ public static class BattleScenarioBatchRunner
         result.Passed = result.Cases.Count(c => c.Passed);
         result.Failed = result.Total - result.Passed;
         return result;
+    }
+
+    internal static BattleScenarioCaseRun RunFile(string file, bool captureEvidence, HashSet<string>? uniqueCaseIds = null)
+    {
+        var run = new BattleScenarioCaseRun { Path = file, CaseId = Path.GetFileNameWithoutExtension(file) };
+        try
+        {
+            var doc = BattleScenarioCodec.Load(file);
+            run.CaseId = doc.CaseId;
+            if (uniqueCaseIds != null && !uniqueCaseIds.Add(doc.CaseId))
+                throw new InvalidDataException($"重复的场景 ID：{doc.CaseId}");
+            run.Scenario = BattleScenarioCompiler.Compile(doc, reference =>
+                BattleScenarioCodec.LoadScene(BattleScenarioCodec.ResolveScenePath(file, reference)));
+            run.Outcome = captureEvidence
+                ? MobaBattleScenarioWorldRunner.RunDetailed(run.Scenario, null,
+                    snapshot => run.Snapshot = snapshot, error => run.EvidenceError = error.Message)
+                : MobaBattleScenarioWorldRunner.RunDetailed(run.Scenario);
+        }
+        catch (Exception ex)
+        {
+            run.Error = ex.Message;
+        }
+        return run;
     }
 }
 

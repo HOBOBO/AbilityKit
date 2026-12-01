@@ -381,7 +381,8 @@ namespace AbilityKit.Game.Flow
                     _presentationSession = new PresentationSession<PresentationUnityHandle>(_presentationBackend);
                 return;
             }
-            _presentationBackend = new PresentationUnityBackend(transform, rateResolver: _presentationRateResolver);
+            _presentationBackend = new PresentationUnityBackend(transform,
+                new UnityPresentationAttachmentResolver(transform), rateResolver: _presentationRateResolver);
             _presentationSession = new PresentationSession<PresentationUnityHandle>(_presentationBackend);
         }
 

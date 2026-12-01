@@ -1,7 +1,8 @@
 # MOBA PlanActions DSL 与 Continuous Runtime 深潜
 
 > 文档类型：MOBA 项目应用组合深潜
-> 事实基线：2026-08-16
+> 核校状态：部分核校。2026-11-30 按当前工作区源码核对第 7 节的间隔过程、发射调度、施法 Run 和通用包装器；未运行宿主、测试或恢复链。
+> 其余章节保留 2026-08-16 基线，未随本批重新核校。
 >
 > 本文补充 MOBA 示例中还未单独展开的两条关键设计线：一条是 Trigger Plan Action 的 DSL/Schema/Module 体系，另一条是 Buff/Projectile/Passive 等 continuous runtime 的生命周期、视图化查询与上下文边界。它们共同决定了“配置动作如何被解析成强类型执行单元”，以及“持续行为如何在运行时被观测、诊断和复用”。
 
@@ -181,33 +182,28 @@ flowchart TD
 | 类型 | 特点 |
 |------|------|
 | `BuffContinuousRuntime` | Buff 生命周期外壳，支持 duration、interval effect、state sync、debug source、execution context provider |
-| `SkillPipelineContinuousRuntime` | 技能施法 pipeline 的生命周期标签外壳，pipeline 存活期间持有霸体等 continuous tag |
-| `MobaTriggerIntervalContinuousRuntime` | 固定持续时间/固定间隔触发器型过程，用于光环、被动 tick、脱战转化等稳定周期逻辑 |
-| `MobaPipelineContinuousRuntime<TCtx>` | pipeline-backed continuous 外壳，用于非固定时间、多阶段、条件等待、并行/重复阶段等复杂过程 |
-| `MobaProjectileLaunchContinuous` | 投射物发射持续过程；复杂多阶段发射可在内部组合 pipeline-backed sequence |
+| `SkillPipelineContinuousRuntime` | 施法阶段的标签与门控外壳，不持有或推进 Run |
+| `MobaTriggerIntervalContinuousRuntime` | 配置驱动的间隔触发过程，时长可选；周期分发与到期判断分开 |
+| `MobaPipelineContinuousRuntime<TCtx>` | 可接收已创建 Run 的通用包装器；当前仓库 C# 源码中未找到构造调用方 |
+| `MobaProjectileLaunchContinuous` | 启动发射并观察发射序列的完成条件；默认序列走 Projectile 帧调度 |
 
 ### 固定间隔与 Pipeline-backed 的边界
 
-`MobaTriggerIntervalContinuousRuntime` 和 `MobaPipelineContinuousRuntime<TCtx>` 是并列 runtime，不是继承替代关系。
+先按当前宿主的推进者辨认链路，再判断是否需要引入 Pipeline。间隔过程、发射序列和施法 Run 不是同一个执行器的不同配置。
 
-| 场景 | 推荐 runtime | 判断标准 |
-|------|--------------|----------|
-| 每 N 秒执行一组 trigger，直到固定 duration 或外部门控中断 | `MobaTriggerIntervalContinuousRuntime` | 时间点固定，行为不需要内部阶段状态 |
-| 引导直到松手、目标丢失、距离超限或条件满足 | `MobaPipelineContinuousRuntime<TCtx>` | 结束条件不是固定 duration，依赖 wait-until/condition |
-| 多阶段弹幕、预警后发射、阶段间并行/重复 | 领域 continuous + pipeline-backed sequence，或 `MobaPipelineContinuousRuntime<TCtx>` | 内部阶段需要 sequence/parallel/repeat/delay |
-| 位移、击退、牵引、冲刺 | motion domain runtime/manager；必要时外层接 continuous | 位移仲裁必须集中到 motion pipeline，不放进通用 continuous 执行器 |
+| 当前链路 | 创建与推进 | 暂停、中断与收尾 |
+| --- | --- | --- |
+| 固定间隔触发 | 被动通过 [`MobaTriggerIntervalContinuousService.UpsertProcess`](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Triggering/MobaTriggerIntervalContinuousService.cs) 申请或复用实例。`MobaContinuousManager` 先推进时长，再由间隔处理器扣减余额、派发触发器。 | 管理器跳过已暂停或本帧不准执行的实例；对未收到执行步长的过程不扣减时间。运行时到期先结束，因此到期帧不会再派发间隔计划；owner 收尾由服务结束过程并清理索引。详见[间隔计划装配](../../08-GameplayModules/11-ContinuousFrameworkDesign.md#71-与-triggering-包的协作)。 |
+| 默认投射物发射 | [`MobaProjectileService`](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/MobaProjectileService.cs) 创建 `MobaProjectileLaunchContinuous`，激活时启动发射。默认 [`RepeatProjectileLaunchSequence`](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/Launch/RepeatProjectileLaunchSequence.cs) 从下一逻辑帧安排一次或重复发射，由 [`ProjectileTickSystem`](../../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Systems/ProjectileTickSystem.cs) 驱动 Projectile 服务，不创建 Pipeline Run。 | 外壳的 Tick 只检查发射器是否已移除，或调度已结束、结束时间已到且无活动弹体。暂停外壳不会暂停独立 schedule；执行门控被拒绝时外壳请求中断。外壳结束后经 `StopLaunch` → `Sequence.Stop` 取消剩余调度、更新发射器状态，不直接销毁已发射弹体。 |
+| 施法阶段 | [`SkillPipelineRunner`](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Skills/Pipeline/SkillPipelineRunner.cs) 启动 PreCast/Cast Run 并在 `Step` 推进；`SkillPipelineContinuousRuntime` 只参与标签投影和执行门控。 | 门控不通过时 Runner 跳过本次推进，不等同于调用 Run 的 `Pause()`。外壳终止或目标丢失策略要求取消时，Runner 中断 Run，再收尾业务上下文。PreCast 完成后衔接 Cast；终态由 Run 走框架清理、Runner 走领域收尾，其中已注册的 Context cleanup 会请求结束外壳。 |
 
-`MobaPipelineContinuousRuntime<TCtx>` 的职责只到三件事：
+[`MobaPipelineContinuousRuntime<TCtx>`](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Runtime/MobaPipelineContinuousRuntime.cs) 是另一种组合方式，不是上述链路的默认入口。构造器接收已有的 `IAbilityPipelineRun<TCtx>`，不创建阶段或启动 Run。成功激活并由管理器推进后，`TickManaged` 调用 `Run.Tick`，把 `Completed` / `Failed` 映射成外壳的完成 / 中断；暂停与恢复分别转发给 Run。
 
-- 把 `IAbilityPipelineRun<TCtx>` 纳入 `IContinuousManager` 的生命周期、暂停、恢复、中断和查询；
-- 让 pipeline 存活期间能携带 continuous tag、modifier 和 context source；
-- pipeline completed 时结束 continuous，continuous interrupted 时 interrupt pipeline。
-
-它不负责解释具体 pipeline 配置，也不直接执行 gameplay action。阶段构建仍属于技能、投射物、被动或其他领域服务；通用 continuous 只提供外壳协议。
+要区分 **Run 先终止**与**外壳先结束**：外壳收到非 `Completed` 的结束原因且 Run 仍在执行时调用 `Interrupt()`；外壳被提前按 `Completed` 结束时只调用 `Cancel()`。后者只记取消标志，须下一次 `Tick` 才走失败收尾，而终止后的外壳不会再获管理器推进。包装器没有额外调用 `Release()`，也未提供负责兜底的 `Dispose()`；若接入方允许这条提前结束路径，必须明确谁继续处理 Run 终态，不能把外壳注销当作 Run 已清理。通用 Run 契约见[包内使用指南](../../../../Unity/Packages/com.abilitykit.pipeline/Documentation~/Usage.md#停止-run)。
 
 ### 维护规则
 
-- 不要把 `MobaTriggerIntervalContinuousRuntime` 扩成支持条件、阶段、并行和领域动作的万能 runtime；这类需求应新建 pipeline-backed 或领域 runtime。
+- 不要把间隔过程扩成阶段编排器。条件等待、并行或重复阶段可以由领域流程编排；若考虑在发射序列内组合 Pipeline，先明确 Run 的时钟、阶段与资源所有者。当前默认发射序列未采用这种组合，扩展接口存在不代表已接入或已获机制批准。
 - 不要让 motion/displacement 直接由通用 continuous 推 transform；位移源必须进入 motion pipeline 做优先级、叠加、覆盖和最终位移仲裁。
 - pipeline-backed continuous 的 tag/modifier 生命周期以 outer continuous 为准，阶段内部不要再独立决定 tag 清理。
 - 只有当流程需要被 query、debug、tag rule、modifier projection 或 interruption 统一治理时，才需要包一层 continuous。
@@ -339,4 +335,4 @@ MOBA 的 continuous runtime 与 context 设计很强调边界来源：
 
 ActionSchema、Continuous manager 和 Pipeline-backed continuous 是可复用机制；动作名字、参数兼容别名、属性来源策略、区域注册、MOBA runtime view 与 context lineage 都是项目应用层。不同游戏几乎必然拥有不同 DSL 和 continuous 组合，因此这里应保持高接入度参考，而不是框架默认动作全集。
 
-*文档版本：v3.0 | 最后更新：2026-08-16*
+*文档版本：v3.0 | 历史正文基线：2026-08-16；第 7 节核校范围见文首。*

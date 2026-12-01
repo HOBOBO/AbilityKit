@@ -94,6 +94,17 @@ namespace AbilityKit.Game.Flow
 
         internal BattleContext Context => _context;
         internal BattleLocalInputQueue LocalInputQueue { get; } = new BattleLocalInputQueue();
+        internal bool UsesHostedStateSyncHud { get; private set; }
+
+        /// <summary>
+        /// 本地状态同步宿主独占 HUD 消费；切换路由时不转交上一条路由积压的手势。
+        /// </summary>
+        internal void SetHostedStateSyncHud(bool enabled)
+        {
+            if (UsesHostedStateSyncHud == enabled) return;
+            _hudInput.Reset();
+            UsesHostedStateSyncHud = enabled;
+        }
 
         internal void Bind(BattleContext context)
         {
@@ -113,6 +124,7 @@ namespace AbilityKit.Game.Flow
             _context = null;
             _actorResolver = null;
             _aimProjection = null;
+            UsesHostedStateSyncHud = false;
             ResetTransientState();
         }
 

@@ -9,6 +9,46 @@ namespace AbilityKit.Compute.UnityJobs.Tests
 {
     public sealed class UnityJobPlanTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Add_RejectsForeignOrDefaultDependency(bool useDefaultId)
+        {
+            var builder = new UnityJobPlanBuilder();
+            var root = builder.Add("root");
+            var foreign = new UnityJobPlanBuilder().Add("foreign");
+            var invalid = useDefaultId ? default(UnityJobNodeId) : foreign;
+
+            Assert.Throws<ArgumentException>(() => builder.Add("invalid", invalid));
+            builder.Add("valid", root);
+            Assert.That(builder.Build().NodeCount, Is.EqualTo(2));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Schedule_RejectsForeignOrDefaultNodeWithoutRecordingIt(bool useDefaultId)
+        {
+            var builder = new UnityJobPlanBuilder();
+            var root = builder.Add("root");
+            var plan = builder.Build();
+            var foreign = new UnityJobPlanBuilder().Add("foreign");
+            var invalid = useDefaultId ? default(UnityJobNodeId) : foreign;
+
+            plan.BeginSchedule();
+            try
+            {
+                Assert.Throws<ArgumentException>(() => plan.GetDependency(invalid));
+                Assert.Throws<ArgumentException>(() => plan.Record(invalid, default));
+                Assert.That(plan.IsInFlight, Is.False);
+
+                plan.Record(root, plan.GetDependency(root));
+                plan.EndSchedule();
+            }
+            finally
+            {
+                plan.Complete();
+            }
+        }
+
         [Test]
         public void Schedule_HonorsFanOutAndFanInDependencies()
         {
@@ -88,6 +128,34 @@ namespace AbilityKit.Compute.UnityJobs.Tests
             plan.Complete();
         }
 
+        [Test]
+        public void Complete_EmptyPlanStillCompletesInputDependency()
+        {
+            using (var value = new NativeArray<int>(1, Allocator.TempJob))
+            {
+                var plan = new UnityJobPlanBuilder().Build();
+                var upstream = new WriteJob { Value = value, Number = 17 }.Schedule();
+                try
+                {
+                    plan.BeginSchedule(upstream);
+                    plan.EndSchedule();
+
+                    Assert.That(plan.IsScheduling, Is.False);
+                    Assert.That(plan.IsInFlight, Is.True);
+
+                    plan.Complete();
+
+                    Assert.That(value[0], Is.EqualTo(17));
+                    Assert.That(plan.IsInFlight, Is.False);
+                    Assert.That(plan.IsCompleted, Is.True);
+                }
+                finally
+                {
+                    upstream.Complete();
+                }
+            }
+        }
+
         private struct WriteJob : IJob
         {
             public NativeArray<int> Value;
@@ -124,35 +192,4 @@ namespace AbilityKit.Compute.UnityJobs.Tests
         }
     }
 
-    public sealed class UnityComputeBufferTests
-    {
-        [Test]
-        public void EnsureCapacity_ReusesGrowsAndRejectsAccessAfterDispose()
-        {
-            var buffer = new UnityComputeBuffer<int>();
-            try
-            {
-                Assert.That(buffer.IsCreated, Is.False);
-                var initial = buffer.EnsureCapacity(1);
-                initial[0] = 42;
-                Assert.That(buffer.Capacity, Is.EqualTo(64));
-
-                var reused = buffer.EnsureCapacity(32);
-                Assert.That(buffer.Capacity, Is.EqualTo(64));
-                Assert.That(reused[0], Is.EqualTo(42));
-
-                buffer.EnsureCapacity(65);
-                Assert.That(buffer.Capacity, Is.EqualTo(128));
-            }
-            finally
-            {
-                buffer.Dispose();
-            }
-
-            Assert.That(buffer.IsCreated, Is.False);
-            Assert.Throws<ObjectDisposedException>(() => buffer.EnsureCapacity(1));
-            Assert.Throws<ObjectDisposedException>(() => _ = buffer.Array);
-            buffer.Dispose();
-        }
-    }
 }

@@ -22,8 +22,25 @@ public static class Program
                 "--determinism <scenario.json|case.battlescenario> [result.txt] | " +
                 "--batch <battlescenario-directory> [result.txt] [--output-dir <directory> " +
                 "[--evidence none|failed|all] [--case <filename-without-extension>]... [--receipt <file>]] | " +
+                "--latest-evidence <scenario-list.json> <output-directory> <receipt.json> | " +
                 "--statesync-jinx-presentation <output-directory> | --statesync-annie-skill <output-directory>");
             return 1;
+        }
+
+        if (args[0] == "--latest-evidence")
+        {
+            if (args.Length != 4)
+            {
+                System.Console.Error.WriteLine("--latest-evidence 需要场景路径清单、证据目录和回执路径。");
+                return 1;
+            }
+
+            try { return BattleScenarioLatestEvidence.Run(args[1], args[2], args[3]); }
+            catch (Exception error)
+            {
+                System.Console.Error.WriteLine("更新场景证据失败: " + error);
+                return 2;
+            }
         }
 
         if (args[0] is "--statesync-jinx-presentation" or "--statesync-annie-skill")
@@ -130,6 +147,8 @@ public static class Program
             {
                 File.WriteAllText(args[1], output);
                 WriteArtifacts(args[1], outcome);
+                File.WriteAllText(args[1] + ".assertions.json", JsonConvert.SerializeObject(
+                    result.AssertionFailures ?? Array.Empty<BattleScenarioAssertionFailure>(), Formatting.Indented));
             }
             else
             {

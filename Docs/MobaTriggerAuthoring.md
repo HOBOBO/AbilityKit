@@ -91,7 +91,7 @@
 `spawn_area`、`spawn_area_batch` 及其别名 `spawn_area_pattern` 接受可选 `claim_unit_sub_type_mask`。第 n-1 位选择正数 `UnitSubType` n，仅允许已定义子类型。零保留旧版仅英雄组认领。该值冻结于每个区域，并随生命周期检查点恢复，旧载荷默认零。Enter/Cross 中，敌方和子类型资格先于既有共享原 Cast、组、目标认领，不新建认领表。`claim_targets_within_group` 为 false 时此参数无效，见已批准的[区域资格方案](../plans/MobaAreaGroupQualificationDecision.2026-11-14.md)。
 
 1. 在 **Window > AbilityKit > Trigger Authoring Workspace** 编辑并保存生产模块。若编辑维护中的 `Sources/*.trigger.json`，先运行 `AbilityKit.Ability.Editor.Utilities.TriggerAuthoringMobaMigration.ImportProductionSourcesBatch`，将四份生产源导入模块；若直接编辑模块，发布前从工作区导出其 Source。
-2. 运行 **Tools > AbilityKit > MOBA > Publish Trigger Plans**，或 Unity 批处理方法 `AbilityKit.Ability.Editor.Utilities.TriggerAuthoringMobaMigration.PublishRuntimeBatch`。导入或校验失败时停止，不得将先前运行时产物当作本次结果。
+2. 运行 **Tools > AbilityKit > 示例 > MOBA > 发布触发器执行计划**，或 Unity 批处理方法 `AbilityKit.Ability.Editor.Utilities.TriggerAuthoringMobaMigration.PublishRuntimeBatch`。导入或校验失败时停止，不得将先前运行时产物当作本次结果。
 3. 运行 `AbilityKit.Ability.Editor.Utilities.TriggerAuthoringMobaMigration.CheckRuntimeBatch`，检查未发布模块变化及 Unity/Console 一致性。
 4. 检查每次批处理日志，确认目标方法实际执行，Unity 以 `Exiting batchmode successfully` 和返回码 0 退出。项目占用、校验错误或方法异常均判失败，即使命令启动器返回或产物时间戳改变。
 5. 运行 `python LubanConfig/Moba/export_pipeline.py --check-published`，再运行六英雄 .NET 冒烟、运行时校验和 Unity EditMode 验收。确认两份运行时文件匹配生产模块，启动校验无阻断 `invalid_trigger_scope` 错误。

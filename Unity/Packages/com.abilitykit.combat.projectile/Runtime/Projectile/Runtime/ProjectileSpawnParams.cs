@@ -21,6 +21,12 @@ namespace AbilityKit.Combat.Projectile
         Bounce = 2,
     }
 
+    /// <summary>
+    /// 保存一次投射物发射的输入与策略描述，不持有已经出生的弹体状态。
+    /// </summary>
+    /// <remarks>
+    /// 派生副本沿用公开构造的取值修正规则，策略与过滤器引用不克隆。
+    /// </remarks>
     public readonly struct ProjectileSpawnParams
     {
         public readonly int OwnerId;
@@ -54,13 +60,17 @@ namespace AbilityKit.Combat.Projectile
         public readonly int HitsRemaining;
 
         public readonly ProjectileHitPolicyKind HitPolicyKind;
-        /// <summary>For Bounce, the maximum number of distinct target hits including the initial hit; for Pierce, maximum hits.</summary>
+        /// <summary>
+        /// 对弹射表示最多命中的不同目标数（包含首个目标），对穿透表示最大命中次数。
+        /// </summary>
         public readonly int HitPolicyParam;
 
         public readonly int TickIntervalFrames;
 
         public readonly IProjectileHitFilter HitFilter;
-        /// <summary>Optional stable key for resolving the filter after importing into another world.</summary>
+        /// <summary>
+        /// 可选的稳定标识，用于在另一世界导入时重新解析过滤器。
+        /// </summary>
         public readonly int HitFilterKey;
         public readonly int HitCooldownFrames;
         public readonly ProjectileHitIdentityPolicy HitIdentityPolicy;
@@ -69,6 +79,10 @@ namespace AbilityKit.Combat.Projectile
         public readonly int PatternSlotIndex;
         public readonly int PatternSlotCount;
 
+        /// <summary>
+        /// 创建发射参数，将负弧参数、负弹射搜索半径及负碰撞半尺寸分量修正为零，
+        /// 并将槽位索引下限设为零、槽位数下限设为一；不归一化方向。
+        /// </summary>
         public ProjectileSpawnParams(
             int ownerId,
             int templateId,
@@ -149,6 +163,9 @@ namespace AbilityKit.Combat.Projectile
             PatternSlotCount = patternSlotCount <= 0 ? 1 : patternSlotCount;
         }
 
+        /// <summary>
+        /// 按已校验的调度快照恢复纯值并绑定外部解析的过滤器，不执行公开构造的取值修正。
+        /// </summary>
         internal ProjectileSpawnParams(in ProjectileScheduledSpawnSnapshot s, IProjectileHitFilter filter, int filterKey)
         {
             OwnerId = s.OwnerId;
@@ -187,268 +204,108 @@ namespace AbilityKit.Combat.Projectile
             PatternSlotCount = s.PatternSlotCount;
         }
 
-        public ProjectileSpawnParams WithDirection(in Vec3 direction)
+        /// <summary>
+        /// 返回替换初始方向后的参数，不归一化方向。
+        /// </summary>
+        public ProjectileSpawnParams WithDirection(in Vec3 direction) => CopyWith(direction: direction);
+
+        /// <summary>
+        /// 返回替换跟踪弧高度和持续秒数后的参数；省略时长时将其重置为零。
+        /// </summary>
+        public ProjectileSpawnParams WithTrackingArc(float arcHeight, float durationSeconds = 0f) =>
+            CopyWith(trackingArcHeight: arcHeight, trackingArcDurationSeconds: durationSeconds);
+
+        /// <summary>
+        /// 返回替换单位平面距离的附加弧高后的参数；该值在每段跟踪开始时使用。
+        /// </summary>
+        public ProjectileSpawnParams WithTrackingArcHeightPerUnit(float heightPerUnit) =>
+            CopyWith(trackingArcHeightPerUnit: heightPerUnit);
+
+        /// <summary>
+        /// 返回替换初始速度后的参数，不改变返程速度。
+        /// </summary>
+        public ProjectileSpawnParams WithSpeed(float speed) => CopyWith(speed: speed);
+
+        /// <summary>
+        /// 返回替换存活帧数后的参数，不改变最大飞行距离。
+        /// </summary>
+        public ProjectileSpawnParams WithLifetimeFrames(int lifetimeFrames) => CopyWith(lifetimeFrames: lifetimeFrames);
+
+        /// <summary>
+        /// 返回替换命中策略参数后的参数，并清除原策略实例，使运行时可按描述重建策略。
+        /// </summary>
+        public ProjectileSpawnParams WithHitPolicyParam(int hitPolicyParam) =>
+            CopyWith(hitPolicyParam: hitPolicyParam, clearHitPolicy: true);
+
+        /// <summary>
+        /// 返回替换出生位置后的参数，不改变初始方向。
+        /// </summary>
+        public ProjectileSpawnParams WithPosition(in Vec3 position) => CopyWith(position: position);
+
+        /// <summary>
+        /// 返回替换发射槽位后的参数；负索引修正为零，非正槽位数修正为一。
+        /// </summary>
+        public ProjectileSpawnParams WithPatternSlot(int slotIndex, int slotCount) =>
+            CopyWith(patternSlotIndex: slotIndex, patternSlotCount: slotCount);
+
+        /// <summary>
+        /// 返回替换出生帧后的参数，不改变存活帧数。
+        /// </summary>
+        public ProjectileSpawnParams WithSpawnFrame(int spawnFrame) => CopyWith(spawnFrame: spawnFrame);
+
+        /*
+         * 所有派生副本沿用公开构造的修正规则（包括从 default 派生的情况）。
+         * 调度快照的精确恢复使用独立构造，不经过这里。
+         */
+        private ProjectileSpawnParams CopyWith(
+            int? spawnFrame = null,
+            Vec3? position = null,
+            Vec3? direction = null,
+            float? speed = null,
+            int? lifetimeFrames = null,
+            int? hitPolicyParam = null,
+            bool clearHitPolicy = false,
+            int? patternSlotIndex = null,
+            int? patternSlotCount = null,
+            float? trackingArcHeight = null,
+            float? trackingArcDurationSeconds = null,
+            float? trackingArcHeightPerUnit = null)
         {
             return new ProjectileSpawnParams(
                 ownerId: OwnerId,
                 templateId: TemplateId,
                 launcherActorId: LauncherActorId,
                 rootActorId: RootActorId,
-                spawnFrame: SpawnFrame,
-                position: Position,
-                direction: direction,
-                speed: Speed,
+                spawnFrame: spawnFrame ?? SpawnFrame,
+                position: position ?? Position,
+                direction: direction ?? Direction,
+                speed: speed ?? Speed,
                 returnAfterFrames: ReturnAfterFrames,
                 returnSpeed: ReturnSpeed,
                 returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames,
-                maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
+                lifetimeFrames: lifetimeFrames ?? LifetimeFrames,
+                maxDistance: MaxDistance,
                 collisionLayerMask: CollisionLayerMask,
                 ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy,
+                hitPolicy: clearHitPolicy ? null : HitPolicy,
                 hitsRemaining: HitsRemaining,
                 hitPolicyKind: HitPolicyKind,
-                hitPolicyParam: HitPolicyParam,
+                hitPolicyParam: hitPolicyParam ?? HitPolicyParam,
                 tickIntervalFrames: TickIntervalFrames,
                 hitFilter: HitFilter,
                 hitCooldownFrames: HitCooldownFrames,
-                hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey,
                 startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex,
-                patternSlotCount: PatternSlotCount,
+                patternSlotIndex: patternSlotIndex ?? PatternSlotIndex,
+                patternSlotCount: patternSlotCount ?? PatternSlotCount,
                 trackingTargetActorId: TrackingTargetActorId,
                 collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
+                trackingArcHeight: trackingArcHeight ?? TrackingArcHeight,
+                trackingArcDurationSeconds: trackingArcDurationSeconds ?? TrackingArcDurationSeconds,
                 bounceSearchRadius: BounceSearchRadius,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit);
-        }
-
-        public ProjectileSpawnParams WithTrackingArc(float arcHeight, float durationSeconds = 0f)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId, templateId: TemplateId,
-                launcherActorId: LauncherActorId, rootActorId: RootActorId,
-                spawnFrame: SpawnFrame, position: Position, direction: Direction,
-                speed: Speed, returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed, returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames, maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask, ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy, hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind, hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames, hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames, hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey, startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex, patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: arcHeight,
-                trackingArcDurationSeconds: durationSeconds,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit,
-                bounceSearchRadius: BounceSearchRadius);
-        }
-
-        /// <summary>Sets additional arc height per world unit of planar target distance. The value is sampled at each segment start.</summary>
-        public ProjectileSpawnParams WithTrackingArcHeightPerUnit(float heightPerUnit)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId, templateId: TemplateId,
-                launcherActorId: LauncherActorId, rootActorId: RootActorId,
-                spawnFrame: SpawnFrame, position: Position, direction: Direction,
-                speed: Speed, returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed, returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames, maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask, ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy, hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind, hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames, hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames, hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey, startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex, patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius,
-                trackingArcHeightPerUnit: heightPerUnit);
-        }
-
-        public ProjectileSpawnParams WithSpeed(float speed)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId, templateId: TemplateId,
-                launcherActorId: LauncherActorId, rootActorId: RootActorId,
-                spawnFrame: SpawnFrame, position: Position, direction: Direction,
-                speed: speed, returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed, returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames, maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask, ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy, hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind, hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames, hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames, hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey, startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex, patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit);
-        }
-
-        public ProjectileSpawnParams WithLifetimeFrames(int lifetimeFrames)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId, templateId: TemplateId,
-                launcherActorId: LauncherActorId, rootActorId: RootActorId,
-                spawnFrame: SpawnFrame, position: Position, direction: Direction,
-                speed: Speed, returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed, returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: lifetimeFrames, maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask, ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy, hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind, hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames, hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames, hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey, startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex, patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius);
-        }
-
-        public ProjectileSpawnParams WithHitPolicyParam(int hitPolicyParam)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId, templateId: TemplateId,
-                launcherActorId: LauncherActorId, rootActorId: RootActorId,
-                spawnFrame: SpawnFrame, position: Position, direction: Direction,
-                speed: Speed, returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed, returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames, maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask, ignoreCollider: IgnoreCollider,
-                hitPolicy: null, hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind, hitPolicyParam: hitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames, hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames, hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey, startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex, patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius);
-        }
-
-        public ProjectileSpawnParams WithPosition(in Vec3 position)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId,
-                templateId: TemplateId,
-                launcherActorId: LauncherActorId,
-                rootActorId: RootActorId,
-                spawnFrame: SpawnFrame,
-                position: position,
-                direction: Direction,
-                speed: Speed,
-                returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed,
-                returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames,
-                maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask,
-                ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy,
-                hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind,
-                hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames,
-                hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames,
-                hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey,
-                startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex,
-                patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius);
-        }
-
-        public ProjectileSpawnParams WithPatternSlot(int slotIndex, int slotCount)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId,
-                templateId: TemplateId,
-                launcherActorId: LauncherActorId,
-                rootActorId: RootActorId,
-                spawnFrame: SpawnFrame,
-                position: Position,
-                direction: Direction,
-                speed: Speed,
-                returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed,
-                returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames,
-                maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask,
-                ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy,
-                hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind,
-                hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames,
-                hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames,
-                hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey,
-                startSuspended: StartSuspended,
-                patternSlotIndex: slotIndex,
-                patternSlotCount: slotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius);
-        }
-
-        public ProjectileSpawnParams WithSpawnFrame(int spawnFrame)
-        {
-            return new ProjectileSpawnParams(
-                ownerId: OwnerId,
-                templateId: TemplateId,
-                launcherActorId: LauncherActorId,
-                rootActorId: RootActorId,
-                spawnFrame: spawnFrame,
-                position: Position,
-                direction: Direction,
-                speed: Speed,
-                returnAfterFrames: ReturnAfterFrames,
-                returnSpeed: ReturnSpeed,
-                returnStopDistance: ReturnStopDistance,
-                lifetimeFrames: LifetimeFrames,
-                maxDistance: MaxDistance, maxDistanceResponse: MaxDistanceResponse,
-                collisionLayerMask: CollisionLayerMask,
-                ignoreCollider: IgnoreCollider,
-                hitPolicy: HitPolicy,
-                hitsRemaining: HitsRemaining,
-                hitPolicyKind: HitPolicyKind,
-                hitPolicyParam: HitPolicyParam,
-                tickIntervalFrames: TickIntervalFrames,
-                hitFilter: HitFilter,
-                hitCooldownFrames: HitCooldownFrames,
-                hitIdentityPolicy: HitIdentityPolicy, hitFilterKey: HitFilterKey,
-                startSuspended: StartSuspended,
-                patternSlotIndex: PatternSlotIndex,
-                patternSlotCount: PatternSlotCount,
-                trackingTargetActorId: TrackingTargetActorId,
-                collisionHalfExtents: CollisionHalfExtents,
-                trackingArcHeight: TrackingArcHeight,
-                trackingArcHeightPerUnit: TrackingArcHeightPerUnit,
-                trackingArcDurationSeconds: TrackingArcDurationSeconds,
-                bounceSearchRadius: BounceSearchRadius);
+                trackingArcHeightPerUnit: trackingArcHeightPerUnit ?? TrackingArcHeightPerUnit,
+                hitFilterKey: HitFilterKey,
+                hitIdentityPolicy: HitIdentityPolicy,
+                maxDistanceResponse: MaxDistanceResponse);
         }
     }
 }

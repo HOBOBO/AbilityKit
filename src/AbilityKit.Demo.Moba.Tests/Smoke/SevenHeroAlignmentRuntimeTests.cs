@@ -17,6 +17,8 @@ using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Combat.Transactions;
+using AbilityKit.Demo.Moba.Services.EnvironmentModel;
+using AbilityKit.EnvironmentModel;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using AbilityKit.Demo.Moba.Services.Triggering.Cue;
@@ -30,6 +32,77 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 
 public sealed partial class SevenHeroAlignmentRuntimeTests
 {
+    [Theory]
+    [InlineData(3001)] [InlineData(3002)] [InlineData(3003)] [InlineData(3004)]
+    [InlineData(3005)] [InlineData(3006)] [InlineData(3007)]
+    public void Published_loadout_equips_flash_and_recover_without_moving_basic_attack(int hero)
+    {
+        using var battle = new Battle(hero, targetZ: 20);
+        var skills = battle.Actor(battle.Caster).skillLoadout.ActiveSkills;
+        Assert.Equal(7, skills.Length);
+        Assert.Equal(5, SkillRuntimeSlots.ResolveBasicAttackSlot(skills));
+        Assert.Equal(6001, SkillRuntimeSlots.Find(skills, 6).SkillId);
+        Assert.Equal(6002, SkillRuntimeSlots.Find(skills, 7).SkillId);
+        Assert.Null(SkillRuntimeSlots.Find(skills, 8));
+    }
+
+    [Fact]
+    public void Summoner_skills_move_and_heal_with_independent_cooldowns()
+    {
+        using var battle = new Battle(3001, targetZ: 20);
+        var actor = battle.Actor(battle.Caster);
+        var origin = actor.transform.Value.Position;
+        battle.Set(battle.Caster, "max_hp", 1000);
+        battle.Set(battle.Caster, "hp", 950);
+        var targetHp = battle.Setup.GetActorHp(battle.Target);
+        var flashInput = new SkillInputEvent(6, SkillInputPhase.Press, aimDir: Vec3.Forward);
+        SubmitDebug(battle, new PlayerId("alignment_caster"), MobaOpCodes.Input.SkillInput,
+            SkillInputCodec.Serialize(in flashInput));
+        battle.Setup.Tick(3);
+        Assert.InRange(actor.transform.Value.Position.Z - origin.Z, 3.9f, 4.1f);
+        var flash = SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, 6);
+        var recover = SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, 7);
+        Assert.True(flash.CooldownEndTimeMs > 0);
+        Assert.Equal(0, recover.CooldownEndTimeMs);
+        Assert.True(battle.Skills.TryCastBySlot(battle.Caster, 7, default, Vec3.Forward, battle.Target).Success);
+        battle.Setup.Tick(3);
+        Assert.Equal(1000f, battle.Setup.GetActorHp(battle.Caster));
+        Assert.Equal(targetHp, battle.Setup.GetActorHp(battle.Target));
+        Assert.True(recover.CooldownEndTimeMs > 0);
+        Assert.False(battle.Skills.TryCastBySlot(battle.Caster, 8, default, Vec3.Forward).Success);
+    }
+
+    [Fact]
+    public void SummonerFlashPublishesTheCorrectedPositionInStateSync()
+    {
+        using var battle = new Battle(3001, targetZ: 20);
+        var casterId = battle.Spawn("flash_caster", 3001, 1, -6f);
+        battle.Setup.Tick(1);
+        var binder = new MobaEnvironmentProfileBinder(battle.Services);
+        binder.PlaceObstacle(new ObstaclePrimitive
+        {
+            Shape = "box",
+            Position = new EnvironmentVector3(3.25f, 0f, -6f),
+            Size = new EnvironmentVector3(2f, 4f, 8f),
+        });
+        var input = new SkillInputEvent(6, SkillInputPhase.Press, aimDir: Vec3.Right);
+        SubmitDebug(battle, new PlayerId("alignment_flash_caster"), MobaOpCodes.Input.SkillInput,
+            SkillInputCodec.Serialize(in input));
+
+        var actor = battle.Actor(casterId);
+        var position = actor.transform.Value.Position;
+        Assert.InRange(position.X, 4.74f, 4.76f);
+        Assert.Equal(-6f, position.Z, .01f);
+        Assert.Equal(position, actor.motion.State.Position);
+
+        var snapshots = battle.Services.Resolve<MobaActorTransformSnapshotService>();
+        var frame = battle.Services.Resolve<IFrameTime>().Frame;
+        Assert.True(snapshots.TryGetSnapshot(new FrameIndex(frame.Value + 1), out var snapshot));
+        var published = Assert.Single(MobaActorTransformSnapshotCodec.Deserialize(snapshot.Payload),
+            entry => entry.ActorId == casterId);
+        Assert.Equal(position, new Vec3(published.X, published.Y, published.Z));
+    }
+
     [Fact]
     public void Jhin_Q_same_projectile_impact_kills_amplify_only_later_targets()
     {
@@ -688,9 +761,10 @@ public sealed partial class SevenHeroAlignmentRuntimeTests
         battle.Set(battle.Caster, "ATTACK_SPEED_R", 100);
         var second = Fire();
         Assert.InRange(second - first, 800L, 866L);
-        Assert.Equal(400, slot.CooldownDurationMs);
+        Assert.Equal(394, slot.CooldownDurationMs);
         var third = Fire();
-        Assert.InRange(third - second, 400L, 466L);
+        Assert.InRange(third - second, 394L, 460L);
+        Assert.Equal(422, slot.CooldownDurationMs);
 
         MobaSkillCastResult TryAttack() => battle.Skills.TryCastBySlot(battle.Caster, 5,
             default, Vec3.Forward, battle.Target);
@@ -745,10 +819,112 @@ public sealed partial class SevenHeroAlignmentRuntimeTests
             Attack();
             battle.Setup.Tick(1);
         }
-        Assert.True(Deadline() >= expectedDeadline + 800);
+        Assert.True(Deadline() >= expectedDeadline + 696);
 
         MobaSkillCastResult Attack() => battle.Skills.TryCastBySlot(battle.Caster, 5, default, Vec3.Forward, battle.Target);
         long Deadline() => battle.Actor(battle.Caster).skillLoadout.ActiveSkills[4].CooldownEndTimeMs;
+    }
+
+    [Theory]
+    [InlineData(1, 696, 654, 616, 630)]
+    [InlineData(5, 485, 406, 348, 369)]
+    public void Jinx_Q_stacks_change_real_launch_intervals_and_only_the_first_rocket_inherits(
+        int rank, int oneLayer, int twoLayers, int threeLayers, int firstRocket)
+    {
+        using var battle = new Battle(3002, targetZ: 2);
+        battle.Set(battle.Caster, "ATTACK_SPEED_R", 0);
+        battle.Set(battle.Target, "MAX_HP", 10000);
+        battle.Set(battle.Target, "HP", 10000);
+        battle.Actor(battle.Caster).skillLoadout.ActiveSkills[0].Level = rank;
+
+        var first = FireJinxAttack(battle, 800);
+        var second = FireJinxAttack(battle, oneLayer);
+        var third = FireJinxAttack(battle, twoLayers);
+        var fourth = FireJinxAttack(battle, threeLayers);
+        Assert.InRange(second - first, 800, 866);
+        Assert.InRange(third - second, oneLayer, oneLayer + 66);
+        Assert.InRange(fourth - third, twoLayers, twoLayers + 66);
+        Assert.True(battle.Skills.TryCastBySlot(battle.Caster, 1, default, Vec3.Forward).Success);
+        var rocket = FireJinxAttack(battle, firstRocket);
+        AssertProjectedCooldown(firstRocket);
+        var next = FireJinxAttack(battle, 800);
+        AssertProjectedCooldown(800);
+        Assert.InRange(next - rocket, firstRocket, firstRocket + 66);
+
+        void AssertProjectedCooldown(int expected)
+        {
+            var time = battle.Services.Resolve<IFrameTime>();
+            var snapshots = new List<WorldStateSnapshot>();
+            battle.Services.Resolve<IMobaBattleOutputPort>().CollectSnapshots(time.Frame, snapshots, 128);
+            var skills = Assert.Single(snapshots, snapshot => snapshot.OpCode == MobaOpCodes.Snapshot.SkillState);
+            var attack = Assert.Single(MobaSkillStateSnapshotCodec.Deserialize(skills.Payload),
+                entry => entry.ActorId == battle.Caster && entry.Slot == 5);
+            Assert.Equal(30020003, attack.SkillId);
+            Assert.Equal(expected, attack.CooldownTotalMs);
+        }
+    }
+
+    [Theory]
+    [InlineData(2600, 654)]
+    [InlineData(5100, 696)]
+    [InlineData(7600, 800)]
+    public void Jinx_Q_expires_one_layer_at_each_step(int waitMs, int interval)
+    {
+        using var battle = new Battle(3002, targetZ: 2);
+        battle.Set(battle.Caster, "ATTACK_SPEED_R", 0);
+        battle.Actor(battle.Caster).skillLoadout.ActiveSkills[0].Level = 1;
+        FireJinxAttack(battle, 800);
+        FireJinxAttack(battle, 696);
+        FireJinxAttack(battle, 654);
+        battle.Setup.TickMilliseconds(waitMs);
+        FireJinxAttack(battle, interval);
+    }
+
+    [Fact]
+    public void Jinx_Q_replays_a_decayed_interval_after_frame_restore()
+    {
+        using var battle = new Battle(3002, targetZ: 2);
+        battle.Set(battle.Caster, "ATTACK_SPEED_R", 0);
+        battle.Actor(battle.Caster).skillLoadout.ActiveSkills[0].Level = 1;
+        FireJinxAttack(battle, 800);
+        FireJinxAttack(battle, 696);
+        FireJinxAttack(battle, 654);
+        battle.Setup.TickMilliseconds(3000);
+        var frame = battle.Services.Resolve<IFrameTime>().Frame;
+        var coordinator = battle.CreateRollbackCoordinator();
+        Assert.True(coordinator.TryCaptureAndStore(frame, out var capture), capture.ToString());
+
+        battle.Setup.TickMilliseconds(2100);
+        var launch = FireJinxAttack(battle, 696);
+        battle.Setup.TickMilliseconds(400);
+        battle.Restore(coordinator, frame);
+        battle.Setup.TickMilliseconds(2100);
+        Assert.Equal(launch, FireJinxAttack(battle, 696));
+    }
+
+    private static long FireJinxAttack(Battle battle, int expectedInterval)
+    {
+        var time = battle.Services.Resolve<IFrameTime>();
+        long Deadline() => battle.Actor(battle.Caster).skillLoadout.ActiveSkills[4].CooldownEndTimeMs;
+        var before = Deadline();
+        for (var tick = 0; tick < 90; tick++)
+        {
+            var cast = battle.Skills.TryCastBySlot(battle.Caster, 5, default, Vec3.Forward, battle.Target);
+            if (cast.Success)
+            {
+                for (var windup = 0; windup < 15; windup++)
+                {
+                    battle.Setup.Tick(1);
+                    if (Deadline() <= before) continue;
+                    var now = MobaSkillRuntimeAccess.GetCurrentTimeMs(time);
+                    Assert.Equal(expectedInterval, Deadline() - now);
+                    return now;
+                }
+                Assert.Fail("Accepted attack never launched.");
+            }
+            battle.Setup.Tick(1);
+        }
+        throw new InvalidOperationException("No attack admitted within the test window.");
     }
 
     [Fact]
@@ -782,6 +958,73 @@ public sealed partial class SevenHeroAlignmentRuntimeTests
         Assert.Equal(deadline, attack.CooldownEndTimeMs);
         Assert.Equal(800, attack.CooldownTotalMs);
         Assert.True(attack.CooldownRemainingMs > 0);
+    }
+
+    [Theory]
+    [InlineData("kill", true)]
+    [InlineData("assist", true)]
+    [InlineData("absent", false)]
+    [InlineData("expired", false)]
+    public void Jinx_hero_takedown_buffs_only_recent_participants_and_expires(string caseId, bool expectedBoost)
+    {
+        using var battle = new Battle(3002);
+        var ally = battle.Spawn("ally", 3003, 1, 2);
+        battle.Setup.Tick(2);
+        var attrs = new MobaAttrs(battle.Actor(battle.Caster));
+        var initialMove = attrs.MoveSpeed;
+        var initialAttack = attrs.AttackSpeedR;
+        var damage = battle.Services.Resolve<MobaDamageService>();
+        if (caseId == "assist" || caseId == "expired")
+        {
+            Assert.True(damage.CommitDamage(battle.Caster, battle.Target, 1, 10f).Succeeded);
+            battle.Setup.TickMilliseconds(caseId == "assist" ? 1000 : 3200);
+            Assert.Equal(initialAttack, attrs.AttackSpeedR);
+        }
+        Assert.True(damage.CommitDamage(caseId == "kill" ? battle.Caster : ally, battle.Target, 1, 100000f).BecameDead);
+        battle.Setup.Tick(2);
+        if (expectedBoost)
+        {
+            Assert.True(attrs.MoveSpeed > initialMove);
+            Assert.Equal(initialAttack + .25f, attrs.AttackSpeedR, .001f);
+            var initialBoost = attrs.MoveSpeed;
+            battle.Setup.TickMilliseconds(3000);
+            Assert.InRange(attrs.MoveSpeed, initialMove + .01f, initialBoost - .01f);
+            battle.Setup.TickMilliseconds(3300);
+        }
+        Assert.Equal(initialMove, attrs.MoveSpeed, .001f);
+        Assert.Equal(initialAttack, attrs.AttackSpeedR, .001f);
+    }
+
+    [Fact]
+    public void Jinx_assist_replays_from_the_frame_after_contributing_damage()
+    {
+        using var battle = new Battle(3002);
+        var ally = battle.Spawn("ally", 3003, 1, 2);
+        battle.Setup.Tick(2);
+        var time = battle.Services.Resolve<IFrameTime>();
+        var damage = battle.Services.Resolve<MobaDamageService>();
+        var attrs = new MobaAttrs(battle.Actor(battle.Caster));
+        var initialSpeed = attrs.AttackSpeedR;
+        Assert.True(damage.CommitDamage(battle.Caster, battle.Target, 1, 10f).Succeeded);
+        battle.Setup.Tick(2);
+        var coordinator = battle.CreateRollbackCoordinator();
+        var frame = time.Frame;
+        var hp = battle.Setup.GetActorHp(battle.Target);
+        Assert.True(coordinator.TryCaptureAndStore(frame, out var capture), capture.ToString());
+        var expected = Finish();
+        Assert.Equal(initialSpeed + .25f, expected.Attack, .001f);
+        battle.Restore(coordinator, frame);
+        Assert.Equal(hp, battle.Setup.GetActorHp(battle.Target));
+        Assert.Equal(initialSpeed, new MobaAttrs(battle.Actor(battle.Caster)).AttackSpeedR);
+        Assert.Equal(expected, Finish());
+
+        (float Move, float Attack) Finish()
+        {
+            Assert.True(damage.CommitDamage(ally, battle.Target, 1, 100000f).BecameDead);
+            battle.Setup.Tick(2);
+            var current = new MobaAttrs(battle.Actor(battle.Caster));
+            return (current.MoveSpeed, current.AttackSpeedR);
+        }
     }
 
     [Fact]
@@ -889,6 +1132,28 @@ public sealed partial class SevenHeroAlignmentRuntimeTests
         if (shielded) Assert.True(b.Services.Resolve<MobaShieldService>().GetTotalRemaining(b.Target) < 100000);
         Assert.Equal(100000f, b.Setup.GetActorHp(behind), .01f);
         if (finalShot) Assert.Equal(0, b.Setup.CountActorBuffs(b.Caster, 32010404));
+    }
+
+    [Fact]
+    public void Jhin_W_team_mark_rejects_enemy_sources_nonhero_targets_and_zero_damage()
+    {
+        using var battle = new Battle(3001);
+        var ally = battle.Spawn("marking_ally", 3003, 1, 2f);
+        var enemy = battle.Spawn("opposing_hero", 3003, 2, 6f);
+        var nonhero = battle.Spawn("nonhero_target", 3007, 2, 3f);
+        battle.Actor(nonhero).ReplaceUnitSubType(UnitSubType.Minion);
+
+        Assert.True(HitShield(battle, enemy, battle.Target, 10f).Value > 0f);
+        Assert.True(HitShield(battle, ally, battle.Caster, 10f).Value > 0f);
+        Assert.True(HitShield(battle, battle.Caster, battle.Target, 10f).Value > 0f);
+        Assert.True(HitShield(battle, ally, nonhero, 10f).Value > 0f);
+        Assert.Equal(0f, HitShield(battle, ally, battle.Target, 0f).Value);
+        Assert.Equal(0, battle.Setup.CountActorBuffs(battle.Caster, 30010221));
+        Assert.Equal(0, battle.Setup.CountActorBuffs(nonhero, 30010221));
+        Assert.Equal(0, battle.Setup.CountActorBuffs(battle.Target, 30010221));
+        Assert.True(HitShield(battle, ally, battle.Target, 10f).Value > 0f);
+        Assert.Equal(1, battle.Setup.CountActorBuffs(battle.Target, 30010221));
+        Assert.Equal(0, battle.Setup.CountActorBuffs(battle.Target, 30010222));
     }
 
     [Fact]

@@ -131,7 +131,7 @@ namespace AbilityKit.Demo.Shooter.Editor.Windows
         private const string RemoteRoomFilterKey = "AbilityKit.ShooterDemo.RemoteRoomFilter";
         private const string RemoteShowFullRoomsKey = "AbilityKit.ShooterDemo.RemoteShowFullRooms";
 
-        [MenuItem("Tools/AbilityKit/Demos/Shooter/Shooter Demo")]
+        [MenuItem("Tools/AbilityKit/示例/射击/射击示例工作台")]
         private static void Open()
         {
             GetWindow<ShooterDemoWindow>("Shooter Demo");

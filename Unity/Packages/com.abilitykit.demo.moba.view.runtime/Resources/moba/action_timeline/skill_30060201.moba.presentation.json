@@ -33,6 +33,34 @@
                     ]
                 }
             ]
+        },
+        {
+            "name": "CastView",
+            "actorId": 0,
+            "active": true,
+            "locked": false,
+            "collapsed": false,
+            "tracks": [
+                {
+                    "type": "AbilityKit.ActionEditorImpl.EffectTrack",
+                    "name": "CasterHandFlare",
+                    "active": true,
+                    "locked": false,
+                    "clips": [
+                        {
+                            "type": "AbilityKit.ActionEditorImpl.PlayParticle",
+                            "runtimeType": "presentation",
+                            "start": 0.017,
+                            "length": 0.983,
+                            "blendIn": 0.0,
+                            "blendOut": 0.0,
+                            "args": {
+                                "presentationTemplateId": "90036020"
+                            }
+                        }
+                    ]
+                }
+            ]
         }
     ],
     "$type": "AbilityKit.ActionSchema.SkillAssetDto"

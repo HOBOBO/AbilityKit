@@ -37,6 +37,9 @@ namespace AbilityKit.Demo.Moba.Services
             return runner;
         }
 
+        internal bool TryGetRunner(int actorId, out SkillPipelineRunner runner)
+            => _runners.TryGetValue(actorId, out runner) && runner != null;
+
         public bool FinishRecoveryForMovement(int actorId)
             => _runners.TryGetValue(actorId, out var runner) && runner.FinishRecoveryForMovement();
 

@@ -74,11 +74,11 @@ namespace AbilityKit.GameplayTags.Editor
             sb.AppendLine("using System;");
             sb.AppendLine("using System.Collections.Generic;");
             sb.AppendLine();
-            sb.AppendLine("namespace AbilityKit.GameplayTags");
+            sb.AppendLine("namespace AbilityKit.GameplayTags.Generated");
             sb.AppendLine("{");
 
             // Names class
-            sb.AppendLine("    public static class GameplayTagsLib");
+            sb.AppendLine("    public static class ProjectGameplayTags");
             sb.AppendLine("    {");
             sb.AppendLine("        public static class Names");
             sb.AppendLine("        {");

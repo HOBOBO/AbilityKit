@@ -26,6 +26,27 @@ public sealed class ContinuousManagerTests
     }
 
     [Fact]
+    public void Ending_one_instance_preserves_another_with_the_same_config()
+    {
+        var manager = new DefaultContinuousManager();
+        var config = new TestConfig("buff", 42, true);
+        var first = new TestContinuous(config);
+        var second = new TestContinuous(config);
+
+        Assert.True(manager.TryActivate(first));
+        Assert.True(manager.TryActivate(second));
+        Assert.Equal(2, manager.TotalCount);
+        Assert.Equal(2, manager.ActiveCount);
+
+        Assert.True(manager.TryEnd(first));
+
+        Assert.Same(second, Assert.Single(manager.GetOwnerContinuous(42)));
+        Assert.Same(second, Assert.Single(manager.GetOwnerActiveContinuous(42)));
+        Assert.Equal(1, manager.TotalCount);
+        Assert.Equal(1, manager.ActiveCount);
+    }
+
+    [Fact]
     public void Non_interruptible_continuous_rejects_interrupt()
     {
         var manager = new DefaultContinuousManager();

@@ -60,10 +60,7 @@ namespace AbilityKit.Demo.Moba.Services
             if (!actors.TryGetActorEntity(actorId, out var actor) || actor == null) return false;
             if (!actor.hasSkillLoadout || actor.skillLoadout.ActiveSkills == null) return false;
 
-            var index = skillSlot - 1;
-            if (index < 0 || index >= actor.skillLoadout.ActiveSkills.Length) return false;
-
-            var candidate = actor.skillLoadout.ActiveSkills[index];
+            var candidate = SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, skillSlot);
             if (candidate == null || candidate.SkillId <= 0) return false;
 
             runtime = candidate;

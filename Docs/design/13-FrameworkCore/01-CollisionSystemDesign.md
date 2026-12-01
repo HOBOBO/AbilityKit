@@ -3,8 +3,8 @@
 本文说明 AbilityKit 当前碰撞包的代码结构、设计目的和使用边界。文中的“当前实现”以仓库中的接口、实现和测试为准；尚未接入运行时的能力单独列在演进章节，不作为现有契约。
 
 > **文档类型：Canonical 设计**
-> **事实基线：2026-11-25，当前工作区 Runtime 与 .NET 镜像**
-> **核校状态：限定核校生命周期、能力端口、过滤、后端及当前证据；MOBA 适配只读定位，不重跑完整业务。**
+> **事实基线：2026-11-27，公共 Runtime 与同源 .NET 工程；MOBA 适配保留原基线。**
+> **核校状态：部分核校；本批复核查询能力、结果顺序、容量及生命周期，不重验项目消费者。**
 > **适用范围：`com.abilitykit.combat.collision.abstractions` 公共查询原语；MOBA Actor 同步、Motion、Projectile、Area 与 Navigation 适配属于消费者策略。**
 
 独立安装、完整调用与排错见[包内使用指南](../../../Unity/Packages/com.abilitykit.combat.collision.abstractions/Documentation~/Usage.md)。本文持有宿主/几何/广相/业务消费者之间的所有权和设计约束，不复制操作手册。
@@ -74,7 +74,7 @@ bool Update(ColliderId id, in Transform3 transform, in ColliderShape localShape)
 
 `ColliderId` 当前从 1 单调递增。Naive 和 Grid 后端在 `Remove` 时都只标记失效，不复用 ID。这个行为便于在单局运行时保持引用稳定，但不等于 ID 可以跨世界、跨战局或跨存档使用。
 
-更新方法在 ID 无效或碰撞体已移除时返回 `false`。调用方应把返回值视为同步状态异常信号，而不是默认忽略。
+注册方保存世界实例与 ID 的关联，在查询前同步业务状态；更新方法在 ID 无效或碰撞体已移除时返回 `false`。`Update` 只同步变换和局部形状，变更层另用 `UpdateLayer`。Grid 在移动或改变形状时更新广相登记；改层只改 Entry，由后续过滤读取。注册方负责显式 `Remove` 并解除业务映射，`CollisionService.Dispose` 当前不清理碰撞体，也没有公共的整世界 `Clear` 契约。重建世界时必须重新绑定新 ID，不把旧 ID 当业务身份。
 
 ### 3.2 基础查询
 
@@ -93,7 +93,9 @@ int OverlapSphere(
     List<ColliderId> results);
 ```
 
-`Raycast` 返回最近命中的 Collider、距离、命中点和法线。`OverlapSphere` 把结果追加到调用方传入的列表，不会主动清空列表；调用方需要在复用列表时自行 `Clear()`。
+`Raycast` 返回参与窄相的候选中最近的 Collider、距离、点和法线。射线和扫掠只在更近时替换当前最佳项，等距时保留先遍历到的命中；Naive 遍历 Entry，Grid 受单元访问和对象登记次序影响，接口不规定跨后端的稳定决胜键。单结果 API 已丢弃其他等距项，不能靠事后排序得到同一个命中。
+
+重叠查询把结果按遍历顺序追加，返回本次新增数量，不清空调用方 List，也不承诺按距离或 ID 排序。处理全部重叠结果的业务可显式排序，但排序只作用于已返回的候选，不能弥补广相截断。
 
 基础接口没有 Box Overlap、Capsule Overlap、批量 Raycast 或 `Span<T>` 版本。文档和业务代码不能把这些候选能力当成当前 API。
 
@@ -124,7 +126,7 @@ public interface ISphereSweepCollisionWorld
 }
 ```
 
-Naive 和 Grid 当前都实现这两个接口。能力接口的目的不是表示实现可有可无，而是允许业务适配器在面对第三方或精简世界实现时显式降级。
+Naive 和 Grid 当前都实现这两个接口，第三方或精简世界未必提供。消费者通过接口探测区分“缺能力”和“查询返回无命中”；不能因一次未命中就改变几何。回退若改变了表示（如盒扫掠改射线），是消费者明确选择的近似，不是框架自动提供的等价查询。
 
 MOBA 运动适配器的顺序是：
 
@@ -144,7 +146,7 @@ flowchart TD
 
 ### 3.4 可选形状重叠
 
-当前 Naive/Grid 也实现 `IShapeOverlapCollisionWorld.OverlapShape`。它接收 XZ 平面的 Circle/Sector/Rectangle/Ring，追加 ColliderId 到调用方列表，使用 Collider 保守中心/半径作最终判定。它不是向基础接口新增任意三维精确 Overlap，也不自动执行 Actor/阵营资格。
+当前 Naive/Grid 也实现 `IShapeOverlapCollisionWorld.OverlapShape`。它接收 XZ 平面的 Circle/Sector/Rectangle/Ring，追加 ColliderId 到调用方列表，使用 Collider 中心和近似半径作最终判定。它不是向基础接口新增任意三维精确 Overlap，也不自动执行 Actor/阵营资格。边界描述和调试形状还有各自的可选接口，不构成宿主可导入的业务快照。
 
 Projectile 的 Area 可消费此能力，宿主仍负责 ColliderId 到实体的映射及效果提交。能力探测不能省略，第三方 ICollisionWorld 未必实现该端口。
 
@@ -256,12 +258,12 @@ Grid 后端使用 `GridBroadphase` 将世界 AABB 登记到覆盖的所有 Cell�
 当前实现有几项需要明确的容量和复杂度边界：
 
 - `_entries` 会按需扩容，但 `_queryResults` 只按构造时的 `initialCapacity` 分配，之后不会随 Entry 扩容。
-- 候选数超过缓冲区时，`IBroadphase.Query` 只返回前 `maxResults` 个，世界查询没有溢出标志，因此可能静默漏检。
+- `GridBroadphase.Query` 先按遍历顺序对候选去重，再写出前 `maxResults` 个。World 拿到这些候选之后才检查 `LayerFilter`、忽略名单和窄相几何。因此无资格候选也占缓冲；截断可能令世界查询返回 `false` 或 `0`，或者返回并非全世界最近的命中。接口没有溢出标志，输出 List 扩容、减小层掩码或结果排序都不能补回被截断的对象。
 - Grid 去重使用 `List<int>.Contains`，候选较多时去重成本会接近平方级。
 - 构造参数 `cellSize` 没有显式校验。零或负值不属于有效配置，调用方当前必须自行保证大于零。
 - Cell Key 使用 `((long)cx << 42) | ((long)cy << 21) | (long)cz`，没有掩码或范围校验。负 `cz` 会先符号扩展为高位全 1，再覆盖 `cx/cy` 位段，因此普通负 Z 坐标就可能产生大量键冲突；这不只是极端坐标溢出风险。
 
-在这些问题修复前，`initialCapacity` 不只是预分配提示，也决定单次查询候选上限。生产配置必须按最坏局部密度留出余量，并用压力测试验证没有候选截断。
+在这些问题修复前，`initialCapacity` 不只是预分配提示，也决定单次查询候选上限。配置须按最坏查询覆盖范围与候选密度（包括最终被过滤的对象）留余量，并在代表性场景中用 Naive 对照、验证漏检风险。
 
 ### 7.3 DynamicAabbTree 的当前状态
 
@@ -332,7 +334,9 @@ ProjectileWorld 与 AreaWorld 直接依赖 `ICollisionWorld` 执行命中和范�
 
 ## 十、测试证据
 
-2026-11-25 在 Windows / .NET 10 Release 对当前工作区实际执行：
+2026-11-27 在 Windows / .NET 10 Debug 执行 `core-stability` 的 `Combat collision deterministic query tests` 单步，26 项通过。测试覆盖选定几何原语、定点射线和扫掠；查询端口缺失与未命中的区别、等距顺序、过滤前截断及清理归属按源码核对，未计为专项测试。未重跑完整 gate、Unity、项目消费者、跨平台或压力预算。
+
+2026-11-25 的历史 D4 证据（本批未重新执行）：
 
 | 验证 | 结果与范围 |
 | --- | --- |
@@ -347,11 +351,11 @@ ProjectileWorld 与 AreaWorld 直接依赖 `ICollisionWorld` 执行命中和范�
 | --- | --- | --- |
 | E0 | 公共契约、Naive/Grid、工厂及 Tree 数据结构 | 可定位过滤、容量和未接入的后端 |
 | E1–E2 | MOBA Collision/Motion/Projectile/Area/Navigation 源码消费者 | 多条主链复用几何，未在本批执行完整业务 |
-| E3 | 直属 16/16、完整示例及本地限制探针 | 仅覆盖这些契约，不证明所有几何、坐标和容量配置正确 |
+| E3 | 当前直属 26 项；D4 示例和本地限制探针单列为历史证据 | 不证明所有几何、坐标和容量配置正确 |
 | E4 | 本批未运行场景或性能验收 | 不承诺固定规模耗时、GC、跨平台或 Grid 收益 |
 | E5 | core-stability 配置含该工程；本批只执行单步 | 配置可追溯，不据此宣称本次 CI/发布已通过 |
 
-证据位于 `local/Logs/documentation/D4-Combat-20261125-134952/`，批次范围见[核校记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#14-d4-战斗索引碰撞与投射物核校记录2026-11-25)。未执行 Unity、干净 UPM 安装、压力预算、跨平台或完整 gate。
+历史范围见 [D4 核校记录](../../../plans/2026-11-24-DocumentationSystemInventory.md#14-d4-战斗索引碰撞与投射物核校记录2026-11-25)。
 
 待修或待补测试的范围仍包括：候选缓冲扩容/溢出报告、CellSize 配置校验、32/64 层协议、等距 tie-break、负坐标 Cell Key、Dynamic Tree 深树/复用/平衡、长期增删成本与非均匀缩放矩阵。探针复现已知限制不等于完成修复或机制验收。
 
@@ -403,6 +407,6 @@ ProjectileWorld 与 AreaWorld 直接依赖 `ICollisionWorld` 执行命中和范�
 
 ---
 
-文档类型：Canonical 设计 | 事实基线：2026-11-25 | 证据等级：E0、消费者 E1–E2、局部 E3；本批无 E4/E5
+文档类型：Canonical 设计 | 公共事实基线：2026-11-27 | 证据等级：E0、消费者 E1–E2、局部 E3；本批无 E4/E5
 
 *文档版本：v3.1 | 最后更新：2026-11-25*

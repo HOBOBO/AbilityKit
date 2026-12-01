@@ -16,7 +16,7 @@ namespace AbilityKit.HFSM.Editor.Debugger
 	/// </summary>
 	public sealed class AnimatorDebuggerWindow : EditorWindow
 	{
-		[MenuItem("Window/AbilityKit/HFSM Animator 调试器")]
+		[MenuItem("Window/AbilityKit/HFSM 动画调试器")]
 		static void Open()
 		{
 			GetWindow<AnimatorDebuggerWindow>(utility: false, title: "HFSM Animator 调试器");

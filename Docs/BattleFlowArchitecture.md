@@ -232,18 +232,15 @@ flowchart TB
 ### 4.1 模块路径
 
 ```
-com.abilitykit.pipeline/Runtime/Core/
-├── Interfaces/                    # 接口定义
-│   ├── IAbilityPipeline.cs       # 管线接口
-│   ├── IAbilityPipelineContext.cs # 上下文接口
-│   ├── IAbilityPipelinePhase.cs  # 阶段接口
-│   └── ...
-├── Phase/                         # 阶段实现
-│   ├── AbilityDelayPhase.cs      # 延迟阶段
-│   ├── AbilitySequencePhase.cs   # 顺序执行阶段
-│   ├── AbilityParallelPhase.cs   # 并行执行阶段
-│   └── ...
-└── AbilityPipeline.cs            # 核心抽象管线类
+com.abilitykit.pipeline/Runtime/
+├── Core/Pipeline/                # 管线定义、运行句柄与执行实现
+├── Context/                      # 上下文接口与基类
+├── Config/                       # 管线与阶段配置契约
+├── Phase/
+│   ├── Core/                     # 阶段契约与基类
+│   ├── Composite/                # 顺序、并行等组合阶段
+│   └── Timing/                   # 延迟等时间阶段
+└── Debug/Trace/                  # 追踪契约与记录模型
 ```
 
 ### 4.2 核心类型

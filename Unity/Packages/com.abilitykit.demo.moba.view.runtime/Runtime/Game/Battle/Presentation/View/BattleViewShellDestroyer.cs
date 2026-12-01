@@ -32,21 +32,19 @@ namespace AbilityKit.Game.Flow
                 }
                 else
                 {
-                    ReturnToPoolOrDestroy(handle);
+                    ReturnToPoolOrDestroy(handle.GameObject, handle.ModelId);
                 }
             }
 
             handle.GameObject = null;
         }
 
-        private void ReturnToPoolOrDestroy(BattleViewHandle handle)
+        public void ReturnToPoolOrDestroy(GameObject go, int modelId)
         {
-            var go = handle.GameObject;
             if (go == null) return;
 
             // Try to return to pool using the modelId stored on the handle.
             // Fall back to the tag on the GameObject if modelId is not set.
-            int modelId = handle.ModelId;
             if (modelId <= 0)
             {
                 modelId = BattleShellPoolableTag.ReadModelId(go);
@@ -58,7 +56,8 @@ namespace AbilityKit.Game.Flow
             }
 
             // Pool unavailable or miss — destroy normally
-            Object.Destroy(go);
+            if (Application.isPlaying) Object.Destroy(go);
+            else Object.DestroyImmediate(go);
         }
     }
 }

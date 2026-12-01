@@ -98,6 +98,8 @@
 
 Tiny 示例按用途选择包：[纯规则与检查点](com.abilitykit.demo.tiny.logic/README.md)、[实时联机客户端](com.abilitykit.demo.tiny/README.md)、[可选回合制客户端](com.abilitykit.demo.tiny.turn/README.md)。仓库装配与运行门禁见 [Tiny 教程](../../Docs/tutorials/tiny/00-从这里开始.md)，职责和同步选择见 [Tiny 接入基线](../../Docs/design/09-ImplementationExamples/TinyStarterImplementation.md)。
 
+Shooter 本地验收：[Editor 窗口](com.abilitykit.demo.shooter.editor/README.md)、[View Runtime 程序化验收](com.abilitykit.demo.shooter.view.runtime/README.md)。仓库批处理和绑定说明见 [Shooter 验收外壳](../../Docs/Shooter验收外壳绑定说明.md)，它不替代真实 Gateway 验收。
+
 | 文档 | 定位 |
 |------|------|
 | [技术选型文档](./技术选型文档.md) | 从零开发通用战斗框架的技术选型，涵盖逻辑表现分离、ECS、管线系统、依赖注入、帧同步等核心设计 |

@@ -59,7 +59,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Server/Orleans/tools/run_mob
 - full recovery 返回 frame 4、2 个 actors、schema 1；可靠事件 ACK 到 watermark 0。
 - 本次为 server/gateway protocol smoke，不代表 Unity 双实例表现层验收，也不覆盖所有技能组件恢复。
 
-## 正式客户端：移动预测和解（D1–D3 已确认）
+## 历史记录：移动预测和解（D1–D3）
+
+本节保留此前的移动证明与隔离移动试验记录，不是当前接入指南。独立移动预测和相应编辑器示例已退役；现有移动证明的传输与提交契约不受本次清理影响，但不能作为正式战斗候选的施法终结证明。当前正式状态同步客户端的表现仍以权威为准，战斗候选的本地演示和接线进度见[客户端世界和解设计](52-MobaStateSyncClientWorldReconciliation.md#10-三套演示后的完整性审查与优化顺序)。
 
 实现分批推进。第一批按 `BattleStartPlan.Sync.SyncMode` 分开正式客户端世界宿主：`Session/Features/FrameSync/` 保留帧输入、检查点和预测时钟；`Session/Features/StateSync/` 独立导入权威快照，并在导入及基线提交成功后采用其 Tick，不安装帧预测驱动；`Session/Features/Shared/` 复用宿主和世界创建，不保存协议游标。帧同步附带的状态流不改变主同步模式。
 
@@ -97,7 +99,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Server/Orleans/tools/run_mob
 
 **本地验收顺序**：在正式会话入口投递类型化快照，先证明全量导入及增量物化成功后才允许和解；再覆盖同 Tick 匹配、迟到错位、序号缺口、无证明、空 Tick、恢复后继续输入、权威领先、重复与换代。至少逐 Tick 对照独立权威世界，断言重演不二次发送输入或重复派发战斗副作用。编辑器样例只覆盖其中的迟到纠偏、空 Tick、逐 Tick 重演和继续预测，不能取代服务器与客户端联合验收；本提案不启用技能、投射物、命中或伤害预测，也不适用于帧同步。
 
-## 施法预测和解：首批本地契约（已确认）
+## 历史记录：施法预测和解首批本地契约
+
+本节中的手工施法前摇、资源冷却及降级录制入口已退役，菜单路径只用于辨认旧记录。独立会话测试与正式候选继续验证恢复和失败处理；旧录像可读不代表旧配方仍可重新录制。
 
 - **终结结果。** 状态同步的权威派发观察仅将确定的输入层拒绝（无效槽位、不支持的阶段、没有运行中施法的 Hold/Cancel）记作 `Rejected` 候选。通用 `SkillRejected`、未能确认的 Cast/Pipeline 失败仍为 `Unknown`；权威 Tick 未提交、序号有缺口或代际不匹配时，不能出具终结证明。帧同步仍使用原有判定。
 - **资源与冷却的本地契约。** `Typed_cast_anchor_replays_pending_input_without_spending_twice_or_restarting_cooldown` 以 50 ms 固定步从 Tick 12 恢复类型化施法截面，逐 Tick 将隔离候选与独立权威夹具对照。确认分支保留 90 法力、原冷却结束时刻 1100 ms 和已提交的经济事务；Tick 14 的后续输入仍被槽冷却拦截。拒绝分支恢复 100 法力及未冷却状态，直到 Tick 14 的待确认输入启动新施法，才扣一次费用并将冷却设至 1200 ms；Tick 15 不再扣费或延长冷却。
@@ -122,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Server/Orleans/tools/run_mob
 
 ## 多槽施法离线接线提案（待确认）
 
-**当前缺口。** `LocalStateSyncCastSession` 已具备会话作用域、提交门禁、有界历史与候选切换，但 `Advance(int, long?)` 只保存输入序号，`TryStep(int, bool, ...)` 只传是否按下，无法区分槽位、阶段或瞄准。`MobaLogicWorldStateImporter` 应用姿态、HP 等角色投影，不恢复法力、槽冷却及施法运行上下文；编辑器现有 `CastTrack` 仅恢复离线配方准备的前摇和经济状态。W 在真实样例的 Tick 63 后仍拦住随后的 E；不能把该忙碌状态当成空闲截面。
+**提案时的缺口。** `LocalStateSyncCastSession` 当时保存的输入无法区分槽位、阶段或瞄准。`MobaLogicWorldStateImporter` 应用姿态、HP 等角色投影，不恢复法力、槽冷却及施法运行上下文；旧编辑器 `CastTrack` 当时只恢复离线配方准备的前摇和经济状态，现已移除。W 在该样例的 Tick 63 后仍拦住随后的 E；不能把该忙碌状态当成空闲截面。
 
 **A：先验证多槽输入与施法者经济，不接伤害。** 显式离线装配，在现有状态同步恢复入口投递角色快照及独立类型化附加数据；不新增网关字段、不改线上开关。共用现有会话的代际、提交、32 Tick 与 64 条待终结输入约束；在 MOBA 会话层封存不可变输入值：序号、原计划 Tick、槽位、阶段、目标/瞄准字段。首批仅准入 Press、每 Tick 至多一条；明确记录空 Tick，其他阶段或同 Tick 多条不做预测，不把它们合并成一次 Press。共用真实施法门禁、扣费和冷却规则，不按英雄或技能 ID 写特殊执行分支；用无伤害的两槽离线配方验收，不让实际 W 在不完整的状态域里执行。
 

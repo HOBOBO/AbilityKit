@@ -84,7 +84,7 @@ internal static class AnnieSkillStateReplay
 
     internal static Recording Record(bool accepted)
     {
-        var fixtures = Path.Combine(AppContext.BaseDirectory, "Flows", "SkillPresentation");
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Flows", "SkillPresentation", "annie");
         var coneCase = BattleScenarioCompiler.CompileFile(Path.Combine(fixtures, "annie-w.battlescenario"));
         var shieldCase = BattleScenarioCompiler.CompileFile(Path.Combine(fixtures, "annie-e.battlescenario"));
         var shield = shieldCase.Timeline.Single();

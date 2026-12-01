@@ -62,6 +62,16 @@ namespace AbilityKit.Demo.Moba.Services
                 observe(ordinal, result.ClassifyStateSyncDisposition()));
         }
 
+        /// <summary>
+        /// 提交普通输入并观察每条命令的派发结果。观察不改变执行路径，也不代表模拟帧已提交。
+        /// </summary>
+        public LogicWorldInputSubmitResult TrySubmitWithCommandResults(FrameIndex frame,
+            IReadOnlyList<PlayerInputCommand> inputs, Action<int, MobaInputCommandResult> observe)
+        {
+            if (observe == null) throw new ArgumentNullException(nameof(observe));
+            return TrySubmitWithContext(frame, inputs, null, afterCommand: observe);
+        }
+
         public MobaInputCoordinator(MobaLogicWorldRunGateService phase, MobaPlayerActorMapService playerActorMap, MobaEntityManager entities, MobaInputCommandContractRegistry contracts)
         {
             _phase = phase ?? throw new ArgumentNullException(nameof(phase));

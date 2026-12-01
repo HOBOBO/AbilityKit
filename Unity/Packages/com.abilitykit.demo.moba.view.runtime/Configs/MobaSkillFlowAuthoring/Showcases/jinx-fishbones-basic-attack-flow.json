@@ -5,7 +5,17 @@
     "PipelineContinuousTagTemplateId": 0,
     "BasicAttack": {
       "RangeLevelSlot": 1,
-      "RangeBonusByLevel": [0.8, 1.1, 1.4, 1.7, 2.0]
+      "RangeBonusByLevel": [0.8, 1.1, 1.4, 1.7, 2.0],
+      "CadenceStacks": {
+        "StackKey": 19030,
+        "DecayStepMs": 2500,
+        "LevelSlot": 1,
+        "FirstStackPercentByLevel": [15, 27.5, 40, 52.5, 65],
+        "StackWeights": [1, 0.5, 0.5],
+        "FirstLaunchModeBuffId": 30020012,
+        "FirstLaunchReceiptKey": 19031,
+        "BonusFactor": 0.9
+      }
     },
     "Phases": [
       {

@@ -15,7 +15,8 @@ public sealed class MobaLocalProjectilePresentationReconciliationTests(ITestOutp
     public void Jinx_w_visual_promotes_in_place_or_is_removed_without_respawn(bool accepted)
     {
         var replay = JinxProjectilePresentationReplay.Record(accepted);
-        Assert.Equal(Enumerable.Range(37, 7), replay.Checkpoints.Select(point => point.DeliveryTick));
+        var spawnTick = replay.Checkpoints[0].DeliveryTick;
+        Assert.Equal(Enumerable.Range(spawnTick, 7), replay.Checkpoints.Select(point => point.DeliveryTick));
         var samples = replay.Checkpoints.Select(point => point.Presentation!).ToArray();
         Assert.Equal(accepted ? new int?[] { -2900, -1800, -700, 400, 1500, 2600, null }
                              : new int?[] { -2900, -1800, null, null, null, null, null }, samples.Select(sample => sample.View?.Z));

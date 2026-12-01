@@ -4,7 +4,7 @@
 
 ## 可编辑展示场景
 
-在 Package Manager 导入 `Complete HFSM Showcase`，执行菜单 `AbilityKit/HFSM/Samples/Create Complete Showcase Scene`。两份 GraphAsset 可在图编辑器中编辑并导出，场景内三个代理可修改事实输入、单步、恢复快照，在 Runtime Monitor 中查看活动层级和转移记录。详细步骤见 Sample 的 `README.md`。
+在 Package Manager 导入 `Complete HFSM Showcase`，执行菜单 `AbilityKit/HFSM/示例/创建完整展示场景`。两份 GraphAsset 可在图编辑器中编辑并导出，场景内三个代理可修改事实输入、单步、恢复快照，在 HFSM 运行时监视器中查看活动层级和转移记录。详细步骤见 Sample 的 `README.md`。
 
 ## 设计理念
 

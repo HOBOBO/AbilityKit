@@ -4,7 +4,7 @@
 
 ## 安装与首次使用
 
-从项目已配置的包来源安装；版本、Unity 声明及直接依赖见 [package.json](package.json)。当前包为 0.1.0，声明 Unity 2022.3。运行程序集还引用 MemoryPack，使用者须提供可用的 MemoryPack 程序集及匹配的生成代码；包声明本身不会安装该第三方依赖。完整依赖组合和独立安装仍需目标工程验证。
+从项目已配置的包来源安装；版本、Unity 声明及直接依赖见 [package.json](package.json)。当前包为 0.1.0，声明 Unity 2022.3。包清单声明 `com.cysharp.memorypack` 及其编译所需的 `org.nuget.system.runtime.compilerservices.unsafe`。消费项目须配置能解析两者的来源（例如为 OpenUPM 设置 `com.cysharp` 和 `org.nuget.system.runtime.compilerservices.unsafe` 两个 scope），不需要在项目清单中重复直装，也不要同时保留另一个提供同名 Unsafe DLL 的包或本地插件。
 
 先运行[使用指南的本地编解码示例](Documentation~/Usage.md#2-完整示例本地编解码)，预期得到相同账号字段及固定基线信封身份。示例不建立网络连接。在线接入还需连接、认证、请求匹配、业务结果检查及同步会话所有者。
 

@@ -1,5 +1,6 @@
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Collision;
 using AbilityKit.Core.Mathematics;
 using MemoryPack;
@@ -39,6 +40,68 @@ public sealed class ProjectileRollbackPreflightTests
         Assert.Equal(projectile, Assert.Single(exits).Projectile);
         Assert.Equal(0, candidate.ActiveCount);
         Assert.Equal(source.Spawn(in spawn), candidate.Spawn(in spawn));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void First_hit_cut_uses_candidate_collision_and_does_not_reissue_consumed_hits(bool targetOnPath)
+    {
+        const int layer = 24, mask = 1 << layer;
+        using var authorityCollision = new CollisionService();
+        using var candidateCollision = new CollisionService();
+        using var afterHitCollision = new CollisionService();
+        using var authority = new ProjectileService(authorityCollision);
+        using var candidate = new ProjectileService(candidateCollision);
+        using var afterHit = new ProjectileService(afterHitCollision);
+        var authorityTarget = AddTarget(authorityCollision, 0f);
+        AddTarget(candidateCollision, 8f);
+        var candidateTarget = AddTarget(candidateCollision, targetOnPath ? 0f : 4f);
+        AddTarget(afterHitCollision, 0f);
+        var spawn = new ProjectileSpawnParams(1, 17, 0, 1, 0, Vec3.Zero, Vec3.Right, 4f, 0, 0f, 0f, 6, 30f,
+            mask, ColliderId.Invalid, hitPolicyKind: ProjectileHitPolicyKind.ExitOnHit);
+        var projectile = authority.Spawn(in spawn);
+        authority.Tick(1, .25f);
+        DrainNotifications(authority);
+        var before = authority.CaptureLocalFirstHitFlightCut(new FrameIndex(1), mask);
+        Assert.Equal(projectile, before.ActiveId);
+        Assert.Throws<InvalidOperationException>(() => candidate.RestoreLocalFlightCut(new FrameIndex(1), before, mask));
+        Assert.Throws<InvalidOperationException>(() => candidate.RestoreLocalFirstHitFlightCut(new FrameIndex(0), before, mask));
+        candidate.RestoreLocalFirstHitFlightCut(new FrameIndex(1), before, mask);
+        Assert.Equal(0, candidate.PendingNotificationCount);
+
+        authority.Tick(2, .25f);
+        candidate.Tick(2, .25f);
+        Assert.Throws<InvalidOperationException>(() => authority.CaptureLocalFirstHitFlightCut(new FrameIndex(2), mask));
+        var referenceHits = new List<ProjectileHitEvent>();
+        var candidateHits = new List<ProjectileHitEvent>();
+        authority.DrainHitEvents(referenceHits);
+        candidate.DrainHitEvents(candidateHits);
+        Assert.Equal(authorityTarget, Assert.Single(referenceHits).HitCollider);
+        if (targetOnPath)
+        {
+            var hit = Assert.Single(candidateHits);
+            Assert.Equal(candidateTarget, hit.HitCollider);
+            Assert.Equal(projectile, hit.Projectile);
+            Assert.Equal(0, candidate.ActiveCount);
+        }
+        else
+        {
+            Assert.Empty(candidateHits);
+            Assert.True(candidate.TryGetRuntimeState(projectile, out _));
+        }
+
+        DrainNotifications(authority);
+        var committed = authority.CaptureLocalFirstHitFlightCut(new FrameIndex(2), mask);
+        Assert.Null(committed.ActiveId);
+        afterHit.RestoreLocalFirstHitFlightCut(new FrameIndex(2), committed, mask);
+        afterHit.Tick(3, .25f);
+        Assert.Equal(0, afterHit.PendingNotificationCount);
+        Assert.Equal(authority.Spawn(in spawn), afterHit.Spawn(in spawn));
+
+        static ColliderId AddTarget(CollisionService service, float offset) => service.World.Add(
+            new Transform3(new Vec3(1.8f, 0f, offset), Quat.Identity, Vec3.One),
+            ColliderShape.CreateSphere(Vec3.Zero, .2f), layer);
     }
 
     [Fact]
@@ -176,6 +239,115 @@ public sealed class ProjectileRollbackPreflightTests
 
         Assert.Equal(1, resolver.Calls);
         Assert.Equal(checkpoint, target.ExportRollback(frame));
+    }
+
+    [Fact]
+    public void Coordinator_reports_schedule_filter_restore_failure_without_resolving_during_preflight()
+    {
+        var resolver = new RejectingSnapshotFilterResolver();
+        using var container = new WorldContainerBuilder()
+            .RegisterInstance<IProjectileHitFilterResolver>(resolver).Build();
+        using var scope = container.CreateScope();
+        using var collisions = new CollisionService();
+        using var source = new ProjectileService(collisions);
+        using var target = new ProjectileService(collisions);
+        source.OnInit(scope);
+        target.OnInit(scope);
+
+        var frame = new FrameIndex(3);
+        var area = new AreaSpawnParams(7, Vec3.Zero, 2, 30, -1, 0);
+        source.Spawn(Spawn());
+        source.SpawnArea(area, frame.Value);
+        var snapshotSchedule = source.ScheduleEmit(new SingleShotPattern(), Spawn(filter: new SnapshotTestFilter()),
+            ProjectileScheduleParams.Once(10));
+        var payload = source.ExportRollback(frame);
+
+        target.Spawn(Spawn());
+        var extraProjectile = target.Spawn(Spawn());
+        target.SpawnArea(area, frame.Value);
+        var extraArea = target.SpawnArea(area, frame.Value);
+        var cancelled = target.ScheduleEmit(new SingleShotPattern(), Spawn(), ProjectileScheduleParams.Once(10));
+        Assert.True(target.CancelSchedule(cancelled));
+        var oldSchedule = target.ScheduleEmit(new SingleShotPattern(), Spawn(), ProjectileScheduleParams.Once(11));
+        var liveFrame = new FrameIndex(8);
+        var stateBefore = target.ExportRollback(liveFrame);
+        var pendingBefore = target.PendingNotificationCount;
+
+        var provider = new ProjectileRollbackProvider(target);
+        provider.ValidateImport(frame, payload);
+        Assert.Equal(0, resolver.SnapshotCalls);
+        var registry = new RollbackRegistry();
+        registry.Register(provider);
+        var coordinator = new RollbackCoordinator(registry, new RollbackSnapshotRingBuffer(2));
+        var snapshot = new WorldRollbackSnapshot(WorldRollbackSnapshotCodec.CurrentVersion, frame,
+            new[] { new WorldRollbackSnapshotEntry(provider.Key, payload) });
+
+        Assert.False(coordinator.TryRestore(snapshot, out var result));
+        Assert.Equal(RollbackOperationStatus.ProviderFailed, result.Status);
+        Assert.Equal(provider.Key, result.ProviderKey);
+        Assert.Contains("provider import failed", result.Message);
+        Assert.Equal(1, resolver.SnapshotCalls);
+        Assert.True(target.TryGetRuntimeState(extraProjectile, out _));
+        Assert.True(target.IsAreaActive(extraArea));
+        Assert.True(target.HasSchedule(oldSchedule));
+        Assert.False(target.HasSchedule(snapshotSchedule));
+        Assert.Equal(stateBefore, target.ExportRollback(liveFrame));
+        Assert.Equal(pendingBefore, target.PendingNotificationCount);
+    }
+
+    [Theory]
+    [InlineData("shared", 1, 0, 2)]
+    [InlineData("retained", 1, 0, 2)]
+    [InlineData("trimmed", 0, 1, 1)]
+    [InlineData("unallocated", 1, 0, 1)]
+    public void Restored_schedule_filters_preserve_binding_and_allocator_rules(
+        string binding, int snapshotCalls, int keyedCalls, int nextKeyBeforeEmit)
+    {
+        var resolver = new RecordingSnapshotFilterResolver();
+        using var container = new WorldContainerBuilder()
+            .RegisterInstance<IProjectileHitFilterResolver>(resolver).Build();
+        using var scope = container.CreateScope();
+        using var collisions = new CollisionService();
+        using var source = new ProjectileService(collisions);
+        using var target = new ProjectileService(collisions);
+        source.OnInit(scope);
+        target.OnInit(scope);
+
+        var filter = new SnapshotTestFilter();
+        var pending = Spawn(filter: filter);
+        if (binding is "shared" or "retained")
+        {
+            var physical = source.Spawn(pending);
+            if (binding == "retained")
+            {
+                Assert.True(source.Despawn(physical));
+                target.Spawn(Spawn(filter: new TestFilter()));
+            }
+        }
+        else if (binding == "trimmed")
+        {
+            pending = Spawn(filterKey: 1);
+            target.Spawn(Spawn(filter: new TestFilter()));
+        }
+        source.ScheduleEmit(new SingleShotPattern(), pending, ProjectileScheduleParams.Once(4));
+        var frame = new FrameIndex(3);
+
+        target.ImportRollback(frame, source.ExportRollback(frame));
+
+        Assert.Equal(snapshotCalls, resolver.SnapshotCalls);
+        Assert.Equal(keyedCalls, resolver.KeyedCalls);
+        Assert.Equal(0, target.PendingNotificationCount);
+        Assert.Equal(nextKeyBeforeEmit, ReadPhysical(target, frame).NextHitFilterKey);
+        target.Tick(4, .25f);
+        var afterEmit = ReadPhysical(target, new FrameIndex(4));
+        Assert.NotEmpty(afterEmit.Items);
+        Assert.All(afterEmit.Items, item => Assert.Equal(1, item.HitFilterKey));
+        Assert.Equal(2, afterEmit.NextHitFilterKey);
+        Assert.Equal(snapshotCalls, resolver.SnapshotCalls);
+        Assert.Equal(keyedCalls, resolver.KeyedCalls);
+
+        static ProjectileWorldSnapshotPayload ReadPhysical(ProjectileService service, FrameIndex frame) =>
+            ProjectileWorld.ReadRollbackSnapshot(ProjectileService.ReadRollbackSnapshot(frame, service.ExportRollback(frame)).Projectiles);
     }
 
     [Fact]
@@ -332,9 +504,9 @@ public sealed class ProjectileRollbackPreflightTests
     }
 
     private static ProjectileSpawnParams Spawn(ProjectileHitPolicyKind kind = ProjectileHitPolicyKind.ExitOnHit,
-        IProjectileHitFilter? filter = null) =>
+        IProjectileHitFilter? filter = null, int filterKey = 0) =>
         new(1, 1, 1, 1, 0, Vec3.Zero, Vec3.Right, 1f, 0, 0f, 0f, 30, 30f, 1,
-            ColliderId.Invalid, hitPolicyKind: kind, hitFilter: filter!);
+            ColliderId.Invalid, hitPolicyKind: kind, hitFilter: filter!, hitFilterKey: filterKey);
 
     private sealed class TestPolicy : IProjectileHitPolicy
     {
@@ -355,6 +527,41 @@ public sealed class ProjectileRollbackPreflightTests
     {
         public int Calls { get; private set; }
         public IProjectileHitFilter Resolve(int key) { Calls++; return new TestFilter(); }
+    }
+
+    private sealed class SnapshotTestFilter : IProjectileHitFilter, IProjectileHitFilterSnapshotSource
+    {
+        public bool ShouldHit(int ownerId, ColliderId collider, int frame) => true;
+        public byte[] CaptureSnapshot() => new byte[] { 1 };
+    }
+
+    private sealed class RejectingSnapshotFilterResolver : IProjectileHitFilterSnapshotResolver
+    {
+        public int SnapshotCalls { get; private set; }
+        public IProjectileHitFilter Resolve(int key) => throw new InvalidOperationException("Unexpected keyed filter resolution.");
+        public IProjectileHitFilter ResolveSnapshot(byte[] snapshot)
+        {
+            SnapshotCalls++;
+            return null!;
+        }
+    }
+
+    private sealed class RecordingSnapshotFilterResolver : IProjectileHitFilterSnapshotResolver
+    {
+        public int SnapshotCalls { get; private set; }
+        public int KeyedCalls { get; private set; }
+
+        public IProjectileHitFilter Resolve(int key)
+        {
+            KeyedCalls++;
+            return new TestFilter();
+        }
+
+        public IProjectileHitFilter ResolveSnapshot(byte[] snapshot)
+        {
+            SnapshotCalls++;
+            return new SnapshotTestFilter();
+        }
     }
 
     private sealed class ImportCounter : IRollbackStateProvider

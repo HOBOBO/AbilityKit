@@ -2,7 +2,7 @@
 
 > 本文从源码解释 AbilityKit Core 事件系统。它不是一个全局消息总线的概念草图，而是由 `EventDispatcher`、`EventKey`、`Channel<TArgs>`、`IEventSubscription` 和 `StableStringIdRegistry` 组成的轻量运行时通信机制。
 
-随包交付的行为契约见 [同步事件契约](../../../Unity/Packages/com.abilitykit.core/Documentation~/Eventing.md)。本轮已统一源码目录，并修复多监听器快照下的一次性订阅重入问题；以下说明以当前实现为准。
+> 文档类型：Canonical 设计 · 2026-11-27 部分核校：分发快照、`once` 重入、异常与载荷所有权；历史消费者和跨包证据未重跑。随包接入见 [同步事件契约](../../../Unity/Packages/com.abilitykit.core/Documentation~/Eventing.md)。
 
 ---
 
@@ -152,27 +152,29 @@ dispatcher.Publish(GameEvents.Damage, damageEvent, autoReleaseArgs: false);
 
 ```mermaid
 flowchart TB
-    Start["Publish<TArgs>"] --> Resolve{eventId 是 string?}
-    Resolve -->|是| Id["StableStringIdRegistry.GetOrRegister"]
-    Resolve -->|否| Key
-    Id --> Key["new EventKey eventId + typeof(TArgs)"]
+    Start["Publish<TArgs>"] --> Resolve{入口与 eventId}
+    Resolve -->|null 字符串| End["结束，不释放载荷"]
+    Resolve -->|非 null 字符串| Id["外层 try：解析稳定 ID；委托整数重载并关闭内层释放"]
+    Resolve -->|整数| Key
+    Id -->|成功| Key["new EventKey eventId + typeof(TArgs)"]
+    Id -->|解析抛错| Finally["入口 finally：autoReleaseArgs"]
     Key --> Lookup{_channels 命中?}
-    Lookup -->|否| Finally["finally: autoReleaseArgs"]
+    Lookup -->|否| Finally
     Lookup -->|是| TypeCheck{"IChannel 是 Channel<TArgs>?"}
     TypeCheck -->|否| Finally
     TypeCheck -->|是| PublishChannel["Channel<TArgs>.Publish"]
     PublishChannel --> Finally
     Finally --> Release{autoReleaseArgs?}
-    Release -->|否| End["结束"]
+    Release -->|否| Done["完成或传播入口异常"]
     Release -->|是| ReleasePath["释放事件参数"]
-    ReleasePath --> End
+    ReleasePath --> Done
 ```
 
 整数 `EventDispatcher.Publish<TArgs>` 使用 `try/finally`，即使监听者抛异常，事件参数的释放路径仍然会执行。`Channel<TArgs>.Publish` 会分别捕获并无条件吞掉每个监听者异常，后续监听者继续执行；当前实现没有日志、聚合异常或失败返回值，因此发布者不能通过异常判断监听处理是否成功。
 
 字符串重载的当前委托链需要区分两种情况：
 
-- 非 `null` 字符串先取得稳定整数 ID，再以 `autoReleaseArgs: false` 调用整数重载，最后由字符串重载自己的 `finally` 按原始参数释放。因此不会发生内外层重复释放，且已有直接测试保护“恰好一次”。
+- 非 `null` 字符串在 `try` 内取得稳定整数 ID，再以 `autoReleaseArgs: false` 调用整数重载，最后由字符串重载自己的 `finally` 按原始参数释放。即使解析 ID 抛错也会尝试释放；正常委托只触发一层释放。
 - `eventId == null` 时，字符串重载在进入 `try/finally` 前直接返回，因此即使 `autoReleaseArgs: true` 也不会释放载荷。这是调用方必须处理的剩余所有权边界。
 
 Ability Triggering 的 `CommonEventDispatcherBus` 因为在外层拥有 `TriggerEvent.Args`，仍显式传 `autoReleaseArgs: false` 并在自己的 `finally` 释放。这里体现的是适配层所有权选择，不再是规避字符串重载缺陷。
@@ -213,7 +215,7 @@ flowchart TB
 |------|------|
 | 监听者在回调中退订自己 | 多监听者路径遍历的是 snapshot，不会破坏正在遍历的列表；退订影响后续发布 |
 | 监听者在回调中退订别人 | 本次派发已经复制到 snapshot 的监听者仍可能继续执行，退订主要影响后续发布 |
-| 监听者在回调中新增订阅 | 新监听者不在已经生成的 snapshot 中，从下一次发布开始生效 |
+| 监听者在回调中新增订阅 | 新监听者不在已有快照里；之后发起的嵌套发布即可看见，不必等外层返回 |
 | `once = true` | 回调前移除并记录单次执行状态；内层发布已经消费的监听项不会被外层旧快照再次执行，异常后也不重试 |
 | 监听者抛异常 | 异常被吞掉，once 监听者仍会移除，后续监听者继续执行 |
 | 只有一个监听者 | 不租借 snapshot 列表，走更短路径；仍然是同步、可递归调用 |
@@ -267,9 +269,12 @@ flowchart TB
     Auto -->|是| Disposable{args is IDisposable?}
     Disposable -->|是| Dispose["Dispose"]
     Disposable -->|否| Box["box args as object"]
-    Box --> TryPool{"Pools.TryRelease(boxed)?"}
-    TryPool -->|是| End
-    TryPool -->|否| Poolable{boxed is IPoolable?}
+    Box --> IsNull{空引用?}
+    IsNull -->|是| End
+    IsNull -->|否| TryPool{"Pools.TryRelease(boxed)：只查全局作用域"}
+    TryPool -->|返回 true| End
+    TryPool -->|返回 false| Poolable{boxed is IPoolable?}
+    TryPool -->|抛错| Fail["异常向发布者传播，不走兜底"]
     Poolable -->|是| OnRelease["OnPoolRelease"]
     Poolable -->|否| End
     Dispose --> End
@@ -279,11 +284,9 @@ flowchart TB
 这条路径需要明确以下约束：
 
 - 释放优先级是 `IDisposable.Dispose()`、`Pools.TryRelease(boxed)`、无归还句柄时的 `IPoolable.OnPoolRelease()`；命中前一项后不会继续执行后一项。
-- 如果事件参数是池化对象，并且由 `Pools.Get` 或某个 `PoolScope.Get` 取出，`Pools.TryRelease` 可以把它归还到对应对象池。
-- 如果对象只实现 `IPoolable`，但没有被 `PoolManager` 记录归还句柄，则只会调用 `OnPoolRelease()`，不会进入某个具体池。
-- `Dispose()` 与无池句柄时兜底 `OnPoolRelease()` 的异常会被吞掉。`Pools.TryRelease` 若命中池，其内部 release 生命周期回调异常没有被 `ReleaseArgs` 捕获，会穿透 `Publish`；调用方不能假设所有释放失败都静默。
-- 如果事件参数归属外部生命周期，应显式传 `autoReleaseArgs: false`。
-- 字符串重载先解析稳定 ID，再以 `autoReleaseArgs: false` 调用整数重载，最终只在字符串重载外层释放一次；字符串和整数入口都遵守单次自动释放所有权。
+- `Pools.TryRelease` 只查询 `PoolRegistry.Global` 的反向登记，不搜索命名/独立 `PoolScope`，也不验证当前租借代次。仅从局部池借出的非 `IDisposable` 对象不会因此回到原池；若它实现 `IPoolable`，仅调用兜底 `OnPoolRelease()`，不入池。
+- `Dispose()` 与兜底 `OnPoolRelease()` 的异常被隔离。全局池路径抛错时则直接离开 `Publish`，不走兜底；分发的副作用不会回滚。归还回调失败与溢出销毁失败的所有权不同，按[对象池归还契约](02-ObjectPool.md#5-release-流程)处理，不应重放发布或盲目重试归还。
+- 局部池、外部生命周期或嵌套共享载荷应由一个明确的所有者负责。常用做法是各层传 `autoReleaseArgs: false`，最外层在所有同步调用返回后归还一次。字符串到整数的内部转接不会自动重复释放，但调用方两次发布同一对象不受该保护。
 - `eventId == null` 的字符串入口会直接返回，当前不会释放 `args`。调用方若可能传入 null，必须在进入 dispatcher 前校验，或自行负责载荷回收。
 
 整数 ID 适合已经集中定义事件目录的热路径；字符串 ID 也可使用默认自动释放：
@@ -373,7 +376,7 @@ dispatcher.Subscribe<HealEvent>(100, OnHeal);
 
 ### 10.4 一次性订阅在重入发布中最多执行一次
 
-once listener 在回调调用前移除，并在执行回调前记录已执行状态。多监听器场景中，内层发布可能先消费外层快照尚未调用的 once listener，外层随后会跳过已消费的监听项；回调抛出异常也不重试。该保证不禁止普通回调嵌套发布。
+一次性监听项在回调调用前移除，并在执行回调前记录已执行状态。若高优先级监听者先触发嵌套发布，内层可能先消费外层快照尚未调用的低优先级 `once` 项，外层随后会跳过它。保证的是单个订阅的执行上限，不是外层优先，也不是成功后才消费。回调抛出异常不会重试，这也不限制普通回调递归发布。
 
 ### 10.5 以为退订能阻止当前 snapshot 中的后续回调
 
@@ -395,10 +398,10 @@ once listener 在回调调用前移除，并在执行回调前记录已执行状
 | `Samples/Starter/FoundationStarter.cs` | 可执行 Starter 直接演示订阅、发布和退订；事件发布同样显式关闭自动释放 |
 | `Samples/Foundation/EventSystem.cs` | 仍包含实例化 `GlobalEventDispatcher`、`Dispatch` 和 `subscription.Dispose()` 等过期 API，只能视为待修样例文本，不能作为当前契约证据 |
 | `src/AbilityKit.Core.Tests/EventDispatcherTests.cs` | 覆盖字符串载荷恰好释放一次、稳定优先级/同优先级顺序、once 和监听器异常隔离，构成 Core 直接 E3 契约证据 |
-| `src/AbilityKit.Core.Tests/EventDispatcherContractTests.cs` | 本轮新增 12 项回归，覆盖一次性订阅嵌套发布、快照变更、替代通道、空引用事件名的参数所有权、释放异常及参数类型隔离 |
-| `src/AbilityKit.Triggering.Tests/AbilityKit.Triggering.Tests.csproj` | 本轮 .NET 跨包回归 26 项通过；验证范围为该测试工程 |
+| `src/AbilityKit.Core.Tests/EventDispatcherContractTests.cs` | 覆盖一次性订阅嵌套发布、快照变更、替代通道、空引用事件名、无监听器时的释放优先级、`Dispose` 异常隔离及参数类型隔离 |
+| `src/AbilityKit.Triggering.Tests/AbilityKit.Triggering.Tests.csproj` | 历史记录：2026-11-17 .NET 跨包回归 26 项通过，本批未重跑 |
 
-2026-08-16 的 3/3 是历史聚焦结果。本轮 2026-11-17 的 Core 全量直接测试为 173 项通过，Triggering 跨包回归为 26 项通过，均无失败或跳过。回调中增删监听器、单监听者 once 重入及替代订阅、多监听者 once 被内层消费、空引用事件名的参数所有权和释放异常已有回归覆盖。事件参数的对象池归还与 IPoolable 兜底完整组合，以及真实 Unity/IL2CPP 验收，仍待后续补齐。并发发布不属于支持契约，不能由这些单线程测试外推线程安全保证。具体命令和日志登记在 Core 稳定化推进记录中。
+2026-11-27 重跑 `core-stability` → `Core tests and Public API compatibility` 单步，Core 工程 538 项通过，其中 `EventDispatcherTests` 和 `EventDispatcherContractTests` 共 26 项。全局池归还异常传播、局部池不在查找范围、字符串 ID 解析抛错时仍进入收尾，均按源码核校，未作为本轮事件测试覆盖声明。未跑完整门禁、Unity/IL2CPP 或实际项目链路。2026-08-16 的 3/3、2026-11-17 的 Core 173 项与 Triggering 26 项为历史结果。
 
 ---
 
@@ -422,6 +425,6 @@ once listener 在回调调用前移除，并在执行回调前记录已执行状
 
 ---
 
-文档类型：Canonical 设计 | 原事实基线：2026-08-16；事件实现与回归更新：2026-11-17 | 证据等级：E0 源码、E2 既有生产消费者、E3 Core 及 Triggering 契约测试；本轮未补真实 Unity/IL2CPP 验收，未达到 E4/E5
+文档类型：Canonical 设计 | 事实基线：2026-11-27 局部核校，范围见篇首 | 证据等级：E0 源码、E3 Core 局部契约；历史 E2 和 Triggering 证据见第 11 节，未新增 E4/E5
 
-*文档版本：v3.3 | 最后更新：2026-11-17*
+*文档版本：v3.4 | 最后更新：2026-11-27*

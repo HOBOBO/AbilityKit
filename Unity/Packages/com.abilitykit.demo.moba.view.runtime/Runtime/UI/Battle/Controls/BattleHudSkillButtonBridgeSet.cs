@@ -38,7 +38,7 @@ namespace AbilityKit.Game.Battle.View
             for (int i = 0; i < _bridges.Count; i++)
             {
                 var view = i < count ? skills[i] : null;
-                _bridges[i].Bind(view, i + 1);
+                _bridges[i].Bind(view, SkillButtonView.ResolveInputSlot(view, i));
             }
         }
 

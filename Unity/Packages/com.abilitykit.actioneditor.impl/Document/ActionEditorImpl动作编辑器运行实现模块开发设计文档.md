@@ -1,12 +1,15 @@
 # Ability-Kit ActionEditorImpl 动作编辑器实现模块开发设计文档
 
+> 文档类型：包内 authoring 与使用契约。适用版本与依赖见 [package.json](../package.json)。
+> 核校状态：部分核校，2026-11-27 按源码核对源保存、分层产物、菜单入口与失败状态；未重跑 Unity 或项目发布。
+
 ## 一、文档定位
 
 本文是 `com.abilitykit.actioneditor.impl` 的 package canonical 文档。该包为 third-party ActionEditor 提供 AbilityKit 项目侧的资产、Track 和 Clip 类型，主要属于 authoring schema，而不是完整的运行时 Timeline 引擎。
 
 跨包链路必须区分四个所有者：
 
-1. `com.abilitykit.actioneditor.impl`：编辑资产、轨道和片段类型；
+1. `com.abilitykit.actioneditor.impl`：编辑资产、轨道和片段类型，以及 Editor-only 通用预览；
 2. `com.abilitykit.thirdparty.actioneditor`：编辑器和 logic JSON 导出器；
 3. `com.abilitykit.actionschema`：可序列化 DTO、JSON 加载和基础播放器；
 4. `com.abilitykit.demo.moba.runtime`：MOBA 专用播放器、Clip Handler 和技能流水线消费。
@@ -21,6 +24,7 @@ ActionEditorImpl 当前负责：
 - 定义 Action、Animation、Audio、Effect、Signal 等 Track；
 - 定义 Animation、Audio、Particle、Transform、Visible 和 Signal Clip；
 - 通过 `Name`、`Attachable`、`Color`、`ShowIcon` 等元数据接入 ActionEditor；
+- `Editor/Preview` 提供通用 Clip 预览与采样器，由第三方 ActionEditor 按 `CustomPreview` 发现；
 - 部分 Clip 通过 `ILogicJsonExportable` 填充 logic DTO 参数。
 
 ActionEditorImpl 不负责：
@@ -30,6 +34,8 @@ ActionEditorImpl 不负责：
 - 运行时时钟、Clip 调度、事件总线和具体副作用；
 - 动画、音频、粒子、Transform 或 Signal 的完整播放闭环；
 - 业务技能生命周期、目标选择、资源加载和回滚。
+
+预览源码从 `base.editor` 迁入 `AbilityKit.ActionEditorImpl.Editor`，保留原类型名和脚本 GUID。已有预览子类应更新 Editor 程序集引用；不需要为预览安装 `base.editor`。工具打开时不再尝试加载不存在的样例场景，项目自行选择预览场景。
 
 ## 三、Authoring 类型
 
@@ -64,21 +70,21 @@ Track 主要声明分类、颜色、图标和可附着关系。`ActionTrack` 仍
 
 ## 四、导出链路
 
-### MOBA 分层导出（首阶段）
+### 保存与导出入口
 
-`SkillAsset.exportMobaRuntime` 默认关闭。启用后，导出器改为写出 `<name>.moba.logic.json` 和
-`<name>.moba.presentation.json`。两个新产物的 `schemaVersion` 为 1，
-Asset 与 Clip 均声明 `runtimeType`（`logic` 或 `presentation`）；活动 Clip
-没有声明运行类型、时间非法时导出失败，不会生成新的分层产物。
+`SkillAsset.exportMobaRuntime` 默认关闭。第三方包的 `LogicJsonExporter` 将 Track/Clip 的 CLR 全名写入 `type`，只对实现 `ILogicJsonExportable` 的 Clip 调用 `FillLogicArgs`。编辑器可创建某个类型，不代表其字段会进入运行时产物。
 
-- `ExecuteEffect` 在 SignalTrack 上配置 `effectId`，属于逻辑层；`TriggerLog` 也是逻辑层，但正式技能事件编译器仅将其当作调试日志跳过。
-- `PlayAnimation` 与 `PlayParticle` 属于表现层；后者导出 Resources `resourceKey`。其余尚未声明归属的 Clip 不可进入 MOBA 分层产物。
-- 在 `SkillTimelinePhaseDef.MobaLogicTimeline` 指定 `.moba.logic.json`，SkillFlow 导出时将其编译成已有的 `SkillTimelineEventDTO`；留空仍使用手填 Timeline。正式逻辑运行时保持 `SkillTimelinePhase`，不执行 View 动画。
-- View 侧 `MobaSkillPresentationTimelineRuntime` 仅接受 `.moba.presentation.json`，按 long 型施法实例输出表现片段及停止通知。临时接入的小乔一技能 `10020101` 通过角色 HFSM 的 `CastInstanceId` 逐帧 seek，角色 View 的 sink 播放和清理 Resources 特效；逻辑层仍由 release/commit 后的 `SkillTimelinePhase` 执行。起手提示以 HFSM casting 开始帧计时，不能将该时钟等同于逻辑 Timeline 阶段的起点。
+| 要做什么 | 使用入口 | 会改什么 |
+| --- | --- | --- |
+| 保存当前编辑内容 | `App.SaveAsset`（自动保存也调用它） | 先写编辑源 JSON，再从当前编辑对象导出。关闭分层时写 `<name>.logic.json`；启用后先写 `<name>.moba.logic.json`，再写 `<name>.moba.presentation.json`。 |
+| 从磁盘资产重导一条时间线 | 在 Project 中选择已保存的源 `TextAsset`，使用 `Tools/AbilityKit/示例/MOBA/时间轴/导出所选时间轴` | 读取选中资产的文本并初始化，要求已启用 `exportMobaRuntime`。只重写这一对 MOBA 产物，成功完成导出后刷新 `AssetDatabase`；不保存编辑窗口里的修改，不发布 SkillFlow。 |
+| 刷新 MOBA 约定目录中的时间线产物 | 使用 `Tools/AbilityKit/示例/MOBA/时间轴/导出全部 MOBA 时间轴` | 在内置 MOBA 目录下枚举 `TextAsset`，跳过非 `.json`、`*.logic.json`、`*.presentation.json` 和未启用分层的源。按枚举顺序逐个导出，全部处理完再刷新；不是任意目录递归发布，也不绑定 Flow。 |
 
-修改时间轴后，在 Unity 选择对应的时间轴源资产，使用 `Tools/AbilityKit/Demos/Moba/ActionEditor/Export Selected Timeline` 重新生成逻辑与表现产物。技能流程 JSON 由 MOBA 项目另行发布：先保存生产 `SkillFlowCO.asset`，再在其 Inspector 预检并发布。旧菜单 `Sync XiaoQiao Skill 1 Flow` 已退役，它实际发布全部 MOBA Flow，不是单技能同步。
+### MOBA 分层产物
 
-旧 `.logic.json` 仅供未启用分层的兼容导出；分层分支不写也不自动清理这一文件。它不能作为新逻辑或表现运行时的输入。
+- 两份产物的 `schemaVersion` 均为 `1`，Asset 和保留的 Clip 各自声明 `runtimeType`。导出器在写入前检查两侧活动轨道下的 Clip。当前 [ExecuteEffect](../Runtime/ActionEditorImpl/Runtime/Directables/Clips/Event/ExecuteEffect.cs)、[TriggerLog](../Runtime/ActionEditorImpl/Runtime/Directables/Clips/Event/TriggerLog.cs) 属于逻辑侧；[PlayAnimation](../Runtime/ActionEditorImpl/Runtime/Directables/Clips/Animation/PlayAnimation.cs)、[PlayParticle](../Runtime/ActionEditorImpl/Runtime/Directables/Clips/Effect/PlayParticle.cs) 属于表现侧。实现 `IActionTimelineRuntimeClip` 同时声明归属和参数导出；未声明归属的 Clip 不能出现在参与分层的活动轨道中。
+- 两个分支不会互相清除产物。启用分层不会更新或删除旧 `.logic.json`，关闭分层也不移除旧的 `.moba.*.json`。不能把同名文件存在当作它已随本次保存刷新。
+- 导出成功仍只表示文件已生成。逻辑侧编译、表现资源解析及 SkillFlow 发布属于项目消费者；应用工作流见仓库《MOBA 技能管线》。
 
 ### 后续扩展：时间轴碰撞区域（规划，未实现）
 
@@ -89,20 +95,6 @@ Asset 与 Clip 均声明 `runtimeType`（`logic` 或 `presentation`）；活动 
 - 表现层运行时：可显示编辑预览、区域提示和命中反馈，但不能以 View 的 Collider 或帧率决定实际命中。逻辑与表现导出产物继续分开消费；如增加字段或事件类型，补版本兼容和跨层拒载测试。
 
 具体形状及运行时契约待首个碰撞区域需求确定后设计，本阶段不新增占位 Clip、Schema 字段或 Handler。
-
-logic JSON 的真实导出器是 third-party ActionEditor 包中的 `LogicJsonExporter`，不是 ActionEditorImpl。
-
-导出流程为：
-
-1. 编辑器读取 ActionEditor `Asset`；
-2. `LogicJsonExporter` 转换为 `SkillAssetDto`；
-3. Track 和 Clip 的 CLR 全名写入 DTO，Group 保留名称及角色等信息；
-4. 只有 Clip 实现 `ILogicJsonExportable` 时，导出器才调用 `FillLogicArgs()` 写入参数；
-5. 未启用分层时写 `<name>.logic.json`；启用分层时只写两个带 `.moba.` 的文件。两文件顺序写入，不保证失败时原子回滚。
-
-当前搜索确认 `PlayAnimation` 和 `TriggerLog` 实现 `ILogicJsonExportable`。其他 Clip 即使会出现在结构 DTO 中，也可能没有业务参数进入 logic JSON。消费者必须按 Clip 类型建立导出支持矩阵，不能假定所有公开字段都会被序列化。
-
-导出成功只证明 authoring 数据被转换为 DTO，不证明运行时识别该类型、能加载资源或完成副作用。
 
 ## 五、DTO 与基础运行时
 
@@ -119,20 +111,15 @@ ActionSchema 包拥有 `SkillAssetDto`、JSON Loader 和基础 `TimelinePlayer`�
 
 ## 六、MOBA 运行链
 
-MOBA Runtime 提供独立 `MobaTimelinePlayer`、`MobaClipHandlerRegistry` 和技能流水线阶段。该链消费 `SkillAssetDto`，而不是直接消费 Editor `SkillAsset`。
-
-典型数据流为：
+项目消费分层 DTO，而不是直接读取编辑源。正式发布与独立 `MobaTimelinePlayer` / `MobaClipHandlerRegistry` 的直接播放不是同一条链：
 
 ```text
 ActionEditor SkillAsset
-  -> LogicJsonExporter
-  -> *.logic.json
-  -> ActionTimelineJson / SkillAssetDto
-  -> MobaTimelinePlayer + Clip Handler Registry
-  -> IMobaTimelineEventSink / 业务副作用
+  -> *.moba.logic.json -> SkillFlow 逻辑编译 -> SkillTimelinePhase
+  -> *.moba.presentation.json -> View 施法实例表现
 ```
 
-MOBA 链的可执行范围由其 Handler Registry 决定，不由 ActionEditorImpl 的类型列表自动决定。新增 Clip 至少需要同步评估：
+逻辑编译器接受有合法参数的 `ExecuteEffect`，不把 `TriggerLog` 编译成权威效果；表现侧按各自实现和资源决定可播放范围。独立播放器的 Handler 支持不能替代正式产物的准入。扩展 Clip 契约需要评估：
 
 - Editor authoring 类型；
 - logic 参数导出；
@@ -158,7 +145,9 @@ ActionEditorImpl 应只拥有 authoring 类型及其导出参数，不应反向�
 | 场景 | 当前行为或风险 | 所有者 |
 |---|---|---|
 | Clip 未实现 `ILogicJsonExportable` | 结构可导出但参数可能为空 | ActionEditorImpl |
-| 导出路径或写入失败 | logic JSON 无法生成 | third-party ActionEditor |
+| 源保存后分层校验失败 | 源 JSON 已写；本次不开始写该对产物，旧产物保留 | 源保存与导出器 |
+| 首份或第二份产物写入失败 | 目标可能不完整；写表现侧时出错，逻辑侧可能已更新 | third-party ActionEditor |
+| 批量刷新中某个源失败 | 停在异常处，先前已写文件不回滚，不能按最后一次 `AssetDatabase` 刷新判断磁盘状态 | third-party ActionEditor |
 | 类型名重命名 | 旧 JSON 或 Handler 匹配失效 | schema/发布治理 |
 | 基础 Player 收到非 TriggerLog | 当前不执行副作用 | ActionSchema |
 | MOBA 缺少 Handler | Clip 不形成业务行为 | Moba Runtime |
@@ -166,6 +155,8 @@ ActionEditorImpl 应只拥有 authoring 类型及其导出参数，不应反向�
 | 重复关键字段 Clip | 基础 Player 触发键可能冲突 | ActionSchema |
 | 资源不存在 | 本包不负责加载和回退 | 具体运行时 |
 | Editor 可预览 | 不能证明逻辑服或回放一致 | 测试与发布治理 |
+
+遇到失败先核对源及目标文件差异，再修正源并重导；不要手改生成的逻辑或表现文件来“补齐”一半结果。
 
 ## 九、采用证据与成熟度
 
@@ -182,7 +173,7 @@ ActionEditorImpl 应只拥有 authoring 类型及其导出参数，不应反向�
 | E0 | 已具备 | Asset、Track 和 Clip 类型源码存在 |
 | E1 | 已具备 | third-party ActionEditor 可编辑并导出结构 |
 | E2 | 局部具备 | ActionSchema 和 MOBA Runtime 消费 DTO |
-| E3 | 未确认 | 未确认所有 Clip 的 authoring-to-runtime 契约测试 |
+| E3 | 仅历史局部证据 | 仓库时间线设计记录了隔离工程单选导出与两侧加载；未覆盖保存后失败、批量中断或所有 Clip |
 | E4 | 未确认 | 未确认完整导出、加载、播放和回放 artifact |
 | E5 | 未具备 | 类型版本、兼容迁移和发布门禁未闭合 |
 

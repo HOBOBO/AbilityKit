@@ -132,6 +132,75 @@ public sealed class EnvironmentProfileCatalogTests
     }
 
     [Fact]
+    public void Validate_reports_null_collections_without_stopping_at_the_first_profile()
+    {
+        var catalog = new EnvironmentProfileCatalog()
+            .AddConcern(new EnvironmentConcern { Id = "missing-domain", Values = null! })
+            .AddProfile(new EnvironmentProfile
+            {
+                Id = "broken",
+                Selections = null!,
+                Parameters = null!,
+                Primitives = null!,
+            })
+            .AddProfile(new EnvironmentProfile
+            {
+                Id = "uses-domain",
+                Selections = new Dictionary<string, string> { ["missing-domain"] = "value" },
+            });
+
+        var errors = catalog.Validate();
+
+        Assert.Contains(errors, error => error.Contains("missing-domain") && error.Contains("value domain"));
+        Assert.Contains(errors, error => error.Contains("broken") && error.Contains("selections"));
+        Assert.Contains(errors, error => error.Contains("broken") && error.Contains("parameters"));
+        Assert.Contains(errors, error => error.Contains("broken") && error.Contains("primitives"));
+        Assert.Throws<InvalidOperationException>(catalog.ThrowIfInvalid);
+    }
+
+    [Fact]
+    public void Validate_reports_duplicate_keys_within_one_layer_but_allows_inherited_overrides()
+    {
+        var catalog = BuildTaxonomy()
+            .AddProfile(new EnvironmentProfile
+            {
+                Id = "foundation",
+                Selections = new Dictionary<string, string> { ["geometry"] = "open" },
+                Parameters = new Dictionary<string, string> { ["level"] = "1" },
+            })
+            .AddProfile(new EnvironmentProfile
+            {
+                Id = "override",
+                BaseProfileId = "foundation",
+                Selections = new Dictionary<string, string> { ["GEOMETRY"] = "walled" },
+                Parameters = new Dictionary<string, string> { ["LEVEL"] = "2" },
+            });
+
+        Assert.Empty(catalog.Validate());
+        Assert.True(catalog.TryResolve("override", out var resolved));
+        Assert.Equal("walled", resolved.Selections["geometry"]);
+        Assert.Equal("2", resolved.Parameters["level"]);
+
+        catalog.AddProfile(new EnvironmentProfile
+        {
+            Id = "ambiguous",
+            Selections = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["geometry"] = "open", ["GEOMETRY"] = "walled",
+            },
+            Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["level"] = "1", ["LEVEL"] = "2",
+            },
+        });
+
+        var errors = catalog.Validate();
+
+        Assert.Contains(errors, error => error.Contains("ambiguous") && error.Contains("duplicate selection"));
+        Assert.Contains(errors, error => error.Contains("ambiguous") && error.Contains("duplicate parameter"));
+    }
+
+    [Fact]
     public void Validate_ValueOutsideDomain_ReportsError()
     {
         var catalog = BuildTaxonomy();
@@ -239,6 +308,29 @@ public sealed class EnvironmentProfileCatalogTests
     }
 
     [Fact]
+    public void Validate_ReportsEachIndependentCycleOnce()
+    {
+        var catalog = new EnvironmentProfileCatalog()
+            .AddProfile(new EnvironmentProfile { Id = "entry", BaseProfileId = "first" })
+            .AddProfile(new EnvironmentProfile { Id = "first", BaseProfileId = "second" })
+            .AddProfile(new EnvironmentProfile { Id = "second", BaseProfileId = "FIRST" })
+            .AddProfile(new EnvironmentProfile { Id = "other-entry", BaseProfileId = "second" })
+            .AddProfile(new EnvironmentProfile { Id = "self", BaseProfileId = "SELF" })
+            .AddProfile(new EnvironmentProfile { Id = "broken", BaseProfileId = "missing" })
+            .AddProfile(new EnvironmentProfile { Id = "valid" });
+
+        var errors = catalog.Validate();
+
+        Assert.Equal(3, errors.Count);
+        Assert.Contains("profile 'broken' base 'missing' was not found", errors);
+        Assert.Contains("profile 'entry' participates in a base-profile cycle", errors);
+        Assert.Contains("profile 'self' participates in a base-profile cycle", errors);
+        Assert.False(catalog.TryResolve("other-entry", out _));
+        Assert.False(catalog.TryResolve("self", out _));
+        Assert.True(catalog.TryResolve("valid", out _));
+    }
+
+    [Fact]
     public void Validate_SpawnMissingEntityKind_ReportsError()
     {
         var catalog = BuildTaxonomy();
@@ -268,6 +360,69 @@ public sealed class EnvironmentProfileCatalogTests
     public void Resolve_UnknownProfile_ReturnsFalse()
     {
         Assert.False(BuildTaxonomy().TryResolve("missing", out _));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void Lookup_EmptyIds_ReturnFalseWithNoResult(string? id)
+    {
+        var catalog = BuildTaxonomy();
+
+        Assert.False(catalog.TryGetConcern(id!, out var concern));
+        Assert.Null(concern);
+        Assert.False(catalog.TryResolve(id!, out var resolved));
+        Assert.Null(resolved);
+    }
+
+    [Theory]
+    [InlineData("selections")]
+    [InlineData("parameters")]
+    [InlineData("primitives")]
+    public void Resolve_NullCollectionInBase_RejectsBeforeInvokingExpander(string missingCollection)
+    {
+        var catalog = BuildTaxonomy()
+            .AddProfile(new EnvironmentProfile
+            {
+                Id = "broken",
+                Selections = missingCollection == "selections" ? null! : new Dictionary<string, string>(),
+                Parameters = missingCollection == "parameters" ? null! : new Dictionary<string, string>(),
+                Primitives = missingCollection == "primitives" ? null! : Array.Empty<EnvironmentPrimitive>(),
+            })
+            .AddProfile(new EnvironmentProfile
+            {
+                Id = "derived",
+                BaseProfileId = "broken",
+                Selections = new Dictionary<string, string> { ["geometry"] = "open" },
+            });
+        var expander = new NullOutputExpander(true);
+
+        Assert.False(catalog.TryResolve("derived", expander, out var resolved));
+        Assert.Null(resolved);
+        Assert.Equal(0, expander.Calls);
+        Assert.Contains(catalog.Validate(), error => error.Contains("broken") && error.Contains(missingCollection));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Resolve_NullExpansionOutput_RejectsOnlyWhenReportedAsSuccess(bool expanded)
+    {
+        var catalog = BuildTaxonomy().AddProfile(new EnvironmentProfile
+        {
+            Id = "profile",
+            Selections = new Dictionary<string, string> { ["geometry"] = "open" },
+            Primitives = new[] { new SpawnPrimitive { EntityKind = "fixture" } },
+        });
+        var expander = new NullOutputExpander(expanded);
+
+        Assert.Equal(!expanded, catalog.TryResolve("profile", expander, out var resolved));
+        Assert.Equal(1, expander.Calls);
+        if (expanded)
+            Assert.Null(resolved);
+        else
+            Assert.Single(resolved.Primitives);
     }
 
     [Fact]
@@ -335,6 +490,22 @@ public sealed class EnvironmentProfileCatalogTests
             }
             primitives = Array.Empty<EnvironmentPrimitive>();
             return false;
+        }
+    }
+
+    private sealed class NullOutputExpander : IEnvironmentGroupExpander
+    {
+        private readonly bool _succeeds;
+
+        public NullOutputExpander(bool succeeds) => _succeeds = succeeds;
+
+        public int Calls { get; private set; }
+
+        public bool TryExpand(string concernId, string value, out IReadOnlyList<EnvironmentPrimitive> primitives)
+        {
+            Calls++;
+            primitives = null!;
+            return _succeeds;
         }
     }
 

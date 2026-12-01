@@ -17,6 +17,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
     {
         public void OnShieldStateSnapshot(in FrameSnapshotData snapshot) { }
         private readonly BattleContext _context;
+        private readonly BattleViewBinder _binder;
         private readonly BattleAreaViewEventHandler _areaEvents;
         private readonly BattleDamageViewEventHandler _damageEvents;
         private readonly BattleProjectileViewEventHandler _projectileEvents;
@@ -29,6 +30,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         private readonly BattleViewDirtyEntityRefresher _dirtyViews;
         private readonly bool _presentDamageTriggers;
         private readonly bool _presentDamageSnapshots;
+        private bool _usesConfirmedStateSyncDamage;
         private long _projectileRollbackCount;
 
         public BattleViewEventSink(
@@ -59,6 +61,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             handlers ??= new BattleViewEventSinkHandlerFactory();
 
             _context = ctx;
+            _binder = binder;
             _areaEvents = handlers.CreateAreaEvents(ctx, query, binder, areaViews);
             _damageEvents = handlers.CreateDamageEvents(ctx, query, in vfxNode, floatingTexts);
             _projectileEvents = handlers.CreateProjectileEvents(ctx, query, vfx, in vfxNode, resources, hierarchy);
@@ -74,18 +77,21 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             _deathEvents = handlers.CreateDeathEvents(query, vfx, in vfxNode);
             _respawnEvents = handlers.CreateRespawnEvents(query, vfx, in vfxNode);
             _presentationCues = handlers.CreatePresentationCues(ctx, query, vfx, in vfxNode);
+            _presentationCues.DriveProjectileFlights = ctx != null && binder != null;
+            _projectileEvents.FlightCues = _presentationCues;
             _dirtyViews = handlers.CreateDirtyViews(ctx, ctx, query, binder);
             var sourceMode = ctx != null
                 ? ctx.Plan.Sync.ViewEventSourceMode
                 : BattleViewEventSourceMode.SnapshotOnly;
-            _presentDamageTriggers = BattleDamagePresentationSourcePolicy.ShouldPresentTrigger(sourceMode);
+            _presentDamageTriggers = BattleDamagePresentationSourcePolicy.ShouldPresentTrigger(
+                sourceMode, ctx?.Plan.UsesStateSyncAuthority == true);
             _presentDamageSnapshots = BattleDamagePresentationSourcePolicy.ShouldPresentSnapshot(sourceMode);
             _projectileRollbackCount = ResolveRollbackCount();
         }
 
         public void OnDamageResult(in DamageResult result)
         {
-            if (_presentDamageTriggers)
+            if (_presentDamageTriggers && !_usesConfirmedStateSyncDamage)
             {
                 _damageEvents.HandleDamageResult(result);
             }
@@ -128,10 +134,23 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
         public void OnDamageEventSnapshot(ISnapshotEnvelope packet, DamageEventData[] entries)
         {
-            if (_presentDamageSnapshots)
+            if (_presentDamageSnapshots && !_usesConfirmedStateSyncDamage)
             {
                 _damageEvents.HandleSnapshot(entries);
             }
+        }
+
+        /// <summary>
+        /// 本地确认事件流独占该视图的浮字入口，防止快照和预测回调二次呈现。
+        /// </summary>
+        internal void SetConfirmedStateSyncDamage(bool enabled) => _usesConfirmedStateSyncDamage = enabled;
+
+        /// <summary>
+        /// 只渲染已通过会话和角色生命周期校验的事件。
+        /// </summary>
+        internal void OnConfirmedStateSyncDamage(DamageEventData damage)
+        {
+            if (_usesConfirmedStateSyncDamage) _damageEvents.HandleConfirmed(in damage);
         }
 
         public void OnPresentationCueSnapshot(ISnapshotEnvelope packet, PresentationCueData[] entries)
@@ -162,6 +181,13 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         {
             ObserveProjectileRollbackGeneration();
             _projectileEvents?.Tick();
+            if (_presentationCues.DriveProjectileFlights)
+            {
+                var tickRate = _context.Plan.World.TickRate;
+                var tickSeconds = 1d / (tickRate > 0 ? tickRate : 30);
+                var renderTime = _binder.InterpolationEnabled ? _binder.RenderTime : _context.LastFrame * tickSeconds;
+                _presentationCues.TickProjectileFlights(renderTime, tickSeconds);
+            }
         }
 
         /// <summary>
@@ -188,6 +214,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             if (rollbackCount == _projectileRollbackCount) return;
             _projectileRollbackCount = rollbackCount;
             _projectileEvents?.ResetCompletedProjectilesForReplay();
+            _presentationCues?.ResetPendingFlightImpacts();
         }
     }
 

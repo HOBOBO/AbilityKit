@@ -55,6 +55,7 @@ namespace AbilityKit.Game.Flow
             BattleCapture = null;
             ResetPredictionRuntime();
             StateHashSnapshotReceived = null;
+            ActorDespawning = null;
 
             _entities.Reset(destroyCollections);
             _presentation.Reset();

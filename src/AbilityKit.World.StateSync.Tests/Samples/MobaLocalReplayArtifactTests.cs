@@ -69,6 +69,121 @@ public sealed class MobaLocalReplayArtifactTests
     private static string ReadSkillRecording(string variant) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
         "Samples", "ReplaySamples", $"annie-w-e-local-skill.{variant}.statesync-replay.json"));
 
+    [Fact]
+    public void MultipleDeliveriesUseOnePublishedTimelineWithoutHidingCandidateInputs()
+    {
+        var replay = LocalStateSyncReplay.Parse(CreateMultiDeliveryRecording().Serialize());
+        var preview = replay.BuildPreviewTimeline(direct: true);
+        var inspect = replay.BuildPreviewTimeline(direct: false);
+        Assert.Equal(new[] { 4, 7, 8 }, preview.AuthorityDeliveries.Select(entry => entry.DeliveryTick));
+        Assert.Equal(Enumerable.Range(0, 10), preview.Frames.Where(frame => frame.Phase == LocalStateSyncReplay.FramePhase.Checkpoint)
+            .Select(frame => frame.PredictionProjectionTick));
+        Assert.NotNull(preview.GetPublicationPair(7));
+        Assert.Null(preview.GetPublicationPair(8));
+        var candidate = inspect.Frames.Where(frame => frame.Point.DeliveryTick == 7 && frame.SkillStep != null).ToArray();
+        Assert.Equal(new[] { 6, 7 }, candidate.Select(frame => frame.SkillStep!.Tick));
+        Assert.Equal(new long?[] { 3, null }, candidate.Select(frame => frame.SkillStep!.InputSequence));
+        Assert.Equal("skill.input.rejected", candidate[0].SkillStep!.InputRejection);
+        Assert.All(candidate, frame => Assert.Same(inspect.AuthorityDeliveries[1], frame.AuthorityDelivery));
+        Assert.False(candidate[0].SkillStep!.State.Matches(candidate[0].SkillReference!.Skill!.Authority));
+        Assert.Single(inspect.Frames, frame => frame.Point.DeliveryTick == 8);
+    }
+
+    [Fact]
+    public void LegacyFinalConfirmationStillUsesTheSameDeliveryTimeline()
+    {
+        var json = JObject.Parse(CreateMultiDeliveryRecording().Serialize());
+        var skill = (JObject)json["skillDelivery"]!;
+        var legacy = (JObject)skill["additionalDeliveries"]![0]!.DeepClone();
+        legacy["pendingCount"] = 0;
+        foreach (var step in ((JArray)legacy["steps"]!).OfType<JObject>())
+        {
+            step.Remove("inputSequence");
+            step.Remove("inputRejection");
+        }
+        skill.Remove("additionalDeliveries");
+        skill["finalConfirmation"] = legacy;
+        var checkpoints = (JArray)json["checkpoints"]!;
+        checkpoints.RemoveAt(9);
+        checkpoints.RemoveAt(8);
+
+        var replay = LocalStateSyncReplay.Parse(json.ToString());
+        var timeline = replay.BuildPreviewTimeline(direct: false);
+        Assert.Equal(new[] { 4, 7 }, timeline.AuthorityDeliveries.Select(entry => entry.DeliveryTick));
+        Assert.Equal(0, timeline.AuthorityDeliveries[1].PendingCount);
+        Assert.Equal(2, timeline.AuthorityDeliveries[1].Steps.Length);
+    }
+
+    [Theory]
+    [InlineData("duplicate-delivery")]
+    [InlineData("regressed-terminal")]
+    [InlineData("wrong-generation")]
+    [InlineData("unrecorded-commit")]
+    [InlineData("missing-step")]
+    [InlineData("terminal-input")]
+    [InlineData("wrong-result")]
+    [InlineData("wrong-same-tick-result")]
+    [InlineData("mixed-formats")]
+    public void MultipleDeliveriesRejectInconsistentEvidence(string damage)
+    {
+        var json = JObject.Parse(CreateMultiDeliveryRecording().Serialize());
+        var skill = (JObject)json["skillDelivery"]!;
+        var entries = (JArray)skill["additionalDeliveries"]!;
+        var steps = (JArray)entries[0]!["steps"]!;
+        var checkpoints = (JArray)json["checkpoints"]!;
+        switch (damage)
+        {
+            case "duplicate-delivery": entries[1]!["deliveryTick"] = 7; break;
+            case "regressed-terminal": entries[1]!["terminalThroughSequence"] = 1; break;
+            case "wrong-generation": checkpoints[7]!["generation"] = 2; break;
+            case "unrecorded-commit": checkpoints[9]!["appliedTick"] = 9; break;
+            case "missing-step": steps.RemoveAt(0); break;
+            case "terminal-input": steps[0]!["inputSequence"] = 2; break;
+            case "wrong-result": steps[1]!["state"]!["manaRaw"] = 1; break;
+            case "wrong-same-tick-result": checkpoints[8]!["skill"]!["published"]!["manaRaw"] = 1; break;
+            case "mixed-formats": skill["finalConfirmation"] = entries[0]!.DeepClone(); break;
+        }
+        Assert.Throws<InvalidDataException>(() => LocalStateSyncReplay.Parse(json.ToString()));
+    }
+
+    private static LocalStateSyncReplay CreateMultiDeliveryRecording()
+    {
+        var authority = new LocalStateSyncReplay.SkillState { ManaRaw = 20 };
+        var prediction = new LocalStateSyncReplay.SkillState { ManaRaw = 18 };
+        return new LocalStateSyncReplay
+        {
+            CaseId = "multi-delivery", Variant = "contract", TickRate = 32, Version = LocalStateSyncReplay.SkillTrackVersion,
+            Checkpoints = Enumerable.Range(0, 10).Select(tick => new LocalStateSyncReplay.Checkpoint
+            {
+                DeliveryTick = tick, Generation = 1, Command = "tick", AppliedTick = tick switch { >= 8 => 8, 7 => 5, >= 4 => 2, _ => 0 },
+                Skill = new LocalStateSyncReplay.SkillTickObservation
+                {
+                    Authority = authority, OldPrediction = tick <= 4 || tick == 7 ? prediction : authority,
+                    Published = tick < 4 ? prediction : authority,
+                },
+            }).ToArray(),
+            SkillDelivery = new LocalStateSyncReplay.SkillDeliveryObservation
+            {
+                PrimaryLabel = "first", SecondaryLabel = "second", CastEconomy = true, FormalBattleCandidate = true,
+                FirstInputTick = 1, AnchorTick = 2, InputTick = 3, DeliveryTick = 4,
+                TerminalThroughSequence = 1, PendingSequence = 2, ReplayedSequence = 2,
+                Steps = new[] { Step(3, authority, 2), Step(4, authority) },
+                AdditionalDeliveries = new[]
+                {
+                    new LocalStateSyncReplay.SkillAuthorityDelivery
+                    {
+                        AnchorTick = 5, DeliveryTick = 7, TerminalThroughSequence = 2, PendingCount = 1,
+                        Steps = new[] { Step(6, prediction, 3, "skill.input.rejected"), Step(7, authority) },
+                    },
+                    new LocalStateSyncReplay.SkillAuthorityDelivery { AnchorTick = 8, DeliveryTick = 8, TerminalThroughSequence = 3 },
+                },
+            },
+        };
+
+        static LocalStateSyncReplay.SkillReplayStep Step(int tick, LocalStateSyncReplay.SkillState state,
+            long? input = null, string? rejection = null) => new() { Tick = tick, State = state, InputSequence = input, InputRejection = rejection };
+    }
+
     [Theory]
     [InlineData("confirmed", true)]
     [InlineData("rejected", false)]
@@ -78,7 +193,7 @@ public sealed class MobaLocalReplayArtifactTests
         Assert.True(recording.HasPresentationTrack);
         Assert.Null(recording.ActorModelId);
         var timeline = recording.BuildTimeline();
-        Assert.Equal(Enumerable.Range(37, 7), timeline.Frames.Select(frame => frame.Point.DeliveryTick));
+        Assert.Equal(Enumerable.Range(55, 7), timeline.Frames.Select(frame => frame.Point.DeliveryTick));
         Assert.All(timeline.Frames, frame => Assert.Equal(LocalStateSyncReplay.FramePhase.Checkpoint, frame.Phase));
         var samples = timeline.Frames.Select(frame => frame.Point.Presentation!).ToArray();
         Assert.Equal(confirmed ? new int?[] { -2900, -1800, -700, 400, 1500, 2600, null }

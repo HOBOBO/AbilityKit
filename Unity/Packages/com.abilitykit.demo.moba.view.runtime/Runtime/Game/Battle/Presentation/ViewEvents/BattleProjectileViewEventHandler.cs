@@ -17,6 +17,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         private readonly BattleProjectileShellSpawner _shellSpawner;
         private readonly BattleProjectileShellPool _shellPool;
         internal BattleProjectileShellPool PoolForStats => _shellPool;
+        internal BattlePresentationCueViewEventHandler FlightCues { get; set; }
         private readonly BattleProjectileVfxResolver _vfx;
         private readonly BattleProjectileSnapshotVfxResolver _snapshotVfx;
         private readonly BattleProjectileSnapshotDeduplicator _deduplicator;
@@ -95,11 +96,9 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
             var spec = new BattleProjectileVfxSpawnSpec(vfxId, in pos, default);
             var impact = new ImpactKey(projectileId, evt.Frame, vfxId, pos);
-            if (TryPairImpact(impact, ImpactSource.Projectile) || _vfxSpawner.TrySpawn(in spec))
-            {
-                RecordImpact(impact, ImpactSource.Projectile);
-                _deduplicator.RecordHitVisual(projectileId, in hitKey);
-            }
+            if (FlightCues?.HasProjectileFlight(projectileId) == true && FlightCues.TryQueueImpact(projectileId, evt.Frame, pos,
+                () => PlayHit(projectileId, in hitKey, impact, in spec))) return;
+            PlayHit(projectileId, in hitKey, impact, in spec);
         }
 
         public void HandleSnapshot(ProjectileEventData[] entries, int snapshotFrame = 0)
@@ -207,6 +206,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                     version != entry.ActorVersion) return;
                 _phaseActorVersions.Remove(entry.ProjectileActorId);
                 _deduplicator.CompleteLifecycle(in entry);
+                FlightCues?.FinishProjectileFlight(entry.ProjectileId, snapshotFrame);
                 _vfxSpawner.StopFollowingActor(entry.ProjectileActorId);
                 _shellSpawner?.StopAndReturn(entry.TemplateId, entry.ProjectileActorId);
                 return;
@@ -222,10 +222,24 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             if (!_snapshotVfx.TryResolve(in entry, out var spec)) return;
             var impact = isHit ? new ImpactKey(entry.ProjectileId,
                 entry.SnapshotFrame > 0 ? entry.SnapshotFrame : snapshotFrame, spec.VfxId, spec.Position) : default;
-            var spawnedConfiguredVfx = TryPairImpact(impact, ImpactSource.Projectile) || _vfxSpawner.TrySpawn(in spec);
+            if (isHit)
+            {
+                if (FlightCues?.HasProjectileFlight(entry.ProjectileId) == true && FlightCues.TryQueueImpact(entry.ProjectileId,
+                    entry.SnapshotFrame > 0 ? entry.SnapshotFrame : snapshotFrame, spec.Position,
+                    () => PlayHit(identity, in hitKey, impact, in spec))) return;
+                PlayHit(identity, in hitKey, impact, in spec);
+                return;
+            }
 
             // The shell is a fallback for missing/broken VFX, not a second visual for every projectile.
-            if (!isHit && !spawnedConfiguredVfx && _shellSpawner != null)
+            if (_vfxSpawner.TrySpawn(in spec))
+            {
+                if (FlightCues?.DriveProjectileFlights == true && entry.Kind == ProjectilePresentationEventKind.Spawn && entry.ProjectileId > 0 &&
+                    _vfx.IsBouncing(entry.TemplateId) &&
+                    _vfxSpawner.TryRetainFlight(entry.ProjectileActorId, out var handle, out var transform))
+                    FlightCues.RegisterProjectileFlight(entry.ProjectileId, handle, transform);
+            }
+            else if (_shellSpawner != null)
             {
                 var position = spec.Position;
                 var forward = spec.Rotation * UnityEngine.Vector3.forward;
@@ -236,11 +250,13 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                     in forward,
                     entry.LauncherActorId);
             }
+        }
 
-            // Register only after the snapshot produced a visible result. If its
-            // configuration is unavailable, a later Trigger event may still provide
-            // the presentation and must not be suppressed.
-            if (isHit && spawnedConfiguredVfx)
+        private void PlayHit(int identity, in BattleProjectileSnapshotKey hitKey, ImpactKey impact,
+            in BattleProjectileVfxSpawnSpec spec)
+        {
+            if (_deduplicator.HasHitVisual(identity, in hitKey)) return;
+            if (TryPairImpact(impact, ImpactSource.Projectile) || _vfxSpawner.TrySpawn(in spec))
             {
                 RecordImpact(impact, ImpactSource.Projectile);
                 _deduplicator.RecordHitVisual(identity, in hitKey);

@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 
@@ -8,9 +9,19 @@ namespace AbilityKit.Battle.SearchTarget
     /// </summary>
     public readonly struct SearchOrder
     {
+        /// <summary>
+        /// 计算该排序项的评分器；返回非数值分数会排除候选。
+        /// </summary>
         public readonly ITargetScorer Scorer;
+
+        /// <summary>
+        /// 指定该项的分数比较方向，不影响其余排序项。
+        /// </summary>
         public readonly SearchSortDirection Direction;
 
+        /// <summary>
+        /// 创建排序项；评分器不可为空，默认按高分优先比较。
+        /// </summary>
         public SearchOrder(
             ITargetScorer scorer,
             SearchSortDirection direction = SearchSortDirection.ScoreDescending)
@@ -25,6 +36,9 @@ namespace AbilityKit.Battle.SearchTarget
         }
     }
 
+    /// <summary>
+    /// 持有本次查询的扁平评分存储，支持追加和固定槽位写入。
+    /// </summary>
     internal sealed class SearchScoreBuffer
     {
         private float[] _values = Array.Empty<float>();
@@ -32,7 +46,7 @@ namespace AbilityKit.Battle.SearchTarget
 
         internal int Capacity => _values.Length;
 
-        public int Add(IReadOnlyList<SearchOrder> orders, in SearchQuery query, SearchContext context, EntityId candidate)
+        public int Add(IReadOnlyList<SearchOrder>? orders, in SearchQuery query, SearchContext context, EntityId candidate)
         {
             var offset = _count;
             return WriteAt(offset, orders, in query, context, candidate);
@@ -40,12 +54,13 @@ namespace AbilityKit.Battle.SearchTarget
 
         public int WriteAt(
             int offset,
-            IReadOnlyList<SearchOrder> orders,
+            IReadOnlyList<SearchOrder>? orders,
             in SearchQuery query,
             SearchContext context,
             EntityId candidate)
         {
-            var count = orders == null ? 0 : orders.Count;
+            orders ??= Array.Empty<SearchOrder>();
+            var count = orders.Count;
             EnsureCapacity(offset + count);
             for (int i = 0; i < count; i++)
             {
@@ -93,10 +108,13 @@ namespace AbilityKit.Battle.SearchTarget
         }
     }
 
+    /// <summary>
+    /// 按排序项的声明顺序比较命中，并以实体键处理同分。
+    /// </summary>
     internal static class SearchOrdering
     {
         [ThreadStatic]
-        private static SearchHitComparer _threadComparer;
+        private static SearchHitComparer? _threadComparer;
 
         public static void Sort(List<SearchHit> hits, in SearchQuery query)
         {
@@ -114,7 +132,7 @@ namespace AbilityKit.Battle.SearchTarget
 
         public static int Compare(in SearchQuery query, in SearchHit left, in SearchHit right)
         {
-            var orders = query.Orders;
+            var orders = query.Orders ?? Array.Empty<SearchOrder>();
             for (int i = 0; i < orders.Count; i++)
             {
                 var leftScore = left.GetScore(i);
@@ -135,6 +153,9 @@ namespace AbilityKit.Battle.SearchTarget
             return Compare(in query, in left, in right) < 0;
         }
 
+        /// <summary>
+        /// 将当前查询的比较规则桥接到列表排序；使用结束后清除保存的查询。
+        /// </summary>
         private sealed class SearchHitComparer : IComparer<SearchHit>
         {
             private SearchQuery _query;

@@ -37,7 +37,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics
         ConfigAsset = 8,
         Warning = 9,
         Exception = 10,
-        ActorAttributeEvidence = 11
+        ActorAttributeEvidence = 11,
+        RuntimeObject = 12
     }
 
     public readonly struct BattleDiagnosticSessionScope : IEquatable<BattleDiagnosticSessionScope>

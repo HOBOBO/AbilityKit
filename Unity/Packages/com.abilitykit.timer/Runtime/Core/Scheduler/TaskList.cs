@@ -4,8 +4,7 @@ using System.Runtime.CompilerServices;
 namespace AbilityKit.Timer
 {
     /// <summary>
-    /// 任务列表。
-    /// 内部使用的无 GC 列表实现。
+    /// 调度器专用的数组队列；移除时交换尾项，不保证稳定顺序，扩容时分配新数组。
     /// </summary>
     internal class TaskList
     {

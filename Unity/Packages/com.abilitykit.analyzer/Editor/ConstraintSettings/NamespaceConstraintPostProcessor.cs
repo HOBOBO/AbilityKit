@@ -374,7 +374,7 @@ public sealed class NamespaceConstraintPostProcessor
 /// </summary>
 public static class ConstraintCheckMenu
 {
-    private const string MenuPath = "Window/AbilityKit/Check Namespace Constraints";
+    private const string MenuPath = "Window/AbilityKit/校验命名空间约束";
 
     [MenuItem(MenuPath)]
     private static void RunConstraintCheck()

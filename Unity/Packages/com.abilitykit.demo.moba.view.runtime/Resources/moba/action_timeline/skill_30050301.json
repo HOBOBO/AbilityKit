@@ -68,8 +68,8 @@
             {
               "resourceKey": "ChampionVfx/10.Gragas_StarGuardian/Gragas_StarGuardian_W_Cast",
               "presentationTemplateId": 90035016,
-              "startTime": 0.0,
-              "length": 1.0,
+              "startTime": 0.16666667,
+              "length": 0.83333333,
               "name": "PlayParticle",
               "$type": "AbilityKit.ActionEditorImpl.PlayParticle"
             }

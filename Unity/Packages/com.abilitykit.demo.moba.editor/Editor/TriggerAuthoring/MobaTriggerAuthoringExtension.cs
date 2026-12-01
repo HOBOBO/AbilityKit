@@ -586,7 +586,8 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             context.RegisterAction(Action("blink", "闪现", "Action/Motion",
                 Optional("distance", TriggerValueType.Number), Optional("direction_mode", TriggerValueType.Integer),
                 Optional("priority", TriggerValueType.Integer), Optional("apply_to_caster", TriggerValueType.Boolean),
-                Optional("pass_through_walls", TriggerValueType.Boolean)));
+                Optional("pass_through_walls", TriggerValueType.Boolean),
+                Optional("project_to_nearest_free", TriggerValueType.Boolean)));
             context.RegisterAction(Action("dash", "冲刺", "Action/Motion", WithContinuous(
                 Optional("speed", TriggerValueType.Number), Optional("duration_ms", TriggerValueType.Number),
                 Optional("direction_mode", TriggerValueType.Integer), Optional("priority", TriggerValueType.Integer),
@@ -639,7 +640,8 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 Optional("hfsm_parameter_id", TriggerValueType.Integer),
                 Optional("hfsm_value_scale", TriggerValueType.Number), Optional("hfsm_value_offset", TriggerValueType.Number),
                 Optional("clear_hfsm_source_on_threshold", TriggerValueType.Boolean),
-                Optional("preserve_threshold", TriggerValueType.Boolean)));
+                Optional("preserve_threshold", TriggerValueType.Boolean),
+                Optional("ready_presentation_template_id", TriggerValueType.Integer)));
             context.RegisterAction(Action("adjust_damage_from_gameplay_counter", "Set attack critical", "Action/Gameplay",
                 Required("key_id", TriggerValueType.Integer),
                 Required("scope_payload_field_id", TriggerValueType.Integer),

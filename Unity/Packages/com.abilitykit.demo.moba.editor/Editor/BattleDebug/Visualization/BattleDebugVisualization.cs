@@ -759,7 +759,8 @@ namespace AbilityKit.Game.Editor
             bool selected,
             Color color,
             BattleDebugWaterfallTrack track = BattleDebugWaterfallTrack.Trace,
-            bool point = false)
+            bool point = false,
+            string caption = null)
         {
             Id = id;
             Label = label ?? string.Empty;
@@ -771,6 +772,7 @@ namespace AbilityKit.Game.Editor
             Color = color;
             Track = track;
             Point = point;
+            Caption = caption;
         }
 
         public long Id { get; }
@@ -783,6 +785,7 @@ namespace AbilityKit.Game.Editor
         public Color Color { get; }
         public BattleDebugWaterfallTrack Track { get; }
         public bool Point { get; }
+        public string Caption { get; }
     }
 
     internal static class BattleDebugWaterfall
@@ -865,7 +868,8 @@ namespace AbilityKit.Game.Editor
                 if (drawnCount >= rowLimit) continue;
                 drawnCount++;
                 totalDrawn++;
-                var rowRect = EditorGUILayout.GetControlRect(false, RowHeight);
+                var hasCaption = !string.IsNullOrEmpty(item.Caption);
+                var rowRect = EditorGUILayout.GetControlRect(false, hasCaption ? 34f : RowHeight);
                 if (item.Selected)
                 {
                     EditorGUI.DrawRect(rowRect, new Color(0.22f, 0.45f, 0.72f, 0.22f));
@@ -876,9 +880,12 @@ namespace AbilityKit.Game.Editor
                 labelRect.x += labelIndent;
                 labelRect.width -= labelIndent;
                 GUI.Label(
-                    labelRect,
+                    new Rect(labelRect.x, labelRect.y, labelRect.width, hasCaption ? 17f : labelRect.height),
                     new GUIContent(item.Label, item.Tooltip),
                     EditorStyles.miniLabel);
+                if (hasCaption)
+                    GUI.Label(new Rect(labelRect.x, labelRect.y + 16f, labelRect.width, 17f),
+                        new GUIContent(item.Caption, item.Tooltip), EditorStyles.miniBoldLabel);
 
                 var timelineRect = new Rect(
                     rowRect.x + labelWidth,

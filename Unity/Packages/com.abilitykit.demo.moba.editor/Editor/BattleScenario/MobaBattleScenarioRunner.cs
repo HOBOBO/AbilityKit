@@ -3,11 +3,15 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
+using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.EnvironmentModel;
+using AbilityKit.Demo.Moba.Services.EntityConstruction;
+using AbilityKit.Game.Battle.Moba.Config;
 using AbilityKit.Game.Battle.Testing;
 using AbilityKit.Scenario;
 using Newtonsoft.Json;
@@ -30,6 +34,74 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             BattleScenarioRunnerRegistry.BatchRunner = runner;
             BattleScenarioRunnerRegistry.DslParser = MobaBattleScenarioDslParser.Parse;
             BattleScenarioRunnerRegistry.DocumentDslParser = MobaBattleScenarioDslParser.ParseDocument;
+            BattleScenarioEditorIntegration.ValidateProjectScenario = ValidateProjectScenario;
+            BattleScenarioEditorIntegration.AcceptanceTemplates = new[]
+            {
+                LuxQAcceptance("lux-q-accept-hit", "拉克丝 Q：命中", "0.6 秒时，朝正前方的目标释放 Q。",
+                    "Q 成功释放，且对目标造成伤害。", "pos=7,0,1 dir=0,0,1", "trace"),
+                LuxQAcceptance("lux-q-accept-miss", "拉克丝 Q：未命中", "0.6 秒时，向侧面空地释放 Q，避开正前方的目标。",
+                    "Q 成功释放，但不造成 Q 的伤害。", "pos=12,0,-4 dir=1,0,0", "no-trace"),
+            };
+            BattleScenarioEditorIntegration.AssertionReportGroup = block => block switch
+            {
+                AssertTraceBlock => "mustContain",
+                AssertNoTraceBlock => "mustNotContain",
+                _ => null,
+            };
+        }
+
+        private static BattleScenarioAcceptanceTemplate LuxQAcceptance(string caseId, string title, string input,
+            string expectedResult, string aim, string expectedDamage)
+        {
+            return new BattleScenarioAcceptanceTemplate(title, "训练空地：拉克丝与一名正前方的敌方目标。", input, expectedResult,
+                () => Path.Combine(DefaultArchivePresetDirectory(), "lux", "lux-q-duel.battlescene"),
+                $@"case {caseId}
+tag acceptance-template lux
+execution settle=4500
+seed 12345
+cast caster Q at=600ms {aim}
+expect trace SkillCast config=30070201
+expect {expectedDamage} DamageApply config=30070201");
+        }
+
+        private static IReadOnlyList<string> ValidateProjectScenario(TestScenario scenario)
+        {
+            var errors = new List<string>();
+            var actors = scenario.Actors.ToDictionary(actor => actor.Alias, StringComparer.OrdinalIgnoreCase);
+            var prepared = new Dictionary<string, MobaPreparedActorSkillLoadout>(StringComparer.OrdinalIgnoreCase);
+            var initializer = new MobaActorSkillLoadoutInitializer();
+            var config = new Lazy<AbilityKit.Demo.Moba.Config.Core.MobaConfigDatabase>(MobaConfigLoader.LoadDefault);
+            foreach (var step in scenario.Timeline)
+            {
+                if (!string.IsNullOrEmpty(step.TargetAlias) && !actors.ContainsKey(step.TargetAlias))
+                    errors.Add($"t={step.AtMs}ms：未定义目标 '{step.TargetAlias}'。");
+                if (!string.Equals(step.Action, "cast_skill", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.IsNullOrWhiteSpace(step.ActorAlias) || !actors.TryGetValue(step.ActorAlias, out var actor))
+                {
+                    errors.Add($"t={step.AtMs}ms：未定义施法者 '{step.ActorAlias}'。");
+                    continue;
+                }
+                if (!prepared.TryGetValue(actor.Alias, out var loadout))
+                {
+                    if (!MobaResolvedHeroLoadoutResolver.TryResolve(config.Value, actor.HeroId, out var resolved, out var error))
+                    {
+                        errors.Add($"角色 '{actor.Alias}'：{error}");
+                        continue;
+                    }
+                    if (actor.SkillIds is { Length: > 0 })
+                        resolved = new MobaResolvedHeroLoadout(resolved.HeroId, resolved.Character, resolved.AttributeTemplate,
+                            resolved.BasicAttackSkillId, actor.SkillIds, resolved.PassiveSkillIds);
+                    if (!initializer.TryPrepare(in resolved, out loadout, out error))
+                    {
+                        errors.Add($"角色 '{actor.Alias}'：{error}");
+                        continue;
+                    }
+                    prepared.Add(actor.Alias, loadout);
+                }
+                if (SkillRuntimeSlots.Find(loadout.ActiveSkills, step.Slot) == null)
+                    errors.Add($"t={step.AtMs}ms：角色 '{actor.Alias}' 没有技能槽位 {step.Slot}。");
+            }
+            return errors;
         }
 
         internal sealed class ArchiveBatchExecution
@@ -44,8 +116,60 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         /// <summary>
         /// 默认从仓库已保存的技能表现预设选用例。
         /// </summary>
-        internal static string DefaultArchivePresetDirectory() =>
-            Path.Combine(Path.GetDirectoryName(ResolveRunnerProject()), "Flows", "SkillPresentation");
+        internal static string DefaultArchivePresetDirectory() => Path.Combine(ScenarioFlowDirectory(), "SkillPresentation");
+
+        internal static string ScenarioFlowDirectory() => Path.Combine(Path.GetDirectoryName(ResolveRunnerProject()), "Flows");
+
+        internal sealed class LatestEvidenceExecution
+        {
+            internal string LogDirectory;
+            internal string Error;
+            internal LatestEvidenceCase[] Cases;
+        }
+
+        internal sealed class LatestEvidenceCase
+        {
+            public string file;
+            public string status;
+            public string summary;
+            public bool updated;
+            public string evidenceError;
+        }
+
+        internal static Task<LatestEvidenceExecution> ExecuteLatestEvidence(string output, string[] files)
+        {
+            var projectPath = ResolveRunnerProject();
+            if (!File.Exists(projectPath))
+                throw new FileNotFoundException("未找到仓库内的 MOBA Battle Scenario Runner。", projectPath);
+            var repository = Directory.GetParent(Path.GetDirectoryName(projectPath)).Parent.FullName;
+            var logDirectory = Path.Combine(repository, "local", "Logs", "moba-scenario-editor",
+                $"latest-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+            return Task.Run(() =>
+            {
+                var result = new LatestEvidenceExecution { LogDirectory = logDirectory };
+                try
+                {
+                    Directory.CreateDirectory(logDirectory);
+                    var manifest = Path.Combine(logDirectory, "scenarios.json");
+                    var receipt = Path.Combine(logDirectory, "evidence-receipt.json");
+                    File.WriteAllText(manifest, JsonConvert.SerializeObject(files));
+                    var exitCode = RunConsole(repository, logDirectory, new List<string>
+                    {
+                        "run", "--project", projectPath, "--", "--latest-evidence", manifest, output, receipt,
+                    });
+                    var cases = File.Exists(receipt)
+                        ? JsonConvert.DeserializeObject<LatestEvidenceCase[]>(File.ReadAllText(receipt)) : null;
+                    if (cases == null || cases.Length != files.Length)
+                        throw new IOException($"Console 未返回完整的证据回执（退出码 {exitCode}），请查看运行日志。");
+                    for (var index = 0; index < files.Length; index++)
+                        if (cases[index] == null || !string.Equals(cases[index].file, files[index], StringComparison.Ordinal))
+                            throw new IOException("Console 回执与本次选择的场景不一致。");
+                    result.Cases = cases;
+                }
+                catch (Exception error) { result.Error = error.Message; }
+                return result;
+            });
+        }
 
         /// <summary>
         /// 在编辑器后台启动唯一的 .NET CLI；不经场景编辑器的混合宿主路由。
@@ -76,27 +200,32 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var arguments = new List<string> { "run", "--project", projectPath, "--", "--batch", presetDirectory,
                     "--output-dir", outputRoot, "--evidence", mode, "--receipt", receipt };
                 foreach (var caseFile in selectedCases) { arguments.Add("--case"); arguments.Add(caseFile); }
-                var start = new ProcessStartInfo
-                {
-                    FileName = "dotnet", Arguments = string.Join(" ", arguments.ConvertAll(QuoteProcessArgument)),
-                    WorkingDirectory = repository, UseShellExecute = false, CreateNoWindow = true,
-                    RedirectStandardOutput = true, RedirectStandardError = true,
-                };
-                start.EnvironmentVariables["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
-                File.WriteAllText(Path.Combine(logDirectory, "command.txt"), start.FileName + " " + start.Arguments);
-                using var stdout = File.Create(Path.Combine(logDirectory, "stdout.log"));
-                using var stderr = File.Create(Path.Combine(logDirectory, "stderr.log"));
-                using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 dotnet。");
-                var copyStdout = process.StandardOutput.BaseStream.CopyToAsync(stdout);
-                var copyStderr = process.StandardError.BaseStream.CopyToAsync(stderr);
-                process.WaitForExit();
-                Task.WaitAll(copyStdout, copyStderr);
-                result.ExitCode = process.ExitCode;
+                result.ExitCode = RunConsole(repository, logDirectory, arguments);
                 if (File.Exists(receipt)) result.RunId = File.ReadAllText(receipt).Trim();
                 if (string.IsNullOrEmpty(result.RunId)) result.Error = "Console Runner 没有返回已发布批次。";
             }
             catch (Exception error) { result.Error = error.Message; }
             return result;
+        }
+
+        private static int RunConsole(string repository, string logDirectory, List<string> arguments)
+        {
+            var start = new ProcessStartInfo
+            {
+                FileName = "dotnet", Arguments = string.Join(" ", arguments.ConvertAll(QuoteProcessArgument)),
+                WorkingDirectory = repository, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            start.EnvironmentVariables["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            File.WriteAllText(Path.Combine(logDirectory, "command.txt"), start.FileName + " " + start.Arguments);
+            using var stdout = File.Create(Path.Combine(logDirectory, "stdout.log"));
+            using var stderr = File.Create(Path.Combine(logDirectory, "stderr.log"));
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 dotnet。");
+            var copyStdout = process.StandardOutput.BaseStream.CopyToAsync(stdout);
+            var copyStderr = process.StandardError.BaseStream.CopyToAsync(stderr);
+            process.WaitForExit();
+            Task.WaitAll(copyStdout, copyStderr);
+            return process.ExitCode;
         }
 
         private static string QuoteProcessArgument(string argument) =>
@@ -171,42 +300,68 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 MobaPredictionBackendIds.Headless);
             if (backend == MobaPredictionBackendIds.UnityRoute)
                 return RunUnityRoute(scenario);
-            var tmpDir = Path.Combine(Path.GetTempPath(), "abilitykit-battlescenario");
-            Directory.CreateDirectory(tmpDir);
-            var scenarioPath = Path.Combine(tmpDir, "scenario-" + Guid.NewGuid().ToString("N") + ".json");
-            var resultPath = Path.Combine(tmpDir, "result-" + Guid.NewGuid().ToString("N") + ".txt");
-            ScenarioCodec.Save(scenarioPath, scenario);
-
-            var psi = new ProcessStartInfo
+            var projectPath = ResolveRunnerProject();
+            var repository = Directory.GetParent(Path.GetDirectoryName(projectPath)).Parent.FullName;
+            var logDirectory = Path.Combine(repository, "local", "Logs", "moba-scenario-editor",
+                $"assertions-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(logDirectory);
+            var scenarioPath = Path.Combine(logDirectory, "scenario.json");
+            var resultPath = Path.Combine(logDirectory, "result.txt");
+            try
             {
-                FileName = "dotnet",
-                Arguments = "run --project \"" + ResolveRunnerProject() + "\" -- \"" + scenarioPath + "\" \"" + resultPath + "\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-            using (var process = Process.Start(psi))
-            {
-                process!.WaitForExit();
-                if (process.ExitCode != 0)
-                    return new BattleScenarioRunResult { Passed = false, Summary = "runner 退出码 " + process.ExitCode };
+                ScenarioCodec.Save(scenarioPath, scenario);
+                var exitCode = RunConsole(repository, logDirectory, new List<string>
+                {
+                    "run", "--project", projectPath, "--", scenarioPath, resultPath,
+                });
+                return ReadConsoleAssertionResult(exitCode, resultPath);
             }
+            catch (Exception error)
+            {
+                throw new InvalidOperationException($"{error.Message}\n运行目录：{logDirectory}", error);
+            }
+        }
 
+        internal static BattleScenarioRunResult ReadConsoleAssertionResult(int exitCode, string resultPath)
+        {
+            if (exitCode != 0 && exitCode != 3)
+                throw new InvalidOperationException($"Console 未完成断言（退出码 {exitCode}）。请查看运行日志。");
             if (!File.Exists(resultPath))
-                return new BattleScenarioRunResult { Passed = false, Summary = "runner 未产出结果文件" };
+                throw new InvalidDataException($"Console 未产出断言结果文件（退出码 {exitCode}）。");
 
             var lines = File.ReadAllLines(resultPath);
-            var passed = lines.Length > 0 && lines[0] == "PASSED";
-            var summary = lines.Length > 1 ? string.Join("\n", lines, 1, lines.Length - 1) : string.Empty;
-            return new BattleScenarioRunResult { Passed = passed, Summary = summary, Trace = ReadTrace(resultPath) };
+            var passed = exitCode == 0;
+            if (lines.Length == 0 || lines[0] != (passed ? "PASSED" : "FAILED"))
+                throw new InvalidDataException($"Console 断言结果与退出码 {exitCode} 不一致。");
+            var summary = string.Join("\n", lines, 1, lines.Length - 1);
+            return new BattleScenarioRunResult
+            {
+                Passed = passed,
+                Summary = summary,
+                Trace = ReadTrace(resultPath),
+                AssertionFailures = passed ? null : ReadAssertionFailures(resultPath + ".assertions.json"),
+            };
+        }
+
+        private static IReadOnlyList<BattleScenarioAssertionFailure>? ReadAssertionFailures(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var failures = JsonConvert.DeserializeObject<BattleScenarioAssertionFailure[]>(File.ReadAllText(path));
+                return failures?.Where(item => item != null && item.Index >= 0 && !string.IsNullOrWhiteSpace(item.Group) &&
+                        !string.IsNullOrWhiteSpace(item.Expected) && !string.IsNullOrWhiteSpace(item.Actual)).ToArray();
+            }
+            catch (IOException) { return null; }
+            catch (JsonException) { return null; }
         }
 
         public string RunDirectory(string directory)
         {
             // Keep Unity-only cases in this process, including mixed-backend batches.
-            var files = Directory.GetFiles(directory, "*.battlescenario");
-            Array.Sort(files, StringComparer.Ordinal);
+            var files = BattleScenarioFiles.ListCases(directory);
             var scenarios = new List<TestScenario>();
+            var caseIds = new HashSet<string>(StringComparer.Ordinal);
             var loadFailures = new List<string>();
             var requiresUnity = false;
             foreach (var file in files)
@@ -214,6 +369,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 try
                 {
                     var scenario = BattleScenarioCompiler.CompileFile(file);
+                    if (!caseIds.Add(scenario.CaseId))
+                        throw new InvalidDataException($"重复的场景 ID：{scenario.CaseId}");
                     scenarios.Add(scenario);
                     requiresUnity |= (scenario.Expectations as MobaBattleScenarioAssertions)?.PredictionBackend
                         == MobaPredictionBackendIds.UnityRoute;

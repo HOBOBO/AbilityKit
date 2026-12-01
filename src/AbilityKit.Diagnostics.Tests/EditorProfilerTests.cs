@@ -789,6 +789,29 @@ public sealed class EditorProfilerTests
     }
 
     [Fact]
+    public void Resizing_a_wrapped_sample_buffer_keeps_the_newest_samples_in_order()
+    {
+        var profiler = new EditorProfiler();
+        profiler.Configure(new ProfilerOptions { MaxSamplesPerMetric = 5 });
+        profiler.Start();
+
+        for (var sample = 1; sample <= 7; sample++)
+        {
+            profiler.Sample("net.delta", sample);
+        }
+
+        Assert.Equal(new[] { 3d, 4d, 5d, 6d, 7d }, profiler.GetSamples()["net.delta"]);
+        profiler.Configure(new ProfilerOptions { MaxSamplesPerMetric = 4 });
+        Assert.Equal(new[] { 4d, 5d, 6d, 7d }, profiler.GetSamples()["net.delta"]);
+
+        profiler.Sample("net.delta", 8d);
+        Assert.Equal(new[] { 5d, 6d, 7d, 8d }, profiler.GetSamples()["net.delta"]);
+        profiler.Configure(new ProfilerOptions { MaxSamplesPerMetric = 6 });
+        profiler.Sample("net.delta", 9d);
+        Assert.Equal(new[] { 5d, 6d, 7d, 8d, 9d }, profiler.GetSnapshot().Samples["net.delta"]);
+    }
+
+    [Fact]
     public void Sample_operations_are_aggregated_after_concurrent_thread_local_writes()
     {
         var profiler = new EditorProfiler();
@@ -877,6 +900,27 @@ public sealed class EditorProfilerTests
         Assert.Equal("net", evt.Category); // 空分类回退到名称前缀
         Assert.Equal(string.Empty, evt.Message);
         Assert.Equal(DiagnosticSeverity.Error, evt.Severity);
+    }
+
+    [Fact]
+    public void Lowering_the_event_cap_trims_the_queue_without_waiting_for_another_write()
+    {
+        var profiler = new EditorProfiler();
+        profiler.Configure(new ProfilerOptions { MaxDiagnosticEvents = 4 });
+        profiler.Start();
+        profiler.EmitEvent(DiagnosticSeverity.Info, "net", "first", "");
+        profiler.EmitEvent(DiagnosticSeverity.Info, "net", "second", "");
+        profiler.EmitEvent(DiagnosticSeverity.Info, "net", "third", "");
+        var before = profiler.GetSnapshot();
+
+        profiler.Configure(new ProfilerOptions { MaxDiagnosticEvents = 2 });
+
+        Assert.Equal(new[] { "second", "third" }, profiler.GetEvents().Select(record => record.Name));
+        Assert.Equal(new[] { "second", "third" }, profiler.GetSnapshot().Events.Select(record => record.Name));
+        Assert.Equal(new[] { "first", "second", "third" }, before.Events.Select(record => record.Name));
+
+        profiler.EmitEvent(DiagnosticSeverity.Info, "net", "fourth", "");
+        Assert.Equal(new[] { "third", "fourth" }, profiler.GetEvents().Select(record => record.Name));
     }
 
     [Fact]
@@ -1060,6 +1104,34 @@ public sealed class EditorProfilerTests
         // 注册表副本可被安全修改
         metrics["rogue"] = new MetricDefinition { Name = "rogue" };
         Assert.Equal(2, profiler.GetMetrics().Count);
+    }
+
+    [Fact]
+    public void RegisterMetric_keeps_its_own_copy_of_tags()
+    {
+        var profiler = new EditorProfiler();
+        var tags = new[] { "combat", "test" };
+        profiler.RegisterMetric(new MetricDefinition { Name = "combat.hit", Tags = tags });
+
+        tags[0] = "changed";
+
+        Assert.Equal(new[] { "combat", "test" }, profiler.GetMetrics()["combat.hit"].Tags);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Metric_exports_own_their_tags_independently(bool useSnapshot)
+    {
+        var profiler = new EditorProfiler();
+        profiler.RegisterMetric(new MetricDefinition { Name = "combat.hit", Tags = new[] { "combat" } });
+        var previous = profiler.GetSnapshot();
+        var metrics = useSnapshot ? profiler.GetSnapshot().Metrics : profiler.GetMetrics();
+
+        metrics["combat.hit"].Tags[0] = "changed";
+
+        Assert.Equal("combat", previous.Metrics["combat.hit"].Tags[0]);
+        Assert.Equal("combat", profiler.GetMetrics()["combat.hit"].Tags[0]);
     }
 
     [Fact]

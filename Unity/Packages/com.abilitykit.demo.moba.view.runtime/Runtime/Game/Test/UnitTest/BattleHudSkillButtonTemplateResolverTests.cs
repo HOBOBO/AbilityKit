@@ -122,13 +122,28 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
+        public void SummonerSlots_BindOnlyEquippedButtonsWithExpectedAim()
+        {
+            var resolver = new BattleHudSkillButtonTemplateResolver();
+            var loadout = CreateLoadout("jhin", 3001, 30010601, 30010101, 30010201, 30010301, 30010401);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, resolver.ResolveSlots(loadout));
+            Assert.IsTrue(resolver.TryResolveSkill(loadout, 6, out var flash, out _, out var flashSpec));
+            Assert.AreEqual(6001, flash.Id);
+            Assert.IsTrue(flashSpec.EnableAim);
+            Assert.IsTrue(resolver.TryResolveSkill(loadout, 7, out var recover, out _, out var recoverSpec));
+            Assert.AreEqual(6002, recover.Id);
+            Assert.IsFalse(recoverSpec.EnableAim);
+            Assert.IsFalse(resolver.TryResolveSkill(loadout, 8, out _, out _, out _));
+        }
+
+        [Test]
         public void JhinLoadout_BindsFourSkillSlotsAndBasicAttackWithPresentationMetadata()
         {
             var resolver = new BattleHudSkillButtonTemplateResolver();
             var jhin = CreateLoadout("jhin", 3001, 30010601,
                 30010101, 30010201, 30010301, 30010401);
 
-            Assert.AreEqual(5, resolver.ResolveSkillButtonCount(jhin));
+            Assert.AreEqual(7, resolver.ResolveSkillButtonCount(jhin));
 
             var expected = new[]
             {
@@ -157,7 +172,7 @@ namespace AbilityKit.Game.Test.UnitTest
             var annie = CreateLoadout("annie", 3003, 30030101,
                 30030201, 30030301, 30030401, 30030501);
 
-            Assert.AreEqual(5, resolver.ResolveSkillButtonCount(annie));
+            Assert.AreEqual(7, resolver.ResolveSkillButtonCount(annie));
 
             var expected = new[]
             {

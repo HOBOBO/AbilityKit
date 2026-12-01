@@ -113,6 +113,10 @@ namespace AbilityKit.Demo.Moba.Share.Config
     {
         public int RangeLevelSlot;
         public float[] RangeBonusByLevel;
+#if UNITY_5_3_OR_NEWER
+        [UnityEngine.SerializeReference]
+#endif
+        public BasicAttackCadenceStacksDTO CadenceStacks;
 
         /// <summary>
         /// 解析作者配置的射程。未学习时只使用基础射程。
@@ -136,6 +140,7 @@ namespace AbilityKit.Demo.Moba.Share.Config
                 foreach (var value in curve)
                     if (value < 0 || float.IsNaN(value) || float.IsInfinity(value))
                         throw new ArgumentException("Basic attack range bonuses must be finite and nonnegative.");
+            rules.CadenceStacks?.Validate();
 
             var phase = flow.Phases?.Length == 1 ? flow.Phases[0] : null;
             var timeline = phase?.Timeline;
@@ -146,6 +151,41 @@ namespace AbilityKit.Demo.Moba.Share.Config
                 throw new ArgumentException("Basic attack cadence requires a single launch timeline with handoff at its launch.");
             return launch.AtMs;
         }
+    }
+
+    /// <summary>
+    /// 声明普攻发射时采样的限时叠层及其一次性承接规则。
+    /// </summary>
+    [Serializable]
+    public sealed class BasicAttackCadenceStacksDTO
+    {
+        public int StackKey;
+        public int DecayStepMs;
+        public int LevelSlot;
+        public float[] FirstStackPercentByLevel;
+        public float[] StackWeights;
+        public bool AddStackOnLaunch;
+        public int FirstLaunchModeBuffId;
+        public int FirstLaunchReceiptKey;
+        public float BonusFactor = 1f;
+
+        internal void Validate()
+        {
+            if (!IsScopedKey(StackKey) || DecayStepMs <= 0 || LevelSlot <= 0 ||
+                FirstStackPercentByLevel == null || FirstStackPercentByLevel.Length == 0 ||
+                StackWeights == null || StackWeights.Length == 0 || !IsFiniteNonnegative(BonusFactor))
+                throw new ArgumentException("Invalid basic attack cadence stack source.");
+            if (AddStackOnLaunch ? FirstLaunchModeBuffId != 0 || FirstLaunchReceiptKey != 0
+                    : FirstLaunchModeBuffId <= 0 || !IsScopedKey(FirstLaunchReceiptKey) || FirstLaunchReceiptKey == StackKey)
+                throw new ArgumentException("Basic attack cadence stacks require a producer or a mode-bound first launch.");
+            foreach (var value in FirstStackPercentByLevel)
+                if (!IsFiniteNonnegative(value)) throw new ArgumentException("Invalid cadence stack level curve.");
+            foreach (var value in StackWeights)
+                if (!IsFiniteNonnegative(value)) throw new ArgumentException("Invalid cadence stack weight.");
+        }
+
+        private static bool IsScopedKey(int value) => value > 0 && value < int.MaxValue / 100000;
+        private static bool IsFiniteNonnegative(float value) => value >= 0f && !float.IsInfinity(value);
     }
 
     public enum SkillPhaseType

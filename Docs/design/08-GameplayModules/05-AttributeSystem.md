@@ -1,8 +1,9 @@
 # 8.5 属性系统
 
 > 文档类型：Canonical 设计（Attributes/Modifiers 跨模块边界）
-> 事实基线：2026-08-16
-> 文档版本：v3.1
+> 事实基线：2026-11-27（第 3–6、8 节的公共包契约）；MOBA 示例保留 2026-08-16 基线
+> 文档版本：v3.2
+> 核校状态：部分核校；当前批次覆盖 ID、求值顺序、失效、静默与恢复归属，不重验 MOBA 集成。
 >
 > 基于 `AbilityKit.Attributes` + `AbilityKit.Modifiers` 的真实实现，说明属性、修改器、公式、约束与 MOBA 集成方式。
 > 独立安装、API 用法与静默求值契约见 [Attributes 包入口](../../../Unity/Packages/com.abilitykit.attributes/README.md)及[使用说明](../../../Unity/Packages/com.abilitykit.attributes/Documentation~/Usage.md)。
@@ -21,7 +22,7 @@
     - [3.2 `AttributeDef`：属性元信息](#32-attributedef属性元信息)
     - [3.3 冻结与循环依赖检测](#33-冻结与循环依赖检测)
   - [4. 属性运行时容器](#4-属性运行时容器)
-    - [4.1 `AttributeContext`：世界级运行上下文](#41-attributecontext世界级运行上下文)
+    - [4.1 `AttributeContext`：对象运行上下文](#41-attributecontext对象运行上下文)
     - [4.2 `AttributeGroup`：按组组织属性实例](#42-attributegroup按组组织属性实例)
     - [4.3 `AttributeInstance`：单属性的最终计算单元](#43-attributeinstance单属性的最终计算单元)
   - [5. 修改器引擎](#5-修改器引擎)
@@ -43,6 +44,7 @@
     - [8.2 添加修改器](#82-添加修改器)
     - [8.3 依赖属性传播](#83-依赖属性传播)
     - [8.4 时间衰减修改器](#84-时间衰减修改器)
+    - [8.5 静默求值与状态归属](#85-静默求值与状态归属)
   - [9. 扩展边界](#9-扩展边界)
     - [9.1 适合扩展的点](#91-适合扩展的点)
     - [9.2 需要谨慎的点](#92-需要谨慎的点)
@@ -63,7 +65,7 @@
 
 1. 让属性定义可配置、可扩展。
 2. 让修改器支持来源、优先级、时间衰减、属性引用和管道组合。
-3. 让属性依赖关系在运行时自动失效和重算。
+3. 让显式声明的属性依赖按需失效并重算，不在每次写入时全量刷新。
 4. 让战斗层只处理业务语义，不直接操作底层计算细节。
 
 ### 1.1 职责归属与领域封装
@@ -135,8 +137,8 @@ flowchart LR
 关键行为见 [`AttributeRegistry.cs`](../../../Unity/Packages/com.abilitykit.attributes/Runtime/Attributes/Core/AttributeRegistry.cs#L17)：
 
 - `Register(AttributeDef def)`：注册定义。
-- `Request(string name)`：按名称获取或创建属性。
-- `Freeze()`：冻结注册表并构建依赖图。
+- `Request(string name)`：已有名称直接返回；未冻结时可创建缺失属性，冻结后缺失会抛错。仅查找用 `TryGet`。
+- `Freeze()`：成功构建依赖图后禁止注册。冻结前同名 `Register` 沿用 ID、替换定义；冻结不把 `AttributeDef` 的公开字段变成不可变数据，应用启动完成后不应再原地修改定义。
 - `GetDependents(AttributeId id)`：查询哪些属性依赖当前属性。
 - `GetFormula(AttributeId id)`：获取属性公式，默认回退到 [`DefaultAttributeFormula`](../../../Unity/Packages/com.abilitykit.attributes/Runtime/Attributes/Formula/DefaultAttributeFormula.cs#L14)。
 - `GetConstraint(AttributeId id)`：获取约束。
@@ -173,13 +175,15 @@ flowchart LR
 
 这一步把“属性间引用”从运行时猜测变成了显式的图结构。
 
-`AttributeId` 的整数值来自 `_nodes.Count`，只在同一个注册表和相同注册顺序内稳定；它不是跨版本、跨进程或跨不同目录顺序的协议 ID。`AttributeRegistry` 的具体实现当前只有私有构造的 `DefaultRegistry`，`AttributeContext` 虽可注入 `IAttributeRegistry`，但自定义隔离注册表需要由项目另行实现该接口。网络、存档和配置协议必须使用项目稳定键，并在启动阶段映射到运行时 ID。
+`AttributeId` 的整数值来自 `_nodes.Count`，相等性、哈希与排序只看整数，不携带注册表身份。`IsValid` 只检查非零，不能用来核验目录成员。网络、存档和配置使用项目稳定键，在采用方的目录中解析；原始 ID 和按该整数构造的属性目标 `ModifierKey` 不是独立的协议键。
+
+具体的 `AttributeRegistry` 只有私有构造的 `DefaultRegistry`。项目可实现 `IAttributeRegistry` 并在创建对象属性前注入，但 `AttributeId.Group` 和无名称时的 `AttributeId.Name` 仍走默认表；内置 `AttributeExpressionFormula` 也在解析属性名时查询默认表。隔离目录要从所属注册表取得元信息，并为依赖自定义目录的表达式提供自己的公式和依赖解析，不能只替换 `Context.Registry` 就假定完全隔离。
 
 ---
 
 ## 4. 属性运行时容器
 
-### 4.1 `AttributeContext`：世界级运行上下文
+### 4.1 `AttributeContext`：对象运行上下文
 
 `AttributeContext` 是把属性、时间、外部数据和修改器上下文统一起来的运行时对象，见 [`AttributeContext.cs`](../../../Unity/Packages/com.abilitykit.attributes/Runtime/Attributes/Core/AttributeContext.cs#L16)：
 
@@ -188,16 +192,7 @@ flowchart LR
 - 保存 `Level`、`CurrentTime`、`DeltaTime`、`ElapsedTime`。
 - 允许通过字符串数据槽塞入业务数据。
 
-最重要的是：`AttributeContext` 不是单纯的值容器，而是依赖传播枢纽。
-
-当某个属性值变化时：
-
-1. 对应 `AttributeGroup` 触发 `AttributeChanged`。
-2. `AttributeContext` 捕获这个变化。
-3. 调用 `Registry.GetDependents(id)`。
-4. 把所有下游属性 `MarkDirty()`。
-
-这意味着依赖属性会在下一次读取时自动重算。
+目录可被多个对象共享，属性实例、组、上下文输入和事件却属于各自的 `AttributeContext`；框架不强制一世界一个 Context，也不代替实体生命周期管理。通过 Context 自己创建的组会接入其通知和依赖失效链。
 
 ### 4.2 `AttributeGroup`：按组组织属性实例
 
@@ -231,7 +226,7 @@ flowchart LR
 3. 从 `AttributeRegistry` 取公式。
 4. 执行公式求值。
 5. 应用约束。
-6. 写回缓存并触发 `Changed`。
+6. 写回缓存并清除 dirty；新旧值差的绝对值大于 `0.00001f` 才走变化处理。正常求值发布 `Changed`，静默求值不发布通知但仍标脏依赖属性。
 
 ---
 
@@ -260,7 +255,7 @@ flowchart LR
 - `PercentAddWithTimeDecay(...)`
 - `CreateWithPipeline(...)`
 
-这说明修改器不是简单的“加减数值”，而是支持复杂来源组合的统一模型。
+在 Attributes 接入中，传给 `AddModifier(id, data)` 的 `id` 决定实例，计算器消费实例中已收集的修饰器，不再按 `data.Key` 路由。实例句柄负责精确移除，`SourceId` 负责上下文内按来源清理，二者都不是项目权威身份。
 
 ### 5.2 `MagnitudeSource`：统一数值来源
 
@@ -273,6 +268,7 @@ flowchart LR
 - `Attribute`
 - `TimeDecay`
 - `Pipeline`
+- `ContextFloat`
 
 对应能力包括：
 
@@ -281,6 +277,7 @@ flowchart LR
 - 属性引用。
 - 时间衰减。
 - 修饰器管道。
+- 读取上下文中的命名浮点值。
 
 因此一个修改器的“数值”本身也可以继续计算。
 
@@ -289,7 +286,7 @@ flowchart LR
 `ModifierCalculator` 是高层入口，见 [`ModifierCalculator.cs`](../../../Unity/Packages/com.abilitykit.modifiers/Runtime/Core/Engine/ModifierCalculator.cs#L25)：
 
 - 提供多种 `Calculate(...)` 重载。
-- 支持可选缓存。
+- 支持可选结果缓存；只有全部为 `Fixed` 的修饰器能命中该缓存，动态来源不复用这层结果。
 - 支持来源追踪。
 - 支持完整上下文 `IModifierContext`。
 
@@ -307,7 +304,9 @@ flowchart LR
 - `ModifierCache` 负责判断是否可复用结果。
 - `ModifierComputeCore` 负责纯计算。
 
-`ModifierComputeCore` 通过 `OperatorComposer.Compose(...)` 完成操作组合，并在需要时记录每个修改器的贡献。
+`ModifierComputeCore` 通过 [`OperatorComposer.Compose(...)`](../../../Unity/Packages/com.abilitykit.modifiers/Runtime/Core/Engine/OperatorComposer.cs) 完成组合。组合前按操作器优先级升序、`ModifierData.Priority` 降序、`SourceId` 升序排列；这些键全部相同时保持输入顺序。属性实例按槽位提取活跃输入，删除后重加可能复用空槽，所以最后一层排序不是跨增删的插入顺序。
+
+默认内置操作按 `Override`、`Add`、`PercentAdd`、`Mul` 排列。首个终止操作使默认组合停止；否则结果为 `(BaseValue + AddSum) * PercentProduct * MulProduct`，其中 `PercentProduct` 逐项乘 `1 + value`。这是 `ModifierResult.FinalValue`，仍要经过外层公式与约束。显式启用来源记录时，计算核心可在组合后再次求取各项幅度以生成追踪记录；这不是 Attributes 的无记录读取路径，不能用来推断默认终止后的求值次数。
 
 从设计上看，这个层次是“属性系统复用修改器引擎”的关键原因：属性本身不需要知道怎么组合加法、乘法、覆盖、百分比和时变来源。
 
@@ -330,7 +329,7 @@ flowchart LR
 
 支持：
 
-- 内置变量：`base`、`add`、`mul`、`override`、`hasOverride`
+- 内置变量：`base`、`add`（`AddSum`）、`mul`（`MulProduct - 1`）、`override`、`hasOverride`。不会自动套用 `ModifierResult.FinalValue`，也没有对应 `PercentProduct` 的内置变量。
 - 属性引用变量
 - 基本运算：`+ - * /`
 - 函数：`abs`、`min`、`max`、`clamp`
@@ -417,14 +416,17 @@ sequenceDiagram
     participant Calc as ModifierCalculator
     participant Reg as AttributeRegistry
 
-    Game->>Ctx: SetBase / AddModifier
+    Game->>Ctx: GetValue(id)
     Ctx->>Group: GetGroupFor(AttributeId)
     Group->>Inst: GetOrCreate(AttributeId)
-    Inst->>Calc: Calculate(modifiers, base, context)
-    Calc-->>Inst: ModifierResult
-    Inst->>Reg: GetFormula / GetConstraint
-    Reg-->>Inst: formula / constraint
-    Inst-->>Game: Value
+    alt dirty
+        Inst->>Calc: Calculate(activeModifiers, base, context)
+        Calc-->>Inst: ModifierResult
+        Inst->>Reg: GetFormula / GetConstraint
+        Reg-->>Inst: formula / constraint
+        Inst->>Inst: 求值、约束、更新缓存
+    end
+    Inst-->>Game: 返回缓存值
 ```
 
 ### 8.1 修改基础值
@@ -445,22 +447,19 @@ sequenceDiagram
 
 ### 8.3 依赖属性传播
 
-当某个属性最终值变化时：
+写入只标脏当前属性。上游属性重算并检测到最终值有变化后，才沿注册表反向依赖图标脏已经实例化的直接下游；不会递归刷新整条链。显式 `DependsOn` 与公式声明用于建图，运行时的 `MagnitudeSource.Attribute` 或管道引用不自动登记为图边。先读取仍干净的下游，可能读到旧缓存，即使上游已被写脏。
 
-- `AttributeContext` 收到变更事件。
-- 读取依赖图。
-- 对所有依赖属性执行 `MarkDirty()`。
-- 下一次访问时这些属性重新计算。
-
-这个模式避免了每次改动都全量重算。
+正常模式由 Group 转发到 Context，Context 先调用外部 `AttributeChanged` 订阅者，再标脏依赖。订阅内立即读取下游可能读到旧缓存；订阅抛错会阻断后续失效，但已写入的上游缓存不会回退。不能把变化通知视作事务提交后的全图一致性信号。
 
 ### 8.4 时间衰减修改器
 
-如果 `ModifierData.Magnitude` 是 `TimeDecay`：
+`TimeDecay` 在幅度求值时读取 `IModifierContext.ElapsedTime`，但时钟和等级属性是普通 setter，不触发属性槽位失效。计算器不复用动态幅度结果，不代表外层干净属性每次读取都会调用计算器。`SetFloat` / `SetInt` 在值变化时对直接匹配数据键的 `ContextFloat` 标脏，不覆盖管道嵌套或自定义读取。宿主必须明确动态输入何时更新、如何让受影响的属性重新求值。
 
-- `ModifierCalculator` 会基于 `IModifierContext.CurrentTime` / `ElapsedTime` 计算当前值。
-- 结果会参与属性最终值。
-- 缓存逻辑会检测 `IsTimeVarying`，必要时失效。
+### 8.5 静默求值与状态归属
+
+[`GetValueSilently` 使用契约](../../../Unity/Packages/com.abilitykit.attributes/Documentation~/Usage.md#静默实时求值)复用同一计算链：同 Context 的同步嵌套读取静默，变化仍会使直接下游失效，不补发通知，也不撤销已经更新的缓存。它不强制重算干净槽位，不抑制跨 Context 或公式内部的业务副作用。
+
+恢复编排属于项目宿主：依据其权威状态契约恢复基值、仍有效的修饰器及必要输入，再按依赖顺序投影属性。不要用派生缓存替代权威基值，用实例句柄代替效果身份，或把一次静默读取当成同步链路已恢复。哪些字段需序列化、来源如何重建和通知如何衔接由宿主决定，不是 Attributes 的协议。
 
 ---
 
@@ -491,7 +490,7 @@ sequenceDiagram
 - **E0 实现**：属性注册、实例、依赖图、公式、约束与 Modifier 计算均有源码实现。
 - **E1 示例**：MOBA 属性目录、组件封装和配置映射提供领域接入参考。
 - **E2 集成**：伤害、Buff/Continuous Modifier 和角色状态读取真实消费属性引擎。
-- **E3 契约**：2026-08-16 当次 `AbilityKit.Attributes.Tests` 为 `8/8`，其中 2 项只固定 `AttributeEffect` 结构，6 项覆盖公式、Modifier、组查询和 calculator 的稳态分配/快照隔离；`AbilityKit.Modifiers.Tests` 为 `3/3`，仅覆盖 `ModifierKey` 打包与 roundtrip。循环依赖、Freeze 后行为、目录版本映射和恢复一致性仍无专项矩阵。
+- **E3 契约（2026-11-27，`.NET 10`）**：`core-stability` 的 `Attributes correctness and allocation tests` 单步 13 项通过，覆盖静默嵌套、异常退出、上下文隔离与选定稳态分配；`Modifiers tests` 单步 108 项通过，包含默认组合、幅度和 calculator 缓存。ID 隔离边界、订阅异常对失效的影响、时钟写入后的属性缓存和恢复归属为源码核对，不算专项覆盖；未重验完整门禁、Unity、项目恢复链或联网。
 - **E4/E5**：尚无跨项目属性目录、全公式矩阵、配置迁移、长局稳定性和发布预算的统一场景/门禁证据。
 
 采用方仍需补属性目录冻结、循环依赖失败策略、跨版本 ID 映射、时变 Modifier 的重算预算，以及快照恢复后缓存和来源句柄的一致性测试。
@@ -501,6 +500,6 @@ sequenceDiagram
 
 ---
 
-*文档类型：Canonical 设计（Attributes/Modifiers 跨模块边界） | 事实基线：2026-08-16 | 证据等级：公共包局部 E3*
+*文档类型：Canonical 设计（Attributes/Modifiers 跨模块边界） | 证据等级：公共包局部 E3*
 
-*文档版本：v3.1 | 最后更新：2026-11-22（补包内导航）*
+*文档版本：v3.2 | 最后更新：2026-11-27（公共包契约核校）*

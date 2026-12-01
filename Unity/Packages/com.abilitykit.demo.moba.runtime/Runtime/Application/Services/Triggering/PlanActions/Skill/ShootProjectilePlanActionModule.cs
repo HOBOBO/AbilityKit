@@ -9,6 +9,8 @@ using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Config.BattleDemo;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Gameplay;
+using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Services.Combat.Magnitude;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.EntityManager;
@@ -256,7 +258,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
             var executionContext = coreInput.ExecutionContext;
             if (!TryPrepareBasicAttackCadence(casterActorId, in executionContext, skillRuntimes, configs, ctx.Context,
-                    out var attackSlot, out var nextAttackAtMs, out var attackIntervalMs))
+                    out var attackSlot, out var nextAttackAtMs, out var attackIntervalMs, out var cadenceCommit))
             {
                 LogRejected(ctx, "basic attack cadence is not ready");
                 return;
@@ -279,6 +281,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             {
                 attackSlot.CooldownEndTimeMs = nextAttackAtMs;
                 attackSlot.CooldownDurationMs = attackIntervalMs;
+                cadenceCommit.Apply();
             }
             PublishBasicAttackLaunched(triggerArgs, in executionContext, skillRuntimes, configs, ctx.Context);
             if (!MobaPlanActionOutput.TryWrite(in ctx, in args.ResultTarget, launchResult.LauncherActorId, out var outputError) ||
@@ -291,14 +294,31 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             LogApplied(ctx, $"launch requested. casterActorId={casterActorId} launcherId={launchParams.LauncherId} projectileId={launchParams.ProjectileId} launcherActorId={launchResult.LauncherActorId} targetActorId={targetActorId} trackTarget={args.TrackTarget} countPerShot={launchParams.CountPerShot} fanAngleDeg={launchParams.FanAngleDeg:0.###} durationMs={launchParams.DurationMs} continuousProcessId={args.ContinuousProcessId} hasAimPos={input.HasAimPosition} hasAimDir={input.HasAimDirection}");
         }
 
+        private readonly struct CadenceCommit
+        {
+            private readonly MobaGameplayVariableService _variables;
+            private readonly int _key;
+            private readonly double _value;
+
+            public CadenceCommit(MobaGameplayVariableService variables, int key, double value)
+            {
+                _variables = variables;
+                _key = key;
+                _value = value;
+            }
+
+            public void Apply() => _variables?.Set(_key, _value);
+        }
+
         private static bool TryPrepareBasicAttackCadence(int casterActorId,
             in MobaCombatExecutionContext executionContext, MobaSkillCastRuntimeService runtimes,
             MobaConfigDatabase configs, IWorldResolver services, out ActiveSkillRuntime slot,
-            out long nextAttackAtMs, out int intervalMs)
+            out long nextAttackAtMs, out int intervalMs, out CadenceCommit cadenceCommit)
         {
             slot = null;
             nextAttackAtMs = 0;
             intervalMs = 0;
+            cadenceCommit = default;
             var handle = executionContext.SkillRuntimeHandle;
             if (!handle.IsValid || runtimes == null || !runtimes.TryGet(in handle, out var cast) ||
                 !configs.TryGetSkill(cast.SkillId, out var skill) || skill.SkillType != SkillType.NormalAttack ||
@@ -315,11 +335,66 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var nowMs = MobaSkillRuntimeAccess.GetCurrentTimeMs(time);
             if (nowMs < slot.CooldownEndTimeMs) return false;
 
-            var speed = actor.attributeGroup.Group.GetValue(MobaAttributeIds.ATTACK_SPEED_R);
-            if (float.IsNaN(speed) || float.IsInfinity(speed)) return false;
+            double speed = actor.attributeGroup.Group.GetValue(MobaAttributeIds.ATTACK_SPEED_R);
+            if (flow.BasicAttack.CadenceStacks != null &&
+                !TrySampleCadenceStacks(flow.BasicAttack.CadenceStacks, actor, casterActorId, nowMs,
+                    services, ref speed, out cadenceCommit)) return false;
+            if (double.IsNaN(speed) || double.IsInfinity(speed)) return false;
             var interval = Math.Min(int.MaxValue, Math.Ceiling(skill.CooldownMs / Math.Max(0.01, 1.0 + speed / 100.0)));
             intervalMs = Math.Max(flow.BasicAttackWindupMs, (int)interval);
             nextAttackAtMs = nowMs + intervalMs;
+            return true;
+        }
+
+        /// <summary>
+        /// 由最终到期时刻反推有效层数；到期恰逢发射时先扣层，且不依赖另一套帧更新顺序。
+        /// </summary>
+        private static bool TrySampleCadenceStacks(BasicAttackCadenceStacksDTO rules, global::ActorEntity actor,
+            int actorId, long nowMs, IWorldResolver services, ref double speed, out CadenceCommit commit)
+        {
+            commit = default;
+            if (!services.TryResolve<MobaGameplayVariableService>(out var variables) || variables == null) return false;
+
+            var stackKey = MobaGameplayVariableKeys.ResolveScopedKey(rules.StackKey, actorId);
+            var remaining = Math.Max(0d, variables.Get(stackKey) - nowMs);
+            var stacks = (int)Math.Min(rules.StackWeights.Length, Math.Ceiling(remaining / rules.DecayStepMs));
+            var level = SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, rules.LevelSlot)?.Level ?? 0;
+            if (rules.AddStackOnLaunch)
+            {
+                if (level > 0)
+                {
+                    var newCount = Math.Min(stacks + 1, rules.StackWeights.Length);
+                    commit = new CadenceCommit(variables, stackKey, nowMs + (long)newCount * rules.DecayStepMs);
+                }
+            }
+            else
+            {
+                var modeSourceId = 0;
+                var activeBuffs = actor.hasBuffs ? actor.buffs.Active : null;
+                if (activeBuffs != null)
+                {
+                    foreach (var buff in activeBuffs)
+                    {
+                        if (buff?.BuffId != rules.FirstLaunchModeBuffId || buff.SourceId != actorId ||
+                            buff.Continuous?.IsActive != true) continue;
+                        modeSourceId = buff.Continuous.ModifierSourceId;
+                        break;
+                    }
+                }
+                if (modeSourceId <= 0) return false;
+
+                var receiptKey = MobaGameplayVariableKeys.ResolveScopedKey(rules.FirstLaunchReceiptKey, actorId);
+                if (variables.Get(receiptKey) == modeSourceId) stacks = 0;
+                else commit = new CadenceCommit(variables, receiptKey, modeSourceId);
+            }
+
+            if (stacks > 0 && level > 0)
+            {
+                double weight = 0;
+                for (var index = 0; index < stacks; index++) weight += rules.StackWeights[index];
+                speed += rules.FirstStackPercentByLevel[Math.Min(level, rules.FirstStackPercentByLevel.Length) - 1] * weight;
+            }
+            speed *= rules.BonusFactor;
             return true;
         }
 

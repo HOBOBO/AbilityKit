@@ -115,7 +115,28 @@ namespace AbilityKit.Demo.Moba.View.Config
         }
 
 #if UNITY_EDITOR
-        private static IReadOnlyList<string> GetEditorResourcePaths(string normalizedDirectory, string pattern)
+        private static readonly Dictionary<(string Directory, string Pattern), IReadOnlyList<string>> EditorResourcePaths =
+            new Dictionary<(string Directory, string Pattern), IReadOnlyList<string>>();
+
+        /* 仅在编辑器主线程复用有序路径；导入期间不复用也不缓存中间结果。 */
+        internal static IReadOnlyList<string> GetEditorResourcePaths(string normalizedDirectory, string pattern)
+        {
+            if (EditorApplication.isUpdating)
+            {
+                return EnumerateEditorResourcePaths(normalizedDirectory, pattern);
+            }
+
+            var key = (normalizedDirectory, pattern);
+            if (EditorResourcePaths.TryGetValue(key, out var paths)) return paths;
+
+            paths = EnumerateEditorResourcePaths(normalizedDirectory, pattern);
+            EditorResourcePaths.Add(key, paths);
+            return paths;
+        }
+
+        internal static void InvalidateEditorResourcePaths() => EditorResourcePaths.Clear();
+
+        internal static IReadOnlyList<string> EnumerateEditorResourcePaths(string normalizedDirectory, string pattern)
         {
             var result = new List<string>();
             var searchPattern = string.IsNullOrEmpty(pattern) ? "*.json" : pattern.Replace("**/", string.Empty).Replace("**", "*");
@@ -129,7 +150,7 @@ namespace AbilityKit.Demo.Moba.View.Config
                 AddEditorResourcePaths(result, packagesRoot, "Packages", normalizedDirectory, searchPattern);
             }
 
-            return result.Distinct(StringComparer.Ordinal).ToArray();
+            return Array.AsReadOnly(result.Distinct(StringComparer.Ordinal).ToArray());
         }
 
         private static void AddEditorResourcePaths(List<string> result, string searchRoot, string assetRoot, string normalizedDirectory, string searchPattern)
@@ -164,4 +185,16 @@ namespace AbilityKit.Demo.Moba.View.Config
         }
 #endif
     }
+
+#if UNITY_EDITOR
+    /* 使用导入完成回调同时处理导入、删除和移动；下一次查询才重建路径列表。 */
+    internal sealed class EditorResourcePathIndexPostprocessor : AssetPostprocessor
+    {
+        private static void OnPostprocessAllAssets(
+            string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
+            ResourcesTextAssetLoader.InvalidateEditorResourcePaths();
+        }
+    }
+#endif
 }

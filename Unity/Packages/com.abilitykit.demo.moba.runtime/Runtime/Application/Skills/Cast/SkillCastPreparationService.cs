@@ -218,7 +218,7 @@ namespace AbilityKit.Demo.Moba.Services
                         if (requiresExplicitTargetMatch || !skill.AllowCastWithoutTarget)
                         {
                             return SkillCastPreparationResult.Failed(
-                                SkillFailureCodes.Cast.TargetMissing,
+                                SkillFailureCodes.Cast.NoEligibleTarget,
                                 $"No valid target is within cast range. skillId={skillId}, skillType={(int)skill.SkillType}, " +
                                 $"requiredTargetQueryId={skill.RequiredTargetQueryId}, allowCastWithoutTarget={skill.AllowCastWithoutTarget}, " +
                                 $"requestedTargetActorId={input.TargetActorId}, requiresExplicitTargetMatch={requiresExplicitTargetMatch}.");
@@ -449,12 +449,7 @@ namespace AbilityKit.Demo.Moba.Services
         {
             if (actor == null || !actor.hasSkillLoadout) return 0;
 
-            var skills = actor.skillLoadout.ActiveSkills;
-            var index = slot - 1;
-            if (skills == null || index < 0 || index >= skills.Length) return 0;
-
-            var runtime = skills[index];
-            return runtime != null ? runtime.Level : 0;
+            return AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, slot)?.Level ?? 0;
         }
 
         /// <summary>
@@ -474,17 +469,16 @@ namespace AbilityKit.Demo.Moba.Services
                  * 新增的显式来源则必须完整存在，不能回退到一级。
                  */
                 var currentSkills = actor != null && actor.hasSkillLoadout ? actor.skillLoadout.ActiveSkills : null;
-                if (inputSlot > 0 && currentSkills != null && inputSlot <= currentSkills.Length)
-                    level = currentSkills[inputSlot - 1]?.Level ?? 0;
+                level = AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.Find(currentSkills, inputSlot)?.Level ?? 0;
                 return true;
             }
             if (actor == null || !actor.hasSkillLoadout) return false;
             if (binding?.LevelSource != "ActivationBuff")
             {
                 var slot = binding?.LevelSource == "Slot" ? binding.LevelSourceSlot : inputSlot;
-                var skills = actor.skillLoadout.ActiveSkills;
-                if (slot <= 0 || skills == null || slot > skills.Length || skills[slot - 1] == null) return false;
-                level = skills[slot - 1].Level;
+                var runtime = AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, slot);
+                if (runtime == null) return false;
+                level = runtime.Level;
                 return level > 0;
             }
             if (!actor.hasBuffs || actor.buffs.Active == null || services == null ||

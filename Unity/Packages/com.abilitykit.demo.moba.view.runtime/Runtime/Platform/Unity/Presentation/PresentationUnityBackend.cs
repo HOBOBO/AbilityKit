@@ -244,7 +244,7 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
                     TimelineSampled = timelineSampled,
                 };
                 var handle = new PresentationUnityHandle(instance);
-                if (_attachments != null && request.Attachment.IsAttached)
+                if (_attachments != null && HasAttachment(in request))
                     _attachments.TryResolve(request.Attachment, out entry.AttachmentTarget, out _, out _);
                 if (entry.AttachmentTarget != null) entry.LastTargetScale = entry.AttachmentTarget.lossyScale;
                 if (entry.OwnsInstance)
@@ -276,7 +276,7 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
             if (entry.Inspection != null) entry.Inspection.UpdateRequest(in request);
             if (request.AssetKind != PresentationAssetKind.Animation && !entry.Lifetime.IsDetached)
             {
-                var explicitFollow = request.FollowAttachment && request.Attachment.IsAttached &&
+                var explicitFollow = request.FollowAttachment && HasAttachment(in request) &&
                     request.Lifecycle.TargetLoss != PresentationTargetLossPolicy.BackendDefault;
                 if (!explicitFollow || (_attachments != null && _attachments.TryResolve(request.Attachment, out _, out _, out _)))
                     ApplyTransform(entry.Instance, in request, in entry.BaseLocalScale);
@@ -393,7 +393,7 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
         private void RefreshAttachment(Entry entry)
         {
             var request = entry.Request;
-            if (!request.FollowAttachment || !request.Attachment.IsAttached || entry.Lifetime.IsDetached) return;
+            if (!request.FollowAttachment || !HasAttachment(in request) || entry.Lifetime.IsDetached) return;
             var policy = request.Lifecycle;
             if (_attachments != null && _attachments.TryResolve(request.Attachment, out var target, out var position, out var rotation))
             {
@@ -455,10 +455,15 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
             return load.asset as GameObject;
         }
 
+        private bool HasAttachment(in PresentationRequest request)
+            => request.Attachment.IsAttached ||
+               (request.Attachment.Kind == PresentationAttachmentKind.Socket && request.Attachment.ActorId == 0 &&
+                _attachments is UnityPresentationAttachmentResolver { HasLocalSocketRoot: true });
+
         private void ApplyTransform(GameObject instance, in PresentationRequest request, in Vector3 baseLocalScale)
         {
             var target = _defaultParent;
-            if (_attachments != null && request.Attachment.IsAttached &&
+            if (_attachments != null && HasAttachment(in request) &&
                 _attachments.TryResolve(request.Attachment,
                     out var resolved, out var position, out var rotation))
             {
@@ -483,7 +488,7 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
             // Explicit loss policies survive target destruction by following from the persistent root.
             // A placement-only request must remain in world space even when the
             // backend's default parent is the moving actor that created it.
-            var desiredParent = request.FollowAttachment && request.Attachment.IsAttached &&
+            var desiredParent = request.FollowAttachment && HasAttachment(in request) &&
                 request.Lifecycle.TargetLoss == PresentationTargetLossPolicy.BackendDefault
                 ? target : _defaultParent;
             if (!request.FollowAttachment && target != null &&
@@ -509,7 +514,7 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
                 baseLocalScale.y * request.Scale * radius * sourceScale.Y,
                 baseLocalScale.z * request.Scale * radius * sourceScale.Z);
             var inherited = Vector3.one;
-            if (request.FollowAttachment && request.Attachment.IsAttached && request.ParentScaleMode == PresentationParentScaleMode.Inherit)
+            if (request.FollowAttachment && HasAttachment(in request) && request.ParentScaleMode == PresentationParentScaleMode.Inherit)
             {
                 var targetScale = frozenTargetScale ?? Vector3.one;
                 if (!frozenTargetScale.HasValue && _attachments != null &&
@@ -549,7 +554,7 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
                 var entry = pair.Value;
                 if (entry.Instance == null ||
                     !entry.Request.FollowAttachment ||
-                    !entry.Request.Attachment.IsAttached ||
+                    !HasAttachment(in entry.Request) ||
                     entry.Request.Attachment.OffsetSpace != PresentationOffsetSpace.World)
                     continue;
 
@@ -707,6 +712,17 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
     public sealed class UnityPresentationAttachmentResolver : IPresentationAttachmentResolver<Transform>
     {
         private readonly Dictionary<int, Transform> _targets = new Dictionary<int, Transform>();
+        private readonly Transform _localSocketRoot;
+
+        /// <summary>
+        /// 角色自身的时间轴可用零号 Actor 引用模型内挂点；场景级解析器不提供该模型。
+        /// </summary>
+        public UnityPresentationAttachmentResolver(Transform localSocketRoot = null)
+        {
+            _localSocketRoot = localSocketRoot;
+        }
+
+        internal bool HasLocalSocketRoot => _localSocketRoot != null;
 
         public void Register(int actorId, Transform target)
         {
@@ -727,7 +743,10 @@ namespace AbilityKit.Game.Platform.Unity.Presentation
             target = null;
             position = PresentationVector3.Zero;
             rotation = PresentationRotation.Identity;
-            if (!_targets.TryGetValue(attachment.ActorId, out var root) || root == null) return false;
+            var root = attachment.ActorId == 0 && attachment.Kind == PresentationAttachmentKind.Socket
+                ? _localSocketRoot
+                : _targets.TryGetValue(attachment.ActorId, out var registered) ? registered : null;
+            if (root == null) return false;
             target = UnityPresentationTransformUtility.ResolveSocket(root, in attachment);
             var world = UnityPresentationTransformUtility.ResolvePosition(target, in attachment);
             position = new PresentationVector3(world.x, world.y, world.z);

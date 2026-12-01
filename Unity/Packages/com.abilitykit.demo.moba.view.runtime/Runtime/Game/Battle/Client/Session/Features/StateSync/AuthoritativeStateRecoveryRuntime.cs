@@ -9,6 +9,7 @@ using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Core.Logging;
 using AbilityKit.Demo.Moba.Services.StateImport;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.HFSM.Definition;
 using AbilityKit.Game.Battle;
@@ -228,6 +229,16 @@ namespace AbilityKit.Game.Flow
                 actors.GetEntityVersion(scope.ActorId) == scope.EntityVersion;
         }
 
+        /// <summary>
+        /// 只使用已提交的权威名单过滤迟到的表现，不查询预测候选。
+        /// </summary>
+        internal bool MatchesCommittedDamageTarget(int actorId, int version)
+        {
+            var services = _handles.RemoteDriven.World?.Services;
+            return _plan.UsesStateSyncAuthority && _committedProjectionActorIds.Contains(actorId) && services != null &&
+                services.TryResolve<MobaActorRegistry>(out var actors) && actors.MatchesEntityVersion(actorId, version);
+        }
+
         public void ResetAfterReconnect()
         {
             ResetImportScope();
@@ -363,6 +374,11 @@ namespace AbilityKit.Game.Flow
         private long _reliableEventResyncSuppressedCount;
         private bool _usesMovementProof;
         private ILocalStateSyncCastSession _localCast;
+        private LocalRosterAdmission _rosterAdmission;
+        private LocalStateSyncConfirmedDamageDelivery _localConfirmedDamage;
+        private Action _unbindConfirmedDamage;
+        private Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> _readHostedInput;
+        private BattleInputRuntime _hostedHudInput;
 
         /// <summary>
         /// 当前已提交固定基线截面附带的证明。恢复中或当前截面缺少证明时为空。
@@ -519,32 +535,135 @@ namespace AbilityKit.Game.Flow
 
         internal void HandleSnapshot(object rawSnapshot) => HandleSnapshotCore(rawSnapshot, null);
 
+        internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> HostedBattleCast =>
+            _readHostedInput == null ? null :
+                _localCast as LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>;
+
+        /// <summary>
+        /// 仅本地显式接入：由宿主固定步读取已定序的类型化命令，空值封存为空 Tick。
+        /// 不替线上输入分配序号，也不发送命令。
+        /// </summary>
+        internal void BindHostedBattleCast(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> readInput)
+        {
+            if (session == null || !ReferenceEquals(session, _localCast) || _readHostedInput != null)
+                throw new InvalidOperationException("仅可绑定当前状态同步会话拥有的战斗候选。");
+            _readHostedInput = readInput ?? throw new ArgumentNullException(nameof(readInput));
+        }
+
+        /// <summary>
+        /// 只在下一个可推进的本地 Tick 消费点击，并从同代终结前缀之后分配序号。
+        /// 正常输入路由不得重复消费，也不将未接入的瞄准释放或移动送往传输。
+        /// </summary>
+        internal void BindHostedHudBattleCast(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session)
+        {
+            var context = _context ?? throw new InvalidOperationException("本地 HUD 输入需要当前会话上下文。");
+            var input = context.InputRuntime;
+            var scope = session.Scope;
+            var sequence = 0L;
+            BindHostedBattleCast(session, tick =>
+            {
+                if (!input.UsesHostedStateSyncHud || !BattleHudInputSource.TryConsumeSkillClick(context, out var slot) ||
+                    !session.HasPrediction || !input.TryResolveLocalActorId(out var actorId) ||
+                    actorId != scope.ActorId || _worldRecovery is not BattleAuthoritativeWorldRecoveryPort authority ||
+                    !authority.MatchesLocalCastActor(in scope))
+                    return default;
+                var economy = session.Observation.Economy;
+                if (slot != economy.First.Slot && slot != economy.Second.Slot) return default;
+                sequence = checked(Math.Max(sequence, session.TerminalThrough) + 1);
+                var key = (int)(sequence % int.MaxValue);
+                return (BattleInputCommandFactory.CreateSkillSlotPress(tick, slot, key == 0 ? 1 : key, sequence,
+                    scope.EntityVersion, context.ActionInterruptEpoch), null);
+            });
+            _hostedHudInput = input;
+            input.SetHostedStateSyncHud(true);
+        }
+
+        private void UnbindHostedInput()
+        {
+            _readHostedInput = null;
+            var input = _hostedHudInput;
+            _hostedHudInput = null;
+            input?.SetHostedStateSyncHud(false);
+        }
+
+        /// <summary>
+        /// 为当前本地验收会话声明独立的伤害事件流；不订阅候选世界的伤害回调。
+        /// </summary>
+        internal void BindHostedConfirmedDamage(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            Guid stream, Action<DamageEventData> present, Action unbind)
+        {
+            if (session == null || !ReferenceEquals(session, HostedBattleCast) ||
+                !_operation.IsCurrent(session.Scope.Generation) || _localConfirmedDamage != null ||
+                _worldRecovery is not BattleAuthoritativeWorldRecoveryPort authority)
+                throw new InvalidOperationException("确认伤害只能绑定到当前本地权威事件流。");
+            _localConfirmedDamage = new LocalStateSyncConfirmedDamageDelivery(stream, authority.MatchesCommittedDamageTarget, present);
+            _unbindConfirmedDamage = unbind;
+        }
+
+        /// <summary>
+        /// 即使预测候选恢复失败，已经提交的权威事件仍能独立投递。
+        /// </summary>
+        internal bool DeliverHostedConfirmedDamage(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            in LocalStateSyncConfirmedDamage damage) => session != null && ReferenceEquals(session, HostedBattleCast) &&
+            session.HasBaseline && _operation.IsCurrent(session.Scope.Generation) && !_operation.ConnectionRecoveryPending &&
+            !_replication.PendingStateImport && _localConfirmedDamage?.TryConsume(session.AuthorityTick, in damage) == true;
+
+        private void UnbindHostedConfirmedDamage()
+        {
+            _localConfirmedDamage = null;
+            var unbind = _unbindConfirmedDamage;
+            _unbindConfirmedDamage = null;
+            unbind?.Invoke();
+        }
+
+        /// <summary>
+        /// 固定步只推进本地候选，权威世界的时钟仍只由成功提交的快照推进。
+        /// </summary>
+        internal void TickHostedBattleCast()
+        {
+            var session = HostedBattleCast;
+            if (session == null || !session.HasBaseline || _operation.ConnectionRecoveryPending ||
+                _replication.PendingStateImport || _context?.CanSubmitGameplayInput != true ||
+                session.ClockTick == int.MaxValue) return;
+
+            var tick = session.ClockTick + 1;
+            try
+            {
+                var input = _readHostedInput(tick);
+                if (!ReferenceEquals(session, HostedBattleCast) || _operation.ConnectionRecoveryPending ||
+                    _replication.PendingStateImport || session.ClockTick != tick - 1) return;
+                if (input.Move is { } move
+                        ? !input.Press.HasValue && session.AdvanceMovement(tick, move.Sequence, move.Dx, move.Dz)
+                        : session.Advance(tick, input.Press)) return;
+            }
+            catch (Exception failure)
+            {
+                Log.Exception(failure, "本地状态同步输入读取失败，停止本代候选。");
+            }
+
+            if (ReferenceEquals(session, HostedBattleCast)) RetireLocalCast();
+        }
+
+        private void RetireLocalCast()
+        {
+            _rosterAdmission = null;
+            var session = _localCast;
+            _localCast = null;
+            UnbindHostedInput();
+            UnbindHostedConfirmedDamage();
+            try { session?.Dispose(); }
+            catch (Exception failure) { Log.Exception(failure, "状态同步候选释放失败。"); }
+        }
+
         /// <summary>
         /// 离线投递时捕获的客户端会话代际，不能用快照 ID 或输入终结序号代替。
         /// </summary>
         internal int LocalReplayGeneration => _operation.Generation;
-
-        /// <summary>
-        /// 离线配方使用真实快照提交路径。返回值仅表示本次是否提交成功，
-        /// 成功提交也可能没有输入证明；不从缓存推断本次结果。
-        /// </summary>
-        internal bool TryCommitLocalReplaySnapshot(int deliveryGeneration, in GatewayStateSyncSnapshot snapshot,
-            out GatewayStateSyncMovementProof? proof)
-        {
-            proof = null;
-            if (!_operation.IsCurrent(deliveryGeneration)) return false;
-
-            var committed = false;
-            GatewayStateSyncMovementProof? observedProof = null;
-            HandleSnapshotCore(snapshot, (_, value) =>
-            {
-                committed = true;
-                observedProof = value;
-            });
-            if (!committed || !_operation.IsCurrent(deliveryGeneration)) return false;
-            proof = observedProof;
-            return true;
-        }
 
         /// <summary>
         /// 仅显式离线验收装配施法域；由当前恢复代际负责释放。
@@ -567,12 +686,18 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> AttachLocalBattleCast(
             in LocalStateSyncCastScope scope, float fixedDelta, Func<EntitasWorld> createWorld,
-            bool observeCastProgress = false, bool movementEnabled = false, int projectileMask = 0, bool observeActorPose = false)
+            bool observeCastProgress = false, bool movementEnabled = false, int projectileMask = 0, bool observeActorPose = false,
+            Func<EntitasWorld> createEmptyRosterWorld = null)
         {
+            if (createEmptyRosterWorld != null && (movementEnabled || projectileMask != 0))
+                throw new InvalidOperationException("私有名单装配不与单角色运动或弹体截面混用。");
             var identity = scope;
-            return AttachLocalCast<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(in scope,
-                () => new LocalStateSyncBattleCastWorld(in identity, fixedDelta, createWorld, observeCastProgress, projectileMask, observeActorPose),
+            var session = AttachLocalCast<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(in scope,
+                () => new LocalStateSyncBattleCastWorld(in identity, fixedDelta, createWorld, observeCastProgress,
+                    projectileMask, observeActorPose, createEmptyRosterWorld),
                 movementEnabled, projectileMask);
+            _rosterAdmission = createEmptyRosterWorld == null ? null : new LocalRosterAdmission();
+            return session;
         }
 
         /// <summary>
@@ -583,26 +708,66 @@ namespace AbilityKit.Game.Flow
             LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
             in GatewayStateSyncSnapshot snapshot, in LocalStateSyncCastStamp stamp, in LocalStateSyncCastEconomy economy,
             LocalStateSyncCastTerminalProof? terminal, in LocalStateSyncBattleCastCoverage coverage,
-            LocalStateSyncMovementCut? movement = null, LocalStateSyncProjectileCut projectile = null)
+            LocalStateSyncProjectileCut projectile = null)
         {
-            if (!TryCommitLocalCastActor(session, in snapshot, in stamp, out var actor, out var materialized))
-                return LocalStateSyncCastResult.Ignored;
+            var deliveryStamp = stamp;
+            var deliveryEconomy = economy;
+            var deliveryCoverage = coverage;
+            return CommitLocalCastActor(session, in snapshot, in stamp, (actor, materialized) =>
+                AdoptLocalBattleCast(session, in deliveryStamp, in deliveryEconomy, terminal,
+                    in deliveryCoverage, projectile, in actor, in materialized));
+        }
 
+        private LocalStateSyncCastResult AdoptLocalBattleCast(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            in LocalStateSyncCastStamp stamp, in LocalStateSyncCastEconomy economy, LocalStateSyncCastTerminalProof? terminal,
+            in LocalStateSyncBattleCastCoverage coverage, LocalStateSyncProjectileCut projectile,
+            in GatewayStateSyncActorSnapshot actor, in GatewayStateSyncSnapshot materialized)
+        {
             var state = new MobaActorStateImport(actor.ActorId, actor.X, actor.Y, actor.Z, actor.Rotation,
                 actor.Hp, actor.HpMax, actor.TeamId, actor.Kind, actor.Code, actor.OwnerNetId);
-            var castCovered = coverage.Matches(in stamp);
-            var movementCovered = session.MovementEnabled
-                ? movement is { } motion && motion.Matches(in stamp, in state)
-                : !movement.HasValue;
-            var windup = castCovered ? coverage.Windup : null;
-            var projectileCovered = session.ProjectileMask == 0 ? projectile == null :
-                projectile != null && windup == null && !session.MovementEnabled &&
-                projectile.Matches(in stamp, session.ProjectileMask, materialized.Actors);
-            var cut = new LocalStateSyncBattleCastCut(stamp.Tick, state, windup?.Economy ?? economy, windup,
-                movementCovered ? movement : null, projectileCovered ? projectile : null);
+            var delivery = coverage.ResolveDelivery(in stamp, in state, in economy, session.MovementEnabled,
+                session.ProjectileMask, projectile, materialized.Actors);
+            var admission = _rosterAdmission;
+            var baseline = (session.PublishedWorld as LocalStateSyncBattleCastWorld)?.PublishedRoster ?? admission?.LastPublished;
+            var changed = admission != null && baseline != null && !baseline.MatchesMembership(materialized.Actors);
+            var allowed = delivery.Covered;
+            if (admission != null)
+            {
+                admission.Observe(materialized.Actors);
+                allowed &= delivery.Cut.Roster is { HasAssembly: true } roster && admission.Allows(baseline, roster, session.Scope.ActorId);
+            }
+            var cut = allowed ? delivery.Cut : new LocalStateSyncBattleCastCut(stamp.Tick, state, economy);
             var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
                 in stamp, cut, cut.Observe());
-            return session.Adopt(in anchor, castCovered && movementCovered && projectileCovered ? terminal : null);
+            var result = session.Adopt(in anchor, allowed ? terminal : null,
+                changed || delivery.RetainPrevious, allowed && delivery.InputFree, withdrawPreviousOnFailure: changed);
+            if (admission != null && ReferenceEquals(admission, _rosterAdmission) && result == LocalStateSyncCastResult.Published &&
+                ReferenceEquals((session.PublishedWorld as LocalStateSyncBattleCastWorld)?.PublishedRoster, cut.Roster))
+                admission.LastPublished = cut.Roster;
+            return result;
+        }
+
+        /// <summary>
+        /// 本地会话代际内记录已提交名单的退场 ID；候选失败也不能让这些 ID 重新进入。
+        /// </summary>
+        private sealed class LocalRosterAdmission
+        {
+            private readonly HashSet<int> _retired = new();
+            private HashSet<int> _present = new();
+            internal LocalStateSyncBattleRosterCut LastPublished;
+
+            internal void Observe(GatewayStateSyncActorSnapshot[] rows)
+            {
+                var next = new HashSet<int>();
+                foreach (var row in rows) next.Add(row.ActorId);
+                _present.ExceptWith(next);
+                _retired.UnionWith(_present);
+                _present = next;
+            }
+
+            internal bool Allows(LocalStateSyncBattleRosterCut baseline, LocalStateSyncBattleRosterCut roster, int localActorId) =>
+                baseline == null ? _retired.Count == 0 : baseline.AllowsReplacement(roster, localActorId, _retired);
         }
 
         /// <summary>
@@ -612,44 +777,66 @@ namespace AbilityKit.Game.Flow
             LocalStateSyncCastSession<TAnchor, TObservation> session, in GatewayStateSyncSnapshot snapshot,
             in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor, LocalStateSyncCastTerminalProof? terminal)
         {
-            return TryCommitLocalCastActor(session, in snapshot, in anchor.Stamp, out _, out _)
-                ? session.Adopt(in anchor, terminal) : LocalStateSyncCastResult.Ignored;
+            var deliveryAnchor = anchor;
+            return CommitLocalCastActor(session, in snapshot, in anchor.Stamp,
+                (_, _) => session.Adopt(in deliveryAnchor, terminal));
         }
 
-        private bool TryCommitLocalCastActor<TAnchor, TObservation>(
+        private LocalStateSyncCastResult CommitLocalCastActor<TAnchor, TObservation>(
             LocalStateSyncCastSession<TAnchor, TObservation> session, in GatewayStateSyncSnapshot snapshot,
-            in LocalStateSyncCastStamp stamp, out GatewayStateSyncActorSnapshot actor, out GatewayStateSyncSnapshot materialized)
+            in LocalStateSyncCastStamp stamp,
+            Func<GatewayStateSyncActorSnapshot, GatewayStateSyncSnapshot, LocalStateSyncCastResult> adopt)
         {
-            actor = default;
-            materialized = default;
             var scope = session.Scope;
             if (!ReferenceEquals(session, _localCast) || !_operation.IsCurrent(scope.Generation) ||
                 _operation.ConnectionRecoveryPending)
-                return false;
+                return LocalStateSyncCastResult.Ignored;
 
-            GatewayStateSyncSnapshot? committed = null;
-            HandleSnapshotCore(snapshot, (state, _) => committed = state);
-            if (committed is not { } committedState || !ReferenceEquals(session, _localCast) ||
-                !_operation.IsCurrent(scope.Generation) || _operation.ConnectionRecoveryPending ||
-                _replication.PendingStateImport)
-                return false;
-            materialized = committedState;
+            var result = LocalStateSyncCastResult.Ignored;
+            var delivery = snapshot;
+            var deliveryStamp = stamp;
+            HandleSnapshotCore(snapshot, materialized =>
+            {
+                if (!TryResolveCommittedCastOwner(session, in delivery, in materialized, out var actor)) return;
+                if (deliveryStamp.Revision != delivery.SnapshotId || deliveryStamp.Tick != materialized.Frame ||
+                    !scope.Matches(in deliveryStamp.Scope))
+                {
+                    if (ReferenceEquals(session, HostedBattleCast))
+                        AdoptHostedAuthorityOnly(in delivery, in materialized);
+                    else session.Suspend();
+                    return;
+                }
+                result = adopt(actor, materialized);
+            });
+            return result;
+        }
+
+        private bool TryResolveCommittedCastOwner<TAnchor, TObservation>(
+            LocalStateSyncCastSession<TAnchor, TObservation> session, in GatewayStateSyncSnapshot snapshot,
+            in GatewayStateSyncSnapshot materialized, out GatewayStateSyncActorSnapshot actor)
+        {
+            actor = default;
+            var scope = session.Scope;
+            if (!ReferenceEquals(session, _localCast) || !_operation.IsCurrent(scope.Generation) ||
+                _operation.ConnectionRecoveryPending) return false;
 
             if (!snapshot.UsesFixedBaseline || snapshot.WorldId != scope.WorldId || snapshot.StateStreamGeneration != scope.Stream ||
                 !TryGetLocalCastOwner(in materialized, in scope, out actor) ||
                 !((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).MatchesLocalCastActor(in scope))
             {
-                _localCast = null;
-                session.Dispose();
-                return false;
-            }
-
-            if (stamp.Revision != snapshot.SnapshotId || stamp.Tick != materialized.Frame || !scope.Matches(in stamp.Scope))
-            {
-                session.Suspend();
+                RetireLocalCast();
                 return false;
             }
             return true;
+        }
+
+        private void AdoptHostedAuthorityOnly(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
+        {
+            var session = HostedBattleCast;
+            if (session == null || !TryResolveCommittedCastOwner(session, in snapshot, in materialized, out var actor)) return;
+            var scope = session.Scope;
+            var stamp = new LocalStateSyncCastStamp(in scope, materialized.Frame, snapshot.SnapshotId);
+            AdoptLocalBattleCast(session, in stamp, default, null, default, null, in actor, in materialized);
         }
 
         private static bool TryGetLocalCastOwner(in GatewayStateSyncSnapshot snapshot, in LocalStateSyncCastScope scope,
@@ -666,7 +853,7 @@ namespace AbilityKit.Game.Flow
             return false;
         }
 
-        private void HandleSnapshotCore(object rawSnapshot, Action<GatewayStateSyncSnapshot, GatewayStateSyncMovementProof?> observeCommitted)
+        private void HandleSnapshotCore(object rawSnapshot, Action<GatewayStateSyncSnapshot> observeCommitted)
         {
             var snapshotAdmission = _replication.SnapshotAdmission;
             if (rawSnapshot is not GatewayStateSyncSnapshot snapshot ||
@@ -769,11 +956,14 @@ namespace AbilityKit.Game.Flow
             CommittedMovementProof = _usesMovementProof && !_operation.ConnectionRecoveryPending &&
                 snapshot.MovementProof is { } proof && proof.Matches(in snapshot) &&
                 ContainsMovementActor(in materialized, proof.ActorId) ? proof : null;
-            if (observeCommitted != null && _operation.IsCurrent(generation))
-                observeCommitted(materialized, CommittedMovementProof);
 
             if (pendingStateImport)
                 FinishStateImport(snapshot.Frame);
+            if (!_operation.IsCurrent(generation)) return;
+
+            if (observeCommitted != null) observeCommitted(materialized);
+            else AdoptHostedAuthorityOnly(in snapshot, in materialized);
+            if (!_operation.IsCurrent(generation)) return;
 
             _firstFrameReceived?.Invoke();
             var sample = new MobaRemoteSnapshotSample(
@@ -1105,9 +1295,12 @@ namespace AbilityKit.Game.Flow
 
         private Task EndGenerationAsync()
         {
+            _rosterAdmission = null;
             CommittedMovementProof = null;
             var localCast = _localCast;
             _localCast = null;
+            UnbindHostedInput();
+            UnbindHostedConfirmedDamage();
             _usesMovementProof = false;
             var pendingExecution = _operation.EndAsync();
 

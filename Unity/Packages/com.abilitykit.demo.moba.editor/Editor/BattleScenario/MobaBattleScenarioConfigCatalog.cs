@@ -557,6 +557,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     : hero.SkillIds ?? Array.Empty<int>();
                 if (template != null) coveredTemplates.Add(template.Id);
                 AddSkillChoices(result, ids, hero.Id, hero.AttributeTemplateId, heroNames[hero.Id], skillNames);
+                var additional = hero.AdditionalSkillSlots ?? Array.Empty<int>();
+                for (var index = 0; index + 1 < additional.Length; index += 2)
+                    AddSkillChoice(result, additional[index + 1], additional[index], hero.Id,
+                        hero.AttributeTemplateId, heroNames[hero.Id], skillNames);
             }
 
             foreach (var template in attributes)
@@ -584,18 +588,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         {
             if (skillIds == null) return;
             for (var index = 0; index < skillIds.Count; index++)
-            {
-                var skillId = skillIds[index];
-                skillNames.TryGetValue(skillId, out var skillName);
-                result.Add(new MobaBattleScenarioConfigEntry(
-                    skillId,
-                    $"槽位 {index + 1} - {skillName ?? $"技能 {skillId}"}",
-                    MobaBattleScenarioConfigKind.Skill,
-                    ownerName,
-                    heroId,
-                    index + 1,
-                    attributeTemplateId));
-            }
+                AddSkillChoice(result, skillIds[index], index + 1, heroId, attributeTemplateId, ownerName, skillNames);
+        }
+
+        private static void AddSkillChoice(ICollection<MobaBattleScenarioConfigEntry> result, int skillId,
+            int slot, int heroId, int attributeTemplateId, string ownerName, IReadOnlyDictionary<int, string> skillNames)
+        {
+            skillNames.TryGetValue(skillId, out var skillName);
+            result.Add(new MobaBattleScenarioConfigEntry(skillId, $"槽位 {slot} - {skillName ?? $"技能 {skillId}"}",
+                MobaBattleScenarioConfigKind.Skill, ownerName, heroId, slot, attributeTemplateId));
         }
 
         private static TEntry[] LoadAssets<TAsset, TEntry>(Func<TAsset, TEntry[]> entries)

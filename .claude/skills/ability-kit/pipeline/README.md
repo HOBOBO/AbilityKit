@@ -136,7 +136,7 @@ PipelineGraph.Gate(...)
 - 不实现和替换 `IPipelineRegistry`，业务 Registry/TraceRecorder 保持原样
 - `DebugEntry` 用 `WeakReference` 持有 owner/pipeline/config/run/context
 - 保留活跃 run、终态历史、阶段定义树、Context 文本快照和 ring buffer Trace
-- `PipelineRuntimeDebuggerWindow` 菜单入口：`Window/AbilityKit/Pipeline Runtime Debugger`
+- `PipelineRuntimeDebuggerWindow` 菜单入口：`Window/AbilityKit/流水线运行时调试器`
 - 个人筛选、布局和采集参数写入 `PipelineDebuggerUserState`，不作为共享项目资产
 - `PipelineDebugSessionAsset` 仅保存用户显式导出的 DTO 快照，不持有或重连实时对象
 

@@ -120,6 +120,14 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                     rotation,
                     payload.Scale)) return false;
             _templates.TryResolveTemplate(payload.TemplateId, configured.AssetId, out var template);
+            var resolvedAttachment = configured.Attachment;
+            if (!payload.UsesProjectileFlight && followActorId > 0 && template != null &&
+                template.AttachMode != 0 && !string.IsNullOrEmpty(template.Socket))
+            {
+                resolvedAttachment = new PresentationAttachment(PresentationAttachmentKind.Socket,
+                    followActorId, template.Socket, configured.Attachment.Offset,
+                    (PresentationOffsetSpace)template.OffsetSpace);
+            }
             var ordering = template != null
                 ? new PresentationOrdering((PresentationOrderingMode)template.OrderingMode, template.OrderingPriority)
                 : configured.Ordering;
@@ -128,7 +136,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                 configured.AssetId,
                 configured.Position,
                 configured.Rotation,
-                configured.Attachment,
+                resolvedAttachment,
                 payload.DurationMsOverride > 0 ? payload.DurationMsOverride : configured.DurationMs,
                 payload.Scale,
                 payload.Radius,

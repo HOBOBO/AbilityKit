@@ -7,6 +7,7 @@
             public const string Spawn = "unit.spawn";
             public const string Despawn = "unit.despawn";
             public const string Die = "unit.die";
+            public const string HeroTakedown = "unit.hero.takedown";
             public const string Respawn = "unit.respawn";
         }
 

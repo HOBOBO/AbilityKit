@@ -11,5 +11,6 @@ namespace AbilityKit.Demo.Moba.Share.Config
         public int AttributeTemplateId;
         public int[] SkillIds;
         public int[] PassiveSkillIds;
+        public int[] AdditionalSkillSlots;
     }
 }

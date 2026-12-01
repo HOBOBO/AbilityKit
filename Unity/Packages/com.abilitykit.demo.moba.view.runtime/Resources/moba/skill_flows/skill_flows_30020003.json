@@ -16,7 +16,28 @@
       1.4,
       1.7,
       2.0
-    ]
+    ],
+    "CadenceStacks": {
+      "StackKey": 19030,
+      "DecayStepMs": 2500,
+      "LevelSlot": 1,
+      "FirstStackPercentByLevel": [
+        15.0,
+        27.5,
+        40.0,
+        52.5,
+        65.0
+      ],
+      "StackWeights": [
+        1.0,
+        0.5,
+        0.5
+      ],
+      "AddStackOnLaunch": false,
+      "FirstLaunchModeBuffId": 30020012,
+      "FirstLaunchReceiptKey": 19031,
+      "BonusFactor": 0.9
+    }
   },
   "RequiredBuffQualificationId": 0,
   "Phases": [
@@ -26,6 +47,8 @@
       "Timeline": {
         "DurationMs": 1567,
         "RecoveryStartMs": 100,
+        "CastGateTagTemplateId": 0,
+        "CastGateEndMs": 0,
         "Events": [
           {
             "AtMs": 100,

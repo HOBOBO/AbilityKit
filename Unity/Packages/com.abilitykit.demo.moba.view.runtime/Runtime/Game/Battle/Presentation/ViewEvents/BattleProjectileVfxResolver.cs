@@ -81,6 +81,9 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
         internal bool UsesFlightArcCue(int templateId) => _resources.TryGetProjectile(templateId)?.UsesFlightArcCue == true;
 
+        internal bool IsBouncing(int templateId) =>
+            _resources.TryGetProjectile(templateId)?.HitPolicyKind == ProjectileHitPolicyKind.Bounce;
+
         public Vector3 ResolveSnapshotPosition(float x, float y, float z)
         {
             return ToUnityVector3(_resolver.ResolveSnapshotPosition(x, y, z));

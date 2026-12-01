@@ -1969,23 +1969,36 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
         }
 
         [Test]
-        public void TracePanelRegistryCleanup_ReleasesCachedSessionDataAndSelection()
+        public void TracePanelRegistryCleanup_ReleasesOnlyItsOwnSessionDataAndSelection()
         {
-            var panel = BattleDebugPanelRegistry.GetAll().OfType<BattleDebugDiagnosticTracePanel>().Single();
+            var firstViewer = new BattleDebugPanelRegistry();
+            var otherViewer = new BattleDebugPanelRegistry();
+            var panel = firstViewer.GetAll().OfType<BattleDebugDiagnosticTracePanel>().Single();
+            var otherPanel = otherViewer.GetAll().OfType<BattleDebugDiagnosticTracePanel>().Single();
             var field = typeof(BattleDebugDiagnosticTracePanel).GetField("_viewModel",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             var viewModel = (BattleDebugDiagnosticTraceViewModel)field.GetValue(panel);
+            var otherViewModel = (BattleDebugDiagnosticTraceViewModel)field.GetValue(otherPanel);
             var session = new RecordingSession
             {
                 TraceNodes = new[] { TraceNode(100, 100, 0, "EffectExecution") }
             };
             viewModel.RefreshIfNeeded(session, 100);
             viewModel.PinSelection();
-            BattleDebugPanelRegistry.ClearSessionState();
+            otherViewModel.RefreshIfNeeded(session, 100);
+            otherViewModel.PinSelection();
+            firstViewer.ClearSessionState();
             Assert.That(viewModel.Rows, Is.Empty);
             Assert.That(viewModel.RootSummaries, Is.Empty);
             Assert.That(viewModel.RootContextId, Is.Zero);
             Assert.That(viewModel.SelectedContextId, Is.Zero);
+            Assert.That(otherPanel, Is.Not.SameAs(panel));
+            Assert.That(otherViewModel.Rows, Is.Not.Empty);
+
+            firstViewer.Refresh();
+            Assert.That(otherViewer.GetAll().OfType<BattleDebugDiagnosticTracePanel>().Single(), Is.SameAs(otherPanel));
+            Assert.That(otherViewModel.Rows, Is.Not.Empty);
+            otherViewer.ClearSessionState();
             Assert.That(viewModel.PinnedContextId, Is.Zero);
         }
 

@@ -370,6 +370,8 @@ namespace AbilityKit.Demo.Moba.Console
             Log.System("  --info <file>          Show info about a record file");
             Log.System("  -t, --test             Run in test mode (default)");
             Log.System("  --training-stdio [match.json]  Run the local 1v1 training pipe");
+            Log.System("    --enemy-movement-model metadata.json model.json  Opt in to movement-only enemy inference");
+            Log.System("    --enemy-movement-teacher  Observe rule AI movement for training without changing the battle");
             Log.System("  -h, --help             Show this help message");
             Log.System("");
             Log.System("Examples:");

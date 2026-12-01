@@ -1,12 +1,14 @@
 # 5.3 定时器框架：SystemTimer、DefaultScheduler 与任务状态机
 
 > 本文从源码解释 AbilityKit 的时间与调度能力。当前实现不是传统的 `Delay/Loop/FrameDelay + ITimerHandle` 体系，而是分成轻量计时器、调度器、调度任务和世界时钟几层，各自服务不同场景。
+>
+> 文档类型：Canonical 设计 · 2026-11-27 部分核校：调度周期、回调与任务所有权，以及可选的 Host 装配；其他世界时钟与项目接线未重验。独立接入见 [Timer 使用指南](../../../Unity/Packages/com.abilitykit.timer/Documentation~/Usage.md)。
 
 ---
 
 ## 1. 能力定位
 
-> **定位裁定（2026-08-17）**：timer 定位为**统一调度器**——逻辑层的根驱动：时间驱动的持续/周期行为统一收编到 scheduler，避免各包各自 Tick 不受管理。现已基本落地：①补 asmdef ②`TimerSchedulerModule`（host.extension）把 `IScheduler` 注册为每世界服务并由 Host PostTick 驱动（逻辑层统一时间驱动入口）③周期 duration 语义重设计（总时长截止）。消费者按需 `Resolve<IScheduler>()` 挂载，非强制迁移。
+> **设计取舍**：统一调度入口，但不统一接管所有时钟。Timer 包提供宿主驱动的任务调度；需要世界级调度时，可显式安装 `TimerSchedulerModule`，在世界创建时装配 `IScheduler`，由 Host PostTick 推进。它不是框架默认安装的逻辑根，不要求既有消费者迁移。
 >
 > **时间基裁定（2026-08-17，已落地）**：与其他核心战斗包一致——**对外 float 无感、内部 Fixed64 定点**。三个任务（Delay/Periodic/Continuous）内部用 `Fixed64` raw 累加（经 `DeterministicMathBridge.ToFixed/ToSingle` 单次边界换算，非 dyadic 值向零截断），公开 API（`Tick(float)`/`ElapsedTime`/`Duration`）保持 float 不变。已接线 deterministic 依赖（asmdef/package.json/csproj 三件套）。
 
@@ -190,7 +192,7 @@ public interface IScheduler
 | API | 任务类型 | 行为 |
 |-----|----------|------|
 | `ScheduleDelay` | `DelayTask` | 累计时间达到 delay 后执行一次回调并完成 |
-| `SchedulePeriodic` | `PeriodicTask` | 每累计一个 period 执行一次；`maxExecutions` 可限制次数，`duration` 为总时长截止（-1 无限） |
+| `SchedulePeriodic` | `PeriodicTask` | 每累计一个 period 执行一次；正 `maxExecutions` 限制次数，正 `duration` 为总时长截止 |
 | `ScheduleContinuous` | `ContinuousTask` | 每次 Tick 调用 `onTick(deltaTime)`，可由 duration 或外部 `Complete()` 结束 |
 
 接口注释中的“Tick 返回值不分配”只说明 `Tick` 没有返回集合，并不等于调度体系整体零分配：每次 Schedule 都会创建任务对象，`TaskList` 超过当前容量时还会分配两倍容量的新数组并复制。接口也没有按名称查询或枚举任务的公开 API，不能把注释中的“任务检索能力”当作已实现契约。
@@ -199,13 +201,14 @@ public interface IScheduler
 
 ## 6. DefaultScheduler.Tick 流程
 
-`DefaultScheduler` 内部只有一个 `TaskList _tasks = new(16)`。Tick 时从后往前遍历：
+`DefaultScheduler` 串行推进一个内部 `TaskList`（初始容量 16）。Tick 进入时拒绝同实例重入，再从起始尾索引向前扫描：
 
 ```mermaid
 flowchart TB
     Start["DefaultScheduler.Tick(deltaTime)"] --> Loop["for i = Count - 1; i >= 0; i--"]
     Loop --> Task["task = _tasks[i]"]
     Task --> Update["task.Update(deltaTime)"]
+    Update -->|抛错| Fail["取消并移除失败任务，原样抛出"]
     Update --> Done{IsCompleted or IsCanceled?}
     Done -->|是| Remove["_tasks.RemoveAt(i)"]
     Done -->|否| Next["i--"]
@@ -228,7 +231,7 @@ flowchart LR
     Move --> Clear["_items[_count] = null"]
 ```
 
-这也意味着任务顺序不是稳定队列语义。调度器适合推进一组任务，不适合依赖任务在列表中的相对顺序表达玩法逻辑。
+回调可以添加、取消或完成任务，不能再次调用同一实例的 `Tick()`（抛出 `InvalidOperationException`），也不应直接 `Update()` 已纳入调度的任务。回调中新加入的任务即使被尾部交换到当前位置，也不会在当前 Tick 推进。跨任务没有稳定的到期或注册顺序，不应把列表顺序用作玩法排序。
 
 ---
 
@@ -246,7 +249,7 @@ stateDiagram-v2
     Canceled --> Removed: scheduler Tick observes state
 ```
 
-`TaskState` 定义了 `Pending`、`Running`、`Completed`、`Canceled`、`TimedOut`。当前三个内置任务只产生 `Running`、`Completed`、`Canceled`；`Pending` 和 `TimedOut` 是枚举预留值，没有内置状态路径。Schedule 后任务已报告 `Running`，取消和外部完成只是写标记，通常要到 scheduler 的遍历检查才从列表移除。
+`TaskState` 定义了 `Pending`、`Running`、`Completed`、`Canceled`、`TimedOut`。当前三个内置任务只产生 `Running`、`Completed`、`Canceled`；`Pending` 和 `TimedOut` 是枚举预留值，没有内置状态路径。状态不是队列成员资格，也不是回调已执行的凭据：零延迟任务注册后可立即报告 `Completed`，回调仍要等首次推进。取消和外部完成只是写标记，通常要到调度器遍历检查才移除。
 
 `ScheduledTaskBase` 保存公共字段：
 
@@ -266,13 +269,13 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TB
-    Start["DelayTask.Update"] --> Guard{IsCompleted or canceled?}
+    Start["DelayTask.Update"] --> Guard{显式完成或已取消?}
     Guard -->|是| End["返回"]
     Guard -->|否| Add["_elapsed += deltaTime"]
     Add --> Due{"_elapsed >= _delay?"}
     Due -->|否| End
-    Due -->|是| Invoke["callback.Invoke"]
-    Invoke --> Complete["_completed = true"]
+    Due -->|是| Complete["_completed = true"]
+    Complete --> Invoke["callback.Invoke"]
 ```
 
 使用示例：
@@ -298,27 +301,28 @@ scheduler.Tick(deltaTime);
 flowchart TB
     Start["PeriodicTask.Update"] --> Guard{IsCompleted or canceled?}
     Guard -->|是| End["返回"]
-    Guard -->|否| Add["_elapsed += deltaTime"]
-    Add --> Loop{"_elapsed >= _period?"}
+    Guard -->|否| Add["累计总耗时"]
+    Add --> Loop{"下次触发时刻已到期?"}
     Loop -->|否| End
     Loop --> Count{达到 maxExecutions?}
     Count -->|是| End
     Count -->|否| Duration{超过 duration?}
     Duration -->|是| End
-    Duration -->|否| Sub["_elapsed -= _period"]
-    Sub --> Invoke["callback.Invoke"]
+    Duration -->|否| Invoke["callback.Invoke"]
     Invoke --> Inc["_executionCount++"]
-    Inc --> Loop
+    Inc --> Stopped{回调内取消或显式完成?}
+    Stopped -->|是| End
+    Stopped -->|否| Advance["下次触发时刻加一个 period"]
+    Advance --> Loop
 ```
 
-关键细节：它使用 `while (_elapsed >= _period)` 补执行周期回调。如果某一帧 `deltaTime` 很大，可能在同一个 Tick 中执行多次周期回调。
+关键细节：按 `_nextFireRaw <= _elapsedRaw` 补执行周期回调，正数截止值恰好等于触发时刻时也执行。如果某一帧 `deltaTime` 很大，可能在同一个 Tick 中执行多次周期回调。总耗时不因补触发而扣减。
 
 该行为影响逻辑正确性：
 
 - 好处：低帧率下不会永久丢失周期次数。
 - 风险：单帧可能集中执行多次回调，回调应保持轻量，并注意玩法上是否允许补帧。
-- `periodSeconds <= 0` 自 2026-08-17 起在 `PeriodicTask` 构造与 `SchedulePeriodic` 入口被拒绝（`ArgumentOutOfRangeException`），不再可能进入不终止的 while 循环；该行为由 `AbilityKit.Timer.Tests` 契约测试钉住。
-- 2026-08-17 起 duration 语义已重设计：`_elapsedRaw` 只增不减（总耗时），另设 `_nextFireRaw`（下次触发绝对时刻）；触发时刻 = period 的整数倍且 ≤ duration，到 duration 后完成。旧实现"周期余量共用 `_elapsed`"导致 duration 不可靠的缺陷已消除。
+- 周期转换为非正的 `Fixed64` 秒数时，构造抛出 `ArgumentOutOfRangeException`（也包括截断为零的极小正周期）。
 
 需要有限周期任务时用正 `durationSeconds`（总时长截止）或正 `maxExecutions`，两者可叠加。
 
@@ -334,10 +338,10 @@ flowchart TB
     Guard -->|是| End["返回"]
     Guard -->|否| Add["_elapsed += deltaTime"]
     Add --> Tick["onTick(deltaTime)"]
-    Tick --> Duration{"duration > 0 and elapsed >= duration?"}
+    Tick --> Duration{"未取消或完成，且达到正数截止?"}
     Duration -->|否| End
-    Duration -->|是| CompleteCallback["onComplete.Invoke"]
-    CompleteCallback --> Complete["_completed = true"]
+    Duration -->|是| Complete["_completed = true"]
+    Complete --> CompleteCallback["onComplete.Invoke"]
 ```
 
 持续任务适合：
@@ -346,7 +350,7 @@ flowchart TB
 - 在固定持续时间内执行某个采样或检查。
 - 由外部调用 `Complete()` 主动结束。
 
-`onComplete` 只在 `ContinuousTask.Update()` 检测到 duration 到期时调用。继承自基类的外部 `Complete()` 只写完成标记，取消也只写取消标记，两条路径都不会调用 `onComplete`。因此清理工作不能只放在 completion callback 中；若提前完成也需要收尾，调用方应先显式收尾，再调用 `Complete()`。
+`onTick` 接收完整步长，即使这一步跨过截止也不裁剪。`onComplete` 只在自然到期、且 `onTick` 未取消或显式完成任务时调用。`Complete()` 与取消都只写标记，不调用 `onComplete`；业务清理不能只放在完成回调中。
 
 ```csharp
 var task = scheduler.ScheduleContinuous(
@@ -412,10 +416,11 @@ sequenceDiagram
     Host->>Options: OnPostTick?.Invoke(deltaTime)
 ```
 
-`DefaultScheduler` 是否在 Host Tick 内运行，取决于具体系统如何接入。设计上可以有两种常见方式：
+`DefaultScheduler` 是否在 Host Tick 内运行由宿主装配决定。有三种接法，按实例择一：
 
 | 接入方式 | 说明 |
 |----------|------|
+| 显式安装 Host 扩展 | [`TimerSchedulerModule`](../../../Unity/Packages/com.abilitykit.host.extension/Runtime/Time/TimerSchedulerModule.cs) 在 `BeforeCreateWorld` 注册世界服务工厂，在 `PostTick` 用宿主传入的秒增量推进当前已绑定世界；不是从 `IWorldClock` 读值。卸载停止驱动并解除模块绑定，不等同于清空仍由世界容器或调用方持有的 scheduler。 |
 | 世界服务持有 scheduler | 某个世界系统在自己的 Tick 中调用 `scheduler.Tick(clock.DeltaTime)` |
 | 外部运行时持有 scheduler | Demo、工具或 Adapter 在外部循环里直接 Tick scheduler |
 
@@ -433,7 +438,7 @@ sequenceDiagram
 |------|----------|
 | null callback | 任务仍可推进并完成，只是不执行回调 |
 | `delaySeconds <= 0` | 2026-08-17 起 `DelayTask.Update` 的守卫改为只检查“已触发完成/已取消”，零或负延迟任务会在首次 Update 触发一次 callback 后完成（此前 callback 会被吞掉） |
-| `periodSeconds <= 0` | 2026-08-17 起构造即抛 `ArgumentOutOfRangeException`，不再进入不终止的 while 循环 |
+| 周期不能转换为正定点秒数 | 构造抛 `ArgumentOutOfRangeException` |
 | 负 `deltaTime` | elapsed 会倒退，没有异常或诊断 |
 | 非正 duration | 被解释为无限期，而不是立即完成 |
 | 非正 maxExecutions | 被解释为无限次数 |
@@ -442,20 +447,13 @@ sequenceDiagram
 
 ### 13.2 回调异常直接传播
 
-任务回调、持续回调和完成回调都没有异常隔离，异常会直接穿透 `DefaultScheduler.Tick()`：
+`DefaultScheduler` 在同一次 Tick 内取消并移除抛错任务（保留任务已有的取消原因），然后原样抛出异常。未访问的任务不推进，也没有累积待补的时间；已访问任务及回调副作用不回滚。调度器清除 Tick 重入标记，下一次可正常推进剩余队列，但失败任务不再重试。
 
-1. 当前 Tick 立即中断，尚未遍历到的低索引任务不会更新。
-2. `DelayTask` 在 callback 前已把 elapsed 推到 delay；即使 `_completed` 尚未写入，`IsCompleted` 仍由 elapsed 判定为 true。下一 Tick 会直接移除，不会重试 callback。
-3. `PeriodicTask` 在 callback 前先扣除一个 period、返回后才增加执行次数；异常时 elapsed 已消费但次数少记，后续是否再次调用取决于剩余 elapsed 与新 delta。
-4. `ContinuousTask.onTick` 抛错时 elapsed 已推进；若已经达到 duration，下一 Tick 会直接移除且不会执行 `onComplete`。`onComplete` 自身抛错时也不会重试，因为 elapsed 已满足完成条件。
-
-若回调来自不可信插件或业务模块，调用方应在回调边界自行捕获、记录并决定取消；当前 scheduler 不提供“单任务失败不影响其他任务”的保证。
-
-三种任务都可能在回调返回后才写一部分显式状态，但 `State/IsCompleted` 还会读取 elapsed、duration 和 executionCount，不能只观察 `_completed` 推断重试。业务回调若不是幂等操作，应在回调内部建立提交门禁；上层捕获异常后可明确 `RequestCancel()`，不能依赖 scheduler 自动把异常任务置为 Failed，也不能假设完成通知一定补发。
+状态写入时机不等于业务提交：Delay 和持续任务自然到期会先写完成标记再调用到期回调；周期次数只在回调返回后递增。直接调用任务 `Update()` 不经过调度器的异常清理。回调方如需独立容错或业务补偿，应定义自己的处理协议，不能用重放整个 Tick 或等待 `onComplete` 补发代替。
 
 ### 13.3 取消与调度器所有权
 
-`RequestCancel()` 和 `CancelAll()` 只把任务状态标为 Canceled；任务对象要到下一次 `Tick()` 扫描时才从 `TaskList` 移除。`DefaultScheduler` 没有 `Dispose`、`Clear` 或立即压缩入口，宿主停止 Tick 后调用 `CancelAll()`，内部列表仍会保留这些任务及其回调引用。世界/场景关闭时应先取消，再至少推进一次受控清理 Tick，或者直接释放整个 scheduler 引用；若闭包捕获大对象，不能把“已取消”误认为引用已释放。
+`RequestCancel()` 和 `CancelAll()` 只写标记，队列在本次或后续 Tick 访问相应任务时才会移除它。`DefaultScheduler` 没有 `Dispose` 或 `Clear`。关闭时先禁止再注册，可在外层边界用一次 `Tick(0f)` 清理已全部取消的队列，或解除对整个 scheduler 的持有。若调用方仍持有任务句柄，句柄仍保留委托，出队不等于所有引用已释放。
 
 ### 13.4 分配模型
 
@@ -470,13 +468,12 @@ scheduler 初始化时创建容量 16 的数组。Schedule 创建新的 class �
 | 证据面 | 当前事实 | 结论 |
 |--------|----------|------|
 | 包源码 | 有完整的 timer、scheduler 和三种任务实现 | 可作为基础工具审阅和接入 |
-| `.NET` 编译 | 2026-08-16 执行 `dotnet build src/AbilityKit.Timer/AbilityKit.Timer.csproj -c Release --no-restore` 为 0 错误、52 个既有可空性/XML 注释警告 | 证明 `net10.0` 编译闭合，不证明任务时序和失败语义正确 |
-| 自动 Host/World 接入 | 未发现默认模块自动 Tick scheduler | 所有权和 Tick 时机由接入方负责 |
-| 生产调用 | 当前仓库搜索未发现 `DefaultScheduler` 的生产运行时调用 | 尚不能声明为生产验证能力 |
-| 自动测试 | 2026-08-17 新增 `src/AbilityKit.Timer.Tests`（46 项，Delay/Periodic/Continuous/SystemTimer/DefaultScheduler 契约），已接入 `foundation-units` 门禁与 `AbilityKit.sln` | 调度语义、参数拒绝、取消/移除时机与 swap-remove 遍历安全有回归保护；回调异常传播路径仍无专项测试 |
-| 示例 | package 注释和 Samples 中有示例字符串 | 只说明预期用法，不等于可执行验收 |
+| Host/World 装配 | 有 `TimerSchedulerModule`，需显式安装；本次未发现默认装配或项目主链直接调用 | 源码和测试装配不等于生产验证 |
+| Timer 契约 | 2026-11-27，`.NET` 的 `foundation-units` → `Timer scheduling tests`：62 项通过 | 覆盖到期、补触发、取消、回调中新注册及重入拒绝、失败任务移除 |
+| Host 扩展契约 | 2026-11-27，`core-stability` → `Host extension timer scheduler tests`：扩展测试工程共 65 项通过 | 含 Timer 的世界注册、PostTick 推进与解绑；65 项不是计时器专项用例数 |
+| 示例 | 包使用指南有手动步长接入片段 | 不等于 Unity 或项目验收 |
 
-剩余优先项：三类回调异常后的 elapsed/count/完成通知、扩容分配测试。周期 duration 语义已于 2026-08-17 重设计为总时长截止。
+未验证：三类任务所有回调异常组合、扩容性能、Unity 导入与 Player、真实项目装配及同步模式下的恢复。本轮未执行完整 gate。
 
 ---
 
@@ -500,7 +497,7 @@ scheduler 初始化时创建容量 16 的数组。Schedule 创建新的 class �
 
 ### 15.5 忽略大 delta 和非法 period
 
-`PeriodicTask` 会在一个 Tick 内用 `while` 补足多个周期。周期回调要能承受一次 Tick 多次调用，period 必须在入口保证大于零。
+`PeriodicTask` 会在一个 Tick 内补齐多个到期触发。调用方需约束步长和周期，不能依赖引擎替其设置单次补触发预算；周期换算后必须大于零。
 
 ### 15.6 把 Complete 当作完成事件
 
@@ -529,6 +526,6 @@ scheduler 初始化时创建容量 16 的数组。Schedule 创建新的 class �
 
 ---
 
-文档类型：Canonical 设计 | 事实基线：2026-08-17 | 定位：统一调度器（逻辑层根驱动，已落地） | 时间基：对外 float、内部 Fixed64 定点（已落地） | 证据等级：E0 实现、E1 .NET 构建、E3 契约测试（`AbilityKit.Timer.Tests` 52 项 + `AbilityKit.Host.Extension.Tests` 2 项，`foundation-units`/`core-stability` 门禁）；未发现 E2 生产消费者或 E4–E5 证据
+文档类型：Canonical 设计 | 事实基线：2026-11-27 局部核校，范围见篇首 | 证据等级：E0 源码及 E3 .NET 单步契约，见第 14 节；不外推为真实项目 E2/E4 或完整持续门禁 E5
 
-*文档版本：v3.3 | 最后更新：2026-08-17*
+*文档版本：v3.4 | 最后更新：2026-11-27*

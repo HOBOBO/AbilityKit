@@ -1801,8 +1801,10 @@ namespace AbilityKit.Game.Editor
             var outcomeColor = GetOutcomeColor(evt.Outcome);
             var oldColor = GUI.color;
             var selected = _selectedEvent.HasValue && evt.Sequence == _selectedEvent.Value.Sequence;
+            var offline = ctx.DiagnosticSession as BattleDiagnosticOfflineSession;
 
-            EditorGUILayout.BeginHorizontal(GUI.skin.box);
+            using var card = new EditorGUILayout.VerticalScope(offline != null ? GUI.skin.box : GUIStyle.none);
+            EditorGUILayout.BeginHorizontal(offline != null ? GUIStyle.none : GUI.skin.box);
 
             GUI.color = outcomeColor;
             var style = selected ? EditorStyles.toolbarButton : EditorStyles.miniButton;
@@ -1857,12 +1859,12 @@ namespace AbilityKit.Game.Editor
                 GUILayout.Label($"配置={evt.ConfigId}", EditorStyles.miniLabel, GUILayout.Width(75));
             }
 
-            if (evt.SourceActorId != 0)
+            if (offline == null && evt.SourceActorId != 0)
             {
                 GUILayout.Label($"来源={evt.SourceActorId}", EditorStyles.miniLabel, GUILayout.Width(70));
             }
 
-            if (evt.TargetActorId != 0)
+            if (offline == null && evt.TargetActorId != 0)
             {
                 GUILayout.Label($"目标={evt.TargetActorId}", EditorStyles.miniLabel, GUILayout.Width(70));
             }
@@ -1873,9 +1875,17 @@ namespace AbilityKit.Game.Editor
             }
 
             GUILayout.FlexibleSpace();
-            GUILayout.Label(evt.Summary, EditorStyles.miniLabel);
+            if (offline == null) GUILayout.Label(evt.Summary, EditorStyles.miniLabel);
 
             EditorGUILayout.EndHorizontal();
+            if (offline != null)
+            {
+                var route = BattleDebugOfflineRelations.Route(offline, evt.Scope, evt.SourceActor, evt.TargetActor, evt.Frame);
+                var subject = evt.SubjectObject.HasRuntimeId
+                    ? $" · 对象：{BattleDebugOfflineRelations.Caption(offline, evt.Scope, evt.SubjectObject, evt.Frame)}" : string.Empty;
+                EditorGUILayout.LabelField($"来源：{route}{subject}", EditorStyles.wordWrappedMiniLabel);
+                if (!string.IsNullOrEmpty(evt.Summary)) EditorGUILayout.LabelField(evt.Summary, EditorStyles.wordWrappedMiniLabel);
+            }
         }
 
         private void DrawSelectionDetails(

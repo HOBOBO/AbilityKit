@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Components;
@@ -460,28 +461,10 @@ namespace AbilityKit.Demo.Moba.Services
             LastStartReject = SkillPipelineStartReject.None;
             LastPipelineFailure = SkillPipelineFailure.None;
 
-            var hasBasicAttackFlow = false;
-            var isNormalAttack = false;
-            if (request.WorldServices != null &&
-                request.WorldServices.TryResolve<MobaConfigDatabase>(out var configs) && configs != null &&
-                configs.TryGetSkill(request.SkillId, out var skill))
-            {
-                isNormalAttack = skill.SkillType == SkillType.NormalAttack;
-                hasBasicAttackFlow = configs.TryGetSkillFlow(skill.CastFlowId, out var flow) && flow.BasicAttack != null;
-            }
-            for (var i = 0; i < _running.Count; i++)
-            {
-                var running = _running[i];
-                if (policy.IsAuxiliary && running.Request.SkillId == request.SkillId)
-                    return RejectStart(in request, triggerContext, SkillFailureCodes.Start.AlreadyRunning, "Auxiliary skill is already running.");
-                if (hasBasicAttackFlow && running.Request.SkillSlot == request.SkillSlot && !IsNormalRecovery(in running))
-                    return RejectStart(in request, triggerContext, SkillFailureCodes.Start.AlreadyRunning, "Basic attack is winding up.");
-                if (!Conflicts(in policy, in running.Policy)) continue;
-                if (IsNormalRecovery(in running)) continue;
-                if (!policy.InterruptRunning || running.Policy.Uninterruptible ||
-                    policy.InterruptPriority < running.Policy.InterruptPriority)
-                    return RejectStart(in request, triggerContext, SkillFailureCodes.Start.AlreadyRunning, "Skill is already running.");
-            }
+            var hasBasicAttackFlow = ResolveBasicAttackFlow(request.WorldServices, request.SkillId, out var isNormalAttack);
+            var conflict = FindStartConflict(request.SkillId, request.SkillSlot, hasBasicAttackFlow, in policy);
+            if (conflict != null)
+                return RejectStart(in request, triggerContext, SkillFailureCodes.Start.AlreadyRunning, conflict);
 
             if (triggerContext == null)
             {
@@ -904,6 +887,40 @@ namespace AbilityKit.Demo.Moba.Services
             }
         }
 
+        internal bool HasStartConflict(IWorldResolver services, int skillId, int slot, in SkillCastPolicy policy)
+        {
+            var hasBasicAttackFlow = ResolveBasicAttackFlow(services, skillId, out _);
+            return FindStartConflict(skillId, slot, hasBasicAttackFlow, in policy) != null;
+        }
+
+        private static bool ResolveBasicAttackFlow(IWorldResolver services, int skillId, out bool isNormalAttack)
+        {
+            isNormalAttack = false;
+            if (services == null || !services.TryResolve<MobaConfigDatabase>(out var configs) || configs == null ||
+                !configs.TryGetSkill(skillId, out var skill)) return false;
+
+            isNormalAttack = skill.SkillType == SkillType.NormalAttack;
+            return configs.TryGetSkillFlow(skill.CastFlowId, out var flow) && flow.BasicAttack != null;
+        }
+
+        private string FindStartConflict(int skillId, int slot, bool hasBasicAttackFlow, in SkillCastPolicy policy)
+        {
+            foreach (var running in _running)
+            {
+                if (policy.IsAuxiliary && running.Request.SkillId == skillId)
+                    return "Auxiliary skill is already running.";
+                if (hasBasicAttackFlow && running.Request.SkillSlot == slot && !IsNormalRecovery(in running))
+                    return "Basic attack is winding up.";
+                if (!Conflicts(in policy, in running.Policy)) continue;
+                if (IsNormalRecovery(in running)) continue;
+                if (!policy.InterruptRunning || running.Policy.Uninterruptible ||
+                    policy.InterruptPriority < running.Policy.InterruptPriority)
+                    return "Skill is already running.";
+            }
+
+            return null;
+        }
+
         private static bool Conflicts(in SkillCastPolicy incoming, in SkillCastPolicy running)
         {
             if (incoming.IsAuxiliary || running.IsAuxiliary) return false;
@@ -921,6 +938,16 @@ namespace AbilityKit.Demo.Moba.Services
                 run.Phases[run.CurrentPhaseIndex] is SkillTimelinePhase timeline && timeline.CanHandoff &&
                 (entry.Continuous == null || !entry.Continuous.IsTerminated) &&
                 (entry.Continuous == null || entry.EffectiveTags == null || entry.EffectiveTags.CanExecute(entry.Continuous));
+        }
+
+        internal bool HasNormalRecoveryInSlot(int slot)
+        {
+            for (var index = _running.Count - 1; index >= 0; index--)
+            {
+                var entry = _running[index];
+                if (entry.Context?.SkillSlot == slot) return IsNormalRecovery(in entry);
+            }
+            return false;
         }
 
         private void FinishAcceptedRecoveries(List<SkillPipelineContext> recoveries)

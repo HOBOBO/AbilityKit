@@ -2,7 +2,9 @@
 
 > 本文基于 `Unity/Packages/com.abilitykit.hfsm` 源码说明 AbilityKit 的 HFSM 能力。HFSM 来自 UnityHFSM 风格的分层有限状态机，并在包内扩展了 Unity Graph Asset、编辑器、导出器、运行时可视化和 ActionBehavior 体系。Core HFSM 已进入 Shooter Bot AI 与 MOBA View Flow；Graph 到 runtime 的自动构建链路仍不完整，不能把两者视为相同成熟度。
 >
-> 2026-08-21 起包内进入双运行时迁移期：`UnityHFSM` 命名空间是现有消费者的兼容实现；`AbilityKit.HFSM` 是新的确定性 Definition/Runtime 内核。新项目能力应面向后者建设，迁移规范见 [`08-HfsmDeterministicRuntimeEvolution.md`](../13-FrameworkCore/08-HfsmDeterministicRuntimeEvolution.md)。
+> 当前按类型而不是命名空间区分两类入口：`StateMachine<TOwnId,TStateId,TEvent>` 是兼容实现，`StateMachineRuntime<TOwner>` 是由 Definition 和 Bindings 装配的确定性内核；两者均在 `AbilityKit.HFSM` 命名空间。新运行时接入以确定性内核为主，迁移设计见 [HFSM 确定性运行时演进](../13-FrameworkCore/08-HfsmDeterministicRuntimeEvolution.md)。
+>
+> 核校状态：2026-11-27 部分核校，范围是两类运行时入口及第 11 节的时钟、退出和 Flow 适配边界；Graph / 导出及其他历史证据未重验。
 
 ---
 
@@ -24,6 +26,7 @@
     - [9.3 结构恢复不是生命周期回放](#93-结构恢复不是生命周期回放)
   - [10. 生产接入与成熟度证据](#10-生产接入与成熟度证据)
   - [11. 和 Flow、Pipeline、Service 状态的边界](#11-和-flowpipelineservice-状态的边界)
+    - [11.1 宿主时钟与退出契约](#111-宿主时钟与退出契约)
   - [12. 扩展边界](#12-扩展边界)
   - [13. 和其他文档的关系](#13-和其他文档的关系)
 
@@ -60,7 +63,8 @@ HFSM 的设计重点是“状态归属清晰、转移可解释、退出时间可
 
 | 类型 | 源码 | 职责 |
 |------|------|------|
-| `StateMachine<TOwnId,TStateId,TEvent>` | [StateMachine.cs](../../../Unity/Packages/com.abilitykit.hfsm.core/Runtime/Core/StateMachine/StateMachine.cs) | 分层状态机核心，管理状态、转移、pending transition、active state |
+| `StateMachineRuntime<TOwner>` | [StateMachineRuntime.cs](../../../Unity/Packages/com.abilitykit.hfsm.core/Runtime/Core/Runtime/StateMachineRuntime.cs) | 确定性内核，编译 Definition 并使用宿主提供的逻辑帧和时间推进 |
+| `StateMachine<TOwnId,TStateId,TEvent>` | [StateMachine.cs](../../../Unity/Packages/com.abilitykit.hfsm.core/Runtime/Core/StateMachine/StateMachine.cs) | 兼容实现，管理状态、转移、pending transition、active state |
 | `State<TStateId,TEvent>` | [State.cs](../../../Unity/Packages/com.abilitykit.hfsm.core/Runtime/Core/States/State.cs) | 普通状态实现，封装 enter/logic/exit/canExit/timer |
 | `Transition<TStateId>` | [Transition.cs](../../../Unity/Packages/com.abilitykit.hfsm.core/Runtime/Core/Transitions/Transition.cs) | 条件转移，支持 before/after transition 回调 |
 | `TransitionBase<TStateId>` | [TransitionBase.cs](../../../Unity/Packages/com.abilitykit.hfsm.core/Runtime/Core/Base/TransitionBase.cs) | 转移基类，保存 from/to/forceInstantly 等基础信息 |
@@ -291,6 +295,8 @@ sequenceDiagram
 
 ## 9. 核心执行、初始化与失败边界
 
+本节的 `Init()`、`ChangeState()`、`OnExit()` 和 `RestoreRuntimeState()` 均指兼容 `StateMachine<...>`，不能直接套用到 `StateMachineRuntime<TOwner>`；确定性内核的驱动和停止边界见第 11 节。
+
 ### 9.1 初始化与状态切换
 
 root 状态机必须显式调用 `Init()`，它会选择 start state 并调用其 `OnEnter()`；没有 start state 时抛出 `MissingStartState`。嵌套状态机作为 state 进入父机时走自己的生命周期，`rememberLastState` 决定重入后恢复上次 active state 还是回到 start state。
@@ -348,6 +354,15 @@ Shooter 与 MOBA 的生产证据都直接构建 Core HFSM，不依赖 `ActionSta
 3. 是否需要在编辑器或运行时观察当前状态路径。
 
 如果答案是否定的，直接使用 service 字段、Flow 节点或 Pipeline phase 通常更轻。
+
+### 11.1 宿主时钟与退出契约
+
+| 驱动入口 | 谁推进时间与状态 | 停止与失败边界 |
+| --- | --- | --- |
+| 确定性 `StateMachineRuntime<TOwner>` | 宿主装配 Definition 和 Bindings，调用 `Initialize(frame, time)`、`Tick(frame, time)`。Tick 帧严格递增，`Fixed64` 时间可相同但不能倒退。`ReevaluateCurrentFrame()` 沿同一个 Tick 核心以零增量再执行，仍可能执行状态逻辑和转移，不是只读检查。 | `Shutdown()` 用当前逻辑时钟从活动子机向外退出，不等待普通转移的退出许可。运行回调抛错会向外传播并将 runtime 标为 Faulted，可能只完成部分退出；观察器通知异常与运行回调异常隔离。宿主自行处理外部资源，不能重复调用 `Shutdown()` 补偿。 |
+| Flow 的 `StateMachineFlowRunner<...>` | 只包装兼容 `StateMachine<...>`。启动后每次 `Step(deltaTime)` 逐个出队并调用 `Trigger`，再调用一次 `OnLogic`，但不消费 `deltaTime`。兼容 `TransitionAfter` 默认使用基于 `Stopwatch` 的 `Timer`，也可由宿主提供 `ITimer`。 | `Stop()` 先标记适配器已停止，再调用 `OnExit()`；无论是否抛错都清队列，但不回滚兼容机活动状态，也不重试退出。回调可入队，不得重入适配器驱动。详见 [Flow 的 HFSM 适配边界](05-FlowEngine.md#91-hfsm-适配边界)。 |
+
+逻辑帧与时间属于宿主，不因使用 Flow 队列而转移所有权。需要可重演的状态推进时，宿主应直接驱动确定性内核；不要用 Flow 步长或 `Step(0)` 推断兼容机的时间，也不要把流程树 `FlowRunner` 的异常清理保证套到这个适配器。详见 [Flow 的 HFSM 适配边界](05-FlowEngine.md#91-hfsm-适配边界)和 [HFSM 包使用契约](../../../Unity/Packages/com.abilitykit.hfsm/Documentation~/Usage.md#装配与推进)。
 
 ---
 

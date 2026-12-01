@@ -24,6 +24,122 @@
     ]
   },
   {
+    "Id": 6001,
+    "Name": "Summoner - flash",
+    "PipelineContinuousTagTemplateId": 0,
+    "ChildChannelId": 0,
+    "RecastChannelId": 0,
+    "QueueRecastInFlight": false,
+    "ContinueThroughControl": false,
+    "PreserveCharacterCastContext": false,
+    "UseCommitCooldownFactor": false,
+    "RequiredBuffQualificationId": 0,
+    "Phases": [
+      {
+        "Type": 19,
+        "PhaseId": "summoner_flash_reserve",
+        "Economy": {
+          "Operation": 0,
+          "ResourceType": 2,
+          "ResourceAmount": 0.0,
+          "UseResolvedResourceCost": true,
+          "ChargeCost": 1,
+          "MaxCharges": 1,
+          "ChargeRecoveryMs": 0,
+          "StartSkillCooldown": true,
+          "SkillCooldownMs": 0,
+          "UseResolvedSkillCooldown": true,
+          "CooldownGroup": "",
+          "SharedCooldownMs": 0,
+          "GlobalCooldownMs": 0,
+          "IgnoreGlobalCooldown": false,
+          "IgnoreResourceCostCheck": false,
+          "IgnoreResourceConsumption": false,
+          "RefundBeforeCommit": true,
+          "RequireExplicitCommit": true,
+          "FailReason": "skill_economy_reserve_failed"
+        }
+      },
+      {
+        "Type": 18,
+        "PhaseId": "summoner_flash_commit",
+        "CommitPoint": {
+          "CommitId": "cast",
+          "RequireEconomyReservation": true
+        }
+      },
+      {
+        "Type": 4,
+        "PhaseId": "summoner_flash_effect",
+        "RulePlan": {
+          "TriggerIds": [
+            6001
+          ],
+          "AbortOnFailure": true,
+          "FailReason": "summoner_effect_failed"
+        }
+      }
+    ]
+  },
+  {
+    "Id": 6002,
+    "Name": "Summoner - recover",
+    "PipelineContinuousTagTemplateId": 0,
+    "ChildChannelId": 0,
+    "RecastChannelId": 0,
+    "QueueRecastInFlight": false,
+    "ContinueThroughControl": false,
+    "PreserveCharacterCastContext": false,
+    "UseCommitCooldownFactor": false,
+    "RequiredBuffQualificationId": 0,
+    "Phases": [
+      {
+        "Type": 19,
+        "PhaseId": "summoner_recover_reserve",
+        "Economy": {
+          "Operation": 0,
+          "ResourceType": 2,
+          "ResourceAmount": 0.0,
+          "UseResolvedResourceCost": true,
+          "ChargeCost": 1,
+          "MaxCharges": 1,
+          "ChargeRecoveryMs": 0,
+          "StartSkillCooldown": true,
+          "SkillCooldownMs": 0,
+          "UseResolvedSkillCooldown": true,
+          "CooldownGroup": "",
+          "SharedCooldownMs": 0,
+          "GlobalCooldownMs": 0,
+          "IgnoreGlobalCooldown": false,
+          "IgnoreResourceCostCheck": false,
+          "IgnoreResourceConsumption": false,
+          "RefundBeforeCommit": true,
+          "RequireExplicitCommit": true,
+          "FailReason": "skill_economy_reserve_failed"
+        }
+      },
+      {
+        "Type": 18,
+        "PhaseId": "summoner_recover_commit",
+        "CommitPoint": {
+          "CommitId": "cast",
+          "RequireEconomyReservation": true
+        }
+      },
+      {
+        "Type": 4,
+        "PhaseId": "summoner_recover_effect",
+        "RulePlan": {
+          "TriggerIds": [
+            6002
+          ],
+          "AbortOnFailure": true,
+          "FailReason": "summoner_effect_failed"
+        }
+      }
+    ]
+  },
+  {
     "Id": 10010001,
     "Name": "廉颇-普通攻击",
     "PipelineContinuousTagTemplateId": 0,
@@ -2379,7 +2495,27 @@
     "UseCommitCooldownFactor": false,
     "BasicAttack": {
       "RangeLevelSlot": 0,
-      "RangeBonusByLevel": []
+      "CadenceStacks": {
+        "StackKey": 19030,
+        "DecayStepMs": 2500,
+        "LevelSlot": 1,
+        "FirstStackPercentByLevel": [
+          15.0,
+          27.5,
+          40.0,
+          52.5,
+          65.0
+        ],
+        "StackWeights": [
+          1.0,
+          0.5,
+          0.5
+        ],
+        "AddStackOnLaunch": true,
+        "FirstLaunchModeBuffId": 0,
+        "FirstLaunchReceiptKey": 0,
+        "BonusFactor": 1.0
+      }
     },
     "RequiredBuffQualificationId": 0,
     "Phases": [
@@ -2422,7 +2558,28 @@
         1.4,
         1.7,
         2.0
-      ]
+      ],
+      "CadenceStacks": {
+        "StackKey": 19030,
+        "DecayStepMs": 2500,
+        "LevelSlot": 1,
+        "FirstStackPercentByLevel": [
+          15.0,
+          27.5,
+          40.0,
+          52.5,
+          65.0
+        ],
+        "StackWeights": [
+          1.0,
+          0.5,
+          0.5
+        ],
+        "AddStackOnLaunch": false,
+        "FirstLaunchModeBuffId": 30020012,
+        "FirstLaunchReceiptKey": 19031,
+        "BonusFactor": 0.9
+      }
     },
     "RequiredBuffQualificationId": 0,
     "Phases": [
@@ -3501,12 +3658,12 @@
         "PhaseId": "veigar_r_cast",
         "Timeline": {
           "DurationMs": 1583,
-          "RecoveryStartMs": 250,
+          "RecoveryStartMs": -1,
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
             {
-              "AtMs": 0,
+              "AtMs": 292,
               "EffectId": 30040501,
               "ExecuteMode": 0,
               "AbortOnFailure": false,
@@ -4703,7 +4860,7 @@
   {
     "Id": 30060501,
     "Name": "Karthus 30060501",
-    "PipelineContinuousTagTemplateId": 3018,
+    "PipelineContinuousTagTemplateId": 3020,
     "ChildChannelId": 0,
     "RecastChannelId": 0,
     "QueueRecastInFlight": false,

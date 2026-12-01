@@ -72,6 +72,7 @@ namespace AbilityKit.Game.Battle.Vfx
 
                 if (!TrySyncFollow(world, entity, binder, query) &&
                     entity.TryGetRef(out BattlePresentationLifetimeComponent active) && active != null &&
+                    !active.RetainProjectileFlight &&
                     entity.TryGetRef(out BattleViewFollowComponent missing) && missing != null &&
                     (missing.Target.IsValid || missing.TargetActorId > 0))
                 {
@@ -105,7 +106,7 @@ namespace AbilityKit.Game.Battle.Vfx
                 if (follow.TargetActorId != targetActorId) continue;
                 if (entity.TryGetRef(out BattlePresentationLifetimeComponent presentation) && presentation != null)
                 {
-                    if (!presentation.Request.FollowAttachment) continue;
+                    if (!presentation.Request.FollowAttachment || presentation.RetainProjectileFlight) continue;
                     var loss = presentation.Request.Lifecycle.TargetLoss;
                     if (loss == PresentationTargetLossPolicy.Rebind) { follow.Target = default; continue; }
                     if (loss == PresentationTargetLossPolicy.Detach)
@@ -273,11 +274,17 @@ namespace AbilityKit.Game.Battle.Vfx
         private static Vector3 WithFlightArc(Vector3 visualPosition, Vector3 targetPosition, in PresentationRequest request,
             float distance, float height)
         {
-            var deltaX = targetPosition.x - request.Position.X;
-            var deltaZ = targetPosition.z - request.Position.Z;
-            var progress = Mathf.Clamp01(Mathf.Sqrt(deltaX * deltaX + deltaZ * deltaZ) / distance);
-            visualPosition.y += 4f * height * progress * (1f - progress);
+            var origin = new Vector3(request.Position.X, request.Position.Y, request.Position.Z);
+            visualPosition.y += EvaluateFlightArcHeight(origin, targetPosition, distance, height);
             return visualPosition;
+        }
+
+        internal static float EvaluateFlightArcHeight(Vector3 origin, Vector3 position, float distance, float height)
+        {
+            if (!(distance > 0.0001f) || float.IsInfinity(distance)) return 0f;
+            var delta = position - origin;
+            var progress = Mathf.Clamp01(Mathf.Sqrt(delta.x * delta.x + delta.z * delta.z) / distance);
+            return 4f * height * progress * (1f - progress);
         }
     }
 

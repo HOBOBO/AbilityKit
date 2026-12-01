@@ -1,7 +1,7 @@
 # SearchTarget（战斗查找目标模块）
 
 > 文档类型：API 与运行时手册
-> 事实基线：2026-11-25；局部核校池化、查询与基础组件。本文性能验收方法不是本轮已测预算；历史设计类型已在下文明确分界。
+> 事实基线：2026-11-27；局部核校查询装配、排序和租约。性能验收方法不是本轮已测预算。
 
 本模块提供可组合、可替换实体后端的目标查找框架，以池化减少分配；不承诺所有路径零分配。安装和完整示例见[使用指南](Usage.md)。
 
@@ -39,7 +39,7 @@
 - `MaxCount`：结果硬上限；`0` 表示不限数量，负值在查询构造和 Builder 边界被拒绝。普通 Selector 可读取完整命中视图，但 `SearchResultWriter` 不允许写出超过该预算的结果
 - `DuplicatePolicy`：默认保留 Provider 产生的重复候选，也可显式按实体稳定键去重；稳定键只在规则通过且所有评分有效后提交
 
-多个排序项按声明顺序执行严格字典序比较，等价于 `ORDER BY Distance ASC, Threat DESC`：只有前一项同分时才比较后一项，所有排序项同分后按实体稳定键升序决胜。`SearchPipelineBuilder.ScoreBy()` 设置或替换主排序项，`ThenScoreBy()` 追加后续排序项；两者都可为当前项指定独立方向。加权复合 Scorer 仍可表达业务效用函数，但不等价于严格多字段排序。
+引擎默认排序和内置 Top-K 按声明顺序执行严格字典序比较，等价于 `ORDER BY Distance ASC, Threat DESC`：只有前一项同分时才比较后一项，所有排序项同分后按实体稳定键升序决胜。`ScoreBy` 清除已有排序项再设主项，`ThenScoreBy` 追加；`OrderByScoreAscending` / `OrderByScoreDescending` 只调整主项。加权复合 Scorer 不等价于严格多字段排序。
 
 ### AND、OR、NOT 与候选源组合
 
@@ -63,17 +63,19 @@
 ### SearchContext
 - 框架已知能力通过 `PositionProvider`、`EntityKeyProvider` 和 `SearchStats` 强类型属性直接注入，不使用通用服务定位器。
 - 包外单次查询数据使用 `SetData<T>(SearchContextKey<T>, T)`；键应由业务包静态持有，并通过业务 facade 暴露读写操作。键按实例身份隔离，名称只用于诊断。
+- 三项框架能力均可为空。扩展数据的键不可为空；写入 `null` 会移除该键，例如对 `SearchContextKey<string>` 调用 `SetData<string>(key, null)`。`TryGetData` 缺键时返回 `false`，并将输出设为类型默认值。
 - 上下文不提供整数键数据入口，也不应作为任意业务服务黑板；包外长期能力优先通过构造注入或业务 facade 传递。
 - `ClearData()` 只清理包外扩展数据，适合串行复用且需要保留框架能力属性的上下文。
 - 高频调用建议使用 `TargetingPool.RentContext()` 获取，结束后 `Dispose()` 或 `TargetingPool.Release(context)`；完整释放会同时清理框架能力引用和扩展数据，避免跨租约残留。
-- 只有通过 `TargetingPool.RentContext()` 获取的 Context 才会归还全局池；普通 `new SearchContext()` 的 `Dispose()` 只清理自身并允许再次配置后复用。
-- 池化 Context 和 Result 的重复或并发释放是幂等的。归还后访问其公开状态会抛出 `ObjectDisposedException`；对象被重新租出后，旧引用无法代表独立租约，因此不得保存或再次使用旧引用。
+- `TargetingPool.Release` 忽略空引用和非池化 Context。普通 `new SearchContext()` 的 `Dispose()` 只清理自身并允许再次配置后复用。
+- 池化 Context 和 Result 用原子状态拒绝同一次租约内的重复归还；这不提供跨代幂等或读写保护。实例尚未重新租出时，访问已归还对象的公开数据会抛出 `ObjectDisposedException`；重新租出后旧引用可能访问甚至归还新租约，禁止继续持有和操作。
 - `SearchResult.Ids` 是当前租约内的只读实时视图，不是快照。`Clear()` 会清空活跃视图；归还时视图断开并变为空，已创建的枚举器不可继续使用。需要跨租约保存时，在归还前用 `CopyTo` 复制到自己的列表。
 
 ### TargetingPool
 - 统一接入 `AbilityKit.Core.Pooling`，池化查询上下文、查询结果、命中列表、标识列表、规则列表、排序项列表、共享分数缓冲、组合 Provider 临时集合、查询去重集合和 Top-K 缓冲。
 - `TargetSearchEngine` 内部不再常驻私有临时列表，而是单次查询租借临时集合，减少引擎实例并发/复用时的状态污染。
 - 融合 Top-K 路径租借 K 个正式命中槽、K × M 个正式评分槽和 M 个临时评分槽；缓冲区由引擎持有并在查询结束时归还。
+- 保留容量的 Top-K 命中数组在归还时只清空本次租约准备的槽位，以解除命中对评分缓冲区的引用；评分数组归还时重置有效分数范围，不逐项清零。
 - 池化数组的物理长度可能大于本次逻辑 K；实现必须始终以 `MaxCount` 作为容量边界。
 - 常规峰值容量会保留以减少稳态扩容；命中、结果、规则、排序列表、稳定键集合以及 Top-K/评分数组超过各自保留阈值时，在归还阶段缩回初始容量、收缩集合容量或释放底层数组，避免偶发超大查询造成长期内存滞留。
 
@@ -131,17 +133,20 @@ public void CollectTargets(IPositionProvider positions)
 - 类型与工厂共享同一个整数 ID 命名空间；同一实现类型也只能绑定一个 Attribute ID。首次注册生效，冲突注册不会隐式覆盖。
 - 注册、创建和扫描状态由注册表实例锁保护；创建时只在锁内读取 Factory 或 Type 快照，用户 Factory 和反射构造在锁外执行。
 - 扫描只在完整成功后标记完成；扫描异常可以重试，但一次失败扫描已经完成的部分注册不会事务性回滚。
+- 每个注册表只执行一次正常返回的扫描，空列表也会消耗这次机会。先为带构造参数的类型登记工厂，再一次传入完整程序集列表；已经登记的类型即使没有公开无参构造，也会占用标识，后续同标识工厂不会覆盖。`TryGet` 只查类型登记，工厂应通过 `Create` 使用。
 - Attribute 类型没有公开无参构造且没有工厂时，`Create(id)` 返回 `null`；项目层应在装配或配置校验阶段报告缺失组件。
 - 工厂只返回通用组件接口，不接收技能配置、阵营或具体实体世界等项目类型。
 - Builder 的 `FilterById`、`ScoreById`、`ThenScoreById` 和 `SelectById` 在查找失败时保持已有配置，不把缺失 ID 隐式解释为清空操作。
+- 建议用 `using` 持有一个 `SearchPipelineBuilder` 并逐步调用实例方法。流式方法按值返回，后续步骤可能在副本上租用列表；不要丢弃最终持有者，也不要分别释放副本。`Dispose()` 归还列表并恢复默认配置，不影响已构建的查询。
+- 显式传空时，`From(null)` 清除来源，`Select(null)` 恢复默认选择，`ScoreBy(null)` 清空排序项；`Filter` 和 `ThenScoreBy` 跳过空项。
 
 ### TargetQueryDatabase
 - `Register(queryId, ITargetQueryFactory)`：包外模块可按标识注册上下文驱动的查询工厂。
 - `Register(queryId, in SearchQuery)`：注册静态查询。
 - `TrySearchIds(queryId, context, out SearchResult)`：以数据库式查询标识执行查询并返回池化结果。
-- 未注册或工厂构建失败返回 `false`；空 Context 或空结果列表属于调用参数错误并抛出 `ArgumentNullException`。列表重载在查找目录前先清空调用方结果。
+- 未注册、工厂返回 `false` 或生成的查询缺 Provider 时返回 `false`；正常执行但零命中返回 `true`。列表重载在 null 参数校验后、查找目录前清空结果；池化重载的普通失败返回 null。工厂或执行异常向外传播，不转换成 `false`，也不回滚已写入列表。
 - `ITargetQueryFactory.TryBuild(context, out query)`：业务包可根据技能等级、阵营、锁定目标、落点等上下文动态构造查询。
-- 单条注册、替换、移除、清空和读取操作受锁保护；读取方获得 Factory 快照后在锁外构建和执行查询，因此正在执行的搜索不受后续替换影响，也不会阻塞目录写入。
+- 单条目录操作受锁保护，`Register(queryId, null)` 移除注册。搜索取到的是工厂引用，锁外构建并执行；替换登记不撤销已取得的引用，也不隔离工厂或策略实例自身的可变状态。
 - 多条配置的整体热更不是事务；需要原子切换一组 query ID 时，项目层仍应构建新目录或增加版本化发布边界。
 
 ### 候选提供者（推送式候选消费）

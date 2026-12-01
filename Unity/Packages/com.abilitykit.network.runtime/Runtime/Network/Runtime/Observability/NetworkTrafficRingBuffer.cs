@@ -13,6 +13,7 @@ namespace AbilityKit.Network.Runtime.Observability
         private int _start;
         private int _count;
         private long _droppedCount;
+        private long _revision;
 
         public NetworkTrafficRingBuffer(int capacity)
         {
@@ -38,6 +39,7 @@ namespace AbilityKit.Network.Runtime.Observability
 
             lock (_gate)
             {
+                _revision++;
                 if (_count == _events.Length)
                 {
                     _events[_start] = trafficEvent;
@@ -53,13 +55,28 @@ namespace AbilityKit.Network.Runtime.Observability
 
         public IReadOnlyList<NetworkTrafficEvent> Snapshot()
         {
+            lock (_gate) return CopySnapshot();
+        }
+
+        /// <summary>
+        /// 内容变化时复制快照。首次传入 null，后续复用本缓冲区返回的版本。
+        /// </summary>
+        public IReadOnlyList<NetworkTrafficEvent>? SnapshotIfChanged(ref long? revision)
+        {
             lock (_gate)
             {
-                var snapshot = new NetworkTrafficEvent[_count];
-                for (var i = 0; i < _count; i++)
-                    snapshot[i] = _events[(_start + i) % _events.Length]!;
-                return snapshot;
+                if (revision == _revision) return null;
+                revision = _revision;
+                return CopySnapshot();
             }
+        }
+
+        private NetworkTrafficEvent[] CopySnapshot()
+        {
+            var snapshot = new NetworkTrafficEvent[_count];
+            for (var index = 0; index < _count; index++)
+                snapshot[index] = _events[(_start + index) % _events.Length]!;
+            return snapshot;
         }
 
         public void Clear()
@@ -70,6 +87,7 @@ namespace AbilityKit.Network.Runtime.Observability
                 _start = 0;
                 _count = 0;
                 _droppedCount = 0;
+                _revision++;
             }
         }
     }

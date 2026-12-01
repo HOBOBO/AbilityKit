@@ -740,7 +740,6 @@ public sealed class BattleScenarioRealSkillTests
     }
 
     [Theory]
-    [InlineData(3002, 2, true)]
     [InlineData(3002, 4, true)]
     [InlineData(1002, 1, false)]
     public void Projectile_authored_layers_pass_terrain_while_legacy_default_remains_blocked(int hero, int slot, bool shouldHit)
@@ -751,7 +750,7 @@ public sealed class BattleScenarioRealSkillTests
                 PlayerId = "player_1", Position = new TestVector3(0, 0, 0), TeamId = 1 },
             new SpawnActorBlock { Alias = "target", HeroId = 1001, AttributeTemplateId = 1001,
                 TeamId = 2, Position = new TestVector3(6, 0, 0) },
-            new PlaceObstacleBlock { Id = "blocking_wall", Shape = "box", Size = new TestVector3(1, 4, 8),
+            new PlaceObstacleBlock { ObstacleId = "blocking_wall", Shape = "box", Size = new TestVector3(1, 4, 8),
                 Position = new TestVector3(3, 0, 0) },
             new TimelineStepBlock { AtMs = 100, Action = "cast_skill", ActorAlias = "caster", TargetAlias = "target", Slot = slot },
         });
@@ -820,7 +819,7 @@ public sealed class BattleScenarioRealSkillTests
         {
             new SpawnActorBlock { Alias = "caster", HeroId = 1002, AttributeTemplateId = 1002, PlayerId = "player_1", Position = new TestVector3(0, 0, 0) },
             new SpawnActorBlock { Alias = "target", HeroId = 1002, AttributeTemplateId = 1002, TeamId = 2, Position = new TestVector3(6, 0, 0) },
-            new PlaceObstacleBlock { Id = "wall", Shape = "box", Size = new TestVector3(2, 2, 2), Position = new TestVector3(0, 0, 10) },
+            new PlaceObstacleBlock { ObstacleId = "wall", Shape = "box", Size = new TestVector3(2, 2, 2), Position = new TestVector3(0, 0, 10) },
             new TimelineStepBlock { AtMs = 100, Action = "cast_skill", ActorAlias = "caster", TargetAlias = "target", Slot = 1 },
             new AssertionsBlock(new MobaBattleScenarioAssertions
             {

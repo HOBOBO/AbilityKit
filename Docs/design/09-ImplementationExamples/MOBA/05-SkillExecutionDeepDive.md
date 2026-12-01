@@ -141,6 +141,7 @@ flowchart LR
 
 - `skill.cast.invalidCaster`、`skill.cast.invalidSkill`；
 - `skill.cast.casterMissing`、`skill.cast.targetMissing`；
+- `skill.cast.noEligibleTarget`：目标查询完成，但未选中可用于本次施法的目标；与搜索服务不可用或目标实体无法解析的 `skill.cast.targetMissing` 区分；
 - `skill.cast.pipelineMissing`；
 - `skill.cast.traceRegistryMissing`、`skill.cast.traceRootCreateFailed`；
 - `skill.cast.runtimeServiceMissing`、`skill.cast.runtimeHandleInvalid`。

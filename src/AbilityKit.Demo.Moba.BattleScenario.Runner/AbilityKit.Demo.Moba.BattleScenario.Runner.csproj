@@ -16,8 +16,8 @@
     <Compile Include="../../Unity/Packages/com.abilitykit.battlescenario/Editor/LocalStateSyncReplay.cs"
              Link="LocalStateSyncReplay.cs" />
     <None Update="Flows/PredictionPrerequisites/*.battlescenario" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Flows/SkillPresentation/jinx-w.battlescenario" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Flows/SkillPresentation/annie-w.battlescenario;Flows/SkillPresentation/annie-e.battlescenario" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Flows/SkillPresentation/jinx/jinx-w.battlescenario" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Flows/SkillPresentation/annie/annie-w.battlescenario;Flows/SkillPresentation/annie/annie-e.battlescenario" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\AbilityKit.Demo.Moba.Acceptance.LiveSim\AbilityKit.Demo.Moba.Acceptance.LiveSim.csproj" />
   </ItemGroup>
 </Project>

@@ -11,6 +11,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
     {
         static MobaBattleScenarioBlocks()
         {
+            BattleBlockPalette.Register("场景", new SetMobaInitialSkillLevelBlock
+            {
+                Id = "set-skill-level",
+                DisplayName = "设置初始技能等级",
+            });
             BattleBlockPalette.Register("测试配方", new MobaCompleteSkillTestBlock
             {
                 Id = "complete-skill-test",

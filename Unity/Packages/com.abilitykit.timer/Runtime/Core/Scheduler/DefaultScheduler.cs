@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using AbilityKit.Deterministic;
 
 namespace AbilityKit.Timer
 {
@@ -8,6 +9,7 @@ namespace AbilityKit.Timer
     /// </summary>
     public class DefaultScheduler : IScheduler
     {
+        private static readonly double ExclusiveMaxStepSeconds = (1UL << 63) / (double)Fixed64.OneRaw;
         private readonly TaskList _tasks = new(16);
         private bool _isTicking;
 
@@ -81,12 +83,19 @@ namespace AbilityKit.Timer
         /// 使用调用方提供的秒增量推进任务；本次回调添加的任务最早在下次推进。
         /// 更新失败时取消并移除失败任务，保留已推进的结果并原样抛出异常。
         /// </summary>
+        /// <param name="deltaTime">有限、非负且能转换为定点秒数的增量；允许零步长。</param>
         /// <exception cref="InvalidOperationException">回调递归推进同一调度器。</exception>
+        /// <exception cref="ArgumentOutOfRangeException">步长为负数、非有限值或超出定点表示范围；队列和任务状态均不变。</exception>
         public void Tick(float deltaTime)
         {
             if (_isTicking)
             {
                 throw new InvalidOperationException("A scheduler cannot be ticked from its own callback.");
+            }
+
+            if (!float.IsFinite(deltaTime) || deltaTime < 0f || deltaTime >= ExclusiveMaxStepSeconds)
+            {
+                throw new ArgumentOutOfRangeException(nameof(deltaTime), deltaTime, "Delta time must be finite, non-negative, and within the fixed-point range.");
             }
 
             _isTicking = true;

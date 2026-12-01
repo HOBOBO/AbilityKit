@@ -16,7 +16,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
     public sealed class MobaProjectileLauncherCleanupSystem : WorldSystemBase
     {
         private MobaActorRegistry _registry;
-        private IProjectileService _projectiles;
+        private IProjectileGameplay _projectiles;
         private IFrameTime _frameTime;
 
         private global::Entitas.IGroup<global::ActorEntity> _launchers;

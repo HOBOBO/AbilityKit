@@ -77,6 +77,9 @@ namespace AbilityKit.Dataflow
     public class DataflowPipeline<TInput, TOutput> : IDataflowPipeline<TInput, TOutput>
     {
         private readonly List<IDataflowProcessor<TInput, TOutput>> _processors = new List<IDataflowProcessor<TInput, TOutput>>();
+#nullable enable annotations
+        private volatile IDataflowProcessor<TInput, TOutput>[]? _processorSnapshot;
+#nullable restore annotations
 
         /// <inheritdoc />
         public string Name { get; }
@@ -98,6 +101,10 @@ namespace AbilityKit.Dataflow
         /// <summary>
         /// 按本次执行开始时的处理器顺序推进，并在中断或失败时保留最后一次完整输出。
         /// </summary>
+        /// <remarks>
+        /// 配置未变时复用处理器数组。回调修改配置只影响后续调用，包括同线程嵌套执行。
+        /// 输出仅在兼容输入类型时传给下一阶段。不支持与执行并发修改配置。
+        /// </remarks>
         public DataflowResult<TOutput> Execute(TInput input, IDataflowContext context)
         {
             if (context == null)
@@ -110,7 +117,7 @@ namespace AbilityKit.Dataflow
                 return DataflowResult<TOutput>.Aborted(default, 0);
             }
 
-            var processors = _processors.ToArray();
+            var processors = _processorSnapshot ??= _processors.ToArray();
             if (processors.Length == 0)
             {
                 return DataflowResult<TOutput>.Success(default, 0);
@@ -118,31 +125,26 @@ namespace AbilityKit.Dataflow
 
             int processedCount = 0;
             int failedProcessorIndex = -1;
-            string failedProcessorName = null;
+#nullable enable annotations
+            string? failedProcessorName = null;
+#nullable restore annotations
             var lastOutput = default(TOutput);
-            var hasOutput = false;
             try
             {
                 for (int i = 0; i < processors.Length; i++)
                 {
                     if (context.IsAborted)
                     {
-                        return DataflowResult<TOutput>.Aborted(
-                            hasOutput ? lastOutput : default,
-                            processedCount);
+                        return DataflowResult<TOutput>.Aborted(lastOutput, processedCount);
                     }
 
                     var processor = processors[i];
                     failedProcessorIndex = i;
                     failedProcessorName = null;
                     failedProcessorName = processor.Name;
-                    var output = processor.Process(input, context);
-                    lastOutput = output;
-                    hasOutput = true;
+                    lastOutput = processor.Process(input, context);
 
-                    // 仅在类型兼容时把输出回灌为下一处理器输入。
-                    // 这样同类型管线仍支持链式处理，DamageRequest -> DamageResult 这类管线也能安全返回结果。
-                    if (output is TInput nextInput)
+                    if (lastOutput is TInput nextInput)
                     {
                         input = nextInput;
                     }
@@ -155,13 +157,13 @@ namespace AbilityKit.Dataflow
                     }
                 }
 
-                return DataflowResult<TOutput>.Success(hasOutput ? lastOutput : default, processedCount);
+                return DataflowResult<TOutput>.Success(lastOutput, processedCount);
             }
             catch (Exception ex)
             {
                 return DataflowResult<TOutput>.Failure(
                     ex,
-                    hasOutput ? lastOutput : default,
+                    lastOutput,
                     processedCount,
                     failedProcessorIndex,
                     failedProcessorName);
@@ -177,6 +179,7 @@ namespace AbilityKit.Dataflow
             }
 
             _processors.Add(processor);
+            _processorSnapshot = null;
             return this;
         }
 
@@ -194,7 +197,11 @@ namespace AbilityKit.Dataflow
                     throw new ArgumentException("Processor batches cannot contain null entries.", nameof(processors));
             }
 
-            _processors.AddRange(processors);
+            if (processors.Length != 0)
+            {
+                _processors.AddRange(processors);
+                _processorSnapshot = null;
+            }
             return this;
         }
 
@@ -212,6 +219,7 @@ namespace AbilityKit.Dataflow
             }
 
             _processors.Insert(index, processor);
+            _processorSnapshot = null;
             return this;
         }
 
@@ -224,6 +232,7 @@ namespace AbilityKit.Dataflow
             }
 
             _processors.RemoveAt(index);
+            _processorSnapshot = null;
             return true;
         }
 
@@ -231,6 +240,7 @@ namespace AbilityKit.Dataflow
         public void Clear()
         {
             _processors.Clear();
+            _processorSnapshot = Array.Empty<IDataflowProcessor<TInput, TOutput>>();
         }
 
         /// <inheritdoc />

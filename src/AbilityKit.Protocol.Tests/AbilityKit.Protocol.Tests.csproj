@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AbilityKit.Protocol\AbilityKit.Protocol.csproj" />
+    <Compile Include="..\..\Unity\Packages\com.abilitykit.protocol.editor\Editor\ProtocolEditor\UI\ProtocolWorkspaceNavigation.cs" Link="Editor\ProtocolWorkspaceNavigation.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -143,6 +143,32 @@ namespace AbilityKit.Game.Test.UnitTest
                 "Every expanded presentation dependency must resolve from Resources.");
         }
 
+        [Test]
+        public void PreviewAssetOptions_KeepExplicitDependenciesAndFixedResources()
+        {
+            var profiles = MobaBattleFlowProfileCatalog.Default;
+            var preview = profiles.Get("moba.skill_preview");
+            Assert.IsTrue(preview.DeferCatalogPrefabPreload);
+            Assert.IsTrue(preview.AllowOnDemandPrefabLoad);
+            Assert.IsFalse(profiles.DefaultProfile.DeferCatalogPrefabPreload);
+            Assert.IsFalse(profiles.DefaultProfile.AllowOnDemandPrefabLoad);
+
+            var model = new BattleAssetEntry("model/a", "presentation:model-prefab:1", BattleAssetKind.Presentation);
+            var vfx = new BattleAssetEntry("vfx/a", "presentation:vfx-prefab:2", BattleAssetKind.Presentation);
+            var explicitAsset = new BattleAssetEntry("vfx/a", "presentation:gameplay:1:vfx/a", BattleAssetKind.Presentation);
+            var provider = new FixedDependencyProvider(model, vfx, explicitAsset);
+            var source = NewSnapshot(NewPlayer(1001, 100101));
+            var options = new BattlePresentationAssetOptions(preview.DeferCatalogPrefabPreload, preview.AllowOnDemandPrefabLoad);
+            var standard = BattleAssetManifestResolver.Resolve(source, default(BattlePresentationAssetOptions).SelectPreloadDependencies(provider));
+            var reduced = BattleAssetManifestResolver.Resolve(source, options.SelectPreloadDependencies(provider));
+
+            CollectionAssert.AreEqual(standard.Entries.Where(entry => !entry.Equals(model) && !entry.Equals(vfx)), reduced.Entries);
+            CollectionAssert.Contains(reduced.Entries, explicitAsset);
+            Assert.IsTrue(reduced.Entries.Any(entry => entry.AssetKey == "presentation:vfx"));
+            Assert.IsTrue(reduced.Entries.Any(entry => entry.Kind == BattleAssetKind.Map));
+            Assert.AreEqual(standard.ManifestHash, reduced.ManifestHash);
+        }
+
         private sealed class FixedDependencyProvider : IBattleAssetDependencyProvider
         {
             private readonly IReadOnlyList<BattleAssetEntry> _entries;
@@ -161,6 +187,59 @@ namespace AbilityKit.Game.Test.UnitTest
 
     public sealed class BattleAssetLoadServiceTests
     {
+        [Test]
+        public void OnDemandPrefabLookup_PrefersLeaseAndLoadsEachColdPrefabOncePerSession()
+        {
+            var prefab = new UnityEngine.GameObject("prefab fixture");
+            try
+            {
+                var lease = new SingleAssetLookup(prefab);
+                var provider = new RecordingPrefabProvider(prefab);
+                Assert.AreSame(lease, default(BattlePresentationAssetOptions).CreatePresentationLookup(lease, provider));
+                var options = new BattlePresentationAssetOptions(false, true);
+                var lookup = options.CreatePresentationLookup(lease, provider);
+                Assert.IsTrue(lookup.TryGetAsset("preloaded", out var loaded));
+                Assert.AreSame(prefab, loaded);
+                Assert.AreEqual(0, provider.LoadCount);
+                Assert.IsTrue(lookup.TryGetAsset("cold", out var cold));
+                Assert.AreSame(prefab, cold);
+                Assert.IsTrue(lookup.TryGetAsset("cold", out cold));
+                Assert.AreSame(prefab, cold);
+                Assert.AreEqual(1, provider.LoadCount);
+                Assert.IsFalse(lookup.TryGetAsset("missing", out _));
+                Assert.IsTrue(options.CreatePresentationLookup(lease, provider).TryGetAsset("cold", out _));
+                Assert.AreEqual(3, provider.LoadCount);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(prefab); }
+        }
+
+        private sealed class SingleAssetLookup : IBattleAssetLookup
+        {
+            private readonly object _asset;
+            internal SingleAssetLookup(object asset) => _asset = asset;
+
+            public bool TryGetAsset(string assetPath, out object asset)
+            {
+                asset = assetPath == "preloaded" ? _asset : null;
+                return asset != null;
+            }
+        }
+
+        private sealed class RecordingPrefabProvider : IAssetProvider
+        {
+            private readonly UnityEngine.GameObject _prefab;
+            internal RecordingPrefabProvider(UnityEngine.GameObject prefab) => _prefab = prefab;
+            internal int LoadCount { get; private set; }
+
+            public T Load<T>(string path) where T : UnityEngine.Object
+            {
+                LoadCount++;
+                return path == "cold" ? _prefab as T : null;
+            }
+
+            public T[] LoadAll<T>(string path) where T : UnityEngine.Object => Array.Empty<T>();
+        }
+
         [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator ResourcesLease_PrefersPrefabOverSamePathAnimation()
         {
