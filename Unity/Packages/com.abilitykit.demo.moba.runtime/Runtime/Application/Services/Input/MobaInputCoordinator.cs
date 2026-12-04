@@ -20,7 +20,7 @@ namespace AbilityKit.Demo.Moba.Services
     [WorldService(typeof(IMobaInputCoordinator))]
     [WorldService(typeof(MobaInputCoordinator))]
     public sealed class MobaInputCoordinator : LogicWorldInputCoordinatorBase<MobaInputCommandContext>, IMobaInputCoordinator,
-        IWorldInputReplaySink, IWorldSettledTimelineSink
+        IWorldInputReplaySink, IWorldSettledTimelineSink, IWorldPredictedInputReplaySink
     {
         private readonly MobaLogicWorldRunGateService _phase;
         private readonly MobaPlayerActorMapService _playerActorMap;
@@ -134,6 +134,15 @@ namespace AbilityKit.Demo.Moba.Services
         /// 提交本地预测，返回实际执行项；成功的幂等重复不属于执行项。
         /// </summary>
         public PlayerInputCommand[] ExecutePredictedInputs(FrameIndex frame, IReadOnlyList<PlayerInputCommand> inputs)
+            => ExecutePrediction(frame, inputs, null);
+
+        /// <inheritdoc />
+        public PlayerInputCommand[] ExecutePredictedReplay(FrameIndex frame, IReadOnlyList<PlayerInputCommand> originalInputs,
+            IReadOnlyList<PlayerInputCommand> previouslyExecutedInputs) =>
+            ExecutePrediction(frame, originalInputs, previouslyExecutedInputs ?? throw new ArgumentNullException(nameof(previouslyExecutedInputs)));
+
+        private PlayerInputCommand[] ExecutePrediction(FrameIndex frame, IReadOnlyList<PlayerInputCommand> inputs,
+            IReadOnlyList<PlayerInputCommand> previousExecutions)
         {
             if (!_clientBound || _replayActive)
                 throw new InvalidOperationException("Observed prediction requires a client coordinator outside legacy input replay.");
@@ -141,7 +150,9 @@ namespace AbilityKit.Demo.Moba.Services
             if (inputs.Count == 0) return Array.Empty<PlayerInputCommand>();
 
             var executed = new List<PlayerInputCommand>();
-            var submit = TrySubmitWithContext(frame, inputs, CreateContext(MobaInputExecutionKind.Predicted),
+            var context = CreateContext(MobaInputExecutionKind.Predicted);
+            context.PreviousPredictionExecutions = previousExecutions;
+            var submit = TrySubmitWithContext(frame, inputs, context,
                 afterCommand: (ordinal, result) =>
                 {
                     if (result.Succeeded && !result.IsDuplicate) executed.Add(inputs[ordinal]);

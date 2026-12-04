@@ -4,7 +4,11 @@ using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Game.Battle;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Flow;
+using AbilityKit.Network.Room;
+using AbilityKit.Network.Runtime.Sync;
 using AbilityKit.Protocol.Moba;
+using AbilityKit.Protocol.Moba.SettledFrames;
+using AbilityKit.Protocol.Room;
 using NUnit.Framework;
 
 namespace AbilityKit.Game.Test.UnitTest
@@ -259,6 +263,73 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.AreEqual(16, raw);
             Assert.AreEqual(3, margin);
             Assert.AreEqual(13, limit);
+        }
+
+        [Test]
+        public void GatewayFrameTimingHelper_PredictionClockAllowanceOpensWindowUnderReceiveDelay()
+        {
+            const double now = 4.02d;
+            const double tickSeconds = 1d / 30;
+            var anchor = new GatewayWorldStartAnchor(0, 1000, 0, tickSeconds);
+            var sample = ClockSynchronizationSample.FromRoundTrip(3820, 4020, 1000, 3820, 1000);
+            var timing = new BattleStartPlanTimeSyncOptions(1300, 1000, 0.2d, 2000, 2, 1d, 0, 30);
+            var input = new GatewayFrameTimingInput(in anchor, true, sample.LocalMinusServerOffsetSeconds,
+                sample.RoundTripSeconds, in timing);
+            var received = (int)Math.Floor((now - sample.RoundTripSeconds) / tickSeconds);
+            var consumeTarget = received - 2;
+            var oldLimit = GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input, now);
+            var defaultLimit = GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input, now,
+                BattleContext.DefaultPredictionClockAllowanceFrames);
+
+            Assert.That(oldLimit, Is.LessThanOrEqualTo(consumeTarget));
+            Assert.That(defaultLimit, Is.GreaterThan(received));
+            Assert.That(GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input, now, 0), Is.EqualTo(oldLimit));
+            Assert.That(GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input, now, 3), Is.EqualTo(oldLimit + 3));
+            Assert.That(GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input, now, 30),
+                Is.EqualTo(GatewayFrameTimingHelper.ResolveIdealFrameRaw(in input, now)));
+
+            var unsynchronized = new GatewayFrameTimingInput(in anchor, false, 0, 0, in timing);
+            Assert.That(GatewayFrameTimingHelper.ResolveIdealFrameLimit(in unsynchronized, now, 30), Is.Zero);
+        }
+
+        [TestCase(BattleSyncMode.Lockstep, true, true, 6)]
+        [TestCase(BattleSyncMode.Lockstep, true, false, 0)]
+        [TestCase(BattleSyncMode.Lockstep, false, true, 0)]
+        [TestCase(BattleSyncMode.SnapshotAuthority, true, true, 0)]
+        public void PredictionClockAllowance_IsScopedToSettledPredictionWorldAndSession(
+            BattleSyncMode mode, bool settled, bool prediction, int expected)
+        {
+            var profile = NetworkSyncProfiles.Lockstep;
+            var capabilities = settled ? RoomGatewayNetworkSyncCapabilitiesConverter.FromWire(new WireNetworkSyncCapabilities
+            {
+                MetadataVersion = RoomGatewayNetworkSyncCapabilitiesConverter.CurrentMetadataVersion,
+                ProfileName = SettledFrameProtocol.CapabilityProfile,
+                MaximumSchemaVersion = 1,
+                ClientPlayback = (int)profile.ClientPlayback,
+                Input = (int)profile.Input,
+                Snapshot = (int)profile.Snapshot,
+                Interest = (int)profile.Interest,
+                Recovery = (int)profile.Recovery,
+                ServerValidation = (int)profile.ServerValidation,
+                ReliableEvent = (int)profile.ReliableEvent
+            }) : null;
+            var options = new BattleStartPlanOptions(
+                new BattleStartPlanWorldOptions("101", "battle", "client", "1", 30, 2),
+                BattleHostMode.GatewayRemote, new BattleStartPlanSyncOptions(mode, default, null),
+                new BattleStartPlanAuthorityOptions(prediction, true), default,
+                default, default, default, default, remoteSyncCapabilities: capabilities);
+            var plan = new BattleStartPlan(in options);
+            var context = new BattleContext { Plan = plan };
+            var world = new WorldId(plan.World.WorldId);
+
+            Assert.That(context.ResolvePredictionClockAllowanceFrames(world), Is.EqualTo(expected));
+            Assert.That(context.ResolvePredictionClockAllowanceFrames(ConfirmedAuthorityWorldId.Create(plan)), Is.Zero);
+            context.PredictionClockAllowanceFrames = -1;
+            Assert.That(context.ResolvePredictionClockAllowanceFrames(world), Is.Zero);
+            context.PredictionClockAllowanceFrames = 99;
+            Assert.That(context.ResolvePredictionClockAllowanceFrames(world), Is.EqualTo(expected > 0 ? 30 : 0));
+            context.ClearRuntimeSession();
+            Assert.That(context.ResolvePredictionClockAllowanceFrames(world), Is.EqualTo(expected));
         }
 
         private static BattleStartPlan CreateGatewayPlan(string worldId, ulong numericRoomId, string joinRoomId)

@@ -53,6 +53,204 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper output)
 {
     [Theory]
+    [InlineData(4, 250, false, false)]
+    [InlineData(8, 800, false, false)]
+    [InlineData(4, 250, true, false)]
+    [InlineData(4, 250, false, true)]
+    [InlineData(8, 800, false, true)]
+    public void Network_skill_values_restore_an_independent_formal_world_and_preserve_future_ticks(int speed, int lifetime,
+        bool expired, bool repeated)
+    {
+        using var source = BattleWorld.Build("network-value-source", includeOpponent: true,
+            networkRecipeSpeed: speed, networkRecipeLifetime: lifetime);
+        var services = source.Services;
+        var actors = services.Resolve<MobaActorRegistry>();
+        var ownerId = actors.CopyActorIdsInOrder()[0];
+        Assert.True(actors.TryGet(ownerId, out var owner));
+        var configuredSlot = SkillRuntimeSlots.Find(owner.skillLoadout.ActiveSkills, FirstSlot);
+        Assert.True(services.Resolve<MobaConfigDatabase>().TryGetSkill(configuredSlot.SkillId, out var configuredSkill));
+        Assert.Equal(AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe.FlowId, configuredSkill.CastFlowId);
+        Assert.True(services.Resolve<ActionRegistry>().TryGet<NamedAction0<object, object, IWorldResolver>>(
+            new ActionId(AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe.ActionId), out _, out _));
+        var scope = new LocalStateSyncCastScope(1, AuthorityWorldId, Guid.NewGuid(), Guid.NewGuid(), 1, ownerId,
+            actors.GetEntityVersion(ownerId));
+        var settings = services.Resolve<LocalStateSyncSkillRecoverySettings>();
+        var anchorTick = repeated ? 104 : expired ? 30 : 4;
+        for (var tick = 1; tick <= anchorTick; tick++) Step(tick);
+        var rows = actors.CopyActorIdsInOrder().Select(id =>
+        {
+            Assert.True(actors.TryGet(id, out var actor));
+            var pose = actor.transform.Value;
+            var hp = actor.hasResourceContainer ? actor.resourceContainer.Value.Map[ResourceType.Hp] : null;
+            return new GatewayStateSyncActorSnapshot(id, pose.Position.X, pose.Position.Y, pose.Position.Z,
+                (float)Math.Atan2(pose.Forward.X, pose.Forward.Z), 0, 0, hp?.Current.ToSingle() ?? 0, hp?.LastMax.ToSingle() ?? 0,
+                (int)actor.team.Value, actor.isFlyingProjectileTag ? (int)SpawnEntityKind.Projectile : 1,
+                actor.isFlyingProjectileTag ? 982103 : 3003, actor.isFlyingProjectileTag ? ownerId : id == ownerId ? 1 : 2);
+        }).ToArray();
+        var stamp = new LocalStateSyncCastStamp(in scope, anchorTick, 1);
+        var captured = LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, rows, settings.Mask);
+        var bytes = captured.WriteNetwork(settings.Fingerprint);
+        var decoded = LocalStateSyncBattleRosterCut.ReadNetwork(bytes, settings.Fingerprint, in stamp, rows);
+        Assert.Equal(bytes, decoded.WriteNetwork(settings.Fingerprint));
+        var baselineBytes = MobaStateSyncPlayerBaselineCapture.Capture(services, 1, 1, Array.Empty<byte>());
+        var bindings = MobaStateSyncPlayerBaselineCodec.Decode(baselineBytes).Players.ToDictionary(value => value.ActorId);
+        var projectedRows = rows.Select(row =>
+        {
+            Assert.True(actors.TryGet(row.ActorId, out var projected));
+            return new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z, row.Rotation, row.VelocityX,
+                row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind,
+                projected.hasModelId ? projected.modelId.Value : 0, projected.hasOwnerLink ? projected.ownerLink.OwnerActorId : 0);
+        }).ToArray();
+        var networkCapture = LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, projectedRows,
+            settings.Mask, networkProjection: true);
+        Assert.Equal(bytes, networkCapture.WriteNetwork(settings.Fingerprint));
+        var envelope = new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId, scope.Stream,
+            stamp.Revision, 0, anchorTick, 1, ownerId, scope.EntityVersion, bytes);
+        var raw = new GatewayStateSyncSnapshot(scope.WorldId, anchorTick, 0, true, projectedRows, 1,
+            usesFixedBaseline: true, stateStreamGeneration: scope.Stream, snapshotId: stamp.Revision,
+            playerSkillBaseline: baselineBytes, skillRecovery: envelope);
+        var materialized = new MobaAuthoritativeSnapshotState().Apply(in raw);
+        var committedCut = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in raw, in materialized, in scope,
+            services.Resolve<MobaConfigDatabase>(), settings.Fingerprint, settings.Mask, FirstSlot, SecondSlot);
+        Assert.Equal(bytes, committedCut.Cut.Roster.WriteNetwork(settings.Fingerprint));
+        Assert.Equal(1, committedCut.Terminal.Through);
+        foreach (var changed in new[] {
+            new GatewayStateSyncSkillRecovery(Guid.NewGuid(), scope.PlayerId, scope.WorldId, scope.Stream, 1, 0, anchorTick, 1, ownerId, scope.EntityVersion, bytes),
+            new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId + 1, scope.WorldId, scope.Stream, 1, 0, anchorTick, 1, ownerId, scope.EntityVersion, bytes),
+            new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId, scope.Stream, 1, 0, anchorTick, 2, ownerId, scope.EntityVersion, bytes),
+            new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId, scope.Stream, 1, 0, anchorTick, 1, ownerId, scope.EntityVersion + 1, bytes) })
+        {
+            var inconsistent = NetworkSnapshot(changed);
+            Assert.Throws<InvalidOperationException>(() => LocalStateSyncBattleRosterCut.ReadCommittedNetwork(
+                in raw, in inconsistent, in scope, services.Resolve<MobaConfigDatabase>(), settings.Fingerprint,
+                settings.Mask, FirstSlot, SecondSlot));
+        }
+        foreach (var defect in new[] { "pose-nan", "slot-skill", "slot-level", "slot-cooldown" }
+            .Concat(expired ? Array.Empty<string>() : new[] { "context-cycle", "source-root", "retain", "origin", "retired-active" }))
+        {
+            var invalid = MobaSkillRecoveryCodec.Decode(bytes);
+            switch (defect)
+            {
+                case "pose-nan": invalid.Roles[0].Pose.X = float.NaN; break;
+                case "slot-skill": invalid.Roles[0].Slots[0].SkillId++; break;
+                case "slot-level": invalid.Roles[0].Slots[0].Level++; break;
+                case "slot-cooldown": invalid.Roles[0].Slots[0].DurationMs++; break;
+                case "context-cycle": invalid.Contexts[0].ParentContextId = invalid.Contexts[0].ContextId; break;
+                case "source-root": invalid.Projectiles[0].Link.SourceRootContextId++; break;
+                case "retain": invalid.Casts[0].RetainId = invalid.NextRetainId; break;
+                case "origin": invalid.Projectiles[0].Link.Origin.SourceActorId++; break;
+                case "retired-active": invalid.RetiredLinks = [new MobaSkillRecoveryRetiredLink {
+                    ActorId = invalid.Projectiles[0].Link.ActorId, ProjectileId = invalid.Projectiles[0].Physics.Id }]; break;
+            }
+            var corrupted = new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId,
+                scope.Stream, stamp.Revision, 0, anchorTick, 1, ownerId, scope.EntityVersion, MobaSkillRecoveryCodec.Encode(in invalid));
+            var snapshot = NetworkSnapshot(corrupted);
+            Assert.Throws<InvalidOperationException>(() => LocalStateSyncBattleRosterCut.ReadCommittedNetwork(
+                in snapshot, in snapshot, in scope, services.Resolve<MobaConfigDatabase>(), settings.Fingerprint,
+                settings.Mask, FirstSlot, SecondSlot));
+        }
+        Assert.Throws<InvalidOperationException>(() => LocalStateSyncBattleRosterCut.ReadNetwork(bytes, "other", in stamp, rows));
+        var payload = MobaSkillRecoveryCodec.Decode(bytes);
+        Assert.Equal(expired ? 0 : 1, payload.Projectiles.Length);
+        if (!expired)
+        {
+            payload.Casts[0].ChildContextId++;
+            var invalid = MobaSkillRecoveryCodec.Encode(in payload);
+            Assert.Throws<InvalidOperationException>(() => LocalStateSyncBattleRosterCut.ReadNetwork(invalid, settings.Fingerprint, in stamp, rows));
+        }
+        var row = rows[0];
+        var import = new MobaActorStateImport(row.ActorId, row.X, row.Y, row.Z, row.Rotation,
+            row.Hp, row.HpMax, row.TeamId, row.Kind, row.Code, row.OwnerNetId);
+        var economy = new LocalStateSyncCastEconomy(owner.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue,
+            Slot(FirstSlot), Slot(SecondSlot));
+        using var candidate = new LocalStateSyncBattleCastWorld(in scope, Delta,
+            () => BattleWorld.Build("network-value-candidate", includeOpponent: true,
+                networkRecipeSpeed: speed, networkRecipeLifetime: lifetime), projectileMask: settings.Mask);
+        candidate.Restore(new LocalStateSyncBattleCastCut(anchorTick, import, economy, projectile: decoded.Flight, roster: decoded));
+        var replica = Assert.IsType<EntitasWorld>(candidate.ProjectionWorld);
+        for (var tick = anchorTick + 1; tick <= anchorTick + 32; tick++)
+        {
+            Step(tick);
+            Assert.True(candidate.TryStep(tick, null, out _));
+            var actualActors = replica.Services.Resolve<MobaActorRegistry>();
+            Assert.Equal(actors.CopyActorIdsInOrder(), actualActors.CopyActorIdsInOrder());
+            foreach (var id in actors.CopyActorIdsInOrder())
+            {
+                Assert.True(actors.TryGet(id, out var expected));
+                Assert.True(actualActors.TryGet(id, out var actual));
+                Assert.Equal(expected.transform.Value, actual.transform.Value);
+                if (repeated && expected.isFlyingProjectileTag)
+                    Assert.NotEqual(expected.collisionId.Value, actual.collisionId.Value);
+                else
+                    Assert.Equal(expected.collisionId.Value, actual.collisionId.Value);
+            }
+            Assert.Equal(BattleWorld.FlightObservation(source, ownerId, 2), BattleWorld.FlightObservation(replica, ownerId, 2));
+            Assert.Equal(services.Resolve<MobaExecutionContextRegistry>().CaptureLifecycleSnapshot(),
+                replica.Services.Resolve<MobaExecutionContextRegistry>().CaptureLifecycleSnapshot());
+        }
+
+        LocalStateSyncCastSlot Slot(int number)
+        {
+            var slot = SkillRuntimeSlots.Find(owner.skillLoadout.ActiveSkills, number);
+            return new LocalStateSyncCastSlot(number, slot.SkillId, slot.Level, slot.CooldownEndTimeMs, slot.CooldownDurationMs);
+        }
+        GatewayStateSyncSnapshot NetworkSnapshot(GatewayStateSyncSkillRecovery proof) => new(scope.WorldId, anchorTick,
+            0, true, projectedRows, 1, usesFixedBaseline: true, stateStreamGeneration: scope.Stream,
+            snapshotId: stamp.Revision, playerSkillBaseline: baselineBytes, skillRecovery: proof);
+        void Step(int tick)
+        {
+            ((FrameTime)services.Resolve<IFrameTime>()).StepTo(new FrameIndex(tick), Delta);
+            if (tick == 2 || repeated && tick == 102)
+            {
+                if (tick == 102)
+                {
+                    Assert.Equal(2, actors.CopyActorIdsInOrder().Count);
+                    services.Resolve<MobaSkillEconomyService>().ResetOwnSkillCooldowns(ownerId);
+                }
+                var input = new SkillInputEvent(FirstSlot, SkillInputPhase.Press, aimPos: new Vec3(100, 0, 120),
+                    aimDir: Vec3.Forward, targetFrame: tick, inputSequence: 1, entityVersion: 1);
+                var result = services.Resolve<SkillCastCoordinator>().TryHandleInputResult(ownerId, in input);
+                Assert.True(result.Success, result.Code + ": " + result.Message);
+            }
+            source.Tick(Delta);
+            if (tick == 2) Assert.Equal(3, actors.CopyActorIdsInOrder().Count);
+        }
+    }
+
+    [Fact]
+    public void Different_candidate_wrappers_cannot_restore_or_dispose_the_same_execution_world()
+    {
+        using var authority = new BattleWorld("isolation-anchor");
+        var scope = authority.CreateScope();
+        var cut = authority.CaptureSettled();
+        var privateWorld = BattleWorld.Build("isolation-private");
+        using var first = new LocalStateSyncBattleCastWorld(in scope, Delta, () => privateWorld);
+        first.Restore(cut);
+        var before = first.Read();
+        using (var alias = new LocalStateSyncBattleCastWorld(in scope, Delta, () => privateWorld))
+            Assert.Throws<InvalidOperationException>(() => alias.Restore(cut));
+        Assert.Equal(before, first.Read());
+        Assert.True(first.TryStep(1, null, out _));
+        Assert.Equal(1, first.Read().Tick);
+        Assert.Equal(0, authority.Tick);
+    }
+
+    [Fact]
+    public void Authority_execution_world_is_rejected_before_mutation_and_is_not_disposed()
+    {
+        using var authority = new BattleWorld("isolation-authority");
+        var scope = authority.CreateScope();
+        var cut = authority.CaptureSettled();
+        var before = authority.Read();
+        using (var alias = new LocalStateSyncBattleCastWorld(in scope, Delta, () => authority.World,
+                   authorityWorld: authority.World))
+            Assert.Throws<InvalidOperationException>(() => alias.Restore(cut));
+        Assert.Equal(before, authority.Read());
+        authority.Step();
+        Assert.Equal(1, authority.Tick);
+    }
+
+    [Theory]
     [InlineData("success")]
     [InlineData("factory-failure")]
     [InlineData("no-proof")]
@@ -2709,6 +2907,7 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
 
     private sealed class BattleWorld : IDisposable
     {
+        internal EntitasWorld World => _world;
         private readonly EntitasWorld _world;
         private readonly FrameTime _frame;
         private readonly MobaActorRegistry _actors;
@@ -2754,13 +2953,15 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
 
         internal static EntitasWorld Build(string id, bool windup = false, BattleLoadout? loadout = null, bool movement = false,
             int flightSpeed = 0, bool includeOpponent = false, ContinuousProcessDTO? intervalFixture = null,
-            BattleLoadout? opponentLoadout = null, int opponentDistance = 6, bool empty = false, bool firstHit = false) =>
-            Build(id, includeOpponent, out _, empty, windup, loadout, movement, flightSpeed, intervalFixture, opponentLoadout, opponentDistance, firstHit);
+            BattleLoadout? opponentLoadout = null, int opponentDistance = 6, bool empty = false, bool firstHit = false,
+            int networkRecipeSpeed = 0, int networkRecipeLifetime = 800) =>
+            Build(id, includeOpponent, out _, empty, windup, loadout, movement, flightSpeed, intervalFixture, opponentLoadout, opponentDistance, firstHit,
+                networkRecipeSpeed, networkRecipeLifetime);
 
         internal static EntitasWorld Build(string id, bool includeOpponent, out MobaPlayerLoadout[] captureLoadouts,
             bool empty = false, bool windup = false, BattleLoadout? loadout = null, bool movement = false,
             int flightSpeed = 0, ContinuousProcessDTO? intervalFixture = null, BattleLoadout? opponentLoadout = null,
-            int opponentDistance = 6, bool firstHit = false)
+            int opponentDistance = 6, bool firstHit = false, int networkRecipeSpeed = 0, int networkRecipeLifetime = 800)
         {
             var config = BattleStartConfig.CreateDefault();
             config.TickRate = 32;
@@ -2789,6 +2990,11 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
             player.BasicAttackSkillId = loadout?.BasicAttack ?? 30030101;
             player.SkillIds = loadout is null ? [30030201, 30030301, 30030401] : [.. loadout.Skills];
             player.EnableBrainOnSpawn = false;
+            if (networkRecipeSpeed > 0)
+            {
+                player.PlayerId = config.PlayerId = "1";
+                if (includeOpponent) config.Players[1].PlayerId = "2";
+            }
 
             var builder = WorldServiceContainerFactory.CreateWithAttributes(WorldServiceProfile.All,
                 [typeof(WorldServiceContainerFactory).Assembly, typeof(MobaWorldBootstrapModule).Assembly], ["AbilityKit"]);
@@ -2799,6 +3005,8 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
             if (empty) builder.RegisterInstance<IMobaGameStartPort>(new SuppressPrivateGameStart());
             builder.TryRegister<IFrameTime>(WorldLifetime.Singleton, _ => new FrameTime());
             var options = new WorldCreateOptions(new WorldId(id), MobaBattleWorldBlueprint.Type) { ServiceBuilder = builder };
+            if (networkRecipeSpeed > 0)
+                options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe(networkRecipeSpeed, networkRecipeLifetime));
             new MobaBattleWorldBlueprint().Configure(options);
             var world = new EntitasWorld(options);
             try

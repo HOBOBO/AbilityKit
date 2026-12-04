@@ -10,6 +10,28 @@ namespace AbilityKit.Orleans.Grains.Tests.Rooms;
 
 public sealed class MobaRoomGameplayPersistenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RepeatedHeroRule_IsChosenByHost_AndSurvivesStateRestore(bool localTest)
+    {
+        var catalog = localTest ? AbilityKit.Orleans.Grains.Gameplay.ServerGameplayModuleCatalog.CreateLocalMobaTestCatalog()
+            : AbilityKit.Orleans.Grains.Gameplay.ServerGameplayModuleCatalog.Default;
+        var adapter = catalog.ResolveModule(GameplayRoomTypes.Moba).CreateRoomAdapter();
+        var summary = CreateSummary() with { Tags = new Dictionary<string, string> { ["allowRepeatedHeroes"] = "true" } };
+        var state = adapter.CreateState(summary);
+        adapter.Join(state, summary, new HashSet<string>(), "player-a");
+        adapter.Join(state, summary, new HashSet<string> { "player-a" }, "player-b");
+        adapter.SubmitCommand(state, RoomGameplayCommandRequest.CreateMobaLoadout(
+            "player-a", 1001, 1, 2, 3, 4, 5, new[] { 6, 7 }));
+        state = adapter.RestorePersistentState(summary, adapter.ExportPersistentState(state));
+        var result = adapter.SubmitCommand(state, RoomGameplayCommandRequest.CreateMobaLoadout(
+            "player-b", 1001, 1, 3, 3, 4, 5, new[] { 6, 7 }));
+        var players = Assert.IsType<MobaRoomState>(state).Players;
+        Assert.Equal(localTest ? 1001 : 0, players["player-b"].HeroId);
+        if (!localTest) Assert.Equal(RoomOperationErrorCode.HeroConflict, result.ErrorCode);
+    }
+
     [Fact]
     public void ExportRestore_RoundTripsPlayersAndRevisionWithoutDrift()
     {

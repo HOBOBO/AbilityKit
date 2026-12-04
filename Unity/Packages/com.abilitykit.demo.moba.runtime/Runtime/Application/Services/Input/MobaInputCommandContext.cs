@@ -38,6 +38,22 @@ namespace AbilityKit.Demo.Moba.Services
         internal MobaInputExecutionKind ExecutionKind { get; }
         internal bool IsAuthority => ExecutionKind == MobaInputExecutionKind.Authority;
         internal bool IsSettled => ExecutionKind == MobaInputExecutionKind.Settled;
+        internal IReadOnlyList<AbilityKit.Ability.Host.PlayerInputCommand> PreviousPredictionExecutions { get; set; }
+
+        internal bool WasPreviouslyExecuted(in AbilityKit.Ability.Host.PlayerInputCommand command)
+        {
+            if (PreviousPredictionExecutions == null) return false;
+            foreach (var previous in PreviousPredictionExecutions)
+            {
+                if (previous.Frame.Value != command.Frame.Value || previous.Player.Value != command.Player.Value ||
+                    previous.OpCode != command.OpCode || previous.Payload?.Length != command.Payload?.Length) continue;
+                var equal = true;
+                for (var i = 0; i < (command.Payload?.Length ?? 0); i++)
+                    if (previous.Payload[i] != command.Payload[i]) { equal = false; break; }
+                if (equal) return true;
+            }
+            return false;
+        }
         private Dictionary<(int Actor, int Version, int Key), bool> _clientBatchDecisions;
         public long DiagnosticCommandId { get; internal set; }
 

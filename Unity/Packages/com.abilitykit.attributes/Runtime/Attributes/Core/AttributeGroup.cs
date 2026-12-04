@@ -90,6 +90,12 @@ namespace AbilityKit.Attributes.Core
             return GetOrCreate(id).Value;
         }
 
+        /// <summary>
+        /// 静默求取本组的实时值；不按注册表重新选择组。
+        /// 保留公式、修改器和缓存更新，抑制本次同步求值内所属上下文的通知。
+        /// </summary>
+        public float GetValueSilently(AttributeId id) => _ctx.GetValueSilently(this, id);
+
         public void SetBase(AttributeId id, float baseValue)
         {
             GetOrCreate(id).BaseValue = baseValue;

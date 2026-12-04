@@ -21,6 +21,30 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 /// <summary>验证 MOBA 世界执行核心：TestScenario → boot → 生成 actors → 施放 → 采 trace → 断言判定 → 中性结果。</summary>
 public sealed class MobaBattleScenarioWorldRunnerTests
 {
+    [Fact]
+    public void Gm_recipe_binds_exact_ticks_rejects_conflicts_and_runs_through_formal_inputs()
+    {
+        var scenario = LoadSkillPresentationScenario("lux-gm-position-health-frame-rollback");
+        var plan = MobaBattleScenarioFrameInputs.CompileTimeline(scenario);
+        Assert.Equal(new[] { 4, 10, 37, 49 }, plan.Keys);
+        Assert.Equal("gm.set_position", plan[10].Action);
+        var sampled = false;
+        var result = MobaBattleScenarioWorldRunner.RunDetailed(scenario, (world, _) =>
+        {
+            var actor = world.GetLocalMovementActor("caster");
+            if (new MobaAttrs(actor).Hp < 125) sampled = true;
+        });
+        Assert.True(result.Result.Passed, result.Result.Summary);
+        Assert.True(sampled, "The GM health input must actually execute.");
+        var command = scenario.Commands[0];
+        Assert.False(MobaScenarioInput.TryBind(new TestCommand { Name = command.Name, ActorAlias = command.ActorAlias,
+            Parameters = new Dictionary<string, string> { ["x"] = "NaN", ["y"] = "0", ["z"] = "1" } }, out _));
+        var conflict = new TestScenario { CaseId = scenario.CaseId, Seed = scenario.Seed, Actors = scenario.Actors,
+            TickRate = scenario.TickRate, Execution = scenario.Execution, Timeline = scenario.Timeline,
+            Commands = scenario.Commands.Concat(new[] { command }).ToArray() };
+        Assert.Throws<NotSupportedException>(() => MobaBattleScenarioFrameInputs.CompileTimeline(conflict));
+    }
+
     [Theory]
     [InlineData("jhin-q", 3001, 30010101)]
     [InlineData("jinx-w", 3002, 30020201)]

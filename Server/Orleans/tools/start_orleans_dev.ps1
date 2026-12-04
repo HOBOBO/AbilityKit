@@ -14,7 +14,9 @@ param(
     [switch]$CleanAll,
     [switch]$ForceStartGateway,
     [switch]$HiddenWindows,
-    [int]$SiloGatewayWaitSeconds = 120
+    [int]$SiloGatewayWaitSeconds = 120,
+    [switch]$LoopbackOnly,
+    [string]$LogRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,7 +65,7 @@ $siloScript = Join-Path $PSScriptRoot 'start_orleans_silo.ps1'
 $healthUri = "http://localhost:$GatewayPort/health/ready"
 $healthLiveUri = "http://localhost:$GatewayPort/health/live"
 $adminUri = "http://localhost:$GatewayPort/admin"
-$instanceLogs = Join-Path $root (Join-Path 'logs' $InstanceName)
+$instanceLogs = if ($LogRoot) { Join-Path $LogRoot $InstanceName } else { Join-Path $root (Join-Path 'logs' $InstanceName) }
 
 if (!(Test-Path $hostProj)) { throw "Host csproj not found: $hostProj" }
 if (!(Test-Path $gatewayProj)) { throw "Gateway csproj not found: $gatewayProj" }
@@ -120,6 +122,16 @@ if (-not $NoCleanup) {
     Stop-AbilityKitServices -Ports $managedPorts -CommandPatterns $managedProjects -GraceSeconds 2
 }
 
+function Assert-AbilityKitPortsAvailable {
+    $occupied = @([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+        Where-Object { $managedPorts -contains $_.Port } | Select-Object -ExpandProperty Port -Unique)
+    if ($occupied.Count -gt 0) {
+        throw "Local TCP ports are already in use ($($occupied -join ', ')); no existing processes were stopped."
+    }
+}
+
+if ($NoCleanup -and $LoopbackOnly) { Assert-AbilityKitPortsAvailable }
+
 $commonArgs = @(
     '-p:UseSharedCompilation=false',
     '-p:nodeReuse=false'
@@ -132,13 +144,17 @@ if (-not $NoBuild) {
     Write-Host 'Building Orleans Host and Gateway...' -ForegroundColor Cyan
     $buildStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     dotnet build $hostProj -c $Configuration @commonArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Orleans Host build failed.' }
     dotnet build $gatewayProj -c $Configuration @commonArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Orleans Gateway build failed.' }
     $buildStopwatch.Stop()
     Write-Host ("Build completed in {0:n1}s. Runtime windows will use dotnet run --no-build to avoid rebuilding." -f $buildStopwatch.Elapsed.TotalSeconds) -ForegroundColor Green
 }
 else {
     Write-Host 'Skipping build because -NoBuild was specified. Runtime windows will use dotnet run --no-build.' -ForegroundColor Yellow
 }
+
+if ($NoCleanup -and $LoopbackOnly -and -not $NoBuild) { Assert-AbilityKitPortsAvailable }
 
 Write-Host "Starting AbilityKit instance '$InstanceName'..." -ForegroundColor Green
 Write-Host "  ClusterId:        $ClusterId" -ForegroundColor Gray
@@ -181,6 +197,7 @@ foreach ($silo in $siloSpecs) {
     if ($HiddenWindows) {
         $siloParams.HiddenWindows = $true
     }
+    if ($LogRoot) { $siloParams.LogRoot = $LogRoot }
 
     & $siloScript @siloParams
 }
@@ -223,6 +240,11 @@ Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Orleans:GatewayPort' $clientGatew
 Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Gateway:Http:Port' $GatewayPort
 Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Gateway:Tcp:Port' $TcpPort
 Add-ConfigArg $gatewayConfigArgs '--TcpGateway:Port' $TcpPort
+if ($LoopbackOnly) {
+    Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Gateway:Http:Host' 'localhost'
+    Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Gateway:Tcp:Host' '127.0.0.1'
+    Add-ConfigArg $gatewayConfigArgs '--TcpGateway:Host' '127.0.0.1'
+}
 Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Deployment:Role' 'Gateway'
 Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Deployment:SiloRole:Role' 'Gateway'
 Add-ConfigArg $gatewayConfigArgs '--AbilityKit:Deployment:SiloRole:IsGateway' 'true'
@@ -234,7 +256,8 @@ $gatewayConfigLine = ConvertTo-CommandLine -commandArguments $gatewayConfigArgAr
 Write-Host 'Starting Orleans Gateway...' -ForegroundColor Cyan
 $gatewayLog = Join-Path $instanceLogs 'gateway.log'
 $gatewayCommand = "`$Host.UI.RawUI.WindowTitle = 'AbilityKit $InstanceName Gateway'; dotnet run --project `"$gatewayProj`" -c $Configuration $noBuildArg -- $gatewayConfigLine 2>&1 | Tee-Object -FilePath `"$gatewayLog`" -Append"
-$gatewayArgs = @('-NoExit', '-NoProfile', '-Command', $gatewayCommand)
+$gatewayArgs = @('-NoProfile', '-Command', $gatewayCommand)
+if (-not $HiddenWindows) { $gatewayArgs = @('-NoExit') + $gatewayArgs }
 $gatewayWindowStyle = if ($HiddenWindows) { 'Hidden' } else { 'Normal' }
 $gatewayWindow = Start-Process powershell -ArgumentList $gatewayArgs -WorkingDirectory $gatewayWorkingDirectory -PassThru -WindowStyle $gatewayWindowStyle
 Write-Host "  Gateway window PID: $($gatewayWindow.Id)" -ForegroundColor Gray

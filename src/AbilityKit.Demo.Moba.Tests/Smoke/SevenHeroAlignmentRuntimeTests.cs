@@ -1574,7 +1574,9 @@ public sealed partial class SevenHeroAlignmentRuntimeTests
             _enableRegeneration = enableRegeneration;
             var config = BattleStartConfig.CreateDefault();
             foreach (var player in config.Players) player.EnableBrainOnSpawn = false;
-            _bootstrapper = new ConsoleBattleBootstrapper(config);
+            _bootstrapper = new ConsoleBattleBootstrapper(config, additionalModules:
+                [new MobaGmModule(new WorldInputCommandSwitch(true, MobaGmCapabilities.EditActor,
+                    MobaGmCapabilities.EditOtherResources, MobaGmCapabilities.Lifecycle))]);
             _bootstrapper.Initialize();
             _bootstrapper.Start();
             for (var i = 0; i < 8 && _bootstrapper.Context.EcsWorld == null; i++) _bootstrapper.Tick();

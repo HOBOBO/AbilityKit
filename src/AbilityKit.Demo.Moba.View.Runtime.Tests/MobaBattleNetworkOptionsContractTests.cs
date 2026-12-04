@@ -1,4 +1,7 @@
 using System;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.World.Abstractions;
@@ -8,6 +11,7 @@ using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Battle;
 using AbilityKit.Network.Battle.Config;
+using AbilityKit.Network.Protocol;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using AbilityKit.Protocol.Room;
@@ -30,7 +34,7 @@ public sealed class MobaBattleNetworkOptionsContractTests
     private const string BattleId = "battle-moba";
     private const string PublicRoomId = "room-moba";
 
-    private static NetworkTransportOptions Build(bool useFrameSyncInput, bool fixedBaseline = false, bool scoped = false) =>
+    private static NetworkTransportOptions Build(bool useFrameSyncInput, bool fixedBaseline = false, bool scoped = false, int tickRate = 30) =>
         NetworkTransportOptionsFactory.Create(new NetworkTransportOptionsFactoryOptions
         {
             Host = Host,
@@ -42,6 +46,7 @@ public sealed class MobaBattleNetworkOptionsContractTests
             BattleId = BattleId,
             PublicRoomId = PublicRoomId,
             UseFrameSyncInput = useFrameSyncInput,
+            FrameSyncTickRate = tickRate,
             UseFixedBaselineStateSync = fixedBaseline,
             UseScopedStateSyncInput = scoped,
             ScopedInputPlayerId = 123,
@@ -253,5 +258,93 @@ public sealed class MobaBattleNetworkOptionsContractTests
         Assert.True(response.RetryAtAuthoritativeFrame);
         Assert.Equal(30, response.ServerFrame);
         Assert.Equal(3, response.ReasonCode);
+    }
+
+    [Theory]
+    [InlineData(3, 30, 200, 8)]
+    [InlineData(3, 60, 225, 16)]
+    [InlineData(3, 30, 7000, 120)]
+    [InlineData(4, 30, 200, 2)]
+    public void FramesyncMode_OnlyLateInputsAddMeasuredFlightToRetryLead(int reason, int tickRate, int milliseconds, int expectedLead)
+    {
+        var options = Build(useFrameSyncInput: true, tickRate: tickRate);
+        var wire = new WireSubmitFrameInputRes(accepted: false, serverFrame: 30, reasonCode: reason);
+        var response = options.DeserializeSubmitInputResponse!(WireCustomBinary.Serialize(in wire));
+        Assert.Equal(expectedLead, options.ResolveSubmitInputRetryFrameLead(response, TimeSpan.FromMilliseconds(milliseconds)));
+        Assert.Null(Build(useFrameSyncInput: false).ResolveSubmitInputRetryFrameLead);
+    }
+
+    [Fact]
+    public async Task FramesyncMode_DelayedTcpInput_RetriesPastTheServerFrame()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var options = Build(useFrameSyncInput: true);
+        options.Host = IPAddress.Loopback.ToString();
+        options.Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        options.OpRenewSession = 0;
+        options.OpPostAuthentication = 0;
+        using var transport = new NetworkTransport(options);
+        transport.Connect();
+        using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
+        using var stream = peer.GetStream();
+        var authorityClock = Stopwatch.StartNew();
+        var request = new SubmitInputRequest(new WorldId(RoomId.ToString()),
+            new PlayerInputCommand(new FrameIndex(3), new PlayerId("1"), 500, new byte[] { 1, 2 }));
+        var resultTask = transport.SendInputAsync(request, TimeSpan.FromSeconds(6), timeout.Token);
+        var decoder = options.FrameCodec.CreateDecoder();
+        var readBuffer = new byte[1024];
+        var firstServerFrame = 0;
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            NetworkPacketHeader header;
+            ArraySegment<byte> payload;
+            while (!decoder.TryRead(out header, out payload))
+            {
+                var read = stream.ReadAsync(readBuffer.AsMemory(), timeout.Token).AsTask();
+                while (!read.IsCompleted)
+                {
+                    transport.Tick(0.005f);
+                    await Task.WhenAny(read, Task.Delay(5, timeout.Token));
+                }
+                var count = await read;
+                Assert.True(count > 0);
+                decoder.Append(new ArraySegment<byte>(readBuffer, 0, count));
+            }
+
+            Assert.Equal(options.OpSubmitInput, header.OpCode);
+            var input = WireCustomBinary.DeserializeSubmitFrameInputReq(payload);
+            Assert.Equal(new byte[] { 1, 2 }, input.InputPayload);
+            await Task.Delay(160, timeout.Token);
+            var serverFrame = (int)(authorityClock.Elapsed.TotalSeconds * 30);
+            var accepted = input.Frame > serverFrame && input.Frame <= serverFrame + 120;
+            if (attempt == 0)
+            {
+                Assert.False(accepted);
+                firstServerFrame = serverFrame;
+            }
+            else
+            {
+                Assert.True(firstServerFrame + options.SubmitInputRetryFrameLead <= serverFrame);
+                Assert.True(accepted);
+            }
+
+            var response = new WireSubmitFrameInputRes(accepted, serverFrame, accepted ? 0 : 3);
+            var body = WireCustomBinary.Serialize(in response);
+            if (options.ResponseEnvelopeCodec is IRequestResponseEnvelopeEncoder envelope)
+                body = envelope.EncodeSuccess(header.OpCode, header.Seq, body);
+            var reply = options.FrameCodec.Encode(new NetworkPacketHeader(
+                NetworkPacketFlags.Response, header.OpCode, header.Seq, (uint)body.Count), body);
+            await stream.WriteAsync(reply.AsMemory(), timeout.Token);
+        }
+
+        while (!resultTask.IsCompleted)
+        {
+            transport.Tick(0.005f);
+            await Task.Delay(5, timeout.Token);
+        }
+        Assert.True((await resultTask).Accepted);
     }
 }

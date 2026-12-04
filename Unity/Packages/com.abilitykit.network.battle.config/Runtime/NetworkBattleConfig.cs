@@ -368,7 +368,7 @@ namespace AbilityKit.Network.Battle.Config
         /// 绑定会话的输入生产者，并在调用方能消费移动证明时选择相应订阅入口。
         /// </summary>
         public NetworkBattleConfig UseScopedStateSyncInput(ulong worldId, uint playerId, Guid generation,
-            bool receivesMovementProof)
+            bool receivesMovementProof, bool receivesSkillRecovery = false)
         {
             if (_o.OpPostAuthentication != RoomGatewayOpCodes.SubscribeFixedBaselineStateSync ||
                 _o.OpSubmitInput != RoomGatewayOpCodes.SubmitBattleInput || _o.SerializeSubmitInput == null)
@@ -377,9 +377,11 @@ namespace AbilityKit.Network.Battle.Config
             if (playerId == 0) throw new ArgumentOutOfRangeException(nameof(playerId));
 
             if (generation == Guid.Empty) throw new ArgumentOutOfRangeException(nameof(generation));
+            if (receivesMovementProof && receivesSkillRecovery)
+                throw new ArgumentException("Select one independent prediction envelope.");
             _stateSyncInputGeneration = generation;
             _o.StateSyncInputGeneration = generation;
-            _o.OpPostAuthentication = receivesMovementProof
+            _o.OpPostAuthentication = receivesSkillRecovery ? RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery : receivesMovementProof
                 ? RoomGatewayOpCodes.SubscribeStateSyncMovementProof : RoomGatewayOpCodes.SubscribeScopedStateSync;
             _o.OpSubmitInput = RoomGatewayOpCodes.SubmitScopedStateSyncInput;
             _o.ValidatePostAuthenticationResponse = payload =>

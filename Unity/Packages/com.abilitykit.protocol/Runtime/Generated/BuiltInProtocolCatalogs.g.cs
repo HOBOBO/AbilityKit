@@ -14,7 +14,7 @@ namespace AbilityKit.Protocol.Generated
                 "abilitykit.moba.battle",
                 "abilitykit.moba",
                 "battle",
-                6,
+                7,
                 "memorypack",
                 new ProtocolMessageDefinition[]
                 {
@@ -450,6 +450,36 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1,
                         4194304,
+                        0.25d,
+                        null
+                    ),
+                    new ProtocolMessageDefinition(
+                        "state-sync-player-baseline.push",
+                        4022u,
+                        ProtocolDirection.ServerToClient,
+                        ProtocolPacketKind.Push,
+                        "AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselinePayload",
+                        "memorypack",
+                        ProtocolReliability.Reliable,
+                        null,
+                        1,
+                        1,
+                        4194304,
+                        0.25d,
+                        null
+                    ),
+                    new ProtocolMessageDefinition(
+                        "skill-recovery.push",
+                        4023u,
+                        ProtocolDirection.ServerToClient,
+                        ProtocolPacketKind.Push,
+                        "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload",
+                        "memorypack",
+                        ProtocolReliability.Reliable,
+                        null,
+                        1,
+                        1,
+                        524288,
                         0.25d,
                         null
                     ),

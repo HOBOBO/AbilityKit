@@ -15,6 +15,8 @@ using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.StateImport;
 using AbilityKit.Demo.Moba.Services.Buffs.Runtime;
+using AbilityKit.Demo.Moba.Services.StateMachine;
+using AbilityKit.Deterministic;
 using AbilityKit.Triggering.Blackboard;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Trace;
@@ -390,6 +392,38 @@ public sealed class MobaLogicWorldStateImportSmokeTests
             Assert.True(spawnResult.Spawned >= 1, $"expected spawn, got {spawnResult}");
             Assert.True(registry.TryGet(spawnId, out var spawned) && spawned != null,
                 "newly imported actor not found in registry");
+            Assert.False(spawned.hasSkillLoadout);
+
+            // 显式玩家代际补齐正式英雄骨架，随后可静默导入该英雄的 HFSM。
+            var bound = new MobaActorStateImport(spawnId, 2f, 0f, 1f, 0f, 100f, 100f,
+                1, 1, 3006, 0, entityVersion: 17);
+            var boundResult = importer.Import(new[] { bound }, frame, isFullSnapshot: false);
+            Assert.Equal(0, boundResult.Failed);
+            Assert.Equal(3006, spawned.skillLoadout.HeroId);
+            Assert.True(registry.MatchesEntityVersion(spawnId, 17));
+            var loadout = spawned.skillLoadout;
+            Assert.True(services.TryResolve<MobaCharacterHfsmProfileCatalog>(out var profiles));
+            var definition = profiles.Resolve(3006);
+            spawned.AddCharacterHfsm(new MobaCharacterHfsmRuntime(spawnId, definition, frame, Fixed64.Zero));
+            var isolated = new MobaActorRegistry();
+            isolated.RegisterRestored(spawnId, spawned, 17);
+            var hfsm = new MobaCharacterHfsmRollbackProvider(isolated, profiles: profiles);
+            var hfsmPayload = hfsm.Export(new FrameIndex(frame));
+            spawned.characterHfsm.Runtime.Dispose();
+            spawned.RemoveCharacterHfsm();
+            hfsm.Import(new FrameIndex(frame), hfsmPayload);
+            Assert.True(spawned.hasCharacterHfsm);
+            Assert.Equal(hfsmPayload, hfsm.Export(new FrameIndex(frame)));
+            Assert.Equal(0, importer.Import(new[] { bound }, frame, false).Failed);
+            Assert.Same(loadout, spawned.skillLoadout);
+
+            var positionBeforeBadConfig = spawned.transform.Value.Position;
+            var badConfig = new MobaActorStateImport(990002, 0f, 0f, 0f, 0f, 1f, 1f,
+                1, 1, int.MaxValue, 0, entityVersion: 1);
+            Assert.Equal(1, importer.Import(new[] { firstImport, badConfig }, frame, true).Failed);
+            Assert.Equal(positionBeforeBadConfig, spawned.transform.Value.Position);
+            Assert.False(spawned.hasActorDespawnRequest);
+            Assert.False(registry.TryGet(990002, out _));
 
             // 导入不含该 actor 的全量快照 → 多余 actor 移除（despawn 在下一 tick 由清理系统执行）
             var despawnResult = importer.Import(imports, frame: frame + 2, isFullSnapshot: true);

@@ -18,6 +18,7 @@
     "AbilityKit.Network.Battle",
     "AbilityKit.Network.Runtime",
     "AbilityKit.Network.Sdk",
+    "AbilityKit.Network.Sdk.Editor",
     "AbilityKit.Network.Room",
     "AbilityKit.Protocol.Moba",
     "AbilityKit.Protocol.Room",

@@ -44,7 +44,8 @@ namespace AbilityKit.Demo.Moba.Services
             MobaInputCommandFramePolicy framePolicy,
             string payloadSchema,
             MobaInputPayloadValidator payloadValidator,
-            Func<IMobaInputCommandHandler> handlerFactory = null)
+            Func<IMobaInputCommandHandler> handlerFactory = null,
+            string requiredCapability = null)
         {
             OpCode = opCode;
             HandlerType = handlerType;
@@ -55,6 +56,7 @@ namespace AbilityKit.Demo.Moba.Services
             PayloadSchema = payloadSchema;
             PayloadValidator = payloadValidator;
             HandlerFactory = handlerFactory;
+            RequiredCapability = requiredCapability;
         }
 
         public int OpCode { get; }
@@ -66,6 +68,10 @@ namespace AbilityKit.Demo.Moba.Services
         public string PayloadSchema { get; }
         public MobaInputPayloadValidator PayloadValidator { get; }
         public Func<IMobaInputCommandHandler> HandlerFactory { get; }
+        /// <summary>
+        /// 新请求所需的可选宿主能力；为空时沿用普通输入合同。
+        /// </summary>
+        public string RequiredCapability { get; }
     }
 
     public sealed class MobaInputCommandContractValidationResult
@@ -127,7 +133,7 @@ namespace AbilityKit.Demo.Moba.Services
                 MobaInputCommandFramePolicy.ExactBatchFrame,
                 nameof(MobaDebugSpawnUnitPayload) + ":v1",
                 ValidateDebugSpawnUnitPayload,
-                () => new MobaDebugSpawnUnitInputCommandHandler());
+                () => new MobaDebugSpawnUnitInputCommandHandler(), MobaGmCapabilities.Lifecycle);
             registry.Require(
                 AbilityKit.Protocol.Moba.MobaOpCodes.Input.DebugReplaceHero,
                 typeof(MobaDebugReplaceHeroInputCommandHandler),
@@ -136,7 +142,17 @@ namespace AbilityKit.Demo.Moba.Services
                 MobaInputCommandFramePolicy.ExactBatchFrame,
                 nameof(MobaDebugReplaceHeroPayload) + ":v1",
                 ValidateDebugReplaceHeroPayload,
-                () => new MobaDebugReplaceHeroInputCommandHandler());
+                () => new MobaDebugReplaceHeroInputCommandHandler(), MobaGmCapabilities.Lifecycle);
+            registry.Require(MobaOpCodes.Input.DebugSetPosition, typeof(MobaGmSetPositionInputCommandHandler),
+                "DebugSetPosition", MobaInputCommandAuthority.BattlePlayer, MobaInputCommandFramePolicy.ExactBatchFrame,
+                "MobaGmPosition:v1", ValidateGmPosition, () => new MobaGmSetPositionInputCommandHandler(), MobaGmCapabilities.EditActor);
+            registry.Require(MobaOpCodes.Input.DebugSetResource, typeof(MobaGmSetResourceInputCommandHandler),
+                "DebugSetResource", MobaInputCommandAuthority.BattlePlayer, MobaInputCommandFramePolicy.ExactBatchFrame,
+                "MobaGmResource:v1", ValidateGmResource, () => new MobaGmSetResourceInputCommandHandler(), MobaGmCapabilities.EditActor);
+            registry.Require(MobaOpCodes.Input.DebugResetCooldowns, typeof(MobaGmResetCooldownsInputCommandHandler),
+                "DebugResetCooldowns", MobaInputCommandAuthority.BattlePlayer, MobaInputCommandFramePolicy.ExactBatchFrame,
+                "MobaGmResetCooldowns:v1", MobaGmInputCodec.TryReadResetCooldowns,
+                () => new MobaGmResetCooldownsInputCommandHandler(), MobaGmCapabilities.Cooldowns);
             return registry;
         }
 
@@ -160,7 +176,8 @@ namespace AbilityKit.Demo.Moba.Services
             MobaInputCommandFramePolicy framePolicy,
             string payloadSchema,
             MobaInputPayloadValidator payloadValidator,
-            Func<IMobaInputCommandHandler> handlerFactory = null)
+            Func<IMobaInputCommandHandler> handlerFactory = null,
+            string requiredCapability = null)
         {
             Register(new MobaInputCommandContract(
                 opCode,
@@ -171,7 +188,7 @@ namespace AbilityKit.Demo.Moba.Services
                 framePolicy,
                 payloadSchema,
                 payloadValidator,
-                handlerFactory));
+                handlerFactory, requiredCapability));
         }
 
         public void Register(in MobaInputCommandContract contract)
@@ -315,9 +332,41 @@ namespace AbilityKit.Demo.Moba.Services
                 return false;
             }
 
+            if (!string.IsNullOrEmpty(contract.RequiredCapability) && !context.IsSettled && !context.IsReplay)
+            {
+                if (context.PreviousPredictionExecutions != null)
+                {
+                    if (context.WasPreviouslyExecuted(in command)) { result = default; return true; }
+                    result = MobaInputCommandResult.Rejected(command, MobaInputCommandFailureCode.AuthorityRejected,
+                        "Historical GM input did not execute in the original prediction.");
+                    return false;
+                }
+                var permissionError = "Optional GM input policy is not installed.";
+                if (context.Services == null ||
+                    !context.Services.TryResolve<IWorldInputCommandPolicy>(out var policy) || policy == null ||
+                    !policy.TryAuthorize(contract.RequiredCapability, in command, out permissionError))
+                {
+                    result = MobaInputCommandResult.Rejected(command, MobaInputCommandFailureCode.AuthorityRejected, permissionError);
+                    return false;
+                }
+                if (command.OpCode == MobaOpCodes.Input.DebugSetResource &&
+                    MobaGmInputCodec.TryReadResource(command.Payload, out var resource, out _, out _) && resource != MobaGmResource.Hp &&
+                    !policy.TryAuthorize(MobaGmCapabilities.EditOtherResources, in command, out permissionError))
+                {
+                    result = MobaInputCommandResult.Rejected(command, MobaInputCommandFailureCode.AuthorityRejected, permissionError);
+                    return false;
+                }
+            }
+
             result = default;
             return true;
         }
+
+        private static bool ValidateGmPosition(byte[] payload, out string error) =>
+            MobaGmInputCodec.TryReadPosition(payload, out _, out _, out _, out error);
+
+        private static bool ValidateGmResource(byte[] payload, out string error) =>
+            MobaGmInputCodec.TryReadResource(payload, out _, out _, out error);
 
         private static bool ValidateMovePayload(byte[] payload, out string error)
         {

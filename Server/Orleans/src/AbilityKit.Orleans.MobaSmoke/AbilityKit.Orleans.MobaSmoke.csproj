@@ -15,6 +15,8 @@
     <ProjectReference Include="..\..\..\..\src\AbilityKit.Network.Runtime\AbilityKit.Network.Runtime.csproj" />
     <ProjectReference Include="..\..\..\..\src\AbilityKit.Protocol.Moba\AbilityKit.Protocol.Moba.csproj" />
     <ProjectReference Include="..\..\..\..\src\AbilityKit.Protocol.Room\AbilityKit.Protocol.Room.csproj" />
+    <ProjectReference Include="..\..\..\..\src\AbilityKit.Demo.Moba.View.Runtime\AbilityKit.Demo.Moba.View.Runtime.csproj" />
+    <ProjectReference Include="..\..\..\..\src\AbilityKit.Demo.Moba.BattleScenario.Runner\AbilityKit.Demo.Moba.BattleScenario.Runner.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.0" />
@@ -23,6 +25,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\AbilityKit.Orleans.ShooterSmoke\Networking\SmokeTcpGameFrameworkNetworkChannel.cs" Link="Networking\SmokeTcpGameFrameworkNetworkChannel.cs" />
+    <Compile Include="..\AbilityKit.Orleans.Grains\Gameplays\Moba\Resources\ServerMobaTextAssetLoader.cs" Link="Networking\ServerMobaTextAssetLoader.cs" />
     <Compile Include="..\AbilityKit.Orleans.ShooterSmoke\Hosting\ShooterSmokeGatewayServiceCollectionExtensions.cs" Link="Hosting\SmokeGatewayServiceCollectionExtensions.cs" />
   </ItemGroup>
   <ItemGroup>

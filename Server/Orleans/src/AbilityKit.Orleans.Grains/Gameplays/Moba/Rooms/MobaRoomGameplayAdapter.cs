@@ -21,6 +21,12 @@ internal sealed class MobaRoomGameplayAdapter : IRoomGameplayAdapter
     private static readonly DefaultMobaRoomGameStartSpecBuilder StartSpecBuilder = new();
 
     private const string PersistentFormat = "moba.room.v1";
+    private readonly bool _allowRepeatedHeroes;
+
+    internal MobaRoomGameplayAdapter(bool allowRepeatedHeroes = false)
+    {
+        _allowRepeatedHeroes = allowRepeatedHeroes;
+    }
 
     public string RoomType => DefaultRoomType;
 
@@ -122,7 +128,7 @@ internal sealed class MobaRoomGameplayAdapter : IRoomGameplayAdapter
 
         foreach (var entry in roomState.Players)
         {
-            if (!string.Equals(entry.Key, playerId.Value, StringComparison.Ordinal) &&
+            if (!_allowRepeatedHeroes && !string.Equals(entry.Key, playerId.Value, StringComparison.Ordinal) &&
                 entry.Value.TeamId == teamId &&
                 entry.Value.HeroId == heroId)
             {

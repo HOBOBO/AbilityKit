@@ -2,6 +2,7 @@ using System;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
 using AbilityKit.Game.Flow;
+using AbilityKit.Game.Battle;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using NUnit.Framework;
@@ -10,6 +11,76 @@ namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class BattlePlayerLoadoutStoreTests
     {
+        [TestCase(BattleSyncMode.Lockstep, true, false)]
+        [TestCase(BattleSyncMode.SnapshotAuthority, true, true)]
+        [TestCase(BattleSyncMode.SnapshotAuthority, false, false)]
+        public void NetworkGm_SeparatesOptionalToolsFromLocalMutations(
+            BattleSyncMode mode, bool enabled, bool canReplace)
+        {
+            var context = BattleContext.Rent();
+            var session = new AbilityKit.Game.Battle.BattleLogicSession(new BattleLogicSessionOptions
+            {
+                WorldId = new AbilityKit.Ability.World.Abstractions.WorldId("gm-query"),
+                PlayerId = "player-a",
+                AutoCreateWorld = false,
+                AutoJoin = false,
+            });
+            try
+            {
+                context.Plan = BattleStartPlanBuilder.ForWorld("gm-query", "battle", "gm-client", "player-a", 30, 0)
+                    .WithHostMode(BattleHostMode.GatewayRemote)
+                    .WithSync(mode, BattleViewEventSourceMode.SnapshotOnly)
+                    .WithGmTools(enabled).Build();
+                context.Session = session;
+                context.ApplyLocalActorIdentity(7);
+                var debug = new BattleLocalDebugController(() => context, () => null);
+                Assert.That(debug.CanSubmitNetworkGm, Is.EqualTo(enabled));
+                Assert.That(debug.CanReplaceHero, Is.EqualTo(canReplace));
+                Assert.That(debug.IsAvailable, Is.False);
+                Assert.That(debug.TrySwitchControl(out _), Is.False);
+                Assert.That(debug.TryToggleEnemyAi(out _), Is.False);
+                Assert.That(debug.TryIncreaseHeroLevel(out _), Is.False);
+                if (enabled && !canReplace)
+                {
+                    Assert.That(debug.TryReplaceHero(1002, out var reason), Is.False);
+                    StringAssert.Contains("不支持战斗中切英雄", reason);
+                }
+                context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
+                Assert.That(debug.TryResetCooldowns(out _), Is.False);
+                Assert.That(debug.CanSubmitNetworkGm, Is.False);
+            }
+            finally
+            {
+                BattleContext.Return(context);
+                session.Dispose();
+            }
+        }
+
+        [Test]
+        public void LocalGm_BlockedSubmissionDoesNotReportSuccess()
+        {
+            var context = CreateContext(CreateLoadout("player-a", 1001, 1));
+            var session = new AbilityKit.Game.Battle.BattleLogicSession(new BattleLogicSessionOptions
+            {
+                WorldId = new AbilityKit.Ability.World.Abstractions.WorldId("loadout-store-test"),
+                PlayerId = "player-a", AutoCreateWorld = false, AutoJoin = false,
+            });
+            try
+            {
+                context.Session = session;
+                context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.PauseRecovery, true);
+                var debug = new BattleLocalDebugController(() => context, () => null);
+                Assert.That(debug.TrySetPosition(new AbilityKit.Core.Mathematics.Vec3(1, 0, 1), out var message), Is.False);
+                StringAssert.Contains("提交失败", message);
+                Assert.That(context.RuntimePlayerLoadoutRevision, Is.Zero);
+            }
+            finally
+            {
+                BattleContext.Return(context);
+                session.Dispose();
+            }
+        }
+
         [Test]
         public void Apply_ReplacesHeroAndPreservesSpawnMetadata()
         {
@@ -137,6 +208,29 @@ namespace AbilityKit.Game.Test.UnitTest
                 .WithHostMode(BattleHostMode.Local)
                 .WithLaunchSpec(in launchSpec)
                 .Build();
+        }
+
+        [Test]
+        public void CompleteBaseline_IsIdempotentTracksIdentityAndClearsMissingPlayers()
+        {
+            var store = new BattlePlayerLoadoutStore();
+            var startup = new[] { CreateLoadout("A", 100, 3), CreateLoadout("B", 101, 4) };
+            var binding = new MobaStateSyncPlayerBinding { PlayerId = "A", ActorId = 10, EntityVersion = 1,
+                TeamId = 1, HeroId = 200, AttributeTemplateId = 20, Level = 2, BasicAttackSkillId = 30,
+                BasicAttackSlot = 3, Slots = new[] { 1, 2, 6 }, SkillIds = new[] { 40, 41, 45 } };
+            Assert.That(store.ApplyComplete(new[] { binding }, startup), Is.True);
+            Assert.That(store.Revision, Is.EqualTo(1));
+            Assert.That(store.BuildEffective(startup).Length, Is.EqualTo(1));
+            Assert.That(store.BuildEffective(startup)[0].SkillIds, Is.EqualTo(new[] { 40, 41 }));
+            Assert.That(store.ApplyComplete(new[] { binding }, startup), Is.False);
+            Assert.That(store.Revision, Is.EqualTo(1));
+            binding.ActorId = 11;
+            Assert.That(store.ApplyComplete(new[] { binding }, startup), Is.True);
+            binding.EntityVersion = 2;
+            Assert.That(store.ApplyComplete(new[] { binding }, startup), Is.True);
+            Assert.That(store.Revision, Is.EqualTo(3));
+            Assert.That(store.ApplyComplete(Array.Empty<MobaStateSyncPlayerBinding>(), startup), Is.True);
+            Assert.That(store.BuildEffective(startup), Is.Empty);
         }
 
         private static MobaPlayerLoadout CreateLoadout(

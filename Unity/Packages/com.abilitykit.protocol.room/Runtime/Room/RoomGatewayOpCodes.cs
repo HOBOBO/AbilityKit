@@ -35,6 +35,11 @@ namespace AbilityKit.Protocol.Room
         public const uint SubmitScopedStateSyncInput = 125;
         public const uint SubscribeStateSyncMovementProof = 126;
 
+        /// <summary>
+        /// 显式订阅独立技能恢复截面；不由普通移动订阅推导权限。
+        /// </summary>
+        public const uint SubscribeStateSyncSkillRecovery = 127;
+
         public const uint SessionKicked = 9000;
         public const uint SnapshotPushed = 9002;
         public const uint DeltaSnapshotPushed = 9003;

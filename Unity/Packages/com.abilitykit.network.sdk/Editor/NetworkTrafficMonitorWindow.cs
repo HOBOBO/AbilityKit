@@ -59,9 +59,11 @@ namespace AbilityKit.Network.Sdk.Editor
         private bool _allowSensitiveRawPayload;
         private bool _favoritesOnly;
         private bool _pendingFavoritesOnly;
+        private string _pendingSearch = string.Empty;
         private bool _armedHere;
         private List<ProtocolGroup>? _groups;
         private ProtocolGroup? _protocolFilter;
+        private (uint OpCode, uint Sequence)? _packetFilter;
         private NetworkTrafficInspector? _inspector;
         private long? _trafficRevision;
         private NetworkTrafficEvent? _selectedTraffic;
@@ -106,6 +108,29 @@ namespace AbilityKit.Network.Sdk.Editor
             window.Repaint();
         }
 
+        /// <summary>
+        /// 按方向、操作码和序号查看本地采集候选，不推断连接或投递结果。
+        /// </summary>
+        public static void OpenPacketCandidates(bool inbound, uint opCode, uint sequence)
+        {
+            var window = GetWindow<NetworkTrafficMonitorWindow>();
+            window.ResetFilters();
+            window._dataView = DataView.Traffic;
+            window._directionFilter = inbound ? DirectionFilter.Inbound : DirectionFilter.Outbound;
+            window._packetFilter = (opCode, sequence);
+            window._followLatest = false;
+            window._selectedTraffic = null;
+            window._selectionEvicted = false;
+            window._detailRow = null;
+            window._listScroll = Vector2.zero;
+            if (window._paused) window.RebuildVisible();
+            else window.RefreshSnapshot(force: true);
+            if (window._visible.Count > 0) window.SelectTraffic(window._visible.Count - 1, scroll: true);
+            window.Show();
+            window.Focus();
+            window.Repaint();
+        }
+
         private void OnEnable()
         {
             titleContent = new GUIContent("网络协议工作台");
@@ -127,11 +152,14 @@ namespace AbilityKit.Network.Sdk.Editor
             EditorApplication.update -= OnEditorUpdate;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             StopOwnedInterception();
+            NetworkTrafficMonitor.Default.BypassCatalogSampling = false;
         }
 
         private void OnPlayModeStateChanged(PlayModeStateChange state)
         {
-            if (state == PlayModeStateChange.ExitingPlayMode) StopOwnedInterception();
+            if (state != PlayModeStateChange.ExitingPlayMode) return;
+            StopOwnedInterception();
+            NetworkTrafficMonitor.Default.BypassCatalogSampling = false;
         }
 
         private void StopOwnedInterception()
@@ -186,6 +214,7 @@ namespace AbilityKit.Network.Sdk.Editor
             GUILayout.Label("网络协议工作台", EditorStyles.boldLabel, GUILayout.Width(103f));
             var nextView = TabViews[GUILayout.Toolbar(Math.Max(0, Array.IndexOf(TabViews, _dataView)), Tabs, EditorStyles.toolbarButton)];
             GUILayout.FlexibleSpace();
+            if (GUILayout.Button("网络状态模拟器", EditorStyles.toolbarButton)) NetworkSimulationWindow.Open();
             var interception = NetworkPacketInterception.Default;
             var pending = interception.PendingCount;
             using (new EditorGUI.DisabledScope(_dataView == DataView.Intercept || (!interception.Enabled && pending == 0)))
@@ -355,6 +384,7 @@ namespace AbilityKit.Network.Sdk.Editor
                 _directionFilter = direction == NetworkTrafficDirection.Outbound ? DirectionFilter.Outbound : DirectionFilter.Inbound;
                 _protocolFilter = null;
                 _connectionScope = null;
+                _packetFilter = null;
                 RebuildVisible();
                 Event.current.Use();
                 GUIUtility.ExitGUI();
@@ -394,6 +424,7 @@ namespace AbilityKit.Network.Sdk.Editor
                     _dataView = DataView.Traffic;
                     _protocolFilter = group;
                     _connectionScope = null;
+                    _packetFilter = null;
                     _selectedTraffic = null;
                     _followLatest = true;
                     RebuildVisible();
@@ -578,6 +609,20 @@ namespace AbilityKit.Network.Sdk.Editor
 
         private void DrawFilterBar()
         {
+            var monitor = NetworkTrafficMonitor.Default;
+            using (new EditorGUI.DisabledScope(!EditorApplication.isPlaying))
+            {
+                var bypassSampling = EditorGUILayout.ToggleLeft(new GUIContent("临时跳过协议目录采样",
+                    "仅影响使用此监视器采样过滤器的新记录。不会补回此前漏采、模拟丢弃或仍被拦截的包。"),
+                    monitor.BypassCatalogSampling);
+                if (bypassSampling != monitor.BypassCatalogSampling)
+                {
+                    monitor.BypassCatalogSampling = bypassSampling;
+                    GUIUtility.ExitGUI();
+                }
+            }
+            if (monitor.BypassCatalogSampling)
+                EditorGUILayout.HelpBox("协议目录采样已临时关闭。高频流量可能更快覆盖历史；退出运行模式或关闭窗口后恢复采样。", MessageType.Warning);
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label(new GUIContent("搜索", "按消息、连接或端点查找。也可输入：操作码:42、序号:99。"), EditorStyles.miniLabel);
             GUI.SetNextControlName(TrafficSearchControl);
@@ -588,6 +633,7 @@ namespace AbilityKit.Network.Sdk.Editor
                 EditorStyles.toolbarPopup, GUILayout.Width(82f));
             if (search != _search || role != _roleFilter || direction != _directionFilter)
             {
+                if (direction != _directionFilter) _packetFilter = null;
                 _search = search;
                 _roleFilter = role;
                 _directionFilter = direction;
@@ -601,17 +647,22 @@ namespace AbilityKit.Network.Sdk.Editor
                 GUIUtility.ExitGUI();
             }
             EditorGUILayout.EndHorizontal();
-            if (_dataView != DataView.Traffic || (_protocolFilter == null && _connectionScope == null)) return;
+            if (_dataView != DataView.Traffic || (_protocolFilter == null && _connectionScope == null && _packetFilter == null)) return;
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            var filterLabel = _protocolFilter != null
-                ? $"协议：{_protocolFilter.MessageId} · {_protocolFilter.CatalogId} · 操作码 {_protocolFilter.OpCode}"
-                : FormatConnectionScope();
-            GUILayout.Label(new GUIContent(filterLabel, filterLabel), _mutedStyle);
+            var filterLabel = _packetFilter is { } packet
+                ? $"协议候选：操作码 {packet.OpCode} · 序号 {packet.Sequence} · {_visible.Count} 条"
+                : _protocolFilter != null
+                    ? $"协议：{_protocolFilter.MessageId} · {_protocolFilter.CatalogId} · 操作码 {_protocolFilter.OpCode}"
+                    : FormatConnectionScope();
+            GUILayout.Label(new GUIContent(filterLabel, _packetFilter.HasValue
+                ? "同一操作码和序号可能出现在不同连接中。请核对角色、连接、代次和时间；采样或拦截也可能使记录缺失。"
+                : filterLabel), _mutedStyle);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("清除定位筛选", EditorStyles.toolbarButton))
             {
                 _protocolFilter = null;
                 _connectionScope = null;
+                _packetFilter = null;
                 RebuildVisible();
                 _scrollToSelection = _selectedIndex >= 0;
                 GUIUtility.ExitGUI();
@@ -695,8 +746,11 @@ namespace AbilityKit.Network.Sdk.Editor
             GUI.Label(new Rect(rect.x + 145f, rect.y + 4f, 46f, 18f), traffic.OpCode.ToString(), _monoStyle);
             GUI.Label(new Rect(rect.x + 196f, rect.y + 4f, rect.width - 202f, 18f),
                 MessageTitle(row), _rowTitleStyle);
-            GUI.Label(new Rect(rect.x + 88f, rect.y + 23f, rect.width - 94f, 16f),
+            GUI.Label(new Rect(rect.x + 88f, rect.y + 23f, rect.width - (row.IsKnown ? 94f : 160f), 16f),
                 $"{traffic.Role}  {traffic.ConnectionId}  序号 {traffic.Sequence}  {FormatBytes(traffic.PayloadLength)}", _mutedStyle);
+            if (!row.IsKnown)
+                DrawStatusBadge(new Rect(rect.xMax - 66f, rect.y + 23f, 59f, 16f),
+                    row.IsAmbiguous ? "匹配多义" : "未匹配", ResolutionColor(row), "协议目录匹配状态，不代表投递结果。详情见「包头与协议」。");
 
             if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && rect.Contains(Event.current.mousePosition))
             {
@@ -841,7 +895,9 @@ namespace AbilityKit.Network.Sdk.Editor
                 var row = _snapshot[i];
                 if (!Matches(row) || (_dataView == DataView.Traffic &&
                     ((_protocolFilter != null && GroupIdentity(row) != _protocolFilter.Identity) ||
-                     !MatchesConnectionScope(row.Traffic)))) continue;
+                     !MatchesConnectionScope(row.Traffic) ||
+                     (_packetFilter is { } packet &&
+                      (row.Traffic.OpCode != packet.OpCode || row.Traffic.Sequence != packet.Sequence))))) continue;
                 if (ReferenceEquals(row.Traffic, _selectedTraffic)) _selectedIndex = _visible.Count;
                 _visible.Add(row);
             }
@@ -928,8 +984,7 @@ namespace AbilityKit.Network.Sdk.Editor
         private static Color ResolutionColor(NetworkTrafficInspectionRow row)
         {
             if (row.IsKnown) return new Color(0.25f, 0.72f, 0.42f);
-            if (row.IsAmbiguous) return new Color(0.88f, 0.62f, 0.2f);
-            return new Color(0.8f, 0.28f, 0.28f);
+            return row.IsAmbiguous ? AttentionColor : UnmappedColor;
         }
 
         private static Color DirectionColor(NetworkTrafficDirection direction) =>
@@ -981,7 +1036,9 @@ namespace AbilityKit.Network.Sdk.Editor
                     GUIUtility.ExitGUI();
                 }
             }
-            GUILayout.Label($"待处理 {_pendingPackets.Count} 条", EditorStyles.miniLabel);
+            var pendingCount = _pendingPackets.Count;
+            DrawStatusBadge(GUILayoutUtility.GetRect(108f, 17f, GUILayout.Width(108f)), $"挂起 {pendingCount} 包",
+                pendingCount > 0 ? AttentionColor : new Color(0.33f, 0.36f, 0.42f), "整个拦截队列中的待处理发送包，不受筛选影响。");
             var favoritesOnly = GUILayout.Toggle(_pendingFavoritesOnly, "仅收藏", EditorStyles.toolbarButton, GUILayout.Width(54f));
             if (favoritesOnly != _pendingFavoritesOnly)
             {
@@ -1002,6 +1059,24 @@ namespace AbilityKit.Network.Sdk.Editor
             }
             EditorGUILayout.EndHorizontal();
 
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            GUILayout.Label(new GUIContent("搜索挂起包", "可按消息、连接标识查找，或输入：操作码:42、序号:99。"), EditorStyles.miniLabel);
+            var search = GUILayout.TextField(_pendingSearch, EditorStyles.toolbarSearchField);
+            if (search != _pendingSearch)
+            {
+                _pendingSearch = search;
+                _pendingListScroll = Vector2.zero;
+                GUIUtility.ExitGUI();
+            }
+            if (GUILayout.Button("重置筛选", EditorStyles.toolbarButton))
+            {
+                _pendingSearch = string.Empty;
+                _pendingFavoritesOnly = false;
+                _pendingListScroll = Vector2.zero;
+                GUIUtility.ExitGUI();
+            }
+            EditorGUILayout.EndHorizontal();
+
             EditorGUILayout.HelpBox(interception.Enabled
                 ? "已开启：仅挂起发送包。挂起期间请求计时继续，可能超时。"
                 : EditorApplication.isPlaying ? "已关闭：不会挂起新包。停止拦截不会自动释放或丢弃已有队列。"
@@ -1013,12 +1088,17 @@ namespace AbilityKit.Network.Sdk.Editor
             _pendingListScroll = EditorGUILayout.BeginScrollView(_pendingListScroll);
             PendingNetworkPacket? selected = null;
             var shown = 0;
+            var now = DateTimeOffset.UtcNow;
             foreach (var packet in _pendingPackets)
             {
-                if (_pendingFavoritesOnly && !_favorites.Contains(FavoriteKey(packet.CatalogId, packet.Header.OpCode))) continue;
+                if (!MatchesPending(packet)) continue;
                 shown++;
                 if (packet.Id == _selectedPendingId) selected = packet;
                 EditorGUILayout.BeginHorizontal();
+                var age = Math.Max(0, (now - packet.QueuedAtUtc).TotalSeconds);
+                var ageLabel = age < 60 ? $"{age:0.#} 秒" : age < 6000 ? $"{Math.Floor(age / 60):0} 分钟" : "超过百分钟";
+                DrawStatusBadge(GUILayoutUtility.GetRect(62f, 17f, GUILayout.Width(62f)), ageLabel, AttentionColor,
+                    "已挂起的时间，不代表该请求的超时倒计时。");
                 var name = PendingMessageName(packet);
                 var label = $"{packet.QueuedAtUtc.ToLocalTime():HH:mm:ss.fff}  {name}  ·  序号 {packet.Header.Seq}";
                 var title = new GUIContent(label, $"{name}\n{packet.ConnectionId} · 操作码 {packet.Header.OpCode} · {FormatBytes(packet.Payload.Length)}");
@@ -1037,17 +1117,29 @@ namespace AbilityKit.Network.Sdk.Editor
                 DrawFavoriteButton(packet.CatalogId, packet.Header.OpCode);
                 EditorGUILayout.EndHorizontal();
             }
-            if (shown == 0) GUILayout.Label(_pendingPackets.Count == 0 ? "没有待处理包" : "队列中没有收藏的协议", _mutedStyle);
+            if (shown == 0) GUILayout.Label(_pendingPackets.Count == 0 ? "没有待处理包" : "没有符合当前筛选的挂起包", _mutedStyle);
             EditorGUILayout.EndScrollView();
             EditorGUILayout.EndVertical();
 
             _pendingDetailScroll = EditorGUILayout.BeginScrollView(_pendingDetailScroll, GUILayout.ExpandWidth(true));
             if (selected == null)
-                EditorGUILayout.HelpBox(_selectedPendingId != 0 ? "已选包被收藏筛选隐藏，关闭筛选可继续编辑。" : "从左侧选择待处理包。", MessageType.Info);
+                EditorGUILayout.HelpBox(_selectedPendingId != 0 ? "所选包被当前筛选隐藏，清除筛选可继续查看。" : "从左侧选择待处理包。", MessageType.Info);
             else
                 DrawPendingDetails(interception, selected);
             EditorGUILayout.EndScrollView();
             EditorGUILayout.EndHorizontal();
+        }
+
+        private bool MatchesPending(PendingNetworkPacket packet)
+        {
+            if (_pendingFavoritesOnly && !_favorites.Contains(FavoriteKey(packet.CatalogId, packet.Header.OpCode))) return false;
+            var search = _pendingSearch.Trim();
+            if (search.Length == 0) return true;
+            if (TrySearchField(search, "操作码", "opcode", out var value))
+                return uint.TryParse(value, out var opCode) && opCode == packet.Header.OpCode;
+            if (TrySearchField(search, "序号", "seq", out value))
+                return uint.TryParse(value, out var sequence) && sequence == packet.Header.Seq;
+            return Contains(PendingMessageName(packet), search) || Contains(packet.ConnectionId, search) || Contains(packet.CatalogId, search);
         }
 
         private void DrawPendingDetails(NetworkPacketInterception interception, PendingNetworkPacket selected)

@@ -12,6 +12,31 @@ public sealed class MobaLocalStateSyncMovementHostTests
     private static readonly Host.Input Right = new(1, 1, 0);
     private static readonly Host.Input Forward = new(2, 0, 1);
 
+    [Fact]
+    public void Network_baseline_can_start_at_a_committed_tick_and_terminal_prefix()
+    {
+        using var authority = new Host.MovementWorld("network-movement-baseline", DeltaTime, moveSpeed: 6f);
+        authority.Step([new Host.Input(7, 0, 1)]);
+        var initial = authority.Capture();
+        using var host = new Host(DeltaTime, initial: initial, moveSpeed: 6f, initialTick: 120, initialInputSequence: 7);
+        Assert.Equal(120, host.Tick);
+        Assert.NotNull(host.Receive(new Host.Snapshot(41, 120, initial, 7)));
+        host.Advance();
+        authority.Step([]);
+        var newer = authority.Capture();
+        var pending = new Host.Input(8, 1, 0);
+        host.Advance(pending);
+        host.Advance();
+        var delivery = host.Receive(new Host.Snapshot(42, 121, newer, 7))!.Value;
+        Assert.Equal(2, delivery.ReplayedTicks);
+        Assert.Equal(new long[] { 8 }, host.PendingSequences);
+        authority.Step([pending]);
+        authority.Step([]);
+        Assert.Equal(authority.Capture(), host.Current);
+        Assert.Equal(123, host.StateTick);
+        Assert.Equal(7, host.TerminalSequence);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

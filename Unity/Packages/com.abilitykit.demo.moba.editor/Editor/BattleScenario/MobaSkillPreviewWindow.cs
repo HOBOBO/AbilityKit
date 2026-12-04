@@ -38,8 +38,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         [SerializeField] private PredictionInput _predictionInput;
         private Vector2 _scroll;
         private string _pending;
+        private bool _pendingAutoplay;
         private string _error;
         private string _coverageError;
+        private string _showcaseError;
+        private MobaHeroShowcaseCatalog.Hero[] _showcases = Array.Empty<MobaHeroShowcaseCatalog.Hero>();
+        private MobaHeroShowcaseCatalog.Hero _showcase;
+        private int _showcaseChapter;
         private bool _refresh;
         private bool _playing;
         private readonly PreviewPlaybackClock _clock = new();
@@ -118,11 +123,17 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         internal bool OnlyPending { get; set; }
 
         /// <summary>
+        /// 当前选择的章节或单项预设路径。
+        /// </summary>
+        internal string SelectedPreviewPath => _selection;
+
+        /// <summary>
         /// 重新读取用例和覆盖元数据，不因覆盖状态变化而丢失当前预览。
         /// </summary>
         internal void RefreshLibrary()
         {
             var replay = _preview != null && File.Exists(_selection);
+            var resumeShowcase = _pending != null ? _pendingAutoplay : _playing;
             _entries.Clear();
             _cache.Clear();
             _rollbackCache.Clear();
@@ -130,6 +141,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             _coverage.Clear();
             var directory = MobaBattleScenarioRunner.DefaultArchivePresetDirectory();
             _entries.AddRange(BattleScenarioCaseEntry.ReadDirectory(directory));
+            _showcases = MobaHeroShowcaseCatalog.Load(directory, _entries, out _showcaseError);
+            var showcaseId = _showcase?.Id;
+            _showcase = _showcases.FirstOrDefault(hero => hero.Id == showcaseId);
             var index = MobaSkillPreviewCoverage.Load(directory, out _coverageError);
             foreach (var entry in _entries) _coverage[entry.Path] = index.Evaluate(entry.Path, entry.CaseId);
             _stage?.RefreshResources();
@@ -137,7 +151,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             _preview = null;
             _error = null;
             var initial = _pending ?? (replay ? _selection : null);
-            if (initial != null) Select(initial, _frameRollback, _predictionInput);
+            if (_showcase != null) SelectShowcaseChapter(_showcaseChapter, resumeShowcase);
+            else if (initial != null) Select(initial, _frameRollback, _predictionInput);
             else _playing = false;
         }
 
@@ -158,13 +173,52 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         private void Select(string path, bool frameRollback = false, PredictionInput input = PredictionInput.LateRemote)
         {
+            _showcase = null;
+            QueuePreview(path, frameRollback, input, !frameRollback);
+        }
+
+        private void QueuePreview(string path, bool frameRollback, PredictionInput input, bool autoplay)
+        {
             _frameRollback = frameRollback;
             _predictionInput = input;
             _selection = Path.GetFullPath(path);
             _pending = _selection;
+            _pendingAutoplay = autoplay;
             _playing = false;
             _error = null;
             Repaint();
+        }
+
+        /// <summary>
+        /// 开始展示指定英雄，每次只生成当前章节的独立预览。
+        /// </summary>
+        internal void StartShowcase(string heroId)
+        {
+            _showcase = _showcases.Single(hero => hero.Id == heroId);
+            SelectShowcaseChapter(0);
+        }
+
+        /// <summary>
+        /// 切换当前英雄的代表章节，保留既有单场景加载入口。
+        /// </summary>
+        internal void SelectShowcaseChapter(int chapter, bool autoplay = true)
+        {
+            _showcaseChapter = chapter;
+            QueuePreview(_showcase.Chapters[chapter].Main.Path, false, PredictionInput.LateRemote, autoplay);
+        }
+
+        /// <summary>
+        /// 加载排队的当前预览；后续章节不会在此处提前采样。
+        /// </summary>
+        internal bool LoadPendingPreview()
+        {
+            if (_pending == null) return false;
+            var path = _pending;
+            _pending = null;
+            _preview = null;
+            LoadPlayback(GetPreview(path, _frameRollback, _predictionInput));
+            SetPlaying(_pendingAutoplay && _preview.Rollback == null);
+            return true;
         }
 
         /// <summary>
@@ -209,36 +263,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     RefreshLibrary();
                     Repaint();
                 }
-                if (_pending != null)
-                {
-                    var path = _pending;
-                    _pending = null;
-                    _preview = null;
-                    LoadPlayback(GetPreview(path, _frameRollback, _predictionInput));
-                    SetPlaying(_preview.Rollback == null);
-                    Repaint();
-                }
+                if (LoadPendingPreview()) Repaint();
                 var timeline = _preview?.Timeline;
                 if (_playing && timeline != null)
                 {
                     var frames = _clock.Advance(EditorApplication.timeSinceStartup, timeline.TickRate);
-                    if (frames > 0)
-                    {
-                        var previous = PlaybackCursor;
-                        var next = Math.Min(previous + frames, PlaybackEnd);
-                        var rollback = _preview.Rollback;
-                        if (rollback != null)
-                            for (var index = previous + 1; index <= next; index++)
-                                if (_playbackSteps[index].Phase is RollbackPhase.AuthorityMatch or RollbackPhase.LateAuthority or RollbackPhase.Restore or RollbackPhase.CaughtUp)
-                                {
-                                    next = index;
-                                    SetPlaying(false);
-                                    break;
-                                }
-                        Seek(next);
-                        if (PlaybackCursor >= PlaybackEnd) _playing = false;
-                    }
-                    if ((_preview.Rollback == null && _stage.InterpolateProjectileFlights(_clock.FrameFraction)) || frames > 0) Repaint();
+                    if (frames > 0) AdvancePlayback(frames);
+                    if ((_preview.Rollback == null && _pending == null && _stage.InterpolateProjectileFlights(_clock.FrameFraction)) || frames > 0) Repaint();
                 }
             }
             catch (Exception error)
@@ -252,13 +283,39 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             }
         }
 
+        /// <summary>
+        /// 推进当前章节；自动播放抵达末帧后才排队下一章，手动拖动不触发切章。
+        /// </summary>
+        internal void AdvancePlayback(int frames)
+        {
+            if (!_playing || _preview == null || frames <= 0) return;
+            var previous = PlaybackCursor;
+            var next = previous + Math.Min(frames, PlaybackEnd - previous);
+            if (_preview.Rollback != null)
+                for (var index = previous + 1; index <= next; index++)
+                    if (_playbackSteps[index].Phase is RollbackPhase.AuthorityMatch or RollbackPhase.LateAuthority or RollbackPhase.Restore or RollbackPhase.CaughtUp)
+                    {
+                        next = index;
+                        SetPlaying(false);
+                        break;
+                    }
+            Seek(next);
+            if (PlaybackCursor < PlaybackEnd) return;
+            _playing = false;
+            if (_showcase != null && _showcaseChapter + 1 < _showcase.Chapters.Count)
+                SelectShowcaseChapter(_showcaseChapter + 1);
+        }
+
         private void SetPlaying(bool playing)
         {
             _playing = playing;
             _clock.Reset(EditorApplication.timeSinceStartup);
         }
 
-        private int PlaybackCursor => _preview.Rollback == null ? _stage.Frame : _rollbackCursor;
+        /// <summary>
+        /// 当前预览帧或回滚比较步骤。
+        /// </summary>
+        internal int PlaybackCursor => _preview.Rollback == null ? _stage.Frame : _rollbackCursor;
         private int PlaybackEnd => (_playbackSteps?.Count ?? _preview.Timeline.Frames.Count) - 1;
 
         internal void LoadPlayback(MobaBattleScenarioCapture.Result preview)
@@ -425,6 +482,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
                 GUILayout.Label("MOBA / 技能预览", EditorStyles.miniBoldLabel);
+                if (GUILayout.Button("英雄展示 ▾", EditorStyles.toolbarDropDown)) DrawShowcaseMenu();
                 if (GUILayout.Button("帧同步回滚示例 ▾", EditorStyles.toolbarDropDown)) DrawRollbackExamples();
                 GUILayout.FlexibleSpace();
                 GUILayout.Label($"编辑模式 · 已缓存 {_cache.Count} / {_entries.Count}", EditorStyles.miniLabel);
@@ -465,7 +523,54 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     }
                     finally { EditorGUILayout.EndScrollView(); }
                 }
-                using (new EditorGUILayout.VerticalScope()) DrawPlayback();
+                using (new EditorGUILayout.VerticalScope())
+                {
+                    if (_showcaseError != null) EditorGUILayout.HelpBox("英雄展示：" + _showcaseError, MessageType.Warning);
+                    if (_showcase != null) DrawShowcaseControls();
+                    DrawPlayback();
+                }
+            }
+        }
+
+        private void DrawShowcaseMenu()
+        {
+            var menu = new GenericMenu();
+            foreach (var hero in _showcases)
+                menu.AddItem(new GUIContent(hero.Label), _showcase?.Id == hero.Id, () => StartShowcase(hero.Id));
+            if (_showcases.Length == 0) menu.AddDisabledItem(new GUIContent("没有可用的英雄展示清单"));
+            menu.ShowAsContext();
+        }
+
+        private void DrawShowcaseControls()
+        {
+            var chapter = _showcase.Chapters[_showcaseChapter];
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                GUILayout.Label($"{_showcase.Label} · {_showcaseChapter + 1}/{_showcase.Chapters.Count}", EditorStyles.miniBoldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("从头展示", EditorStyles.toolbarButton)) SelectShowcaseChapter(0);
+                if (GUILayout.Button("单独排查 ▾", EditorStyles.toolbarDropDown))
+                {
+                    var menu = new GenericMenu();
+                    menu.AddItem(new GUIContent("当前代表预设"), false, () => Select(chapter.Main.Path));
+                    foreach (var variant in chapter.Variants)
+                    {
+                        var label = variant.Label.Replace('/', '／');
+                        if (variant.Tags.Contains(MobaBattleScenarioCapture.FrameRollbackTag)) label = "支持回滚的分支/" + label;
+                        menu.AddItem(new GUIContent(label), false, () => Select(variant.Path));
+                    }
+                    menu.ShowAsContext();
+                }
+            }
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                for (var index = 0; index < _showcase.Chapters.Count; index++)
+                {
+                    var current = index == _showcaseChapter;
+                    var item = _showcase.Chapters[index];
+                    if (GUILayout.Toggle(current, new GUIContent(item.Label, item.Main.Label), EditorStyles.toolbarButton) && !current)
+                        SelectShowcaseChapter(index);
+                }
             }
         }
 
@@ -509,12 +614,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         private void DrawPlayback()
         {
-            var timeline = _preview?.Timeline;
+            var timeline = _pending == null ? _preview?.Timeline : null;
             var entry = _entries.Find(item => item.Path == _selection);
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField(entry?.Label ?? Path.GetFileNameWithoutExtension(_selection), EditorStyles.boldLabel);
-                if (entry != null && GetPredictionInputs(entry.Tags).Any(input => input != PredictionInput.LateRemote) &&
+                if (_showcase == null && entry != null && GetPredictionInputs(entry.Tags).Any(input => input != PredictionInput.LateRemote) &&
                     GUILayout.Button("本地预测 ▾", GUILayout.ExpandWidth(false)))
                 {
                     var menu = new GenericMenu();
@@ -523,14 +628,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                             () => Select(entry.Path, frameRollback: true, input));
                     menu.ShowAsContext();
                 }
-                if (entry?.Tags.Contains(MobaBattleScenarioCapture.FrameRollbackTag) == true &&
+                if (_showcase == null && entry?.Tags.Contains(MobaBattleScenarioCapture.FrameRollbackTag) == true &&
                     GUILayout.Button(_frameRollback ? "普通预览" : "帧同步回滚", GUILayout.ExpandWidth(false)))
                     Select(entry.Path, !_frameRollback);
             }
-            if (entry != null && _coverage.TryGetValue(entry.Path, out var status))
+            if (_showcase == null && entry != null && _coverage.TryGetValue(entry.Path, out var status))
                 EditorGUILayout.HelpBox($"{status.Label}\n{status.Details}", MessageType.None);
             if (_error != null) EditorGUILayout.HelpBox(_error + "\n可使用原有播放入口检查受支持的游戏场景。", MessageType.Warning);
-            if (_preview?.Rollback != null) DrawRollbackDetails(entry?.Tags.Contains(CompareHealthTag) == true,
+            if (timeline != null && _preview.Rollback != null) DrawRollbackDetails(entry?.Tags.Contains(CompareHealthTag) == true,
                 entry?.Tags.Contains(CompareProjectileLifecycleTag) == true,
                 entry?.Tags.Contains(CompareActionsTag) == true,
                 entry?.Tags.Contains(MobaBattleScenarioCapture.CompareChargesTag) == true);
@@ -545,6 +650,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 }
                 else EditorGUI.DropShadowLabel(viewport, _pending == null ? "选择已保存的技能场景" : "正在生成预览…");
             }
+            if (timeline != null && _preview.Rollback == null)
+            {
+                var cursor = EditorGUILayout.IntSlider(_stage.Frame, 0, PlaybackEnd);
+                if (cursor != _stage.Frame)
+                {
+                    SetPlaying(false);
+                    Seek(cursor);
+                }
+            }
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             using (new EditorGUI.DisabledScope(timeline == null || _error != null))
             {
@@ -558,7 +672,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     SetPlaying(false);
                     Seek(PlaybackCursor + 1);
                 }
-                if (GUILayout.Button("重播", EditorStyles.toolbarButton, GUILayout.Width(52)))
+                if (GUILayout.Button(_showcase == null ? "重播" : "重播本章", EditorStyles.toolbarButton, GUILayout.Width(65)))
                 {
                     Seek(0);
                     SetPlaying(true);

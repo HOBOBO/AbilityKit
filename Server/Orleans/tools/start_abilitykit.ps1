@@ -10,7 +10,10 @@ param(
     [int]$SiloPort,
     [int]$SiloGatewayPort,
     [int]$TcpPort,
-    [int]$PrimarySiloPort
+    [int]$PrimarySiloPort,
+    [switch]$HiddenWindows,
+    [switch]$LoopbackOnly,
+    [string]$LogRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,6 +114,11 @@ foreach ($profileName in $Profile) {
         $startParams.CleanAll = $true
     }
 
+    if ($HiddenWindows) { $startParams.HiddenWindows = $true }
+    if ($LoopbackOnly) { $startParams.LoopbackOnly = $true }
+    if ($LogRoot) { $startParams.LogRoot = $LogRoot }
+
     Write-Host "Launching AbilityKit profile '$profileName'..." -ForegroundColor Cyan
     & $startScript @startParams
+    if (-not $?) { exit 1 }
 }

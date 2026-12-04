@@ -32,7 +32,7 @@ namespace AbilityKit.Game.Flow
                     resolveIdealFrameLimit: options.ResolveIdealFrameLimit,
                     inputDelayFrames: options.InputDelayFrames,
                     maxPredictionAheadFrames: options.EnableClientPrediction ? 30 : 0,
-                    minPredictionWindow: options.EnableClientPrediction ? 1 : 0,
+                    minPredictionWindow: options.EnableClientPrediction ? 4 : 0,
                     enableRollback: true,
                     rollbackHistoryFrames: PredictionRollbackHistoryFrames,
                     rollbackCaptureEveryNFrames: 1,

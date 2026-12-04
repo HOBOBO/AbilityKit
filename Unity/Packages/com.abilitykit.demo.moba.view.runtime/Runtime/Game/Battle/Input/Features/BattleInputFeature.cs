@@ -53,19 +53,7 @@ namespace AbilityKit.Game.Flow
             var identity = (IBattleInputSessionIdentityPort)_ctx;
             var playerId = BattleInputSessionIdentity.ResolvePlayerId(identity);
             var worldId = BattleInputSessionIdentity.ResolveWorldId(in plan);
-            var confirmedFrame = _ctx.LastFrame;
-            var predictedFrame = _ctx.LastFrame;
-            var prediction = _ctx.PredictionStats;
-            if (prediction != null &&
-                prediction.TryGetFrames(worldId, out var confirmed, out var predicted))
-            {
-                confirmedFrame = confirmed.Value;
-                predictedFrame = predicted.Value;
-            }
-            var inputObservedFrame = SessionSimRuntimeTuning.ResolveInputObservedFrame(
-                _ctx.LastFrame, confirmedFrame, predictedFrame, in plan,
-                _ctx.SettledFrames?.Receiver?.MaxReceivedFrame ?? 0);
-            var nextFrame = SessionSimRuntimeTuning.ResolveInputSubmitFrame(inputObservedFrame, in plan);
+            var nextFrame = BattleInputSubmitter.ResolveFrame(_ctx);
             InputTargetFrame = nextFrame;
             var inputRuntime = _ctx.InputRuntime;
             var submitter = new BattleInputSubmitter(inputRuntime, playerId, worldId);
@@ -97,7 +85,7 @@ namespace AbilityKit.Game.Flow
             {
                 var sequence = NextSkillInputSequence();
                 var skillCmd = BattleInputCommandFactory.CreateSkillSlot(
-                    nextFrame, playerId, keyboardSlot, ToPredictionKey(sequence), sequence,
+                    nextFrame, playerId, keyboardSlot, ResolvePredictionKey(sequence), sequence,
                     _ctx.GetActorEntityVersion(_ctx.LocalActorId), _ctx.ActionInterruptEpoch);
                 SubmitSkill(submitter, in skillCmd);
             }
@@ -106,7 +94,7 @@ namespace AbilityKit.Game.Flow
             {
                 var sequence = NextSkillInputSequence();
                 var skillCmd = BattleInputCommandFactory.CreateSkillSlot(
-                    nextFrame, playerId, hudSlot, ToPredictionKey(sequence), sequence,
+                    nextFrame, playerId, hudSlot, ResolvePredictionKey(sequence), sequence,
                     _ctx.GetActorEntityVersion(_ctx.LocalActorId), _ctx.ActionInterruptEpoch);
                 SubmitSkill(submitter, in skillCmd);
             }
@@ -124,7 +112,7 @@ namespace AbilityKit.Game.Flow
                     aimInput.AimDirX,
                     aimInput.AimDirY,
                     aimInput.AimDirZ,
-                    ToPredictionKey(sequence),
+                    ResolvePredictionKey(sequence),
                     sequence,
                     _ctx.GetActorEntityVersion(_ctx.LocalActorId),
                     _ctx.ActionInterruptEpoch);
@@ -133,6 +121,9 @@ namespace AbilityKit.Game.Flow
 
             inputRuntime.LocalInputQueue.Flush();
         }
+
+        private int ResolvePredictionKey(long sequence) =>
+            _ctx.Plan.UsesStateSyncAuthority ? 0 : ToPredictionKey(sequence);
 
         private void SubmitSkill(BattleInputSubmitter submitter, in PlayerInputCommand command)
         {

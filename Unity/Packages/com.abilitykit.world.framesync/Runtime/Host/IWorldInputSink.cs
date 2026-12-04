@@ -6,6 +6,19 @@ using AbilityKit.Ability.World.Services;
 namespace AbilityKit.Ability.Host
 {
     /// <summary>
+    /// 可选的预测后缀重演入口。原始输入用于重新评估模拟规则，原执行记录用于保持宿主准入决定。
+    /// 两份记录必须来自同一帧的本地历史，不得把新请求混入重演。
+    /// </summary>
+    public interface IWorldPredictedInputReplaySink
+    {
+        /// <summary>
+        /// 重演原始预测输入并返回本次实际执行项；不得按当前宿主开关重新授予历史请求能力。
+        /// </summary>
+        PlayerInputCommand[] ExecutePredictedReplay(FrameIndex frame, IReadOnlyList<PlayerInputCommand> originalInputs,
+            IReadOnlyList<PlayerInputCommand> previouslyExecutedInputs);
+    }
+
+    /// <summary>
     /// 已结算输入流的可选执行端，只有实际执行的输入才参与预测对比。
     /// </summary>
     public interface IWorldSettledInputSink : IWorldClientInputSink

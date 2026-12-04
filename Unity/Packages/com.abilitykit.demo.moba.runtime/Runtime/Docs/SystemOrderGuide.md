@@ -94,8 +94,20 @@ due delay 在 Area Spawn 后采集并标记，只处理本轮开始已存在的�
 `MobaMotionLocomotionInputSystem` 继续在 `MotionLocomotionInput` 的 Execute 阶段更新普通移动，
 由 `MobaLocomotionRuntimeService` 持有来源和实体版本/Pipeline 关联；服务不另行调度。
 正常帧取样属性与 CanMove，空组及旧关联清扫仅撤销服务自己持有的来源。
-联合生命周期 v7 只恢复已批准的同实例混合来源值和次序，静默重绑不执行输入 System，
-下一帧仍按原顺序推进。删除重建、Path/CollisionDash 及其它未知来源不在该范围内。
+联合生命周期当前为 v12，普通移动槽位、受管来源值与完整次序分别归原领域保存；静默重绑
+不执行输入 System，下一帧仍按原顺序推进。旧载荷拒绝，Actor/Pipeline 重建不在此合同内。
+
+同会话、同代存活 Motion Continuous 支持 FixedDelta 和 CollisionDash；后者复用 FixedDelta
+精确值 codec，并保存命中认领位，核对原 owner 和冻结回调。已结束或缺失来源仍拒绝。
+Motion 在正常创建时从世界 `IFrameTime` 冻结 `BornFrame`；该值为零的手动对象可按同实例
+合同恢复，但不能据此证明是预测新增对象。目标名单之外的活动 Motion 仅在出生晚于目标帧、
+分配器区间、执行来源身份、Actor 名单和当前绑定均通过预检时静默撤下。来源上下文可早于
+运动出生，须匹配目标中存活身份；来源视图的下游 Parent 与节点上游 Parent 按各自语义核对。
+
+恢复不执行正常 Activate/End/命中，不补历史通知；局部提交失败恢复原实例、来源和顺序。
+Motion 与普通移动来源共用 Pipeline 身份索引及原值 codec，不按英雄或技能增加恢复分支。
+Path 使用其独立槽位合同与预测注册选项，未知来源不因此获得资格。状态同步继续按权威
+基线导入，不能用帧同步通过替代其技能/弹体验收。
 
 ## 固定量资源自动回复
 

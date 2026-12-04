@@ -561,37 +561,12 @@ namespace AbilityKit.Game.Test.UnitTest
 
         public void MoveScenarioActor(int actorId, MobaAcceptanceVector3Expectation position)
         {
-            var entity = AssertActorEntity(actorId);
-            var current = entity.hasTransform ? entity.transform.Value : Transform3.Identity;
-            entity.ReplaceTransform(new Transform3(ToVec3(position), current.Rotation, current.Scale));
+            MobaGmActorOperations.SetInitialPosition(AssertActorEntity(actorId), ToVec3(position));
         }
 
         public void SetScenarioActorAttribute(int actorId, string property, float value)
         {
-            var entity = AssertActorEntity(actorId);
-            var attrs = new MobaAttrs(entity);
-            if (string.Equals(property, "hp", StringComparison.OrdinalIgnoreCase))
-            {
-                attrs.Hp = value;
-                return;
-            }
-
-            if (string.Equals(property, "mana", StringComparison.OrdinalIgnoreCase))
-            {
-                attrs.Mana = value;
-                return;
-            }
-
-            if (string.Equals(property, "rage", StringComparison.OrdinalIgnoreCase))
-            {
-                attrs.Rage = value;
-                return;
-            }
-
-            Assert.IsFalse(string.IsNullOrEmpty(property), "set_attr requires property.");
-            var normalized = property.Replace(".", "_").Replace("-", "_");
-            Assert.IsTrue(Enum.TryParse(normalized, ignoreCase: true, out BattleAttributeType type) && type != BattleAttributeType.None, $"Unsupported set_attr property: {property}");
-            attrs.SetBase(type, value);
+            MobaGmActorOperations.SetInitialAttribute(AssertActorEntity(actorId), property, value);
         }
 
         public void AddScenarioBuff(int targetActorId, int buffId, int sourceActorId, int durationOverrideMs)

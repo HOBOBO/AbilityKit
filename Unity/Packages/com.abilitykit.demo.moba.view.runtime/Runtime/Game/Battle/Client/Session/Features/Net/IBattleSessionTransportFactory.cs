@@ -54,9 +54,11 @@ namespace AbilityKit.Game.Flow
                 BattleId = gateway.BattleId,
                 PublicRoomId = gateway.JoinRoomId,
                 UseFrameSyncInput = useFrameSyncInput,
+                FrameSyncTickRate = plan.World.TickRate,
                 UseFixedBaselineStateSync = !useFrameSyncInput &&
                     plan.RemoteSyncCapabilities?.Capabilities.MaximumSchemaVersion >= FixedBaselineStateSyncProtocol.SchemaVersion,
                 UseScopedStateSyncInput = useScopedInput,
+                UseStateSyncSkillRecovery = useScopedInput && gateway.UseStateSyncSkillRecovery,
                 ScopedInputPlayerId = localPlayerId,
                 ScopedInputWorldId = useScopedInput ? NetworkIdCodec.Numeric.Encode(new WorldId(plan.World.WorldId)) : 0
             });

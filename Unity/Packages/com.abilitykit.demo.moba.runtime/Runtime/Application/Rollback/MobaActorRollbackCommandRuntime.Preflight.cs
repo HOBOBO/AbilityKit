@@ -13,6 +13,24 @@ namespace AbilityKit.Demo.Moba.Rollback
     /// </summary>
     public sealed partial class MobaActorRollbackCommandRuntime
     {
+        /// <summary>
+        /// 只读列出拒绝对象的身份及现有逆命令证据，不改变撤销资格。
+        /// </summary>
+        internal string DescribeActorRollbackEvidence(int actorId)
+        {
+            var records = new List<string>();
+            for (var index = 0; index < Log.Count; index++)
+            {
+                var record = Log.GetRecord(index);
+                if (record.CommandType == DestroyCreatedActorCommand && ReadId(record.PayloadVersion, record.Payload).ActorId == actorId)
+                    records.Add($"birth:{record.Frame.Value}/{record.Order}/v{record.PayloadVersion}");
+                else if (record.CommandType == RestoreDestroyedActorCommand && ReadTombstone(record.PayloadVersion, record.Payload).ActorId == actorId)
+                    records.Add($"destroy:{record.Frame.Value}/{record.Order}/v{record.PayloadVersion}");
+            }
+            _actorKinds.TryGetValue(actorId, out var kind);
+            return $"version={_actors.GetEntityVersion(actorId)}, trackedKind={kind}, epoch={Log.Epoch}, nextOrder={Log.NextOrder}, commands=[{string.Join(",", records)}]";
+        }
+
         internal HashSet<int> ProjectLiveSummonDiscards(RollbackSnapshotPreflightContext context,
             IReadOnlyDictionary<int, int> targetVersions, MobaSummonService summons)
         {
@@ -57,29 +75,13 @@ namespace AbilityKit.Demo.Moba.Rollback
         {
             if (candidates.Count == 0) return;
             if (summons == null) throw new InvalidOperationException("Live summon rollback requires the summon source owner.");
-            var births = new Dictionary<int, RollbackCommandRecord>();
-            for (var index = Log.Count - 1; index >= 0; index--)
-            {
-                var record = Log.GetRecord(index);
-                if (checkpointOrder.HasValue && record.Order < checkpointOrder.Value) break;
-                if (!checkpointOrder.HasValue && record.Frame.Value <= frame.Value) continue;
-                if (record.CommandType == RestoreDestroyedActorCommand &&
-                    candidates.Contains(ReadTombstone(record.PayloadVersion, record.Payload).ActorId))
-                    throw new InvalidOperationException("A live summon cannot be discarded across a recorded destruction of that identity.");
-                if (record.CommandType != DestroyCreatedActorCommand) continue;
-                var id = ReadId(record.PayloadVersion, record.Payload).ActorId;
-                if (candidates.Contains(id) && (record.Frame.Value <= frame.Value || !births.TryAdd(id, record)))
-                    throw new InvalidOperationException($"Live summon {id} does not have a unique birth after the completed target frame.");
-            }
-
+            var births = ReadUniqueLiveBirths(frame, candidates, checkpointOrder);
             foreach (var id in candidates)
             {
-                ValidateRegistrationConsistency(id);
-                if (!births.TryGetValue(id, out var birth) || !_actors.TryGet(id, out var actor) ||
-                    !actor.hasActorId || actor.actorId.Value != id || !actor.hasSummonMeta ||
-                    !_actors.MatchesSummonBirth(id, actor, Log.Epoch, birth.Order) || !_actorKinds.TryGetValue(id, out var kind) ||
-                    kind != MobaEntityKind.Summon || ResolveKind(actor) != MobaEntityKind.Summon)
-                    throw new InvalidOperationException($"Live summon {id} is missing its rollback birth command or tracked identity.");
+                var birth = RequireLiveBirth(id, births, MobaEntityKind.Summon);
+                _actors.TryGet(id, out var actor);
+                if (!actor.hasSummonMeta)
+                    throw new InvalidOperationException($"Live summon {id} is missing its summon identity.");
                 var sourceId = summons.ValidateLiveRollbackBirth(actor, birth.Frame.Value);
                 _expiryBrains.ValidateCreatedActorBrainRollback(actor, retained: false);
                 if (target != null && (target.ActorIds.Contains(id) || target.Contexts.ContainsKey(sourceId) || Array.Exists(target.Retains, retain =>
@@ -88,10 +90,68 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
         }
 
+        /*
+         * 各领域共用 journal 出生和当前实体身份校验，领域关系仍由原所有者检查。
+         * 弹体还检查完整保留历史，拒绝借先销毁再复用的身份撤下当前对象。
+         */
+        internal Dictionary<int, RollbackCommandRecord> ValidateLiveProjectileBirths(FrameIndex frame,
+            ISet<int> candidates, byte[] commandPayload) =>
+            ValidateLiveActorBirths(frame, candidates, MobaEntityKind.Projectile, commandPayload);
+
+        /// <summary>
+        /// 共用唯一出生、当前实体代数与保留历史证明；领域关系仍由调用方的原所有者校验。
+        /// </summary>
+        internal Dictionary<int, RollbackCommandRecord> ValidateLiveActorBirths(FrameIndex frame,
+            ISet<int> candidates, MobaEntityKind kind, byte[] commandPayload = null)
+        {
+            long? order = null;
+            if (commandPayload != null)
+            {
+                StateProvider.ValidateImport(frame, commandPayload);
+                order = CommandJournalCheckpointCodec.Decode(commandPayload).NextOrder;
+            }
+            var births = ReadUniqueLiveBirths(frame, candidates, order, inspectRetainedHistory: true);
+            foreach (var id in candidates) RequireLiveBirth(id, births, kind);
+            return births;
+        }
+
+        private Dictionary<int, RollbackCommandRecord> ReadUniqueLiveBirths(FrameIndex frame, ISet<int> candidates,
+            long? checkpointOrder, bool inspectRetainedHistory = false)
+        {
+            var births = new Dictionary<int, RollbackCommandRecord>();
+            for (var index = Log.Count - 1; index >= 0; index--)
+            {
+                var record = Log.GetRecord(index);
+                if (!inspectRetainedHistory && checkpointOrder.HasValue && record.Order < checkpointOrder.Value) break;
+                if (!inspectRetainedHistory && !checkpointOrder.HasValue && record.Frame.Value <= frame.Value) continue;
+                if (record.CommandType == RestoreDestroyedActorCommand &&
+                    candidates.Contains(ReadTombstone(record.PayloadVersion, record.Payload).ActorId))
+                    throw new InvalidOperationException("A live actor cannot be discarded across a recorded destruction of that identity.");
+                if (record.CommandType != DestroyCreatedActorCommand) continue;
+                var id = ReadId(record.PayloadVersion, record.Payload).ActorId;
+                if (candidates.Contains(id) && (record.Frame.Value <= frame.Value ||
+                    checkpointOrder.HasValue && record.Order < checkpointOrder.Value || !births.TryAdd(id, record)))
+                    throw new InvalidOperationException($"Live actor {id} does not have a unique birth after the completed target frame.");
+            }
+            return births;
+        }
+
+        private RollbackCommandRecord RequireLiveBirth(int id, Dictionary<int, RollbackCommandRecord> births,
+            MobaEntityKind expectedKind)
+        {
+            ValidateRegistrationConsistency(id);
+            if (!births.TryGetValue(id, out var birth) || !_actors.TryGet(id, out var actor) ||
+                !actor.hasActorId || actor.actorId.Value != id ||
+                !_actors.MatchesActorBirth(id, actor, Log.Epoch, birth.Order) || !_actorKinds.TryGetValue(id, out var kind) ||
+                kind != expectedKind || ResolveKind(actor) != expectedKind)
+                throw new InvalidOperationException($"Live actor {id} is missing its rollback birth command or tracked identity.");
+            return birth;
+        }
+
         internal void ValidateSupportedActorRosterProjection(FrameIndex frame, byte[] commandPayload,
             int[] targetActorIds, IReadOnlyDictionary<int, int> targetVersions,
             ISet<int> targetProjectileIds, ISet<int> targetLauncherIds, ISet<int> targetRetainedIds = null,
-            ISet<int> liveSummonDiscards = null)
+            ISet<int> liveSummonDiscards = null, ISet<int> liveLauncherDiscards = null)
         {
             StateProvider.ValidateImport(frame, commandPayload);
             var checkpoint = CommandJournalCheckpointCodec.Decode(commandPayload);
@@ -115,7 +175,8 @@ namespace AbilityKit.Demo.Moba.Rollback
             foreach (var id in projected)
             {
                 ValidateRegistrationConsistency(id);
-                if (target.Contains(id) || liveSummonDiscards?.Contains(id) == true) continue;
+                if (target.Contains(id) || liveSummonDiscards?.Contains(id) == true ||
+                    liveLauncherDiscards?.Contains(id) == true) continue;
                 if (!_actorKinds.TryGetValue(id, out var kind) || kind != MobaEntityKind.Projectile ||
                     !_actors.TryGet(id, out var actor) || !actor.isFlyingProjectileTag ||
                     ResolveKind(actor) != MobaEntityKind.Projectile)
@@ -123,7 +184,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
 
             /*
-             * 仅目标弹体与 Launcher 可以重建，目标名单外的对象仍限定为飞行弹体。
+             * 目标之外仅允许已证明的召唤物、Launcher 与有限飞行弹体撤下。
              */
             for (var i = Log.Count - 1; i >= 0; i--)
             {

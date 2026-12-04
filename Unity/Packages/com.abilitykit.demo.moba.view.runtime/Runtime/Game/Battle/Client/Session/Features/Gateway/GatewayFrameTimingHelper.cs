@@ -71,12 +71,14 @@ namespace AbilityKit.Game.Flow
             return margin;
         }
 
-        public static int ResolveIdealFrameLimit(in GatewayFrameTimingInput input, double localNowSeconds)
+        public static int ResolveIdealFrameLimit(in GatewayFrameTimingInput input, double localNowSeconds,
+            int predictionClockAllowanceFrames = 0)
         {
             if (!IsReady(in input)) return 0;
 
             var idealRaw = ResolveIdealFrameRaw(in input, localNowSeconds);
             var margin = ResolveIdealFrameSafetyMarginFrames(in input);
+            margin -= Math.Min(margin, Math.Max(0, predictionClockAllowanceFrames));
             var limit = idealRaw - margin;
             if (limit < input.Anchor.StartFrame) limit = input.Anchor.StartFrame;
             return limit;

@@ -86,3 +86,29 @@ Unity 协议工作区将分组文档展开为独立类型。保存类型时只�
 ./tools/compile-protocol-catalogs.ps1 -Check
 ./tools/export-protocol-wire.ps1 -Projects shooter,moba -Check -Strict
 ```
+
+## 房间内部 StateSync 移动载体
+
+`WireRoomGatewayTypes.cs` 是房间内部 opaque wrapper 的声明源，`MemoryPack` 源生成器随
+Protocol.Room / Unity 编译生成序列化实现；这些内部载体不属于上述业务 YAML 目录导出闭包。
+修改声明后构建并运行版本布局与有界解码测试，禁止手改生成代码。
+
+schema 5 `WireStateSyncMovementPayload` 保持原布局，只表示既有无碰撞移动证明。
+schema 6 `WireStateSyncCollisionMovementPayload` 顺序为：0 固定基线 bytes、1 同次 movement proof、
+2 碰撞依赖 bytes。`WireStateSyncCollisionMovementCodec` 在分配前检查两个 section 长度
+（4 MiB / 256 KiB）及完整对象布局，拒绝截断与尾随。缺碰撞 section 不授予隔离移动资格，
+完整空障碍 section 则是合法值；权威状态导入仍按原固定基线流程处理。
+
+schema 7 `WireStateSyncSkillRecoveryPayload` 独立携带固定基线 bytes、同次技能输入终结证明、
+MOBA 技能恢复 bytes。声明源为 `WireStateSyncSkillRecoveryCodec.cs`，由同一 MemoryPack 源生成器生成；
+`WireStateSyncSkillRecoveryCodec` 在分配前核对 4 MiB 总载体与 512 KiB 技能 section 预算、布局和完整性。
+它不复用 movement proof 或帧同步确认帧。可选订阅 127 绑定连接/输入代际；未订阅客户端仍使用原载体。
+缺 section 不表示完整空名单；独立 MOBA 领域 section 内的显式空弹体名单才具有该含义。
+版本 5/6 的固定布局与版本 7 的限长/截断/尾随拒绝由现有 `MobaProtocolWireRoundTripTests` 验证。
+
+MOBA 碰撞 section v1 用 BinaryWriter 的小端标量：版本 int32、来源 Guid 的 16 bytes、
+revision int64、stableSinceTick int32、backend int32、cellSize float32、count int32（头 44 bytes）。
+每项保存 colliderId、layer、shapeType 三个 int32、position/rotation/scale 共 10 个 float32，
+再依类型保存局部 Sphere(center/radius)、Aabb(min/max)、Capsule(a/b/radius) 或 OBB(center/rotation/halfExtents)。
+上限为 2048 项、ID 16384、256 KiB；形状仅 World 层、ID 严格递增，有限值、几何与 Grid 重建预算
+由 `MobaMovementCollisionBaseline` 预检。来源修订不替代快照 ID、输入终结或帧同步确认。

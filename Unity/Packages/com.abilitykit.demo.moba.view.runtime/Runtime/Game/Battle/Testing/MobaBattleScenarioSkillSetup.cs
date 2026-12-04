@@ -16,21 +16,9 @@ namespace AbilityKit.Game.Battle.Testing
         public static void Apply(MobaConfigDatabase configs, MobaActorRegistry registry,
             int actorId, string actorAlias, int slot, int level)
         {
-            var location = $"角色={actorAlias}，槽位={slot}，等级={level}";
-            if (!registry.TryGet(actorId, out var actor) || actor == null || !actor.hasSkillLoadout)
-                throw new InvalidOperationException($"初始技能等级设置失败：角色没有技能装配（{location}）。");
-
-            var skill = SkillRuntimeSlots.Find(actor.skillLoadout.ActiveSkills, slot);
-            if (skill == null || skill.SkillId <= 0)
-                throw new InvalidOperationException($"初始技能等级设置失败：技能槽位不存在（{location}）。");
-            if (level <= 0)
-                throw new InvalidOperationException($"初始技能等级设置失败：等级必须大于零（{location}）。");
-            if (!ResolvedSkillCastConfiguration.TryResolve(configs, skill.SkillId, level, out var resolved, out var error))
-                throw new InvalidOperationException($"初始技能等级设置失败（{location}）：{error}");
-            if (level != 1 && !resolved.HasLevelConfiguration)
-                throw new InvalidOperationException($"初始技能等级设置失败：无等级表的技能仅支持一级（{location}）。");
-
-            skill.Level = level;
+            if (!registry.TryGet(actorId, out var actor) || actor == null)
+                throw new InvalidOperationException($"初始技能等级设置失败：角色不存在（角色={actorAlias}）。");
+            MobaGmActorOperations.SetInitialSkillLevel(configs, actor, slot, level);
         }
     }
 }

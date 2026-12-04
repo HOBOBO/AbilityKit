@@ -148,6 +148,15 @@ public sealed class MobaCharacterHfsmGatewayPayloadTests
             var good = new GatewayStateSyncSnapshot(1, 2, 0, true,
                 Array.Empty<GatewayStateSyncActorSnapshot>(), schemaVersion: 2,
                 payloadOpCode: MobaCharacterHfsmRollbackProvider.DefaultKey, payload: bytes);
+            var preview = new MobaActorRegistry();
+            var resolutions = 0;
+            Assert.True(CharacterHfsmGatewayStateImporter.TryApply(in good, preview, definition,
+                validateDefinition: actorId => { Assert.Equal(17, actorId); resolutions++; return definition; }));
+            Assert.Equal(1, resolutions);
+            Assert.False(preview.TryGet(17, out _));
+            Assert.Equal(3, actor.characterHfsm.Runtime.Frame);
+            Assert.Throws<System.InvalidOperationException>(() => CharacterHfsmGatewayStateImporter.TryApply(
+                in good, preview, definition, validateDefinition: _ => null));
             Assert.True(CharacterHfsmGatewayStateImporter.TryApply(in good, actors, definition));
             Assert.Equal(2, actor.characterHfsm.Runtime.Frame);
             Assert.Equal("life/alive/action/casting", actor.characterHfsm.Runtime.Action.Path);

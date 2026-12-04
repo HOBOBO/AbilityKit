@@ -237,8 +237,12 @@ namespace AbilityKit.Demo.Moba.Systems
                 "MobaAuthorityFrameService or IFrameTime",
                 $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
 
-            if (_authority != null) return _authority.PredictedFrame.Value;
-            return _time.Frame.Value;
+            /*
+             * 结算输入重演时，驱动进度要等完整帧提交才更新。
+             * 保留锚点属于当前模拟帧，必须读取已对齐的世界时钟。
+             */
+            if (_time != null) return _time.Frame.Value;
+            return _authority.PredictedFrame.Value;
         }
 
     }

@@ -15,6 +15,19 @@ namespace AbilityKit.Game.Flow
             return Create(frame, playerId, MobaOpCodes.Input.Move, MobaMoveCodec.Serialize(dx, dz));
         }
 
+        /// <summary>
+        /// 构建位置 GM 请求；实际准入与领域校验由执行宿主决定。
+        /// </summary>
+        public static PlayerInputCommand CreateDebugSetPosition(int frame, PlayerId player, Vec3 position) =>
+            Create(frame, player, MobaOpCodes.Input.DebugSetPosition,
+                MobaGmInputCodec.SerializePosition(position.X, position.Y, position.Z));
+
+        /// <summary>
+        /// 构建当前资源 GM 请求，数值为 Q32.32 原始值。
+        /// </summary>
+        public static PlayerInputCommand CreateDebugSetResource(int frame, PlayerId player, MobaGmResource resource, long raw) =>
+            Create(frame, player, MobaOpCodes.Input.DebugSetResource, MobaGmInputCodec.SerializeResource(resource, raw));
+
         public static PlayerInputCommand CreateSkillSlot(
             int frame,
             PlayerId playerId,

@@ -115,6 +115,20 @@ namespace AbilityKit.Game.Flow
             return true;
         }
 
+        /// <summary>
+        /// 完整权威名单明确解除本地绑定时，移除旧技能模板、待提交瞄准和冷却显示。
+        /// </summary>
+        internal void ClearSkillBinding()
+        {
+            _templateBinder.ClearSpecs();
+            _skillLevels.Clear();
+            _inputEvents.ResetHudAim();
+            _inputEvents.SetSkillSpecs(_templateBinder.SkillSpecs);
+            ClearMissingSkillStates(null);
+            ClearPresentationCues();
+            EnsureSkillButtons(System.Array.Empty<int>());
+        }
+
         public bool ApplySkillStates(SkillStateData[] entries, int localActorId)
         {
             if (_inputUi == null) return false;

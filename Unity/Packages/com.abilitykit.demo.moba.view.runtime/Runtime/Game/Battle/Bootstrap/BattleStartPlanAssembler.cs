@@ -120,6 +120,8 @@ namespace AbilityKit.Game.Flow
                     idealFrameSafetyMaxMarginFrames: gateway != null ? gateway.IdealFrameSafetyMaxMarginFrames : 30)
                 .WithLaunchSpec(in launchSpec)
                 .WithTraceDiagnostics(config.EnableTraceDiagnostics)
+                .WithGmTools(config.EnableGmTools)
+                .WithWorldModules(config.AdditionalWorldModules)
                 .ToOptions();
         }
 

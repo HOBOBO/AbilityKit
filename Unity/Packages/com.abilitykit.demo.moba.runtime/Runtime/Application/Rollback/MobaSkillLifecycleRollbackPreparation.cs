@@ -41,6 +41,8 @@ namespace AbilityKit.Demo.Moba.Rollback
         private readonly IProjectileService _projectiles;
         private readonly MobaProjectileService _projectileService;
         private readonly MobaSummonService _summons;
+        private readonly MobaAuthorityFrameService _authorityFrames;
+        private readonly IFrameTime _frameTime;
 
         public MobaSkillLifecycleRollbackPreparation(IWorld world, MobaOwnerBlackboardRollbackProvider owners)
             : this(world, owners, false) { }
@@ -50,6 +52,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             if (world?.Services == null) throw new ArgumentNullException(nameof(world));
             _owners = owners ?? throw new ArgumentNullException(nameof(owners));
             var services = world.Services;
+            _frameTime = services.Resolve<IFrameTime>();
             _areas = services.Resolve<MobaAreaRuntimeService>();
             _actors = services.Resolve<MobaActorRegistry>();
             services.TryResolve(out _entities);
@@ -62,6 +65,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             services.TryResolve(out _projectiles);
             services.TryResolve(out _projectileService);
             services.TryResolve(out _summons);
+            services.TryResolve(out _authorityFrames);
             _contexts = services.Resolve<MobaRuntimeContextService>();
             _skills = services.Resolve<MobaSkillCastRuntimeService>();
             _pipelines = services.Resolve<SkillCastCoordinator>();
@@ -114,14 +118,17 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public MobaSkillLifecycleRestorePlan Prepare(FrameIndex frame, byte[] payload) => PrepareCore(frame, payload, null, out _);
 
-        internal void PrepareSnapshot(RollbackSnapshotPreflightContext context, byte[] payload)
+        internal MobaSkillLifecycleRestorePlan PrepareAfterActorCommands(FrameIndex frame, byte[] payload) =>
+            PrepareCore(frame, payload, null, out _, allowRetractedLaunchers: true);
+
+        internal MobaSkillLifecycleSnapshotIndex PrepareSnapshot(RollbackSnapshotPreflightContext context, byte[] payload)
         {
             var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(payload);
-            MobaSkillLifecycleCheckpointCodec.ReadSections(checkpoint);
+            var targetState = MobaSkillLifecycleSnapshotIndex.Read(context.Frame, checkpoint);
             if (!context.TryGetPayload(MobaEntitasEntityRollbackProvider.DefaultKey, out var entityPayload))
             {
-                Prepare(context.Frame, payload);
-                return;
+                PrepareCore(context.Frame, payload, null, out _, targetState);
+                return targetState;
             }
 
             /*
@@ -176,7 +183,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                     throw new InvalidOperationException("Lifecycle missing target actor is not a supported flying projectile or ProjectileLauncher or retained summon.");
             }
 
-            ValidateLauncherSnapshot(context, checkpoint, summaries, targetLaunchers);
+            ValidateLauncherSnapshot(context, targetState, summaries, targetLaunchers);
 
             var live = new List<int>(_actors.CopyActorIdsInOrder());
             var sameRoster = live.Count == checkpoint.ActorIds.Length;
@@ -184,8 +191,8 @@ namespace AbilityKit.Demo.Moba.Rollback
                 sameRoster = live[i] == checkpoint.ActorIds[i];
             if (sameRoster)
             {
-                Prepare(context.Frame, payload);
-                return;
+                PrepareCore(context.Frame, payload, null, out _, targetState);
+                return targetState;
             }
             if (_entities == null || !_entities.TryGetActorRollbackCommands(out var commands))
                 throw new InvalidOperationException("Lifecycle actor roster projection requires the existing actor command runtime.");
@@ -193,30 +200,77 @@ namespace AbilityKit.Demo.Moba.Rollback
                 !ReferenceEquals(provider, commands.StateProvider))
                 throw new InvalidOperationException("Lifecycle projection requires the world's actor command provider.");
             var summonDiscards = commands.ProjectLiveSummonDiscards(context, versions, _summons);
+            var launcherDiscards = ValidateExtraLaunchers(context, targetState, commands);
             commands.ValidateSupportedActorRosterProjection(context.Frame,
                 context.RequirePayload(commands.StateProvider.Key).ToArray(), checkpoint.ActorIds, versions,
-                targetProjectiles, targetLaunchers, targetRetained, summonDiscards);
-            ValidateExtraProjectileRelations(live, target, context.Frame, summonDiscards);
-            PrepareCore(context.Frame, payload, checkpoint.ActorIds, out _);
+                targetProjectiles, targetLaunchers, targetRetained, summonDiscards, launcherDiscards);
+            var nonProjectiles = new HashSet<int>(summonDiscards);
+            nonProjectiles.UnionWith(launcherDiscards);
+            ValidateExtraProjectileRelations(live, target, context, nonProjectiles, commands, targetState);
+            PrepareCore(context.Frame, payload, checkpoint.ActorIds, out _, targetState);
+            return targetState;
         }
 
-        private void ValidateExtraProjectileRelations(List<int> live, HashSet<int> target, FrameIndex frame, ISet<int> summonDiscards)
+        private void ValidateExtraProjectileRelations(List<int> live, HashSet<int> target,
+            RollbackSnapshotPreflightContext context, ISet<int> summonDiscards,
+            MobaActorRollbackCommandRuntime commands, MobaSkillLifecycleSnapshotIndex targetState)
         {
+            var extras = new HashSet<int>();
             foreach (var id in live)
+                if (!target.Contains(id) && !summonDiscards.Contains(id)) extras.Add(id);
+            if (extras.Count == 0) return;
+            var frame = context.Frame;
+            var births = commands.ValidateLiveProjectileBirths(frame, extras,
+                context.RequirePayload(commands.StateProvider.Key).ToArray());
+            var targetPhysical = ProjectileRollbackProvider.ReadProjectileIds(
+                context.RequirePayload(ProjectileRollbackProvider.DefaultKey).ToArray());
+            var targetLinks = MobaProjectileLinkRollbackProvider.ReadLinkSnapshot(
+                context.RequirePayload(MobaProjectileLinkRollbackProvider.DefaultKey).ToArray());
+            var targetLinkedActors = new HashSet<int>();
+            var targetLinkedProjectiles = new HashSet<int>();
+            foreach (var link in targetLinks.Projectiles)
+            { targetLinkedActors.Add(link.ActorId); targetLinkedProjectiles.Add(link.ProjectileId); }
+            foreach (var link in targetLinks.Retired)
+            { targetLinkedActors.Add(link.ActorId); targetLinkedProjectiles.Add(link.ProjectileId); }
+            foreach (var link in targetLinks.Launchers) targetLinkedActors.Add(link.ActorId);
+            var targetRetainedProjectiles = new HashSet<long>();
+            foreach (var retain in targetState.Retains)
+                if (retain.ChildKind == (int)MobaSkillRuntimeChildKind.Projectile)
+                    targetRetainedProjectiles.Add(retain.ChildId);
+            foreach (var id in extras)
             {
-                if (target.Contains(id) || summonDiscards.Contains(id)) continue;
+                var born = births[id].Frame.Value;
                 if (_projectileLinks == null || _projectiles == null ||
                     !_projectileLinks.TryGetProjectileId(id, out var projectileId) ||
                     !_projectileLinks.TryGetActorId(projectileId, out var linkedActor) || linkedActor != id ||
-                    !_projectiles.TryGetRuntimeState(projectileId, out var physical) || physical.SpawnFrame <= frame.Value ||
+                    targetLinkedActors.Contains(id) || targetLinkedProjectiles.Contains(projectileId.Value) ||
+                    targetPhysical.Contains(projectileId.Value) || targetRetainedProjectiles.Contains(projectileId.Value) ||
                     !_projectileLinks.TryGetSource(projectileId, out var source) ||
+                    !source.IsValid || !_actors.TryGet(id, out var actor) || !actor.isFlyingProjectileTag ||
                     !_skills.ExecutionContextRegistry.TryGet(source.SourceContextId, out var node) ||
                     node.IsEnded || node.Kind != MobaExecutionKind.ProjectileLaunch ||
-                    node.SourceActorId != source.SourceActorId || physical.RootActorId != source.SourceActorId ||
-                    node.ConfigId != source.ProjectileConfigId ||
-                    node.RootContextId != source.RootContextId)
-                    throw new InvalidOperationException("Extra projectile has incomplete physical or execution source relationships.");
-                if (!source.SkillRuntimeHandle.IsValid) continue;
+                    node.CreatedFrame > born || _authorityFrames == null || born > _authorityFrames.PredictedFrame.Value ||
+                    node.SourceActorId != source.SourceActorId || node.ConfigId != source.ProjectileConfigId ||
+                    node.RootContextId != source.RootContextId || node.OwnerContextId != source.OwnerContextId ||
+                    !HasLiveProjectileContext(node.RootContextId) || !HasLiveProjectileContext(node.OwnerContextId) ||
+                    node.ParentContextId != 0 && !HasLiveProjectileContext(node.ParentContextId))
+                    throw new InvalidOperationException("Extra projectile has incomplete physical or execution source relationships. " +
+                        DescribeExtraProjectile(id, frame));
+                if (_projectiles.TryGetRuntimeState(projectileId, out var physical))
+                {
+                    if (physical.SpawnFrame != born || physical.RootActorId != source.SourceActorId)
+                        throw new InvalidOperationException("Extra active projectile does not match its journal birth or root actor.");
+                }
+                else ValidatePendingProjectileExit(actor, source, born);
+                if (!source.SkillRuntimeHandle.IsValid)
+                {
+                    if (_projectileLinks.TryGetRetain(projectileId, out _))
+                        throw new InvalidOperationException("Extra projectile without a runtime has an unexpected retain.");
+                    continue;
+                }
+                if (!_skills.TryGet(source.SkillRuntimeHandle, out var runtime) ||
+                    runtime.RootContextId != source.RootContextId)
+                    throw new InvalidOperationException("Extra projectile has no same-generation parent runtime.");
                 if (!_projectileLinks.TryGetRetain(projectileId, out var retain) ||
                     !retain.Runtime.Equals(source.SkillRuntimeHandle) ||
                     retain.Child.Kind != MobaSkillRuntimeChildKind.Projectile || retain.Child.ChildId != projectileId.Value ||
@@ -227,14 +281,64 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
         }
 
+        private bool HasLiveProjectileContext(long id) =>
+            _skills.ExecutionContextRegistry.TryGet(id, out _);
+
+        /*
+         * 仅证明目标中不存在的额外弹体仍在确认等待窗口，不重建无物理的目标壳。
+         * 正常退出、来源释放与通知都留给原 System；恢复只由逆命令和原 Provider 撤下。
+         */
+        private void ValidatePendingProjectileExit(global::ActorEntity actor, ProjectileSourceContext source, int born)
+        {
+            if (_authorityFrames == null || !_authorityFrames.TryGetFrames(out var confirmed, out var predicted) ||
+                !actor.hasActorDespawnRequest)
+                throw new InvalidOperationException("Extra exited projectile has no authority frames or despawn request.");
+            var request = actor.actorDespawnRequest;
+            if (request.RequestFrame < born || request.RequestFrame > predicted.Value ||
+                request.MinConfirmedFrame < request.RequestFrame || request.MinConfirmedFrame > predicted.Value ||
+                confirmed.Value >= request.MinConfirmedFrame ||
+                request.Reason != ActorDespawnReason.ProjectileExpired && request.Reason != ActorDespawnReason.ProjectileHitOrExit ||
+                request.SourceActorId != source.SourceActorId || request.SourceContextId != source.SourceContextId)
+                throw new InvalidOperationException("Extra exited projectile has an invalid pending-confirmation relationship.");
+        }
+
+        /// <summary>
+        /// 只读报告预检拒绝时的当前关系；诊断信息不作为恢复资格或历史状态。
+        /// </summary>
+        private string DescribeExtraProjectile(int actorId, FrameIndex frame)
+        {
+            var linked = _projectileLinks != null && _projectileLinks.TryGetProjectileId(actorId, out _);
+            if (!linked || _projectiles == null) return $"actor={actorId}, targetFrame={frame.Value}, linked={linked}, service={_projectiles != null}";
+            _projectileLinks.TryGetProjectileId(actorId, out var projectileId);
+            var physicalExists = _projectiles.TryGetRuntimeState(projectileId, out var physical);
+            var sourceExists = _projectileLinks.TryGetSource(projectileId, out var source);
+            var nodeExists = _skills.ExecutionContextRegistry.TryGet(source.SourceContextId, out var node);
+            var retainExists = _projectileLinks.TryGetRetain(projectileId, out var retain);
+            var retainMatches = retainExists && _skills.TryFindRetain(retain.Runtime, retain.Child, out var actualRetain) &&
+                actualRetain.Equals(retain) && actualRetain.Child.ContextId == retain.Child.ContextId &&
+                actualRetain.Child.ConfigId == retain.Child.ConfigId;
+            var reverseMatches = _projectileLinks.TryGetActorId(projectileId, out var reverseActor) && reverseActor == actorId;
+            _actors.TryGet(actorId, out var actor);
+            var request = actor?.hasActorDespawnRequest == true ? actor.actorDespawnRequest : null;
+            var journal = _entities != null && _entities.TryGetActorRollbackCommands(out var commands)
+                ? commands.DescribeActorRollbackEvidence(actorId) : "journal=missing";
+            return $"actor={actorId}, targetFrame={frame.Value}, projectile={projectileId.Value}, " +
+                $"physical={physicalExists}, spawn={(physicalExists ? physical.SpawnFrame : -1)}, reverseLink={reverseMatches}, source={sourceExists}, context={source.SourceContextId}, " +
+                $"node={nodeExists}, kind={node.Kind}, born={node.CreatedFrame}, ended={node.IsEnded}/{node.EndedFrame}, " +
+                $"runtime={source.SkillRuntimeHandle.RuntimeId}/{source.SkillRuntimeHandle.Generation}, retain={retainExists}/{retain.RetainId}, retainMatches={retainMatches}, " +
+                $"flying={actor?.isFlyingProjectileTag}, despawn={request != null}, request={request?.RequestFrame}/{request?.MinConfirmedFrame}/{request?.Reason}, " +
+                $"requestSource={request?.SourceActorId}/{request?.SourceContextId}, confirmed={_authorityFrames?.ConfirmedFrame.Value}, {journal}";
+        }
+
         private MobaSkillLifecycleRestorePlan PrepareCore(FrameIndex frame, byte[] payload, int[] projectedActors,
-            out SkillCastCoordinator.PreparedRunnerRollback pipelines)
+            out SkillCastCoordinator.PreparedRunnerRollback pipelines, MobaSkillLifecycleSnapshotIndex targetState = null,
+            bool allowRetractedLaunchers = false)
         {
             ValidateCurrentMotionSourceCoverage();
             _buffs.ValidateLocalLifecycleOwnership();
-            var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(payload);
-            var sections = MobaSkillLifecycleCheckpointCodec.ReadSections(checkpoint);
-            if (checkpoint.Frame != frame.Value) throw new InvalidOperationException("Lifecycle checkpoint frame differs from the requested frame.");
+            targetState ??= MobaSkillLifecycleSnapshotIndex.Read(frame, payload);
+            var checkpoint = targetState.Checkpoint;
+            var sections = targetState.Sections;
             var liveActors = projectedActors == null
                 ? new List<int>(_actors.CopyActorIdsInOrder()) : new List<int>(projectedActors);
             if (checkpoint.ActorIds.Length != liveActors.Count) throw new InvalidOperationException($"Lifecycle rollback requires the same actor roster. target=[{string.Join(",", checkpoint.ActorIds)}], live=[{string.Join(",", liveActors)}].");
@@ -244,23 +348,13 @@ namespace AbilityKit.Demo.Moba.Rollback
             if (projectedActors == null) _owners.ValidateImport(frame, sections["owner-blackboards"]);
             else _owners.ValidateImportForProjectedActors(sections["owner-blackboards"], projectedActors);
 
-            var execution = MobaSkillLifecycleCheckpointCodec.Decode<MobaExecutionRegistryCheckpoint>(sections["execution-contexts"]);
-            var nodes = ValidateExecutionContexts(execution, frame);
-            var local = MemoryPackSerializer.Deserialize<MobaSkillRuntimeLocalRollbackPayload>(sections["skill-runtime"]);
-            if (local.Version != 1 || local.RuntimeState == null || local.ExecutionContextNodes == null ||
-                local.ExecutionContextNextId != execution.NextContextId)
-                throw new InvalidOperationException("Skill and execution registry checkpoints differ.");
-            foreach (var node in local.ExecutionContextNodes)
-                if (!nodes.TryGetValue(node.ContextId, out var expected) ||
-                    !MemoryPackSerializer.Serialize(node).AsSpan().SequenceEqual(
-                        MemoryPackSerializer.Serialize(new MobaSkillExecutionContextRollbackEntry(expected))))
-                    throw new InvalidOperationException("Skill context section differs from the execution registry checkpoint.");
-            var skills = MemoryPackSerializer.Deserialize<MobaSkillRuntimeRollbackPayload>(local.RuntimeState);
-            ValidateSkills(skills, nodes, new HashSet<int>(checkpoint.ActorIds));
+            targetState.ValidateLiveExecution(_skills.ExecutionContextRegistry);
+            var nodes = targetState.Contexts;
+            var local = targetState.LocalSkills;
+            var skills = targetState.Skills;
             _skillProvider.ValidateRuntimeState(in skills);
-            ValidateLocalExecutionScope(local.ExecutionContextNodes, skills, nodes);
             var areas = MobaSkillLifecycleCheckpointCodec.Decode<MobaAreaRuntimeRollbackCheckpoint>(sections["areas"]);
-            ValidateAreas(areas, skills, nodes, new HashSet<int>(checkpoint.ActorIds), frame);
+            ValidateAreas(areas, targetState, frame);
             // Validate Blackboard slots and runtime value representation in isolation.
             new MobaSkillRuntimeRollbackProvider(new MobaSkillCastRuntimeService()).ImportState(frame, local.RuntimeState);
 
@@ -284,121 +378,19 @@ namespace AbilityKit.Demo.Moba.Rollback
 
             _modifiers.ValidateImport(frame, sections["trigger-modifiers"]);
             pipelines = _pipelines.PrepareRunnerRollbackState(sections["pipelines"]);
-            ValidateRunners(sections["pipelines"], skills, nodes);
-            PrepareTarget(frame, sections, staged, checkpoint.ActorIds);
+            ValidateRunners(sections["pipelines"], targetState);
+            PrepareTarget(frame, targetState, staged, checkpoint.ActorIds, allowRetractedLaunchers);
             return new MobaSkillLifecycleRestorePlan(payload, frame.Value, liveActors.Count,
                 skills.Runtimes?.Length ?? 0, metadata.Length, staged.Count);
         }
 
-        private Dictionary<long, MobaExecutionContextNode> ValidateExecutionContexts(MobaExecutionRegistryCheckpoint state, FrameIndex frame)
-        {
-            if (state.Version != 1 || state.Nodes == null || state.NextContextId < MobaExecutionContextRegistry.FirstExecutionContextId)
-                throw new InvalidOperationException("Invalid lifecycle execution registry checkpoint.");
-            _skills.ExecutionContextRegistry.ValidatePredictionRetraction(state.NextContextId);
-            var nodes = new Dictionary<long, MobaExecutionContextNode>();
-            foreach (var entry in MemoryPackSerializer.Deserialize<MobaSkillExecutionContextRollbackEntry[]>(state.Nodes)
-                ?? throw new InvalidOperationException("Execution nodes are missing."))
-            {
-                if (entry.ContextId < MobaExecutionContextRegistry.FirstExecutionContextId || entry.ContextId >= state.NextContextId ||
-                    entry.Kind <= 0 || entry.Kind > byte.MaxValue || !Enum.IsDefined(typeof(MobaExecutionKind), (MobaExecutionKind)entry.Kind) ||
-                    entry.CreatedFrame < 0 || entry.CreatedFrame > frame.Value || entry.EndedFrame < 0 ||
-                    entry.IsEnded && (entry.EndedFrame < entry.CreatedFrame || entry.EndedFrame > frame.Value) ||
-                    !entry.IsEnded && (entry.EndedFrame != 0 || entry.EndReason != 0) ||
-                    !nodes.TryAdd(entry.ContextId, entry.ToNode()))
-                    throw new InvalidOperationException($"Invalid or duplicate lifecycle execution node: id={entry.ContextId}, kind={entry.Kind}, created={entry.CreatedFrame}, ended={entry.EndedFrame}, checkpoint={frame.Value}.");
-                if (_skills.ExecutionContextRegistry.TryGet(entry.ContextId, out var live) &&
-                    !MobaExecutionContextRegistry.HasSameIdentity(live, entry.ToNode()))
-                    throw new InvalidOperationException("Lifecycle checkpoint changed a surviving execution identity.");
-            }
-            foreach (var node in nodes.Values)
-            {
-                if (node.ParentContextId == node.ContextId ||
-                    MobaExecutionContextRegistry.IsExecutionContextId(node.ParentContextId) &&
-                    (node.ParentContextId >= node.ContextId || !nodes.ContainsKey(node.ParentContextId)) ||
-                    MobaExecutionContextRegistry.IsExecutionContextId(node.RootContextId) && !nodes.ContainsKey(node.RootContextId) ||
-                    MobaExecutionContextRegistry.IsExecutionContextId(node.OwnerContextId) && !nodes.ContainsKey(node.OwnerContextId))
-                    throw new InvalidOperationException("Lifecycle execution topology has a missing or cyclic reference.");
-            }
-            return nodes;
-        }
-
-        private static void ValidateSkills(in MobaSkillRuntimeRollbackPayload state,
-            IReadOnlyDictionary<long, MobaExecutionContextNode> nodes, ISet<int> actors)
-        {
-            if (state.Version != MobaSkillRuntimeRollbackProvider.RuntimePayloadVersion ||
-                state.NextRuntimeId <= 0 || state.NextRetainId <= 0 || state.NextGeneration <= 0 ||
-                state.Runtimes == null || state.Retains == null)
-                throw new InvalidOperationException("Invalid lifecycle skill runtime state.");
-            var runtimes = new Dictionary<long, MobaSkillRuntimeRollbackEntry>();
-            var roots = new HashSet<long>();
-            var childCount = 0;
-            foreach (var runtime in state.Runtimes)
-            {
-                if (runtime.RuntimeId <= 0 || runtime.RuntimeId >= state.NextRuntimeId || runtime.Generation <= 0 ||
-                    runtime.Generation >= state.NextGeneration || runtime.SkillId <= 0 || runtime.SkillLevel <= 0 ||
-                    runtime.IsEnded || runtime.IsEnding || !Enum.IsDefined(typeof(SkillCastStage), runtime.Stage) ||
-                    !Enum.IsDefined(typeof(MobaSkillRuntimeEndReason), runtime.EndReason) ||
-                    !actors.Contains(runtime.CasterActorId) || runtime.TargetActorId > 0 && !actors.Contains(runtime.TargetActorId) ||
-                    !runtimes.TryAdd(runtime.RuntimeId, runtime) || !roots.Add(runtime.RootContextId) || runtime.Children == null ||
-                    !nodes.TryGetValue(runtime.RootContextId, out var root) || root.Kind != MobaExecutionKind.SkillCast || root.ConfigId != runtime.SkillId)
-                    throw new InvalidOperationException("Invalid lifecycle skill identity, actor, or root context.");
-                var children = new HashSet<(int, long)>();
-                foreach (var child in runtime.Children)
-                {
-                    if (child.Kind == 0 || !Enum.IsDefined(typeof(MobaSkillRuntimeChildKind), child.Kind) || child.ChildId == 0 ||
-                        !children.Add((child.Kind, child.ChildId)) || child.ContextId != 0 &&
-                        (!nodes.TryGetValue(child.ContextId, out var node) || node.RootContextId != runtime.RootContextId ||
-                         !MobaSkillRuntimeRollbackProvider.MatchesChild(node, child)))
-                        throw new InvalidOperationException("Invalid lifecycle skill child context.");
-                    childCount++;
-                }
-            }
-            var retainIds = new HashSet<long>();
-            var retainedChildren = new HashSet<(long, int, long)>();
-            foreach (var retain in state.Retains)
-            {
-                if (retain.RetainId <= 0 || retain.RetainId >= state.NextRetainId || !retainIds.Add(retain.RetainId) ||
-                    !runtimes.TryGetValue(retain.RuntimeId, out var runtime) || runtime.Generation != retain.Generation ||
-                    runtime.RootContextId != retain.RootContextId || !retainedChildren.Add((retain.RuntimeId, retain.ChildKind, retain.ChildId)))
-                    throw new InvalidOperationException("Invalid lifecycle parent runtime or retain identity.");
-                var found = false;
-                foreach (var child in runtime.Children)
-                    if (child.Kind == retain.ChildKind && child.ChildId == retain.ChildId &&
-                        child.ContextId == retain.ChildContextId && child.ConfigId == retain.ChildConfigId) found = true;
-                if (!found) throw new InvalidOperationException("Lifecycle retain has no matching target child.");
-            }
-            if (childCount != state.Retains.Length) throw new InvalidOperationException("Lifecycle children and retains are not one to one.");
-        }
-
-        private static void ValidateLocalExecutionScope(MobaSkillExecutionContextRollbackEntry[] entries,
-            in MobaSkillRuntimeRollbackPayload skills, IReadOnlyDictionary<long, MobaExecutionContextNode> nodes)
-        {
-            var expected = new HashSet<long>();
-            var roots = new HashSet<long>();
-            foreach (var runtime in skills.Runtimes)
-            {
-                roots.Add(runtime.RootContextId);
-                expected.Add(runtime.RootContextId);
-                foreach (var child in runtime.Children)
-                    if (child.ContextId != 0) expected.Add(child.ContextId);
-            }
-            foreach (var node in nodes.Values)
-                if (node.Kind == MobaExecutionKind.SkillPhase && roots.Contains(node.RootContextId))
-                    expected.Add(node.ContextId);
-            foreach (var entry in entries)
-                if (!expected.Remove(entry.ContextId))
-                    throw new InvalidOperationException("Duplicate or unrelated local skill execution context.");
-            if (expected.Count != 0)
-                throw new InvalidOperationException("Local skill section omits target execution contexts.");
-        }
-
         private static void ValidateAreas(
             MobaAreaRuntimeRollbackCheckpoint state,
-            in MobaSkillRuntimeRollbackPayload skills,
-            IReadOnlyDictionary<long, MobaExecutionContextNode> nodes,
-            ISet<int> actors,
-            FrameIndex frame)
+            MobaSkillLifecycleSnapshotIndex target, FrameIndex frame)
         {
+            var skills = target.Skills;
+            var nodes = target.Contexts;
+            var actors = target.ActorIds;
             if (state == null || state.Version != 1 || state.Areas == null || state.DelayedAreaIds == null)
                 throw new InvalidOperationException("Invalid lifecycle Area checkpoint.");
 
@@ -430,19 +422,11 @@ namespace AbilityKit.Demo.Moba.Rollback
                     area.SkillRuntimeRootContextId != area.RootContextId)
                     throw new InvalidOperationException("Lifecycle Area SkillRuntime handle is incomplete or mismatched.");
 
-                var found = false;
-                foreach (var retain in skills.Retains)
-                {
-                    if (retain.RuntimeId != area.SkillRuntimeId || retain.Generation != area.SkillRuntimeGeneration ||
-                        retain.RootContextId != area.SkillRuntimeRootContextId ||
-                        retain.ChildKind != (int)MobaSkillRuntimeChildKind.Area || retain.ChildId != area.AreaId ||
-                        retain.ChildContextId != area.SourceContextId || retain.ChildConfigId != area.TemplateId)
-                        continue;
-                    found = true;
-                    matchedAreaRetains.Add(retain.RetainId);
-                    break;
-                }
-                if (!found) throw new InvalidOperationException("Lifecycle Area has no exact target SkillRuntime retain.");
+                var handle = new MobaSkillCastRuntimeHandle(area.SkillRuntimeId,
+                    area.SkillRuntimeGeneration, area.SkillRuntimeRootContextId);
+                var retain = target.RequireOwnedChild(in handle, MobaSkillRuntimeChildKind.Area,
+                    area.AreaId, area.SourceContextId, area.TemplateId);
+                matchedAreaRetains.Add(retain.RetainId);
             }
 
             var delayed = new HashSet<int>();
@@ -457,18 +441,16 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
-        private static void ValidateRunners(byte[] payload, in MobaSkillRuntimeRollbackPayload skills,
-            IReadOnlyDictionary<long, MobaExecutionContextNode> nodes)
+        private static void ValidateRunners(byte[] payload, MobaSkillLifecycleSnapshotIndex target)
         {
+            var nodes = target.Contexts;
             var runners = SkillRunnerRollbackCodec.Deserialize(payload);
             foreach (var runner in runners.Entries)
             {
-                var found = false;
-                foreach (var runtime in skills.Runtimes)
-                    if (runtime.RuntimeId == runner.RuntimeId && runtime.Generation == runner.RuntimeGeneration &&
-                        runtime.RootContextId == runner.RootContextId && runtime.CasterActorId == runner.ActorId &&
-                        runtime.SkillId == runner.SkillId && runtime.Sequence == runner.Sequence) found = true;
-                if (!found || runner.PhaseContextId != 0 &&
+                var handle = new MobaSkillCastRuntimeHandle(runner.RuntimeId, runner.RuntimeGeneration, runner.RootContextId);
+                var runtime = target.RequireRuntime(in handle);
+                if (runtime.CasterActorId != runner.ActorId || runtime.SkillId != runner.SkillId ||
+                    runtime.Sequence != runner.Sequence || runner.PhaseContextId != 0 &&
                     (!nodes.TryGetValue(runner.PhaseContextId, out var phase) || phase.IsEnded ||
                      phase.Kind != MobaExecutionKind.SkillPhase || phase.RootContextId != runner.RootContextId))
                     throw new InvalidOperationException("Lifecycle runner parent runtime or phase context is missing.");

@@ -63,6 +63,7 @@
 
 | 脚本 | 用途 |
 |------|------|
+| [`run_moba_multiprocess_smoke.ps1`](../Server/Orleans/tools/run_moba_multiprocess_smoke.ps1) | 独立 Orleans 服务器与真实 TCP 客户端预测回滚验收，支持运行中双向延迟/抖动调参；参数与覆盖边界见 [Orleans 使用说明](../Server/Orleans/README.md#MOBA-真实连接预测回滚与网络调参) |
 | [`run_moba_training_rollout.py`](run_moba_training_rollout.py) | 纯 .NET MOBA 1v1 的 Python 采样，见下方训练管道 |
 | [`train_moba_policy.py`](train_moba_policy.py) | 训练轻量策略选择器，并在留出对局对照随机和脚本策略 |
 | [`run_moba_unity_headless_multiplayer.ps1`](run_moba_unity_headless_multiplayer.ps1) | MOBA Unity 无头双实例冒烟，不替代 `moba-smoke` / `moba-multiprocess` 的服务端验证 |

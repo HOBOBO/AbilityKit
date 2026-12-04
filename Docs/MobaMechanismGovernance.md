@@ -1,5 +1,23 @@
 # MOBA 机制准入与实现约束
 
+2026-12-03 用户回复“确认按上述方案进行实现”，批准 [状态同步技能联网 N1](../plans/MobaStateSyncProjectileDecision.2026-11-25.md#n1技能恢复数据接入本地真实网络2026-12-03-已确认)：可选、同次提交的技能恢复 section，首批仅既有受限零/单枚无命中直线弹体；复用候选会话、领域所有者及恢复计划。本批已完成真实本地 TCP 延迟矩阵/热调、Unity 与共享 FrameSync 回归，范围和证据在决策中分列。不自动扩大活动 Motion/Buff/Trigger、首次命中或任意英雄恢复资格。
+
+2026-12-02 用户回复“确认按该方案实施”，批准 [联网 HUD D5](../plans/MobaScenarioGmCommandsDecision.2026-12-02.md#8-联网战斗-hud-增量方案已确认实施中)：正式 GM 3034 仅重置 Active/Ultimate/ParallelActive 自身冷却，复用原经济状态和回滚；客户端工具与默认关闭的服务器授权分离，联网切英雄首批仅 StateSync，FrameSync 不授 Lifecycle。后续用户回复“确认按通用基线的方案，然后逐步跑通状态同步流程”，批准 [D6 通用玩家/技能基线 §9.2–9.4](../plans/MobaScenarioGmCommandsDecision.2026-12-02.md#9-d6statesync-玩家绑定与技能状态的可恢复基线已确认实施中)。实现使用普通完整玩家绑定和 SkillState，沿原准入、世界/HFSM 导入、Tick 提交及 HUD 消费；不增加 GM 专用同步链、不扩大 FrameSync 生命周期恢复资格。D5 历史缺口与 D6 当前逐项验收在决策文档分列，不能由服务端命令成功推断 Unity HUD 或全技能预测已通过。
+
+2026-12-02 用户要求继续活动 Trigger 联网重演。本批在既有 T1 范围内补齐显式 Timed/Periodic 测试装配和真实 TCP 三方逐帧证据，并修复宿主脚本 UTF-8 编码兼容性；同构建六组 6/6、恢复失败 0。未改变生产技能或恢复资格，生产延迟上下文、External/Interrupt 联网及规模等限制仍保留，见 [T1 后续验收 §5.1](../plans/MobaPredictionCoreStateExecutionProposal.2026-11-19.md#51-活动-scheduler-真实-tcp-重演2026-12-02)。下述 D13 的活动 Trigger 缺口是其当批证据边界。
+
+2026-12-02 用户回复“确认上述的实施方案”，批准 [D13 预测新增 Launcher 撤下](../plans/MobaCompletedLauncherRollbackDecision.2026-12-01.md#84-d13-预测后新增-launcher-撤下方案已实施局部验收通过)：仅为现有 Linear 发射器与 Repeat 序列组合，复用 Actor 同代出生锚点、原 journal、目标索引及完整 Launcher/schedule/source/runtime/retain 证明。各原 Provider 静默恢复，不调用正常结束、不新增历史账本或英雄分支；目标仍依赖的子项、未知策略及任意 Continuous 重建仍拒绝。已完成该范围实施：新增 24 条合同、完整回滚门禁与同构建 28/28 真实 TCP 矩阵通过；自然 smoke 前置失败、活动 Trigger 联网重演及规模/平台缺口仍保留，具体证据和边界见该决策。
+
+2026-12-02 用户确认 [GM 共用方案 D1–D4](../plans/MobaScenarioGmCommandsDecision.2026-12-02.md)，并明确要求 GM 为可选能力、尽可能由框架提供接口。批准通用输入能力准入策略与宿主开关、MOBA 类型化位置/当前资源命令、已有英雄替换事务复用及各示例入口收敛；权威结算与历史重演不由当前开关重新裁决。帧同步和状态同步分别适配时钟与恢复，不新增跨英雄替换的角色重建资格。
+
+该首批已实现并经本地两链验证；接入与限制分别见 [框架输入策略](../Unity/Packages/com.abilitykit.world.framesync/Documentation~/README.md#可选输入能力与历史重演) 和 [MOBA GM 合同](../Unity/Packages/com.abilitykit.demo.moba.runtime/Documentation~/Usage.md#可选-gm-输入)，验收范围归上述决策第 7 节。没有策略时默认拒绝受限请求；统一入口不授予额外生命周期恢复资格。
+
+2026-12-02 用户随后回复“确认按上述方案进行实现”，批准 [D12 有限弹体撤下方案 §8.3](../plans/MobaCompletedLauncherRollbackDecision.2026-12-01.md#83-d12-证据与已批准的有限方案)：仅针对目标缺席、预测后出生、已退出物理且等待确认删除的额外弹体。复用原 Actor 出生身份锚点、journal 结构投影及领域 source/runtime/retain 校验，各原 Provider 静默恢复，不新增历史日志或正常退出调用。目标检查点保留无物理弹体壳、实际确认销毁后的重建、缺失来源及未知策略仍不在批准范围。
+
+2026-12-02 用户回复“确认按上述方案进行实现”，批准 [技能预览联机扩展方案第 8 节](../plans/MobaCompletedLauncherRollbackDecision.2026-12-01.md#8-技能预览联机扩展边界2026-12-02) 的 D10 同代存活 CollisionDash 精确恢复、D11 具备完整出生/来源/所有权证明的预测新增 Motion 静默撤下，以及本地测试宿主重复英雄规则。复用原 FixedDelta codec、目标名单、来源分配器、Pipeline 次序和局部补偿；不补历史命中或普通 End，不新增撤销日志。旧版联合生命周期载荷拒绝，缺失/结束来源重建仍不获准。D12 仅继续查证额外弹体状态，本次未批准其撤销范围扩展。
+
+2026-12-01 用户回复「按建议的方式进行处理」并要求抽取既有重复回滚逻辑，批准 [Launcher D9 修订方案](../plans/MobaCompletedLauncherRollbackDecision.2026-12-01.md) 的有限范围：内置 Linear/Repeat 无控制器但 Launcher 合法存留时，复用组件、完整 schedule/物理弹体、来源和父 runtime/retain 证明资格，只恢复对象和值关系，不重建控制器、不补历史通知。没有新增完成账本或载荷字段。执行拓扑、runtime/代际、child/retain 的纯目标校验统一到已有 SnapshotIndex，Actor 组件摘要索引归原 Provider；各领域的结构门禁、同会话限制与局部补偿保留，不引入跨 Provider 放行缓存。该批准不涵盖任意 Continuous、未知策略或 Motion 来源重建。实施验收范围见方案第 7 节。
+
 2026-11-28 用户回复「确认按这个范围实现」，批准通用英雄击杀/助攻归因作为金克丝「罪恶快感」首批。只从已结算的有效伤害及一次性死亡取得敌对英雄参与事实，按固定步进维护近期伤害窗口；死亡事件本身保持原语义，另发布一次每参与者的归因事件。被动配置用现有 Buff/Modifier 提供有限时长的增益。帧同步从 Gameplay 检查点静默恢复记录，不重发历史事件；状态同步仍以权威世界结算，不将参与记录混入角色表现快照。此批准不覆盖野怪、建筑、完整叠层或无源特效补造。
 
 2026-11-28 用户回复「按建议的下一批继续」，确认玩法 Counter 可选满层特效绑定：原层数 Cue 不变，`advance_gameplay_counter` 可配置 `ready_presentation_template_id`，当计数达到阈值时报告独立持久 Cue，降低到阈值以下时撤销。首个绑定为安妮嗜火。复用表现模板、角色跟随和现有活动 Cue 基线，不改叠层、消费、死亡重置或网络字段，不按英雄、技能或资源 ID 添加执行分支。

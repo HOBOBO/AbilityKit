@@ -36,6 +36,7 @@ public sealed class BattleStartPlanCopyTests
     {
         var source = BattleStartPlanBuilder
             .ForWorld("world-1", "battle", "client-1", "1", 30, 0)
+            .WithGmTools(true)
             .WithGateway(false, "127.0.0.1", 4000, 12, "old-token", "dev", "local",
                 false, false, "room-1", 110, 111, maxPlayers: 5)
             .Build();
@@ -56,6 +57,8 @@ public sealed class BattleStartPlanCopyTests
         {
             Assert.Equal(9, copy.ReliableEventCheckpoint.LastAcknowledgedSequence);
             Assert.Equal(5, copy.Gateway.MaxPlayers);
+            Assert.True(copy.World.EnableGmTools);
+            Assert.True(copy.WithTraceDiagnostics(true).World.EnableGmTools);
         }
         Assert.Equal("new-token", withToken.Gateway.SessionToken);
         Assert.Equal((ulong)42, withRoom.Gateway.NumericRoomId);

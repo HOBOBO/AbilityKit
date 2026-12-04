@@ -451,8 +451,9 @@ public sealed class MobaRollbackSnapshotSemanticPreflightTests
         var runtimeState = MemoryPackSerializer.Serialize(new MobaSkillRuntimeRollbackPayload(
             MobaSkillRuntimeRollbackProvider.RuntimePayloadVersion, 1, 1, 1, Array.Empty<MobaSkillRuntimeRollbackEntry>(),
             Array.Empty<MobaSkillRuntimeRetainRollbackEntry>()));
+        // These sources have no owning SkillRuntime: they belong only to the full execution registry.
         var local = new MobaSkillRuntimeLocalRollbackPayload(
-            1, runtimeState, new[] { node }, contextId + 1);
+            1, runtimeState, Array.Empty<MobaSkillExecutionContextRollbackEntry>(), contextId + 1);
         var checkpoint = new MobaSkillLifecycleCheckpoint
         {
             Format = MobaSkillLifecycleCheckpoint.FormatName,

@@ -29,11 +29,16 @@ namespace AbilityKit.Game.Battle
         public string BattleId { get; set; } = string.Empty;
         public string PublicRoomId { get; set; } = string.Empty;
         public bool UseFrameSyncInput { get; set; }
+        public int FrameSyncTickRate { get; set; } = 30;
         public bool UseFixedBaselineStateSync { get; set; }
         /// <summary>
         /// 仅在固定基线状态同步且双方已部署时启用，其余模式保留原入口。
         /// </summary>
         public bool UseScopedStateSyncInput { get; set; }
+        /// <summary>
+        /// 显式选择技能恢复订阅；仅声明接收能力，领域准入另行检查。
+        /// </summary>
+        public bool UseStateSyncSkillRecovery { get; set; }
         public ulong ScopedInputWorldId { get; set; }
         public uint ScopedInputPlayerId { get; set; }
         public Func<string>? GetReliableEventEpoch { get; set; }
@@ -51,6 +56,10 @@ namespace AbilityKit.Game.Battle
     /// </summary>
     public static class NetworkTransportOptionsFactory
     {
+        private const int FrameAlreadyProcessed = 3;
+        private const int FrameTooFarAhead = 4;
+        private const int MaxFutureLeadFrames = 120;
+
         public static NetworkTransportOptions Create(NetworkTransportOptionsFactoryOptions options)
         {
             if (options == null) throw new ArgumentNullException(nameof(options));
@@ -82,7 +91,7 @@ namespace AbilityKit.Game.Battle
             var session = new MultiplayerRoomSessionResult(
                 sessionToken, publicRoomId, battleId, roomId, playerId: 0u, roomSnapshot: default, subscribed: false);
 
-            return MultiplayerClientSession.BuildBattleOptions(
+            var transportOptions = MultiplayerClientSession.BuildBattleOptions(
                 in session,
                 host,
                 port,
@@ -114,7 +123,7 @@ namespace AbilityKit.Game.Battle
                             {
                                 var frameWire = WireCustomBinary.DeserializeSubmitFrameInputRes(payload);
                                 var retryAtAuthoritativeFrame = !frameWire.Accepted &&
-                                    (frameWire.ReasonCode == 3 || frameWire.ReasonCode == 4);
+                                    (frameWire.ReasonCode == FrameAlreadyProcessed || frameWire.ReasonCode == FrameTooFarAhead);
                                 return new NetworkSubmitInputResponse(
                                     frameWire.Accepted, frameWire.ServerFrame, frameWire.ReasonCode,
                                     retryAtAuthoritativeFrame, $"FrameInputReason({frameWire.ReasonCode})");
@@ -130,13 +139,27 @@ namespace AbilityKit.Game.Battle
                             idCodec.Encode);
                         if (scopedGeneration != Guid.Empty)
                             config.UseScopedStateSyncInput(scopedWorldId, scopedPlayerId, scopedGeneration,
-                                receivesMovementProof: true);
+                                receivesMovementProof: !options.UseStateSyncSkillRecovery, receivesSkillRecovery: options.UseStateSyncSkillRecovery);
                     }
 
                     config
                         .WithSnapshotDeserializer(payload =>
                         {
                             var wire = WireRoomGatewayBinary.Deserialize<WireStateSyncSnapshotPush>(payload);
+                            if (wire.SchemaVersion == WireStateSyncSkillRecoveryPayload.SchemaVersion)
+                            {
+                                if (scopedGeneration == Guid.Empty || !options.UseStateSyncSkillRecovery) return null;
+                                var skills = WireStateSyncSkillRecoveryCodec.Decode(wire.Payload);
+                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in skills, scopedGeneration,
+                                    scopedWorldId, scopedPlayerId);
+                            }
+                            if (wire.SchemaVersion == WireStateSyncCollisionMovementPayload.SchemaVersion)
+                            {
+                                if (scopedGeneration == Guid.Empty) return null;
+                                var collision = WireStateSyncCollisionMovementCodec.Decode(wire.Payload);
+                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in collision, scopedGeneration,
+                                    scopedWorldId, scopedPlayerId);
+                            }
                             if (wire.SchemaVersion == WireStateSyncMovementPayload.SchemaVersion)
                             {
                                 if (scopedGeneration == Guid.Empty || wire.Payload == null || wire.Payload.Length == 0)
@@ -151,7 +174,27 @@ namespace AbilityKit.Game.Battle
                         })
                         .WithReliableEventCursor(getReliableEventEpoch, getReliableEventLastAcknowledgedSequence);
                 });
+
+            if (useFrameSyncInput && options.FrameSyncTickRate > 0)
+            {
+                var tickRate = options.FrameSyncTickRate;
+                transportOptions.ResolveSubmitInputRetryFrameLead = (response, roundTrip) =>
+                    ResolveFrameSyncRetryLead(response.ReasonCode, roundTrip, tickRate, transportOptions.SubmitInputRetryFrameLead);
+            }
+            return transportOptions;
         }
 
+        private static int ResolveFrameSyncRetryLead(int reasonCode, TimeSpan roundTrip, int tickRate, int baseLead)
+        {
+            var minimum = Math.Max(1, Math.Min(baseLead, MaxFutureLeadFrames));
+            if (reasonCode != FrameAlreadyProcessed) return minimum;
+
+            /*
+             * 服务端帧号在第一次请求到达时采样。第一次回程加第二次去程近似一个往返；
+             * 保留原有提前帧作为余量，且不超过服务端输入窗口。
+             */
+            var flightFrames = Math.Ceiling(Math.Max(0d, roundTrip.TotalSeconds) * tickRate);
+            return (int)Math.Min(MaxFutureLeadFrames, minimum + flightFrames);
+        }
     }
 }

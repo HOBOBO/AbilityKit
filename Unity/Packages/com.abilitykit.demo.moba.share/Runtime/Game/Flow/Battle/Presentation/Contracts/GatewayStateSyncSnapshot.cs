@@ -32,9 +32,17 @@ namespace AbilityKit.Game.Battle.Agent
         /// </summary>
         public readonly byte[] ActorIndicatorBaseline, ShieldStateBaseline;
         /// <summary>
+        /// 经版本化载体解码的完整玩家和技能基线原文；缺失不能解释为空名单。
+        /// </summary>
+        public readonly byte[] PlayerSkillBaseline;
+        /// <summary>
         /// 同修订的主控移动证明；存在不表示世界已经提交。
         /// </summary>
         public readonly GatewayStateSyncMovementProof? MovementProof;
+        /// <summary>
+        /// 同修订的可选技能恢复值；存在不表示已经导入或具备预测资格。
+        /// </summary>
+        public readonly GatewayStateSyncSkillRecovery? SkillRecovery;
 
         public GatewayStateSyncSnapshot(
             ulong worldId,
@@ -56,7 +64,9 @@ namespace AbilityKit.Game.Battle.Agent
             byte[] presentationCueBaseline = null,
             byte[] actorIndicatorBaseline = null,
             byte[] shieldStateBaseline = null,
-            GatewayStateSyncMovementProof? movementProof = null)
+            GatewayStateSyncMovementProof? movementProof = null,
+            byte[] playerSkillBaseline = null,
+            GatewayStateSyncSkillRecovery? skillRecovery = null)
         {
             WorldId = worldId;
             Frame = frame;
@@ -77,7 +87,59 @@ namespace AbilityKit.Game.Battle.Agent
             PresentationCueBaseline = presentationCueBaseline;
             ActorIndicatorBaseline = actorIndicatorBaseline; ShieldStateBaseline = shieldStateBaseline;
             MovementProof = movementProof;
+            PlayerSkillBaseline = playerSkillBaseline;
+            SkillRecovery = skillRecovery;
         }
+    }
+
+    /// <summary>
+    /// 与同次提交绑定的技能恢复信封。领域原文保存独立副本，缺席与完整空名单不同。
+    /// </summary>
+    public readonly struct GatewayStateSyncSkillRecovery
+    {
+        /// <summary>
+        /// 输入生产者与固定基线流身份。
+        /// </summary>
+        public readonly Guid InputGeneration, StreamGeneration;
+        /// <summary>
+        /// 玩家与权威世界身份。
+        /// </summary>
+        public readonly ulong WorldId, PlayerId;
+        /// <summary>
+        /// 同次快照修订、基线修订与连续输入终结前缀。
+        /// </summary>
+        public readonly long SnapshotId, BaseSnapshotId, TerminalThrough;
+        /// <summary>
+        /// 已完成刻及角色生命周期。
+        /// </summary>
+        public readonly int Tick, ActorId, EntityVersion;
+        private readonly byte[] _section;
+
+        /// <summary>
+        /// 复制传输值，不修改世界或消费输入确认。
+        /// </summary>
+        public GatewayStateSyncSkillRecovery(Guid inputGeneration, ulong playerId, ulong worldId, Guid streamGeneration,
+            long snapshotId, long baseSnapshotId, int tick, long terminalThrough, int actorId, int entityVersion, byte[] section)
+        {
+            InputGeneration = inputGeneration; PlayerId = playerId; WorldId = worldId; StreamGeneration = streamGeneration;
+            SnapshotId = snapshotId; BaseSnapshotId = baseSnapshotId; Tick = tick; TerminalThrough = terminalThrough;
+            ActorId = actorId; EntityVersion = entityVersion; _section = section == null ? null : (byte[])section.Clone();
+        }
+
+        /// <summary>
+        /// 返回独立的领域字节；未提供仍返回空引用。
+        /// </summary>
+        public byte[] CopySection() => _section == null ? null : (byte[])_section.Clone();
+
+        /// <summary>
+        /// 只核对同次固定基线绑定；会话及领域仍须独立预检。
+        /// </summary>
+        public bool Matches(in GatewayStateSyncSnapshot snapshot) => snapshot.UsesFixedBaseline &&
+            InputGeneration != Guid.Empty && StreamGeneration != Guid.Empty && WorldId != 0 && PlayerId != 0 &&
+            SnapshotId > 0 && BaseSnapshotId >= 0 && BaseSnapshotId < SnapshotId && TerminalThrough >= 0 &&
+            ActorId > 0 && EntityVersion > 0 && _section is { Length: > 0 } &&
+            snapshot.WorldId == WorldId && snapshot.Frame == Tick && snapshot.StateStreamGeneration == StreamGeneration &&
+            snapshot.SnapshotId == SnapshotId && snapshot.BaseSnapshotId == BaseSnapshotId;
     }
 
     /// <summary>
@@ -92,6 +154,14 @@ namespace AbilityKit.Game.Battle.Agent
         public readonly int Tick, ActorId, EntityVersion;
         public readonly float X, Y, Z, RotationX, RotationY, RotationZ, RotationW, MoveX, MoveZ, MoveSpeed;
         public readonly bool CanMove, HasIsolatedLocomotion;
+        /// <summary>
+        /// 与同次证明绑定的可选不透明碰撞截面；领域层仍需完整预检。
+        /// </summary>
+        private readonly byte[] _collisionBaseline;
+        /// <summary>
+        /// 返回独立字节副本；缺席仍返回 null，不解释为空障碍。
+        /// </summary>
+        public byte[] CopyCollisionBaseline() => _collisionBaseline == null ? null : (byte[])_collisionBaseline.Clone();
 
         /// <summary>
         /// 保存复制自同一权威截面的值，不产生世界写入或输入确认副作用。
@@ -100,13 +170,14 @@ namespace AbilityKit.Game.Battle.Agent
             Guid streamGeneration, long snapshotId, long baseSnapshotId, int tick, long terminalThrough,
             int actorId, int entityVersion, float x, float y, float z,
             float rotationX, float rotationY, float rotationZ, float rotationW,
-            float moveX, float moveZ, float moveSpeed, bool canMove, bool hasIsolatedLocomotion)
+            float moveX, float moveZ, float moveSpeed, bool canMove, bool hasIsolatedLocomotion, byte[] collisionBaseline = null)
         {
             InputGeneration = inputGeneration; PlayerId = playerId; WorldId = worldId;
             StreamGeneration = streamGeneration; SnapshotId = snapshotId; BaseSnapshotId = baseSnapshotId;
             Tick = tick; TerminalThrough = terminalThrough; ActorId = actorId; EntityVersion = entityVersion;
             X = x; Y = y; Z = z; RotationX = rotationX; RotationY = rotationY; RotationZ = rotationZ; RotationW = rotationW;
             MoveX = moveX; MoveZ = moveZ; MoveSpeed = moveSpeed; CanMove = canMove; HasIsolatedLocomotion = hasIsolatedLocomotion;
+            _collisionBaseline = collisionBaseline == null ? null : (byte[])collisionBaseline.Clone();
         }
 
         /// <summary>

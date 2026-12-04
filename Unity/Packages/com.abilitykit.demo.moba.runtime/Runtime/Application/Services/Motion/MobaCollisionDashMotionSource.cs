@@ -32,6 +32,23 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         internal FixedDeltaMotionExactState CaptureExactMotion() => _inner.CaptureExactState();
         internal bool HitClaimed => _hitClaimed;
         internal void RestoreHitClaim(bool claimed) => _hitClaimed = claimed;
+        /// <summary>
+        /// 只读核对原持有者与冻结回调；不触发命中或结束。
+        /// </summary>
+        internal bool HasLocalOwner(MobaMotionContinuousRuntime owner, in MobaMotionHitTriggerRuntime callback) =>
+            ReferenceEquals(_owner, owner) && Callback.Equals(callback) && !_hitClaimed;
+
+        internal void ValidateExactMotion(in FixedDeltaMotionExactState state) => _inner.ValidateExactState(in state);
+
+        /// <summary>
+        /// 在同实例预检后恢复纯值并静默重绑持有者，不执行正常进入、命中或退出。
+        /// </summary>
+        internal void RestoreExactMotion(MobaMotionContinuousRuntime owner, in FixedDeltaMotionExactState state, bool claimed)
+        {
+            _inner.RestoreExactState(in state);
+            _hitClaimed = claimed;
+            Bind(owner);
+        }
         public void Tick(int id, ref MotionState state, float dt, ref Vec3 desired) => _inner.Tick(id, ref state, dt, ref desired);
         public void Cancel() => _inner.Cancel();
         public bool TryClaimCollision()

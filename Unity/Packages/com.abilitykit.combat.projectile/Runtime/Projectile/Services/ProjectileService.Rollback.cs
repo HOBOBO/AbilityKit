@@ -183,7 +183,9 @@ namespace AbilityKit.Combat.Projectile
         private void ValidateLocalFlightBoundary()
         {
             if (_schedules.Count != 0 || _nextScheduleId != 1 || !_areas.IsUnused || PendingNotificationCount != 0 || ActiveCount > 1)
-                throw new InvalidOperationException("本地弹体截面不覆盖调度、区域、待消费通知或多枚弹体。");
+                throw new InvalidOperationException($"本地弹体截面不覆盖调度、区域、待消费通知或多枚弹体：" +
+                    $"调度={_schedules.Count}，下个调度={_nextScheduleId}，区域未使用={_areas.IsUnused}，" +
+                    $"待消费通知={PendingNotificationCount}，弹体={ActiveCount}。");
         }
 
         private static void ValidateLocalFlightState(in ProjectileWorldSnapshotPayload state, FrameIndex frame, int isolatedCollisionMask,

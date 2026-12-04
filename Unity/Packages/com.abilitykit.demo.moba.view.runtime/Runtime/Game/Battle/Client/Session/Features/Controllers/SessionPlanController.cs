@@ -47,6 +47,8 @@ namespace AbilityKit.Game.Flow
             if (isCurrent != null && !isCurrent()) return;
 
             SessionContextBinder.BindSession(ctx, state, handles, hooks, plan);
+            if (ctx != null && host is BattleSessionFeature sessionFeature)
+                ctx.NetworkCondition = sessionFeature.NetworkCondition;
             if (isCurrent != null && !isCurrent()) return;
             if (startedImmediately &&
                 host is BattleSessionFeature feature &&

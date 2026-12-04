@@ -434,7 +434,7 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests : IDispos
         switch (change)
         {
             case "version": envelope.Version++; break;
-            case "previous-version": envelope.Version = 10; break;
+            case "previous-version": envelope.Version = MobaSkillLifecycleCheckpoint.CurrentVersion - 1; break;
             case "previous-skill-version":
             case "frozen-level":
                 var frozenSection = Find(envelope, "skill-runtime");
@@ -614,6 +614,26 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests : IDispos
         else if (change == "trailing") json += "{}";
         else json = "null";
         Assert.ThrowsAny<Exception>(() => _preparation.Prepare(_frame, Encoding.UTF8.GetBytes(json)));
+        Assert.Equal(snapshot, _preparation.Capture(_frame));
+    }
+
+    [Fact]
+    public void Refresh_from_passive_preserves_retained_skill_identity_and_restores_checkpoint()
+    {
+        var buff = AddRetainedBuff(1, 2);
+        var handle = buff.SkillRuntimeHandle;
+        var retain = buff.SkillRuntimeRetainHandle;
+        var origin = new BuffOriginContext(0, 2, 1, MobaExecutionKind.PassiveActivation, 10010401);
+        new BuffContextRegistry(Get<MobaExecutionContextRegistry>(), Get<MobaRuntimeContextService>(), Get<IFrameTime>())
+            .EnsureBuffContext(buff, buff.BuffId, 2, 1, origin);
+
+        Assert.Equal(handle, buff.SkillRuntimeHandle);
+        Assert.Equal(retain, buff.SkillRuntimeRetainHandle);
+        Assert.Equal(handle, buff.ContextSource.SkillRuntimeHandle);
+        Assert.Equal(handle, buff.Origin.SkillRuntimeHandle);
+        var snapshot = _preparation.Capture(_frame);
+        var plan = _preparation.Prepare(_frame, snapshot);
+        _preparation.Commit(plan);
         Assert.Equal(snapshot, _preparation.Capture(_frame));
     }
 

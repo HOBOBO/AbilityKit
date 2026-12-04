@@ -278,11 +278,17 @@ namespace AbilityKit.Attributes.Core
         /// 也不屏蔽自定义公式内部的外部副作用。
         /// </remarks>
         public float GetValueSilently(AttributeId id)
+            => GetValueSilently(GetGroupFor(id), id);
+
+        /*
+         * 精确组读取保留调用者已解析的业务归属；不得再次按注册表路由到其它组。
+         */
+        internal float GetValueSilently(AttributeGroup group, AttributeId id)
         {
             _silentEvaluationDepth++;
             try
             {
-                return GetValue(id);
+                return group.GetValue(id);
             }
             finally
             {

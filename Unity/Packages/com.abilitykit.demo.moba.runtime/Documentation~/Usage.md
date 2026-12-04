@@ -18,3 +18,68 @@
 | 领域数据、装配与回滚 | [`Domain`](../Runtime/Domain)、[`Infrastructure`](../Runtime/Infrastructure)、[`Worlds`](../Runtime/Worlds)、[`Application/Rollback`](../Runtime/Application/Rollback) | 分别查领域数据、配置和基础设施、世界蓝图、恢复适配。不要因为目录归类变更而改变系统装配或恢复语义。 |
 
 运行时上下文的包内用法见[上下文模块指南](../Runtime/Application/Services/Context/README.md)。跨包身份、快照恢复设计和测试证据不在包内维护，见仓库 MOBA 专题索引。
+
+## 可选 GM 输入
+
+2026-12-02 局部核校：位置、当前资源以及既有调试创建/切英雄命令由原输入合同注册表分发。普通宿主不安装策略时，这些受限输入默认拒绝；移动、施法不受影响。测试宿主在构建世界前显式装配：
+
+```csharp
+var gmSwitch = new WorldInputCommandSwitch(true, MobaGmCapabilities.EditActor);
+options.Modules.Add(new MobaGmModule(gmSwitch));
+// 在宿主输入线程关闭后续新请求；已结算及历史重演保持原准入。
+gmSwitch.Enabled = false;
+```
+
+`WorldInputCommandSwitch` 位于 `AbilityKit.Ability.Host`，`MobaGmModule` 和能力常量位于 `AbilityKit.Demo.Moba.Services`。也可实现框架策略，按玩家等条件授权。客户端与服务器各自由可信宿主装配；客户端开关不能授权服务器。View 会话可通过非序列化的 `BattleStartConfig.AdditionalWorldModules` 传入模块，网络启动数据不携带授权。
+
+| 能力 | 命令和限制 |
+| --- | --- |
+| `EditActor` | 设置受控存活角色的位置、HP。位置要求无 ActorBrain 且运动源只有普通 Locomotion，保留普通移动、旋转及缩放，不取消运动或补物理 Tick。HP 要求大于零且不超过实时上限，不产生伤害、治疗或死亡事件。 |
+| `EditOtherResources` | Mana/Rage 还须同时具有 `EditActor`；资源必须已存在且在实时上限内。状态同步首批没有完整资源投影，因此不授此能力。 |
+| `Cooldowns` | `DebugResetCooldowns`（3034），仅重置提交玩家当前存活英雄的 Active/Ultimate/ParallelActive 自身冷却。保留共享/全局冷却、充能、资源、Cast 和经济事务；使用独立能力 `moba.gm.cooldowns`。 |
+| `Lifecycle` | 既有 `DebugSpawnUnit`、`DebugReplaceHero`，复用原生命周期事务。帧同步预测宿主不授予；接口统一不代表已支持跨英雄替换回滚。 |
+
+载荷由协议包 `MobaGmInputCodec` 构建，handler 按执行帧的 PlayerActorMap 解析提交者当前角色，不接受客户端指定任意实体。便捷入口 `BattleInputCommandFactory`、`IBattleDebugCommandService.TrySetPosition/TrySetResource` 只构建并提交正式输入；“已提交”须等待权威执行结果。
+
+场景作者可在既有 `CommandBlock` 中使用 `gm.set_position`（x/y/z）、`gm.set_resource`（resource/value）、`gm.replace_hero`（heroId）、`gm.reset_cooldowns`（空参数），统一绑定器位于 View Testing。冷却载荷由 `MobaGmInputCodec.SerializeResetCooldowns()` 构造，v1 仅含版本字节，拒绝多余数据。Tick k 对应场景第 k+1 个输入帧，同帧竞争、未知或多余参数明确拒绝。旧 `move_to` 转为位置输入。别名决定提交玩家，首批不支持跨所有者或非玩家目标。
+
+自身冷却的领域操作为 `MobaSkillEconomyService.ResetOwnSkillCooldowns`，原本地训练方法委托它；不增加 GM 专用恢复状态。FrameSync 仍由原冷却 Provider 恢复并按已接受输入重演。StateSync 通过普通玩家/技能完整基线投影结果，不增加 GM 回执或专用恢复链。
+
+### 状态同步玩家与技能基线
+
+`MobaStateSyncPlayerBaselineCapture` 从保留的开局玩家名单、当前玩家映射、角色代际及正式技能槽捕获完整绑定；`MobaSkillStateSnapshotService.CaptureEntries` 提供同 Tick 可重复的只读技能投影，不推进原 FrameSync emitter 游标。该状态与 GM 开关无关，普通施法和初次入场使用同一捕获入口。
+
+`MobaLogicWorldStateImporter` 的显式正 `EntityVersion` 角色导入要求有效英雄配置，并在修改世界前准备技能骨架。它只补齐用于身份和正式 HFSM 定义选择的模板，不执行出生、被动激活或本地玩法 Tick；运行冷却由权威 SkillState 展示，不能把模板初值当作完整客户端经济状态。零代际调用保留原角色/投射物导入合同，帧同步跨英雄恢复资格不变。捕获或导入失败不得发布部分玩家/HUD 基线；实际导入不承诺任意 Provider 事务性。
+
+开局 setup 复用 [`MobaGmActorOperations`](../Runtime/Application/Services/Input/MobaGmActorOperations.cs) 的初始属性、位置和正式技能等级操作，在首帧/首检查点之前由测试宿主执行。它保留旧夹具赋值含义（包括超上限初始资源），不等同于运行中 GM 的值域；状态同步客户端应导入权威基线，不能再执行 setup。位置、资源仍由原组件 Provider 恢复，没有每条 GM 独立的 Provider 或旧值日志。Unity 回滚预览的资源视觉反馈当前只观察 HP，不能用它证明 Mana/Rage 的可视反馈。
+
+### 标准普通移动的可选恢复依赖
+
+[`MobaAuthoritativeMovementAnchor.TryCapture`](../Runtime/Application/Services/Motion/MobaMotionStateSync.cs)
+由宿主传入已结算 Tick，捕获主控代际、完整 pose、持续 MoveInput、实际属性组静默求值的移速和门禁。
+`HasIsolatedLocomotion` 仅准入无碰撞求解器或本世界拥有的标准求解器，以及唯一正式世界空间 Locomotion
+（允许暂时无来源）。额外 Motion、未知 solver、碰撞事件 sink、HitTrigger 或不可转向均不获得该资格。
+
+标准求解器附带 [`MobaMovementCollisionBaseline`](../Runtime/Application/Services/Motion/MobaMovementCollisionBaseline.cs)：
+完整 World 障碍的局部形状、变换、原 ColliderId、同后端参数、来源/修订/最早观测 Tick。
+宿主必须将其绑定同一次权威快照及输入终结；缺截面不等于空障碍。v1 编解码预检数量、ID、有限几何、
+字节和 Grid 重建预算，拒绝无法证明可安全重建的内容。`CreateWorld()` 只构造独立碰撞数据，
+不创建 Actor 或触发出生业务；正常初始化和候选通过 `CreateStandardSolver` 复用同一标准约束。
+
+恢复策略属于宿主：在私有候选导入 pose/输入并沿正式 Motion System 重演，全部完成后才发布；
+依赖缺失或修订变化时暂停，不能用最新障碍解释旧 pending。需要完整恢复时以新的已提交基线建立候选，
+旧宿主不能自动恢复预测。该能力不包含活动技能状态、动态单位阻挡、动态移速历史或任意复杂对象重建；
+不接管 FrameSync 的检查点或确认帧。关闭预测不要求逐帧捕获或保存碰撞历史。
+
+### 受控单弹体技能恢复
+
+`Application/Services/StateSync/Prediction` 持有唯一的内部技能候选、会话和恢复计划，供现有 Unity、
+编辑器与 .NET 客户端适配共享。宿主先提交权威基线，再将同次完整名单、玩家/技能投影及可选技能恢复值
+交给原会话；领域不持有网络时钟、收件人或输入确认游标。正式 Tick、来源、retain 和 allocator 保持原所有权。
+
+网络 N1 仅准入显式受控配置：最多两个固定角色、零/一枚有限寿命的无命中直线弹体，本地主控产生输入。
+配置在初始化前装配并核对指纹；不清空运行中的被动或持续对象。缺失、错代际、名单/槽位/来源不一致及
+历史不足时撤下候选，不能以失败载荷裁剪输入。后续完整截面重新准入；成功追平前不发布候选或补发历史事件。
+此内部适配不是所有英雄默认可用的通用网络对象图恢复 API，普通移动及 FrameSync 仍使用各自既有恢复契约。
+无命中依赖的空碰撞层中，弹体碰撞注册号属于各候选的局部索引；稳定身份由弹体、Actor 和实体代际绑定。
+服务器此前创建/清理过弹体不要求候选消耗相同注册序号；此规则不放宽带命中依赖切片的碰撞身份合同。

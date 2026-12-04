@@ -414,6 +414,21 @@ public sealed class ServerGameplayModuleCatalog
 {
     private readonly IReadOnlyList<ServerGameplayModule> _modules;
 
+    /// <summary>
+    /// 为显式本地配方测试装配允许重复选角的房间规则。
+    /// 规则仅由测试宿主选择，客户端字段与房间标签不能开启此许可。
+    /// 战斗适配、世界和同步能力继续复用正式模块。
+    /// </summary>
+    public static ServerGameplayModuleCatalog CreateLocalMobaTestCatalog()
+    {
+        var moba = Default.ResolveModule(GameplayRoomTypes.Moba);
+        var local = new ServerGameplayModule(moba.Descriptor, moba.SyncDeclaration,
+            static () => new MobaRoomGameplayAdapter(allowRepeatedHeroes: true),
+            moba.CreateBattleRuntimeAdapter,
+            moba.CreateWorldBlueprints().Select(blueprint => (Func<IWorldBlueprint>)(() => blueprint)).ToArray());
+        return new ServerGameplayModuleCatalog(Default.Modules.Select(module => ReferenceEquals(module, moba) ? local : module).ToArray());
+    }
+
     // 模板 id 直接取自 MOBA 的 room descriptor，避免"默认模板"在两处各写一份字面量。
     private static readonly ServerSyncCapabilityDeclaration MobaSyncDeclaration =
         ServerSyncCapabilityDeclaration.FromResolver(
@@ -490,6 +505,20 @@ public sealed class ServerGameplayModuleCatalog
         if (module is null) throw new ArgumentNullException(nameof(module));
         var modules = new List<ServerGameplayModule>(_modules) { module };
         return new ServerGameplayModuleCatalog(modules);
+    }
+
+    /// <summary>
+    /// 宿主显式开启 MOBA 测试 GM。帧同步不授予角色替换能力，默认目录不变。
+    /// 客户端载荷和房间标签不能选择此装配。
+    /// </summary>
+    public ServerGameplayModuleCatalog WithMobaGm(bool enabled)
+    {
+        if (!enabled) return this;
+        var moba = ResolveModule(GameplayRoomTypes.Moba);
+        var module = new ServerGameplayModule(moba.Descriptor, moba.SyncDeclaration, moba.CreateRoomAdapter,
+            manager => new MobaBattleRuntimeAdapter(manager, DefaultOrleansBattleProtocolMapper.Instance, enableGm: true),
+            moba.CreateWorldBlueprints().Select(blueprint => (Func<IWorldBlueprint>)(() => blueprint)).ToArray());
+        return new ServerGameplayModuleCatalog(_modules.Select(item => ReferenceEquals(item, moba) ? module : item).ToArray());
     }
 
     public ServerGameplayModuleCatalog(IReadOnlyList<ServerGameplayModule> modules)

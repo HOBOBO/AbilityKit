@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using AbilityKit.Ability.FrameSync;
@@ -45,6 +46,7 @@ namespace AbilityKit.Game.Flow
         private readonly BattleSessionHandles _handles;
         private readonly HashSet<int> _managedActorIds = new HashSet<int>();
         private HashSet<int> _committedProjectionActorIds = new HashSet<int>();
+        internal IWorld AuthorityWorld => _handles.RemoteDriven.World;
         private IWorld _managedWorld;
         private CommittedActorProjection _committedProjection;
         private BattleStartPlan _plan;
@@ -302,15 +304,40 @@ namespace AbilityKit.Game.Flow
             }
 
             var imports = CreateLogicImports(snapshot.Actors ?? Array.Empty<GatewayStateSyncActorSnapshot>(), scoped);
+            if (snapshot.PlayerSkillBaseline != null)
+            {
+                var baseline = MobaStateSyncPlayerBaselineCodec.Decode(snapshot.PlayerSkillBaseline);
+                var bindings = new Dictionary<int, MobaStateSyncPlayerBinding>();
+                if (world?.Services == null ||
+                    !world.Services.TryResolve<AbilityKit.Demo.Moba.Config.Core.MobaConfigDatabase>(out var config))
+                    return new MobaStateImportResult { Failed = 1 };
+                foreach (var binding in baseline.Players)
+                    if (binding.ActorId > 0) bindings.Add(binding.ActorId, binding);
+                for (int index = 0; index < imports.Count; index++)
+                {
+                    var actor = imports[index];
+                    if (bindings.TryGetValue(actor.ActorId, out var binding))
+                    {
+                        if (!config.TryGetCharacter(binding.HeroId, out var character) || character == null ||
+                            actor.Code != character.ModelId || binding.AttributeTemplateId != character.AttributeTemplateId)
+                            return new MobaStateImportResult { Failed = 1 };
+                        imports[index] = new MobaActorStateImport(actor.ActorId, actor.PosX, actor.PosY, actor.PosZ,
+                            actor.Yaw, actor.Hp, actor.HpMax, actor.TeamId, actor.Kind, binding.HeroId,
+                            actor.OwnerNetId, binding.EntityVersion);
+                    }
+                }
+            }
             var requiresHfsm = snapshot.SchemaVersion >= 2 ||
                 snapshot.PayloadOpCode == MobaCharacterHfsmRollbackProvider.DefaultKey ||
                 snapshot.PayloadOpCode == MobaCharacterHfsmWireCodec.CompressedOpCode;
             MobaActorRegistry registry = null;
             StateMachineDefinition definition = null;
+            AbilityKit.Demo.Moba.Services.StateMachine.MobaCharacterHfsmProfileCatalog profiles = null;
             if (world?.Services != null)
             {
                 world.Services.TryResolve(out registry);
                 world.Services.TryResolve(out definition);
+                world.Services.TryResolve(out profiles);
             }
             var result = new MobaStateImportResult();
             if (requiresHfsm && registry == null)
@@ -322,8 +349,17 @@ namespace AbilityKit.Game.Flow
 
             try
             {
+                var incoming = new Dictionary<int, MobaActorStateImport>();
+                foreach (var actor in imports) incoming.Add(actor.ActorId, actor);
+                StateMachineDefinition ResolveIncomingDefinition(int actorId)
+                {
+                    if (!incoming.TryGetValue(actorId, out var actor)) return null;
+                    if (registry.TryGet(actorId, out var existing) && existing.hasSummonMeta)
+                        return AbilityKit.Demo.Moba.Services.StateMachine.MobaCharacterHfsmProfile.CreateSummonDefinition();
+                    return profiles?.Resolve(actor.Code) ?? definition;
+                }
                 if (requiresHfsm && !CharacterHfsmGatewayStateImporter.TryApply(
-                        in snapshot, new MobaActorRegistry(), definition))
+                        in snapshot, new MobaActorRegistry(), definition, profiles, ResolveIncomingDefinition))
                 {
                     result.Failed++;
                     return result;
@@ -332,7 +368,7 @@ namespace AbilityKit.Game.Flow
                     ? importer.ImportScopedFullSnapshot(imports, snapshot.Frame, _managedActorIds)
                     : importer.Import(imports, snapshot.Frame, isFullSnapshot: true);
                 if (result.Failed == 0 && registry != null &&
-                    !CharacterHfsmGatewayStateImporter.TryApply(in snapshot, registry, definition))
+                    !CharacterHfsmGatewayStateImporter.TryApply(in snapshot, registry, definition, profiles))
                     result.Failed++;
 
                 if (scoped && result.Failed == 0)
@@ -379,6 +415,8 @@ namespace AbilityKit.Game.Flow
         private Action _unbindConfirmedDamage;
         private Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> _readHostedInput;
         private BattleInputRuntime _hostedHudInput;
+        private string _networkSkillFingerprint;
+        private int _networkFirstSlot, _networkSecondSlot;
 
         /// <summary>
         /// 当前已提交固定基线截面附带的证明。恢复中或当前截面缺少证明时为空。
@@ -651,6 +689,7 @@ namespace AbilityKit.Game.Flow
 
         private void RetireLocalCast()
         {
+            _networkSkillFingerprint = null;
             _rosterAdmission = null;
             var session = _localCast;
             _localCast = null;
@@ -694,10 +733,54 @@ namespace AbilityKit.Game.Flow
             var identity = scope;
             var session = AttachLocalCast<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(in scope,
                 () => new LocalStateSyncBattleCastWorld(in identity, fixedDelta, createWorld, observeCastProgress,
-                    projectileMask, observeActorPose, createEmptyRosterWorld),
+                    projectileMask, observeActorPose, createEmptyRosterWorld,
+                    (_worldRecovery as BattleAuthoritativeWorldRecoveryPort)?.AuthorityWorld),
                 movementEnabled, projectileMask);
             _rosterAdmission = createEmptyRosterWorld == null ? null : new LocalRosterAdmission();
             return session;
+        }
+
+        /// <summary>
+        /// 显式受控宿主将网络 section 绑定到唯一候选；输入仍由原固定步宿主定序并发送一次。
+        /// 该绑定不授予其他英雄、移动或派生机制恢复资格。
+        /// </summary>
+        internal void BindNetworkSkillRecovery(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+            string fingerprint, int firstSlot, int secondSlot)
+        {
+            if (session == null || !ReferenceEquals(session, HostedBattleCast) || session.ProjectileMask == 0 ||
+                session.MovementEnabled || string.IsNullOrWhiteSpace(fingerprint) || fingerprint.Length > 128 ||
+                firstSlot <= 0 || secondSlot <= 0 || firstSlot == secondSlot)
+                throw new InvalidOperationException("网络技能恢复需要显式绑定当前受限候选。");
+            _networkSkillFingerprint = fingerprint;
+            _networkFirstSlot = firstSlot; _networkSecondSlot = secondSlot;
+        }
+
+        private void AdoptCommittedNetworkSkill(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
+        {
+            var session = HostedBattleCast;
+            if (session == null || !TryResolveCommittedCastOwner(session, in snapshot, in materialized, out _)) return;
+            try
+            {
+                var scope = session.Scope;
+                var configs = ((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).AuthorityWorld.Services
+                    .Resolve<AbilityKit.Demo.Moba.Config.Core.MobaConfigDatabase>();
+                var value = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in snapshot, in materialized,
+                    in scope, configs, _networkSkillFingerprint, session.ProjectileMask, _networkFirstSlot, _networkSecondSlot);
+                var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+                    in value.Stamp, value.Cut, value.Cut.Observe());
+                session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: true, withdrawPreviousOnFailure: true);
+                return;
+            }
+            catch (InvalidOperationException failure)
+            {
+                Log.Warning("网络技能恢复拒绝当前截面：" + failure.Message);
+            }
+            catch (ArgumentException failure)
+            {
+                Log.Warning("网络技能恢复值不合法：" + failure.Message);
+            }
+            AdoptHostedAuthorityOnly(in snapshot, in materialized);
         }
 
         /// <summary>
@@ -821,13 +904,39 @@ namespace AbilityKit.Game.Flow
                 _operation.ConnectionRecoveryPending) return false;
 
             if (!snapshot.UsesFixedBaseline || snapshot.WorldId != scope.WorldId || snapshot.StateStreamGeneration != scope.Stream ||
-                !TryGetLocalCastOwner(in materialized, in scope, out actor) ||
+                !TryGetCommittedCastOwner(in materialized, in scope, out actor) ||
                 !((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).MatchesLocalCastActor(in scope))
             {
                 RetireLocalCast();
                 return false;
             }
             return true;
+        }
+
+        private bool TryGetCommittedCastOwner(in GatewayStateSyncSnapshot snapshot, in LocalStateSyncCastScope scope,
+            out GatewayStateSyncActorSnapshot actor)
+        {
+            if (_networkSkillFingerprint == null) return TryGetLocalCastOwner(in snapshot, in scope, out actor);
+            actor = default;
+            if (snapshot.PlayerSkillBaseline == null || snapshot.Actors == null) return false;
+            try
+            {
+                var expected = scope.PlayerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var binding = AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselineCodec.Decode(snapshot.PlayerSkillBaseline)
+                    .Players.SingleOrDefault(value => value.PlayerId == expected);
+                if (binding.ActorId != scope.ActorId || binding.EntityVersion != scope.EntityVersion) return false;
+                foreach (var row in snapshot.Actors)
+                    if (row.ActorId == binding.ActorId && row.Kind == (int)AbilityKit.Protocol.Moba.StateSync.SpawnEntityKind.Character &&
+                        row.OwnerNetId == 0 && scope.PlayerId <= int.MaxValue)
+                    {
+                        actor = new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z, row.Rotation,
+                            row.VelocityX, row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, binding.HeroId, (int)scope.PlayerId);
+                        return true;
+                    }
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            return false;
         }
 
         private void AdoptHostedAuthorityOnly(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
@@ -889,8 +998,7 @@ namespace AbilityKit.Game.Flow
 
             var admission = snapshot.UsesFixedBaseline
                 ? snapshotAdmission.CheckFixed(in snapshot)
-                : snapshotAdmission.Admit(snapshot.WorldId, snapshot.Frame, snapshot.IsFullSnapshot,
-                    MobaSnapshotAdmission.ResolveAdmissionSchema(in snapshot));
+                : snapshotAdmission.Check(in snapshot);
             if (!admission.Accepted)
             {
                 Log.Warning(
@@ -908,6 +1016,26 @@ namespace AbilityKit.Game.Flow
                 return;
             }
 
+            var materialized = snapshot.UsesFixedBaseline
+                ? fixedMaterialized
+                : authoritativeState?.PrepareLegacy(in snapshot) ?? snapshot;
+            MobaStateSyncPlayerBaselinePayload? playerBaseline = null;
+            if (_context != null && _context.Plan.UsesStateSyncAuthority)
+            {
+                try
+                {
+                    var baseline = MobaStateSyncPlayerBaselineCodec.Decode(snapshot.PlayerSkillBaseline);
+                    ValidatePlayerActors(in baseline, in materialized);
+                    playerBaseline = baseline;
+                }
+                catch (Exception exception)
+                {
+                    Log.Warning($"[AuthoritativeStateRecoveryRuntime] Player baseline rejected: {exception.Message}");
+                    FailSnapshotApplication(snapshot.Frame, "player-baseline-invalid");
+                    return;
+                }
+            }
+
             var pendingStateImport = _replication.PendingStateImport;
             if (pendingStateImport)
             {
@@ -923,12 +1051,17 @@ namespace AbilityKit.Game.Flow
                 }
             }
 
-            var materialized = snapshot.UsesFixedBaseline
-                ? fixedMaterialized
-                : authoritativeState?.Apply(in snapshot) ?? snapshot;
             if (!pendingStateImport && !_worldRecovery.TryApplyAuthoritativeState(in materialized))
             {
                 FailSnapshotApplication(snapshot.Frame, "state-apply-failed");
+                return;
+            }
+
+            if (!_operation.IsCurrent(generation)) return;
+            if (!_worldRecovery.TryCommitAuthoritativeState(in materialized))
+            {
+                _worldRecovery.ResetAfterReconnect();
+                FailSnapshotApplication(snapshot.Frame, "state-tick-commit-failed");
                 return;
             }
 
@@ -944,13 +1077,20 @@ namespace AbilityKit.Game.Flow
 
                 authoritativeState?.CommitFixed(in snapshot, in materialized);
             }
-            if (!_operation.IsCurrent(generation)) return;
-            if (!_worldRecovery.TryCommitAuthoritativeState(in materialized))
+            else
             {
-                _worldRecovery.ResetAfterReconnect();
-                FailSnapshotApplication(snapshot.Frame, "state-tick-commit-failed");
-                return;
+                if (!snapshotAdmission.Admit(snapshot.WorldId, snapshot.Frame, snapshot.IsFullSnapshot,
+                        MobaSnapshotAdmission.ResolveAdmissionSchema(in snapshot)).Accepted)
+                {
+                    _worldRecovery.ResetAfterReconnect();
+                    FailSnapshotApplication(snapshot.Frame, "state-admission-changed");
+                    return;
+                }
+                authoritativeState?.Apply(in snapshot);
             }
+            if (!_operation.IsCurrent(generation)) return;
+            if (playerBaseline is { } committedPlayers)
+                _context.ApplyStateSyncPlayerBaseline(committedPlayers.Players);
 
             if (!_operation.IsCurrent(generation)) return;
             CommittedMovementProof = _usesMovementProof && !_operation.ConnectionRecoveryPending &&
@@ -962,6 +1102,7 @@ namespace AbilityKit.Game.Flow
             if (!_operation.IsCurrent(generation)) return;
 
             if (observeCommitted != null) observeCommitted(materialized);
+            else if (_networkSkillFingerprint != null) AdoptCommittedNetworkSkill(in snapshot, in materialized);
             else AdoptHostedAuthorityOnly(in snapshot, in materialized);
             if (!_operation.IsCurrent(generation)) return;
 
@@ -971,6 +1112,13 @@ namespace AbilityKit.Game.Flow
                 materialized.Frame,
                 materialized.Actors);
             _replication.ReplicationPipeline?.ObserveRemote(in sample);
+            if (_operation.IsCurrent(generation) && playerBaseline is { } committedSkills &&
+                _context?.FrameSnapshots is { } skillPresentation)
+            {
+                var worldId = _context.HasRuntimeWorldId ? _context.RuntimeWorldId : default;
+                skillPresentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
+                    new WorldStateSnapshot(MobaOpCodes.Snapshot.SkillState, committedSkills.Skills)));
+            }
             if (_operation.IsCurrent(generation) && snapshot.PresentationCueBaseline is { Length: > 0 } cueBaseline &&
                 _context?.FrameSnapshots is { } presentation)
             {
@@ -988,6 +1136,18 @@ namespace AbilityKit.Game.Flow
                     overheadPresentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
                         new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorIndicatorState, indicators)));
             }
+        }
+
+        private static void ValidatePlayerActors(in MobaStateSyncPlayerBaselinePayload baseline,
+            in GatewayStateSyncSnapshot snapshot)
+        {
+            var actors = new Dictionary<int, GatewayStateSyncActorSnapshot>();
+            foreach (var actor in snapshot.Actors ?? Array.Empty<GatewayStateSyncActorSnapshot>())
+                actors.Add(actor.ActorId, actor);
+            foreach (var player in baseline.Players)
+                if (player.ActorId != 0 && (!actors.TryGetValue(player.ActorId, out var actor) ||
+                    actor.Kind != (int)SpawnEntityKind.Character || actor.Code <= 0 || actor.TeamId != player.TeamId))
+                    throw new ArgumentException("Player binding differs from materialized actor projection.");
         }
 
         private static bool ContainsMovementActor(in GatewayStateSyncSnapshot snapshot, int actorId)
@@ -1109,7 +1269,7 @@ namespace AbilityKit.Game.Flow
         internal void HandleReliableTimelineInvalidated(string reason)
         {
             var recoveryWindowId = _reliableEvents.RecoveryWindowId;
-            if (recoveryWindowId > 0L &&
+            if (_replication.PendingStateImport && recoveryWindowId > 0L &&
                 recoveryWindowId == _lastReliableEventResyncWindowId)
             {
                 _reliableEventResyncSuppressedCount++;
@@ -1125,8 +1285,12 @@ namespace AbilityKit.Game.Flow
                 return;
             }
 
+            /*
+             * 完整恢复会建立新的等待窗口，去重标记必须跟随实际执行后的窗口；
+             * 去重仅在等待导入期间生效，成功采用新基线后允许下一次真实缺口。
+             */
             if (recoveryWindowId > 0L)
-                _lastReliableEventResyncWindowId = recoveryWindowId;
+                _lastReliableEventResyncWindowId = _reliableEvents.RecoveryWindowId;
         }
 
         private async Task<bool> ExecuteFullStateRecoveryAsync(

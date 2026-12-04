@@ -86,7 +86,9 @@ namespace AbilityKit.Demo.Moba.Rollback
             var payload = MemoryPackSerializer.Serialize(new MobaActorRollbackIdPayload(actorId));
             var birthOrder = Log.NextOrder;
             Log.Record(_frameTime.Frame, DestroyCreatedActorCommand, PayloadVersion, payload);
-            if (kind == MobaEntityKind.Summon) _actors.RecordSummonBirth(actorId, entity, Log.Epoch, birthOrder);
+            if (kind == MobaEntityKind.Summon || kind == MobaEntityKind.Projectile ||
+                kind == MobaEntityKind.ProjectileLauncher)
+                _actors.RecordActorBirth(actorId, entity, Log.Epoch, birthOrder);
             _actorKinds[actorId] = kind;
         }
 
@@ -125,6 +127,13 @@ namespace AbilityKit.Demo.Moba.Rollback
         internal void RecordDestroyed(int actorId, byte[] payload)
         {
             Log.Record(_frameTime.Frame, RestoreDestroyedActorCommand, PayloadVersion, payload);
+            /*
+             * 已确认销毁的弹体不再具有“当前存活、目标缺席”的撤下资格。
+             * 释放其本地出生锚点，避免随累计发射量增长；召唤物保留原恢复窗口。
+             */
+            if (_actorKinds.TryGetValue(actorId, out var kind) &&
+                (kind == MobaEntityKind.Projectile || kind == MobaEntityKind.ProjectileLauncher))
+                _actors.ForgetActorBirth(actorId);
             _actorKinds.Remove(actorId);
         }
 

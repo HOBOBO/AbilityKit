@@ -21,6 +21,34 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed class MobaCastRetentionRollbackTests
 {
+    [Fact]
+    public void Settled_replay_uses_executing_world_frame_before_driver_progress_commits()
+    {
+        using var f = new Fixture();
+        f.Contexts.actor.CreateEntity().AddActorId(1);
+        f.StartRunner();
+        f.Frames.Predicted = 234;
+        f.Time.AlignTo(new FrameIndex(235), 1f / 30);
+        f.NewSync().Execute();
+        var cast = Assert.Single(f.Contexts.actor.GetGroup(ActorMatcher.SkillCastInstanceId).GetEntities());
+        Assert.Equal(235, cast.skillCastRetention.LastObservedFrame);
+    }
+
+    [Fact]
+    public void Settled_replay_cancellation_is_due_on_world_frame_before_driver_progress_commits()
+    {
+        using var f = new Fixture();
+        f.Contexts.actor.CreateEntity().AddActorId(1);
+        f.StartRunner();
+        f.Tick(235);
+        var cast = Assert.Single(f.Contexts.actor.GetGroup(ActorMatcher.SkillCastInstanceId).GetEntities());
+        cast.AddSkillCastCancelRequest(236, SkillCancelReason.Interrupted);
+        f.Time.AlignTo(new FrameIndex(236), 1f / 30);
+        f.Cancel();
+        Assert.Equal(int.MinValue, cast.skillCastCancelRequest.Frame);
+        Assert.Equal(SkillCastStage.Cancelled, cast.skillCastStage.Value);
+    }
+
     [Theory]
     [InlineData(SkillCastStage.Completed, SkillDestroyReason.CompletedRetainExpired, 0)]
     [InlineData(SkillCastStage.Completed, SkillDestroyReason.CompletedRetainExpired, 10)]
@@ -81,9 +109,11 @@ public sealed class MobaCastRetentionRollbackTests
         Assert.Equal(baseline, f.Provider.Export(frame));
         var fresh = f.NewSync();
         f.Frames.Predicted = pending ? 160 : 130;
+        f.Time.AlignTo(new FrameIndex(f.Frames.Predicted), 1f / 30);
         fresh.Execute();
         Assert.Equal(pending, cast.hasSkillCastDestroyRequest);
         f.Frames.Predicted = 170;
+        f.Time.AlignTo(new FrameIndex(170), 1f / 30);
         fresh.Execute();
         AssertRequest(cast, 131, 141, SkillDestroyReason.CancelledRetainExpired);
         f.Frames.Confirmed = 141;
@@ -256,6 +286,7 @@ public sealed class MobaCastRetentionRollbackTests
     {
         public readonly Contexts Contexts = new();
         public readonly Frames Frames = new();
+        public readonly FrameTime Time = new();
         private readonly Resolver _services = new();
         private readonly SkillCastCoordinator _skills;
         private readonly EntitasActorIdLookup _lookup;
@@ -265,7 +296,7 @@ public sealed class MobaCastRetentionRollbackTests
 
         public Fixture(int retain = 30, int gate = 10)
         {
-            var time = new FrameTime();
+            var time = Time;
             _services.Add<IFrameTime>(time);
             _services.Add(new MobaSkillCastInstanceSyncSettings { RetainCompletedFrames = retain, DestroyConfirmGateFrames = gate });
             var authority = new MobaAuthorityFrameService();
@@ -299,7 +330,14 @@ public sealed class MobaCastRetentionRollbackTests
             return system;
         }
 
-        public void Tick(int frame) { Frames.Predicted = frame; _sync.Execute(); Cleanup.Execute(); }
+        public void Tick(int frame) { Frames.Predicted = frame; Time.AlignTo(new FrameIndex(frame), 1f / 30); _sync.Execute(); Cleanup.Execute(); }
+
+        public void Cancel()
+        {
+            var system = new MobaSkillCastCancelRequestSystem(Contexts, _services);
+            system.Initialize();
+            system.Execute();
+        }
 
         public SkillPipelineRunner StartRunner()
         {

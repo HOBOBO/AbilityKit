@@ -1,9 +1,26 @@
 using AbilityKit.Ability.Host.Extensions.FrameSync;
+using AbilityKit.Ability.World.Abstractions;
 
 namespace AbilityKit.Game.Flow
 {
     public sealed partial class BattleContext
     {
+        internal const int DefaultPredictionClockAllowanceFrames = 6;
+        internal const int MaxPredictionClockAllowanceFrames = 30;
+        private int _predictionClockAllowanceFrames = DefaultPredictionClockAllowanceFrames;
+
+        internal bool CanTunePredictionClock => Plan.UsesSettledFrames && Plan.Authority.EnableClientPrediction;
+
+        internal int PredictionClockAllowanceFrames
+        {
+            get => _predictionClockAllowanceFrames;
+            set => _predictionClockAllowanceFrames = System.Math.Max(0,
+                System.Math.Min(MaxPredictionClockAllowanceFrames, value));
+        }
+
+        internal int ResolvePredictionClockAllowanceFrames(WorldId worldId) =>
+            CanTunePredictionClock && worldId.Value == Plan.World.WorldId ? _predictionClockAllowanceFrames : 0;
+
         internal event System.Action<int, uint> StateHashSnapshotReceived;
 
         internal void NotifyStateHashSnapshot(int frame, uint hash) =>

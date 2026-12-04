@@ -37,6 +37,7 @@ namespace AbilityKit.Game.Flow
                 _eventsCtrl.NotifySessionStarted(this, _plan);
                 ApplyAutoPlanActions();
                 SessionContextBinder.BindSession(_ctx, _state, _handles, Hooks, _plan);
+                _ctx.NetworkCondition = NetworkCondition;
 
                 BeginColdStartRecoveryIfRequested();
             }

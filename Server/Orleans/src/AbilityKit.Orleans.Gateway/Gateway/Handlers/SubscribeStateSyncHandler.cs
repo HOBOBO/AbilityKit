@@ -48,7 +48,7 @@ public sealed partial class SubscribeStateSyncHandler : GatewayRequestHandlerBas
 
     internal async ValueTask<GatewayResponse> SubscribeAsync(uint requestSequence, GatewaySessionContext context,
         WireSubscribeStateSyncReq req, bool fixedBaseline, Guid inputGeneration = default, ulong worldId = 0,
-        uint playerId = 0, bool receivesMovementProof = false)
+        uint playerId = 0, bool receivesMovementProof = false, bool receivesSkillRecovery = false)
     {
         if (string.IsNullOrWhiteSpace(req.SessionToken)
             || string.IsNullOrWhiteSpace(req.BattleId)
@@ -100,7 +100,7 @@ public sealed partial class SubscribeStateSyncHandler : GatewayRequestHandlerBas
                     recipient with
                     {
                         SubscriptionGeneration = Guid.NewGuid(), InputGeneration = inputGeneration, PlayerId = playerId,
-                        ReceivesMovementProof = receivesMovementProof
+                        ReceivesMovementProof = receivesMovementProof, ReceivesSkillRecovery = receivesSkillRecovery
                     });
             else
                 await observerGrain.SubscribeAsync(req.BattleId, cursor);

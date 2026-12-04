@@ -268,6 +268,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         internal int ActiveEffects => _flights.Count + _activeCues.Count + _transients.Count;
         internal int MissingResources => _missing.Count;
 
+        /// <summary>
+        /// 按弹体实例身份读取飞行表现，避免同名施法片段和弹体资源混淆。
+        /// 退场后返回空，不从预制体或历史轨中查找替代对象。
+        /// </summary>
+        internal Transform GetProjectileFlight(int projectileId) =>
+            _flights.TryGetValue(projectileId, out var flight) ? flight.Instance.transform : null;
+
         internal BattlePreviewStage(bool grayActors = false)
         {
             _actorPlacement = new PreviewActorPlacementSource(_actors);

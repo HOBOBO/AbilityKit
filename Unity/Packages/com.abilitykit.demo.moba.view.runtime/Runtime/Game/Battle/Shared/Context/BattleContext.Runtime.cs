@@ -47,6 +47,11 @@ namespace AbilityKit.Game.Flow
         private BattleGameplayInputBlockReason _inputBlockReasons;
 
         public BattleLogicSession Session { get; internal set; }
+        /// <summary>
+        /// 当前会话的网络模拟控制器，供本世界的调试工具调整实际连接。
+        /// 未绑定会话时为空。
+        /// </summary>
+        public NetworkConditionController NetworkCondition { get; internal set; }
         internal IBattleTriggerViewEventSource TriggerViewEventSource { get; set; }
         public IWorld RuntimeWorld { get; private set; }
         public BattleStartPlan Plan { get; internal set; }
@@ -57,6 +62,7 @@ namespace AbilityKit.Game.Flow
         public BattleSessionHooks Hooks { get; private set; }
         internal MobaSettledFrameSession SettledFrames { get; set; }
         public bool CanSubmitGameplayInput => _inputBlockReasons == BattleGameplayInputBlockReason.None &&
+            (!Plan.UsesStateSyncAuthority || LocalActorId > 0) &&
             (!Plan.UsesSettledFrames || SettledFrames?.CanSubmit == true);
 
         internal void BindRuntimeSession(BattleLogicSession session,
@@ -77,6 +83,8 @@ namespace AbilityKit.Game.Flow
             TriggerViewEventSource = null;
             RuntimeWorld = null;
             Hooks = null;
+            NetworkCondition = null;
+            PredictionClockAllowanceFrames = DefaultPredictionClockAllowanceFrames;
         }
 
         internal void SetGameplayInputBlocked(BattleGameplayInputBlockReason reason, bool blocked)
@@ -134,6 +142,31 @@ namespace AbilityKit.Game.Flow
         }
 
         private int _snapshotLocalActorId;
+
+        /// <summary>
+        /// 仅提交已通过世界准入的完整绑定；主控只由认证玩家决定，允许显式清空。
+        /// </summary>
+        internal void ApplyStateSyncPlayerBaseline(MobaStateSyncPlayerBinding[] bindings)
+        {
+            var previousActorId = LocalActorId;
+            var previousVersion = GetActorEntityVersion(previousActorId);
+            _playerLoadouts.ApplyComplete(bindings, Plan.LaunchSpec.Players);
+            var actorId = 0;
+            foreach (var binding in bindings)
+            {
+                if (binding.ActorId > 0) ObserveActorSpawnIdentity(binding.ActorId, binding.EntityVersion);
+                if (string.Equals(ResolveLocalControlPlayerId(), binding.PlayerId, StringComparison.OrdinalIgnoreCase))
+                    actorId = binding.ActorId;
+            }
+            if (previousActorId != actorId || previousVersion != GetActorEntityVersion(actorId))
+            {
+                _localActionAckTracker = null;
+                _inputRuntimeBinding.Value?.ResetTransientState();
+            }
+            _snapshotLocalActorId = actorId;
+            LocalActorId = actorId;
+            EnsureLocalActionAckTracker();
+        }
 
         public void ApplyLocalActorIdentity(int actorId)
         {

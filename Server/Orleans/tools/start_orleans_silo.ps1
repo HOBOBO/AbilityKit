@@ -16,7 +16,8 @@ param(
     [switch]$NoCleanup,
     [switch]$CleanAll,
     [switch]$HiddenWindows,
-    [int]$SiloGatewayWaitSeconds = 120
+    [int]$SiloGatewayWaitSeconds = 120,
+    [string]$LogRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,7 +70,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $src = Join-Path $root 'src'
 $hostProj = Join-Path $src 'AbilityKit.Orleans.Host\AbilityKit.Orleans.Host.csproj'
 $hostWorkingDirectory = Split-Path -Parent $hostProj
-$instanceLogs = Join-Path $root (Join-Path 'logs' $InstanceName)
+$instanceLogs = if ($LogRoot) { Join-Path $LogRoot $InstanceName } else { Join-Path $root (Join-Path 'logs' $InstanceName) }
 $logicalGroupsValue = Get-RoleLogicalGroups $Role $LogicalGroups
 $preferredAffinity = if ($Role -eq 'Shared') { @('Session', 'Room', 'Battle') } else { @($Role) }
 
@@ -129,7 +130,8 @@ $configLine = ConvertTo-CommandLine -commandArguments $configArgArray
 $noBuildArg = '--no-build'
 $hostLog = Join-Path $instanceLogs "host-$Role-$SiloPort.log"
 $hostCommand = "`$Host.UI.RawUI.WindowTitle = 'AbilityKit $InstanceName $Role Silo'; dotnet run --project `"$hostProj`" -c $Configuration $noBuildArg -- $configLine 2>&1 | Tee-Object -FilePath `"$hostLog`" -Append"
-$hostArgs = @('-NoExit', '-NoProfile', '-Command', $hostCommand)
+$hostArgs = @('-NoProfile', '-Command', $hostCommand)
+if (-not $HiddenWindows) { $hostArgs = @('-NoExit') + $hostArgs }
 
 Write-Host "Starting Orleans $Role silo for instance '$InstanceName'..." -ForegroundColor Green
 Write-Host "  ClusterId:        $ClusterId" -ForegroundColor Gray

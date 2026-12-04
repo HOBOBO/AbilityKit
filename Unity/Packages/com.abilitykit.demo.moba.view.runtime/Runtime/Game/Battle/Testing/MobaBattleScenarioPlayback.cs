@@ -39,38 +39,7 @@ namespace AbilityKit.Game.Battle.Testing
         /// <summary>
         /// 预检当前播放器支持的场景原语，避免将未消费的场景数据误当作已复现。
         /// </summary>
-        public static void Validate(TestScenario scenario)
-        {
-            TestScenarioValidator.ThrowIfInvalid(scenario);
-            if (scenario.Seed == 0)
-                throw new NotSupportedException("技能预览必须指定非零随机种子。");
-            if (scenario.Obstacles.Count != 0 || scenario.Commands.Count != 0 ||
-                scenario.NetworkWatches.Count != 0 || scenario.WorldParameters.Count != 0 ||
-                !string.IsNullOrEmpty(scenario.EnvironmentProfileId) || !string.IsNullOrEmpty(scenario.NavigationProfileId) ||
-                scenario.WorldProfileId != "default")
-                throw new NotSupportedException("Unity 技能预览仅支持默认环境下的角色布置与本地技能输入。");
-            if (scenario.Actors.Count(actor => !string.IsNullOrEmpty(actor.PlayerId)) != 1 ||
-                scenario.Actors.Any(actor => actor.TeamId != 1 && actor.TeamId != 2 || actor.Position == null ||
-                    actor.HeroId <= 0 || actor.Facing != null))
-                throw new NotSupportedException("预览需一个有 PlayerId 的施法者，所有角色需指定队伍、正式英雄和坐标；暂不支持初始朝向覆盖。");
-            var aliases = new HashSet<string>(scenario.Actors.Select(actor => actor.Alias), StringComparer.Ordinal);
-            foreach (var action in scenario.Setup)
-            {
-                if (!aliases.Contains(action.ActorAlias))
-                    throw new NotSupportedException($"预览布置引用了未布置的角色：{action.ActorAlias}。");
-                if (action.Action == "set_skill_level" && action.Slot > 0 && action.Level > 0 ||
-                    action.Action == "set_attr" && TryResolvePreviewAttribute(action.Property, out _) && float.IsFinite((float)action.Value))
-                    continue;
-                throw new NotSupportedException($"预览布置不支持该动作或参数：{action.ActorAlias}.{action.Action}（槽位={action.Slot}，等级={action.Level}）。");
-            }
-            if (scenario.Timeline.Count == 0 || scenario.Timeline.Any(step =>
-                step.Action == "move_to" ? step.Position == null || !aliases.Contains(step.ActorAlias) :
-                step.Action == "move_direction" ? step.Direction == null || !aliases.Contains(step.ActorAlias) :
-                step.Action != "wait" && (!aliases.Contains(step.ActorAlias) || step.Slot <= 0 ||
-                (step.Action != "cast_skill" && step.Action != "press" && step.Action != "release" &&
-                 step.Action != "hold" && step.Action != "cancel"))))
-                throw new NotSupportedException("预览时间线仅支持已布置角色的技能输入、移动和等待。");
-        }
+        public static void Validate(TestScenario scenario) => MobaBattleScenarioFrameInputs.Validate(scenario);
 
         /// <summary>
         /// 等待已按场景配置启动的原生本地会话，按逻辑帧提交技能输入。
@@ -163,6 +132,11 @@ namespace AbilityKit.Game.Battle.Testing
                 config.EnterGameSO = enter;
                 if (previewOnly) config.FlowProfileId = PreviewProfileId;
             }
+            config.AdditionalWorldModules = (config.AdditionalWorldModules ?? Array.Empty<AbilityKit.Ability.World.DI.IWorldModule>())
+                .Concat(new AbilityKit.Ability.World.DI.IWorldModule[] {
+                    new MobaScenarioSetupModule(scenario, actorPlayers),
+                    new MobaGmModule(new WorldInputCommandSwitch(true, MobaGmCapabilities.EditActor,
+                        MobaGmCapabilities.EditOtherResources)) }).ToArray();
             config.UseRoomGameStartSpec = false;
             config.EnableSyncModeSelection = false;
             if (enableTraceDiagnostics || (scenario.Expectations is MobaBattleScenarioAssertions assertions &&
@@ -202,38 +176,27 @@ namespace AbilityKit.Game.Battle.Testing
                 targets.Add(alias, actorId);
             }
 
-            ApplyPreviewSetup(scenario, registry, targets, world.Services.Resolve<MobaConfigDatabase>());
 
             var plan = context.Plan;
             var worldId = BattleInputSessionIdentity.ResolveWorldId(in plan);
             var origin = context.LastFrame;
             deadline = Time.realtimeSinceStartup + Math.Max(60f, scenario.TimeoutMs / 1000f + 5f);
-            var nextFrame = origin;
-            foreach (var step in scenario.Timeline.OrderBy(step => step.AtMs))
+            var scheduled = MobaBattleScenarioFrameInputs.CompileTimeline(scenario, out var duration);
+            var nextFrame = origin + duration;
+            foreach (var pair in scheduled)
             {
-                nextFrame = Math.Max(nextFrame, origin + ToFrames(step.AtMs, scenario.TickRate));
-                if (step.Action == "wait")
-                {
-                    nextFrame += ToFrames(step.DurationMs, scenario.TickRate);
-                    continue;
-                }
-                while (context.LastFrame < nextFrame)
+                var step = pair.Value;
+                while (context.LastFrame < origin + pair.Key - 1)
                 {
                     EnsurePlaying(flow, deadline);
                     yield return null;
                 }
-                if (step.Action == "move_to")
-                {
-                    MovePreviewActor(registry, targets[step.ActorAlias], step);
-                    continue;
-                }
-                var frame = SessionSimRuntimeTuning.ResolveInputSubmitFrame(context.LastFrame, in plan);
+                var frame = BattleInputSubmitter.ResolveFrame(context);
                 var scriptedPlayer = actorPlayers[step.ActorAlias];
                 var input = new BattleInputSubmitter(context.InputRuntime, scriptedPlayer, worldId);
                 var command = CreatePreviewInput(step, scriptedPlayer, targets, frame);
                 if (!input.Submit(in command))
-                    throw new InvalidOperationException($"预览输入未提交：{scenario.CaseId} t={step.AtMs} slot={step.Slot}。");
-                nextFrame = context.LastFrame + 1;
+                    throw new InvalidOperationException($"预览输入未提交：{scenario.CaseId} frame={pair.Key} action={step.Action}。");
             }
             if (scenario.Execution?.EndCondition.Kind == TestEndConditionKinds.Duration)
                 nextFrame = Math.Max(nextFrame, origin + ToFrames(scenario.Execution.EndCondition.DurationMs, scenario.TickRate));
@@ -265,74 +228,16 @@ namespace AbilityKit.Game.Battle.Testing
         }
 
         internal static void ApplyPreviewSetup(TestScenario scenario, MobaActorRegistry registry,
-            IReadOnlyDictionary<string, int> targets, MobaConfigDatabase configs)
-        {
-            foreach (var action in scenario.Setup)
-            {
-                if (action.Action == "set_skill_level")
-                {
-                    MobaBattleScenarioSkillSetup.Apply(configs, registry, targets[action.ActorAlias], action.ActorAlias, action.Slot, action.Level);
-                    continue;
-                }
-                if (!registry.TryGet(targets[action.ActorAlias], out var actor) || actor == null || !actor.hasAttributeGroup ||
-                    !TryResolvePreviewAttribute(action.Property, out var attribute))
-                    throw new InvalidOperationException($"预览无法设置属性：{action.ActorAlias}.{action.Property}。");
-                var attributes = new MobaAttrs(actor);
-                var value = (float)action.Value;
-                switch (action.Property.ToLowerInvariant())
-                {
-                    case "hp": attributes.Hp = value; break;
-                    case "mana": attributes.Mana = value; break;
-                    case "rage": attributes.Rage = value; break;
-                    default: attributes.SetBase(attribute, value); break;
-                }
-            }
-        }
-
-        internal static void MovePreviewActor(MobaActorRegistry registry, int actorId, TestTimelineStep step)
-        {
-            if (!registry.TryGet(actorId, out var actor) || actor == null || !actor.hasTransform)
-                throw new InvalidOperationException($"MOBA 预览角色无法移动：{step.ActorAlias}");
-            var pose = actor.transform.Value;
-            actor.ReplaceTransform(new Transform3(ToWorldVector(step.Position), pose.Rotation, pose.Scale));
-        }
+            IReadOnlyDictionary<string, int> targets, MobaConfigDatabase configs) =>
+            MobaBattleScenarioFrameInputs.ApplySetup(scenario, registry, targets, configs);
 
         internal static PlayerInputCommand CreatePreviewInput(TestTimelineStep step, PlayerId scriptedPlayer,
-            IReadOnlyDictionary<string, int> targets, int frame)
-        {
-            if (step.Action == "move_direction")
-            {
-                var direction = ToWorldVector(step.Direction);
-                return BattleInputCommandFactory.CreateMove(frame, scriptedPlayer, direction.X, direction.Z);
-            }
-            var phase = step.Action switch
-            {
-                "release" => SkillInputPhase.Release,
-                "hold" => SkillInputPhase.Hold,
-                "cancel" => SkillInputPhase.Cancel,
-                _ => SkillInputPhase.Press,
-            };
-            var target = string.IsNullOrEmpty(step.TargetAlias) ? 0 : targets[step.TargetAlias];
-            var aimPos = ToWorldVector(step.Position);
-            var aimDir = ToWorldVector(step.Direction);
-            if (phase == SkillInputPhase.Press && target == 0 && aimPos.Equals(Vec3.Zero))
-                aimDir = default;
-            var skill = new SkillInputEvent(slot: step.Slot, phase: phase, targetActorId: target,
-                aimPos: in aimPos, aimDir: in aimDir, targetFrame: frame);
-            return new PlayerInputCommand(new FrameIndex(frame), scriptedPlayer,
-                MobaOpCodes.Input.SkillInput, SkillInputCodec.Serialize(in skill));
-        }
+            IReadOnlyDictionary<string, int> targets, int frame) =>
+            MobaBattleScenarioFrameInputs.CreateInput(step, scriptedPlayer, targets, frame);
 
-        private static bool TryResolvePreviewAttribute(string property, out BattleAttributeType attribute)
-        {
-            attribute = BattleAttributeType.None;
-            if (string.IsNullOrEmpty(property)) return false;
-            if (string.Equals(property, "hp", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(property, "mana", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(property, "rage", StringComparison.OrdinalIgnoreCase)) return true;
-            return Enum.TryParse(property.Replace('.', '_').Replace('-', '_'), true, out attribute) &&
-                attribute != BattleAttributeType.None && Enum.IsDefined(typeof(BattleAttributeType), attribute);
-        }
+        internal static PlayerInputCommand CreatePreviewInput(MobaScenarioInput step, PlayerId scriptedPlayer,
+            IReadOnlyDictionary<string, int> targets, int frame) =>
+            MobaBattleScenarioFrameInputs.CreateInput(step, scriptedPlayer, targets, frame);
 
         private static int ToFrames(int milliseconds, int tickRate) => (int)Math.Ceiling(milliseconds * tickRate / 1000d);
 

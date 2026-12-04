@@ -153,6 +153,44 @@ public sealed class NetworkTransportContractTests
     }
 
     [Fact]
+    public async Task SendInputAsync_DelayedRejection_UsesMeasuredRoundTripInRetry()
+    {
+        var conn = new FakeBattleConnection();
+        var roundTrip = TimeSpan.Zero;
+        var rewrittenFrame = -1;
+        using var transport = NewTransport(conn, options =>
+        {
+            options.OpSubmitInput = OpSubmitInput;
+            options.SerializeSubmitInput = _ => new ArraySegment<byte>(new byte[] { 1 });
+            options.DeserializeSubmitInputResponse = DecodeResponse;
+            options.ResolveSubmitInputRetryFrameLead = (response, elapsed) =>
+            {
+                Assert.Equal(10, response.ServerFrame);
+                roundTrip = elapsed;
+                return 8;
+            };
+            options.RewriteSubmitInputFrame = (request, frame) =>
+            {
+                rewrittenFrame = frame;
+                return request;
+            };
+        });
+
+        var pending = transport.SendInputAsync(NewInput(frame: 1), WaitLimit);
+        var first = Assert.Single(conn.Sent);
+        await Task.Delay(80);
+        conn.AutoRespondOpCode = OpSubmitInput;
+        conn.AutoResponses.Enqueue(new byte[] { 0 });
+        conn.CompleteResponse(first.OpCode, first.Seq, new byte[] { 1 });
+        var result = await pending.WaitAsync(TestDeadline);
+
+        Assert.True(result.Accepted);
+        Assert.Equal(2, conn.Sent.Count);
+        Assert.True(roundTrip >= TimeSpan.FromMilliseconds(50));
+        Assert.Equal(18, rewrittenFrame);
+    }
+
+    [Fact]
     public async Task SendInputAsync_RejectedWithoutRetry_DoesNotRetry()
     {
         var conn = new FakeBattleConnection { AutoRespondOpCode = OpSubmitInput };

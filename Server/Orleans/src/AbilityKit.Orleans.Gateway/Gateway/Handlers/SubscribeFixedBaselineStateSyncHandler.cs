@@ -26,7 +26,7 @@ public sealed partial class SubscribeScopedStateSyncHandler(SubscribeStateSyncHa
         => Subscribe(legacyHandler, request, context, receivesMovementProof: false);
 
     internal static ValueTask<GatewayResponse> Subscribe(SubscribeStateSyncHandler legacyHandler,
-        GatewayRequest request, GatewaySessionContext context, bool receivesMovementProof)
+        GatewayRequest request, GatewaySessionContext context, bool receivesMovementProof, bool receivesSkillRecovery = false)
     {
         if (request.Payload is not { Length: > 0 })
             return ValueTask.FromResult(GatewayResponse.Error(request.Seq, GatewayStatusCode.BadRequest));
@@ -35,7 +35,7 @@ public sealed partial class SubscribeScopedStateSyncHandler(SubscribeStateSyncHa
         return scoped.InputGeneration == Guid.Empty
             ? ValueTask.FromResult(GatewayResponse.Error(request.Seq, GatewayStatusCode.BadRequest))
             : legacyHandler.SubscribeAsync(request.Seq, context, scoped.Subscription, fixedBaseline: true,
-                scoped.InputGeneration, scoped.WorldId, scoped.PlayerId, receivesMovementProof);
+                scoped.InputGeneration, scoped.WorldId, scoped.PlayerId, receivesMovementProof, receivesSkillRecovery);
     }
 }
 
@@ -49,4 +49,17 @@ public sealed partial class SubscribeStateSyncMovementProofHandler(SubscribeStat
     public override ValueTask<GatewayResponse> HandleAsync(GatewayRequest request, GatewaySessionContext context,
         CancellationToken cancellationToken) => SubscribeScopedStateSyncHandler.Subscribe(
             legacyHandler, request, context, receivesMovementProof: true);
+}
+
+/// <summary>
+/// 使用同一鉴权与输入来源契约，独立选择技能恢复载体。
+/// 订阅只声明接收能力，不保证当前战斗截面具备预测资格。
+/// </summary>
+[Core.GatewayHandler(RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery)]
+public sealed partial class SubscribeStateSyncSkillRecoveryHandler(SubscribeStateSyncHandler legacyHandler)
+    : GatewayRequestHandlerBase
+{
+    public override ValueTask<GatewayResponse> HandleAsync(GatewayRequest request, GatewaySessionContext context,
+        CancellationToken cancellationToken) => SubscribeScopedStateSyncHandler.Subscribe(
+            legacyHandler, request, context, receivesMovementProof: false, receivesSkillRecovery: true);
 }

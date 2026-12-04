@@ -1,0 +1,11 @@
+{
+  "name": "AbilityKit.Network.Sdk.Editor.Tests",
+  "rootNamespace": "AbilityKit.Network.Sdk.Editor.Tests",
+  "references": [
+    "AbilityKit.Network.Runtime",
+    "AbilityKit.Network.Sdk.Editor"
+  ],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": false,
+  "optionalUnityReferences": ["TestAssemblies"]
+}

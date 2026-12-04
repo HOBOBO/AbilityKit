@@ -7,6 +7,8 @@ using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Protocol.Room;
 using AbilityKit.Protocol.Shooter;
 using Xunit;
+using RoomSubscribeStateSyncReq = AbilityKit.Protocol.Room.WireSubscribeStateSyncReq;
+using RoomSubscribeStateSyncRes = AbilityKit.Protocol.Room.WireSubscribeStateSyncRes;
 
 namespace AbilityKit.Network.Sdk.Tests;
 
@@ -56,6 +58,35 @@ public sealed class NetworkTrafficProtocolDecoderModuleTests
         var decoded = Assert.IsType<WireRoomGuestLoginRes>(result.Value);
         Assert.True(decoded.Success);
         Assert.Equal("secret", decoded.SessionToken);
+    }
+
+    [Fact]
+    public void RoomModule_DecodesMovementProofSubscriptionPayloads()
+    {
+        var registry = new ProtocolPayloadDecoderRegistry();
+        RoomProtocolDecoderModule.Register(registry);
+        var request = new WireSubscribeScopedStateSyncReq
+        {
+            Subscription = new RoomSubscribeStateSyncReq { BattleId = "local-battle" },
+            WorldId = 40,
+            PlayerId = 7,
+            InputGeneration = Guid.NewGuid()
+        };
+        var response = new RoomSubscribeStateSyncRes { Success = true, Message = "本地订阅成功" };
+
+        var decodedRequest = registry.Decode(RoomProtocolDecoderModule.CatalogId,
+            "subscribe-state-sync-movement-proof.request", WireRoomGatewayBinary.Serialize(in request));
+        var decodedResponse = registry.Decode(RoomProtocolDecoderModule.CatalogId,
+            "subscribe-state-sync-movement-proof.response", WireRoomGatewayBinary.Serialize(in response));
+
+        Assert.True(decodedRequest.Success, decodedRequest.Error);
+        var actual = Assert.IsType<WireSubscribeScopedStateSyncReq>(decodedRequest.Value);
+        Assert.Equal(request.Subscription.BattleId, actual.Subscription.BattleId);
+        Assert.Equal(request.WorldId, actual.WorldId);
+        Assert.Equal(request.PlayerId, actual.PlayerId);
+        Assert.Equal(request.InputGeneration, actual.InputGeneration);
+        Assert.True(decodedResponse.Success, decodedResponse.Error);
+        Assert.Equal(response, Assert.IsType<RoomSubscribeStateSyncRes>(decodedResponse.Value));
     }
 
     [Fact]

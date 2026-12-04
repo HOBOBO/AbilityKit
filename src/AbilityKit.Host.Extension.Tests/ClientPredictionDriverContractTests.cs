@@ -188,6 +188,38 @@ public sealed class ClientPredictionDriverContractTests
         Assert.Equal(3, scenario.World.Ticks);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Inputs_arriving_during_suffix_replay_use_the_already_predicted_frontier(bool timeline)
+    {
+        using var scenario = new Scenario(new CustomClock(), timeline: timeline);
+        scenario.Tick();
+        scenario.Tick();
+        if (timeline) scenario.Timeline.Add(1, Command(1, 77));
+        else scenario.Remote.Add(1, Command(1, 77));
+        scenario.Tick();
+        scenario.AssertFrames(1, 1);
+
+        var player = new PlayerId("player");
+        scenario.Local.Enqueue(
+            new LocalPlayerInputEvent(new FrameIndex(2), player, 10, new byte[] { 1 }, true),
+            new LocalPlayerInputEvent(new FrameIndex(2), player, 11, new byte[] { 2 }),
+            new LocalPlayerInputEvent(default, player, 12, new byte[] { 3 }));
+        if (!timeline) scenario.Remote.Add(2);
+        scenario.Tick();
+        scenario.AssertFrames(timeline ? 1 : 2, 2);
+        Assert.Empty(scenario.World.InputBatches[^1]);
+        if (!timeline) scenario.Tick();
+        scenario.Tick();
+        scenario.AssertFrames(timeline ? 1 : 2, 3);
+
+        Assert.Equal(new[] { 10, 12 }, scenario.World.InputBatches[^1].Select(command => command.OpCode));
+        Assert.All(scenario.World.InputBatches[^1], command => Assert.Equal(3, command.Frame.Value));
+        Assert.Equal(1, scenario.Driver.TotalLocalDelayQueueDroppedBatches);
+        Assert.Equal(1, scenario.Driver.TotalRollbackCount);
+    }
+
     private static PlayerInputCommand Command(int frame, int opcode) =>
         new(new FrameIndex(frame), new PlayerId("player"), opcode, new byte[] { 9 });
 

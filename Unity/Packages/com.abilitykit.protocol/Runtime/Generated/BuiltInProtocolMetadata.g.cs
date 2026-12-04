@@ -477,6 +477,38 @@ namespace AbilityKit.Protocol.Generated
                 0.25d,
                 null),
             new ProtocolMessageMetadata(
+                "abilitykit.moba.battle",
+                "state-sync-player-baseline.push",
+                4022u,
+                ProtocolDirection.ServerToClient,
+                ProtocolPacketKind.Push,
+                "AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselinePayload",
+                "memorypack",
+                ProtocolReliability.Reliable,
+                null,
+                "moba.protocol.yaml",
+                1,
+                1,
+                4194304,
+                0.25d,
+                null),
+            new ProtocolMessageMetadata(
+                "abilitykit.moba.battle",
+                "skill-recovery.push",
+                4023u,
+                ProtocolDirection.ServerToClient,
+                ProtocolPacketKind.Push,
+                "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload",
+                "memorypack",
+                ProtocolReliability.Reliable,
+                null,
+                "moba.protocol.yaml",
+                1,
+                1,
+                524288,
+                0.25d,
+                null),
+            new ProtocolMessageMetadata(
                 "abilitykit.room",
                 "guest-login.request",
                 100u,
@@ -1565,6 +1597,8 @@ namespace AbilityKit.Protocol.Generated
             public const uint abilitykit_moba_battle_shield_state_push = 4015u;
             public const uint abilitykit_moba_battle_actor_indicator_state_push = 4020u;
             public const uint abilitykit_moba_battle_state_sync_overhead_push = 4021u;
+            public const uint abilitykit_moba_battle_state_sync_player_baseline_push = 4022u;
+            public const uint abilitykit_moba_battle_skill_recovery_push = 4023u;
             public const uint abilitykit_room_guest_login_request = 100u;
             public const uint abilitykit_room_guest_login_response = 100u;
             public const uint abilitykit_room_account_login_request = 111u;
@@ -1665,6 +1699,8 @@ namespace AbilityKit.Protocol.Generated
                 ["abilitykit.moba.battle/shield-state.push"] = "moba.protocol.yaml",
                 ["abilitykit.moba.battle/actor-indicator-state.push"] = "moba.protocol.yaml",
                 ["abilitykit.moba.battle/state-sync-overhead.push"] = "moba.protocol.yaml",
+                ["abilitykit.moba.battle/state-sync-player-baseline.push"] = "moba.protocol.yaml",
+                ["abilitykit.moba.battle/skill-recovery.push"] = "moba.protocol.yaml",
                 ["abilitykit.room/guest-login.request"] = "room.protocol.yaml",
                 ["abilitykit.room/guest-login.response"] = "room.protocol.yaml",
                 ["abilitykit.room/account-login.request"] = "room.protocol.yaml",

@@ -49,6 +49,13 @@ namespace AbilityKit.Game.Flow
                     registerWorldInitData,
                     replayInputValidated),
             };
+            if (plan.World.EnableGmTools)
+                options.Modules.Add(new MobaGmModule(new WorldInputCommandSwitch(true,
+                    plan.UsesStateSyncAuthority || plan.HostMode == BattleHostMode.Local
+                        ? new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor, MobaGmCapabilities.Lifecycle }
+                        : new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor })));
+            if (plan.World.AdditionalWorldModules != null)
+                foreach (var module in plan.World.AdditionalWorldModules) options.Modules.Add(module);
             options.SetEntitasContextsFactory(new MobaEntitasContextsFactory());
             return options;
         }

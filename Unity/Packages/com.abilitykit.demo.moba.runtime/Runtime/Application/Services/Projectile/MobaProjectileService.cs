@@ -691,9 +691,9 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
         internal MobaProjectileLaunchContinuous PrepareRollbackLaunch(MobaProjectileLaunchContinuousRollbackState state)
         {
             if (state == null || _projectiles == null || !state.TryCreateRequest(_configs, out var request) ||
-                request.Launcher.EmitterType != ProjectileEmitterType.Linear || !(_emitters is MobaProjectileEmitterManager) ||
                 state.ContinuousProcessId > 0 && !_configs.TryGetContinuousProcess(state.ContinuousProcessId, out _))
                 throw new InvalidOperationException("Unsupported projectile launch rollback configuration.");
+            ValidateRollbackLauncher(state.LauncherId, state.ProjectileId);
             IMobaProjectileLaunchSequence sequence = new RepeatProjectileLaunchSequence();
             /*
              * Repeat 序列没有实例游标；未来任务和已发射弹体分别由物理 Provider 恢复。
@@ -705,6 +705,18 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
                 _tagTemplates, in result);
             if (state.ModifierSourceId > 0) runtime.AssignModifierSourceId(state.ModifierSourceId);
             return runtime;
+        }
+
+        /// <summary>
+        /// 活动控制器与已停止 Launcher 共用的策略准入；只允许当前已定义恢复合同的内置 Repeat。
+        /// 不调用可扩展的业务工厂，也不把模板存在当作任意策略已支持恢复。
+        /// </summary>
+        internal void ValidateRollbackLauncher(int launcherId, int projectileId)
+        {
+            if (_configs == null || !(_emitters is MobaProjectileEmitterManager) ||
+                !_configs.TryGetProjectileLauncher(launcherId, out var launcher) ||
+                launcher.EmitterType != ProjectileEmitterType.Linear || !_configs.TryGetProjectile(projectileId, out _))
+                throw new InvalidOperationException("Unsupported projectile launch rollback configuration.");
         }
 
         public int CurrentFrame => GetCurrentFrame();

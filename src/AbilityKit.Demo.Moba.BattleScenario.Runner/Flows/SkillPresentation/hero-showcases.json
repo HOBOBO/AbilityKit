@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "heroes": [
+    {"id": "annie", "label": "安妮", "chapters": ["annie-basic-attack", "annie-passive-pyromania", "annie-q", "annie-w", "annie-e-tibbers", "annie-r"]},
+    {"id": "gragas", "label": "古拉加斯", "chapters": ["gragas-basic-attack", "gragas-passive-happy-hour", "gragas-q", "gragas-w", "gragas-e", "gragas-r-two-targets"]},
+    {"id": "jhin", "label": "烬", "chapters": ["jhin-basic-attack", "jhin-passive-magazine", "jhin-q-four-hits", "jhin-w-marked-hero", "jhin-e", "jhin-r"]},
+    {"id": "jinx", "label": "金克丝", "chapters": ["jinx-basic-attack", "jinx-passive-hero-kill", "jinx-q", "jinx-w", "jinx-e", "jinx-r"]},
+    {"id": "karthus", "label": "卡尔萨斯", "chapters": ["karthus-basic-attack", "karthus-passive-respawn", "karthus-q", "karthus-w", "karthus-e", "karthus-r-multi-target"]},
+    {"id": "lux", "label": "拉克丝", "chapters": ["lux-basic-attack", "lux-passive-illumination", "lux-q-two-targets", "lux-w-two-allies", "lux-e", "lux-r"]},
+    {"id": "veigar", "label": "维迦", "chapters": ["veigar-basic-attack", "veigar-passive-growth", "veigar-q-two-targets", "veigar-w", "veigar-e-boundary", "veigar-r"]}
+  ]
+}

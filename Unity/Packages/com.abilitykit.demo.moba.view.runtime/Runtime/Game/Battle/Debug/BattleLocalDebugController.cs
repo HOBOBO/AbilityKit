@@ -166,6 +166,20 @@ namespace AbilityKit.Game.Flow
             }
         }
 
+        /// <summary>
+        /// 联网工具只在本机显式启用且会话允许提交时可发起；权限仍由权威端裁决。
+        /// </summary>
+        internal bool CanSubmitNetworkGm => Context != null && Context.Session != null &&
+            Context.Plan.HostMode == BattleHostMode.GatewayRemote && Context.Plan.World.EnableGmTools &&
+            Context.CanSubmitGameplayInput;
+
+        internal bool CanReplaceHero => IsAvailable || (CanSubmitNetworkGm && Context.Plan.UsesStateSyncAuthority);
+
+        internal string HeroReplacementUnavailableReason => CanReplaceHero ? string.Empty :
+            CanSubmitNetworkGm && !Context.Plan.UsesStateSyncAuthority
+                ? "当前帧同步预测会话不支持战斗中切英雄；可在大厅选角，或使用状态同步测试。"
+                : "GM 工具未启用，或战斗会话尚不可提交。";
+
         public bool HasSession
         {
             get
@@ -518,6 +532,9 @@ namespace AbilityKit.Game.Flow
 
         public bool TryResetCooldowns(out string message)
         {
+            if (_query.CanSubmitNetworkGm)
+                return TrySubmitGm(MobaOpCodes.Input.DebugResetCooldowns,
+                    MobaGmInputCodec.SerializeResetCooldowns(), out message);
             if (!TryResolveTraining(out var economy, out message)) return false;
             var count = economy.ResetLocalTrainingCooldowns(Context.LocalActorId);
             message = $"已重置 {count} 个技能的冷却时间";
@@ -819,10 +836,9 @@ namespace AbilityKit.Game.Flow
 
         public bool TryReplaceHero(int heroId, out string message)
         {
-            var ctx = Context;
-            if (!_query.IsAvailable)
+            if (!_query.CanReplaceHero)
             {
-                message = "本地战斗不可用";
+                message = _query.HeroReplacementUnavailableReason;
                 return false;
             }
 
@@ -838,30 +854,44 @@ namespace AbilityKit.Game.Flow
                 return false;
             }
 
-            var playerId = new PlayerId(_query.CurrentPlayerId);
-            if (string.IsNullOrEmpty(playerId.Value))
-            {
-                message = "当前控制玩家 ID 为空";
-                return false;
-            }
+            if (!TrySubmitGm(MobaOpCodes.Input.DebugReplaceHero,
+                    MobaDebugReplaceHeroCodec.Serialize(heroId), out message)) return false;
 
-            var plan = ctx.Plan;
-            var worldId = BattleInputSessionIdentity.ResolveWorldId(in plan);
-            var nextFrame = SessionSimRuntimeTuning.ResolveInputSubmitFrame(ctx.LastFrame, in plan);
-            var command = BattleInputCommandFactory.CreateDebugReplaceHero(
-                nextFrame,
-                playerId,
-                heroId);
-            var submitter = new BattleInputSubmitter(ctx, playerId, worldId);
-            submitter.Submit(in command);
-
-            message = $"英雄替换命令已提交，目标英雄 ID={heroId}";
+            message = $"英雄替换请求已提交，目标英雄 ID={heroId}，等待权威执行结果";
             return true;
         }
 
         public bool TrySpawnAlly(out string message)
         {
             return TrySubmitSpawnUnit(MobaDebugSpawnUnitRelation.Ally, out message);
+        }
+
+        /// <summary>
+        /// 经当前会话正式输入路线提交位置请求；返回成功仅表示已提交。
+        /// </summary>
+        public bool TrySetPosition(Vec3 position, out string message) =>
+            TrySubmitGm(MobaOpCodes.Input.DebugSetPosition,
+                MobaGmInputCodec.SerializePosition(position.X, position.Y, position.Z), out message);
+
+        /// <summary>
+        /// 经当前会话正式输入路线提交资源请求，不直接修改客户端属性。
+        /// </summary>
+        public bool TrySetResource(MobaGmResource resource, long raw, out string message) =>
+            TrySubmitGm(MobaOpCodes.Input.DebugSetResource, MobaGmInputCodec.SerializeResource(resource, raw), out message);
+
+        private bool TrySubmitGm(int opCode, byte[] payload, out string message)
+        {
+            var ctx = Context;
+            if (!_query.IsAvailable && !_query.CanSubmitNetworkGm) { message = "战斗不可用或 GM 工具未启用"; return false; }
+            var controlPlayerId = ctx.ResolveLocalControlPlayerId();
+            if (string.IsNullOrEmpty(controlPlayerId)) { message = "当前控制玩家 ID 为空"; return false; }
+            var player = new PlayerId(controlPlayerId);
+            var plan = ctx.Plan;
+            var command = new PlayerInputCommand(new AbilityKit.Ability.FrameSync.FrameIndex(
+                BattleInputSubmitter.ResolveFrame(ctx)), player, opCode, payload);
+            var submitted = new BattleInputSubmitter(ctx, player, BattleInputSessionIdentity.ResolveWorldId(in plan)).Submit(in command);
+            message = submitted ? "GM 请求已提交，等待权威执行结果" : "GM 请求提交失败";
+            return submitted;
         }
 
         public bool TrySpawnEnemy(out string message)
@@ -888,7 +918,7 @@ namespace AbilityKit.Game.Flow
 
             var plan = ctx.Plan;
             var worldId = BattleInputSessionIdentity.ResolveWorldId(in plan);
-            var nextFrame = SessionSimRuntimeTuning.ResolveInputSubmitFrame(ctx.LastFrame, in plan);
+            var nextFrame = BattleInputSubmitter.ResolveFrame(ctx);
             var command = BattleInputCommandFactory.CreateDebugSpawnUnit(nextFrame, playerId, relation);
             var submitter = new BattleInputSubmitter(ctx, playerId, worldId);
             if (!submitter.Submit(in command))
@@ -969,6 +999,9 @@ namespace AbilityKit.Game.Flow
 
         public bool IsAvailable => _query.IsAvailable;
         public bool HasSession => _query.HasSession;
+        public bool CanSubmitNetworkGm => _query.CanSubmitNetworkGm;
+        public bool CanReplaceHero => _query.CanReplaceHero;
+        public string HeroReplacementUnavailableReason => _query.HeroReplacementUnavailableReason;
         public string HostModeName => _query.HostModeName;
         public string UnavailableReason => _query.UnavailableReason;
         public string CurrentPlayerId => _query.CurrentPlayerId;
@@ -1030,6 +1063,14 @@ namespace AbilityKit.Game.Flow
 
         public bool TryToggleEnemyAi(out string message) => _commands.TryToggleEnemyAi(out message);
         public bool TryReplaceHero(int heroId, out string message) => _commands.TryReplaceHero(heroId, out message);
+        /// <summary>
+        /// 提交可选的位置 GM 请求。
+        /// </summary>
+        public bool TrySetPosition(Vec3 position, out string message) => _commands.TrySetPosition(position, out message);
+        /// <summary>
+        /// 提交可选的资源 GM 请求。
+        /// </summary>
+        public bool TrySetResource(MobaGmResource resource, long raw, out string message) => _commands.TrySetResource(resource, raw, out message);
         public bool TrySpawnAlly(out string message) => _commands.TrySpawnAlly(out message);
         public bool TrySpawnEnemy(out string message) => _commands.TrySpawnEnemy(out message);
     }

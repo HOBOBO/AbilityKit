@@ -43,10 +43,19 @@ public sealed partial class SubscribeSettledFrameHandler(IClusterClient clusterC
             !await subscriptions.SubscribeSettledAsync(context.ConnectionId, context.AccountId, binding, wire.Spectator, grain))
             return GatewayResponse.Error(request.Seq, GatewayStatusCode.Conflict);
 
+        /*
+         * 冷补帧上界必须在订阅生效后读取。
+         * 绑定查询和订阅之间服务器仍在推进；使用旧游标会留下既未补齐也未推送的缺口。
+         */
+        var subscribed = await grain.GetSettledBindingAsync();
+        if (subscribed == null || subscribed.Faulted || subscribed.RuntimeGeneration != binding.RuntimeGeneration ||
+            subscribed.RoomId != binding.RoomId || subscribed.WorldId != binding.WorldId || subscribed.BattleId != binding.BattleId)
+            return GatewayResponse.Error(request.Seq, GatewayStatusCode.Conflict);
+
         return GatewayResponse.Ok(request.Seq, MemoryPackSerializer.Serialize(new WireSettledSubscribeResponse
         {
             Identity = GatewaySettledFrameWire.Identity(binding.RoomId, binding.WorldId, binding.BattleId, binding.RuntimeGeneration),
-            TickRate = binding.TickRate, LastSettledFrame = binding.LastSettledFrame
+            TickRate = subscribed.TickRate, LastSettledFrame = subscribed.LastSettledFrame
         }));
     }
 }

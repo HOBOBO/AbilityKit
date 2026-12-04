@@ -14,18 +14,26 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             if (ctx == null || events == null || events.Length == 0) return;
             ctx.Inputs.PendingLocalInputs ??= new SortedDictionary<int, List<LocalPlayerInputEvent>>();
 
+            /*
+             * 重演区间已保存原始输入，不能再从本地队列消费新输入。
+             * 过期判断沿用回滚前已预测到的边界，避免新输入落入已经封存的历史帧。
+             */
+            var predictedFrontier = ctx.Replay.Mode == ClientPredictionReplayMode.Replaying
+                ? Math.Max(ctx.Progress.PredictedFrame.Value, ctx.Replay.ReplayTo.Value)
+                : ctx.Progress.PredictedFrame.Value;
+
             var droppedStaleInput = false;
             for (var i = 0; i < events.Length; i++)
             {
                 var input = events[i];
                 var targetFrame = input.Frame.Value > 0
                     ? input.Frame.Value
-                    : ctx.Progress.PredictedFrame.Value + 1;
-                if (targetFrame <= ctx.Progress.PredictedFrame.Value)
+                    : predictedFrontier + 1;
+                if (targetFrame <= predictedFrontier)
                 {
                     if (input.CanRetargetIfStale)
                     {
-                        targetFrame = ctx.Progress.PredictedFrame.Value + 1;
+                        targetFrame = predictedFrontier + 1;
                     }
                     else
                     {

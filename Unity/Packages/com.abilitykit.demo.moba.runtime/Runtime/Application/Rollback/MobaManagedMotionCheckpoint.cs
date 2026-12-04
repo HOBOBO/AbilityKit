@@ -17,14 +17,20 @@ namespace AbilityKit.Demo.Moba.Rollback
         [JsonProperty(Required = Required.Always)] public string SourceType;
         [JsonProperty(Required = Required.Always)] public int ModifierSourceId;
         [JsonProperty(Required = Required.AllowNull)] public MobaFixedDeltaCheckpoint FixedDelta;
+        [JsonProperty(Required = Required.Always)] public bool HitClaimed;
+        [JsonProperty(Required = Required.Always)] public int BornFrame;
 
         internal static MobaManagedMotionCheckpoint Capture(MobaMotionContinuousRuntime runtime) =>
             new MobaManagedMotionCheckpoint
             {
                 SourceType = runtime.LocalMotionSource?.GetType().FullName ?? "null",
                 ModifierSourceId = runtime.ModifierSourceId,
+                BornFrame = runtime.BornFrame,
                 FixedDelta = runtime.LocalMotionSource is FixedDeltaMotionSource source
-                    ? MobaFixedDeltaCheckpoint.From(source.CaptureExactState()) : null,
+                    ? MobaFixedDeltaCheckpoint.From(source.CaptureExactState()) :
+                    runtime.LocalMotionSource is MobaCollisionDashMotionSource dash
+                        ? MobaFixedDeltaCheckpoint.From(dash.CaptureExactMotion()) : null,
+                HitClaimed = runtime.LocalMotionSource is MobaCollisionDashMotionSource collision && collision.HitClaimed,
             };
 
         internal void Validate(MobaContinuousRuntimeBase runtime)
@@ -32,20 +38,24 @@ namespace AbilityKit.Demo.Moba.Rollback
             if (!(runtime is MobaMotionContinuousRuntime motion))
                 throw new InvalidOperationException("Motion checkpoint belongs to a non-Motion Continuous.");
             motion.ValidateLocalMotionBinding();
-            if (ModifierSourceId <= 0 || ModifierSourceId != motion.ModifierSourceId)
+            if (ModifierSourceId <= 0 || ModifierSourceId != motion.ModifierSourceId || BornFrame < 0 || BornFrame != motion.BornFrame)
                 throw new InvalidOperationException("Managed Motion checkpoint does not identify the same surviving Continuous instance.");
-            if (SourceType != typeof(FixedDeltaMotionSource).FullName || FixedDelta == null)
+            if (SourceType != motion.LocalMotionSource.GetType().FullName || FixedDelta == null || HitClaimed)
                 throw new InvalidOperationException($"Unsupported or missing managed Motion checkpoint: {SourceType}.");
             var state = FixedDelta.ToState();
             if (!state.Active) throw new InvalidOperationException("Managed Motion target source is not active.");
-            ((FixedDeltaMotionSource)motion.LocalMotionSource).ValidateExactState(in state);
+            if (motion.LocalMotionSource is FixedDeltaMotionSource delta) delta.ValidateExactState(in state);
+            else if (motion.LocalMotionSource is MobaCollisionDashMotionSource dash) dash.ValidateExactMotion(in state);
+            else throw new InvalidOperationException($"Unsupported managed Motion checkpoint: {SourceType}.");
         }
 
         internal void Restore(MobaContinuousRuntimeBase runtime)
         {
             Validate(runtime);
             var state = FixedDelta.ToState();
-            ((FixedDeltaMotionSource)((MobaMotionContinuousRuntime)runtime).LocalMotionSource).RestoreExactState(in state);
+            var motion = (MobaMotionContinuousRuntime)runtime;
+            if (motion.LocalMotionSource is FixedDeltaMotionSource delta) delta.RestoreExactState(in state);
+            else ((MobaCollisionDashMotionSource)motion.LocalMotionSource).RestoreExactMotion(motion, in state, HitClaimed);
         }
     }
 
@@ -70,6 +80,10 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// 由寻路服务独占的角色路径槽位。
         /// </summary>
         Path,
+        /// <summary>
+        /// 由同代存活 Continuous 持有的碰撞终止来源。
+        /// </summary>
+        ManagedCollisionDash,
     }
 
     /// <summary>
@@ -229,7 +243,8 @@ namespace AbilityKit.Demo.Moba.Rollback
                 if (!result.TryGetValue(motion.OwnerActorId, out var sources))
                     result.Add(motion.OwnerActorId, sources = new Dictionary<IMotionSource, MobaMotionSourceIdentity>(MotionSourceReferences.Instance));
                 if (motion.LocalMotionSource == null || !sources.TryAdd(motion.LocalMotionSource,
-                    MotionIdentity(motion.OwnerActorId, MobaMotionSourceKind.ManagedFixedDelta, motion.ModifierSourceId)))
+                    MotionIdentity(motion.OwnerActorId, motion.LocalMotionSource is MobaCollisionDashMotionSource
+                        ? MobaMotionSourceKind.ManagedCollisionDash : MobaMotionSourceKind.ManagedFixedDelta, motion.ModifierSourceId)))
                     throw new InvalidOperationException("Motion source ownership is absent or duplicated.");
             }
             return result;
@@ -349,7 +364,8 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         private List<PreparedMotionPipeline> PrepareMotionPipelineOrders(
             MobaContinuousLocalCheckpoint[] order, IReadOnlyList<IContinuous> instances, MobaLocomotionCheckpoint[] local,
-            MobaMotionPipelineCheckpoint[] roster, int[] actorIds, int? restoreFrame = null)
+            MobaMotionPipelineCheckpoint[] roster, int[] actorIds, int? restoreFrame = null,
+            IReadOnlyList<MobaMotionContinuousRuntime> discarded = null)
         {
             var locals = new Dictionary<int, MobaLocomotionCheckpoint>();
             var previousActor = 0;
@@ -425,6 +441,9 @@ namespace AbilityKit.Demo.Moba.Rollback
                 byActor.Remove(actorId);
                 if (owned != null) current.Add(owned);
                 if (livePath != null && livePath.State.IsPipelineMember) current.Add(livePath.Source);
+                if (discarded != null)
+                    foreach (var removed in discarded)
+                        if (removed.OwnerActorId == actorId) current.Add(removed.LocalMotionSource);
                 pipeline.ValidateSourceOrder(current);
                 var prepared = new PreparedMotionPipeline
                 {
@@ -446,6 +465,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                             prepared.PathIndex = position;
                             break;
                         case MobaMotionSourceKind.ManagedFixedDelta when id.SourceId > 0 && byId.TryGetValue(id.Key, out var source):
+                        case MobaMotionSourceKind.ManagedCollisionDash when id.SourceId > 0 && byId.TryGetValue(id.Key, out source):
                             byId.Remove(id.Key);
                             prepared.Sources[position] = source;
                             break;

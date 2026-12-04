@@ -32,6 +32,8 @@ namespace AbilityKit.Game.Flow
     {
         private readonly BattleStartPlanRequiredData _required;
         private bool _enableTraceDiagnostics;
+        private bool _enableGmTools;
+        private AbilityKit.Ability.World.DI.IWorldModule[] _additionalWorldModules;
 
         private BattleHostMode _hostMode = BattleHostMode.Local;
         private BattleSyncMode _syncMode = BattleSyncMode.Lockstep;
@@ -107,6 +109,15 @@ namespace AbilityKit.Game.Flow
         public BattleStartPlanBuilder WithHostMode(BattleHostMode hostMode)
         {
             _hostMode = hostMode;
+            return this;
+        }
+
+        /// <summary>
+        /// 显式开启本机 GM 工具，不向服务器请求或授予权限。
+        /// </summary>
+        public BattleStartPlanBuilder WithGmTools(bool enabled)
+        {
+            _enableGmTools = enabled;
             return this;
         }
 
@@ -246,6 +257,15 @@ namespace AbilityKit.Game.Flow
             return this;
         }
 
+        /// <summary>
+        /// 为本次世界显式安装可选模块；调用方可持有模块中的准入策略并调整开关。
+        /// </summary>
+        public BattleStartPlanBuilder WithWorldModules(params AbilityKit.Ability.World.DI.IWorldModule[] modules)
+        {
+            _additionalWorldModules = modules == null ? null : (AbilityKit.Ability.World.DI.IWorldModule[])modules.Clone();
+            return this;
+        }
+
         public BattleStartPlanOptions ToOptions()
         {
             var world = new BattleStartPlanWorldOptions(
@@ -255,7 +275,7 @@ namespace AbilityKit.Game.Flow
                 _required.PlayerId,
                 _required.TickRate,
                 _required.InputDelayFrames,
-                _enableTraceDiagnostics);
+                _enableTraceDiagnostics, _additionalWorldModules, _enableGmTools);
             var sync = new BattleStartPlanSyncOptions(_syncMode, _viewEventSourceMode, _enabledSnapshotRegistryIds);
             var authority = new BattleStartPlanAuthorityOptions(_enableClientPrediction, _enableConfirmedAuthorityWorld);
             var options = new BattleStartPlanOptions(

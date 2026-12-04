@@ -99,7 +99,7 @@ namespace AbilityKit.Game.Editor
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("理想帧（原始）", ts.IdealFrameRaw.ToString());
-            EditorGUILayout.LabelField("理想帧安全边界（帧）", ts.IdealFrameSafetyMarginFrames.ToString());
+            EditorGUILayout.LabelField("时钟基础安全余量（帧）", ts.IdealFrameSafetyMarginFrames.ToString());
             EditorGUILayout.LabelField("理想帧上限", ts.IdealFrameLimit.ToString());
         }
     }

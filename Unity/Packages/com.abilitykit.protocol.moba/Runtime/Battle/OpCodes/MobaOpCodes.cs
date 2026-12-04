@@ -20,6 +20,18 @@ namespace AbilityKit.Protocol.Moba
 
             public const int DebugSpawnUnit = 3030;
             public const int DebugReplaceHero = 3031;
+            /// <summary>
+            /// 设置执行玩家当前角色的位置，由可选 GM 策略准入。
+            /// </summary>
+            public const int DebugSetPosition = 3032;
+            /// <summary>
+            /// 设置执行玩家当前角色的资源值，由可选 GM 策略准入。
+            /// </summary>
+            public const int DebugSetResource = 3033;
+            /// <summary>
+            /// 清除提交玩家当前英雄的技能自身冷却，由可选 GM 策略准入。
+            /// </summary>
+            public const int DebugResetCooldowns = 3034;
         }
 
         public static class Snapshot

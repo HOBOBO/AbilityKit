@@ -27,6 +27,10 @@
 
 `AttributeContext.GetValueSilently(id)` 与 `GetValue(id)` 使用相同的公式、Modifier、约束及缓存。它仍会重新计算 dirty 属性并将依赖属性标脏，但不触发此次同步调用范围内、同一 Context 的 Instance `Changed`、Group `AttributeChanged` 和 Context `AttributeChanged`。通过公式、Modifier 或直接访问 Group/Instance 发生的同 Context 嵌套读取也处于该静默范围。
 
+已持有具体属性组时使用 `AttributeGroup.GetValueSilently(id)`，它读取该组并沿所属 Context 建立同一静默范围。
+Context 入口仍按 registry 为 ID 选择组；显式创建的业务组可能不同，不能用 Context 入口代替实际组的值。
+两入口的通知、异常退出与缓存合同一致。
+
 此入口用于状态恢复后的派生投影。读取完成后不排队或补发历史通知；后续正常求值继续按正常规则通知。发生异常时传播原异常并退出静默范围，已完成的缓存更新不回退。它不负责序列化、对象生命周期或事务，也不抑制任意自定义公式中的外部副作用。
 
 静默范围只属于本 Context 的同步调用，不向其他 Context 隐式传播，不支持并发访问。正常业务应继续使用 `GetValue`；不要以静默读取替代正常玩法变化通知。调用前仍须保证恢复所需的属性基值、Modifier 与其他输入已按自身所有权恢复。

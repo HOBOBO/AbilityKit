@@ -1,4 +1,4 @@
-﻿using AbilityKit.Ability.Host;
+using AbilityKit.Ability.Host;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Ability.Host.Extensions.Moba.Struct;
@@ -32,6 +32,15 @@ namespace AbilityKit.Game.Flow
         /// 为本次战斗启用 Trace 诊断；默认不采集执行树。
         /// </summary>
         public bool EnableTraceDiagnostics;
+        /// <summary>
+        /// 显示联网 GM 工具并装配本机允许的预测命令。服务器须单独授权，默认关闭。
+        /// </summary>
+        public bool EnableGmTools;
+        /// <summary>
+        /// 由本地宿主显式提供的可选模块，不序列化到场景资产或网络启动协议。
+        /// </summary>
+        [System.NonSerialized]
+        public AbilityKit.Ability.World.DI.IWorldModule[] AdditionalWorldModules;
 
         [Header("Formal Start Profile")]
         [LabelText("WorldId(涓栫晫ID/鎴块棿ID)")]

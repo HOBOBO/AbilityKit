@@ -68,33 +68,22 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             var frame = 0;
             var budget = ToFrames(execution.MaxDurationMs) + 1;
             CaptureFrame();
-            var scheduled = 0;
-            foreach (var step in scenario.Timeline.OrderBy(step => step.AtMs))
+            var schedule = MobaBattleScenarioFrameInputs.CompileTimeline(scenario, out var scheduled);
+            foreach (var pair in schedule)
             {
-                scheduled = Math.Max(scheduled, ToFrames(step.AtMs));
-                if (step.Action == "wait")
-                {
-                    scheduled += ToFrames(step.DurationMs);
-                    continue;
-                }
-                AdvanceTo(scheduled);
-                if (step.Action == "move_to")
-                {
-                    MobaBattleScenarioPlayback.MovePreviewActor(registry, actorIds[step.ActorAlias], step);
-                    continue;
-                }
-                var index = new FrameIndex(frame + 1);
+                var step = pair.Value;
+                AdvanceTo(pair.Key - 1);
+                var index = new FrameIndex(pair.Key);
                 var command = MobaBattleScenarioPlayback.CreatePreviewInput(step, players[step.ActorAlias], actorIds, index.Value);
                 clock.StepTo(index, delta);
                 var result = inputs.TrySubmitWithCommandResults(index, new[] { command }, (_, outcome) =>
                 {
                     if (!outcome.Succeeded)
-                        inputRejections.Add($"{step.Action} t={step.AtMs}：{outcome.FailureCode} {outcome.Message}");
+                        inputRejections.Add($"{step.Action} frame={pair.Key}：{outcome.FailureCode} {outcome.Message}");
                 });
                 if (!result.Succeeded)
-                    throw new InvalidOperationException($"预览输入未提交：{step.Action} t={step.AtMs}，{result.Message}");
+                    throw new InvalidOperationException($"预览输入未提交：{step.Action} frame={pair.Key}，{result.Message}");
                 Tick();
-                scheduled = frame;
             }
             if (execution.EndCondition.Kind == TestEndConditionKinds.Duration)
                 scheduled = Math.Max(scheduled, ToFrames(execution.EndCondition.DurationMs));
@@ -236,6 +225,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             builder.RegisterInstance(launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode));
             builder.TryRegister<IFrameTime>(WorldLifetime.Singleton, _ => new FrameTime());
             var options = new WorldCreateOptions(new WorldId(id), MobaBattleWorldBlueprint.Type) { ServiceBuilder = builder };
+            options.Modules.Add(new MobaGmModule(new WorldInputCommandSwitch(true,
+                MobaGmCapabilities.EditActor, MobaGmCapabilities.EditOtherResources)));
             new MobaBattleWorldBlueprint().Configure(options);
             return options;
         }

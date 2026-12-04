@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
@@ -22,6 +23,9 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         private ConfigurableMotionSolver? _solver;
         private ICollisionWorld? _collisionWorld;
         private MobaActorRegistry? _actors;
+        private readonly Guid _collisionSource = Guid.NewGuid();
+        private long _observedRevision = -1;
+        private int _stableSince;
 
         /// <summary>
         /// 绑定本世界解析器；实际求解器仍在原 MotionInit 时点按需创建。
@@ -41,8 +45,31 @@ namespace AbilityKit.Demo.Moba.Services.Motion
             /*
              * 既有适配器允许没有 ActorRegistry 的纯碰撞世界；此处保留原业务语义。
              */
-            _solver = new ConfigurableMotionSolver(new MobaMotionCollisionWorldAdapter(_collisionWorld, _actors!), ResolveConstraints);
+            _solver = CreateStandardSolver(_collisionWorld, _actors!);
             return _solver;
+        }
+
+        /// <summary>
+        /// 正常初始化与隔离候选共用同一套标准约束，不复制普通移动算法。
+        /// </summary>
+        public static ConfigurableMotionSolver CreateStandardSolver(ICollisionWorld world, MobaActorRegistry actors)
+            => new ConfigurableMotionSolver(new MobaMotionCollisionWorldAdapter(world, actors), ResolveConstraints);
+
+        /// <summary>
+        /// 显式捕获标准求解器的全部 WorldMask 依赖；修订变化从本次观测帧起重新证明。
+        /// 不读取调试视图，不授权自定义求解器或技能碰撞规则。
+        /// </summary>
+        internal bool TryCaptureCollision(IMotionSolver? solver, int tick, out MobaMovementCollisionBaseline? baseline)
+        {
+            baseline = null;
+            if (tick < 0 || !OwnsStandardSolver(solver) || !(_collisionWorld is ICollisionShapeSnapshotSource source)) return false;
+            var entries = new List<CollisionShapeState>();
+            var revision = source.CaptureShapes(MobaCollisionLayers.WorldMask, entries);
+            if (revision != _observedRevision) { _observedRevision = revision; _stableSince = tick; }
+            var options = source.CaptureQueryOptions();
+            baseline = new MobaMovementCollisionBaseline(_collisionSource, revision, _stableSince,
+                options.BroadphaseType, options.GridCellSize, entries);
+            return true;
         }
 
         /// <summary>

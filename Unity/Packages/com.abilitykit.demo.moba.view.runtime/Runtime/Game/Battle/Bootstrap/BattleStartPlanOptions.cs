@@ -17,6 +17,14 @@ namespace AbilityKit.Game.Flow
         /// 此次启动是否装配 Trace 诊断模块，不参与同步配置。
         /// </summary>
         public readonly bool EnableTraceDiagnostics;
+        /// <summary>
+        /// 显式开启本机 GM 工具及可预测操作；不授予服务器权限。
+        /// </summary>
+        public readonly bool EnableGmTools;
+        /// <summary>
+        /// 宿主显式装配的可选世界模块；默认空，不从网络启动数据授予调试能力。
+        /// </summary>
+        public readonly AbilityKit.Ability.World.DI.IWorldModule[] AdditionalWorldModules;
 
         public BattleStartPlanWorldOptions(
             string worldId,
@@ -25,7 +33,8 @@ namespace AbilityKit.Game.Flow
             string playerId,
             int tickRate,
             int inputDelayFrames,
-            bool enableTraceDiagnostics = false)
+            bool enableTraceDiagnostics = false, AbilityKit.Ability.World.DI.IWorldModule[] additionalWorldModules = null,
+            bool enableGmTools = false)
         {
             WorldId = worldId;
             WorldType = worldType;
@@ -34,6 +43,8 @@ namespace AbilityKit.Game.Flow
             TickRate = tickRate;
             InputDelayFrames = inputDelayFrames;
             EnableTraceDiagnostics = enableTraceDiagnostics;
+            EnableGmTools = enableGmTools;
+            AdditionalWorldModules = additionalWorldModules;
         }
     }
 
@@ -87,6 +98,11 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         public readonly bool UseScopedStateSyncInput;
 
+        /// <summary>
+        /// 显式订阅可选技能恢复；实际领域准入仍由同次权威截面和候选装配验证。
+        /// </summary>
+        public readonly bool UseStateSyncSkillRecovery;
+
         public BattleStartPlanGatewayOptions(
             bool useGatewayTransport,
             string host,
@@ -102,7 +118,7 @@ namespace AbilityKit.Game.Flow
             uint joinRoomOpCode,
             string battleId = "",
             int maxPlayers = 2,
-            bool useScopedStateSyncInput = false)
+            bool useScopedStateSyncInput = false, bool useStateSyncSkillRecovery = false)
         {
             if (maxPlayers <= 0) throw new System.ArgumentOutOfRangeException(nameof(maxPlayers));
             UseGatewayTransport = useGatewayTransport;
@@ -120,6 +136,9 @@ namespace AbilityKit.Game.Flow
             BattleId = battleId ?? string.Empty;
             MaxPlayers = maxPlayers;
             UseScopedStateSyncInput = useScopedStateSyncInput;
+            if (useStateSyncSkillRecovery && !useScopedStateSyncInput)
+                throw new System.ArgumentException("技能恢复需要独立状态同步输入代际。");
+            UseStateSyncSkillRecovery = useStateSyncSkillRecovery;
         }
     }
 

@@ -78,7 +78,7 @@ namespace AbilityKit.Game.Flow
                 Gateway.UseGatewayTransport, Gateway.Host, Gateway.Port, Gateway.NumericRoomId,
                 gatewaySessionToken, Gateway.Region, Gateway.ServerId, Gateway.AutoCreateRoom,
                 Gateway.AutoJoinRoom, Gateway.JoinRoomId, Gateway.CreateRoomOpCode,
-                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput);
+                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput, Gateway.UseStateSyncSkillRecovery);
             return Rebuild(World, gateway, Sync, Authority, RunModeOptions);
         }
 
@@ -86,12 +86,12 @@ namespace AbilityKit.Game.Flow
         {
             var world = new BattleStartPlanWorldOptions(
                 worldId, World.WorldType, World.ClientId, World.PlayerId,
-                World.TickRate, World.InputDelayFrames, World.EnableTraceDiagnostics);
+                World.TickRate, World.InputDelayFrames, World.EnableTraceDiagnostics, World.AdditionalWorldModules, World.EnableGmTools);
             var gateway = new BattleStartPlanGatewayOptions(
                 Gateway.UseGatewayTransport, Gateway.Host, Gateway.Port, numericRoomId,
                 Gateway.SessionToken, Gateway.Region, Gateway.ServerId, Gateway.AutoCreateRoom,
                 Gateway.AutoJoinRoom, Gateway.JoinRoomId, Gateway.CreateRoomOpCode,
-                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput);
+                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput, Gateway.UseStateSyncSkillRecovery);
             return Rebuild(world, gateway, Sync, Authority, RunModeOptions);
         }
 
@@ -117,7 +117,7 @@ namespace AbilityKit.Game.Flow
         {
             var world = new BattleStartPlanWorldOptions(
                 World.WorldId, World.WorldType, World.ClientId, World.PlayerId,
-                World.TickRate, World.InputDelayFrames, enabled);
+                World.TickRate, World.InputDelayFrames, enabled, World.AdditionalWorldModules, World.EnableGmTools);
             return Rebuild(world, Gateway, Sync, Authority, RunModeOptions);
         }
 

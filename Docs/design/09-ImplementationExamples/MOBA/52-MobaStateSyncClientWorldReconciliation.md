@@ -4,6 +4,8 @@
 >
 > 状态：第 2–5 节说明当前链路；第 6–9 节区分已落地的本地切片与目标设计；第 10 节记录三套演示后的验收状态和建议顺序。现有离线验收不等于正式战斗预测已上线。
 
+> 2026-12-03 范围校正：本文下述“仅离线”保留历史审阅含义，其余正文未整体重核。标准碰撞普通移动及 N1 受限单弹体技能恢复已分别经本地真实 TCP 验证，现行边界见[跨包设计 §4.3–4.5](../../07-NetworkSynchronization/03.2-FrameStatePredictionRollback.md#43-moba-独立候选与普通移动联网边界2026-12-03-局部核校)和 [N1 决策与验收](../../../../plans/MobaStateSyncProjectileDecision.2026-11-25.md#n1技能恢复数据接入本地真实网络2026-12-03-已确认)。两配方延迟矩阵、热调和 Unity 结果不表示任意正式英雄、活动 Motion/Buff/Trigger 或普通 HUD 技能预测已经接通。
+
 阅读顺序：初次了解先看第 1 节的弹体例子，核实现状看第 2–5 节，评审重点看第 6、9 节，接入及测试按第 8 节执行。「正式战斗候选」指复用正式玩法装配，不表示已经接入正式线上会话。
 
 ## 1. 从零理解：为什么存在三个世界视角
@@ -137,7 +139,7 @@ sequenceDiagram
 | 谁提交快照、谁拥有权威 Tick | [AuthoritativeStateRecoveryRuntime](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/StateSync/AuthoritativeStateRecoveryRuntime.cs)、[StateSyncWorldRuntime](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/StateSync/StateSyncWorldRuntime.cs) |
 | 全量与增量如何物化 | [MobaAuthoritativeSnapshotState](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Networking/Replication/MobaAuthoritativeSnapshotState.cs) |
 | 通用窄域诊断（不接入 MOBA 会话） | [LocalMovementReconciler](../../../../Unity/Packages/com.abilitykit.world.statesync/Runtime/StateSync/Prediction/Reconciliation/LocalMovementReconciler.cs) |
-| 离线施法历史、恢复、切换 | [LocalStateSyncCastSession](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/StateSync/LocalStateSyncCastSession.cs)、[LocalStateSyncBattleCastWorld](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/StateSync/LocalStateSyncBattleCastWorld.cs) |
+| 离线施法历史、恢复、切换 | [LocalStateSyncCastSession](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/StateSync/Prediction/LocalStateSyncCastSession.cs)、[LocalStateSyncBattleCastWorld](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/StateSync/Prediction/LocalStateSyncBattleCastWorld.cs) |
 | 本地参考世界、回放和投影 | [候选契约测试](../../../../src/AbilityKit.Demo.Moba.Tests/StateSync/MobaStateSyncBattleWorldCandidateTests.cs)、[Battle Scenario 正式施法录制](../../../../Unity/Packages/com.abilitykit.demo.moba.editor/Editor/BattleScenario/MobaStateSyncClientReplay.BattleCast.cs)、[预测视图入口](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/Sim/BattleSessionFeature.SimTick.RemoteDriven.cs) |
 | 主视图与独立权威视图取数 | [主视图插值入口](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/Net/BattleSessionFeature.TransportFactory.cs)、[世界投影数据源](../../../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Presentation/BattleWorldProjectionViewSource.cs) |
 

@@ -280,6 +280,12 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
             /// </summary>
             internal bool IncludesHud => _hud != null;
 
+            /// <summary>
+            /// 有限网络恢复只允许完整空域，不能仅凭没有持续对象丢弃计时 Buff 元数据。
+            /// </summary>
+            internal bool IsEmpty => _entries.Length == 0 && _metadata.Length == 0 && _contextIds.Length == 0 &&
+                (_hud == null || _hud.Length == 0);
+
             internal TimedBuffCut(MobaBuffStateRecoveryEntry[] entries, MobaBuffLocalRollbackEntry[] metadata,
                 long[] contextIds, long nextContext)
             {
@@ -413,7 +419,12 @@ namespace AbilityKit.Demo.Moba.Services.Buffs
                 view.IsValid && (view.SourceActorId != entry.SourceActorId || view.TargetActorId != entry.TargetActorId ||
                     view.SourceContextId != entry.SourceContextId || view.ConfigId != entry.BuffId ||
                     !view.SkillRuntimeHandle.Equals(entry.SkillRuntimeHandle)))
-                throw new InvalidOperationException("Local Buff context source differs from its state identity.");
+                throw new InvalidOperationException(
+                    $"Local Buff context source differs from its state identity. buff={entry.BuffId}, " +
+                    $"actor={view.SourceActorId}/{entry.SourceActorId}, target={view.TargetActorId}/{entry.TargetActorId}, " +
+                    $"context={view.SourceContextId}/{entry.SourceContextId}, config={view.ConfigId}/{entry.BuffId}, " +
+                    $"skill={view.SkillRuntimeHandle.RuntimeId}:{view.SkillRuntimeHandle.Generation}:{view.SkillRuntimeHandle.RootContextId}/" +
+                    $"{entry.SkillRuntimeHandle.RuntimeId}:{entry.SkillRuntimeHandle.Generation}:{entry.SkillRuntimeHandle.RootContextId}");
         }
 
         private string CaptureLocalBuffConfiguration(int buffId)

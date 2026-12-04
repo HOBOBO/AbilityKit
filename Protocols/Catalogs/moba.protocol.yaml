@@ -3,7 +3,7 @@ schemaVersion: 1
 catalogId: abilitykit.moba.battle
 projectId: abilitykit.moba
 domain: battle
-revision: 6
+revision: 7
 defaultCodec: memorypack
 messages:
   - id: frame-sync-submit-input.request
@@ -207,4 +207,18 @@ messages:
     kind: push
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaStateSyncOverheadPayload
     maximumPayloadBytes: 4194304
+    captureSampleRate: 0.25
+  - id: state-sync-player-baseline.push
+    opCode: 4022
+    direction: s2c
+    kind: push
+    payloadType: AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselinePayload
+    maximumPayloadBytes: 4194304
+    captureSampleRate: 0.25
+  - id: skill-recovery.push
+    opCode: 4023
+    direction: s2c
+    kind: push
+    payloadType: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload
+    maximumPayloadBytes: 524288
     captureSampleRate: 0.25

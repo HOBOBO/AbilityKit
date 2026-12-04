@@ -2,6 +2,7 @@ extern alias Gateway;
 
 using AbilityKit.GameFramework.Network;
 using AbilityKit.Network.Runtime;
+using AbilityKit.Network.Runtime.Conditioning;
 using AbilityKit.Orleans.Contracts.Battle;
 using AbilityKit.Orleans.Contracts.Rooms;
 using AbilityKit.Orleans.Contracts.Shooter;
@@ -20,6 +21,7 @@ using RoomSubscribeStateSyncReq = AbilityKit.Protocol.Room.WireSubscribeStateSyn
 using RoomSubscribeStateSyncRes = AbilityKit.Protocol.Room.WireSubscribeStateSyncRes;
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using AbilityKit.Orleans.Contracts.FrameSync;
@@ -31,9 +33,39 @@ var clientOnly = HasArgument(args, "--client-only");
 var probeFrameCommit = HasArgument(args, "--probe-frame-commit");
 var probeSettledHistory = HasArgument(args, "--probe-settled-history");
 var probeFixedBaseline = HasArgument(args, "--probe-fixed-baseline");
+var predictionProbe = HasArgument(args, "--prediction-probe");
+var predictionSkills = HasArgument(args, "--prediction-skills");
+var predictionPeerSkillSlot = ParseIntArgument(args, "--prediction-peer-skill-slot", 1, 1, 3);
+var predictionEvidenceRoot = ParseStringArgument(args, "--prediction-evidence-root", "");
+var networkControl = ParseStringArgument(args, "--network-control", "");
+var predictionSeconds = ParseIntArgument(args, "--prediction-seconds", 4, 2, 300);
+var predictionScenarioPath = ParseStringArgument(args, "--prediction-scenario", "");
+var predictionMode = ParseStringArgument(args, "--prediction-mode", "LateRemote");
+var predictionScenario = string.IsNullOrWhiteSpace(predictionScenarioPath) ? null : new MobaPredictionScenario(predictionScenarioPath, predictionMode,
+    ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId) == "moba-state-sync-authority",
+    verifyStateMovement: HasArgument(args, "--state-movement-prediction"));
+if (predictionScenario != null && string.IsNullOrWhiteSpace(predictionEvidenceRoot))
+    throw new ArgumentException("--prediction-scenario requires --prediction-evidence-root.");
+if (predictionProbe && string.IsNullOrWhiteSpace(predictionEvidenceRoot))
+    throw new ArgumentException("--prediction-probe requires --prediction-evidence-root under local/Logs.");
+if (predictionSkills && (!predictionProbe || predictionSeconds < 6))
+    throw new ArgumentException("--prediction-skills requires --prediction-probe and at least 6 prediction seconds.");
+if (!string.IsNullOrWhiteSpace(predictionEvidenceRoot))
+{
+    predictionEvidenceRoot = LocalReportPath(predictionEvidenceRoot);
+    Directory.CreateDirectory(predictionEvidenceRoot);
+}
+if (!string.IsNullOrWhiteSpace(networkControl)) networkControl = LocalReportPath(networkControl);
 var connectPort = ParseIntArgument(args, "--connect-port", tcpPort, 1, 65535);
 var hostTimeoutSeconds = ParseIntArgument(args, "--host-timeout-seconds", 180, 1, 3600);
+var effectivePredictionSeconds = predictionScenario?.PredictionDurationSeconds(predictionSeconds) ?? predictionSeconds;
+if (predictionProbe) hostTimeoutSeconds = Math.Max(hostTimeoutSeconds, effectivePredictionSeconds + 90);
 var syncTemplateId = ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId);
+var networkCondition = new MobaSmokeNetworkOptions(
+    ParseIntArgument(args, "--receive-latency-ms", 0, 0, 60000),
+    ParseIntArgument(args, "--jitter-ms", 0, 0, 60000),
+    ParseIntArgument(args, "--send-latency-ms", 0, 0, 60000),
+    ParseIntArgument(args, "--network-seed", 1, int.MinValue, int.MaxValue));
 
 /*
  * 仅客户端模式：跳过本地 Silo，直接连接外部 Silo。供 run_moba_multiprocess_smoke.ps1 运行独立客户端进程。
@@ -43,8 +75,8 @@ if (clientOnly)
     try
     {
         Console.WriteLine($"MOBA_SMOKE_CLIENT_ONLY connecting to {MobaSmokeConstants.HostAddress}:{connectPort} syncTemplate={syncTemplateId}");
-        var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, connectPort, TimeSpan.FromSeconds(60), syncTemplateId,
-            probeFixedBaseline: probeFixedBaseline);
+        var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, connectPort, TimeSpan.FromSeconds(effectivePredictionSeconds + 60), syncTemplateId,
+            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario);
         Console.WriteLine(
             $"MOBA_SMOKE_PASSED RoomId={result.RoomId} NumericRoomId={result.NumericRoomId} " +
             $"BattleId={result.BattleId} WorldId={result.WorldId} Phase={result.Phase} " +
@@ -68,7 +100,10 @@ builder.Services.AddAbilityKitGrainStateStorage(
     storageOptions.SessionStateProvider,
     storageOptions.RoomStateProvider,
     storageOptions.AllowInMemoryFallbackForUnsupportedProviders);
-builder.Services.AddSingleton(probeFrameCommit ? FrameCommitProbe.CreateCatalog() : ServerGameplayModuleCatalog.Default);
+builder.Services.AddSingleton(probeFrameCommit ? FrameCommitProbe.CreateCatalog() :
+    (string.IsNullOrWhiteSpace(predictionEvidenceRoot) ? ServerGameplayModuleCatalog.Default :
+        MobaPredictionEvidence.CreateCatalog(predictionEvidenceRoot, predictionScenario))
+        .WithMobaGm(builder.Configuration.GetValue("AbilityKit:Moba:Gm:Enabled", false)));
 builder.Services.AddSingleton<ServerBattleWorldManager>(sp =>
     new ServerBattleWorldManager(
         sp.GetRequiredService<ILogger<ServerBattleWorldManager>>(),
@@ -111,7 +146,7 @@ try
     {
         var cluster = host.Services.GetRequiredService<Orleans.IClusterClient>();
         var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, tcpPort, TimeSpan.FromSeconds(60), syncTemplateId, cluster,
-            probeFixedBaseline: probeFixedBaseline);
+            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario);
         if (syncTemplateId == MobaSmokeConstants.DefaultSyncTemplateId)
         {
             var frames = cluster.GetGrain<IBattleFrameSyncGrain>(result.NumericRoomId.ToString());
@@ -159,11 +194,16 @@ finally
 }
 
 static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeSpan timeout, string syncTemplateId,
-    Orleans.IClusterClient? cluster = null, bool probeFixedBaseline = false)
+    Orleans.IClusterClient? cluster = null, bool probeFixedBaseline = false,
+    string predictionEvidenceRoot = "", string networkControl = "", int predictionSeconds = 4, bool predictionSkills = false, int predictionPeerSkillSlot = 1,
+    MobaSmokeNetworkOptions networkCondition = default, MobaPredictionScenario? predictionScenario = null)
 {
     using var timeoutCts = new CancellationTokenSource(timeout);
-    using var owner = new MobaSmokeClient("owner", host, port, syncTemplateId);
-    using var member = new MobaSmokeClient("member", host, port, syncTemplateId);
+    if (predictionScenario != null)
+        return await predictionScenario.RunRoomAsync(host, port, syncTemplateId, predictionEvidenceRoot, networkControl,
+            networkCondition, predictionSeconds, timeoutCts.Token);
+    using var owner = new MobaSmokeClient("owner", host, port, syncTemplateId, networkCondition);
+    using var member = new MobaSmokeClient("member", host, port, syncTemplateId, networkCondition);
 
     await owner.LoginAsync(timeoutCts.Token);
     await member.LoginAsync(timeoutCts.Token);
@@ -214,8 +254,8 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
 
     var ownerPlayerId = ResolvePlayerId(final.Snapshot, heroId: 1001);
     var memberPlayerId = ResolvePlayerId(final.Snapshot, heroId: 1002);
-    using var ownerBattle = new MobaSmokeClient("owner-battle", host, port, syncTemplateId);
-    using var memberBattle = new MobaSmokeClient("member-battle", host, port, syncTemplateId);
+    using var ownerBattle = new MobaSmokeClient("owner-battle", host, port, syncTemplateId, networkCondition);
+    using var memberBattle = new MobaSmokeClient("member-battle", host, port, syncTemplateId, networkCondition);
     await ownerBattle.BindSessionAsync(owner.SessionToken, timeoutCts.Token);
     await memberBattle.BindSessionAsync(member.SessionToken, timeoutCts.Token);
 
@@ -242,13 +282,16 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
         Require((await ownerBattle.SubmitSettledInputAsync(input, token)).Accepted, "V2-bound input did not enter the frame queue.");
         var ownerRecord = await ownerBattle.ReadSettledAfterAsync(inputFrame - 1, token);
         var memberRecord = await memberBattle.ReadSettledAfterAsync(inputFrame - 1, token);
-        Require(ownerRecord.Frame == inputFrame && memberRecord.Frame == inputFrame &&
-            MemoryPackSerializer.Serialize(ownerRecord).AsSpan().SequenceEqual(MemoryPackSerializer.Serialize(memberRecord)) &&
-            ownerRecord.Commands.Any(command => command.Disposition == 1 && command.PlayerId == ownerPlayerId &&
-                command.ExecutedPayload.AsSpan().SequenceEqual(input.InputPayload)),
-            "V2 TCP clients did not receive the same executed record.");
+        RequireMatchingSettlement(inputFrame, ownerRecord, memberRecord);
+        if (!ownerRecord.Commands.Any(command => command.Disposition == (byte)MobaFrameInputDisposition.Executed &&
+            command.PlayerId == ownerPlayerId && command.ExecutedPayload.AsSpan().SequenceEqual(input.InputPayload)))
+        {
+            throw new InvalidOperationException(
+                $"帧同步移动输入未按预期执行：目标帧={inputFrame}，玩家={ownerPlayerId}，操作码={input.InputOpCode}，" +
+                $"预期载荷字节数={input.InputPayload.Length}，结算命令=[{DescribeSettledCommands(ownerRecord)}]。");
+        }
 
-        using var reconnected = new MobaSmokeClient("v2-reconnect", host, port, syncTemplateId);
+        using var reconnected = new MobaSmokeClient("v2-reconnect", host, port, syncTemplateId, networkCondition);
         await reconnected.BindSessionAsync(owner.SessionToken, token);
         await ExpectVersionRejection(() => reconnected.SubmitSettledInputAsync(oldInput, token));
         var rebound = await reconnected.SubscribeSettledAsync(roomId, worldId, battleId, false, token);
@@ -266,7 +309,7 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
         for (var frame = 1; frame <= inputFrame; frame++)
             Require(receiver.TryConsume(frame, out _), $"Missing V2 cold replay input frame {frame}.");
 
-        using var spectator = new MobaSmokeClient("v2-spectator", host, port, syncTemplateId);
+        using var spectator = new MobaSmokeClient("v2-spectator", host, port, syncTemplateId, networkCondition);
         await spectator.LoginAsync(token);
         var spectatorBinding = await spectator.SubscribeSettledAsync(roomId, worldId, battleId, true, token);
         var spectatorHistory = await spectator.CatchUpSettledAsync(spectatorBinding.Identity, inputFrame - 1, inputFrame, token);
@@ -283,17 +326,35 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
             "Rejection probe did not enter the frame queue.");
         var ownerRejection = await ownerBattle.ReadSettledAfterAsync(rejectionFrame - 1, token);
         var memberRejection = await memberBattle.ReadSettledAfterAsync(rejectionFrame - 1, token);
-        Require(ownerRejection.Frame == rejectionFrame && memberRejection.Frame == rejectionFrame &&
-            MemoryPackSerializer.Serialize(ownerRejection).AsSpan().SequenceEqual(MemoryPackSerializer.Serialize(memberRejection)) &&
-            ownerRejection.Commands.Any(command => command.Disposition == (byte)MobaFrameInputDisposition.Rejected &&
+        RequireMatchingSettlement(rejectionFrame, ownerRejection, memberRejection);
+        Require(ownerRejection.Commands.Any(command => command.Disposition == (byte)MobaFrameInputDisposition.Rejected &&
                 command.PlayerId == ownerPlayerId && command.OpCode == MobaOpCodes.Input.SkillInput &&
                 command.ExecutedPayload.Length == 0) &&
             ownerRejection.Decisions.Any(decision => decision.PredictionKey == rejectedKey && !decision.Accepted &&
                 decision.AuthoritativeFrame == rejectionFrame && decision.Reason == (int)MobaActionAckReason.EntityVersionChanged),
-            $"V2 peers did not receive the same authoritative rejection at frame {rejectionFrame}.");
+            $"帧同步缺少预期的权威拒绝：目标帧={rejectionFrame}，玩家={ownerPlayerId}，预测键={rejectedKey}。");
         Console.WriteLine($"MOBA_SETTLED_REJECTION_TCP_PASSED Frame={rejectionFrame} Key={rejectedKey}");
 
+        if (!string.IsNullOrWhiteSpace(predictionEvidenceRoot))
+        {
+            // 使用新连接取得完整实时前缀；先前 smoke 消费过的队列不能当作预测输入源。
+            using var prediction = new MobaSmokeClient("prediction", host, port, syncTemplateId, networkCondition);
+            await prediction.BindSessionAsync(owner.SessionToken, token);
+            var binding = await prediction.SubscribeSettledAsync(roomId, worldId, battleId, false, token);
+            try
+            {
+                await MobaPredictionProbe.RunAsync(prediction, memberBattle, memberPlayerId, final.Snapshot, binding, ownerPlayerId, predictionEvidenceRoot, networkControl, predictionSeconds, predictionSkills, predictionPeerSkillSlot, token);
+            }
+            finally
+            {
+                prediction.ExportNetworkEvidence(Path.Combine(predictionEvidenceRoot, "network-evidence.json"));
+            }
+            WriteNetworkStats("prediction-battle", prediction.NetworkStats);
+        }
+
         Console.WriteLine($"MOBA_SETTLED_V2_TCP_PASSED Frame={inputFrame} ColdFrames={cold.Frames.Length} Generation={rebound.Identity.RuntimeGeneration}");
+        WriteNetworkStats("owner", owner.NetworkStats);
+        WriteNetworkStats("member", member.NetworkStats);
         return new MobaSmokeResult(created.RoomId, roomId, battleId, worldId, final.Snapshot.Phase,
             final.Snapshot.Players?.Count ?? 0, final.Snapshot.RoomRevision);
     }
@@ -338,6 +399,8 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
         Require(legacy.WorldId == fixedWorldId && ReadFixedBaselineIdentity(stillFixed).Generation == initial.Generation,
             "Legacy and fixed baseline subscribers could not coexist.");
         Console.WriteLine($"MOBA_FIXED_BASELINE_TCP_PASSED Base={initial.Id} Skipped={skipped.Id} Next={next.Id} Rotation={rotation.Id} LegacySchema={legacy.SchemaVersion}");
+        WriteNetworkStats("owner", owner.NetworkStats);
+        WriteNetworkStats("member", member.NetworkStats);
         return new MobaSmokeResult(created.RoomId, final.NumericRoomId, fixedBattleId, fixedWorldId, final.Snapshot.Phase,
             final.Snapshot.Players?.Count ?? 0, final.Snapshot.RoomRevision);
     }
@@ -379,16 +442,25 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
         $"Message={ownerSubmit.Message}.");
 
     const float movementEpsilonSquared = 0.0001f;
-    var ownerMoved = await ownerBattle.WaitForCharacterAsync(
-        teamId: 1,
-        modelId: 1001,
-        actor => PositionDistanceSquared(actor, ownerBaseline) > movementEpsilonSquared,
-        timeoutCts.Token);
-    var memberObservedMove = await memberBattle.WaitForCharacterAsync(
-        teamId: 1,
-        modelId: 1001,
-        actor => PositionDistanceSquared(actor, memberBaseline) > movementEpsilonSquared,
-        timeoutCts.Token);
+    var ownerMovedSnapshot = await ownerBattle.ReadSnapshotAsync(HasMovedOwner, timeoutCts.Token);
+    var memberMovedSnapshot = await memberBattle.ReadSnapshotAsync(HasMovedOwner, timeoutCts.Token);
+    /*
+     * 两条连接的独立延迟会使“各自最先看到的移动”来自不同帧。
+     * 合并两条递增快照流，只比较同一权威帧，避免把正常运动误报为不同步。
+     */
+    while (ownerMovedSnapshot.Frame != memberMovedSnapshot.Frame)
+    {
+        if (ownerMovedSnapshot.Frame < memberMovedSnapshot.Frame)
+            ownerMovedSnapshot = await ownerBattle.ReadSnapshotAsync(snapshot => snapshot.Frame >= memberMovedSnapshot.Frame && HasMovedOwner(snapshot), timeoutCts.Token);
+        else
+            memberMovedSnapshot = await memberBattle.ReadSnapshotAsync(snapshot => snapshot.Frame >= ownerMovedSnapshot.Frame && HasMovedOwner(snapshot), timeoutCts.Token);
+    }
+    var ownerMoved = ownerMovedSnapshot.Actors!.Single(actor => actor.ActorId == ownerBaseline.ActorId);
+    var memberObservedMove = memberMovedSnapshot.Actors!.Single(actor => actor.ActorId == ownerBaseline.ActorId);
+    Console.WriteLine($"MOBA_STATESYNC_MOVEMENT_FRAME_MATCHED Frame={ownerMovedSnapshot.Frame}");
+
+    bool HasMovedOwner(WireStateSyncSnapshotPush snapshot) => snapshot.Actors?.Any(actor =>
+        actor.ActorId == ownerBaseline.ActorId && PositionDistanceSquared(actor, ownerBaseline) > movementEpsilonSquared) == true;
 
     Require(ownerMoved.ActorId == ownerBaseline.ActorId,
         "Owner movement changed the authoritative actor identity.");
@@ -452,6 +524,9 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
         $"EventEpoch={recovered.EventEpoch} EventAck={ack.AcceptedAckSequence} " +
         $"FullSnapshots={recovered.FullSnapshotCount}");
 
+    WriteNetworkStats("owner", owner.NetworkStats);
+    WriteNetworkStats("member", member.NetworkStats);
+
     return new MobaSmokeResult(
         created.RoomId,
         final.NumericRoomId,
@@ -460,6 +535,14 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
         final.Snapshot.Phase,
         final.Snapshot.Players?.Count ?? 0,
         final.Snapshot.RoomRevision);
+}
+
+static void WriteNetworkStats(string client, NetworkConditioningStats stats)
+{
+    Console.WriteLine($"MOBA_SMOKE_NETWORK Client={client} " +
+        $"Inbound={stats.InboundReceived}/{stats.InboundDelivered}/{stats.InboundDropped} " +
+        $"Outbound={stats.OutboundReceived}/{stats.OutboundDelivered}/{stats.OutboundDropped} " +
+        $"Pending={stats.PendingCount}");
 }
 
 static float PositionDistanceSquared(
@@ -537,6 +620,18 @@ static bool HasArgument(string[] arguments, string name)
         string.Equals(argument, name, StringComparison.OrdinalIgnoreCase));
 }
 
+static string LocalReportPath(string path)
+{
+    var root = new DirectoryInfo(AppContext.BaseDirectory);
+    while (root != null && !File.Exists(Path.Combine(root.FullName, "tools", "check_repo_structure.py"))) root = root.Parent;
+    if (root == null) throw new InvalidOperationException("Cannot locate repository local/Logs directory.");
+    var logs = Path.GetFullPath(Path.Combine(root.FullName, "local", "Logs")) + Path.DirectorySeparatorChar;
+    var result = Path.GetFullPath(path);
+    if (!result.StartsWith(logs, StringComparison.OrdinalIgnoreCase))
+        throw new ArgumentException("Prediction evidence and network control files must stay under repository local/Logs/.");
+    return result;
+}
+
 static int ParseIntArgument(
     string[] arguments,
     string name,
@@ -544,19 +639,34 @@ static int ParseIntArgument(
     int minimum,
     int maximum)
 {
-    for (var i = 0; i + 1 < arguments.Length; i++)
+    for (var i = 0; i < arguments.Length; i++)
     {
-        if (string.Equals(arguments[i], name, StringComparison.OrdinalIgnoreCase) &&
-            int.TryParse(arguments[i + 1], out var value) &&
-            value >= minimum &&
-            value <= maximum)
+        if (string.Equals(arguments[i], name, StringComparison.OrdinalIgnoreCase))
         {
+            if (i + 1 >= arguments.Length || !int.TryParse(arguments[i + 1], out var value) || value < minimum || value > maximum)
+                throw new ArgumentException($"{name} requires an integer within {minimum}..{maximum}.");
             return value;
         }
     }
 
     return fallback;
 }
+
+static void RequireMatchingSettlement(int expectedFrame, WireSettledFrame owner, WireSettledFrame member)
+{
+    Require(owner.Frame == expectedFrame && member.Frame == expectedFrame,
+        $"帧同步未收到目标结算帧：目标帧={expectedFrame}，房主实际帧={owner.Frame}，成员实际帧={member.Frame}。");
+    if (!MemoryPackSerializer.Serialize(owner).AsSpan().SequenceEqual(MemoryPackSerializer.Serialize(member)))
+    {
+        throw new InvalidOperationException(
+            $"帧同步双端结算内容不一致：目标帧={expectedFrame}，" +
+            $"房主命令=[{DescribeSettledCommands(owner)}]，成员命令=[{DescribeSettledCommands(member)}]。");
+    }
+}
+
+static string DescribeSettledCommands(WireSettledFrame record) => string.Join("；", record.Commands.Select(command =>
+    $"序号={command.Ordinal}，玩家={command.PlayerId}，操作码={command.OpCode}，" +
+    $"处置码={command.Disposition}，载荷字节数={command.ExecutedPayload?.Length ?? 0}"));
 
 static void Require(bool condition, string message)
 {
@@ -568,14 +678,20 @@ static void Require(bool condition, string message)
 
 internal sealed class MobaSmokeClient : IDisposable
 {
-    private readonly SmokeTcpGameFrameworkNetworkChannel _channel;
+    private readonly MobaSmokeConnection _network;
     private readonly AbilityKit.Network.Abstractions.IConnection _connection;
     private readonly RequestClient _requests;
     private readonly Channel<WireStateSyncSnapshotPush> _snapshots = Channel.CreateUnbounded<WireStateSyncSnapshotPush>();
     private readonly Channel<WireSettledFrame> _settledFrames = Channel.CreateUnbounded<WireSettledFrame>();
+    private int _latestSettledFrame = -1;
+    internal int LatestSettledFrame => Volatile.Read(ref _latestSettledFrame);
     private string _sessionToken = string.Empty;
     private string _syncTemplateId = string.Empty;
     private long _nextCommandSequence;
+    internal long LastCommandSequence => Interlocked.Read(ref _nextCommandSequence);
+    internal Guid StateInputGeneration { get; private set; }
+    private ulong _stateWorldId;
+    private uint _statePlayerId;
 
     /*
      * StateSync 诊断区分传输、解码及投影失败。
@@ -583,6 +699,7 @@ internal sealed class MobaSmokeClient : IDisposable
     internal int StateSyncPushCount => Volatile.Read(ref _stateSyncPushCount);
     internal int LastStateSyncPushSize => Volatile.Read(ref _lastStateSyncPushSize);
     internal int MaxActorCount => Volatile.Read(ref _maxActorCount);
+    internal NetworkConditioningStats NetworkStats => _network.Stats;
     private readonly object _recoveryGate = new();
     private int _stateSyncPushCount;
     private int _fullSnapshotPushCount;
@@ -597,11 +714,12 @@ internal sealed class MobaSmokeClient : IDisposable
 
     public string SessionToken => _sessionToken;
 
-    public MobaSmokeClient(string name, string host, int port, string syncTemplateId)
+    public MobaSmokeClient(string name, string host, int port, string syncTemplateId,
+        MobaSmokeNetworkOptions networkCondition = default)
     {
         _syncTemplateId = syncTemplateId;
-        _channel = new SmokeTcpGameFrameworkNetworkChannel($"MobaSmoke-{name}");
-        _connection = GameFrameworkGatewayConnectionFactory.Wrap(_channel);
+        _network = new MobaSmokeConnection(host, port, networkCondition);
+        _connection = _network.Connection;
         /*
          * TCP 网关为每份响应包装四字节状态信封。反序列化房间载荷前先解码信封，使错误响应正常呈现，避免被解释为默认 MemoryPack 值。
          */
@@ -609,8 +727,6 @@ internal sealed class MobaSmokeClient : IDisposable
             _connection,
             TcpGatewayRequestResponseEnvelopeCodec.Instance);
         _connection.ServerPushReceived += OnServerPushReceived;
-        _connection.Open(host, port);
-        _connection.Tick(0f);
     }
 
     public async Task LoginAsync(CancellationToken cancellationToken)
@@ -678,7 +794,7 @@ internal sealed class MobaSmokeClient : IDisposable
         await SendRawAsync(MobaFrameWire.OpCodes.SubmitFrameInput, MobaFrameWire.WireCustomBinary.Serialize(input), token));
 
     public async Task<ArraySegment<byte>> SendRawAsync(uint opCode, ArraySegment<byte> payload, CancellationToken token) =>
-        await _requests.SendRequestAsync(opCode, payload, TimeSpan.FromSeconds(30), token);
+        await _network.SendAsync(_requests, opCode, payload, token);
 
     public async Task<WireSettledFrame> ReadSettledAfterAsync(int frame, CancellationToken token)
     {
@@ -687,6 +803,91 @@ internal sealed class MobaSmokeClient : IDisposable
             var record = await _settledFrames.Reader.ReadAsync(token);
             if (record.Frame > frame) return record;
         }
+    }
+
+    internal async Task SubscribeMovementProofAsync(string battleId, string roomId, ulong worldId, uint playerId,
+        Guid inputGeneration, CancellationToken token)
+    {
+        var response = await SendAsync<WireSubscribeScopedStateSyncReq, RoomSubscribeStateSyncRes>(
+            RoomGatewayOpCodes.SubscribeStateSyncMovementProof, new WireSubscribeScopedStateSyncReq
+            {
+                Subscription = new RoomSubscribeStateSyncReq { SessionToken = _sessionToken, BattleId = battleId,
+                    RoomId = roomId, EventEpoch = string.Empty },
+                WorldId = worldId, PlayerId = playerId, InputGeneration = inputGeneration
+            }, token);
+        if (!response.Success) throw new InvalidOperationException("Movement subscription failed: " + response.Message);
+        StateInputGeneration = inputGeneration;
+        _stateWorldId = worldId;
+        _statePlayerId = playerId;
+    }
+
+    internal AbilityKit.Game.Battle.Agent.GatewayStateSyncSnapshot MapSnapshot(in WireStateSyncSnapshotPush push)
+    {
+        if (push.SchemaVersion == WireStateSyncSkillRecoveryPayload.SchemaVersion)
+        {
+            var skill = WireStateSyncSkillRecoveryCodec.Decode(push.Payload);
+            return AbilityKit.Demo.Moba.Share.GatewayStateSyncSnapshotMapper.MapScoped(in push, in skill,
+                StateInputGeneration, _stateWorldId, _statePlayerId);
+        }
+        if (push.SchemaVersion == WireStateSyncCollisionMovementPayload.SchemaVersion)
+        {
+            var collision = WireStateSyncCollisionMovementCodec.Decode(push.Payload);
+            return AbilityKit.Demo.Moba.Share.GatewayStateSyncSnapshotMapper.MapScoped(in push, in collision,
+                StateInputGeneration, _stateWorldId, _statePlayerId);
+        }
+        if (push.SchemaVersion != WireStateSyncMovementPayload.SchemaVersion)
+            return AbilityKit.Demo.Moba.Share.GatewayStateSyncSnapshotMapper.Map(in push);
+        var scoped = WireRoomGatewayBinary.Deserialize<WireStateSyncMovementPayload>(new ArraySegment<byte>(push.Payload));
+        return AbilityKit.Demo.Moba.Share.GatewayStateSyncSnapshotMapper.MapScoped(in push, in scoped,
+            StateInputGeneration, _stateWorldId, _statePlayerId);
+    }
+
+    internal async Task SubscribeSkillRecoveryAsync(string battleId, string roomId, ulong worldId, uint playerId,
+        Guid inputGeneration, CancellationToken token)
+    {
+        var response = await SendAsync<WireSubscribeScopedStateSyncReq, RoomSubscribeStateSyncRes>(
+            RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery, new WireSubscribeScopedStateSyncReq
+            {
+                Subscription = new RoomSubscribeStateSyncReq { SessionToken = _sessionToken, BattleId = battleId,
+                    RoomId = roomId, EventEpoch = string.Empty },
+                WorldId = worldId, PlayerId = playerId, InputGeneration = inputGeneration
+            }, token);
+        if (!response.Success) throw new InvalidOperationException("Skill recovery subscription failed: " + response.Message);
+        StateInputGeneration = inputGeneration;
+        _stateWorldId = worldId;
+        _statePlayerId = playerId;
+    }
+
+    internal Task<WireSubmitBattleInputRes> SubmitScopedInputAsync(string battleId, ulong worldId, uint playerId,
+        Guid inputGeneration, ulong sequence, int opCode, byte[] payload, CancellationToken token) =>
+        SendAsync<WireSubmitScopedStateSyncInputReq, WireSubmitBattleInputRes>(RoomGatewayOpCodes.SubmitScopedStateSyncInput,
+            new WireSubmitScopedStateSyncInputReq
+            {
+                InputGeneration = inputGeneration,
+                Input = new WireSubmitBattleInputReq { SessionToken = _sessionToken, BattleId = battleId, WorldId = worldId,
+                    PlayerId = playerId, Frame = 0, InputOpCode = opCode, Payload = payload, CommandSequence = sequence }
+            }, token);
+
+    internal bool TryReadSnapshot(out WireStateSyncSnapshotPush snapshot) => _snapshots.Reader.TryRead(out snapshot);
+
+    internal bool TryReadSettled(out WireSettledFrame frame) => _settledFrames.Reader.TryRead(out frame);
+    internal void ExportNetworkEvidence(string path) => _network.ExportEvidence(path);
+
+    internal void PollNetworkControl(string? path, ref string revision)
+    {
+        _network.ThrowIfFaulted();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+        MobaSmokeNetworkControl? control;
+        try { control = System.Text.Json.JsonSerializer.Deserialize<MobaSmokeNetworkControl>(File.ReadAllText(path)); }
+        catch (IOException) { return; }
+        catch (System.Text.Json.JsonException) { return; }
+        if (control == null || (int.TryParse(revision, out var applied) && control.Revision <= applied)) return;
+        if (control.Revision <= 0 || control.SendLatencyMs is < 0 or > 60000 || control.ReceiveLatencyMs is < 0 or > 60000 || control.JitterMs is < 0 or > 60000)
+            throw new ArgumentException("Network control requires a positive revision and latency/jitter within 0..60000 ms.");
+        _network.ApplyNetworkCondition(new MobaSmokeNetworkOptions(control.ReceiveLatencyMs, control.JitterMs, control.SendLatencyMs, control.Seed));
+        revision = control.Revision.ToString();
+        File.WriteAllText(path + ".applied.json", System.Text.Json.JsonSerializer.Serialize(control));
+        Console.WriteLine("MOBA_NETWORK_CONTROL_APPLIED " + System.Text.Json.JsonSerializer.Serialize(control));
     }
 
     public async Task SubscribeFrameSyncAsync(string battleId, string roomId, ulong worldId, CancellationToken cancellationToken)
@@ -820,6 +1021,9 @@ internal sealed class MobaSmokeClient : IDisposable
         byte[] payload,
         CancellationToken cancellationToken)
     {
+        if (StateInputGeneration != Guid.Empty)
+            return SubmitScopedInputAsync(battleId, worldId, playerId, StateInputGeneration,
+                unchecked((ulong)Interlocked.Increment(ref _nextCommandSequence)), inputOpCode, payload, cancellationToken);
         return SendAsync<WireSubmitBattleInputReq, WireSubmitBattleInputRes>(
             RoomGatewayOpCodes.SubmitBattleInput,
             new WireSubmitBattleInputReq
@@ -886,7 +1090,7 @@ internal sealed class MobaSmokeClient : IDisposable
             $"StateSync channel completed before character team={teamId}, model={modelId} arrived. {CreateStateSyncDiagnostic()}");
     }
 
-    public Task<WireCreateRoomRes> CreateRoomAsync(CancellationToken cancellationToken)
+    public Task<WireCreateRoomRes> CreateRoomAsync(CancellationToken cancellationToken, int players = 2, int tickRate = 30, int seed = 10001)
     {
         return SendAsync<WireCreateRoomReq, WireCreateRoomRes>(RoomGatewayOpCodes.CreateRoom, new WireCreateRoomReq
         {
@@ -896,13 +1100,15 @@ internal sealed class MobaSmokeClient : IDisposable
             RoomType = GameplayRoomTypes.Moba,
             Title = "MOBA headless smoke",
             IsPublic = false,
-            MaxPlayers = 2,
+            MaxPlayers = players,
             Tags = new Dictionary<string, string>
             {
                 ["mapId"] = "1",
                 ["gameplayId"] = "1",
-                ["minPlayers"] = "2",
-                ["tickRate"] = "30",
+                ["minPlayers"] = players.ToString(),
+                ["tickRate"] = tickRate.ToString(),
+                // 服务器和独立预测客户端必须共享可复现的战局种子，不能回退到 TickCount。
+                ["randomSeed"] = seed.ToString(),
                 [RoomTagKeys.MobaTagBundleVersion] = MobaSmokeConstants.TagBundleVersion,
                 [ShooterRoomTagKeys.SyncTemplateId] = _syncTemplateId
             }
@@ -920,9 +1126,10 @@ internal sealed class MobaSmokeClient : IDisposable
         }, cancellationToken);
     }
 
-    public async Task PickHeroAsync(string roomId, int heroId, int teamId, int spawnPointId, CancellationToken cancellationToken)
+    public async Task PickHeroAsync(string roomId, int heroId, int teamId, int spawnPointId, CancellationToken cancellationToken,
+        MobaSmokeHeroLoadout? configuredLoadout = null)
     {
-        var loadout = ResolveHeroLoadout(heroId);
+        var loadout = configuredLoadout ?? ResolveHeroLoadout(heroId);
         var response = await SendAsync<WireRoomPickHeroReq, WireRoomSnapshotRes>(RoomGatewayOpCodes.PickHero, new WireRoomPickHeroReq
         {
             SessionToken = _sessionToken,
@@ -1015,15 +1222,16 @@ internal sealed class MobaSmokeClient : IDisposable
         _connection.ServerPushReceived -= OnServerPushReceived;
         _snapshots.Writer.TryComplete();
         _requests.Dispose();
-        _connection.Dispose();
-        _channel.Dispose();
+        _network.Dispose();
     }
 
     private void OnServerPushReceived(uint opCode, ArraySegment<byte> payload)
     {
         if (opCode == SettledFrameProtocol.FramePushed)
         {
-            _settledFrames.Writer.TryWrite(MemoryPackSerializer.Deserialize<WireSettledFrame>(payload.AsSpan()));
+            var frame = MemoryPackSerializer.Deserialize<WireSettledFrame>(payload.AsSpan());
+            Volatile.Write(ref _latestSettledFrame, Math.Max(_latestSettledFrame, frame.Frame));
+            _settledFrames.Writer.TryWrite(frame);
             return;
         }
 
@@ -1128,10 +1336,12 @@ internal sealed class MobaSmokeClient : IDisposable
     private async Task<TResponse> SendAsync<TRequest, TResponse>(uint opCode, TRequest request, CancellationToken cancellationToken)
     {
         var payload = WireRoomGatewayBinary.Serialize(in request);
-        var responsePayload = await _requests.SendRequestAsync(opCode, payload, TimeSpan.FromSeconds(30), cancellationToken);
+        var responsePayload = await _network.SendAsync(_requests, opCode, payload, cancellationToken);
         return WireRoomGatewayBinary.Deserialize<TResponse>(responsePayload);
     }
 }
+
+internal sealed record MobaSmokeNetworkControl(int Revision, int SendLatencyMs, int ReceiveLatencyMs, int JitterMs, int Seed);
 
 internal static class MobaSmokeConstants
 {

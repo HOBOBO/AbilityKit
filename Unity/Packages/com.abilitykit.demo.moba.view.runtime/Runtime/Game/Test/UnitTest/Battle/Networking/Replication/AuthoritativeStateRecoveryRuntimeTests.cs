@@ -62,6 +62,189 @@ namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class AuthoritativeStateRecoveryRuntimeTests
     {
+        /*
+         * 真实客户端提交入口必须先提交模型投影和玩家基线，再采用同修订技能值。
+         * 缺失或错配的 section 撤下预测并保留输入；后续完整基线仍可在同代恢复。
+         */
+        [TestCase("valid")]
+        [TestCase("missing-section")]
+        [TestCase("wrong-model")]
+        [TestCase("wrong-revision")]
+        [TestCase("wrong-input-generation")]
+        public void NetworkSkillSection_HandleSnapshotCommitsBeforePublishingAndResumes(string mode)
+        {
+            const float delta = 1f / 30;
+            var plan = CreateLocalProofPlan(scoped: true, playerId: "1");
+            var inputGeneration = Guid.NewGuid();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var installer = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, installer, inputGeneration);
+            fixture.Context.Plan = plan;
+            fixture.AttachStateSyncTransport(in plan, () => { });
+            using var source = Build("network-section-source");
+            var actors = Resolve<MobaActorRegistry>(source);
+            var actorId = actors.CopyActorIdsInOrder()[0];
+            var settings = Resolve<LocalStateSyncSkillRecoverySettings>(source);
+            var scope = new LocalStateSyncCastScope(fixture.Runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration,
+                1, actorId, actors.GetEntityVersion(actorId));
+            var session = fixture.Runtime.AttachLocalBattleCast(in scope, delta, () => Build("network-section-candidate"),
+                projectileMask: settings.Mask);
+            fixture.Runtime.BindHostedBattleCast(session, _ => default);
+            fixture.Runtime.BindNetworkSkillRecovery(session, settings.Fingerprint, 2, 3);
+            Step(1);
+            fixture.Runtime.HandleSnapshot(Snapshot(1, 0));
+            Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
+            var input = new SkillInputEvent(2, SkillInputPhase.Press, aimPos: new Vec3(100, 0, 120), aimDir: Vec3.Forward,
+                targetFrame: 2, inputSequence: 1, entityVersion: scope.EntityVersion);
+            Assert.That(session.Advance(2, input), Is.True);
+            Assert.That(session.Observation.Flight.HasValue, Is.True);
+            Assert.That(session.PendingCount, Is.EqualTo(1));
+            Step(2, input);
+            Step(3);
+            Assert.That(session.Advance(3, null), Is.True);
+            var delivery = Snapshot(2, 1, mode);
+            fixture.Runtime.HandleSnapshot(delivery);
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(3));
+            Assert.That(fixture.Runtime.HostedBattleCast, Is.SameAs(session));
+            if (mode == "valid")
+            {
+                Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
+                Assert.That(session.Observation.Flight.HasValue, Is.True);
+                Assert.That(session.PendingCount, Is.Zero);
+            }
+            else
+            {
+                Assert.That(session.HasPrediction, Is.False);
+                Assert.That(session.PendingCount, Is.EqualTo(1));
+                Assert.That(session.TerminalThrough, Is.Zero);
+            }
+            Step(4);
+            fixture.Runtime.HandleSnapshot(Snapshot(3, 1));
+            Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
+            Assert.That(session.PendingCount, Is.Zero);
+            Assert.That(session.TerminalThrough, Is.EqualTo(1));
+            Assert.That(session.Observation.Flight.HasValue, Is.True);
+            var published = session.PublishedWorld;
+            fixture.Runtime.HandleSnapshot(delivery);
+            Assert.That(session.PublishedWorld, Is.SameAs(published));
+            Assert.That(session.AuthorityTick, Is.EqualTo(4));
+
+            void Step(int tick, SkillInputEvent? command = null)
+            {
+                ((FrameTime)Resolve<IFrameTime>(source)).StepTo(new FrameIndex(tick), delta);
+                if (command is { } press)
+                    Assert.That(Resolve<SkillCastCoordinator>(source).TryHandleInputResult(actorId, in press).Success, Is.True);
+                source.Tick(delta);
+            }
+
+            GatewayStateSyncSnapshot Snapshot(long revision, long terminal, string fault = "valid")
+            {
+                var tick = Resolve<IFrameTime>(source).Frame.Value;
+                var rows = CaptureLocalActors(Resolve<IActorProjectionProducer>(source));
+                var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
+                var cut = LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, rows, settings.Mask,
+                    networkProjection: true);
+                var proof = new GatewayStateSyncSkillRecovery(fault == "wrong-input-generation" ? Guid.NewGuid() : inputGeneration,
+                    1, 1, scope.Stream, revision, 0, tick, terminal, actorId, scope.EntityVersion, cut.WriteNetwork(settings.Fingerprint));
+                if (fault == "wrong-model")
+                    rows = rows.Select(row => row.Kind != (int)SpawnEntityKind.Projectile ? row :
+                        new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z, row.Rotation, 0, 0,
+                            row.Hp, row.HpMax, row.TeamId, row.Kind, row.Code + 1, row.OwnerNetId)).ToArray();
+                if (fault == "wrong-revision")
+                    proof = new GatewayStateSyncSkillRecovery(inputGeneration, 1, 1, scope.Stream, revision + 1, 0,
+                        tick, terminal, actorId, scope.EntityVersion, proof.CopySection());
+                var baseline = MobaStateSyncPlayerBaselineCapture.Capture(source.Services, 1, 1, Array.Empty<byte>());
+                return new GatewayStateSyncSnapshot(1, tick, 0, true, rows, 1, eventEpoch: "epoch-1", usesFixedBaseline: true,
+                    stateStreamGeneration: scope.Stream, snapshotId: revision, playerSkillBaseline: baseline,
+                    skillRecovery: fault == "missing-section" ? null : proof);
+            }
+
+            EntitasWorld Build(string name)
+            {
+                var config = LocalTypedWorldInstaller.LoadConfig();
+                Assert.That(MobaResolvedHeroLoadoutResolver.TryResolve(config, 3003, out var local, out var localError), Is.True, localError);
+                Assert.That(MobaResolvedHeroLoadoutResolver.TryResolve(config, 1001, out var remote, out var remoteError), Is.True, remoteError);
+                var loadouts = new[] {
+                    new MobaPlayerLoadout(new PlayerId("1"), 1, 3003, 3003, 1, local.BasicAttackSkillId, local.ActiveSkillIds, 1,
+                        hasSpawnPosition: 1, spawnX: 100, spawnZ: 100, enableBrainOnSpawn: false),
+                    new MobaPlayerLoadout(new PlayerId("2"), 2, 1001, 1001, 1, remote.BasicAttackSkillId, remote.ActiveSkillIds, 2,
+                        hasSpawnPosition: 1, spawnX: 100, spawnZ: 106, enableBrainOnSpawn: false) };
+                var launch = new MobaBattleLaunchSpec("network-section", "network-section", name, MobaBattleWorldBlueprint.Type,
+                    name, loadouts[0].PlayerId, 1, 1, 0, 0, 0, 123, 30, 0, MobaBattleLaunchMode.RoomFlow,
+                    MobaBattleLaunchSyncMode.StateSync, MobaBattleLaunchAuthorityMode.ClientPrediction, loadouts);
+                var init = launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode);
+                var worldPlan = BattleStartPlanBuilder.ForWorld(name, MobaBattleWorldBlueprint.Type, name, "1", 30, 0)
+                    .WithHostMode(BattleHostMode.Local).WithSync(BattleSyncMode.SnapshotAuthority, BattleViewEventSourceMode.SnapshotOnly)
+                    .WithLaunchSpec(launch).WithCreateWorld(init.OpCode, init.Payload).Build();
+                var options = SessionMobaWorldBootstrapFactory.CreateWorldOptions(worldPlan, new WorldId(name));
+                options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe());
+                new MobaBattleWorldBlueprint().Configure(options);
+                var world = new EntitasWorld(options);
+                try { world.Initialize(); return world; }
+                catch { world.Dispose(); throw; }
+            }
+        }
+
+        [Test]
+        public void PlayerBaseline_CommitsOnlyAfterWorldAndTickAndIsIdempotent()
+        {
+            using var fixture = new Fixture();
+            using var dispatcher = new SnapshotDispatcher();
+            AbilityKit.Demo.Moba.Share.SkillStateSnapshotRoute.RegisterDecoder(dispatcher);
+            var skillPublications = 0;
+            using var skillSubscription = dispatcher.Subscribe<AbilityKit.Demo.Moba.Share.SkillStateData[]>(
+                MobaOpCodes.Snapshot.SkillState, (_, entries) => skillPublications++);
+            fixture.Context.BindSnapshotRouting(dispatcher, null, null);
+            var plan = CreateLocalProofPlan();
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            var stream = Guid.NewGuid();
+            fixture.Runtime.HandleSnapshot(At(1, 10));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(7));
+            Assert.That(fixture.Context.RuntimePlayerLoadoutRevision, Is.EqualTo(1));
+            fixture.Runtime.HandleSnapshot(At(2, 11));
+            Assert.That(fixture.Context.RuntimePlayerLoadoutRevision, Is.EqualTo(1));
+            Assert.That(skillPublications, Is.EqualTo(2));
+            fixture.World.CommitSucceeds = false;
+            fixture.Runtime.HandleSnapshot(At(3, 12, actorId: 8));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(7));
+            Assert.That(fixture.Context.RuntimePlayerLoadoutRevision, Is.EqualTo(1));
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(11));
+            Assert.That(skillPublications, Is.EqualTo(2));
+            fixture.World.CommitSucceeds = true;
+            fixture.Runtime.HandleSnapshot(At(4, 13, actorId: 8));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(8));
+            Assert.That(fixture.Context.RuntimePlayerLoadoutRevision, Is.EqualTo(2));
+            var applied = fixture.World.AppliedSnapshots.Count;
+            fixture.Runtime.HandleSnapshot(At(5, 14, mismatch: true));
+            Assert.That(fixture.World.AppliedSnapshots.Count, Is.EqualTo(applied));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(8));
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(13));
+            Assert.That(skillPublications, Is.EqualTo(3));
+            var empty = MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, Array.Empty<byte>(),
+                Array.Empty<MobaStateSyncPlayerBinding>(), MobaSkillStateSnapshotCodec.Serialize(Array.Empty<MobaSkillStateSnapshotEntry>()));
+            fixture.Runtime.HandleSnapshot(new GatewayStateSyncSnapshot(1, 15, 0, true,
+                Array.Empty<GatewayStateSyncActorSnapshot>(), 1, eventEpoch: "epoch-1", usesFixedBaseline: true,
+                stateStreamGeneration: stream, snapshotId: 6, playerSkillBaseline: empty));
+            Assert.That(fixture.Context.LocalActorId, Is.Zero);
+            Assert.That(fixture.Context.CanSubmitGameplayInput, Is.False);
+            Assert.That(fixture.Context.BuildEffectivePlayerLoadouts(), Is.Empty);
+            Assert.That(skillPublications, Is.EqualTo(4));
+
+            GatewayStateSyncSnapshot At(long id, int tick, int actorId = 7, bool mismatch = false)
+            {
+                var player = new MobaStateSyncPlayerBinding { PlayerId = "p1", ActorId = actorId, EntityVersion = 1,
+                    TeamId = 1, HeroId = 1001, AttributeTemplateId = 1001, Level = 1,
+                    BasicAttackSlot = 1, BasicAttackSkillId = 100101, Slots = Array.Empty<int>(), SkillIds = Array.Empty<int>() };
+                var skills = MobaSkillStateSnapshotCodec.Serialize(new[] { new MobaSkillStateSnapshotEntry {
+                    ActorId = actorId, Slot = 1, SkillId = 100101, Level = 1, MaxCharges = 1, CurrentCharges = 1 } });
+                var baseline = MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, Array.Empty<byte>(), new[] { player }, skills);
+                return new GatewayStateSyncSnapshot(1, tick, 0, true,
+                    new[] { ActorSnapshot(mismatch ? 99 : actorId, 0) }, 1, eventEpoch: "epoch-1",
+                    usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: id, playerSkillBaseline: baseline);
+            }
+        }
+
         /// <summary>
         /// 复用发现描述后仍由各世界独立解析输出器，并保留优先级、同优先级排序及去重规则。
         /// </summary>
@@ -808,27 +991,67 @@ namespace AbilityKit.Game.Test.UnitTest
                 Is.EqualTo(("framework-requested-resync", 18)));
         }
 
-        [Test]
-        public void ReliableEventResync_RepeatedInvalidationInSameWindowIsSuppressed()
+        [UnityTest]
+        public IEnumerator ReliableEventResync_RepeatedInvalidationInSameWindowIsSuppressed()
         {
             using var fixture = new Fixture();
             var pendingRequest = fixture.Transport.EnqueuePendingFullStateRequest();
             fixture.World.ImportSucceeds = false;
             fixture.BeginGeneration();
             fixture.Runtime.HandleSnapshot(FullSnapshot(frame: 24));
+            Assert.That(fixture.Transport.FullStateRequests, Has.Count.EqualTo(1), "导入失败主动请求完整基线。");
+            pendingRequest.SetResult(false);
+            var importRecovery = fixture.Runtime.PendingExecution;
+            yield return AwaitRecovery(importRecovery);
+            importRecovery.GetAwaiter().GetResult();
+            var reliableRequest = fixture.Transport.EnqueuePendingFullStateRequest();
 
             Assert.That(fixture.ReliableEvents.AdoptAuthoritativeBaseline("epoch-1", 0), Is.True);
             var windowId = fixture.ReliableEvents.RecoveryWindowId;
             var invalidBatch = Push(Event(2));
 
             fixture.Runtime.HandleReliableEvents(invalidBatch);
+            var pendingWindowId = fixture.ReliableEvents.RecoveryWindowId;
+            Assert.That(pendingWindowId, Is.GreaterThan(windowId), "请求完整恢复建立新的等待窗口。");
             fixture.Runtime.HandleReliableEvents(invalidBatch);
+            Assert.That(fixture.Runtime.ReliableEventResyncSuppressedCount, Is.Zero, "等待基线期间批次只暂存，不重复发出失效通知。");
+            fixture.Runtime.HandleReliableTimelineInvalidated("duplicate-invalidation");
 
-            Assert.That(fixture.Transport.FullStateRequests, Has.Count.EqualTo(1));
+            Assert.That(fixture.Transport.FullStateRequests, Has.Count.EqualTo(2));
             Assert.That(fixture.Runtime.ReliableEventResyncSuppressedCount, Is.EqualTo(1));
-            Assert.That(fixture.ReliableEvents.RecoveryWindowId, Is.EqualTo(windowId));
+            Assert.That(fixture.ReliableEvents.RecoveryWindowId, Is.EqualTo(pendingWindowId));
 
-            pendingRequest.SetResult(false);
+            reliableRequest.SetResult(false);
+            var reliableRecovery = fixture.Runtime.PendingExecution;
+            yield return AwaitRecovery(reliableRecovery);
+            reliableRecovery.GetAwaiter().GetResult();
+
+            IEnumerator AwaitRecovery(Task recovery)
+            {
+                var deadline = System.Diagnostics.Stopwatch.StartNew();
+                while (!recovery.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(5)) yield return null;
+                Assert.That(recovery.IsCompleted, Is.True, "恢复任务必须在有限时间内结束。");
+            }
+        }
+
+        [Test]
+        public void ReliableEventResync_CommittedBaselineAllowsNextGap()
+        {
+            using var fixture = new Fixture();
+            fixture.BeginGeneration();
+            fixture.Runtime.HandleSnapshot(FullSnapshot(frame: 24));
+            fixture.Runtime.HandleReliableEvents(Push(Event(2)));
+            Assert.That(fixture.Transport.FullStateRequests, Has.Count.EqualTo(1));
+            Assert.That(fixture.Runtime.PendingStateImport, Is.True);
+            var waitingWindow = fixture.ReliableEvents.RecoveryWindowId;
+
+            fixture.Runtime.HandleSnapshot(FullSnapshot(frame: 25, eventWatermark: 2));
+            Assert.That(fixture.Runtime.PendingStateImport, Is.False);
+            Assert.That(fixture.ReliableEvents.RecoveryWindowId, Is.EqualTo(waitingWindow));
+            fixture.Runtime.HandleReliableEvents(Push(Event(4)));
+            Assert.That(fixture.Transport.FullStateRequests, Has.Count.EqualTo(2), "已提交完整基线后，新的事件缺口必须能重新恢复。");
+            Assert.That(fixture.Runtime.ReliableEventResyncSuppressedCount, Is.Zero);
+            Assert.That(fixture.Runtime.PendingStateImport, Is.True);
         }
 
         [Test]
@@ -2351,9 +2574,9 @@ namespace AbilityKit.Game.Test.UnitTest
             public void Dispose() { }
         }
 
-        private static BattleStartPlan CreateLocalProofPlan(bool scoped = false)
+        private static BattleStartPlan CreateLocalProofPlan(bool scoped = false, string playerId = "p1")
         {
-            var world = new BattleStartPlanWorldOptions("typed-state-playback", "battle", "offline", "p1", 30, 0);
+            var world = new BattleStartPlanWorldOptions("typed-state-playback", "battle", "offline", playerId, 30, 0);
             var sync = new BattleStartPlanSyncOptions(BattleSyncMode.SnapshotAuthority, default, null);
             var remote = CreateRemoteCapabilities(BattleReplicationRuntime.SyncProfileName);
             var gateway = scoped ? new BattleStartPlanGatewayOptions(true, "local", 1, 1, "token", "", "", false, false,
@@ -2385,6 +2608,10 @@ namespace AbilityKit.Game.Test.UnitTest
             var state = new MobaActorStateImport(actorId, x, 0f, 0f, 0f, 100f, 100f, 1,
                 (int)SpawnEntityKind.Character, 1001, 0);
             Assert.That(Resolve<MobaLogicWorldStateImporter>(world).Import(new[] { state }, 0, false).Failed, Is.Zero);
+            var registry = Resolve<MobaActorRegistry>(world);
+            Assert.That(registry.TryGet(actorId, out var actor), Is.True);
+            Assert.That(LocalTypedWorldInstaller.LoadConfig().TryGetCharacter(1001, out var character), Is.True);
+            actor.ReplaceModelId(character.ModelId);
         }
 
         private static void SeedActor(IWorld world, int actorId, MobaEntityKind kind, EntityMainType mainType,
@@ -2415,7 +2642,36 @@ namespace AbilityKit.Game.Test.UnitTest
 
         private static GatewayStateSyncSnapshot LocalFixedSnapshot(Guid generation, long id, long baseline,
             int frame, GatewayStateSyncActorSnapshot[] actors, int[] removedActorIds = null) =>
-            FixedSnapshot(generation, id, baseline, frame, schemaVersion: 1, actors: actors, removedActorIds: removedActorIds);
+            new GatewayStateSyncSnapshot(1UL, frame, 0d, baseline == 0, actors, 1,
+                removedActorIds: removedActorIds, eventEpoch: "epoch-1", usesFixedBaseline: true,
+                stateStreamGeneration: generation, snapshotId: id, baseSnapshotId: baseline,
+                playerSkillBaseline: BuildPlayerBaseline(actors));
+
+        /*
+         * 显式离线投递也遵循完整玩家基线；从正式配置构建测试载体，不绕过生产准入。
+         */
+        private static byte[] BuildPlayerBaseline(GatewayStateSyncActorSnapshot[] actors)
+        {
+            var owner = actors.FirstOrDefault(actor => actor.Kind == (int)SpawnEntityKind.Character);
+            if (owner.ActorId <= 0)
+                return MobaStateSyncPlayerBaselineCodec.Encode(11017, 1, Array.Empty<byte>(),
+                    Array.Empty<MobaStateSyncPlayerBinding>(), MobaSkillStateSnapshotCodec.Serialize(Array.Empty<MobaSkillStateSnapshotEntry>()));
+            var config = LocalTypedWorldInstaller.LoadConfig();
+            Assert.That(MobaResolvedHeroLoadoutResolver.TryResolve(config, owner.Code, out var resolved, out var error), Is.True, error);
+            var initializer = new MobaActorSkillLoadoutInitializer();
+            Assert.That(initializer.TryPrepare(in resolved, out var prepared, out error), Is.True, error);
+            var entries = prepared.ActiveSkills.Select((skill, index) => new MobaSkillStateSnapshotEntry {
+                ActorId = owner.ActorId, Slot = skill.ResolveSlot(index), SkillId = skill.SkillId,
+                Level = skill.Level, MaxCharges = 1, CurrentCharges = 1 }).ToArray();
+            var basic = entries.Single(entry => entry.SkillId == resolved.BasicAttackSkillId);
+            var active = entries.Where(entry => entry.Slot != basic.Slot).ToArray();
+            var player = new MobaStateSyncPlayerBinding { PlayerId = "p1", ActorId = owner.ActorId, EntityVersion = 1,
+                HeroId = owner.Code, AttributeTemplateId = resolved.Character.AttributeTemplateId, TeamId = owner.TeamId, Level = 1,
+                BasicAttackSlot = basic.Slot, BasicAttackSkillId = basic.SkillId,
+                Slots = active.Select(entry => entry.Slot).ToArray(), SkillIds = active.Select(entry => entry.SkillId).ToArray() };
+            return MobaStateSyncPlayerBaselineCodec.Encode(11017, 1, Array.Empty<byte>(), new[] { player },
+                MobaSkillStateSnapshotCodec.Serialize(entries));
+        }
 
         private static void AssertPosition(MobaActorRegistry actors, int actorId, float x)
         {
@@ -2597,6 +2853,16 @@ namespace AbilityKit.Game.Test.UnitTest
         private sealed class LocalTypedWorldInstaller : IBattleSessionWorldInstaller, IDisposable
         {
             private readonly List<RemoteDrivenWorldRuntime> _ownedWorlds = new List<RemoteDrivenWorldRuntime>();
+            private static MobaConfigDatabase _config;
+
+            internal static MobaConfigDatabase LoadConfig()
+            {
+                if (_config != null) return _config;
+                var loader = new ResourcesTextAssetLoader();
+                var config = new MobaConfigDatabase(textAssetLoader: loader);
+                new LubanGroupsMobaConfigLoadProfile(loader).Load(config);
+                return _config = config;
+            }
 
             internal IWorld CreateSourceWorld() => CreateWorld(new WorldId("typed-state-source"), "battle", null).World;
 
@@ -2620,6 +2886,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
                 var services = new WorldContainerBuilder();
                 services.AddModule(new DefaultWorldServicesModule());
+                services.RegisterInstance(LoadConfig());
                 services.RegisterType<MobaActorRegistry, MobaActorRegistry>(WorldLifetime.Singleton);
                 services.RegisterType<MobaEntityManager, MobaEntityManager>(WorldLifetime.Singleton);
                 services.RegisterType<IMobaActorSpawnService, MobaActorSpawnService>(WorldLifetime.Singleton);
@@ -2627,7 +2894,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 services.Register<ActorEntityInitPipeline>(WorldLifetime.Scoped, resolver => new ActorEntityInitPipeline(resolver));
                 services.Register<MobaLogicWorldStateImporter>(WorldLifetime.Scoped, resolver =>
                     new MobaLogicWorldStateImporter(resolver.Resolve<MobaActorRegistry>(), resolver.Resolve<IMobaActorSpawnService>(),
-                        null, resolver.Resolve<ActorEntityInitPipeline>()));
+                        resolver.Resolve<MobaConfigDatabase>(), resolver.Resolve<ActorEntityInitPipeline>()));
                 var options = new WorldCreateOptions(worldId, worldType) { ServiceBuilder = services };
                 options.SetEntitasContextsFactory(new MobaEntitasContextsFactory());
                 var world = new RemoteDrivenWorldRuntime(worldId, worlds, runtime, runtime.CreateWorld(options));

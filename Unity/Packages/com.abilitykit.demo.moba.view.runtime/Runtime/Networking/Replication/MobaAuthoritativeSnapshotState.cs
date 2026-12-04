@@ -63,7 +63,10 @@ namespace AbilityKit.Game.Battle.Agent
             materialized = new GatewayStateSyncSnapshot(snapshot.WorldId, snapshot.Frame, snapshot.Timestamp,
                 isFullSnapshot: true, actors, snapshot.SchemaVersion, eventWatermark: snapshot.EventWatermark,
                 eventEpoch: snapshot.EventEpoch, payloadOpCode: snapshot.PayloadOpCode, payload: snapshot.Payload,
-                serverTicks: snapshot.ServerTicks);
+                serverTicks: snapshot.ServerTicks, presentationCueBaseline: snapshot.PresentationCueBaseline,
+                actorIndicatorBaseline: snapshot.ActorIndicatorBaseline, shieldStateBaseline: snapshot.ShieldStateBaseline,
+                movementProof: snapshot.MovementProof, playerSkillBaseline: snapshot.PlayerSkillBaseline,
+                skillRecovery: snapshot.SkillRecovery);
             return MobaSnapshotAdmissionStatus.Accepted;
         }
 
@@ -133,7 +136,10 @@ namespace AbilityKit.Game.Battle.Agent
                 snapshot.EventEpoch,
                 snapshot.PayloadOpCode,
                 snapshot.Payload,
-                snapshot.ServerTicks);
+                snapshot.ServerTicks, presentationCueBaseline: snapshot.PresentationCueBaseline,
+                actorIndicatorBaseline: snapshot.ActorIndicatorBaseline, shieldStateBaseline: snapshot.ShieldStateBaseline,
+                movementProof: snapshot.MovementProof, playerSkillBaseline: snapshot.PlayerSkillBaseline,
+                skillRecovery: snapshot.SkillRecovery);
         }
 
         internal void ResetForRecovery()
@@ -142,6 +148,16 @@ namespace AbilityKit.Game.Battle.Agent
             _orderedActorIds.Clear();
             _fixedBaseline.Clear();
             _baseSnapshotId = 0;
+        }
+
+        /// <summary>
+        /// 旧传输在隔离候选中物化，失败不修改已提交实体名单。
+        /// </summary>
+        internal GatewayStateSyncSnapshot PrepareLegacy(in GatewayStateSyncSnapshot snapshot)
+        {
+            var candidate = new MobaAuthoritativeSnapshotState();
+            foreach (var actor in _actors) candidate._actors.Add(actor.Key, actor.Value);
+            return candidate.Apply(in snapshot);
         }
 
         public void Reset()

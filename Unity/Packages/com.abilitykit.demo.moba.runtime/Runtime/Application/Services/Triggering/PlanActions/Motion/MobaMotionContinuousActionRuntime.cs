@@ -92,8 +92,9 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                     ? input.ActionInput.ExecutionScope.EffectContextId
                     : 0L;
 
+            ctx.Context.TryResolve<AbilityKit.Ability.FrameSync.IFrameTime>(out var frameTime);
             var identity = new MobaMotionContinuousIdentity(
-                kind, config.ConfigId, sourceActorId, targetActorId, ownerActorId, sourceContextId, source);
+                kind, config.ConfigId, sourceActorId, targetActorId, ownerActorId, sourceContextId, source, frameTime?.Frame.Value ?? 0);
             var dependencies = new MobaMotionContinuousDependencies(
                 actors, motionSource, hitTriggerRuntime, landingTriggerRuntime,
                 ResolveLandingTriggerService(ctx.Context, landingTriggerRuntime));

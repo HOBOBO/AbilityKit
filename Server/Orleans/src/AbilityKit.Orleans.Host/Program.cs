@@ -27,6 +27,7 @@ builder.Services.AddAbilityKitGrainStateStorage(
 builder.Services.AddSingleton(_ =>
 {
     var catalog = ServerGameplayModuleCatalog.Default
+        .WithMobaGm(builder.Configuration.GetValue("AbilityKit:Moba:Gm:Enabled", false))
         .WithModule(TinyServerGameplayModule.Create());
     return builder.Configuration.GetValue("AbilityKit:Tiny:EnableTurn", true)
         ? catalog.WithModule(TinyTurnGameplayModule.Create()) : catalog;

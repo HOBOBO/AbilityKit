@@ -20,6 +20,31 @@ public sealed class MobaMotionRuntimeDependencyTests
 {
     private static readonly FrameIndex Frame = new(12);
 
+    [Fact]
+    public void Optional_collision_capture_is_stable_until_selected_geometry_changes_and_rejects_foreign_solver()
+    {
+        using var f = new Fixture(true);
+        var actor = f.Add(1);
+        f.Init.Execute();
+        Assert.True(f.Dependencies.TryCaptureCollision(actor.motion.Solver, 100, out var empty));
+        Assert.Empty(empty!.Shapes);
+        var wall = f.Collision!.World.Add(Transform3.Identity,
+            ColliderShape.CreateAabb(new Vec3(2,-1,-2), new Vec3(3,1,2)), MobaCollisionLayers.WorldId);
+        Assert.True(f.Dependencies.TryCaptureCollision(actor.motion.Solver, 101, out var first));
+        Assert.Equal(101, first!.StableSinceTick);
+        Assert.True(first.Revision > empty.Revision);
+        f.Collision.World.Add(Transform3.Identity, ColliderShape.CreateSphere(Vec3.Zero, .5f), MobaCollisionLayers.UnitId);
+        Assert.True(f.Dependencies.TryCaptureCollision(actor.motion.Solver, 110, out var same));
+        Assert.True(first.SameDependencies(same!));
+        f.Collision.World.UpdateTransform(wall, new Transform3(Vec3.Right, Quat.Identity, Vec3.One));
+        f.Collision.World.UpdateTransform(wall, Transform3.Identity);
+        Assert.True(f.Dependencies.TryCaptureCollision(actor.motion.Solver, 120, out var changed));
+        Assert.Equal(120, changed!.StableSinceTick);
+        Assert.False(first.SameDependencies(changed));
+        Assert.False(f.Dependencies.TryCaptureCollision(new Solver(), 121, out _));
+        Assert.Same(actor.motion.Solver, f.Dependencies.ResolveDefaultSolver());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

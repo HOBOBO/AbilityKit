@@ -74,7 +74,11 @@ public sealed class MobaBattleScenarioWorldRunner
         var timelineRunner = new LiveSimTimelineRunner(bootstrapper, executor);
         double simulatedMs;
         LiveSimVirtualNetworkRunResult? networkRun = null;
-        if (scenario.Commands.Count > 0)
+        if (scenario.Commands.Any(command => command.Name.StartsWith("gm.", StringComparison.Ordinal)))
+        {
+            simulatedMs = timelineRunner.RunScenarioInputs(scenario);
+        }
+        else if (scenario.Commands.Count > 0)
         {
             networkRun = new LiveSimVirtualNetworkTimelineRunner(executor, timelineRunner).Run(
                 expectation.timeline ?? Array.Empty<MobaAcceptanceTimelineStepExpectation>(),
@@ -273,7 +277,8 @@ public sealed class MobaBattleScenarioWorldRunner
     {
         foreach (var command in commands)
         {
-            if (!command.Name.StartsWith("network.", StringComparison.Ordinal))
+            if (!command.Name.StartsWith("network.", StringComparison.Ordinal) &&
+                !AbilityKit.Game.Battle.Testing.MobaScenarioInput.TryBind(command, out _))
                 throw new InvalidOperationException(
                     $"Unsupported BattleScenario command '{command.Name}' atMs={command.AtMs}.");
         }
@@ -347,7 +352,9 @@ public sealed class MobaBattleScenarioWorldRunner
     {
         var bootstrapper = new ConsoleBattleBootstrapper(
             BattleStartConfig.CreateDefault(),
-            additionalModules: new[] { new MobaTraceAdapterModule() });
+            additionalModules: new AbilityKit.Ability.World.DI.IWorldModule[] { new MobaTraceAdapterModule(),
+                new MobaGmModule(new AbilityKit.Ability.Host.WorldInputCommandSwitch(true,
+                    MobaGmCapabilities.EditActor, MobaGmCapabilities.EditOtherResources, MobaGmCapabilities.Lifecycle)) });
         bootstrapper.Initialize();
         bootstrapper.Start();
         for (var i = 0; i < 8 && bootstrapper.Context.EcsWorld == null; i++) bootstrapper.Tick();

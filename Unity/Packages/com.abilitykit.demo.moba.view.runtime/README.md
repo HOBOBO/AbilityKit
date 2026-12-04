@@ -15,3 +15,15 @@
 - **观测**：显示主控英雄的最近一次命中、累计伤害、命中次数和最近施法失败原因。测连招前点「清零伤害统计」；输入目标 Actor ID 只统计该目标，留空统计全部目标。打开范围显示后，绿圈为普攻，蓝圈为指定技能槽的施法范围；留空时距离测量选最近敌方单位。切换主控或更换英雄会清空读数。
 
 这些选项属于本地训练会话，不写入英雄配置、联机协议或回放数据。
+
+## 联网 GM 工具
+
+`BattleStartConfig.EnableGmTools` / `BattleStartPlanBuilder.WithGmTools` 显式控制联网工具，API 默认关闭；示例 BattleStartConfig 资产开启以便本地测试。Editor 或 Development Build 的同一工具栏展示同步模式、玩家和受控 Actor，并提供「重置技能自身冷却」。请求经正式会话输入提交，提示「已提交」不表示服务器已执行。服务器还须独立授权；客户端配置不能开启服务器权限。
+
+FrameSync 预测会话禁用战斗中切英雄并显示原因，不自动关闭预测。StateSync 使用同一权威快照内的完整玩家绑定/Loadout 和 SkillState 基线重绑英雄与技能展示。其余本地训练直写操作仍仅限单机。
+
+联网 HUD 复验扩展现有 `AbilityKit.Game.Test.UnitTest.MultiplayerHeadlessHeroReplacementCommand.Run`，使用 `-gmHud true -gmHudSync FrameSync`（或 `StateSync`）、`-gatewayPort`，并显式设置 `-multiplayerHeadlessResult` 和 `-logFile` 到 `local/Logs/`。该工具从 Starter 登录、建房并走正式战斗入口，读取实际 HUD 的冷却状态；不得把服务端 smoke 对账代替 HUD 验收。StateSync 验收包含施法、提前重置、再施法、两次正式英雄替换后的移动/施法及主动完整重同步；未开启服务器 GM 时仅由后续权威状态证明角色与冷却保持，不推断命令执行回执。
+
+StateSync 玩家基线先校验版本、限长、实体代际、配置及技能关联，再沿原世界/HFSM 导入和 Tick 提交；成功后完整替换 Loadout、按认证玩家选择主控、更新技能模板并发布 SkillState。同内容重复推送不推进绑定 revision；名单中没有本地角色时清空技能按钮与待提交输入。失败不发布部分新 HUD 或推进准入游标，沿原门禁请求完整状态。正常与恢复共用消费者，不依赖历史 HeroChanged 事件；该合同不代表 StateSync 全技能本地预测已实现。
+
+FrameSync 复验要求收到 GM Executed、后续施法 Accepted 及确认帧推进，再检查实际 HUD；另直接提交切英雄探针，要求服务器结算 Rejected 且绑定不变。针对未开启 GM 的宿主加 `-expectGmDenied true`，要求重置的 Rejected 结算和纠正后仍存在的冷却。首次施法资源加载后再采样，保留冷启动阻塞导致输入过期的稳定性边界。旧版无参数工具的帧同步切英雄路径不具备本批 Lifecycle 资格，不作为验收入口。

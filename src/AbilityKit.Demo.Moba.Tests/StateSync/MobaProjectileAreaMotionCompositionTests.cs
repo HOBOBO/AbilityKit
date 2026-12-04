@@ -19,6 +19,8 @@ using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Motion;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Trace;
 using AbilityKit.Core.Eventing;
@@ -34,6 +36,46 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 [Collection("Moba lifecycle preparation")]
 public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(false, false, ActorDespawnReason.ProjectileHitOrExit)]
+    [InlineData(true, false, ActorDespawnReason.ProjectileHitOrExit)]
+    [InlineData(false, true, ActorDespawnReason.ProjectileHitOrExit)]
+    [InlineData(true, true, ActorDespawnReason.ProjectileHitOrExit)]
+    [InlineData(false, true, ActorDespawnReason.ProjectileExpired)]
+    [InlineData(true, true, ActorDespawnReason.ProjectileExpired)]
+    public void Pending_exit_extra_projectile_retracts_silently_and_replays_twice(
+        bool withRuntime, bool sameFrameExit, ActorDespawnReason reason)
+    {
+        using var b = new Battle(1001, $"pending-projectile-{withRuntime}-{sameFrameExit}-{reason}");
+        b.VerifyPendingProjectileRetraction(withRuntime, sameFrameExit, reason);
+    }
+
+    [Theory]
+    [InlineData("missing-request")]
+    [InlineData("request-source")]
+    [InlineData("request-context")]
+    [InlineData("request-before-birth")]
+    [InlineData("future-request")]
+    [InlineData("future-minimum")]
+    [InlineData("minimum-before-request")]
+    [InlineData("confirmed")]
+    [InlineData("wrong-reason")]
+    [InlineData("wrong-kind")]
+    [InlineData("ended-source")]
+    [InlineData("source-generation")]
+    [InlineData("missing-retain")]
+    [InlineData("wrong-retain")]
+    [InlineData("missing-birth")]
+    [InlineData("duplicate-birth")]
+    [InlineData("trimmed-birth")]
+    [InlineData("recorded-destruction")]
+    [InlineData("reused-identity")]
+    public void Pending_exit_extra_projectile_rejects_invalid_evidence_before_import(string defect)
+    {
+        using var b = new Battle(1001, "pending-projectile-invalid-" + defect);
+        b.VerifyPendingProjectileRetraction(true, false, ActorDespawnReason.ProjectileHitOrExit, defect);
+    }
+
     [Fact]
     public void Installed_projectile_tick_advances_once_per_official_world_step()
     {
@@ -185,7 +227,7 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
         {
             b.Until(b.HasLauncher);
             b.RejectMismatchedLauncherTemplates();
-            b.AssertArrivalMotionRejectsReplay(() => b.Until(() => b.Count(MobaExecutionKind.DamageApply, 30050501) != 0));
+            b.VerifyArrivalMotionRetraction(() => b.Until(() => b.Count(MobaExecutionKind.DamageApply, 30050501) != 0), areaEvents);
         }
         b.Until(() => b.Count(MobaExecutionKind.DamageApply, 30050501) != 0);
 
@@ -926,6 +968,160 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
 
     private sealed partial class Battle : IDisposable
     {
+        private sealed class PendingProjectileFrames(IFrameTime time) : IWorldAuthorityFramesSource
+        {
+            public int Confirmed;
+            public bool TryGetFrames(WorldId worldId, out FrameIndex confirmed, out FrameIndex predicted)
+            { confirmed = new(Confirmed); predicted = time.Frame; return true; }
+        }
+
+        private sealed class FrameAction(Action action) : Entitas.IExecuteSystem
+        {
+            public void Execute() => action();
+        }
+
+        public void VerifyPendingProjectileRetraction(bool withRuntime, bool sameFrameExit,
+            ActorDespawnReason reason, string? defect = null)
+        {
+            var time = Services.Resolve<IFrameTime>();
+            var authority = Services.Resolve<MobaAuthorityFrameService>();
+            var frames = new PendingProjectileFrames(time) { Confirmed = Frame - 1 };
+            typeof(MobaAuthorityFrameService).GetField("_authorityFrames", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(authority, frames);
+            authority.BindWorld(default);
+            var skills = Services.Resolve<MobaSkillCastRuntimeService>();
+            var contexts = Services.Resolve<MobaExecutionContextRegistry>();
+            var point = new Vec3(200, 0, 200);
+            var root = contexts.Create(new MobaExecutionContextCreateRequest(MobaExecutionKind.SkillCast,
+                10010101, Caster, 0, frame: Frame));
+            var runtime = withRuntime ? skills.Create(new MobaSkillCastRuntimeCreateRequest(10010101, 1, 1, 1,
+                Caster, 0, point, Vec3.Forward, root.ContextId)) : null;
+            var source = new ProjectileSourceContext(Caster, 0, 1, root.ContextId, root.ContextId,
+                root.ContextId, runtime?.Handle ?? default, default);
+            var checkpointFrame = new FrameIndex(Frame);
+            var physical = Services.Resolve<IProjectileService>();
+            var links = Services.Resolve<MobaProjectileLinkService>();
+            var registry = Services.Resolve<MobaActorRegistry>();
+            var entities = Services.Resolve<AbilityKit.Demo.Moba.Services.EntityManager.MobaEntityManager>();
+            Assert.True(entities.TryGetActorRollbackCommands(out var commands));
+            var notifications = 0;
+            using var observer = ObserveProjectileSpawns(_ => notifications++, _ => notifications++);
+            var frameAction = new FrameAction(() =>
+            {
+                if (time.Frame.Value != checkpointFrame.Value + 1) return;
+                Assert.True(Services.Resolve<MobaProjectileService>().Shoot(Caster, ProjectileEmitterType.Linear,
+                    1, 1, 1, 100, in point, Vec3.Forward, in source));
+                if (!sameFrameExit) return;
+                var link = Assert.Single(links.CaptureRollbackState().Projectiles);
+                Assert.True(physical.Despawn(new(link.ProjectileId), time.Frame.Value, ProjectileExitReason.Lifetime));
+            });
+            var systems = (IList<Entitas.IExecuteSystem>)typeof(Entitas.Systems)
+                .GetField("_executeSystems", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(World.Systems)!;
+            systems.Insert(0, frameAction);
+            /*
+             * 当前正式退出消费者统一产生 HitOrExit；Expired 是已有请求合同中的有限原因。
+             * 该夹具只替换请求原因，用相同正式清理链验证它，不声称存在第二条生产退出路径。
+             */
+            if (reason == ActorDespawnReason.ProjectileExpired)
+                systems.Add(new FrameAction(() =>
+                {
+                    foreach (var link in links.CaptureRollbackState().Projectiles)
+                    {
+                        var pending = Actor(link.ActorId);
+                        if (!pending.hasActorDespawnRequest) continue;
+                        var requestFrame = pending.actorDespawnRequest.RequestFrame;
+                        pending.RemoveActorDespawnRequest();
+                        ActorLifecycleRequests.RequestDespawn(pending, requestFrame, reason,
+                            link.Source.SourceActorId, link.Source.SourceContextId);
+                    }
+                }));
+            Assert.True(rollback.CaptureAndStore(checkpointFrame));
+            var checkpoint = rollback.Capture(checkpointFrame);
+            var expected = new List<WorldRollbackSnapshot>();
+            var counts = new List<int>();
+            var ticks = sameFrameExit ? 1 : 2;
+            for (var i = 0; i < ticks; i++)
+            { Setup.Tick(1); expected.Add(rollback.Capture(new(Frame))); counts.Add(notifications); }
+            var extra = Assert.Single(links.CaptureRollbackState().Projectiles);
+            var actor = Actor(extra.ActorId);
+            Assert.False(physical.TryGetRuntimeState(new(extra.ProjectileId), out _));
+            Assert.True(actor.hasActorDespawnRequest);
+            Assert.Equal(reason, actor.actorDespawnRequest.Reason);
+            Assert.Equal(checkpointFrame.Value + ticks, actor.actorDespawnRequest.RequestFrame);
+            Assert.Equal(1, registry.GetEntityVersion(extra.ActorId));
+            if (defect != null)
+            {
+                var request = actor.actorDespawnRequest;
+                switch (defect)
+                {
+                    case "missing-request": actor.RemoveActorDespawnRequest(); break;
+                    case "request-source": request.SourceActorId++; break;
+                    case "request-context": request.SourceContextId++; break;
+                    case "request-before-birth": request.RequestFrame = checkpointFrame.Value; break;
+                    case "future-request": request.RequestFrame = Frame + 1; break;
+                    case "future-minimum": request.MinConfirmedFrame = Frame + 1; break;
+                    case "minimum-before-request": request.MinConfirmedFrame = request.RequestFrame - 1; break;
+                    case "confirmed": frames.Confirmed = request.MinConfirmedFrame; break;
+                    case "wrong-reason": request.Reason = ActorDespawnReason.ProjectileLauncherCompleted; break;
+                    case "wrong-kind": actor.isFlyingProjectileTag = false; break;
+                    case "ended-source": contexts.End(extra.Source.SourceContextId, (int)MobaExecutionEndReason.Completed, Frame); break;
+                    case "source-generation":
+                    case "missing-retain":
+                    case "wrong-retain":
+                        var badSource = extra.Source;
+                        var retain = extra.Retain;
+                        if (defect == "source-generation")
+                        {
+                            var handle = badSource.SkillRuntimeHandle;
+                            badSource = new ProjectileSourceContext(badSource.SourceActorId, badSource.InitialTargetActorId,
+                                badSource.ProjectileConfigId, badSource.SourceContextId, badSource.RootContextId,
+                                badSource.OwnerContextId, new MobaSkillCastRuntimeHandle(handle.RuntimeId,
+                                    handle.Generation + 1, handle.RootContextId), badSource.Origin);
+                        }
+                        else if (defect == "missing-retain") retain = default;
+                        else retain = new MobaSkillRuntimeRetainHandle(retain.RetainId + 1, retain.Runtime, retain.Child);
+                        links.RestoreRollbackState(new(new[] { new MobaProjectileLinkRollbackEntry(extra.ProjectileId,
+                            extra.ActorId, badSource, retain) }, Array.Empty<MobaProjectileRetiredLinkRollbackEntry>(),
+                            Array.Empty<MobaProjectileLauncherLinkRollbackEntry>()));
+                        break;
+                    case "missing-birth": commands.Log.Clear(); break;
+                    case "trimmed-birth": commands.Log.TrimBefore(new(Frame + 1)); break;
+                    case "duplicate-birth": commands.Log.Record(new(Frame), MobaActorRollbackCommandRuntime.DestroyCreatedActorCommand,
+                        MobaActorRollbackCommandRuntime.PayloadVersion, MemoryPackSerializer.Serialize(new MobaActorRollbackIdPayload(extra.ActorId))); break;
+                    case "recorded-destruction": commands.Log.Record(new(Frame), MobaActorRollbackCommandRuntime.RestoreDestroyedActorCommand,
+                        MobaActorRollbackCommandRuntime.PayloadVersion, commands.CaptureDestroyed(actor)); break;
+                    case "reused-identity": registry.RegisterRestored(extra.ActorId, actor, registry.GetEntityVersion(extra.ActorId) + 1); break;
+                    default: throw new ArgumentOutOfRangeException(nameof(defect));
+                }
+                AssertRejectedWithoutMutation(checkpoint);
+                return;
+            }
+            for (var replay = 0; replay < 2; replay++)
+            {
+                var seen = notifications;
+                Assert.True(bootstrap.TryRestoreSimulationFrame(rollback, checkpointFrame, out var result), result.ToString());
+                Assert.Equal(seen, notifications);
+                EqualState(checkpoint, rollback.Capture(checkpointFrame), saveArtifacts: false);
+                Assert.False(registry.Contains(extra.ActorId));
+                Assert.Equal(0, registry.GetEntityVersion(extra.ActorId));
+                Assert.Empty(links.CaptureRollbackState().Projectiles);
+                for (var i = 0; i < ticks; i++)
+                {
+                    Setup.Tick(1);
+                    EqualState(expected[i], rollback.Capture(new(Frame)), saveArtifacts: false);
+                    Assert.Equal(counts[i], notifications - seen);
+                }
+            }
+            frames.Confirmed = Frame;
+            Setup.Tick(1);
+            Assert.False(registry.Contains(extra.ActorId));
+            Assert.Empty(links.CaptureRollbackState().Projectiles);
+            Assert.False(skills.TryFindRetain(extra.Retain.Runtime, extra.Retain.Child, out _));
+            var birthAnchors = (System.Collections.IDictionary)typeof(MobaActorRegistry)
+                .GetField("_actorBirths", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(registry)!;
+            Assert.False(birthAnchors.Contains(extra.ActorId));
+        }
+
         private readonly ConsoleBattleBootstrapper bootstrap;
         private readonly RollbackCoordinator rollback;
         private readonly RollbackRegistry rollbackRegistry;
@@ -937,7 +1133,8 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
 
         public Battle(int hero, string scenario, bool enableRollback = true)
         {
-            artifactDirectory = Path.Combine(AppContext.BaseDirectory, "artifacts", "composition", scenario);
+            artifactDirectory = Path.Combine(Environment.GetEnvironmentVariable("MOBA_REPLAY_ARTIFACT_ROOT")
+                ?? Path.Combine(AppContext.BaseDirectory, "artifacts"), "composition", scenario);
             bootstrap = new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault(),
                 additionalModules: new[] { new MobaTraceAdapterModule() });
             bootstrap.Initialize();
@@ -1113,7 +1310,7 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
                 var notifications = areaNotifications;
                 Assert.True(bootstrap.TryRestoreSimulationFrame(rollback, checkpoint, out var result), result.ToString());
                 Assert.Equal(notifications, areaNotifications);
-                EqualState(before, rollback.Capture(checkpoint));
+                EqualState(before, rollback.Capture(checkpoint), saveArtifacts);
                 restored?.Invoke();
                 verifyMotion?.Invoke();
                 command?.Invoke();
@@ -1123,11 +1320,11 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
                     Setup.Tick(1);
                     frameResult?.Invoke(i);
                     verifyMotion?.Invoke();
-                    EqualState(expectedFrames[i], rollback.Capture(new(bootstrap.Context.LastFrame)));
+                    EqualState(expectedFrames[i], rollback.Capture(new(bootstrap.Context.LastFrame)), saveArtifacts);
                 }
                 Assert.Equal(end.Value, bootstrap.Context.LastFrame);
                 var actual = rollback.Capture(end);
-                EqualState(expected, actual);
+                EqualState(expected, actual, saveArtifacts);
             }
             output.WriteLine($"checkpoint={checkpoint.Value} end={end.Value} replays=2 sha256=" +
                 Convert.ToHexString(SHA256.HashData(WorldRollbackSnapshotCodec.Serialize(in expected))));
@@ -2030,9 +2227,9 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
         public bool HasLauncher() => Services.Resolve<MobaProjectileLinkService>().CaptureRollbackState().Launchers.Length != 0;
 
         /// <summary>
-        /// 正式到达后产生额外 Motion Continuous，验证其仍不在本批 Launcher 恢复所有权内。
+        /// 正式到达后产生的额外 Motion 由出生和来源证明撤下，再走原系统重演。
         /// </summary>
-        public void AssertArrivalMotionRejectsReplay(Action advance)
+        public void VerifyArrivalMotionRetraction(Action advance, List<AreaEventArgs> areaEvents)
         {
             var checkpoint = new FrameIndex(bootstrap.Context.LastFrame);
             Assert.True(rollback.CaptureAndStore(checkpoint));
@@ -2041,12 +2238,24 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
             Assert.False(HasLauncher());
             Assert.Contains(Services.Resolve<MobaContinuousManager>().GetAllContinuous(),
                 c => c is AbilityKit.Demo.Moba.Services.Motion.MobaMotionContinuousRuntime);
-            AssertRejectedWithoutMutation(before, "Local Continuous membership is incomplete");
+            var expected = rollback.Capture(new(Frame));
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var noticeCount = areaEvents.Count;
+                Assert.True(bootstrap.TryRestoreSimulationFrame(rollback, checkpoint, out var result), result.ToString());
+                EqualState(before, rollback.Capture(checkpoint));
+                Assert.Equal(noticeCount, areaEvents.Count);
+                Assert.DoesNotContain(Services.Resolve<MobaContinuousManager>().GetAllContinuous(),
+                    c => c is AbilityKit.Demo.Moba.Services.Motion.MobaMotionContinuousRuntime);
+                areaEvents.RemoveAll(e => e.Frame > checkpoint.Value);
+                advance();
+                EqualState(expected, rollback.Capture(new(Frame)));
+            }
         }
 
-        private void EqualState(WorldRollbackSnapshot expected, WorldRollbackSnapshot actual)
+        private void EqualState(WorldRollbackSnapshot expected, WorldRollbackSnapshot actual, bool saveArtifacts = true)
         {
-            Save("actual", actual);
+            if (saveArtifacts) Save("actual", actual);
             var differences = new List<string>();
             foreach (var entry in expected.Entries)
             {

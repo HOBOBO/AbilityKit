@@ -104,7 +104,11 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
                 throw new System.InvalidOperationException("MobaActorDespawnCleanupSystem requires authority or frame time before cleaning actor despawn requests.");
             }
 
-            SweepExitedProjectiles(confirmed);
+            /*
+             * 退场事实属于当前模拟帧；确认帧只决定请求何时可清理。
+             * 两者在预测客户端不同，不能把确认水位写回业务请求帧。
+             */
+            SweepExitedProjectiles(_time != null ? _time.Frame.Value : _authority.PredictedFrame.Value);
 
             const int maxPasses = 8;
 
@@ -127,6 +131,11 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
                 if (link.ActorId <= 0 || link.ProjectileId.Value <= 0 ||
                     _projectiles.TryGetRuntimeState(link.ProjectileId, out _)) continue;
                 if (!_registry.TryGetRegistered(link.ActorId, out var entity) || entity == null) continue;
+                /*
+                 * 已有请求保留首次事实与确认门限，等待下方统一清理。
+                 * 重复扫描不能随预测推进不断延后清理资格。
+                 */
+                if (entity.hasActorDespawnRequest) continue;
 
                 ActorLifecycleRequests.RequestDespawn(
                     entity,

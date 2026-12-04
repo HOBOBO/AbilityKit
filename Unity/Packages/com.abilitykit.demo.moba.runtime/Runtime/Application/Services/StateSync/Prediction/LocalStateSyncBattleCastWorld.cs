@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.World;
@@ -263,7 +264,7 @@ namespace AbilityKit.Game.Flow
     }
 
     /// <summary>完整的本地零／单弹体名单；与输入终结证明独立。</summary>
-    internal sealed class LocalStateSyncProjectileCut : ILocalStateSyncBattleRecoveryUnit
+    internal sealed partial class LocalStateSyncProjectileCut : ILocalStateSyncBattleRecoveryUnit
     {
         private readonly LocalStateSyncCastStamp _stamp;
         private readonly int _mask, _nextActorId, _version, _team, _ownerCollider;
@@ -369,6 +370,20 @@ namespace AbilityKit.Game.Flow
             ? new LocalStateSyncFlightObservation(_flight, _links.Projectiles[0].ActorId, _version, _pose)
             : (LocalStateSyncFlightObservation?)null;
 
+        /*
+         * 网络投影的 Code 属于表现模型；本地恢复名单使用弹体模板。
+         * 先核对本次领域截面的模型，再转换为既有名单校验语义。
+         */
+        internal GatewayStateSyncActorSnapshot[] NormalizeNetworkProjection(GatewayStateSyncActorSnapshot[] rows) =>
+            rows.Select(row =>
+            {
+                if (row.Kind != (int)SpawnEntityKind.Projectile) return row;
+                if (row.ActorId != ActorId || row.Code != (_modelId ?? 0) || row.OwnerNetId != 0)
+                    throw new InvalidOperationException("网络弹体模型与同次领域身份不匹配。");
+                return new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z, row.Rotation,
+                    row.VelocityX, row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, _flight.TemplateId, _stamp.Scope.ActorId);
+            }).ToArray();
+
         LocalStateSyncRecoveryState ILocalStateSyncBattleRecoveryUnit.Owns => LocalStateSyncRecoveryState.Flight;
         LocalStateSyncRecoveryState ILocalStateSyncBattleRecoveryUnit.Requires => IsRosterFlight
             ? LocalStateSyncRecoveryState.ActorBaseline : LocalStateSyncRecoveryState.NarrowBaseline;
@@ -421,7 +436,12 @@ namespace AbilityKit.Game.Flow
                     throw new InvalidOperationException("弹体候选 Actor 索引恢复失败。");
                 if (!services.Resolve<MobaActorSpawnService>().TryRegisterCollision(actor))
                     throw new InvalidOperationException("弹体候选碰撞形状恢复失败。");
-                if (IsRosterFlight && ColliderOf(actor) != _projectileCollider)
+                /*
+                 * 无命中依赖的隔离层不保存弹体 ColliderId 引用，候选使用自己的局部注册身份。
+                 * 权威经过先前弹体清理后注册游标可以不同；稳定身份仍由 Actor／Projectile 绑定。
+                 * 首次命中切片有碰撞身份依赖，继续保持原来的严格注册序列合同。
+                 */
+                if (IsRosterFlight && Hit != null && ColliderOf(actor) != _projectileCollider)
                     throw new InvalidOperationException("弹体候选的碰撞注册次序与权威不符。");
             }
 
@@ -479,10 +499,10 @@ namespace AbilityKit.Game.Flow
         private static void ValidateCollisionBoundary(IWorldResolver services, int mask, ActorEntity owner, FirstHitBinding hit)
         {
             if (mask == 0 || (mask & (mask - 1)) != 0 ||
-                services.Resolve<ICollisionService>().World is not ICollisionWorldDebugView view)
+                services.Resolve<ICollisionService>().World is not ICollisionShapeSnapshotSource source)
                 throw new InvalidOperationException("本地弹体需要可检查的单一隔离碰撞层。");
-            var shapes = new List<CollisionWorldDebugShape>();
-            view.CopyWorldShapes(shapes);
+            var shapes = new List<CollisionShapeState>();
+            source.CaptureShapes(mask, shapes);
             var target = hit == null ? 0 : ColliderOf(hit.ResolveTarget(services, owner));
             var ignored = hit == null ? 0 : ColliderOf(owner);
             if (shapes.Exists(shape => (mask & (1 << shape.LayerId)) != 0 && shape.Id.Value != target && shape.Id.Value != ignored) ||
@@ -744,7 +764,7 @@ namespace AbilityKit.Game.Flow
     /// <summary>
     /// 恢复本地运动管线及其在持续对象中的顺序；只接入已明确覆盖的周期对象。
     /// </summary>
-    internal sealed class LocalStateSyncMotionRosterCut
+    internal sealed partial class LocalStateSyncMotionRosterCut
     {
         private readonly LocalStateSyncCastStamp _stamp;
         private readonly ActorMotion[] _actors;
@@ -1090,7 +1110,7 @@ namespace AbilityKit.Game.Flow
     /// 本地同名单战斗基线：角色快照、法力与技能经济、施法上下文和运动属于同一提交。
     /// 配方必须排除未覆盖的战斗依赖和未来调度；不能把它当成任意战斗局面的完整快照。
     /// </summary>
-    internal sealed class LocalStateSyncBattleRosterCut : ILocalStateSyncBattleRecoveryUnit
+    internal sealed partial class LocalStateSyncBattleRosterCut : ILocalStateSyncBattleRecoveryUnit
     {
         private readonly LocalStateSyncCastStamp _stamp;
         private readonly GatewayStateSyncActorSnapshot[] _rows;
@@ -1435,12 +1455,14 @@ namespace AbilityKit.Game.Flow
         /// 同一提交封存固定名单与零／单枚隔离弹体；不允许另补弹体、换员描述或在途施法管线。
         /// </summary>
         internal static LocalStateSyncBattleRosterCut CaptureWithFlight(EntitasWorld world, in LocalStateSyncCastStamp stamp,
-            GatewayStateSyncActorSnapshot[] rows, int mask, LocalStateSyncProjectileCut.FirstHitBinding hit = null)
+            GatewayStateSyncActorSnapshot[] rows, int mask, LocalStateSyncProjectileCut.FirstHitBinding hit = null,
+            bool networkProjection = false)
         {
             if (rows == null) throw new ArgumentNullException(nameof(rows));
             var roleRows = rows.Where(row => row.Kind != (int)SpawnEntityKind.Projectile).ToArray();
             if (roleRows.Length == 0) throw new InvalidOperationException("弹体组合缺少角色基线。");
             var flight = LocalStateSyncProjectileCut.Capture(world, in stamp, mask, roleRows.Length, hit);
+            if (networkProjection) rows = flight.NormalizeNetworkProjection(rows);
             if (!flight.Matches(in stamp, mask, rows))
                 throw new InvalidOperationException("权威快照未完整提供已提交的弹体名单。");
             return new LocalStateSyncBattleRosterCut(world.Services, in stamp, roleRows, false, flight: flight);
@@ -1666,6 +1688,8 @@ namespace AbilityKit.Game.Flow
         ILocalStateSyncCastWorld<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>, ILocalStateSyncMovementWorld,
         ILocalStateSyncRemoteDirectionWorld, ILocalStateSyncPostReplayValidation
     {
+        private static readonly ConditionalWeakTable<EntitasWorld, object> ClaimedWorlds = new();
+        private readonly IWorld _authorityWorld;
         private readonly LocalStateSyncCastScope _scope;
         private readonly float _delta;
         private readonly Func<EntitasWorld> _create;
@@ -1702,7 +1726,7 @@ namespace AbilityKit.Game.Flow
 
         internal LocalStateSyncBattleCastWorld(in LocalStateSyncCastScope scope, float delta, Func<EntitasWorld> create,
             bool observeCastProgress = false, int projectileMask = 0, bool observeActorPose = false,
-            Func<EntitasWorld> createEmptyRosterWorld = null)
+            Func<EntitasWorld> createEmptyRosterWorld = null, IWorld authorityWorld = null)
         {
             if (!(delta > 0f) || float.IsInfinity(delta)) throw new ArgumentOutOfRangeException(nameof(delta));
             _scope = scope;
@@ -1712,6 +1736,7 @@ namespace AbilityKit.Game.Flow
             _observeActorPose = observeActorPose;
             _projectileMask = projectileMask;
             _createEmptyRosterWorld = createEmptyRosterWorld;
+            _authorityWorld = authorityWorld;
         }
 
         internal LocalStateSyncBattleRosterCut PublishedRoster => _roster;
@@ -1726,7 +1751,19 @@ namespace AbilityKit.Game.Flow
 
             var assembly = cut.Roster is { HasAssembly: true } roster ? roster : null;
             var create = assembly == null ? _create : _createEmptyRosterWorld;
-            _world = create?.Invoke() ?? throw new InvalidOperationException("未装配离线战斗世界。");
+            var created = create?.Invoke() ?? throw new InvalidOperationException("未装配离线战斗世界。");
+            /*
+             * 包装实例不同不代表底层执行域独立。先拒绝权威世界和已被候选领取的世界，
+             * 再接管释放责任；拒绝项不能被本候选恢复、装配或释放。弱键不延长世界寿命，
+             * 领取记录不因释放撤销，防止已释放世界被另一包装重新采用。
+             */
+            lock (ClaimedWorlds)
+            {
+                if (ReferenceEquals(created, _authorityWorld) || ClaimedWorlds.TryGetValue(created, out _))
+                    throw new InvalidOperationException("预测候选必须独占新的底层世界，不能复用权威或其他候选世界。");
+                ClaimedWorlds.Add(created, new object());
+            }
+            _world = created;
             var services = _world.Services;
             assembly?.Assemble(services);
             _actors = services.Resolve<MobaActorRegistry>();

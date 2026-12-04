@@ -56,7 +56,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
                     var next = new FrameIndex(ctx.Progress.PredictedFrame.Value + 1);
                     if (!ctx.Inputs.RawPredictionInputs.TryGet(next, out var inputs))
                         throw new InvalidOperationException("Missing original predicted input for suffix replay.");
-                    SchedulePrediction(ctx, state, next, inputs, deltaTime);
+                    if (!ctx.Inputs.AppliedInputs.TryGet(next, out var executed))
+                        throw new InvalidOperationException("Missing original executed input for suffix replay.");
+                    SchedulePrediction(ctx, state, next, inputs, deltaTime, executed);
                 }
                 else
                 {

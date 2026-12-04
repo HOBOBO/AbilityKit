@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "caseId": "skill-straight-flight-network",
+  "displayName": "N1 联网直线弹体：活动恢复、终结与到期",
+  "tags": ["skill-straight-flight-n1", "frame-rollback-preview"],
+  "sections": {
+    "settings": [
+      {"$type": "AbilityKit.BattleScenario.ExecutionSettingsBlock, AbilityKit.BattleScenario", "settleDurationMs": 1800},
+      {"$type": "AbilityKit.BattleScenario.SetScenarioSeedBlock, AbilityKit.BattleScenario", "seed": 12345}
+    ],
+    "setup": [
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "caster", "heroId": 3003, "attributeTemplateId": 3003, "teamId": 1, "position": {"x": 100, "y": 0, "z": 100}, "playerId": "player_1"},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "target", "heroId": 1001, "attributeTemplateId": 1001, "teamId": 2, "position": {"x": 100, "y": 0, "z": 106}}
+    ],
+    "timeline": [
+      {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 100, "action": "cast_skill", "actorAlias": "caster", "slot": 2, "position": {"x": 100, "y": 0, "z": 120}, "direction": {"x": 0, "y": 0, "z": 1}}
+    ]
+  }
+}

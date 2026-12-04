@@ -58,7 +58,13 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Core {
                 .WithImmediate(MobaExecutionKind.BuffApply, buffId, buffContextId)
                 .WithRootContext(sourceOrigin.EffectiveRootContextId != 0L ? sourceOrigin.EffectiveRootContextId : buffContextId)
                 .WithOwnerContext(sourceOrigin.OwnerContextId != 0L ? sourceOrigin.OwnerContextId : buffContextId)
-                .WithSkillRuntimeIfMissing(origin.SkillRuntimeHandle)
+                /*
+                 * 刷新既有 Buff 不会转移其已绑定的施法保留引用。
+                 * 来源快照沿用该身份，避免无施法来源的刷新把快照清空，
+                 * 而运行时和 retain 仍属于原施法，导致检查点自相矛盾。
+                 */
+                .WithSkillRuntime(rt.SkillRuntimeHandle.IsValid ? rt.SkillRuntimeHandle : sourceOrigin.SkillRuntimeHandle.IsValid
+                    ? sourceOrigin.SkillRuntimeHandle : origin.SkillRuntimeHandle)
                 .Build();
 
             rt.SourceContextId = buffContextId;

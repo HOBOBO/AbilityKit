@@ -294,8 +294,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var coverage = fixedRoster ? LocalStateSyncBattleCastCoverage.ForRoster(
                     LocalStateSyncBattleRosterCut.CaptureWithFlight(authority, in stamp, rows, BattleFlightMask)) :
                     LocalStateSyncBattleCastCoverage.Settled(in stamp);
-                return (new GatewayStateSyncSnapshot(1, tick, 0d, true, rows, ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: revision),
+                return (CaptureAuthoritySnapshot(authority, tick, true, rows, stream, revision),
                     fixedRoster ? null : LocalStateSyncProjectileCut.Capture(authority, in stamp, BattleFlightMask), coverage, observation);
             }
 
@@ -599,8 +598,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 }).ToArray();
                 var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
                 var roster = LocalStateSyncBattleRosterCut.CaptureWithFlight(world, in stamp, rows, mask, Hit(world));
-                return (new GatewayStateSyncSnapshot(1, tick, 0d, true, rows, ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: revision),
+                return (CaptureAuthoritySnapshot(world, tick, true, rows, stream, revision),
                     LocalStateSyncBattleCastCoverage.ForRoster(roster), Observe(world, tick));
             }
 
@@ -673,6 +671,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             }).Distinct();
             var reload = configs.ReloadFromDtoArrays(new Dictionary<Type, Array>
             {
+                [typeof(CharacterDTO)] = configs.GetAllCharacters().Select(character => configs.GetDto<CharacterDTO>(character.Id)).ToArray(),
                 [typeof(SkillDTO)] = new[] { MakeSkill(BattleCastFirstSlot, shotFlow), MakeSkill(BattleCastSecondSlot, emptyFlow) },
                 [typeof(PassiveSkillDTO)] = passiveIds.Select(id => new PassiveSkillDTO { Id = id }).ToArray(),
                 [typeof(ProjectileDTO)] = new[] { new ProjectileDTO { Id = BattleFlightTemplate, Speed = speed, LifetimeMs = 375,
@@ -950,9 +949,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var row = new GatewayStateSyncActorSnapshot(actorId, pose.Position.X, pose.Position.Y, pose.Position.Z, yaw,
                     0f, 0f, hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value,
                     kind: (int)SpawnEntityKind.Character, code: hero, ownerNetId: 1);
-                return new GatewayStateSyncSnapshot(1, tick, 0d, baseline == 0, new[] { row }, ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: revision,
-                    baseSnapshotId: baseline);
+                return CaptureAuthoritySnapshot(authority, tick, baseline == 0, new[] { row }, stream, revision, baseline);
             }
 
             void Deliver(in GatewayStateSyncSnapshot snapshot, LocalStateSyncCastEconomy economy, long through,
@@ -1249,9 +1246,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var sample = new GatewayStateSyncActorSnapshot(actorId, position.X, position.Y, position.Z, yaw, 0f, 0f,
                     hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value, kind: (int)SpawnEntityKind.Character,
                     code: heroId, ownerNetId: 1);
-                return new GatewayStateSyncSnapshot(1, tick, 0d, baseline == 0, new[] { sample }, ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: revision,
-                    baseSnapshotId: baseline);
+                return CaptureAuthoritySnapshot(authority, tick, baseline == 0, new[] { sample }, stream, revision, baseline);
             }
 
             (LocalStateSyncCastEconomy Economy, LocalStateSyncBattleCastCoverage Coverage) CaptureSettled(in GatewayStateSyncSnapshot snapshot)
@@ -1428,9 +1423,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         kind: (int)SpawnEntityKind.Character, code: hero, ownerNetId: id == ownerId ? 1 : 2);
                 }).ToArray();
                 var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
-                var snapshot = new GatewayStateSyncSnapshot(1, tick, 0d, revision == 1, rows, ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream,
-                    snapshotId: revision, baseSnapshotId: revision == 1 ? 0 : 1);
+                var snapshot = CaptureAuthoritySnapshot(authority, tick, revision == 1, rows, stream, revision, revision == 1 ? 0 : 1);
                 var economy = new LocalStateSyncCastEconomy(owner.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue,
                     Slot(BattleCastFirstSlot), Slot(BattleCastSecondSlot));
                 return (snapshot, stamp, economy, LocalStateSyncBattleCastCoverage.ForRoster(
@@ -1608,9 +1601,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         kind: (int)SpawnEntityKind.Character, code: id == actorId ? annie : gragas, ownerNetId: id == actorId ? 1 : 2));
                 }
                 var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
-                var snapshot = new GatewayStateSyncSnapshot(1, tick, 0d, baseline == 0, rows.ToArray(), ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream,
-                    snapshotId: revision, baseSnapshotId: baseline);
+                var snapshot = CaptureAuthoritySnapshot(authority, tick, baseline == 0, rows.ToArray(), stream, revision, baseline);
                 return (snapshot, stamp, ReadEconomy(), LocalStateSyncBattleCastCoverage.ForRoster(
                     LocalStateSyncBattleRosterCut.Capture(services, in stamp, rows)));
             }
@@ -1712,6 +1703,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     };
                     if (actors.Contains(retiring) || !services.Resolve<IMobaActorSpawnService>().TrySpawn(in request, out _))
                         throw new InvalidOperationException("本地权威参考未完成角色换员。");
+                    var bindings = services.Resolve<MobaPlayerActorMapService>();
+                    bindings.Unbind(roster[1].PlayerId, retiring);
+                    bindings.Bind(newcomer.PlayerId, replacement);
                 }
                 authority.Tick(delta);
                 if (tick == 1)
@@ -1796,8 +1790,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         (int)SpawnEntityKind.Character, BattleCastHero, actorId == local ? 1 : replacement == 0 ? 2 : 3);
                 }).ToArray();
                 var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
-                var snapshot = new GatewayStateSyncSnapshot(1, tick, 0d, true, rows, ActorOnlySnapshotSchema,
-                    eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: revision);
+                var snapshot = CaptureAuthoritySnapshot(authority, tick, true, rows, stream, revision,
+                    roster: new[] { Player, replacement == 0 ? roster[1].PlayerId : newcomer.PlayerId });
                 var economy = new LocalStateSyncCastEconomy(owner.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue,
                     Slot(BattleCastFirstSlot), Slot(BattleCastSecondSlot));
                 var cut = LocalStateSyncBattleRosterCut.CaptureAssembly(services, in stamp, rows,
@@ -1820,6 +1814,21 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 if (result != expected)
                     throw new InvalidOperationException($"Tick {packet.Stamp.Tick} 期望 {expected}，实际 {result}。", session.LastCandidateFailure);
             }
+        }
+
+        /// <summary>
+        /// 所有配方按正式捕获入口生成完整玩家/技能基线，和同修订的角色状态一起投递。
+        /// </summary>
+        private static GatewayStateSyncSnapshot CaptureAuthoritySnapshot(EntitasWorld authority, int tick, bool full,
+            GatewayStateSyncActorSnapshot[] rows, Guid stream, long revision, long baseline = 0,
+            IReadOnlyList<PlayerId> roster = null)
+        {
+            var players = roster == null
+                ? MobaStateSyncPlayerBaselineCapture.Capture(authority.Services, 11017, ActorOnlySnapshotSchema, Array.Empty<byte>())
+                : MobaStateSyncPlayerBaselineCapture.Capture(authority.Services, 11017, ActorOnlySnapshotSchema, Array.Empty<byte>(), roster);
+            return new GatewayStateSyncSnapshot(1, tick, 0d, full, rows, ActorOnlySnapshotSchema,
+                eventEpoch: "scenario-epoch", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: revision,
+                baseSnapshotId: baseline, playerSkillBaseline: players);
         }
 
         private static EntitasWorld CreateBattleCastWorld(string id, bool windup,
@@ -1898,8 +1907,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             var skillId = actor.skillLoadout.ActiveSkills[BattleCastFirstSlot - 1].SkillId;
             var skill = new SkillDTO { Id = skillId, Name = "离线前摇", PreCastFlowId = windupFlow, CastFlowId = settleFlow,
                 AllowCastWithoutTarget = true };
-            var reload = world.Services.Resolve<MobaConfigDatabase>().ReloadFromDtoArrays(new Dictionary<Type, Array>
+            var config = world.Services.Resolve<MobaConfigDatabase>();
+            var reload = config.ReloadFromDtoArrays(new Dictionary<Type, Array>
             {
+                [typeof(CharacterDTO)] = config.GetAllCharacters().Select(character => config.GetDto<CharacterDTO>(character.Id)).ToArray(),
                 [typeof(SkillDTO)] = new[] { skill },
                 [typeof(SkillFlowDTO)] = new[]
                 {

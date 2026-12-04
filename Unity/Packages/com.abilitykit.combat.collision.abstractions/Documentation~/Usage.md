@@ -73,7 +73,7 @@ public static class Program
 
 `ICollisionWorld` 只保证基础 `Raycast` 和 `OverlapSphere`。Naive/Grid 都实现 `ISphereSweepCollisionWorld`、`IOrientedBoxSweepCollisionWorld` 和 `IShapeOverlapCollisionWorld`；对注入的世界用 `is` 检查所需端口。**端口缺失不是一次查询未命中。** 支持端口但返回 `false` 或 `0`，也不应因此改用另一种几何；只有业务明确允许近似时，才为不支持的端口设计并声明回退。`IColliderBoundsSource` 与 `ICollisionWorldDebugView` 也是独立的可选能力，不是业务快照。
 
-射线与扫掠在遇到等距候选时保留遍历中先命中的一项；单结果 API 不提供自行重排等距候选的机会。重叠查询仅按遍历顺序追加，不保证按距离或 ID 排序；需要选择第一项时，在本次有效结果上执行显式业务排序。更换后端或在 Grid 中移动对象，均可能改变遍历次序。
+射线与 OBB 扫掠在遇到等距候选时保留遍历中先命中的一项；球扫掠在内置 Naive/Grid 中选择最小 ColliderId（Naive 按 ID 顺序扫描，Grid 显式比较 ID）。单结果 API 不提供自行重排等距候选的机会。重叠查询仅按遍历顺序追加，不保证按距离或 ID 排序；需要选择第一项时，在本次有效结果上执行显式业务排序。更换后端或在 Grid 中移动对象，均可能改变未定义排序的结果次序。
 
 `ColliderShape` 支持 Sphere、Aabb、Capsule、OBB。`OverlapShape` 支持 XZ 圆、扇形、矩形、环形，用碰撞体中心与近似半径判定，不能当作完整三维精确相交。
 
@@ -88,14 +88,25 @@ Sphere/Capsule 半径及 OBB 半尺寸使用缩放最大绝对分量保守处理
 | 选择 | 实际实现与约束 |
 | --- | --- |
 | 默认 / Naive | NaiveCollisionWorld，线性扫描历史 Entry；可作小规模对照 |
-| Grid | GridCollisionWorld；CellSize > 0，InitialCapacity 至少为正且足够覆盖最坏候选数 |
+| Grid | GridCollisionWorld；CellSize > 0，InitialCapacity 为初始容量，查询缓冲随 Entry 容量扩展 |
 | DynamicAabbTree | 工厂仍返回 Grid；树数据结构存在不等于 tree-backed world 已交付 |
 
 ### Grid 候选截断
 
-**`InitialCapacity` 限制的是过滤前的候选，不是最终命中数。** Entry 可扩容，但查询缓冲不会跟着扩容。Grid 先按单元及单元内顺序收集、去重并截断，再检查 `LayerFilter`、忽略名单和窄相几何；被过滤的候选也会占名额。世界查询不会报告截断，扩大输出 List 也无济于事。即使返回零命中，也不能据此排除候选因截断而遗漏。
+2026-12-03 修复：Entry 扩容时查询缓冲同步扩展，覆盖全部已分配 ColliderId，避免层过滤前的候选被初始容量截断。超过初始容量后单位候选遮掉障碍的回归用例已纳入 MOBA 碰撞合同测试。此前固定缓冲的限制是历史行为。
 
-按最坏查询覆盖范围和候选密度配置 Grid，用代表性数据对照 Naive；不能靠排序恢复缺失候选，也不能靠窄化 `LayerFilter` 解决截断。负 Z 的 Cell Key 符号扩展还可能导致键冲突，坐标范围、密度和性能预算须独立验证。
+按最坏查询覆盖范围和候选密度配置 Grid，用代表性数据对照 Naive。负 Z 的 Cell Key 符号扩展还可能导致键冲突，坐标范围、密度和性能预算须独立验证。
+
+### 可选完整形状捕获
+
+内置 Naive/Grid 实现 `ICollisionShapeSnapshotSource`。在世界线程且无并发修改时，
+`CaptureShapes(includeMask, destination)` 按原 ColliderId 升序追加完整局部形状、Transform3 和层，
+返回所选层的单调修订；调用方负责清空或管理 destination。修订覆盖增删、形状、变换及换层，
+同值更新不增加修订，两次采样间改回原值仍能检测。`CaptureQueryOptions()` 返回独立后端构造选项。
+
+这不是帧历史、Actor 快照或层关系快照，也不自动重建任何业务对象。宿主负责序列化、预算、
+同次权威状态绑定和失效区间；空结果与不支持接口不同。掩码沿原 LayerFilter 语义（0 为不限制），
+仍应限定层 0–31。捕获不依赖 DebugView，关闭同步预测不需要调用捕获。
 
 ## 常见问题与运行边界
 
@@ -105,7 +116,7 @@ Sphere/Capsule 半径及 OBB 半尺寸使用缩放最大绝对分量保守处理
 | 结果越来越多 | List 由查询方持有，复用前 Clear |
 | Grid 结果少于 Naive | 检查候选上限、变换同步和空间配置，不能直接当作无碰撞 |
 | 移动后仍命中旧位置 | 框架不读 Unity Transform，宿主必须 Update |
-| 等距命中顺序不同 | 无统一 tie-break，不要以遍历顺序代替业务优先级 |
+| 等距命中顺序不同 | 核对具体 API；球扫掠使用最小 ID，其它查询不要以遍历顺序代替业务优先级 |
 
 世界与 Grid 共享查询缓存没有线程安全或重入承诺，在单一逻辑线程同步/查询。几何层不负责积分、伤害或业务有效性；确定性数学内核不等于全后端、跨平台或全部业务顺序已验证。
 

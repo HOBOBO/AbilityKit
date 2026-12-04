@@ -29,6 +29,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             internal int NextSourceId, NextProjectionId;
             internal MobaContinuousLocalCheckpoint[] Order;
             internal List<PreparedMotionPipeline> MotionPipelines;
+            internal readonly List<MobaMotionContinuousRuntime> DiscardedMotions = new List<MobaMotionContinuousRuntime>();
         }
 
         private byte[] CaptureContinuousLocal()
@@ -46,14 +47,15 @@ namespace AbilityKit.Demo.Moba.Rollback
             return MobaSkillLifecycleCheckpointCodec.Encode(entries.ToArray());
         }
 
-        private TargetState PrepareTarget(FrameIndex frame, Dictionary<string, byte[]> sections,
-            IReadOnlyList<BuffContinuousRuntime> stagedBuffs, int[] actorIds)
+        private TargetState PrepareTarget(FrameIndex frame, MobaSkillLifecycleSnapshotIndex targetState,
+            IReadOnlyList<BuffContinuousRuntime> stagedBuffs, int[] actorIds, bool allowRetractedLaunchers = false)
         {
+            var sections = targetState.Sections;
             var result = new TargetState
             {
                 Order = MobaSkillLifecycleCheckpointCodec.Decode<MobaContinuousLocalCheckpoint[]>(sections["continuous-local"]),
             };
-            var launches = PrepareProjectileLaunches(frame, sections, result.Order, actorIds);
+            var launches = PrepareProjectileLaunches(frame, targetState, result.Order, actorIds, allowRetractedLaunchers);
             result.Instances.AddRange(launches);
             var metadata = MobaSkillLifecycleCheckpointCodec.Decode<MobaBuffLocalRollbackEntry[]>(sections["buff-local"]);
             var states = MemoryPackSerializer.Deserialize<MobaBuffStateRecoveryPayload>(sections["buffs"]);
@@ -79,16 +81,14 @@ namespace AbilityKit.Demo.Moba.Rollback
             var intervalEntries = _captures.PrepareLifecycleIntervals(sections["continuous"], stagedBuffs,
                 out result.NextSourceId, launches);
             result.Intervals = _intervals.PrepareLocalRollback(intervalEntries);
-            var execution = MobaSkillLifecycleCheckpointCodec.Decode<MobaExecutionRegistryCheckpoint>(sections["execution-contexts"]);
-            var executionIds = new HashSet<long>();
-            foreach (var entry in MemoryPackSerializer.Deserialize<MobaSkillExecutionContextRollbackEntry[]>(execution.Nodes)) executionIds.Add(entry.ContextId);
+            var executionIds = targetState.Contexts;
             foreach (var interval in result.Intervals)
             {
                 if (!_actors.TryGet(interval.SourceActorId, out _) || !_actors.TryGet(interval.TargetActorId, out _))
                     throw new InvalidOperationException("Local interval references an actor outside the target roster.");
                 var source = interval.SourceSnapshot;
                 foreach (var id in new[] { interval.SourceContextId, source.SourceContextId, source.ParentContextId, source.RootContextId, source.OwnerContextId })
-                    if (MobaExecutionContextRegistry.IsExecutionContextId(id) && !executionIds.Contains(id))
+                    if (MobaExecutionContextRegistry.IsExecutionContextId(id) && !executionIds.ContainsKey(id))
                         throw new InvalidOperationException("Local interval execution source is missing from the target registry.");
                 if (source.IsValid && (source.SourceActorId != interval.SourceActorId || source.TargetActorId != interval.TargetActorId))
                     throw new InvalidOperationException("Local interval execution source refers to different actors.");
@@ -103,12 +103,25 @@ namespace AbilityKit.Demo.Moba.Rollback
                 modifier.RestoreLocalLifecycle(modifier.WasPaused ? ContinuousState.Paused : ContinuousState.Active, 0, 0);
                 result.Instances.Add(modifier);
             }
+            var targetIdentities = new HashSet<(string, long, string, int)>();
+            foreach (var entry in result.Order)
+                if (entry == null || !targetIdentities.Add(entry.Key))
+                    throw new InvalidOperationException("Invalid or duplicate target Continuous identity.");
             foreach (var live in _continuous.GetAllContinuous())
+            {
+                if (live is MobaMotionContinuousRuntime motion &&
+                    !targetIdentities.Contains(MobaContinuousLocalCheckpoint.Capture(motion).Key))
+                {
+                    ValidatePredictedMotionRetraction(motion, frame, targetState, result.NextSourceId);
+                    result.DiscardedMotions.Add(motion);
+                    continue;
+                }
                 if (!(live is BuffContinuousRuntime) && !(live is TriggerModifierContinuous) &&
                     !(live is MobaProjectileLaunchContinuous) &&
                     !(live is SkillPipelineContinuousRuntime) &&
                     !(live is MobaTriggerIntervalContinuousRuntime interval && _intervals.OwnsRuntime(interval)))
                     result.Instances.Add(live);
+            }
 
             var byIdentity = Index(result.Instances);
             var expectedPipelines = new HashSet<(string, long, string, int)>();
@@ -170,9 +183,57 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
             result.MotionPipelines = PrepareMotionPipelineOrders(result.Order, result.Instances,
                 MobaSkillLifecycleCheckpointCodec.Decode<MobaLocomotionCheckpoint[]>(sections["locomotion-local"]),
-                MobaSkillLifecycleCheckpointCodec.Decode<MobaMotionPipelineCheckpoint[]>(sections["motion-pipelines"]), actorIds, frame.Value);
+                MobaSkillLifecycleCheckpointCodec.Decode<MobaMotionPipelineCheckpoint[]>(sections["motion-pipelines"]), actorIds, frame.Value,
+                result.DiscardedMotions);
             _continuous.ValidateLocalSubscriptions(result.Instances);
             return result;
+        }
+
+        /// <summary>
+        /// 仅撤下由独立出生帧、执行来源身份和分配器共同证明的新运动。
+        /// 原实例与来源引用保留到提交完成，局部补偿可恢复原注册及管线次序。
+        /// </summary>
+        private void ValidatePredictedMotionRetraction(MobaMotionContinuousRuntime motion, FrameIndex frame,
+            MobaSkillLifecycleSnapshotIndex target, int nextSourceId)
+        {
+            motion.ValidateLocalMotionBinding();
+            /*
+             * 来源视图的 Parent 是供下游挂接的节点，可为来源自身；节点 Parent 是上游。
+             * 无目标的执行节点允许动作补齐目标，补齐值仍须与 Motion 冻结身份一致。
+             */
+            motion.TryGetContextSource(out var detailSource);
+            _skills.ExecutionContextRegistry.TryGet(detailSource.SourceContextId, out var detailNode);
+            if (motion.ModifierSourceId < nextSourceId || motion.ModifierSourceId >= _continuous.NextModifierSourceId ||
+                !target.ActorIds.Contains(motion.OwnerActorId) || !target.ActorIds.Contains(motion.SourceActorId) ||
+                !target.ActorIds.Contains(motion.TargetActorId) ||
+                motion.BornFrame <= frame.Value ||
+                !motion.TryGetContextSource(out var source) || !source.IsValid ||
+                source.SourceContextId != motion.SourceContextId || source.SourceActorId != motion.SourceActorId ||
+                source.TargetActorId != motion.TargetActorId ||
+                !_skills.ExecutionContextRegistry.TryGet(source.SourceContextId, out var node) ||
+                node.CreatedFrame != source.Frame || node.Kind != source.ExecutionKind || node.ConfigId != source.ConfigId ||
+                node.SourceActorId != source.SourceActorId ||
+                (node.TargetActorId != 0 && node.TargetActorId != source.TargetActorId) ||
+                node.RootContextId != source.RootContextId ||
+                (source.ParentContextId != node.ContextId && source.ParentContextId != node.ParentContextId) ||
+                node.OwnerContextId != source.OwnerContextId)
+                throw new InvalidOperationException("Extra Motion has no complete post-checkpoint birth, source or owner proof. " +
+                    $"frame={frame.Value}, born={motion.BornFrame}, allocator={motion.ModifierSourceId}/{nextSourceId}/{_continuous.NextModifierSourceId}, " +
+                    $"actors={motion.SourceActorId}/{motion.TargetActorId}/{motion.OwnerActorId}, source={detailSource.IsValid}, " +
+                    $"context={motion.SourceContextId}/{detailSource.SourceContextId}/{detailNode.ContextId}, " +
+                    $"sourceFrame={detailSource.Frame}/{detailNode.CreatedFrame}, kind={detailSource.ExecutionKind}/{detailNode.Kind}, " +
+                    $"config={detailSource.ConfigId}/{detailNode.ConfigId}, sourceActors={detailSource.SourceActorId}/{detailSource.TargetActorId}/{detailNode.SourceActorId}/{detailNode.TargetActorId}, " +
+                    $"root={detailSource.RootContextId}/{detailNode.RootContextId}, parent={detailSource.ParentContextId}/{detailNode.ParentContextId}, owner={detailSource.OwnerContextId}/{detailNode.OwnerContextId}");
+            if (target.Contexts.TryGetValue(source.SourceContextId, out var targetNode))
+            {
+                if (!MobaExecutionContextRegistry.HasSameIdentity(node, targetNode))
+                    throw new InvalidOperationException("Extra Motion source identity differs from the surviving target context.");
+            }
+            else if (node.CreatedFrame <= frame.Value || node.ContextId < target.Execution.NextContextId)
+                throw new InvalidOperationException("Extra Motion source has no target identity or post-checkpoint birth proof.");
+            var handle = source.SkillRuntimeHandle;
+            if (handle.IsValid && (!_skills.TryGet(in handle, out var runtime) || runtime.RootContextId != source.RootContextId))
+                throw new InvalidOperationException("Extra Motion refers to a missing or different-generation Cast runtime.");
         }
 
         private static Dictionary<(string, long, string, int), MobaContinuousRuntimeBase> Index(IReadOnlyList<IContinuous> instances)
@@ -193,6 +254,11 @@ namespace AbilityKit.Demo.Moba.Rollback
             var index = Index(instances);
             var result = new List<IContinuous>();
             tagPaused = new List<IContinuous>();
+            /*
+             * 撤下来源后的失败补偿先接回原管线成员，再校验并恢复原来源值。
+             * 否则同实例绑定预检会把本次提交已经拆下的来源误判为外部丢失。
+             */
+            if (compensate) RestoreMotionPipelines(pipelines, true);
             foreach (var entry in order)
             {
                 if (!index.TryGetValue(entry.Key, out var runtime))
@@ -204,7 +270,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                 result.Add(runtime);
             }
             if (index.Count != 0) throw new InvalidOperationException("Unexpected rebuilt continuous registration.");
-            RestoreMotionPipelines(pipelines, compensate);
+            if (!compensate) RestoreMotionPipelines(pipelines, false);
             _continuous.RestoreLocalRegistration(result);
             return result;
         }
@@ -218,18 +284,20 @@ namespace AbilityKit.Demo.Moba.Rollback
             if (plan == null) throw new ArgumentNullException(nameof(plan));
             var frame = new FrameIndex(plan.Frame);
             var bytes = plan.CopyCheckpoint();
-            PrepareCore(frame, bytes, null, out var targetRunners);
-            var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(bytes);
-            var sections = MobaSkillLifecycleCheckpointCodec.ReadSections(checkpoint);
-            var execution = MobaSkillLifecycleCheckpointCodec.Decode<MobaExecutionRegistryCheckpoint>(sections["execution-contexts"]);
-            var localSkills = MemoryPackSerializer.Deserialize<MobaSkillRuntimeLocalRollbackPayload>(sections["skill-runtime"]);
-            var skills = MemoryPackSerializer.Deserialize<MobaSkillRuntimeRollbackPayload>(localSkills.RuntimeState);
+            var targetState = MobaSkillLifecycleSnapshotIndex.Read(frame, bytes);
+            PrepareCore(frame, bytes, null, out var targetRunners, targetState, allowRetractedLaunchers: true);
+            var checkpoint = targetState.Checkpoint;
+            var sections = targetState.Sections;
+            var execution = targetState.Execution;
+            var localSkills = targetState.LocalSkills;
+            var skills = targetState.Skills;
             var targetAreas = MobaSkillLifecycleCheckpointCodec.Decode<MobaAreaRuntimeRollbackCheckpoint>(sections["areas"]);
             var contexts = MemoryPackSerializer.Deserialize<MobaContextEntityRollbackPayload>(sections["context-entities"]);
             var metadata = MobaSkillLifecycleCheckpointCodec.Decode<MobaBuffLocalRollbackEntry[]>(sections["buff-local"]);
-            var nodes = ValidateExecutionContexts(execution, frame);
-            var target = PrepareTarget(frame, sections, _buffs.PrepareLocalRollback(sections["buffs"], metadata,
-                skills, nodes, new HashSet<long>(contexts.EntityIds)), checkpoint.ActorIds);
+            targetState.ValidateLiveExecution(_skills.ExecutionContextRegistry);
+            var nodes = targetState.Contexts;
+            var target = PrepareTarget(frame, targetState, _buffs.PrepareLocalRollback(sections["buffs"], metadata,
+                skills, nodes, new HashSet<long>(contexts.EntityIds)), checkpoint.ActorIds, allowRetractedLaunchers: true);
 
             // Backups retain live object identities until all fallible stages have completed.
             var oldInstances = _continuous.GetAllContinuous();

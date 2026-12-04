@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections;
 using System.Collections.Generic;
 using System.Threading;
@@ -8,7 +7,6 @@ using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Game.Flow;
 using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Battle;
-using AbilityKit.Network.Runtime.TcpGateway;
 using NUnit.Framework;
 using UnityEngine.TestTools;
 
@@ -320,9 +318,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
             internal void Reply(Request request, ResponseKind kind)
             {
-                var response = new byte[5];
-                BinaryPrimitives.WriteInt32LittleEndian(response, (int)TcpGatewayStatusCode.Ok);
-                response[4] = (byte)kind;
+                var response = new[] { (byte)kind };
                 PacketReceived?.Invoke(request.OpCode, request.Seq, new ArraySegment<byte>(response));
             }
 

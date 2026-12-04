@@ -78,15 +78,17 @@ namespace AbilityKit.Demo.Moba.Rollback
             var payload = Read(context.RequirePayload(Key).ToArray());
             var actorIds = MobaEntitasEntityRollbackProvider.ReadSnapshotActorIds(
                 context.RequirePayload(MobaEntitasEntityRollbackProvider.DefaultKey).ToArray());
-            var components = MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
-                context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value);
+            var components = MobaEntitasComponentRollbackProvider.IndexActorSummaries(
+                MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
+                    context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value));
             var lifecycle = MobaSkillLifecycleSnapshotIndex.Read(context.Frame,
                 context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).ToArray());
 
             foreach (var entry in payload.Entries)
             {
                 Require(actorIds.Contains(entry.ActorId), "Summon relation actor is missing from the target actor roster.");
-                Require(HasSummonMeta(components, entry.ActorId, entry.Source.IsValid ? entry.Source.SummonConfigId : 0),
+                Require(components.TryGetValue(entry.ActorId, out var component) && component.HasSummonMeta &&
+                    (!entry.Source.IsValid || component.SummonId == entry.Source.SummonConfigId),
                     "Summon relation actor is missing matching SummonMeta in the target frame.");
                 Require(entry.Source.IsValid, "Summon relation is missing its target-frame source context.");
                 lifecycle.RequireSource(MobaExecutionKind.SummonSpawn, entry.Source.SourceActorId,
@@ -94,14 +96,6 @@ namespace AbilityKit.Demo.Moba.Rollback
                 var retain = entry.Retain;
                 lifecycle.RequireRetain(in retain);
             }
-        }
-
-        private static bool HasSummonMeta(MobaEntitasComponentSnapshotSummary[] summaries, int actorId, int summonId)
-        {
-            foreach (var summary in summaries)
-                if (summary.ActorId == actorId)
-                    return summary.HasSummonMeta && (summonId == 0 || summary.SummonId == summonId);
-            return false;
         }
 
         private static void Require(bool condition, string message)

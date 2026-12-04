@@ -411,6 +411,32 @@ namespace AbilityKit.Protocol.Room
     }
 
     /// <summary>
+    /// 版本六在原固定基线及移动证明之后携带可选的版本化碰撞依赖 section。
+    /// 版本五布局保持独立；section 缺席不表示空障碍，也不授权碰撞预测。
+    /// 此内部载体由 MemoryPack 源生成器从本声明生成，不另占消息操作码。
+    /// </summary>
+    [MemoryPackable]
+    public partial struct WireStateSyncCollisionMovementPayload
+    {
+        /// <summary>
+        /// 与版本五分离的内部载体版本。
+        /// </summary>
+        public const int SchemaVersion = 6;
+        /// <summary>
+        /// 原固定基线包络，保持其独立快照版本与身份。
+        /// </summary>
+        [MemoryPackOrder(0)] public byte[]? FixedBaselinePayload { get; set; }
+        /// <summary>
+        /// 同次已提交快照的主控与输入终结证明。
+        /// </summary>
+        [MemoryPackOrder(1)] public WireStateSyncMovementProof Proof { get; set; }
+        /// <summary>
+        /// 可选完整碰撞依赖；缺席不授予碰撞预测资格。
+        /// </summary>
+        [MemoryPackOrder(2)] public byte[]? CollisionBaseline { get; set; }
+    }
+
+    /// <summary>
     /// 绑定主控输入生产者及单个已发布截面的连续输入终结前缀。
     /// </summary>
     [MemoryPackable]

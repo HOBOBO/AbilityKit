@@ -11,14 +11,16 @@ namespace AbilityKit.Combat.Collision
     /// - 层过滤（LayerFilter）
     /// - 层关系矩阵（CollisionLayerMatrix）
     /// </summary>
-    public sealed class GridCollisionWorld : ICollisionWorld, IColliderBoundsSource, ICollisionLayerRelation, ICollisionWorldDebugView, IOrientedBoxSweepCollisionWorld, ISphereSweepCollisionWorld, IShapeOverlapCollisionWorld
+    public sealed class GridCollisionWorld : ICollisionWorld, IColliderBoundsSource, ICollisionLayerRelation, ICollisionWorldDebugView, ICollisionShapeSnapshotSource, IOrientedBoxSweepCollisionWorld, ISphereSweepCollisionWorld, IShapeOverlapCollisionWorld
     {
         private readonly GridBroadphase _broadphase;
         private readonly int _initialCapacity;
+        private readonly float _cellSize;
         private Entry[] _entries;
         private int _nextId = 1;
+        private readonly CollisionShapeRevisions _shapeRevisions = new CollisionShapeRevisions();
         private readonly CollisionLayerMatrix _layerMatrix;
-        private readonly int[] _queryResults;
+        private int[] _queryResults;
 
         private struct Entry
         {
@@ -32,6 +34,7 @@ namespace AbilityKit.Combat.Collision
         {
             _broadphase = new GridBroadphase(cellSize, initialCapacity);
             _initialCapacity = initialCapacity;
+            _cellSize = cellSize;
             _entries = new Entry[initialCapacity];
             _layerMatrix = new CollisionLayerMatrix();
             _queryResults = new int[initialCapacity];
@@ -88,6 +91,7 @@ namespace AbilityKit.Combat.Collision
         public ColliderId Add(in Transform3 transform, in ColliderShape localShape, int layerId)
         {
             var id = new ColliderId(_nextId++);
+            _shapeRevisions.Touch(layerId);
 
             var worldShape = ToWorldAabb(in transform, in localShape);
 
@@ -96,6 +100,7 @@ namespace AbilityKit.Combat.Collision
                 var newEntries = new Entry[_entries.Length * 2];
                 Array.Copy(_entries, newEntries, _entries.Length);
                 _entries = newEntries;
+                Array.Resize(ref _queryResults, newEntries.Length);
             }
 
             _entries[id.Value - 1] = new Entry
@@ -116,6 +121,7 @@ namespace AbilityKit.Combat.Collision
             if (idx < 0 || idx >= _entries.Length) return false;
             if (!_entries[idx].Alive) return false;
 
+            _shapeRevisions.Touch(_entries[idx].LayerId);
             _entries[idx].Alive = false;
             _broadphase.Remove(id.Value);
             return true;
@@ -127,6 +133,7 @@ namespace AbilityKit.Combat.Collision
             if (idx < 0 || idx >= _entries.Length) return false;
             if (!_entries[idx].Alive) return false;
 
+            if (!_entries[idx].Transform.Equals(transform)) _shapeRevisions.Touch(_entries[idx].LayerId);
             _entries[idx].Transform = transform;
             var worldShape = ToWorldAabb(in transform, in _entries[idx].LocalShape);
             _broadphase.Update(id.Value, in worldShape);
@@ -139,6 +146,7 @@ namespace AbilityKit.Combat.Collision
             if (idx < 0 || idx >= _entries.Length) return false;
             if (!_entries[idx].Alive) return false;
 
+            if (!_entries[idx].LocalShape.Equals(localShape)) _shapeRevisions.Touch(_entries[idx].LayerId);
             _entries[idx].LocalShape = localShape;
             var worldShape = ToWorldAabb(in _entries[idx].Transform, in localShape);
             _broadphase.Update(id.Value, in worldShape);
@@ -151,6 +159,7 @@ namespace AbilityKit.Combat.Collision
             if (idx < 0 || idx >= _entries.Length) return false;
             if (!_entries[idx].Alive) return false;
 
+            if (_entries[idx].LayerId != layerId) { _shapeRevisions.Touch(_entries[idx].LayerId); _shapeRevisions.Touch(layerId); }
             _entries[idx].LayerId = layerId;
             return true;
         }
@@ -161,11 +170,35 @@ namespace AbilityKit.Combat.Collision
             if (idx < 0 || idx >= _entries.Length) return false;
             if (!_entries[idx].Alive) return false;
 
+            if (!_entries[idx].Transform.Equals(transform)) _shapeRevisions.Touch(_entries[idx].LayerId);
             _entries[idx].Transform = transform;
+            if (!_entries[idx].LocalShape.Equals(localShape)) _shapeRevisions.Touch(_entries[idx].LayerId);
             _entries[idx].LocalShape = localShape;
             var worldShape = ToWorldAabb(in transform, in localShape);
             _broadphase.Update(id.Value, in worldShape);
             return true;
+        }
+
+        /// <summary>
+        /// 返回独立的后端构造选项，不修改当前世界或共享原配置。
+        /// </summary>
+        public CollisionWorldOptions CaptureQueryOptions() => new CollisionWorldOptions
+        { BroadphaseType = BroadphaseType.Grid, GridCellSize = _cellSize, InitialCapacity = _initialCapacity };
+
+        /// <summary>
+        /// 读取完整构造值与所选层的修订。
+        /// </summary>
+        public long CaptureShapes(int includeMask, List<CollisionShapeState> destination)
+        {
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            var filter = new LayerFilter(includeMask);
+            for (var i = 0; i < _entries.Length; i++)
+            {
+                var entry = _entries[i];
+                if (entry.Alive && filter.IsLayerIncluded(entry.LayerId))
+                    destination.Add(new CollisionShapeState(new ColliderId(i + 1), entry.Transform, entry.LocalShape, entry.LayerId));
+            }
+            return _shapeRevisions.Read(includeMask);
         }
 
         public bool GetLayer(ColliderId id, out int layerId)

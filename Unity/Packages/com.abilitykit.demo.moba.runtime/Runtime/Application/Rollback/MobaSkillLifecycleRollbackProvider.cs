@@ -43,7 +43,7 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// 单份入口按当前名单严格校验；协调器通过完整快照入口完成联合预检，不缓存放行状态。
         /// </summary>
         public void ValidateImport(FrameIndex frame, byte[] payload) => _lifecycle.Prepare(frame, payload);
-        public void Import(FrameIndex frame, byte[] payload) => _lifecycle.Commit(_lifecycle.Prepare(frame, payload));
+        public void Import(FrameIndex frame, byte[] payload) => _lifecycle.Commit(_lifecycle.PrepareAfterActorCommands(frame, payload));
 
         internal void ValidateProjectedActorRoster(RollbackSnapshotPreflightContext context, int[] actorIds)
         {
@@ -60,10 +60,8 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public void ValidateSnapshot(RollbackSnapshotPreflightContext context)
         {
-            _lifecycle.PrepareSnapshot(context, context.RequirePayload(Key).ToArray());
-            var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(
-                context.RequirePayload(Key).ToArray());
-            var sections = MobaSkillLifecycleCheckpointCodec.ReadSections(checkpoint);
+            var target = _lifecycle.PrepareSnapshot(context, context.RequirePayload(Key).ToArray());
+            var sections = target.Sections;
             var metadata = MobaSkillLifecycleCheckpointCodec.Decode<MobaAreaRuntimeRollbackCheckpoint>(sections["areas"]);
             if (metadata == null || metadata.Version != 1 || metadata.Areas == null)
                 throw new InvalidOperationException("Invalid lifecycle Area checkpoint.");

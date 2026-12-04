@@ -25,8 +25,15 @@ namespace AbilityKit.Demo.Moba.Services.StateImport
         public readonly float Hp, HpMax;
         public readonly int TeamId;
         public readonly int Kind;      // SpawnEntityKind: 1=Character, 2=Projectile
-        public readonly int Code;      // 角色为 modelId/heroId；投射物为模板 id
+        /// <summary>
+        /// 角色构建配置键或投射物模板键；显式玩家代际的角色必须先由绑定转换为 HeroId。
+        /// </summary>
+        public readonly int Code;
         public readonly int OwnerNetId;
+        /// <summary>
+        /// 可选权威身份代际；零沿用原导入规则，正值由状态同步基线明确提供。
+        /// </summary>
+        public readonly int EntityVersion;
 
         public MobaActorStateImport(
             int actorId,
@@ -34,7 +41,7 @@ namespace AbilityKit.Demo.Moba.Services.StateImport
             float yaw,
             float hp, float hpMax,
             int teamId,
-            int kind, int code, int ownerNetId)
+            int kind, int code, int ownerNetId, int entityVersion = 0)
         {
             ActorId = actorId;
             PosX = posX; PosY = posY; PosZ = posZ;
@@ -42,6 +49,7 @@ namespace AbilityKit.Demo.Moba.Services.StateImport
             Hp = hp; HpMax = hpMax;
             TeamId = teamId;
             Kind = kind; Code = code; OwnerNetId = ownerNetId;
+            EntityVersion = entityVersion;
         }
     }
 
@@ -114,13 +122,16 @@ namespace AbilityKit.Demo.Moba.Services.StateImport
             var result = new MobaStateImportResult();
             if (actors == null) return result;
 
-            // Reject malformed baselines before changing any actor or queuing despawns.
+            /*
+             * 修改实体和安排缺席清理前，先验证完整输入与显式玩家的角色骨架配置。
+             */
             var ids = new HashSet<int>();
+            var playerLoadouts = new Dictionary<int, MobaPreparedActorSkillLoadout>();
             for (var i = 0; i < actors.Count; i++)
             {
                 var actor = actors[i];
-                var exists = _registry.TryGet(actor.ActorId, out _);
-                if (actor.ActorId <= 0 || !ids.Add(actor.ActorId) ||
+                var exists = _registry.TryGet(actor.ActorId, out var current);
+                if (actor.ActorId <= 0 || actor.EntityVersion < 0 || !ids.Add(actor.ActorId) ||
                     (actor.Kind != KindCharacter && actor.Kind != KindProjectile &&
                      !(actor.Kind == 0 && exists)) ||
                     !IsFinite(actor.PosX) || !IsFinite(actor.PosY) || !IsFinite(actor.PosZ) ||
@@ -129,6 +140,18 @@ namespace AbilityKit.Demo.Moba.Services.StateImport
                 {
                     result.Failed = 1;
                     return result;
+                }
+                if (actor.EntityVersion > 0 && actor.Kind == KindCharacter &&
+                    (!exists || !current.hasSkillLoadout || current.skillLoadout.HeroId != actor.Code))
+                {
+                    var initializer = new MobaActorSkillLoadoutInitializer();
+                    if (!MobaResolvedHeroLoadoutResolver.TryResolve(_config, actor.Code, out var resolved, out _) ||
+                        !initializer.TryPrepare(in resolved, out var prepared, out _))
+                    {
+                        result.Failed = 1;
+                        return result;
+                    }
+                    playerLoadouts.Add(actor.ActorId, prepared);
                 }
             }
 
@@ -152,6 +175,17 @@ namespace AbilityKit.Demo.Moba.Services.StateImport
                 else
                 {
                     result.Failed++;
+                }
+                if (a.EntityVersion > 0 && _registry.TryGet(a.ActorId, out var imported))
+                {
+                    /*
+                     * 玩家基线明确提供英雄身份时补齐只读角色骨架；不执行出生、被动激活或本地玩法 Tick。
+                     * 冷却等展示状态继续由已提交的 SkillState 消费，不能由这些模板初值推导。
+                     */
+                    if (playerLoadouts.TryGetValue(a.ActorId, out var prepared) &&
+                        (!imported.hasSkillLoadout || imported.skillLoadout.HeroId != prepared.HeroId))
+                        new MobaActorSkillLoadoutInitializer().Apply(imported, in prepared);
+                    _registry.RegisterRestored(a.ActorId, imported, a.EntityVersion);
                 }
             }
 

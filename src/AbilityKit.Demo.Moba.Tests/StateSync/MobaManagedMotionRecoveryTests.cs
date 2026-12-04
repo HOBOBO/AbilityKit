@@ -14,6 +14,119 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed partial class MobaSkillLifecycleRollbackPreparationTests
 {
+    [Fact]
+    public void Collision_dash_restores_twice_silently_then_claims_collision_once_and_rejects_missing_runtime()
+    {
+        var pipeline = PrepareManagedOnlyMotionPipeline(1);
+        var inner = ExactSource(10);
+        var dash = new MobaCollisionDashMotionSource(inner, default);
+        var runtime = AddMotion(1, 91001, dash);
+        var target = _preparation.Capture(_frame);
+        var manager = Get<MobaContinuousManager>();
+        var notices = 0;
+        manager.OnActivated += _ => notices++;
+        manager.OnUnregistered += (_, _) => notices++;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            TickSource(inner, .02f);
+            _preparation.Commit(_preparation.Prepare(_frame, target));
+            Assert.Equal(target, _preparation.Capture(_frame));
+            Assert.Same(dash, runtime.LocalMotionSource);
+            Assert.True(pipeline.ContainsSource(dash));
+            Assert.False(dash.HitClaimed);
+        }
+        Assert.Equal(0, notices);
+        Assert.True(dash.TryClaimCollision());
+        Assert.False(dash.TryClaimCollision());
+        Assert.False(pipeline.ContainsSource(dash));
+        var ended = _preparation.Capture(_frame);
+        Assert.Throws<InvalidOperationException>(() => _preparation.Prepare(_frame, target));
+        Assert.Equal(ended, _preparation.Capture(_frame));
+    }
+
+    [Theory]
+    [InlineData(false, -1, false)]
+    [InlineData(true, -1, false)]
+    [InlineData(true, -1, true)]
+    [InlineData(true, 0, false)]
+    [InlineData(true, 7, false)]
+    public void Post_checkpoint_motion_retracts_without_end_and_compensates_original_source(bool collision, int failStage, bool existingSource)
+    {
+        var pipeline = PrepareManagedOnlyMotionPipeline(1);
+        MobaExecutionContextNode? sourceNode = existingSource ? Get<MobaExecutionContextRegistry>().Create(
+            new MobaExecutionContextCreateRequest(MobaExecutionKind.EffectExecution, 91001, 1, 0, frame: _frame.Value)) : null;
+        var target = _preparation.Capture(_frame);
+        var runtime = AddProvenPredictedMotion(collision, _frame.Value + 1, sourceNode);
+        var current = _preparation.Capture(new(_frame.Value + 1));
+        var notices = 0;
+        var manager = Get<MobaContinuousManager>();
+        manager.OnUnregistered += (_, _) => notices++;
+        if (failStage >= 0)
+            _preparation.RestoreStageCompleted = (stage, compensation) =>
+            {
+                if (!compensation && (int)stage == failStage) throw new InvalidOperationException("injected retract failure");
+            };
+        if (failStage >= 0)
+        {
+            Assert.Throws<InvalidOperationException>(() => _preparation.Commit(_preparation.Prepare(_frame, target)));
+            Assert.Equal(current, _preparation.Capture(new(_frame.Value + 1)));
+            Assert.Contains(runtime, manager.GetAllContinuous());
+            Assert.True(pipeline.ContainsSource(runtime.LocalMotionSource));
+            runtime.ValidateLocalMotionBinding();
+            _preparation.RestoreStageCompleted = null;
+        }
+        _preparation.Commit(_preparation.Prepare(_frame, target));
+        Assert.Equal(target, _preparation.Capture(_frame));
+        Assert.DoesNotContain(runtime, manager.GetAllContinuous());
+        Assert.False(pipeline.ContainsSource(runtime.LocalMotionSource));
+        Assert.Equal(0, notices);
+        _preparation.Commit(_preparation.Prepare(_frame, target));
+        var replay = AddProvenPredictedMotion(collision, _frame.Value + 1, sourceNode);
+        Assert.Equal(current, _preparation.Capture(new(_frame.Value + 1)));
+        Assert.NotSame(runtime, replay);
+    }
+
+    [Theory]
+    [InlineData("old-birth")]
+    [InlineData("missing-source")]
+    [InlineData("wrong-owner")]
+    [InlineData("wrong-node-target")]
+    [InlineData("wrong-parent")]
+    public void Unproven_extra_motion_rejects_before_import(string defect)
+    {
+        PrepareManagedOnlyMotionPipeline(1);
+        var coordinator = new RollbackCoordinator(MobaRollbackRegistryBuilder.Create(_world), new RollbackSnapshotRingBuffer(2));
+        var target = coordinator.Capture(_frame);
+        MobaExecutionContextNode? node = defect == "wrong-node-target" ? Get<MobaExecutionContextRegistry>().Create(
+            new MobaExecutionContextCreateRequest(MobaExecutionKind.EffectExecution, 91001, 1, 3, frame: _frame.Value + 1)) : null;
+        var runtime = AddProvenPredictedMotion(true, defect == "old-birth" ? _frame.Value : _frame.Value + 1, node,
+            defect == "wrong-parent");
+        if (defect == "missing-source") Get<MobaExecutionContextRegistry>().RestoreLocalRegistry(Array.Empty<MobaExecutionContextNode>(),
+            MobaExecutionContextRegistry.FirstExecutionContextId);
+        if (defect == "wrong-owner") ((MobaCollisionDashMotionSource)runtime.LocalMotionSource).Bind(null!);
+        var before = coordinator.Capture(new(_frame.Value + 1));
+        Assert.False(coordinator.TryRestore(in target, out var result));
+        Assert.Equal(0, result.ProviderCount);
+        Assert.Equal(WorldRollbackSnapshotCodec.Serialize(before), WorldRollbackSnapshotCodec.Serialize(coordinator.Capture(new(_frame.Value + 1))));
+    }
+
+    private MobaMotionContinuousRuntime AddProvenPredictedMotion(bool collision, int bornFrame, MobaExecutionContextNode? sourceNode = null,
+        bool invalidParent = false)
+    {
+        var node = sourceNode ?? Get<MobaExecutionContextRegistry>().Create(new MobaExecutionContextCreateRequest(
+            MobaExecutionKind.EffectExecution, 91001, 1, 1, frame: bornFrame));
+        var source = new MobaContextSourceView(MobaContextSourceResolveKind.DirectProvider, MobaContextSourceBoundary.LiveRuntime,
+            EffectContextKind.ContinuousPeriodic, node.Kind, 1, 1, node.ContextId, invalidParent ? -1 : node.ContextId, node.RootContextId,
+            node.OwnerContextId, node.ConfigId, 0, node.CreatedFrame, "acceptance-motion", 91001, true, default);
+        var identity = new MobaMotionContinuousIdentity("acceptance-motion", 91001, 1, 1, 1, node.ContextId, source, bornFrame);
+        var config = new MobaMotionContinuousResolvedConfig(91001, 1, null, null, null, 0, null);
+        IMotionSource motion = collision ? new MobaCollisionDashMotionSource(ExactSource(10), default) : ExactSource(10);
+        var dependencies = new MobaMotionContinuousDependencies(Get<MobaActorRegistry>(), motion, default, default, null);
+        var runtime = new MobaMotionContinuousRuntime(in identity, in config, in dependencies);
+        Assert.True(Get<MobaContinuousManager>().TryActivate(runtime));
+        return runtime;
+    }
+
     [Theory]
     [InlineData(1, 91001)]
     [InlineData(3, 92002)]
@@ -121,6 +234,10 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests
     [InlineData("missing-motion")]
     [InlineData("missing-raw")]
     [InlineData("missing-duration")]
+    [InlineData("missing-birth")]
+    [InlineData("missing-hit-claim")]
+    [InlineData("changed-birth")]
+    [InlineData("claimed-hit")]
     [InlineData("null-source")]
     [InlineData("source-type")]
     [InlineData("instance-source")]
@@ -156,6 +273,10 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests
             case "missing-motion": last.Remove("Motion"); break;
             case "missing-raw": value.Remove("TimeLeftRaw"); break;
             case "missing-duration": value.Remove("DurationRaw"); break;
+            case "missing-birth": motion.Remove("BornFrame"); break;
+            case "missing-hit-claim": motion.Remove("HitClaimed"); break;
+            case "changed-birth": motion["BornFrame"] = 1; break;
+            case "claimed-hit": motion["HitClaimed"] = true; break;
             case "null-source": motion["FixedDelta"] = null; break;
             case "source-type": motion["SourceType"] = "unregistered"; break;
             case "instance-source": motion["ModifierSourceId"] = int.MaxValue; break;
@@ -197,7 +318,7 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests
         PrepareManagedOnlyMotionPipeline(1);
         PrepareManagedOnlyMotionPipeline(3);
         var source = ExactSource(10);
-        IMotionSource actual = defect == "unsupported" ? new MobaCollisionDashMotionSource(source, default) : source;
+        IMotionSource actual = defect == "unsupported" ? new ScaledMotionSource(source, 1) : source;
         var runtime = AddMotion(1, 91001, actual);
         var coordinator = new RollbackCoordinator(MobaRollbackRegistryBuilder.Create(_world), new RollbackSnapshotRingBuffer(2));
         var target = coordinator.Capture(_frame);

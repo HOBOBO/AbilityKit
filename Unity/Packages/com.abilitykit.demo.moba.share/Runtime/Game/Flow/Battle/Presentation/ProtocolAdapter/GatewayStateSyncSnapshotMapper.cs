@@ -10,15 +10,45 @@ namespace AbilityKit.Demo.Moba.Share
             => MapCore(in push, null);
 
         /// <summary>
-        /// 将订阅身份匹配的证明转为类型化值；其他会话的证明不影响正常权威状态导入。
+        /// 映射独立技能载体；不匹配的证明被撤下，原权威基线仍可提交。
         /// </summary>
         public static GatewayStateSyncSnapshot MapScoped(in WireStateSyncSnapshotPush push,
-            in WireStateSyncMovementPayload scoped, System.Guid inputGeneration, ulong worldId, uint playerId)
+            in WireStateSyncSkillRecoveryPayload scoped, System.Guid inputGeneration, ulong worldId, uint playerId)
         {
             var baseline = push;
             baseline.SchemaVersion = FixedBaselineStateSyncProtocol.SchemaVersion;
             baseline.Payload = scoped.FixedBaselinePayload;
             var proof = scoped.Proof;
+            GatewayStateSyncSkillRecovery? recovery = null;
+            if (inputGeneration != System.Guid.Empty && proof.InputGeneration == inputGeneration &&
+                worldId != 0 && proof.WorldId == worldId && push.WorldId == worldId && playerId != 0 && proof.PlayerId == playerId)
+                recovery = new GatewayStateSyncSkillRecovery(proof.InputGeneration, proof.PlayerId, proof.WorldId,
+                    proof.StreamGeneration, proof.SnapshotId, proof.BaseSnapshotId, proof.Tick, proof.TerminalThrough,
+                    proof.ActorId, proof.EntityVersion, scoped.Recovery);
+            return MapCore(in baseline, null, recovery);
+        }
+
+        /// <summary>
+        /// 将订阅身份匹配的证明转为类型化值；其他会话的证明不影响正常权威状态导入。
+        /// </summary>
+        public static GatewayStateSyncSnapshot MapScoped(in WireStateSyncSnapshotPush push,
+            in WireStateSyncMovementPayload scoped, System.Guid inputGeneration, ulong worldId, uint playerId)
+            => MapScopedCore(in push, scoped.FixedBaselinePayload, scoped.Proof, null, inputGeneration, worldId, playerId, false);
+
+        /// <summary>
+        /// 保留版本六与同次证明绑定的依赖；映射不授予碰撞执行资格。
+        /// </summary>
+        public static GatewayStateSyncSnapshot MapScoped(in WireStateSyncSnapshotPush push,
+            in WireStateSyncCollisionMovementPayload scoped, System.Guid inputGeneration, ulong worldId, uint playerId)
+            => MapScopedCore(in push, scoped.FixedBaselinePayload, scoped.Proof, scoped.CollisionBaseline, inputGeneration, worldId, playerId, true);
+
+        private static GatewayStateSyncSnapshot MapScopedCore(in WireStateSyncSnapshotPush push,
+            byte[] fixedBaseline, WireStateSyncMovementProof proof, byte[] collision,
+            System.Guid inputGeneration, ulong worldId, uint playerId, bool requiresCollision)
+        {
+            var baseline = push;
+            baseline.SchemaVersion = FixedBaselineStateSyncProtocol.SchemaVersion;
+            baseline.Payload = fixedBaseline;
             GatewayStateSyncMovementProof? movementProof = null;
             if (inputGeneration != System.Guid.Empty && proof.InputGeneration == inputGeneration &&
                 worldId != 0 && proof.WorldId == worldId && push.WorldId == worldId &&
@@ -28,13 +58,14 @@ namespace AbilityKit.Demo.Moba.Share
                     proof.StreamGeneration, proof.SnapshotId, proof.BaseSnapshotId, proof.Tick, proof.TerminalThrough,
                     proof.ActorId, proof.EntityVersion, proof.X, proof.Y, proof.Z,
                     proof.RotationX, proof.RotationY, proof.RotationZ, proof.RotationW,
-                    proof.MoveX, proof.MoveZ, proof.MoveSpeed, proof.CanMove, proof.HasIsolatedLocomotion);
+                    proof.MoveX, proof.MoveZ, proof.MoveSpeed, proof.CanMove,
+                    proof.HasIsolatedLocomotion && (!requiresCollision || collision != null && collision.Length != 0), collision);
             }
             return MapCore(in baseline, movementProof);
         }
 
         private static GatewayStateSyncSnapshot MapCore(in WireStateSyncSnapshotPush push,
-            GatewayStateSyncMovementProof? movementProof)
+            GatewayStateSyncMovementProof? movementProof, GatewayStateSyncSkillRecovery? skillRecovery = null)
         {
             var source = push.Actors;
             var actors = source == null || source.Count == 0
@@ -87,6 +118,15 @@ namespace AbilityKit.Demo.Moba.Share
             }
 
             var payloadOpCode = push.PayloadOpCode;
+            byte[] playerSkillBaseline = null;
+            if (payloadOpCode == MobaStateSyncPlayerBaselineCodec.OpCode)
+            {
+                var baseline = MobaStateSyncPlayerBaselineCodec.Decode(payload);
+                playerSkillBaseline = payload;
+                payloadOpCode = baseline.ProjectionOpCode;
+                schemaVersion = baseline.ProjectionSchemaVersion;
+                payload = baseline.Projection;
+            }
             byte[] cueBaseline = null;
             if (payloadOpCode == MobaStateSyncCuePayloadCodec.OpCode &&
                 MobaStateSyncCuePayloadCodec.TryDecode(payload, out var projectionOpCode, out var projectionSchemaVersion,
@@ -125,7 +165,7 @@ namespace AbilityKit.Demo.Moba.Share
                 generation,
                 snapshotId,
                 baseSnapshotId,
-                cueBaseline, indicators, shields, movementProof);
+                cueBaseline, indicators, shields, movementProof, playerSkillBaseline, skillRecovery);
         }
     }
 }

@@ -76,6 +76,12 @@ namespace AbilityKit.Game.Battle.Agent
                 explicitBaselineAndOrderValidated: true));
 
         /// <summary>
+        /// 旧传输同样只做准入检查，游标在世界和附加基线成功后提交。
+        /// </summary>
+        internal MobaSnapshotAdmissionResult Check(in GatewayStateSyncSnapshot snapshot) => Map(
+            _admission.Check(snapshot.WorldId, snapshot.Frame, snapshot.IsFullSnapshot, ResolveAdmissionSchema(in snapshot)));
+
+        /// <summary>
         /// 在世界应用成功后，提交通过检查的固定基线快照。
         /// </summary>
         internal MobaSnapshotAdmissionResult CommitFixed(in GatewayStateSyncSnapshot snapshot) => Admit(

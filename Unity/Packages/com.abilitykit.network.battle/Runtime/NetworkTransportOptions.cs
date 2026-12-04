@@ -86,6 +86,12 @@ namespace AbilityKit.Network.Battle
         public uint OpSubmitInput;
         public int SubmitInputRetryFrameLead = 2;
 
+        /// <summary>
+        /// 可选：根据首次尝试的应答和往返耗时，计算相对服务端帧的重试提前量。
+        /// 未配置时使用固定的 SubmitInputRetryFrameLead。
+        /// </summary>
+        public Func<NetworkSubmitInputResponse, TimeSpan, int> ResolveSubmitInputRetryFrameLead;
+
         public uint OpFramePushed;
         public uint OpSnapshotPushed;
         public uint OpDeltaSnapshotPushed;

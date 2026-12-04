@@ -512,7 +512,8 @@ namespace AbilityKit.Game
             _entry.TryGet(out IFlowCommandSink sink);
             var inBattle = sink != null && sink.CurrentRootPhase == MobaRootState.Battle;
             var battleContext = ResolveBattleContext();
-            return !inBattle || (battleContext != null && battleContext.Plan.HostMode == BattleHostMode.Local);
+            return !inBattle || (battleContext != null &&
+                (battleContext.Plan.HostMode == BattleHostMode.Local || battleContext.Plan.World.EnableGmTools));
         }
 #endif
 
@@ -526,6 +527,12 @@ namespace AbilityKit.Game
             }
 
             EnsureLocalDebugController();
+            var networkContext = ResolveBattleContext();
+            if (networkContext != null && networkContext.Plan.HostMode == BattleHostMode.GatewayRemote)
+            {
+                DrawNetworkGmShortcuts(networkContext);
+                return;
+            }
             var debugSnapshot = _localDebug != null
                 ? _localDebug.CaptureSnapshot()
                 : default;
@@ -779,6 +786,41 @@ namespace AbilityKit.Game
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly string[] TrainingSlots = { "1", "2", "3", "4", "5", "6" };
+
+        /// <summary>
+        /// 联网工具只发起已接通的 GM 输入，执行结果沿服务器原同步链到达。
+        /// </summary>
+        private void DrawNetworkGmShortcuts(BattleContext context)
+        {
+            _trainingReadout.Dispose();
+            if (GUI.Button(new Rect(10f, 10f, 150f, 32f),
+                _localDebugPanelVisible ? "隐藏联网 GM" : "显示联网 GM"))
+                _localDebugPanelVisible = !_localDebugPanelVisible;
+            if (!_localDebugPanelVisible) return;
+
+            GUILayout.BeginArea(new Rect(10f, 50f, 300f, Mathf.Min(520f, Screen.height - 60f)), "联网战斗 GM", GUI.skin.window);
+            _localDebugPanelScroll = GUILayout.BeginScrollView(_localDebugPanelScroll);
+            GUILayout.Label($"{context.Plan.Sync.SyncMode} / 玩家 {_localDebug.CurrentPlayerId}");
+            GUILayout.Label($"英雄 {_localDebug.CurrentHeroId} / Actor {_localDebug.CurrentActorId}");
+            GUILayout.Label("请求由服务器授权和执行；提交成功仅表示等待权威状态更新。");
+            var previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && _localDebug.CanSubmitNetworkGm;
+            if (GUILayout.Button("重置技能自身冷却", GUILayout.Height(30f)))
+                RunLocalDebugAction(_localDebug.TryResetCooldowns);
+            GUI.enabled = previousEnabled;
+            GUILayout.Label("保留共享/全局冷却、充能、资源和在途施法。");
+            if (!_localDebug.CanSubmitNetworkGm) GUILayout.Label("GM 未启用或会话尚不可提交。");
+
+            GUI.enabled = previousEnabled && _localDebug.CanReplaceHero;
+            GUILayout.Label("完整替换当前玩家的英雄");
+            foreach (var option in _localDebug.HeroOptions)
+                if (GUILayout.Button(option.DisplayName, GUILayout.Height(28f))) ReplaceHero(option.HeroId);
+            GUI.enabled = previousEnabled;
+            if (!_localDebug.CanReplaceHero) GUILayout.Label(_localDebug.HeroReplacementUnavailableReason);
+            if (!string.IsNullOrEmpty(_localDebugMessage)) GUILayout.Label(_localDebugMessage);
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
 
         private static void DrawTrainingRange(Camera camera, Vector3 center, float radius, Color color)
         {

@@ -138,6 +138,19 @@ namespace AbilityKit.Demo.Moba.Rollback
             return summaries;
         }
 
+        /// <summary>
+        /// 为领域关系校验建立本次目标 Actor 组件索引；Cast 条目不占 Actor 键。
+        /// 原 codec 仍唯一负责值解析与身份检查，不缓存或重排业务集合。
+        /// </summary>
+        internal static Dictionary<int, MobaEntitasComponentSnapshotSummary> IndexActorSummaries(
+            MobaEntitasComponentSnapshotSummary[] summaries)
+        {
+            var result = new Dictionary<int, MobaEntitasComponentSnapshotSummary>();
+            foreach (var summary in summaries)
+                if (summary.ActorId > 0) result.Add(summary.ActorId, summary);
+            return result;
+        }
+
         public void Import(FrameIndex frame, byte[] payload)
         {
             ValidateImport(frame, payload);

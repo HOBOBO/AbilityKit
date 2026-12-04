@@ -70,6 +70,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
     private Guid _runtimeGeneration;
     private bool _settledClockBound;
     private bool _settledClockFaulted;
+    private string _lastSkillRecoveryUnavailableReason = string.Empty;
 
     public BattleLogicHostGrain(
         ILogger<BattleLogicHostGrain> logger,
@@ -1095,6 +1096,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
                 {
                     var projection = fixedBaselineSource.CaptureFixedBaselineProjection(_worldId, frame);
                     NormalizeStateSyncPush(projection, frame, isFullSnapshot);
+                    var completeActors = projection.Actors;
                     if (TryBuildFixedBaselineDelivery(syncTemplate?.Mode, _fixedBaselineStream, projection, isFullSnapshot,
                         out var push, out var wireBytes, out var fullReason))
                     {
@@ -1103,7 +1105,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
                                 _battleId, frame, fullReason, wireBytes);
                         foreach (var observer in observers)
                             if (_observerContexts.TryGetValue(observer, out var context) && context.UsesFixedBaseline)
-                                SendSnapshotDelivery(observer, PrepareRecipientSnapshot(push, projection, context.PreparedRecipient));
+                                SendSnapshotDelivery(observer, PrepareRecipientSnapshot(push, projection, context.PreparedRecipient, completeActors));
                     }
                     else
                     {
@@ -1138,16 +1140,44 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
     }
 
     private SnapshotDeliveryPayload PrepareRecipientSnapshot(SnapshotDeliveryPayload delivery,
-        StateSyncPush projection, StateSyncPreparedRecipient? recipient)
+        StateSyncPush projection, StateSyncPreparedRecipient? recipient, IReadOnlyList<ActorSnapshot> completeActors)
     {
         var scoped = delivery.ForRecipient(recipient);
+        if (scoped.Prepared is { } skillPrepared && recipient is { ReceivesSkillRecovery: true } skillTarget &&
+            _runtimeSession is IMobaStateSyncSkillSource skillSource)
+        {
+            try
+            {
+                if (!TryBindSkillRecovery(_battleId, skillPrepared, skillTarget, skillSource, projection, completeActors, out var skillProof,
+                        out var recovery))
+                {
+                    var reason = skillSource.SkillRecoveryUnavailableReason;
+                    if (!string.IsNullOrEmpty(reason) && reason != _lastSkillRecoveryUnavailableReason)
+                        _logger.LogDebug("StateSync skill recovery rejected: {Reason}", reason);
+                    _lastSkillRecoveryUnavailableReason = reason;
+                    return scoped;
+                }
+                _lastSkillRecoveryUnavailableReason = string.Empty;
+                var encoded = StateSyncSnapshotWireCodec.Serialize(projection, null, skillProof: skillProof, skillRecovery: recovery);
+                return encoded.Count > FixedBaselineStateSyncProtocol.MaximumSnapshotBytes ? scoped :
+                    new SnapshotDeliveryPayload(skillPrepared with
+                    {
+                        Payload = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(encoded.ToArray())
+                    });
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "StateSync skill recovery unavailable. Frame={Frame}", skillPrepared.Frame);
+                return scoped;
+            }
+        }
         if (scoped.Prepared is not { } prepared || recipient is not { ReceivesMovementProof: true } target ||
             _runtimeSession is not IMobaStateSyncMovementSource movementSource) return scoped;
 
         try
         {
-            if (!TryBindMovementProof(_battleId, prepared, target, movementSource, out var proof)) return scoped;
-            var wire = StateSyncSnapshotWireCodec.Serialize(projection, proof);
+            if (!TryBindMovementProof(_battleId, prepared, target, movementSource, out var proof, out var collision)) return scoped;
+            var wire = StateSyncSnapshotWireCodec.Serialize(projection, proof, collision);
             return wire.Count > FixedBaselineStateSyncProtocol.MaximumSnapshotBytes ? scoped :
                 new SnapshotDeliveryPayload(prepared with
                 {
@@ -1162,17 +1192,53 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
     }
 
     /// <summary>
+    /// 只绑定同一收件人、已提交修订与输入来源的技能恢复值。
+    /// 技能准入由领域截面验证，普通移动订阅和资格不能代替它。
+    /// </summary>
+    internal static bool TryBindSkillRecovery(string battleId, PreparedFixedBaselineSnapshot prepared,
+        StateSyncPreparedRecipient target, IMobaStateSyncSkillSource source, StateSyncPush projection, IReadOnlyList<ActorSnapshot> completeActors,
+        out WireStateSyncSkillRecoveryProof proof, out byte[]? recovery)
+    {
+        proof = default; recovery = null;
+        var revision = prepared.Revision;
+        if (!target.ReceivesSkillRecovery || target.ReceivesMovementProof || !MatchesProofRecipient(prepared, target) ||
+            !source.TryCaptureCommittedSkill(revision, prepared.Frame, target.PlayerId, target.ConnectionGeneration,
+                target.InputGeneration, projection, completeActors, out var sample) ||
+            !string.Equals(sample.BattleId, battleId, StringComparison.Ordinal) || sample.WorldId != revision.WorldId ||
+            sample.Tick != prepared.Frame || sample.PlayerId != target.PlayerId || sample.InputGeneration != target.InputGeneration ||
+            sample.SourceConnectionGeneration != target.ConnectionGeneration || sample.ActorId <= 0 || sample.EntityVersion <= 0 ||
+            sample.TerminalThrough < 0 || sample.Recovery is not { Length: > 0 } ||
+            sample.Recovery.Length > WireStateSyncSkillRecoveryCodec.MaxRecoveryBytes) return false;
+        proof = new WireStateSyncSkillRecoveryProof
+        {
+            InputGeneration = target.InputGeneration, PlayerId = target.PlayerId, WorldId = revision.WorldId,
+            StreamGeneration = revision.StreamGeneration, SnapshotId = revision.SnapshotId, BaseSnapshotId = revision.BaseSnapshotId,
+            Tick = prepared.Frame, TerminalThrough = sample.TerminalThrough, ActorId = sample.ActorId, EntityVersion = sample.EntityVersion
+        };
+        recovery = sample.Recovery;
+        return true;
+    }
+
+    private static bool MatchesProofRecipient(PreparedFixedBaselineSnapshot prepared, StateSyncPreparedRecipient target) =>
+        prepared.Recipient == target && !string.IsNullOrEmpty(target.BindingId) && target.PlayerId != 0 &&
+        target.InputGeneration != Guid.Empty && target.ConnectionGeneration != Guid.Empty && target.SubscriptionGeneration != Guid.Empty &&
+        prepared.Revision.WorldId != 0 && prepared.Revision.StreamGeneration != Guid.Empty && prepared.Revision.SnapshotId > 0;
+
+    /// <summary>
     /// 只绑定本次发布截面下、同接收者输入来源的连续终结事实。
     /// </summary>
     internal static bool TryBindMovementProof(string battleId, PreparedFixedBaselineSnapshot prepared,
         StateSyncPreparedRecipient target, IMobaStateSyncMovementSource movementSource, out WireStateSyncMovementProof proof)
+        => TryBindMovementProof(battleId, prepared, target, movementSource, out proof, out _);
+
+    internal static bool TryBindMovementProof(string battleId, PreparedFixedBaselineSnapshot prepared,
+        StateSyncPreparedRecipient target, IMobaStateSyncMovementSource movementSource, out WireStateSyncMovementProof proof,
+        out byte[]? collision)
     {
         proof = default;
+        collision = null;
         var revision = prepared.Revision;
-        if (prepared.Recipient != target || !target.ReceivesMovementProof ||
-            string.IsNullOrEmpty(target.BindingId) || target.PlayerId == 0 || target.InputGeneration == Guid.Empty ||
-            target.ConnectionGeneration == Guid.Empty || target.SubscriptionGeneration == Guid.Empty ||
-            revision.WorldId == 0 || revision.StreamGeneration == Guid.Empty || revision.SnapshotId <= 0 ||
+        if (!target.ReceivesMovementProof || !MatchesProofRecipient(prepared, target) ||
             !movementSource.TryCaptureCommittedMovement(prepared.Frame, target.PlayerId, target.ConnectionGeneration,
                 out var sample, target.InputGeneration) ||
             !string.Equals(sample.BattleId, battleId, StringComparison.Ordinal) || sample.WorldId != revision.WorldId ||
@@ -1182,6 +1248,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
             return false;
 
         var anchor = sample.Anchor;
+        collision = anchor.Collision?.Encode();
         var position = anchor.Pose.Position;
         var rotation = anchor.Pose.Rotation;
         proof = new WireStateSyncMovementProof

@@ -4,6 +4,13 @@ using System.IO;
 using System.Linq;
 using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
+using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.FrameSync.Rollback;
+using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Demo.Moba.Rollback;
+using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Motion;
+using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Protocol.Moba.StateSync;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
@@ -19,6 +26,106 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
     /// </summary>
     public sealed class MobaSkillPreviewTests
     {
+        [TestCase("lux-q-frame-rollback", "LateRemote")]
+        [TestCase("lux-q-frame-rollback", "Match")]
+        [TestCase("lux-q-frame-rollback", "OmitCast")]
+        [TestCase("lux-q-dodge-frame-rollback", "LateRemote")]
+        [TestCase("gragas-q", "LateRemote")]
+        [TestCase("gragas-q-frame-enemy-detonation", "LateRemote")]
+        [TestCase("gragas-e-miss", "Match")]
+        [TestCase("gragas-e-miss", "OmitActiveCast")]
+        [TestCase("gragas-r-frame-knockback", "LateRemote")]
+        [TestCase("annie-r-tibbers-follow", "LateRemote")]
+        [TestCase("annie-r-tibbers-follow", "Match")]
+        [TestCase("annie-r-tibbers-follow", "OppositeMovement")]
+        [TestCase("annie-r-frame-enemy-summon", "LateRemote")]
+        [TestCase("annie-r-frame-enemy-summon-killed", "LateRemote")]
+        [TestCase("karthus-e", "LateRemote")]
+        [TestCase("jhin-e", "LateRemote")]
+        [TestCase("jhin-r-frame-aiming", "LateRemote")]
+        [TestCase("jhin-r", "LateRemote")]
+        [TestCase("jhin-r-angled-shots", "LateRemote")]
+        [TestCase("jhin-e-charges", "LateRemote")]
+        [TestCase("jhin-e-charges", "Match")]
+        [TestCase("karthus-r-interrupted", "LateRemote")]
+        [TestCase("annie-w-gragas-e-frame-miss", "LateRemote")]
+        [TestCase("jinx-e", "LateRemote")]
+        [TestCase("veigar-e", "LateRemote")]
+        [TestCase("lux-gm-position-health-frame-rollback", "LateRemote")]
+        [TestCase("lux-gm-position-health-frame-rollback", "Match")]
+        public void FrameSyncExamples_CompareRuntimeProgressAcrossCorrectionAndConfirmedCleanup(string caseId, string prediction)
+        {
+            using var stage = new BattlePreviewStage();
+            var path = BattleScenarioFiles.FindCase(MobaBattleScenarioRunner.DefaultArchivePresetDirectory(), caseId);
+            var tags = BattleScenarioCodec.Load(path).Tags;
+            var providers = new Dictionary<IWorld, IRollbackStateProvider[]>();
+            var authority = new Dictionary<int, byte[][]>();
+            var authorityActors = new Dictionary<int, int[]>();
+            var compared = 0;
+            var deferredCleanupFrames = 0;
+            var pendingCleanupActors = 0;
+            var preview = MobaBattleScenarioCapture.CaptureFrameRollback(
+                BattleScenarioCompiler.CompileFile(path), stage.Configs,
+                tags.Contains(MobaBattleScenarioCapture.LiveCheckpointTag),
+                (PredictionInput)Enum.Parse(typeof(PredictionInput), prediction),
+                tags.Contains(MobaBattleScenarioCapture.OverlapLocalInputTag),
+                captureCharges: tags.Contains(MobaBattleScenarioCapture.CompareChargesTag),
+                useLastInput: tags.Contains(MobaBattleScenarioCapture.LastInputTag),
+                useExtendedDelay: tags.Contains(MobaBattleScenarioCapture.ExtendedDelayTag),
+                verifySettledFrame: Verify);
+            Assert.That(compared, Is.GreaterThan(preview.Rollback.ReplayTarget));
+            Assert.That(pendingCleanupActors, Is.Zero, "用例结束前应完成确认清理并恢复所有探针的严格对账。");
+            TestContext.WriteLine($"{caseId}/{prediction}：对账 {compared} 帧，等待确认清理 {deferredCleanupFrames} 帧。");
+
+            void Verify(IWorld world, FrameIndex frame, bool isAuthority, int cleanupConfirmedFrame)
+            {
+                if (!providers.TryGetValue(world, out var probes))
+                {
+                    var actorRegistry = world.Services.Resolve<MobaActorRegistry>();
+                    probes = new IRollbackStateProvider[]
+                    {
+                        new MobaSkillPipelineRollbackProvider(world.Services.Resolve<SkillCastCoordinator>()),
+                        world.Services.Resolve<MobaTriggerExecutionRuntimeService>(),
+                        new MobaActorMotionRollbackProvider(actorRegistry),
+                        new MobaMotionRuntimeDependencyRollbackProvider(actorRegistry,
+                            world.Services.Resolve<MobaMotionRuntimeDependencyService>())
+                    };
+                    providers.Add(world, probes);
+                }
+                var actual = probes.Select(probe => probe.Export(frame)).ToArray();
+                if (isAuthority)
+                {
+                    authority.Add(frame.Value, actual);
+                    authorityActors.Add(frame.Value, world.Services.Resolve<MobaActorRegistry>().CopyActorIdsInOrder().ToArray());
+                    return;
+                }
+                var actors = world.Services.Resolve<MobaActorRegistry>();
+                var expectedActors = authorityActors[frame.Value];
+                var extras = actors.CopyActorIdsInOrder().Except(expectedActors).ToArray();
+                pendingCleanupActors = extras.Length;
+                Assert.That(expectedActors.All(id => actors.TryGet(id, out _)), Is.True,
+                    $"{caseId} 第 {frame.Value} 帧缺失权威实体。");
+                foreach (var id in extras)
+                    Assert.That(actors.TryGet(id, out var entity) && entity.hasActorDespawnRequest &&
+                                entity.actorDespawnRequest.RequestFrame <= frame.Value &&
+                                entity.actorDespawnRequest.MinConfirmedFrame > cleanupConfirmedFrame, Is.True,
+                        $"{caseId} 第 {frame.Value} 帧的额外实体 {id} 不属于等待确认的删除请求。");
+                var expected = authority[frame.Value];
+                for (var index = 0; index < probes.Length; index++)
+                {
+                    /*
+                     * 客户端确认栅栏保留待删除 Actor 及其关联进度；全名单载荷在正常清理帧再严格比较。
+                     * 调度器不随 Actor 名单投影，仍逐帧比较；角色的动作和值另由执行器逐帧核验。
+                     */
+                    if (extras.Length != 0 && !(probes[index] is MobaTriggerExecutionRuntimeService)) continue;
+                    Assert.That(actual[index], Is.EqualTo(expected[index]),
+                        $"{caseId} 第 {frame.Value} 帧的 {probes[index].GetType().Name} 状态不同。");
+                }
+                if (extras.Length != 0) deferredCleanupFrames++;
+                compared++;
+            }
+        }
+
         [Test]
         public void FrameSyncPreview_OnlyAuthorityModelsUseGrayMaterialAcrossSeek()
         {
@@ -2033,6 +2140,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         {
             using var stage = new BattlePreviewStage();
             var timeline = Capture(caseId, stage);
+            var projectileId = timeline.Frames.SelectMany(sample => sample.Projectiles)
+                .Single(entry => entry.TemplateId == 32010101 && entry.Kind == (int)ProjectileEventKind.Spawn).ProjectileId;
             var hits = timeline.Frames.SelectMany((sample, frame) => sample.Projectiles
                 .Where(entry => entry.TemplateId == 32010101 && entry.Kind == (int)ProjectileEventKind.Hit)
                 .Select(entry => (Frame: frame, Point: new Vector3(entry.X, entry.Y, entry.Z)))).ToArray();
@@ -2044,7 +2153,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 var hit = hits[index];
                 var explosion = $"Jhin_Battlecast_Q_Hit_{index + 1}";
                 stage.Advance(hit.Frame - 1);
-                var current = FindPreviewEffect("Jhin_Battlecast_Q");
+                var current = stage.GetProjectileFlight(projectileId);
                 Assert.That(current, Is.Not.Null);
                 if (flight != null) Assert.That(current, Is.SameAs(flight));
                 flight = current;
@@ -2057,7 +2166,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 stage.Advance(hit.Frame);
                 var impact = FindPreviewEffect(explosion);
                 Assert.That(impact, Is.Not.Null);
-                Assert.That(FindPreviewEffect("Jhin_Battlecast_Q"), Is.SameAs(flight));
+                Assert.That(stage.GetProjectileFlight(projectileId), Is.SameAs(flight));
                 Assert.That(Vector3.Distance(flight.position, hit.Point), Is.LessThan(0.001f));
                 Assert.That(Vector3.Distance(impact.position, hit.Point), Is.LessThan(0.001f));
                 WriteViewport(stage, $"{caseId}-hit-{index + 1}");
@@ -2066,7 +2175,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             stage.Advance(hits[^1].Frame + 1);
             Assert.That(flight == null, Is.True);
             stage.Advance(hits[0].Frame - 1);
-            Assert.That(FindPreviewEffect("Jhin_Battlecast_Q"), Is.Not.Null);
+            Assert.That(stage.GetProjectileFlight(projectileId), Is.Not.Null);
             Assert.That(FindPreviewEffect("Jhin_Battlecast_Q_Hit_1"), Is.Null);
             Assert.That(stage.MissingResources, Is.Zero);
         }

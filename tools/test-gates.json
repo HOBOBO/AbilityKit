@@ -208,7 +208,7 @@
           "name": "MOBA ECS rollback runtime contracts",
           "kind": "dotnet-test",
           "project": "src/AbilityKit.Demo.Moba.Tests/AbilityKit.Demo.Moba.Tests.csproj",
-          "filter": "FullyQualifiedName~MobaGeneratedComponentRollbackContractTests|FullyQualifiedName~MobaResourceComponentRecoveryTests|FullyQualifiedName~MobaRecordedInputReplayTests|FullyQualifiedName~MobaEntitasRollbackTests|FullyQualifiedName~MobaSkillLifecycleRollbackPreparationTests|FullyQualifiedName~MobaCastRetentionRollbackTests|FullyQualifiedName~MobaRollbackSnapshotSemanticPreflightTests|FullyQualifiedName~MobaDeterministicCheckpointTests|FullyQualifiedName~MobaLogicWorldStateImportSmokeTests|FullyQualifiedName~MobaProjectileAreaMotionCompositionTests|FullyQualifiedName~BehaviorRecoveryTests|FullyQualifiedName~MobaBrainRollbackProviderTests|FullyQualifiedName~MobaBrainFrameReplayTests|FullyQualifiedName~MobaBrainDecisionDriverRegistryTests|FullyQualifiedName~MobaEntityRollbackBrainLifecycleTests|FullyQualifiedName~MobaPathFollowingStateTests|FullyQualifiedName~MobaPathFollowingSystemStateTests|FullyQualifiedName~MobaMotionRuntimeDependencyTests|FullyQualifiedName~MobaMotionRebuildBoundaryTests"
+          "filter": "FullyQualifiedName~MobaGeneratedComponentRollbackContractTests|FullyQualifiedName~MobaResourceComponentRecoveryTests|FullyQualifiedName~MobaRecordedInputReplayTests|FullyQualifiedName~MobaEntitasRollbackTests|FullyQualifiedName~MobaSkillLifecycleRollbackPreparationTests|FullyQualifiedName~MobaCastRetentionRollbackTests|FullyQualifiedName~MobaRollbackSnapshotSemanticPreflightTests|FullyQualifiedName~MobaDeterministicCheckpointTests|FullyQualifiedName~MobaLogicWorldStateImportSmokeTests|FullyQualifiedName~MobaProjectileAreaMotionCompositionTests|FullyQualifiedName~BehaviorRecoveryTests|FullyQualifiedName~MobaBrainRollbackProviderTests|FullyQualifiedName~MobaBrainFrameReplayTests|FullyQualifiedName~MobaBrainDecisionDriverRegistryTests|FullyQualifiedName~MobaEntityRollbackBrainLifecycleTests|FullyQualifiedName~MobaPathFollowingStateTests|FullyQualifiedName~MobaPathFollowingSystemStateTests|FullyQualifiedName~MobaMotionRuntimeDependencyTests|FullyQualifiedName~MobaMotionRebuildBoundaryTests|FullyQualifiedName~MobaSettledPredictionReplayTests|FullyQualifiedName~MobaGmInputTests|FullyQualifiedName~Gm_recipe_binds|FullyQualifiedName~MobaActorDespawnCleanupOrderTests"
         },
         {
           "name": "Attribute silent evaluation contracts",
@@ -2027,7 +2027,7 @@
       "name": "moba-smoke",
       "level": "P1",
       "owner": "MOBA Multiplayer",
-      "description": "MOBA two-client TCP Gateway smoke: login, create room, join, pick hero, ready, begin loading, start battle, submit inputs, validate aggregated authoritative frame with both player inputs.",
+      "description": "MOBA two-player TCP Gateway smoke: login, room lifecycle, V2 settled authoritative inputs, cold catch-up, rebind and stale-binding rejection. Both players share one scenario process.",
       "scope": [
         "moba",
         "multiplayer",
@@ -2063,7 +2063,7 @@
       "name": "moba-multiprocess",
       "level": "P2",
       "owner": "MOBA Multiplayer",
-      "description": "MOBA host-only silo lifecycle + port isolation smoke. Currently runs the host-only silo as an independent process alongside the standard smoke to verify process isolation. Future expansion: true multi-client-per-process orchestration (requires MobaSmoke --client-only mode).",
+      "description": "Independent Orleans silo/Gateway and client-only scenario processes over real TCP. Validates V2 settled frames, catch-up and rebind. Both players share the scenario process; prediction and live network controls are opt-in script parameters, not enabled by this gate.",
       "scope": [
         "moba",
         "multiprocess",

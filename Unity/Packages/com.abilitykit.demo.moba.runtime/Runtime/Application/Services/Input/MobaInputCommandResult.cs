@@ -35,6 +35,10 @@ namespace AbilityKit.Demo.Moba.Services
         PredictionIdentityRejected = 15,
         InputSequenceRejected = 16,
         InterruptEpochRejected = 17,
+        /// <summary>
+        /// 命令格式合法，但当前领域状态不允许执行可选调试操作。
+        /// </summary>
+        GmOperationRejected = 18,
     }
 
     public readonly struct MobaInputCommandResult
@@ -78,6 +82,7 @@ namespace AbilityKit.Demo.Moba.Services
                 case MobaInputCommandFailureCode.InterruptEpochRejected:
                 case MobaInputCommandFailureCode.PayloadInvalid:
                 case MobaInputCommandFailureCode.PayloadMissing:
+                case MobaInputCommandFailureCode.GmOperationRejected:
                     return MobaFrameInputDisposition.Rejected;
                 default:
                     return MobaFrameInputDisposition.Unknown;

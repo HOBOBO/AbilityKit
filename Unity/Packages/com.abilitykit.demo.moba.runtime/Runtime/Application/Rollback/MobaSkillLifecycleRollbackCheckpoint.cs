@@ -15,7 +15,7 @@ namespace AbilityKit.Demo.Moba.Rollback
     internal sealed class MobaSkillLifecycleCheckpoint
     {
         public const string FormatName = "moba-skill-lifecycle";
-        public const int CurrentVersion = 11;
+        public const int CurrentVersion = 12;
         [JsonProperty(Required = Required.Always)] public string Format;
         [JsonProperty(Required = Required.Always)] public int Version;
         [JsonProperty(Required = Required.Always)] public int Frame;

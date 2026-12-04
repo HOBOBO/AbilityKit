@@ -24,6 +24,14 @@ namespace AbilityKit.Demo.Moba.Services
             Add(new MobaActorDespawnSnapshotEntry(actorId, reason));
         }
 
+        /// <summary>
+        /// 只读复制尚未输出的删除记录，不消费快照或改变帧门禁。
+        /// </summary>
+        public int CopyPendingTo(System.Collections.Generic.IList<MobaActorDespawnSnapshotEntry> destination)
+        {
+            return PeekTo(destination);
+        }
+
         protected override bool CanEmit(FrameIndex frame)
         {
             return _phase.InGame;

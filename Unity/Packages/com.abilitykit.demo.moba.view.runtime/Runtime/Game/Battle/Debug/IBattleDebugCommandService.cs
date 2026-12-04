@@ -5,6 +5,14 @@ namespace AbilityKit.Game.Flow
 {
     internal interface IBattleDebugCommandService
     {
+        /// <summary>
+        /// 经正式输入提交可选位置请求。
+        /// </summary>
+        bool TrySetPosition(AbilityKit.Core.Mathematics.Vec3 position, out string message);
+        /// <summary>
+        /// 经正式输入提交可选资源请求，使用 Q32.32 原始值。
+        /// </summary>
+        bool TrySetResource(AbilityKit.Protocol.Moba.MobaGmResource resource, long raw, out string message);
         bool TrySwitchControl(out string message);
 
         bool TrySetControlPlayer(PlayerId playerId, out string message);

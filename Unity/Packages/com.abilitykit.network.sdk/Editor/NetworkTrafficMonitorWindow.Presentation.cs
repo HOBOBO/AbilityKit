@@ -25,6 +25,8 @@ namespace AbilityKit.Network.Sdk.Editor
         private const long BucketTicks = TimelineSeconds * TimeSpan.TicksPerSecond / BucketCount;
         private static readonly int SplitControlHint = "AbilityKit.NetworkTraffic.SplitControl".GetHashCode();
         private static readonly string[] TimelineModes = { "按包数", "按字节" };
+        private static readonly Color UnmappedColor = new Color(0.76f, 0.21f, 0.22f);
+        private static readonly Color AttentionColor = new Color(0.65f, 0.38f, 0.07f);
 
         private readonly TrafficBucket[] _timeline = new TrafficBucket[BucketCount];
         private bool _showTimeline = true;
@@ -45,6 +47,8 @@ namespace AbilityKit.Network.Sdk.Editor
             public long ReceivedBytes;
             public int NextSentIndex;
             public int NextReceivedIndex;
+            public int Unmapped;
+            public int Ambiguous;
         }
 
         private float TrafficListWidth => Mathf.Clamp(position.width * _split, 310f, Mathf.Max(310f, position.width - 335f));
@@ -131,6 +135,7 @@ namespace AbilityKit.Network.Sdk.Editor
             _search = _roleFilter = string.Empty;
             _protocolFilter = null;
             _connectionScope = null;
+            _packetFilter = null;
             _favoritesOnly = false;
             _directionFilter = DirectionFilter.All;
         }
@@ -185,10 +190,13 @@ namespace AbilityKit.Network.Sdk.Editor
 
             for (var index = 0; index < _visible.Count; index++)
             {
-                var packet = _visible[index].Traffic;
+                var row = _visible[index];
+                var packet = row.Traffic;
                 var bucketIndex = GetTimelineBucket(packet.TimestampUtc.UtcDateTime.Ticks);
                 if (bucketIndex < 0) continue;
                 ref var bucket = ref _timeline[bucketIndex];
+                if (row.IsAmbiguous) bucket.Ambiguous++;
+                else if (!row.IsKnown) bucket.Unmapped++;
                 if (packet.Direction == NetworkTrafficDirection.Outbound)
                 {
                     bucket.Sent++;
@@ -223,7 +231,7 @@ namespace AbilityKit.Network.Sdk.Editor
             _timelineMode = GUILayout.Toolbar(_timelineMode, TimelineModes, EditorStyles.miniButton, GUILayout.Width(112f));
             EditorGUILayout.EndHorizontal();
 
-            var plot = GUILayoutUtility.GetRect(0f, 48f, GUILayout.ExpandWidth(true));
+            var plot = GUILayoutUtility.GetRect(0f, 58f, GUILayout.ExpandWidth(true));
             var step = plot.width / BucketCount;
             var peak = _timelineMode == 0 ? _peakPackets : _peakBytes;
             var selectedBucket = _selectedIndex >= 0 && _selectedTraffic != null
@@ -239,15 +247,21 @@ namespace AbilityKit.Network.Sdk.Editor
                 {
                     if (index == selectedBucket || column.Contains(Event.current.mousePosition))
                         EditorGUI.DrawRect(column, new Color(0.55f, 0.63f, 0.77f, index == selectedBucket ? 0.3f : 0.14f));
-                    DrawTimelineBar(column, false, _timelineMode == 0 ? bucket.Sent : bucket.SentBytes, peak, bucket.Sent > 0);
-                    DrawTimelineBar(column, true, _timelineMode == 0 ? bucket.Received : bucket.ReceivedBytes, peak, bucket.Received > 0);
+                    var bars = new Rect(column.x, column.y + 8f, column.width, column.height - 8f);
+                    DrawTimelineBar(bars, false, _timelineMode == 0 ? bucket.Sent : bucket.SentBytes, peak, bucket.Sent > 0);
+                    DrawTimelineBar(bars, true, _timelineMode == 0 ? bucket.Received : bucket.ReceivedBytes, peak, bucket.Received > 0);
+                    if (bucket.Unmapped > 0)
+                        EditorGUI.DrawRect(new Rect(column.x + 1f, column.y + 1f, Mathf.Max(0f, column.width - 2f), 3f), UnmappedColor);
+                    if (bucket.Ambiguous > 0)
+                        EditorGUI.DrawRect(new Rect(column.x + 1f, column.y + 5f, Mathf.Max(0f, column.width - 2f), 2f), AttentionColor);
                 }
                 if (bucket.Sent == 0 && bucket.Received == 0) continue;
                 if (Event.current.type == EventType.Repaint && column.Contains(Event.current.mousePosition))
                 {
                     var stamp = new DateTime(_timelineStart + index * BucketTicks, DateTimeKind.Utc).ToLocalTime();
                     GUI.Label(column, new GUIContent(string.Empty, $"{stamp:HH:mm:ss.fff} 起 · 1.5 秒\n" +
-                        $"发送 {bucket.Sent} 包 · {FormatBytes(bucket.SentBytes)}\n接收 {bucket.Received} 包 · {FormatBytes(bucket.ReceivedBytes)}\n点击查看对应方向的最后一条记录"));
+                        $"发送 {bucket.Sent} 包 · {FormatBytes(bucket.SentBytes)}\n接收 {bucket.Received} 包 · {FormatBytes(bucket.ReceivedBytes)}\n" +
+                        $"未匹配 {bucket.Unmapped} 包 · 匹配多义 {bucket.Ambiguous} 包\n点击查看对应方向的最后一条记录"));
                 }
                 EditorGUIUtility.AddCursorRect(column, MouseCursor.Link);
                 if (Event.current.type != EventType.MouseDown || Event.current.button != 0 || !column.Contains(Event.current.mousePosition)) continue;
@@ -265,7 +279,14 @@ namespace AbilityKit.Network.Sdk.Editor
             GUILayout.FlexibleSpace();
             GUILayout.Label(new DateTime(_timelineEnd, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss"), _mutedStyle);
             EditorGUILayout.EndHorizontal();
+            GUILayout.Label("顶部红线：未匹配 · 黄线：匹配多义（均不代表丢包）", _mutedStyle);
             EditorGUILayout.EndVertical();
+        }
+
+        private void DrawStatusBadge(Rect rect, string text, Color color, string tooltip)
+        {
+            if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(rect, color);
+            GUI.Label(rect, new GUIContent(text, tooltip), _directionStyle);
         }
 
         private static void DrawTimelineBar(Rect column, bool received, long value, long peak, bool hasPackets)

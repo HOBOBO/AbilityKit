@@ -102,8 +102,11 @@ namespace AbilityKit.Demo.Moba.Systems
                 "MobaAuthorityFrameService or IFrameTime",
                 $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
 
-            if (_authority != null) return _authority.PredictedFrame.Value;
-            return _time.Frame.Value;
+            /*
+             * 取消请求按正在执行的世界帧生效；结算驱动的进度可能尚未提交。
+             */
+            if (_time != null) return _time.Frame.Value;
+            return _authority.PredictedFrame.Value;
         }
 
         private void ReportException(Exception ex, string operation, int actorId = 0, int skillId = 0)

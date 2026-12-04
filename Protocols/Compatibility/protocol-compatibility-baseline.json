@@ -6,7 +6,7 @@
       "catalogId": "abilitykit.moba.battle",
       "projectId": "abilitykit.moba",
       "domain": "battle",
-      "revision": 6,
+      "revision": 7,
       "defaultCodec": "memorypack",
       "messages": [
         {
@@ -388,6 +388,32 @@
           "minimumSchemaVersion": 1,
           "maximumSchemaVersion": 1,
           "maximumPayloadBytes": 4194304,
+          "captureSampleRate": 0.25
+        },
+        {
+          "id": "state-sync-player-baseline.push",
+          "opCode": 4022,
+          "direction": "s2c",
+          "kind": "push",
+          "payloadType": "AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselinePayload",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 4194304,
+          "captureSampleRate": 0.25
+        },
+        {
+          "id": "skill-recovery.push",
+          "opCode": 4023,
+          "direction": "s2c",
+          "kind": "push",
+          "payloadType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 524288,
           "captureSampleRate": 0.25
         }
       ]
@@ -819,6 +845,36 @@
           "direction": "s2c",
           "kind": "response",
           "payloadType": "AbilityKit.Protocol.Room.WireRequestFullStateSyncRes",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 1048576,
+          "captureSampleRate": 1
+        },
+        {
+          "id": "subscribe-state-sync-movement-proof.request",
+          "opCode": 126,
+          "direction": "c2s",
+          "kind": "request",
+          "payloadType": "AbilityKit.Protocol.Room.WireSubscribeScopedStateSyncReq",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "response": "subscribe-state-sync-movement-proof.response",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 1048576,
+          "captureSampleRate": 1,
+          "sensitiveFields": [
+            "sessionToken"
+          ]
+        },
+        {
+          "id": "subscribe-state-sync-movement-proof.response",
+          "opCode": 126,
+          "direction": "s2c",
+          "kind": "response",
+          "payloadType": "AbilityKit.Protocol.Room.WireSubscribeStateSyncRes",
           "codec": "memorypack",
           "reliability": "reliable",
           "minimumSchemaVersion": 1,
@@ -3846,6 +3902,1738 @@
       "reservedIds": []
     },
     {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCast",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "runtimeId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "rootContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "retainId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "childId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "childContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "generation",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "skillId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "baseSkillId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "skillSlot",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "skillLevel",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "championLevel",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 11,
+          "name": "sequence",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 12,
+          "name": "casterActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 13,
+          "name": "targetActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 14,
+          "name": "stage",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 15,
+          "name": "endReason",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 16,
+          "name": "childKind",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 17,
+          "name": "childConfigId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 18,
+          "name": "aimX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 19,
+          "name": "aimY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 20,
+          "name": "aimZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 21,
+          "name": "directionX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 22,
+          "name": "directionY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 23,
+          "name": "directionZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 24,
+          "name": "pipelineEnded",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 25,
+          "name": "isEnding",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 26,
+          "name": "isEnded",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 27,
+          "name": "intBlackboard",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryIntBlackboard",
+          "isArray": true,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryContext",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "contextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "parentContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "rootContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "ownerContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "kind",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "configId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "sourceActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "targetActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "createdFrame",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "endedFrame",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "endReason",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 11,
+          "name": "isEnded",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 12,
+          "name": "triggerId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 13,
+          "name": "originKind",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 14,
+          "name": "originConfigId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 15,
+          "name": "castFlowId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 16,
+          "name": "combatFlags",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryIntBlackboard",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "keyId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "name",
+          "scalarType": "string",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "scope",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "flags",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "ownerModuleId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "scopeOwnerId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "value",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "isSnapshotCaptured",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryLink",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "projectileId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "actorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "entityVersion",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "team",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "modelId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "ownerCollider",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "projectileCollider",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "sourceContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "sourceRootContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "sourceOwnerContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "origin",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryOrigin",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 11,
+          "name": "pose",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPose",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotion",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "positionX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "positionY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "positionZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "velocityX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "velocityY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "velocityZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "forwardX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "forwardY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "forwardZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "time",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "desiredX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 11,
+          "name": "desiredY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 12,
+          "name": "desiredZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 13,
+          "name": "appliedX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 14,
+          "name": "appliedY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 15,
+          "name": "appliedZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 16,
+          "name": "newVelocityX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 17,
+          "name": "newVelocityY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 18,
+          "name": "newVelocityZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 19,
+          "name": "newForwardX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 20,
+          "name": "newForwardY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 21,
+          "name": "newForwardZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 22,
+          "name": "policy",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPolicy",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 23,
+          "name": "hasIdleLocomotion",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 24,
+          "name": "idleSpeed",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 25,
+          "name": "idlePriority",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 26,
+          "name": "idleInputSpace",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 27,
+          "name": "hasZeroMoveInput",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryOrigin",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "sourceActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "targetActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "immediateKind",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "immediateConfigId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "immediateContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "parentContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "rootContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "ownerContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "runtimeId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "runtimeRootContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "runtimeGeneration",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "version",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "tick",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "mask",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "nextActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "nextGeneration",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "nextSourceId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "nextProjectileId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "nextFilterKey",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "ownerColliderId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "nextContextId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "nextRuntimeId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 11,
+          "name": "nextRetainId",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 12,
+          "name": "fingerprint",
+          "scalarType": "string",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 13,
+          "name": "colliderActorOrder",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 14,
+          "name": "roles",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRole",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 15,
+          "name": "contexts",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryContext",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 16,
+          "name": "casts",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCast",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 17,
+          "name": "projectiles",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryProjectile",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 18,
+          "name": "retiredLinks",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRetiredLink",
+          "isArray": true,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPhysics",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "id",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "ownerId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "positionX",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "positionY",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "positionZ",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "directionX",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "directionY",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "directionZ",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "speedRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "lifetimeFramesLeft",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "distanceLeftRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 11,
+          "name": "collisionLayerMask",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 12,
+          "name": "ignoreCollider",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 13,
+          "name": "hitsRemaining",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 14,
+          "name": "hitPolicyParam",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 15,
+          "name": "tickIntervalFrames",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 16,
+          "name": "nextTickFrame",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 17,
+          "name": "templateId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 18,
+          "name": "rootActorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 19,
+          "name": "spawnFrame",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 20,
+          "name": "returnAfterFrames",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 21,
+          "name": "returnSpeedRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 22,
+          "name": "returnStopDistanceRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 23,
+          "name": "patternSlotIndex",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 24,
+          "name": "patternSlotCount",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 25,
+          "name": "halfExtentsX",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 26,
+          "name": "halfExtentsY",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 27,
+          "name": "halfExtentsZ",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 28,
+          "name": "trackingArcHeightRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 29,
+          "name": "trackingArcDurationRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 30,
+          "name": "trackingArcElapsedRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 31,
+          "name": "trackingArcStartYRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 32,
+          "name": "trackingArcEndYRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 33,
+          "name": "trackingArcDurationConfigured",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 34,
+          "name": "bounceSearchRadiusRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 35,
+          "name": "trackingArcHeightPerUnitRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 36,
+          "name": "trackingArcBaseHeightRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 37,
+          "name": "hitFilterKey",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 38,
+          "name": "hitCooldownFrames",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 39,
+          "name": "lastHitCollider",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 40,
+          "name": "lastHitAllowedFrame",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 41,
+          "name": "spawnPositionX",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 42,
+          "name": "spawnPositionY",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 43,
+          "name": "spawnPositionZ",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 44,
+          "name": "distanceTravelledRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 45,
+          "name": "elapsedSecondsRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 46,
+          "name": "hitIdentityPolicy",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPolicy",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "group",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "suppressed",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": true,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPose",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "x",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "y",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "z",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "rotationX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "rotationY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "rotationZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "rotationW",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "scaleX",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "scaleY",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "scaleZ",
+          "scalarType": "float",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryProjectile",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "physics",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPhysics",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "link",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryLink",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRetiredLink",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "projectileId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "actorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRole",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "actorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "entityVersion",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "hpRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "manaRaw",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "pose",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPose",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "motion",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotion",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "slots",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoverySlot",
+          "isArray": true,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoverySlot",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "slot",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "skillId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "level",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "durationMs",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "endMs",
+          "scalarType": "int64",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "initialized",
+          "scalarType": "bool",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
       "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillStateSnapshotEntry",
       "projectId": "abilitykit.moba",
       "memoryPackMode": "sequential",
@@ -4112,6 +5900,162 @@
           "scalarType": "bytes",
           "typeName": "",
           "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselinePayload",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "version",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "projectionOpCode",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "projectionSchemaVersion",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "projection",
+          "scalarType": "bytes",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "players",
+          "scalarType": "",
+          "typeName": "AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBinding",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "skills",
+          "scalarType": "bytes",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        }
+      ],
+      "reservedIds": []
+    },
+    {
+      "qualifiedType": "AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBinding",
+      "projectId": "abilitykit.moba",
+      "memoryPackMode": "sequential",
+      "declarationKind": "struct",
+      "memberStyle": "field",
+      "fields": [
+        {
+          "id": 0,
+          "name": "playerId",
+          "scalarType": "string",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 1,
+          "name": "actorId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 2,
+          "name": "entityVersion",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 3,
+          "name": "teamId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 4,
+          "name": "heroId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 5,
+          "name": "attributeTemplateId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 6,
+          "name": "level",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 7,
+          "name": "basicAttackSkillId",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 8,
+          "name": "basicAttackSlot",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": false,
+          "isOptional": false
+        },
+        {
+          "id": 9,
+          "name": "slots",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": true,
+          "isOptional": false
+        },
+        {
+          "id": 10,
+          "name": "skillIds",
+          "scalarType": "int32",
+          "typeName": "",
+          "isArray": true,
           "isOptional": false
         }
       ],

@@ -52,22 +52,36 @@ namespace AbilityKit.Game.Flow
 
             var transport = _transportFactory.CreateGatewayRemoteTransport(
                 plan, playerId, roomId, callbackDispatcher, ioDispatcher, settledFrames);
+            var attached = false;
             try
             {
                 if (transport is NetworkTransport networkTransport)
                 {
-                    _networkCondition.Attach(networkTransport.Connection);
+#if UNITY_EDITOR
+                    attached = _networkCondition.AttachForDiagnostics(networkTransport.Connection, $"MOBA 战斗 · 玩家 {playerId}");
+#else
+                    attached = _networkCondition.Attach(networkTransport.Connection);
+#endif
                     _inputDiagnostics.Bind(networkTransport, plan.World.WorldId);
                 }
 
             }
             catch
             {
+                if (attached) _networkCondition.Detach();
                 (transport as IDisposable)?.Dispose();
                 throw;
             }
 
-            return _sessionRegistry.Start(options, remoteTransport: transport);
+            try
+            {
+                return _sessionRegistry.Start(options, remoteTransport: transport);
+            }
+            catch
+            {
+                if (attached) _networkCondition.Detach();
+                throw;
+            }
         }
     }
 }

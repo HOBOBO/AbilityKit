@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using AbilityKit.Ability.Host;
@@ -277,6 +278,8 @@ namespace AbilityKit.Network.Battle
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
                     var payload = _options.SerializeSubmitInput.Invoke(current);
+                    var retryLeadResolver = attempt == 0 ? _options.ResolveSubmitInputRetryFrameLead : null;
+                    var sentTimestamp = retryLeadResolver != null ? Stopwatch.GetTimestamp() : 0L;
                     var responsePayload = await _sdkClient.SendRawRequestAsync(
                         _options.OpSubmitInput,
                         payload,
@@ -301,7 +304,9 @@ namespace AbilityKit.Network.Battle
                         return response;
                     }
 
-                    var retryFrame = response.ServerFrame + Math.Max(1, _options.SubmitInputRetryFrameLead);
+                    var retryLead = retryLeadResolver == null ? _options.SubmitInputRetryFrameLead :
+                        retryLeadResolver(response, TimeSpan.FromSeconds((Stopwatch.GetTimestamp() - sentTimestamp) / (double)Stopwatch.Frequency));
+                    var retryFrame = (int)Math.Min(int.MaxValue, (long)response.ServerFrame + Math.Max(1, retryLead));
                     current = _options.RewriteSubmitInputFrame.Invoke(current, retryFrame);
                     Log.Warning(
                         $"[NetworkTransport] Retrying stale input. retryFrame={retryFrame} " +

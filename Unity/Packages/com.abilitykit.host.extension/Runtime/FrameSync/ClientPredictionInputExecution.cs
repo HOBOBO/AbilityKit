@@ -90,14 +90,17 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             }
         }
 
-        internal static void SchedulePrediction(ClientPredictionWorldContext ctx, ClientPredictionDriverState state, FrameIndex next, PlayerInputCommand[] predictedInputs, float deltaTime)
+        internal static void SchedulePrediction(ClientPredictionWorldContext ctx, ClientPredictionDriverState state, FrameIndex next, PlayerInputCommand[] predictedInputs, float deltaTime,
+            PlayerInputCommand[] previouslyExecutedInputs = null)
         {
             AlignFrameTime(ctx.Bindings.FrameTime, next, deltaTime);
             if (ctx.Bindings.SettledInputSink != null)
             {
                 try
                 {
-                    predictedInputs = ctx.Bindings.SettledInputSink.ExecutePredictedInputs(next, predictedInputs);
+                    predictedInputs = previouslyExecutedInputs != null && ctx.Bindings.SettledInputSink is IWorldPredictedInputReplaySink replay
+                        ? replay.ExecutePredictedReplay(next, predictedInputs, previouslyExecutedInputs)
+                        : ctx.Bindings.SettledInputSink.ExecutePredictedInputs(next, predictedInputs);
                 }
                 catch (Exception exception)
                 {

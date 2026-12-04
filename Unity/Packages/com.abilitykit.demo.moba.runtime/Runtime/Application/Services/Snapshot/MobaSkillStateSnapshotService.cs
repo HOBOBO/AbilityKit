@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.World.DI;
@@ -64,7 +65,7 @@ namespace AbilityKit.Demo.Moba.Services
             }
             _lastFrame = frame;
 
-            BuildEntries();
+            BuildEntries(null);
             if (_entries.Count == 0)
             {
                 snapshot = default;
@@ -82,7 +83,16 @@ namespace AbilityKit.Demo.Moba.Services
             _lastFrame = new FrameIndex(-999999);
         }
 
-        private void BuildEntries()
+        /// <summary>
+        /// 重复捕获同一时点的完整只读投影；不消费发射帧游标，不刷新权威经济状态。
+        /// </summary>
+        public MobaSkillStateSnapshotEntry[] CaptureEntries(ISet<int> actorIds = null)
+        {
+            BuildEntries(actorIds);
+            return _entries.ToArrayClearAndTrim();
+        }
+
+        private void BuildEntries(ISet<int> actorIds)
         {
             _entries.Clear();
             var nowMs = MobaSkillRuntimeAccess.GetCurrentTimeMs(_time);
@@ -90,6 +100,7 @@ namespace AbilityKit.Demo.Moba.Services
             // 按 ActorId 定序：快照条目顺序跨端必须一致（字典序不保证）。
             foreach (var actorId in _registry.CopyActorIdsInOrder())
             {
+                if (actorIds != null && !actorIds.Contains(actorId)) continue;
                 if (!_registry.TryGetRegistered(actorId, out var actor) || actor == null || !actor.hasSkillLoadout) continue;
 
                 var activeSkills = actor.skillLoadout.ActiveSkills;
@@ -105,12 +116,12 @@ namespace AbilityKit.Demo.Moba.Services
                             actorId, slot, runtime.SkillId, _characterParameters).EffectiveSkillId
                         ?? runtime.SkillId;
 
-                    MobaSkillEconomyService.RefreshCharges(runtime, nowMs);
+                    MobaSkillEconomyService.ReadCharges(runtime, nowMs, out var currentCharges, out var nextRecovery);
 
                     var sharedEndTimeMs = _economy.GetCooldownGroupEndTimeMs(actorId, runtime.CooldownGroupId);
                     var globalEndTimeMs = runtime.IgnoreGlobalCooldown ? 0L : _economy.GetGlobalCooldownEndTimeMs(actorId);
-                    var chargeEndTimeMs = runtime.MaxCharges > 1 && runtime.CurrentCharges <= 0
-                        ? runtime.NextChargeRecoveryTimeMs
+                    var chargeEndTimeMs = runtime.MaxCharges > 1 && currentCharges <= 0
+                        ? nextRecovery
                         : 0L;
                     var independentRecast = _loadout?.IsIndependentRecastReady(actorId, slot, effectiveSkillId) == true;
                     var effectiveEndTimeMs = Math.Max(independentRecast ? 0L : runtime.CooldownEndTimeMs,
@@ -121,7 +132,7 @@ namespace AbilityKit.Demo.Moba.Services
                     var totalMs = isCoolingDown ? Math.Max(slotDurationMs, remainingMs) : Math.Max(0, slotDurationMs);
                     var sharedRemainingMs = ClampToInt(sharedEndTimeMs - nowMs);
                     var globalRemainingMs = ClampToInt(globalEndTimeMs - nowMs);
-                    var chargeRecoveryRemainingMs = ClampToInt(runtime.NextChargeRecoveryTimeMs - nowMs);
+                    var chargeRecoveryRemainingMs = ClampToInt(nextRecovery - nowMs);
                     ResolveCastingState(actorId, slot, runtime.SkillId,
                         out var castingState, out var castElapsedMs, out var castTotalMs,
                         out var castTier, out var castMaxTier);
@@ -138,7 +149,7 @@ namespace AbilityKit.Demo.Moba.Services
                         Availability = isCoolingDown ? MobaSkillAvailabilityState.CoolingDown : MobaSkillAvailabilityState.Available,
                         DisableReason = 0,
                         MaxCharges = Math.Max(1, runtime.MaxCharges),
-                        CurrentCharges = Math.Max(0, runtime.CurrentCharges),
+                        CurrentCharges = Math.Max(0, currentCharges),
                         ChargeRecoveryRemainingMs = chargeRecoveryRemainingMs,
                         SharedCooldownRemainingMs = sharedRemainingMs,
                         GlobalCooldownRemainingMs = globalRemainingMs,

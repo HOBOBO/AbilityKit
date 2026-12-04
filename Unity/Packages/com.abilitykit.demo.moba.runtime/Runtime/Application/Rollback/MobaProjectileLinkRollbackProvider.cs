@@ -66,36 +66,30 @@ namespace AbilityKit.Demo.Moba.Rollback
                 context.RequirePayload(ProjectileRollbackProvider.DefaultKey).ToArray());
             var actorIds = MobaEntitasEntityRollbackProvider.ReadSnapshotActorIds(
                 context.RequirePayload(MobaEntitasEntityRollbackProvider.DefaultKey).ToArray());
-            var components = MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
-                context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value);
+            var components = MobaEntitasComponentRollbackProvider.IndexActorSummaries(
+                MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
+                    context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value));
+            var launchers = new Dictionary<int, MobaProjectileLauncherLinkRollbackEntry>();
+            foreach (var launcher in state.Launchers) launchers.Add(launcher.ActorId, launcher);
             var schedules = ProjectileRollbackProvider.ReadScheduleSnapshot(
                 context.RequirePayload(ProjectileRollbackProvider.DefaultKey).ToArray(), context.Frame);
             var scheduledLaunchers = new HashSet<int>();
             foreach (var schedule in schedules)
             {
                 Require(scheduledLaunchers.Add(schedule.LauncherActorId), "Multiple active schedules reference one MOBA launcher.");
-                var matched = false;
-                foreach (var component in components)
-                    if (component.ActorId == schedule.LauncherActorId && component.HasProjectileLauncher)
-                    {
-                        Require(component.ScheduleId == schedule.Id && component.LauncherProjectileId == schedule.TemplateId &&
-                            component.LauncherRootActorId == schedule.RootActorId &&
-                            Math.Max(0, component.LauncherIntervalFrames) == schedule.IntervalFrames,
-                            "Active schedule does not match target-frame Launcher fields.");
-                        MobaProjectileSchedulePatternResolver.ValidateLauncher(in schedule.Pattern, component.LauncherId);
-                        matched = true;
-                    }
-                Require(matched && actorIds.Contains(schedule.LauncherActorId), "Active schedule has no target-frame Launcher actor.");
-                matched = false;
-                foreach (var launcher in state.Launchers)
-                    if (launcher.ActorId == schedule.LauncherActorId)
-                    {
-                        Require(launcher.Source.SourceActorId == schedule.RootActorId &&
-                            launcher.Source.ProjectileConfigId == schedule.TemplateId,
-                            "Active schedule does not match its source relationship.");
-                        matched = true;
-                    }
-                Require(matched, "Active schedule has no target-frame Launcher source relationship.");
+                Require(components.TryGetValue(schedule.LauncherActorId, out var component) &&
+                    component.HasProjectileLauncher && actorIds.Contains(schedule.LauncherActorId),
+                    "Active schedule has no target-frame Launcher actor.");
+                Require(component.ScheduleId == schedule.Id && component.LauncherProjectileId == schedule.TemplateId &&
+                    component.LauncherRootActorId == schedule.RootActorId &&
+                    Math.Max(0, component.LauncherIntervalFrames) == schedule.IntervalFrames,
+                    "Active schedule does not match target-frame Launcher fields.");
+                MobaProjectileSchedulePatternResolver.ValidateLauncher(in schedule.Pattern, component.LauncherId);
+                Require(launchers.TryGetValue(schedule.LauncherActorId, out var launcher),
+                    "Active schedule has no target-frame Launcher source relationship.");
+                Require(launcher.Source.SourceActorId == schedule.RootActorId &&
+                    launcher.Source.ProjectileConfigId == schedule.TemplateId,
+                    "Active schedule does not match its source relationship.");
             }
             var lifecycle = MobaSkillLifecycleSnapshotIndex.Read(context.Frame,
                 context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).ToArray());
@@ -104,7 +98,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             {
                 Require(actorIds.Contains(entry.ActorId), "Projectile relation actor is missing from the target actor roster.");
                 Require(projectileIds.Contains(entry.ProjectileId), "Projectile relation references a missing target-frame physical projectile.");
-                Require(HasFlyingProjectile(components, entry.ActorId), "Projectile relation actor is missing the FlyingProjectile component in the target frame.");
+                Require(components.TryGetValue(entry.ActorId, out var projectileComponent) && projectileComponent.HasFlyingProjectile, "Projectile relation actor is missing the FlyingProjectile component in the target frame.");
                 lifecycle.RequireSource(MobaExecutionKind.ProjectileLaunch, entry.Source.SourceActorId,
                     entry.Source.ProjectileConfigId, entry.Source.SourceContextId, entry.Source.RootContextId);
                 var retain = entry.Retain;
@@ -113,30 +107,15 @@ namespace AbilityKit.Demo.Moba.Rollback
             foreach (var entry in state.Launchers)
             {
                 Require(actorIds.Contains(entry.ActorId), "Projectile launcher actor is missing from the target actor roster.");
-                var launcherId = ReadLauncherId(components, entry.ActorId, entry.Source.ProjectileConfigId);
-                Require(launcherId > 0, "Projectile launcher actor is missing or has a mismatched ProjectileLauncher component in the target frame.");
+                Require(components.TryGetValue(entry.ActorId, out var launcherComponent) && launcherComponent.HasProjectileLauncher &&
+                    launcherComponent.LauncherProjectileId == entry.Source.ProjectileConfigId && launcherComponent.LauncherId > 0, "Projectile launcher actor is missing or has a mismatched ProjectileLauncher component in the target frame.");
                 lifecycle.RequireSource(MobaExecutionKind.ProjectileLaunch, entry.Source.SourceActorId,
                     entry.Source.ProjectileConfigId, entry.Source.SourceContextId, entry.Source.RootContextId);
                 var retain = entry.Retain;
-                Require(!retain.IsValid || retain.Child.ConfigId == launcherId,
+                Require(!retain.IsValid || retain.Child.ConfigId == launcherComponent.LauncherId,
                     "Projectile launcher retain references a different launcher template.");
                 lifecycle.RequireRetain(in retain);
             }
-        }
-
-        private static bool HasFlyingProjectile(MobaEntitasComponentSnapshotSummary[] summaries, int actorId)
-        {
-            foreach (var summary in summaries)
-                if (summary.ActorId == actorId) return summary.HasFlyingProjectile;
-            return false;
-        }
-
-        private static int ReadLauncherId(MobaEntitasComponentSnapshotSummary[] summaries, int actorId, int projectileConfigId)
-        {
-            foreach (var summary in summaries)
-                if (summary.ActorId == actorId && summary.HasProjectileLauncher &&
-                    summary.LauncherProjectileId == projectileConfigId) return summary.LauncherId;
-            return 0;
         }
 
         private static void Require(bool condition, string message)
@@ -210,6 +189,12 @@ namespace AbilityKit.Demo.Moba.Rollback
         }
 
         internal static MobaProjectileLauncherLinkRollbackEntry[] ReadLauncherSnapshot(byte[] payload) => Read(payload).Launchers;
+
+        internal static MobaProjectileLinkRollbackState ReadLinkSnapshot(byte[] payload)
+        {
+            var state = Read(payload);
+            return new MobaProjectileLinkRollbackState(state.Projectiles, state.Retired, state.Launchers);
+        }
 
         private static State Read(byte[] payload)
         {

@@ -47,6 +47,11 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
             {
                 var e = entities[i];
                 if (e == null || !e.hasActorId || !e.hasProjectileLauncher) continue;
+                /*
+                 * 已提交的退场请求由确认清理系统消费。
+                 * 重复报告完成会逐帧抬高确认门限，使确认落后于预测时始终无法清理。
+                 */
+                if (e.hasActorDespawnRequest) continue;
 
                 var plc = e.projectileLauncher;
                 if (plc.ActiveBullets > 0) continue;

@@ -9,6 +9,28 @@ namespace AbilityKit.Attributes.Tests;
 public sealed class SilentAttributeEvaluationTests
 {
     [Fact]
+    public void Explicit_group_read_keeps_group_ownership_and_silences_all_notifications()
+    {
+        var registry = new TestRegistry();
+        var id = registry.Register(new AttributeDef("speed"));
+        var context = new AttributeContext { Registry = registry };
+        context.SetBase(id, 99);
+        var actual = context.GetOrCreateGroup("business");
+        actual.SetBase(id, 6);
+        var notices = 0;
+        actual.GetOrCreate(id).Changed += (_,_,_) => notices++;
+        actual.AttributeChanged += (_,_,_) => notices++;
+        context.AttributeChanged += (_,_,_,_) => notices++;
+        Assert.Equal(6, actual.GetValueSilently(id));
+        Assert.Equal(0, notices);
+        Assert.Equal(99, context.GetValueSilently(id));
+        Assert.Equal(0, notices);
+        actual.SetBase(id, 7);
+        Assert.Equal(7, actual.GetValue(id));
+        Assert.Equal(3, notices);
+    }
+
+    [Fact]
     public void Silent_read_updates_cache_with_modifiers_and_constraints_without_any_notifications()
     {
         var registry = new TestRegistry();

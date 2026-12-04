@@ -238,10 +238,22 @@ namespace AbilityKit.Demo.Moba.Services
         /// <summary>
         /// 只清除主动技能自身的冷却，不清理资源、事务、共享冷却或充能。
         /// </summary>
-        public int ResetLocalTrainingCooldowns(int actorId)
+        public int ResetLocalTrainingCooldowns(int actorId) => ResetOwnSkillCooldowns(actorId);
+
+        /// <summary>
+        /// 清除主动技能自身冷却。写入前核对完整技能配置，不修改充能、共享冷却或经济事务。
+        /// 角色存活及命令准入由调用端按领域场景校验。
+        /// </summary>
+        public int ResetOwnSkillCooldowns(int actorId)
         {
             if (!_actors.TryGetActorEntity(actorId, out var actor) || !actor.hasSkillLoadout ||
                 actor.skillLoadout.ActiveSkills == null) return 0;
+
+            foreach (var skill in actor.skillLoadout.ActiveSkills)
+            {
+                if (skill != null && (_trainingConfig == null ||
+                    !_trainingConfig.TryGetSkill(skill.SkillId, out var definition) || definition == null)) return 0;
+            }
 
             var count = 0;
             foreach (var skill in actor.skillLoadout.ActiveSkills)
@@ -1033,21 +1045,34 @@ namespace AbilityKit.Demo.Moba.Services
         public static void RefreshCharges(ActiveSkillRuntime skill, long nowMs)
         {
             if (skill == null || skill.MaxCharges <= 0) return;
-            skill.CurrentCharges = Math.Min(skill.MaxCharges, Math.Max(0, skill.CurrentCharges));
-            if (skill.CurrentCharges >= skill.MaxCharges)
+            ReadCharges(skill, nowMs, out var charges, out var nextRecovery);
+            skill.CurrentCharges = charges;
+            skill.NextChargeRecoveryTimeMs = nextRecovery;
+        }
+
+        /// <summary>
+        /// 只读计算当前充能投影，与正常刷新共用同一规则；捕获不推进权威计时器。
+        /// </summary>
+        public static void ReadCharges(ActiveSkillRuntime skill, long nowMs, out int charges, out long nextRecovery)
+        {
+            charges = skill == null ? 0 : skill.CurrentCharges;
+            nextRecovery = skill == null ? 0L : skill.NextChargeRecoveryTimeMs;
+            if (skill == null || skill.MaxCharges <= 0) return;
+            charges = Math.Min(skill.MaxCharges, Math.Max(0, charges));
+            if (charges >= skill.MaxCharges)
             {
-                skill.NextChargeRecoveryTimeMs = 0L;
+                nextRecovery = 0L;
                 return;
             }
             if (skill.ChargeRecoveryMs <= 0) return;
-            if (skill.NextChargeRecoveryTimeMs <= 0L) skill.NextChargeRecoveryTimeMs = nowMs + skill.ChargeRecoveryMs;
-            if (nowMs < skill.NextChargeRecoveryTimeMs) return;
+            if (nextRecovery <= 0L) nextRecovery = nowMs + skill.ChargeRecoveryMs;
+            if (nowMs < nextRecovery) return;
 
-            var recovered = 1L + (nowMs - skill.NextChargeRecoveryTimeMs) / skill.ChargeRecoveryMs;
-            skill.CurrentCharges = Math.Min(skill.MaxCharges, skill.CurrentCharges + (int)Math.Min(int.MaxValue, recovered));
-            skill.NextChargeRecoveryTimeMs = skill.CurrentCharges >= skill.MaxCharges
+            var recovered = 1L + (nowMs - nextRecovery) / skill.ChargeRecoveryMs;
+            charges = (int)Math.Min(skill.MaxCharges, (long)charges + recovered);
+            nextRecovery = charges >= skill.MaxCharges
                 ? 0L
-                : skill.NextChargeRecoveryTimeMs + recovered * skill.ChargeRecoveryMs;
+                : nextRecovery + recovered * skill.ChargeRecoveryMs;
         }
 
         private static int StableId(string value)

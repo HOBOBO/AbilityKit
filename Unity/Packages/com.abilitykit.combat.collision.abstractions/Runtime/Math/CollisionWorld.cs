@@ -180,7 +180,7 @@ namespace AbilityKit.Core.Mathematics
             out RaycastHit hit);
     }
 
-    public sealed class NaiveCollisionWorld : ICollisionWorld, IColliderBoundsSource, IOrientedBoxSweepCollisionWorld, ISphereSweepCollisionWorld, IShapeOverlapCollisionWorld, Combat.Collision.ICollisionLayerRelation
+    public sealed class NaiveCollisionWorld : ICollisionWorld, IColliderBoundsSource, IOrientedBoxSweepCollisionWorld, ISphereSweepCollisionWorld, IShapeOverlapCollisionWorld, Combat.Collision.ICollisionLayerRelation, ICollisionShapeSnapshotSource
     {
         private struct Entry
         {
@@ -192,6 +192,7 @@ namespace AbilityKit.Core.Mathematics
 
         private readonly List<Entry> _entries = new List<Entry>(64);
         private int _nextId = 1;
+        private readonly CollisionShapeRevisions _shapeRevisions = new CollisionShapeRevisions();
         private readonly Combat.Collision.CollisionLayerMatrix _layerMatrix;
 
         public NaiveCollisionWorld()
@@ -221,6 +222,7 @@ namespace AbilityKit.Core.Mathematics
         public ColliderId Add(in Transform3 transform, in ColliderShape localShape, int layerId)
         {
             var id = new ColliderId(_nextId++);
+            _shapeRevisions.Touch(layerId);
             _entries.Add(new Entry { Transform = transform, LocalShape = localShape, LayerId = layerId, Alive = true });
             return id;
         }
@@ -231,6 +233,7 @@ namespace AbilityKit.Core.Mathematics
             if (idx < 0 || idx >= _entries.Count) return false;
             var e = _entries[idx];
             if (!e.Alive) return false;
+            _shapeRevisions.Touch(e.LayerId);
             e.Alive = false;
             _entries[idx] = e;
             return true;
@@ -242,6 +245,7 @@ namespace AbilityKit.Core.Mathematics
             if (idx < 0 || idx >= _entries.Count) return false;
             var e = _entries[idx];
             if (!e.Alive) return false;
+            if (!e.Transform.Equals(transform)) _shapeRevisions.Touch(e.LayerId);
             e.Transform = transform;
             _entries[idx] = e;
             return true;
@@ -253,6 +257,7 @@ namespace AbilityKit.Core.Mathematics
             if (idx < 0 || idx >= _entries.Count) return false;
             var e = _entries[idx];
             if (!e.Alive) return false;
+            if (!e.LocalShape.Equals(localShape)) _shapeRevisions.Touch(e.LayerId);
             e.LocalShape = localShape;
             _entries[idx] = e;
             return true;
@@ -264,6 +269,7 @@ namespace AbilityKit.Core.Mathematics
             if (idx < 0 || idx >= _entries.Count) return false;
             var e = _entries[idx];
             if (!e.Alive) return false;
+            if (e.LayerId != layerId) { _shapeRevisions.Touch(e.LayerId); _shapeRevisions.Touch(layerId); }
             e.LayerId = layerId;
             _entries[idx] = e;
             return true;
@@ -275,10 +281,33 @@ namespace AbilityKit.Core.Mathematics
             if (idx < 0 || idx >= _entries.Count) return false;
             var e = _entries[idx];
             if (!e.Alive) return false;
+            if (!e.Transform.Equals(transform)) _shapeRevisions.Touch(e.LayerId);
             e.Transform = transform;
+            if (!e.LocalShape.Equals(localShape)) _shapeRevisions.Touch(e.LayerId);
             e.LocalShape = localShape;
             _entries[idx] = e;
             return true;
+        }
+
+        /// <summary>
+        /// 返回独立的后端构造选项，不修改当前世界。
+        /// </summary>
+        public CollisionWorldOptions CaptureQueryOptions() => new CollisionWorldOptions { BroadphaseType = BroadphaseType.Naive };
+
+        /// <summary>
+        /// 读取完整构造值与所选层的修订。
+        /// </summary>
+        public long CaptureShapes(int includeMask, List<CollisionShapeState> destination)
+        {
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            var filter = new LayerFilter(includeMask);
+            for (var i = 0; i < _entries.Count; i++)
+            {
+                var entry = _entries[i];
+                if (entry.Alive && filter.IsLayerIncluded(entry.LayerId))
+                    destination.Add(new CollisionShapeState(new ColliderId(i + 1), entry.Transform, entry.LocalShape, entry.LayerId));
+            }
+            return _shapeRevisions.Read(includeMask);
         }
 
         public bool GetLayer(ColliderId id, out int layerId)

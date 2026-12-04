@@ -1,5 +1,8 @@
 ﻿using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
+using AbilityKit.Ability.World;
+using AbilityKit.Game.Flow;
+using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Demo.Moba.Diagnostics;
@@ -35,32 +38,51 @@ internal interface IMobaStateSyncMovementSource
         out MobaCommittedMovementSample sample, Guid expectedInputGeneration = default);
 }
 
+/// <summary>
+/// 从同次已提交 Tick 读取独立技能值及输入终结事实，不依赖移动资格。
+/// </summary>
+internal interface IMobaStateSyncSkillSource
+{
+    string SkillRecoveryUnavailableReason { get; }
+    bool TryCaptureCommittedSkill(FixedBaselineSnapshotRevision revision, int tick, uint playerId,
+        Guid sourceConnectionGeneration, Guid inputGeneration, StateSyncPush projection,
+        IReadOnlyList<ActorSnapshot> completeActors, out MobaCommittedSkillSample sample);
+}
+
+internal readonly record struct MobaCommittedSkillSample(string BattleId, ulong WorldId, int Tick, uint PlayerId,
+    int ActorId, int EntityVersion, Guid SourceConnectionGeneration, Guid InputGeneration, long TerminalThrough, byte[] Recovery);
+
 internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
 {
     private readonly ServerBattleWorldManager _worldManager;
     private readonly IOrleansBattleProtocolMapper _protocolMapper;
+    private readonly bool _enableGm;
 
-    public MobaBattleRuntimeAdapter(ServerBattleWorldManager worldManager, IOrleansBattleProtocolMapper protocolMapper)
+    public MobaBattleRuntimeAdapter(ServerBattleWorldManager worldManager, IOrleansBattleProtocolMapper protocolMapper,
+        bool enableGm = false)
     {
         _worldManager = worldManager ?? throw new ArgumentNullException(nameof(worldManager));
         _protocolMapper = protocolMapper ?? throw new ArgumentNullException(nameof(protocolMapper));
+        _enableGm = enableGm;
     }
 
     public string RoomType => GameplayRoomTypes.Moba;
 
     public IBattleRuntimeSession CreateSession(string battleId)
     {
-        return new MobaBattleRuntimeSession(battleId, _worldManager, _protocolMapper);
+        return new MobaBattleRuntimeSession(battleId, _worldManager, _protocolMapper, _enableGm);
     }
 
     private sealed class MobaBattleRuntimeSession : IBattleRuntimeSession, IBattleRuntimeInputDiagnostics,
         IBattleRuntimeFrameCompletion, IBattleRuntimeExternalFrameClock, IMobaSettledFrameRuntime,
-        IFixedBaselineBattleSnapshotSource, IMobaStateSyncMovementSource, IBattleRuntimeStateSyncClock
+        IFixedBaselineBattleSnapshotSource, IMobaStateSyncMovementSource, IMobaStateSyncSkillSource, IBattleRuntimeStateSyncClock
     {
         private bool _settledFrameFaulted;
+        public string SkillRecoveryUnavailableReason { get; private set; } = string.Empty;
         private readonly string _battleId;
         private readonly ServerBattleWorldManager _worldManager;
         private readonly IOrleansBattleProtocolMapper _protocolMapper;
+        private readonly bool _enableGm;
         private IWorld? _battleWorld;
         private IWorldStateSnapshotProvider? _snapshotProvider;
         private IMobaBattleRuntimePort? _runtimePort;
@@ -87,11 +109,13 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
 
         public string LastInputSubmitDiagnostic { get; private set; } = string.Empty;
 
-        public MobaBattleRuntimeSession(string battleId, ServerBattleWorldManager worldManager, IOrleansBattleProtocolMapper protocolMapper)
+        public MobaBattleRuntimeSession(string battleId, ServerBattleWorldManager worldManager, IOrleansBattleProtocolMapper protocolMapper,
+            bool enableGm)
         {
             _battleId = battleId;
             _worldManager = worldManager;
             _protocolMapper = protocolMapper;
+            _enableGm = enableGm;
         }
 
         public BattleRuntimeStartResult Start(BattleInitParams initParams)
@@ -114,6 +138,11 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                 {
                     options.ServiceBuilder ??= WorldServiceContainerFactory.CreateDefaultOnly();
                     options.ServiceBuilder.RegisterInstance(initData);
+                    if (_enableGm)
+                        options.Modules.Add(new MobaGmModule(new WorldInputCommandSwitch(true,
+                            _stateSyncTerminals != null
+                                ? new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor, MobaGmCapabilities.Lifecycle }
+                                : new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor })));
                 });
             if (_battleWorld == null)
             {
@@ -332,7 +361,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             sample = default;
             if (_stateSyncTerminals == null || playerId == 0 || _completedStateSyncTick != tick ||
                 !MobaAuthoritativeMovementAnchor.TryCapture(_battleWorld?.Services,
-                    new PlayerId(playerId.ToString(System.Globalization.CultureInfo.InvariantCulture)), out var anchor)) return false;
+                    new PlayerId(playerId.ToString(System.Globalization.CultureInfo.InvariantCulture)), out var anchor, tick)) return false;
 
             var hasPrefix = _stateSyncTerminals.TryRead(playerId, anchor.ActorId, anchor.EntityVersion,
                 expectedSourceConnectionGeneration, out var terminalThrough, expectedInputGeneration);
@@ -340,6 +369,41 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                 hasPrefix ? expectedSourceConnectionGeneration : Guid.Empty, hasPrefix ? terminalThrough : null,
                 hasPrefix ? expectedInputGeneration : Guid.Empty);
             return true;
+        }
+
+        public bool TryCaptureCommittedSkill(FixedBaselineSnapshotRevision revision, int tick, uint playerId,
+            Guid sourceConnectionGeneration, Guid inputGeneration, StateSyncPush projection,
+            IReadOnlyList<ActorSnapshot> completeActors, out MobaCommittedSkillSample sample)
+        {
+            sample = default;
+            SkillRecoveryUnavailableReason = string.Empty;
+            if (_stateSyncTerminals == null || _completedStateSyncTick != tick || _battleWorld is not EntitasWorld world ||
+                revision.WorldId != _worldId || revision.StreamGeneration == Guid.Empty || revision.SnapshotId <= 0 ||
+                inputGeneration == Guid.Empty || playerId == 0 || projection.WorldId != _worldId || projection.Frame != tick ||
+                !world.Services.TryResolve<LocalStateSyncSkillRecoverySettings>(out var settings) || settings == null ||
+                !world.Services.Resolve<MobaPlayerActorMapService>().TryGetActorId(new PlayerId(playerId.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture)), out var actorId)) return false;
+            var registry = world.Services.Resolve<MobaActorRegistry>();
+            var version = registry.GetEntityVersion(actorId);
+            if (!_stateSyncTerminals.TryRead(playerId, actorId, version, sourceConnectionGeneration,
+                    out var through, inputGeneration) || completeActors == null) return false;
+            try
+            {
+                var scope = new LocalStateSyncCastScope(1, revision.WorldId, revision.StreamGeneration, inputGeneration,
+                    playerId, actorId, version);
+                var stamp = new LocalStateSyncCastStamp(in scope, tick, revision.SnapshotId);
+                var rows = completeActors.Select(row => new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z,
+                    row.Rotation, row.VelocityX, row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, row.Code, row.OwnerNetId)).ToArray();
+                var cut = LocalStateSyncBattleRosterCut.CaptureWithFlight(world, in stamp, rows, settings.Mask,
+                    networkProjection: true);
+                var bytes = cut.WriteNetwork(settings.Fingerprint);
+                sample = new MobaCommittedSkillSample(_battleId, _worldId, tick, playerId, actorId, version,
+                    sourceConnectionGeneration, inputGeneration, through, bytes);
+                SkillRecoveryUnavailableReason = string.Empty;
+                return true;
+            }
+            catch (InvalidOperationException error) { SkillRecoveryUnavailableReason = error.Message; return false; }
+            catch (ArgumentException error) { SkillRecoveryUnavailableReason = error.Message; return false; }
         }
 
         public bool TryTickSettledFrame(int frame, int tickRate, IReadOnlyList<BattleInputItem> inputs,
@@ -628,6 +692,10 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                 push.PayloadOpCode = AbilityKit.Protocol.Moba.StateSync.MobaStateSyncCuePayloadCodec.OpCode;
                 push.SchemaVersion = AbilityKit.Protocol.Moba.StateSync.MobaStateSyncCuePayloadCodec.CarrierSchemaVersion;
             }
+            push.Payload = MobaStateSyncPlayerBaselineCapture.Capture(_battleWorld.Services,
+                push.PayloadOpCode, push.SchemaVersion, push.Payload);
+            push.PayloadOpCode = AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselineCodec.OpCode;
+            push.SchemaVersion = AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselineCodec.SchemaVersion;
             return push;
         }
 

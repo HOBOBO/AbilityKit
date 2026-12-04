@@ -100,30 +100,25 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         /// <summary>
         /// 独立驱动权威与客户端；差异来自两侧输入，不改写已结算记录或世界状态。
+        /// 可选验收观察器只读取已结算的权威帧和已纠正的客户端帧，不参与预测或恢复。
+        /// 观察器同时接收最近一次模拟 Tick 使用的确认边界，避免将 Tick 后的确认推进用于清理资格判断。
         /// </summary>
         internal static Result CaptureFrameRollback(TestScenario scenario, MobaConfigDatabase configs, bool useLiveCheckpoint,
             PredictionInput input = PredictionInput.LateRemote, bool overlapLocalInput = false, bool captureCharges = false,
-            bool useLastInput = false, bool useExtendedDelay = false)
+            bool useLastInput = false, bool useExtendedDelay = false,
+            Action<IWorld, FrameIndex, bool, int> verifySettledFrame = null)
         {
             MobaBattleScenarioPlayback.Validate(scenario);
             var execution = scenario.ResolveExecution();
-            var scheduled = new SortedDictionary<int, TestTimelineStep>();
-            var cursor = 0;
-            foreach (var step in scenario.Timeline.OrderBy(step => step.AtMs))
-            {
-                cursor = Math.Max(cursor, ToFrames(step.AtMs));
-                if (step.Action == "wait") cursor += ToFrames(step.DurationMs);
-                else if (step.Action == "move_to")
-                    throw new NotSupportedException("帧同步预览只接受可结算的输入，不能在运行中直接移动实体。");
-                else scheduled.Add(++cursor, step);
-            }
+            var scheduled = MobaBattleScenarioFrameInputs.CompileTimeline(scenario, out var cursor);
             var late = useLastInput ? scheduled.LastOrDefault() : scheduled.Skip(useLiveCheckpoint ? 1 : 0).FirstOrDefault();
             if (late.Value == null) throw new NotSupportedException("帧同步回滚预设缺少迟到输入。");
             var hasLocalInput = input != PredictionInput.LateRemote || overlapLocalInput;
-            var isMovement = late.Value.Action == "move_direction";
+            var isMovement = late.Value.Action == "move_direction" || late.Value.Action == "gm.set_position" || late.Value.Action == "move_to";
+            var isResource = late.Value.Action == "gm.set_resource";
             var omitCast = input is PredictionInput.OmitCast or PredictionInput.OmitActiveCast;
-            if ((hasLocalInput && !isMovement && late.Value.Action != "cast_skill") ||
-                (input == PredictionInput.OppositeMovement && (!isMovement || late.Value.Direction == null)) ||
+            if ((hasLocalInput && !isMovement && !isResource && late.Value.Action != "cast_skill") ||
+                (input == PredictionInput.OppositeMovement && (late.Value.Action != "move_direction" || late.Value.Direction == null)) ||
                 (omitCast && late.Value.Action != "cast_skill"))
                 throw new NotSupportedException("本地预测演示与该用例的输入类型不匹配。");
             var lateFrame = late.Key;
@@ -182,6 +177,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var observations = new List<RollbackStep> { new(RollbackPhase.Confirmed, 0, 0, 0) };
                 var delayed = new List<WorldSettledInputFrame>();
                 var localDisposition = MobaFrameInputDisposition.Unknown;
+                var cleanupConfirmedFrame = 0;
                 /* 权威单独步进；客户端宿主只持有自己的世界。 */
                 driver.Install(host, hooks);
                 hooks.WorldCreated.Invoke(client);
@@ -194,6 +190,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     remote.Add(frame, SettleAuthority(frame));
                     var actual = Advance(frame, frame, RollbackPhase.Confirmed);
                     CompareProjection(actual, authorityTrack[frame], frame);
+                    verifySettledFrame?.Invoke(client, new FrameIndex(frame), false, cleanupConfirmedFrame);
                     corrected.Add(actual);
                 }
                 var predicted = new List<BattlePresentationFrame>(corrected);
@@ -211,7 +208,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     predicted.Add(Advance(frame, lateFrame - 1, RollbackPhase.Prediction));
                 }
 
-                var firstFeedback = hasLocalInput ? FindFirstFeedback(predicted, localInputFrame, localActorId, !overlapLocalInput && isMovement) : -1;
+                var firstFeedback = hasLocalInput ? FindFirstFeedback(predicted, localInputFrame, localActorId,
+                    !overlapLocalInput && isMovement, !overlapLocalInput && isResource) : -1;
                 Require(!hasLocalInput || firstFeedback >= localInputFrame, "本地输入没有在确认前产生预期反馈。");
                 Require(delayed[0].ExecutedInputs.Count == (omitCast ? 0 : 1),
                     "迟到帧没有产生预期的权威输入执行项。");
@@ -241,6 +239,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
                     void RecordReplay(BattlePresentationFrame actual, int frame, int confirmedBeforeTick)
                     {
+                        verifySettledFrame?.Invoke(client, new FrameIndex(frame), false, cleanupConfirmedFrame);
                         corrected.Add(actual);
                         var expected = authorityTrack[frame];
                         foreach (var despawn in expected.Despawns)
@@ -249,6 +248,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         Require(RoleProjections(actual).Where(actor => !AwaitsConfirmedDespawn(actor.ActorId))
                                 .SequenceEqual(expectedRoles),
                             $"帧 {frame} 重演后的角色投影与本地权威不一致。");
+                        CompareActions(actual, expected, frame);
 
                         bool AwaitsConfirmedDespawn(int actorId) =>
                             authorityDespawns.TryGetValue(actorId, out var exit) &&
@@ -269,12 +269,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 Require(!driver.IsReplaying && driver.TotalRollbackCount == (matches ? 0 : 1) && driver.TotalRollbackRestoreFailed == 0,
                     "未能以预期的回滚次数确认保留后缀。");
                 observations.Add(new RollbackStep(RollbackPhase.CaughtUp, predictedThrough, predictedThrough, predictedThrough));
+                verifySettledFrame?.Invoke(client, new FrameIndex(predictedThrough), false, cleanupConfirmedFrame);
 
                 for (var frame = predictedThrough + 1; frame <= endFrame; frame++)
                 {
                     remote.Add(frame, SettleAuthority(frame));
                     var actual = Advance(frame, frame, RollbackPhase.Settlement);
                     CompareProjection(actual, authorityTrack[frame], frame);
+                    verifySettledFrame?.Invoke(client, new FrameIndex(frame), false, cleanupConfirmedFrame);
                     corrected.Add(actual);
                 }
 
@@ -302,6 +304,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     if (frame == localInputFrame && outcomes.Count == 1)
                         localDisposition = outcomes[0].Disposition;
                     authorityTrack.Add(sampleAuthority(index));
+                    verifySettledFrame?.Invoke(authority, index, true, frame);
                     return new WorldSettledInputFrame(index, Array.AsReadOnly(outcomes
                             .Where(outcome => outcome.Disposition == MobaFrameInputDisposition.Executed)
                             .Select(outcome => outcome.CopyExecutedInput()).ToArray()),
@@ -310,6 +313,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
                 BattlePresentationFrame Advance(int frame, int confirmed, RollbackPhase phase)
                 {
+                    cleanupConfirmedFrame = authorityFrames.ConfirmedFrame.Value;
                     TickClient(frame, confirmed);
                     observations.Add(new RollbackStep(phase, confirmed, frame, authorityTrack.Count - 1));
                     return sampleClient(new FrameIndex(frame));
@@ -343,21 +347,21 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     MobaBattleLaunchSyncMode.FrameSync, role, frames));
         }
 
-        private static TestTimelineStep ReverseMove(TestTimelineStep step)
+        private static MobaScenarioInput ReverseMove(MobaScenarioInput step)
         {
             var direction = step.Direction.Value;
-            return new TestTimelineStep { Action = step.Action, ActorAlias = step.ActorAlias,
-                Direction = new TestVector3(-direction.X, -direction.Y, -direction.Z) };
+            return new MobaScenarioInput(new TestTimelineStep { Action = step.Action, ActorAlias = step.ActorAlias,
+                Direction = new TestVector3(-direction.X, -direction.Y, -direction.Z) });
         }
 
-        private static int FindFirstFeedback(IReadOnlyList<BattlePresentationFrame> track, int inputFrame, int actorId, bool movement)
+        private static int FindFirstFeedback(IReadOnlyList<BattlePresentationFrame> track, int inputFrame, int actorId, bool movement, bool resource = false)
         {
             var before = track[inputFrame - 1].Actors.Single(actor => actor.Projection.ActorId == actorId).Projection;
             for (var frame = inputFrame; frame < track.Count; frame++)
             {
                 var actor = track[frame].Actors.Single(sample => sample.Projection.ActorId == actorId);
                 var pose = actor.Projection;
-                if (movement ? pose.PosX != before.PosX || pose.PosZ != before.PosZ : actor.Action.SkillId > 0)
+                if (movement ? pose.PosX != before.PosX || pose.PosZ != before.PosZ : resource ? pose.Hp != before.Hp : actor.Action.SkillId > 0)
                     return frame;
             }
             return -1;
@@ -370,9 +374,20 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         internal static bool RoleProjectionsMatch(BattlePresentationFrame actual, BattlePresentationFrame expected) =>
             RoleProjections(actual).SequenceEqual(RoleProjections(expected));
 
-        private static void CompareProjection(BattlePresentationFrame actual, BattlePresentationFrame expected, int frame) =>
+        private static void CompareProjection(BattlePresentationFrame actual, BattlePresentationFrame expected, int frame)
+        {
             Require(RoleProjectionsMatch(actual, expected),
                 $"帧 {frame} 重演后的角色投影与本地权威不一致。");
+            CompareActions(actual, expected, frame);
+        }
+
+        private static void CompareActions(BattlePresentationFrame actual, BattlePresentationFrame expected, int frame)
+        {
+            foreach (var actor in expected.Actors.Where(actor => actor.Projection.Kind != (int)SpawnEntityKind.Projectile))
+                Require(actual.Actors.Any(sample => sample.Projection.ActorId == actor.Projection.ActorId &&
+                            sample.Action.Equals(actor.Action)),
+                    $"帧 {frame} 角色 {actor.Projection.ActorId} 的动作或模式进度与本地权威不一致。");
+        }
 
         private static void Require(bool condition, string message)
         {

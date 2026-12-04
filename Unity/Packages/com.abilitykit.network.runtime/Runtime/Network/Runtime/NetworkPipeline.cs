@@ -168,6 +168,20 @@ namespace AbilityKit.Network.Runtime
             finally { EndProcessing(); }
         }
 
+        internal void ReplaceConditioning(INetworkMiddleware? previous, INetworkMiddleware? next)
+        {
+            /*
+             * 替换列表项而非修改 Entry。已进入管线或挂起的包仍持有独立快照。
+             */
+            lock (_gate)
+            {
+                if (previous != null)
+                    _middlewares.RemoveAll(entry => ReferenceEquals(entry.Middleware, previous));
+                if (next != null)
+                    _middlewares.Insert(0, new Entry(null, next));
+            }
+        }
+
         private void InvokeInbound(Entry[] middlewares, int index, ISessionContext context, NetworkPacketHeader header, ArraySegment<byte> payload, Action<NetworkPacketHeader, ArraySegment<byte>> terminal)
         {
             if (index >= middlewares.Length)

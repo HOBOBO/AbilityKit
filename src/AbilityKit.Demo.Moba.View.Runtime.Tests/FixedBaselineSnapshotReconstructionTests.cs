@@ -8,6 +8,25 @@ namespace AbilityKit.Demo.Moba.View.Runtime.Tests;
 public sealed class FixedBaselineSnapshotReconstructionTests
 {
     [Fact]
+    public void MaterializationPreservesCompletePlayerAndSkillSectionAcrossSkippedDeltasAndFullRecovery()
+    {
+        var state = new MobaAuthoritativeSnapshotState();
+        var stream = Guid.NewGuid();
+        var first = At(1, 0, 10, [1]);
+        Commit(state, first);
+        var next = At(5, 1, 14, [2]);
+        Assert.Equal(new byte[] { 2 }, Commit(state, next).PlayerSkillBaseline);
+        Assert.Equal(MobaSnapshotAdmissionStatus.StaleOrDuplicate, state.PrepareFixed(in first, out _));
+        var recovered = At(8, 0, 17, [3]);
+        Assert.Equal(new byte[] { 3 }, Commit(state, recovered).PlayerSkillBaseline);
+        Assert.Equal(MobaSnapshotAdmissionStatus.StaleOrDuplicate, state.PrepareFixed(in next, out _));
+
+        GatewayStateSyncSnapshot At(long id, long baseline, int tick, byte[] section) =>
+            new(9, tick, 0, baseline == 0, [], usesFixedBaseline: true, stateStreamGeneration: stream,
+                snapshotId: id, baseSnapshotId: baseline, playerSkillBaseline: section);
+    }
+
+    [Fact]
     public void TypedRemovalRetiresActorWithoutAcceptingLateUpdatesOrBlockingNewActors()
     {
         const int owner = 1, retiredProjectile = 2, newProjectile = 3;

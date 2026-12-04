@@ -9,6 +9,123 @@ namespace AbilityKit.Demo.Moba.Presentation.ProtocolAdapter.Tests;
 public sealed class GatewayStateSyncSnapshotMapperTests
 {
     [Theory]
+    [InlineData("valid")]
+    [InlineData("input")]
+    [InlineData("world")]
+    [InlineData("player")]
+    [InlineData("missing")]
+    public void SkillRecoveryMapsIdentityAndOwnsBytesWithoutDiscardingAuthority(string mode)
+    {
+        var input = System.Guid.NewGuid();
+        var stream = System.Guid.NewGuid();
+        var push = new WireStateSyncSnapshotPush { WorldId = 7, Frame = 10, IsFullSnapshot = true,
+            SchemaVersion = WireStateSyncSkillRecoveryPayload.SchemaVersion,
+            Actors = new List<WireStateSyncActorSnapshot> { new() { ActorId = 5, X = 9 } } };
+        var scoped = new WireStateSyncSkillRecoveryPayload {
+            FixedBaselinePayload = FixedBaselineStateSyncProtocol.Encode(stream, 2, 0, 1, null),
+            Proof = new WireStateSyncSkillRecoveryProof { InputGeneration = input, PlayerId = 3, WorldId = 7,
+                StreamGeneration = stream, SnapshotId = 2, Tick = 10, ActorId = 5, EntityVersion = 1, TerminalThrough = 4 },
+            Recovery = mode == "missing" ? null : new byte[] { 1, 2, 3 } };
+        var mapped = GatewayStateSyncSnapshotMapper.MapScoped(in push, in scoped,
+            mode == "input" ? System.Guid.NewGuid() : input, mode == "world" ? 8UL : 7UL, mode == "player" ? 4u : 3u);
+        Assert.Equal(9, Assert.Single(mapped.Actors).X);
+        Assert.Equal(2, mapped.SnapshotId);
+        Assert.Null(mapped.MovementProof);
+        if (mode is "input" or "world" or "player") { Assert.Null(mapped.SkillRecovery); return; }
+        var proof = mapped.SkillRecovery.Value;
+        Assert.Equal(mode != "missing", proof.Matches(in mapped));
+        if (mode == "missing") { Assert.Null(proof.CopySection()); return; }
+        scoped.Recovery[0] = 99;
+        var copy = proof.CopySection(); copy[1] = 99;
+        Assert.Equal(new byte[] { 1, 2, 3 }, proof.CopySection());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CollisionMovementProof_RequiresSectionAndOwnsItsBytes(bool hasSection)
+    {
+        var input = System.Guid.NewGuid();
+        var stream = System.Guid.NewGuid();
+        var push = new WireStateSyncSnapshotPush { WorldId = 7, Frame = 10, IsFullSnapshot = true,
+            SchemaVersion = WireStateSyncCollisionMovementPayload.SchemaVersion,
+            Actors = new List<WireStateSyncActorSnapshot> { new() { ActorId = 5, X = 9 } } };
+        var scoped = new WireStateSyncCollisionMovementPayload
+        {
+            FixedBaselinePayload = FixedBaselineStateSyncProtocol.Encode(stream, 2, 0, 1, null),
+            CollisionBaseline = hasSection ? new byte[] { 1, 2, 3 } : null,
+            Proof = new WireStateSyncMovementProof { InputGeneration = input, PlayerId = 3, WorldId = 7,
+                StreamGeneration = stream, SnapshotId = 2, Tick = 10, ActorId = 5, EntityVersion = 1,
+                TerminalThrough = 4, RotationW = 1, CanMove = true, HasIsolatedLocomotion = true }
+        };
+        var mapped = GatewayStateSyncSnapshotMapper.MapScoped(in push, in scoped, input, 7, 3);
+        var proof = mapped.MovementProof.Value;
+        Assert.True(proof.Matches(in mapped));
+        Assert.Equal(hasSection, proof.HasIsolatedLocomotion);
+        Assert.Equal(9f, Assert.Single(mapped.Actors).X);
+        if (hasSection)
+        {
+            scoped.CollisionBaseline[0] = 99;
+            var copy = proof.CopyCollisionBaseline();
+            Assert.Equal(new byte[] { 1, 2, 3 }, copy);
+            copy[0] = 88;
+            Assert.Equal(1, proof.CopyCollisionBaseline()[0]);
+        }
+        var foreign = GatewayStateSyncSnapshotMapper.MapScoped(in push, in scoped, System.Guid.NewGuid(), 7, 3);
+        Assert.Null(foreign.MovementProof);
+        Assert.Equal(9f, Assert.Single(foreign.Actors).X);
+    }
+
+    [Fact]
+    public void PlayerBaselineComposesWithFixedProjectionAndRejectsMalformedContracts()
+    {
+        var player = new MobaStateSyncPlayerBinding { PlayerId = "1", ActorId = 7, EntityVersion = 2,
+            TeamId = 1, HeroId = 1001, AttributeTemplateId = 20, Level = 1,
+            BasicAttackSkillId = 30, BasicAttackSlot = 2, Slots = new[] { 1 }, SkillIds = new[] { 40 } };
+        var skills = MobaSkillStateSnapshotCodec.Serialize(new[] {
+            new MobaSkillStateSnapshotEntry { ActorId = 7, Slot = 1, SkillId = 40, Level = 1, MaxCharges = 1, CurrentCharges = 1 },
+            new MobaSkillStateSnapshotEntry { ActorId = 7, Slot = 2, SkillId = 30, Level = 1, MaxCharges = 1, CurrentCharges = 1 } });
+        var bytes = MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, new byte[] { 8 }, new[] { player }, skills);
+        var wire = new WireStateSyncSnapshotPush { WorldId = 1, Frame = 4, IsFullSnapshot = true,
+            SchemaVersion = FixedBaselineStateSyncProtocol.SchemaVersion,
+            PayloadOpCode = MobaStateSyncPlayerBaselineCodec.OpCode,
+            Payload = FixedBaselineStateSyncProtocol.Encode(System.Guid.NewGuid(), 1, 0, 1, bytes) };
+        var mapped = GatewayStateSyncSnapshotMapper.Map(in wire);
+        Assert.Equal(11017, mapped.PayloadOpCode);
+        Assert.Equal(new byte[] { 8 }, mapped.Payload);
+        Assert.Equal(bytes, mapped.PlayerSkillBaseline);
+        Assert.Equal(2, Assert.Single(MobaStateSyncPlayerBaselineCodec.Decode(mapped.PlayerSkillBaseline).Players).EntityVersion);
+        Assert.ThrowsAny<System.Exception>(() => MobaStateSyncPlayerBaselineCodec.Decode(bytes[..^1]));
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Decode([..bytes, 0]));
+        var mismatched = MemoryPack.MemoryPackSerializer.Deserialize<MobaStateSyncPlayerBaselinePayload>(bytes);
+        var mismatchedSkills = MobaSkillStateSnapshotCodec.Deserialize(mismatched.Skills);
+        mismatchedSkills[0].SkillId = 41;
+        mismatched.Skills = MobaSkillStateSnapshotCodec.Serialize(mismatchedSkills);
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Decode(MemoryPack.MemoryPackSerializer.Serialize(mismatched)));
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, [], [player], mismatched.Skills));
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, [], [player, player], skills));
+        player.Slots = [1, 1]; player.SkillIds = [40, 41];
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, [], [player], skills));
+    }
+
+    [Fact]
+    public void PlayerBaselineHasExplicitEmptyAndUnboundStatesAndRejectsMissingSkillsOrOldVersion()
+    {
+        var empty = MobaSkillStateSnapshotCodec.Serialize([]);
+        var bytes = MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, [], [], empty);
+        Assert.Empty(MobaStateSyncPlayerBaselineCodec.Decode(bytes).Players);
+        var unbound = new MobaStateSyncPlayerBinding { PlayerId = "1", Slots = [], SkillIds = [] };
+        bytes = MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, [], [unbound], empty);
+        Assert.Equal(0, Assert.Single(MobaStateSyncPlayerBaselineCodec.Decode(bytes).Players).ActorId);
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Encode(11017, 3, [], [], []));
+        var old = MemoryPack.MemoryPackSerializer.Deserialize<MobaStateSyncPlayerBaselinePayload>(bytes);
+        old.Version = 0;
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Decode(MemoryPack.MemoryPackSerializer.Serialize(old)));
+        old.Version = 1; old.Players = new MobaStateSyncPlayerBinding[MobaStateSyncPlayerBaselineCodec.MaxPlayers + 1];
+        Assert.Throws<System.ArgumentException>(() => MobaStateSyncPlayerBaselineCodec.Decode(MemoryPack.MemoryPackSerializer.Serialize(old)));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void ScopedMovementProof_OtherInputGenerationDoesNotDiscardAuthority(bool sameProducer)

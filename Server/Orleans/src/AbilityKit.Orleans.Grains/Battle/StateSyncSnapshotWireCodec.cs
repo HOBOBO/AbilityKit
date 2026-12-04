@@ -16,7 +16,8 @@ internal static class StateSyncSnapshotWireCodec
     /// <summary>
     /// 仅重建当前接收者的投递信封，不改写共享投影或已发布的固定基线。
     /// </summary>
-    internal static ArraySegment<byte> Serialize(StateSyncPush push, WireStateSyncMovementProof? movementProof)
+    internal static ArraySegment<byte> Serialize(StateSyncPush push, WireStateSyncMovementProof? movementProof, byte[]? collisionBaseline = null,
+        WireStateSyncSkillRecoveryProof? skillProof = null, byte[]? skillRecovery = null)
     {
         var source = push.Actors;
         List<WireStateSyncActorSnapshot>? actors = null;
@@ -59,11 +60,29 @@ internal static class StateSyncSnapshotWireCodec
             RemovedActorIds = push.RemovedActorIds is { Count: > 0 } ? new List<int>(push.RemovedActorIds) : null,
             EventEpoch = push.EventEpoch ?? string.Empty
         };
-        if (movementProof is { } proof)
+        if (skillProof is { } skill)
         {
-            var scoped = new WireStateSyncMovementPayload { FixedBaselinePayload = wire.Payload, Proof = proof };
+            if (movementProof.HasValue || skillRecovery == null || skillRecovery.Length > WireStateSyncSkillRecoveryCodec.MaxRecoveryBytes)
+                throw new ArgumentException("Skill recovery requires an independent complete section.");
+            var scoped = new WireStateSyncSkillRecoveryPayload { FixedBaselinePayload = wire.Payload, Proof = skill, Recovery = skillRecovery };
             wire.Payload = WireRoomGatewayBinary.Serialize(in scoped).ToArray();
-            wire.SchemaVersion = WireStateSyncMovementPayload.SchemaVersion;
+            wire.SchemaVersion = WireStateSyncSkillRecoveryPayload.SchemaVersion;
+        }
+        else if (movementProof is { } proof)
+        {
+            if (collisionBaseline != null)
+            {
+                var scoped = new WireStateSyncCollisionMovementPayload { FixedBaselinePayload = wire.Payload, Proof = proof,
+                    CollisionBaseline = collisionBaseline };
+                wire.Payload = WireRoomGatewayBinary.Serialize(in scoped).ToArray();
+                wire.SchemaVersion = WireStateSyncCollisionMovementPayload.SchemaVersion;
+            }
+            else
+            {
+                var scoped = new WireStateSyncMovementPayload { FixedBaselinePayload = wire.Payload, Proof = proof };
+                wire.Payload = WireRoomGatewayBinary.Serialize(in scoped).ToArray();
+                wire.SchemaVersion = WireStateSyncMovementPayload.SchemaVersion;
+            }
         }
         return WireRoomGatewayBinary.Serialize(in wire);
     }

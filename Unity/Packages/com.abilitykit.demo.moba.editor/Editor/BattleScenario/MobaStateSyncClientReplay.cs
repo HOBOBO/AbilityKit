@@ -209,6 +209,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
                 var services = new WorldContainerBuilder();
                 services.AddModule(new DefaultWorldServicesModule());
+                var loader = new AbilityKit.Demo.Moba.View.Config.ResourcesTextAssetLoader();
+                var config = new MobaConfigDatabase(textAssetLoader: loader);
+                new LubanGroupsMobaConfigLoadProfile(loader).Load(config);
+                services.RegisterInstance(config);
                 services.RegisterType<MobaActorRegistry, MobaActorRegistry>(WorldLifetime.Singleton);
                 services.RegisterType<MobaEntityManager, MobaEntityManager>(WorldLifetime.Singleton);
                 services.RegisterType<IMobaActorSpawnService, MobaActorSpawnService>(WorldLifetime.Singleton);
@@ -216,7 +220,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 services.Register<ActorEntityInitPipeline>(WorldLifetime.Scoped, resolver => new ActorEntityInitPipeline(resolver));
                 services.Register<MobaLogicWorldStateImporter>(WorldLifetime.Scoped, resolver =>
                     new MobaLogicWorldStateImporter(resolver.Resolve<MobaActorRegistry>(), resolver.Resolve<IMobaActorSpawnService>(),
-                        null, resolver.Resolve<ActorEntityInitPipeline>()));
+                        resolver.Resolve<MobaConfigDatabase>(), resolver.Resolve<ActorEntityInitPipeline>()));
                 var create = new WorldCreateOptions(World, "battle") { ServiceBuilder = services };
                 create.SetEntitasContextsFactory(new MobaEntitasContextsFactory());
                 options.Handles.BindWorldRuntime(new RemoteDrivenWorldRuntime(World, worlds, runtime, runtime.CreateWorld(create)));

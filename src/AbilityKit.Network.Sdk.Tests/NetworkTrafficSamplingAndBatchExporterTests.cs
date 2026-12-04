@@ -11,6 +11,27 @@ namespace AbilityKit.Network.Sdk.Tests;
 public sealed class NetworkTrafficSamplingAndBatchExporterTests
 {
     [Fact]
+    public void Monitor_CanBypassAndRestoreSamplingOnAnExistingFilter()
+    {
+        var monitor = new NetworkTrafficMonitor(4, CreateCatalogs(), new ProtocolPayloadDecoderRegistry());
+        var context = new NetworkTrafficConnectionContext(
+            "battle-primary", 3, "battle", "project.battle", "host:1", "tcp");
+        var filter = monitor.CreateSamplingFilter(context);
+        var excluded = Header(10, 1);
+
+        Assert.False(filter(NetworkTrafficDirection.Outbound, excluded));
+        monitor.BypassCatalogSampling = true;
+        Assert.True(filter(NetworkTrafficDirection.Outbound, excluded));
+        monitor.BypassCatalogSampling = false;
+        Assert.False(filter(NetworkTrafficDirection.Outbound, excluded));
+
+        var snapshot = monitor.SamplingMetrics.GetSnapshot();
+        Assert.Equal(3, snapshot.Examined);
+        Assert.Equal(1, snapshot.Captured);
+        Assert.Equal(2, snapshot.SampledOut);
+    }
+
+    [Fact]
     public void Sampler_UsesCatalogRatesDeterministicallyAndRetainsUnknownPackets()
     {
         var catalogs = CreateCatalogs();

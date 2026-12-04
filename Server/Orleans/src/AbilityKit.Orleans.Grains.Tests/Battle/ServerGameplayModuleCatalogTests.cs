@@ -31,6 +31,64 @@ namespace AbilityKit.Orleans.Grains.Tests.Battle;
 public sealed class ServerGameplayModuleCatalogTests
 {
     [Fact]
+    public void SkillRecovery_BindsOnlySubscribedRecipientAndKeepsCompleteRosterSeparateFromDelta()
+    {
+        var connection = Guid.NewGuid();
+        var input = Guid.NewGuid();
+        var recipient = new StateSyncPreparedRecipient("skill", connection, Guid.NewGuid(), input, 1,
+            ReceivesSkillRecovery: true);
+        var roles = new List<ActorSnapshot> { new() { ActorId = 1 }, new() { ActorId = 2 } };
+        var stream = new FixedBaselineSnapshotStream(30);
+        Assert.True(stream.TryPrepareDelivery(new StateSyncPush { WorldId = 42, Frame = 11,
+            Actors = roles, Payload = Array.Empty<byte>() }, false, out _, out _, out _));
+        var delta = new StateSyncPush { WorldId = 42, Frame = 12, Actors = roles, Payload = Array.Empty<byte>() };
+        Assert.True(stream.TryPrepareDelivery(delta, false, out var encoded, out _, out _));
+        Assert.False(encoded.IsFullSnapshot);
+        var prepared = encoded with { Recipient = recipient };
+        var source = new SkillSource(new MobaCommittedSkillSample("battle", 42, 12, 1, 1, 3,
+            connection, input, 7, new byte[] { 1, 2, 3 }));
+        Assert.True(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared, recipient, source, delta, roles,
+            out var proof, out var bytes));
+        Assert.Same(roles, source.CompleteActors);
+        Assert.Same(delta, source.Projection);
+        Assert.Empty(delta.Actors);
+        Assert.Equal(prepared.Revision.SnapshotId, proof.SnapshotId);
+        Assert.Equal(7, proof.TerminalThrough);
+        Assert.Equal(source.Sample.Recovery, bytes);
+
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("other", prepared, recipient, source, delta, roles, out _, out _));
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared with { Frame = 13 }, recipient, source,
+            delta, roles, out _, out _));
+        var ordinary = recipient with { ReceivesSkillRecovery = false };
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared with { Recipient = ordinary }, ordinary,
+            source, delta, roles, out _, out _));
+        var movement = recipient with { ReceivesMovementProof = true };
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared with { Recipient = movement }, movement,
+            source, delta, roles, out _, out _));
+        foreach (var stale in new[] { recipient with { ConnectionGeneration = Guid.NewGuid() },
+            recipient with { InputGeneration = Guid.NewGuid() }, recipient with { PlayerId = 2 } })
+            Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared with { Recipient = stale }, stale,
+                source, delta, roles, out _, out _));
+    }
+
+    private sealed class SkillSource(MobaCommittedSkillSample sample) : IMobaStateSyncSkillSource
+    {
+        public string SkillRecoveryUnavailableReason => string.Empty;
+        internal MobaCommittedSkillSample Sample = sample;
+        internal IReadOnlyList<ActorSnapshot>? CompleteActors;
+        internal StateSyncPush? Projection;
+        public bool TryCaptureCommittedSkill(FixedBaselineSnapshotRevision revision, int tick, uint playerId,
+            Guid sourceConnectionGeneration, Guid inputGeneration, StateSyncPush projection,
+            IReadOnlyList<ActorSnapshot> completeActors, out MobaCommittedSkillSample captured)
+        {
+            CompleteActors = completeActors;
+            Projection = projection;
+            captured = Sample;
+            return true;
+        }
+    }
+
+    [Fact]
     public void DefaultCatalog_WhenCreatingAdapters_RegistersRoomAndBattleModulesAsPairs()
     {
         var moduleCatalog = ServerGameplayModuleCatalog.Default;
@@ -326,6 +384,13 @@ public sealed class ServerGameplayModuleCatalogTests
         Assert.Equal(3L, proof.SnapshotId);
         Assert.Equal(prepared.Revision.StreamGeneration, proof.StreamGeneration);
         Assert.Equal(1L, proof.TerminalThrough);
+        Assert.True(BattleLogicHostGrain.TryBindMovementProof(committed.BattleId, prepared, recipient, movement,
+            out var collisionProof, out var collisionBytes));
+        Assert.True(collisionProof.HasIsolatedLocomotion);
+        Assert.True(collisionProof.MoveSpeed > 0);
+        var collision = AbilityKit.Demo.Moba.Services.Motion.MobaMovementCollisionBaseline.Decode(collisionBytes!);
+        Assert.NotEmpty(collision.Shapes);
+        Assert.True(collision.StableSinceTick <= prepared.Frame);
         Assert.Equal(committed.Anchor.EntityVersion, proof.EntityVersion);
         Assert.Equal(committed.Anchor.Pose.Position.X, proof.X);
         Assert.Equal(committed.Anchor.MoveX, proof.MoveX);

@@ -15,7 +15,7 @@ using AbilityKit.Network.Runtime.Sync;
 namespace AbilityKit.Demo.Moba.BattleScenario.Runner;
 
 /// <summary>
-/// 本地验收宿主，仅预测单个存活主控的普通移动，不包含技能、碰撞或动态移速。
+/// 本地验收宿主，仅预测单个存活主控的普通移动和完整固定障碍，不包含技能或动态移速。
 /// 权威值携带位置、朝向和持续移动输入；重演使用隔离世界，成功追平才写入预测世界。
 /// </summary>
 internal sealed class LocalStateSyncMovementHost : IDisposable
@@ -24,7 +24,8 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
 
     internal readonly record struct Input(long Sequence, float X, float Z);
     internal readonly record struct State(Transform3 Pose, float MoveX, float MoveZ);
-    internal readonly record struct Snapshot(long Revision, int Tick, State State, long? TerminalThrough);
+    internal readonly record struct Snapshot(long Revision, int Tick, State State, long? TerminalThrough,
+        MobaMovementCollisionBaseline? Collision = null);
     internal readonly record struct ReplaySample(int Tick, State Before, State After, int InputCount);
     internal readonly record struct Delivery(Comparison Comparison, int ReplayedTicks, bool RebasedLiveWorld,
         State Authority, ReplaySample[] Steps, ReconciliationStatus Status);
@@ -38,13 +39,20 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
     private readonly List<ReplaySample> _replayed = new();
     private State _imported;
     private long _lastInput;
+    private readonly MobaMovementCollisionBaseline? _collision;
+    internal bool RequiresFullBaseline { get; private set; }
 
     internal LocalStateSyncMovementHost(float deltaTime, int historyCapacity = 64,
-        State? initial = null, float moveSpeed = 7.5f)
+        State? initial = null, float moveSpeed = 7.5f, int initialTick = 0, long initialInputSequence = 0,
+        MobaMovementCollisionBaseline? collision = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(historyCapacity);
-        _live = new MovementWorld("local-statesync-live", deltaTime, moveSpeed);
-        _replay = new MovementWorld("local-statesync-replay", deltaTime, moveSpeed);
+        ArgumentOutOfRangeException.ThrowIfNegative(initialTick);
+        ArgumentOutOfRangeException.ThrowIfNegative(initialInputSequence);
+        if (collision != null && collision.StableSinceTick > initialTick) throw new ArgumentException("Unproven collision interval.");
+        _collision = collision;
+        _live = new MovementWorld("local-statesync-live", deltaTime, moveSpeed, collision);
+        _replay = new MovementWorld("local-statesync-replay", deltaTime, moveSpeed, collision);
         if (initial is { } state) _live.Import(state);
         _history = new (int, State)?[historyCapacity];
         _reconciler = new LocalMovementReconciler<State, Input>(_scope, ReplayTick);
@@ -56,7 +64,9 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
                 _replay.Import(value.State);
                 _imported = _replay.Capture();
             }));
-        Remember(0, Current);
+        Tick = StateTick = initialTick;
+        _lastInput = initialInputSequence;
+        Remember(initialTick, Current);
     }
 
     internal int Tick { get; private set; }
@@ -100,6 +110,21 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
             : Comparison.MissingHistory;
         if (!_snapshots.Apply(in snapshot).Applied) return null;
 
+        var sameDependencies = _collision == null ? snapshot.Collision == null :
+            _collision.SameDependencies(snapshot.Collision) && snapshot.Collision!.StableSinceTick <= snapshot.Tick;
+        if (!sameDependencies || RequiresFullBaseline)
+        {
+            /*
+             * 不用新障碍解释旧 pending 区间，也不发布部分追平结果。
+             * 宿主须请求完整基线并以新实例重新建立输入终结及依赖区间。
+             */
+            RequiresFullBaseline = true;
+            IsPredicting = false;
+            _live.Import(_imported);
+            StateTick = snapshot.Tick;
+            return new Delivery(comparison, 0, true, _imported, Array.Empty<ReplaySample>(), ReconciliationStatus.AuthoritativeOnly);
+        }
+
         var stream = _snapshots.State;
         var committed = new CommittedMovement<State>(_scope, stream.LastAppliedSequence,
             stream.LastAppliedFrame, _imported, isFullBaseline: true);
@@ -107,13 +132,17 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
             ? new InputTerminalProof(_scope, committed.Revision, committed.Tick, sequence) : null;
         _replayed.Clear();
         var reconciled = _reconciler.Reconcile(in committed, proof, Tick);
+        if (reconciled.Status == ReconciliationStatus.ReplayLimitExceeded ||
+            reconciled.Status == ReconciliationStatus.MissingTickCoverage ||
+            reconciled.Status == ReconciliationStatus.StepFailed)
+            RequiresFullBaseline = true;
         var hasReplay = _reconciler.TryGetPrediction(out var corrected);
         var result = hasReplay ? corrected : _imported;
         var resultTick = hasReplay ? Tick : committed.Tick;
         var rebased = comparison != Comparison.Match || StateTick != resultTick || Current != result;
         if (rebased) _live.Import(result);
         StateTick = resultTick;
-        IsPredicting = hasReplay || reconciled.Status == ReconciliationStatus.AuthoritativeOnly;
+        IsPredicting = !RequiresFullBaseline && (hasReplay || reconciled.Status == ReconciliationStatus.AuthoritativeOnly);
         for (var index = 0; index < _history.Length; index++)
             if (_history[index] is { } old && old.Tick > committed.Tick) _history[index] = null;
         Remember(committed.Tick, _imported);
@@ -152,7 +181,7 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
         private readonly MotionPipeline _pipeline = new();
         private readonly float _deltaTime;
 
-        internal MovementWorld(string id, float deltaTime, float moveSpeed = 7.5f)
+        internal MovementWorld(string id, float deltaTime, float moveSpeed = 7.5f, MobaMovementCollisionBaseline? collision = null)
         {
             if (!float.IsFinite(deltaTime) || deltaTime <= 0f) throw new ArgumentOutOfRangeException(nameof(deltaTime));
             if (!float.IsFinite(moveSpeed) || moveSpeed <= 0f) throw new ArgumentOutOfRangeException(nameof(moveSpeed));
@@ -165,6 +194,9 @@ internal sealed class LocalStateSyncMovementHost : IDisposable
             _actor = ((Contexts)_world.Contexts).actor.CreateEntity();
             _actor.AddActorId(ActorId);
             _world.Services.Resolve<MobaActorRegistry>().Register(ActorId, _actor);
+            if (collision != null)
+                _pipeline.Solver = MobaMotionRuntimeDependencyService.CreateStandardSolver(collision.CreateWorld(),
+                    _world.Services.Resolve<MobaActorRegistry>());
             var attributes = new AttributeContext();
             attributes.SetBase(MobaAttributeIds.MOVE_SPEED, moveSpeed);
             _actor.AddAttributeGroup(attributes.GetGroupFor(MobaAttributeIds.MOVE_SPEED), attributes);

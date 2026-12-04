@@ -127,6 +127,20 @@ namespace AbilityKit.Game.Editor
                 EditorGUILayout.Space();
             }
 
+            if (flowCtx.CanTunePredictionClock)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField("预测时钟补偿（当前对局）", EditorStyles.boldLabel);
+                    flowCtx.PredictionClockAllowanceFrames = EditorGUILayout.IntSlider(
+                        "补偿帧数", flowCtx.PredictionClockAllowanceFrames, 0,
+                        BattleContext.MaxPredictionClockAllowanceFrames);
+                    EditorGUILayout.LabelField("拖动即生效；0 使用原时钟限制，不超过估算服务器帧。", EditorStyles.wordWrappedMiniLabel);
+                    if (GUILayout.Button("恢复默认补偿"))
+                        flowCtx.PredictionClockAllowanceFrames = BattleContext.DefaultPredictionClockAllowanceFrames;
+                }
+            }
+
             EditorGUILayout.LabelField("最大预测超前帧数", flowCtx.PredictionStats.MaxPredictionAheadFrames.ToString());
             EditorGUILayout.LabelField("最小预测窗口", flowCtx.PredictionStats.MinPredictionWindow.ToString());
             EditorGUILayout.LabelField("积压平滑系数（Alpha）", flowCtx.PredictionStats.BacklogEwmaAlpha.ToString("F2"));
@@ -139,32 +153,48 @@ namespace AbilityKit.Game.Editor
                 var predicted = predictedFrame.Value;
                 var deltaPredictedToConfirmed = predicted - confirmed;
 
-                // 第三类帧：尽力从抖动缓冲读取权威最新帧（如果已接入）。
-                // 如果不可用，则回退到已确认帧。
-                BattleFlowDebugProvider.TryGetJitterBufferStats(
-                    flowCtx.Plan.World.WorldId, out var jb);
-                var authoritative = jb != null ? jb.MaxReceivedFrame : confirmed;
+                var settled = flowCtx.SettledFrames;
+                var receiver = settled?.Receiver;
+                int? authoritative = receiver?.MaxReceivedFrame;
+                if (!flowCtx.Plan.UsesSettledFrames && BattleFlowDebugProvider.TryGetJitterBufferStats(
+                        flowCtx.Plan.World.WorldId, out var jitterBuffer))
+                    authoritative = jitterBuffer.MaxReceivedFrame;
                 var deltaAuthoritativeToConfirmed = authoritative - confirmed;
                 var deltaPredictedToAuthoritative = predicted - authoritative;
 
                 EditorGUILayout.Space();
                 EditorGUILayout.LabelField("帧位置对比（已确认/权威最新/本地预测）", EditorStyles.boldLabel);
                 EditorGUILayout.LabelField("已确认帧（权威）", confirmed.ToString());
-                EditorGUILayout.LabelField("权威最新已接收帧", authoritative.ToString());
+                EditorGUILayout.LabelField("权威最新已接收帧", authoritative?.ToString() ?? "尚无数据");
                 EditorGUILayout.LabelField("本地预测帧", predicted.ToString());
-                EditorGUILayout.LabelField("差值（权威最新-已确认）", deltaAuthoritativeToConfirmed.ToString());
+                EditorGUILayout.LabelField("差值（权威最新-已确认）", deltaAuthoritativeToConfirmed?.ToString() ?? "尚无数据");
                 EditorGUILayout.LabelField("差值（预测-已确认）", deltaPredictedToConfirmed.ToString());
-                EditorGUILayout.LabelField("差值（预测-权威最新）", deltaPredictedToAuthoritative.ToString());
+                EditorGUILayout.LabelField("差值（预测-权威最新）", deltaPredictedToAuthoritative?.ToString() ?? "尚无数据");
 
-                var minFrame = Mathf.Min(confirmed, Mathf.Min(authoritative, predicted));
-                var maxFrame = Mathf.Max(confirmed, Mathf.Max(authoritative, predicted));
-                DrawFramesMarkerBar(minFrame, maxFrame, confirmed, authoritative, predicted);
+                if (receiver != null)
+                {
+                    EditorGUILayout.LabelField("结算消费目标帧", receiver.TargetFrame.ToString());
+                    EditorGUILayout.LabelField("结算已消费帧", receiver.LastConsumedFrame.ToString());
+                    EditorGUILayout.LabelField("已补结算帧数", settled.CatchUpFrameCount.ToString());
+                    if (!string.IsNullOrEmpty(settled.Fault))
+                        EditorGUILayout.HelpBox($"结算流已暂停：{settled.Fault}", MessageType.Error);
+                }
+
+                if (authoritative is int receivedFrame)
+                {
+                    var minFrame = Mathf.Min(confirmed, Mathf.Min(receivedFrame, predicted));
+                    var maxFrame = Mathf.Max(confirmed, Mathf.Max(receivedFrame, predicted));
+                    DrawFramesMarkerBar(minFrame, maxFrame, confirmed, receivedFrame, predicted);
+                }
 
                 var maxAhead = flowCtx.PredictionStats.MaxPredictionAheadFrames;
                 var denom = maxAhead > 0 ? maxAhead : 1;
                 var ratio = Mathf.Clamp01(deltaPredictedToConfirmed / (float)denom);
                 var r = EditorGUILayout.GetControlRect(false, 18);
                 EditorGUI.ProgressBar(r, ratio, $"预测超前占比：{deltaPredictedToConfirmed}/{denom}");
+                EditorGUILayout.LabelField("累计预测回滚次数", flowCtx.PredictionStats.TotalRollbackCount.ToString());
+                if (deltaPredictedToConfirmed == 0 && flowCtx.Plan.Authority.EnableClientPrediction)
+                    EditorGUILayout.HelpBox("本地预测当前未领先已确认帧。只按权威结算推进时，不会因为收包延迟触发回滚。", MessageType.Info);
             }
             else
             {

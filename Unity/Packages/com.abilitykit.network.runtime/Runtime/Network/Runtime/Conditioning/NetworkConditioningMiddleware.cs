@@ -24,6 +24,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
         private sealed class PendingPacket
         {
             public long DeliverAtMs;
+            public long ObservedAtMs;
             public long Sequence;
             public bool Inbound;
             public NetworkPacketHeader Header;
@@ -34,10 +35,10 @@ namespace AbilityKit.Network.Runtime.Conditioning
 
         private const int MaxPooledPackets = 256;
 
-        private readonly NetworkConditionProfile _profile;
-        private readonly NetworkConditionScenario? _scenario;
+        private NetworkConditionProfile _profile;
+        private NetworkConditionScenario? _scenario;
         private readonly Func<long> _clockMs;
-        private readonly Random _random;
+        private Random _random;
         private StableNetworkRandom? _stableRandom;
         private readonly object _gate = new object();
         private readonly List<PendingPacket> _pending = new List<PendingPacket>();
@@ -45,6 +46,14 @@ namespace AbilityKit.Network.Runtime.Conditioning
         private readonly Stack<PendingPacket> _packetPool = new Stack<PendingPacket>();
         private readonly NetworkConditionDecision[]? _decisions;
         private readonly int _maxPendingPackets;
+        private readonly bool _preserveOrder;
+        private bool _retired;
+        private long _inboundLastScheduledAtMs;
+        private long _outboundLastScheduledAtMs;
+        private long _inboundSwitchBarrierMs;
+        private long _outboundSwitchBarrierMs;
+        private long? _lastInboundDelayMs;
+        private long? _lastOutboundDelayMs;
         private int _decisionCount;
         private int _decisionNext;
         private long? _scenarioStartMs;
@@ -71,8 +80,11 @@ namespace AbilityKit.Network.Runtime.Conditioning
         /// 返回当前毫秒时间的单调时钟。可注入该时钟以便测试驱动虚拟时钟；为 null 时使用真实墙钟。
         /// </param>
         /// <param name="seed">用于抖动、丢包和乱序的确定性随机源种子。</param>
+        /// <param name="decisionCapacity">保留的决策数；零表示不记录。</param>
+        /// <param name="maxPendingPackets">待投递上限；零表示不限制。</param>
+        /// <param name="preserveOrder">保留同方向模拟队列的原始顺序；理想基线直通，显式乱序除外。</param>
         public NetworkConditioningMiddleware(NetworkConditionProfile profile, Func<long>? clockMs = null, int seed = 0,
-            int decisionCapacity = 0, int maxPendingPackets = 0)
+            int decisionCapacity = 0, int maxPendingPackets = 0, bool preserveOrder = false)
         {
             if (decisionCapacity < 0) throw new ArgumentOutOfRangeException(nameof(decisionCapacity));
             if (maxPendingPackets < 0) throw new ArgumentOutOfRangeException(nameof(maxPendingPackets));
@@ -81,21 +93,22 @@ namespace AbilityKit.Network.Runtime.Conditioning
             _random = new Random(seed);
             _decisions = decisionCapacity == 0 ? null : new NetworkConditionDecision[decisionCapacity];
             _maxPendingPackets = maxPendingPackets;
+            _preserveOrder = preserveOrder;
             Seed = seed;
         }
 
         public NetworkConditioningMiddleware(NetworkConditionScenario scenario, Func<long>? clockMs = null, int seed = 0,
             int decisionCapacity = 0, int maxPendingPackets = 0, long? scenarioStartMs = null,
-            bool platformStableRandom = false)
+            bool platformStableRandom = false, bool preserveOrder = false)
             : this((scenario ?? throw new ArgumentNullException(nameof(scenario))).Baseline, clockMs, seed,
-                decisionCapacity, maxPendingPackets)
+                decisionCapacity, maxPendingPackets, preserveOrder)
         {
             _scenario = scenario;
             _scenarioStartMs = scenarioStartMs;
             if (platformStableRandom) _stableRandom = new StableNetworkRandom(seed);
         }
 
-        public int Seed { get; }
+        public int Seed { get; private set; }
 
         /// <summary>
         /// 已排队投递中的最早截止时间，用于精确推进虚拟时钟。
@@ -134,18 +147,26 @@ namespace AbilityKit.Network.Runtime.Conditioning
         {
             lock (_gate)
             {
-                _inboundReceived++;
-                Schedule(inbound: true, header, payload, next);
+                if (!_retired)
+                {
+                    _inboundReceived++;
+                    if (Schedule(inbound: true, header, payload, next)) return;
+                }
             }
+            next(header, payload);
         }
 
         public void OnOutbound(ISessionContext context, NetworkPacketHeader header, ArraySegment<byte> payload, Action<NetworkPacketHeader, ArraySegment<byte>> next)
         {
             lock (_gate)
             {
-                _outboundReceived++;
-                Schedule(inbound: false, header, payload, next);
+                if (!_retired)
+                {
+                    _outboundReceived++;
+                    if (Schedule(inbound: false, header, payload, next)) return;
+                }
             }
+            next(header, payload);
         }
 
         /// <summary>
@@ -158,7 +179,11 @@ namespace AbilityKit.Network.Runtime.Conditioning
             long generation;
             lock (_gate)
             {
-                if (_pending.Count == 0) return;
+                if (_pending.Count == 0)
+                {
+                    ClearElapsedSwitchBarriers(nowMs);
+                    return;
+                }
 
                 /*
                  * 先按截止时间稳定排序，再按插入顺序排序；显式选择乱序时除外。
@@ -192,8 +217,16 @@ namespace AbilityKit.Network.Runtime.Conditioning
                         lock (_gate)
                         {
                             if (generation != _clearGeneration) continue;
-                            if (packet.Inbound) _inboundDelivered++;
-                            else _outboundDelivered++;
+                            if (packet.Inbound)
+                            {
+                                _inboundDelivered++;
+                                _lastInboundDelayMs = nowMs - packet.ObservedAtMs;
+                            }
+                            else
+                            {
+                                _outboundDelivered++;
+                                _lastOutboundDelayMs = nowMs - packet.ObservedAtMs;
+                            }
                         }
                         packet.Next!(packet.Header, new ArraySegment<byte>(packet.Payload, 0, packet.PayloadLength));
                     }
@@ -221,9 +254,10 @@ namespace AbilityKit.Network.Runtime.Conditioning
             }
             finally
             {
-                ready.Clear();
                 lock (_gate)
                 {
+                    if (deliveryIndex == ready.Count) ClearElapsedSwitchBarriers(nowMs);
+                    ready.Clear();
                     if (_readyPool.Count < 4) _readyPool.Push(ready);
                 }
             }
@@ -241,7 +275,56 @@ namespace AbilityKit.Network.Runtime.Conditioning
                 _pending.Clear();
                 _inboundBandwidthAvailableAtMs = 0;
                 _outboundBandwidthAvailableAtMs = 0;
+                _inboundLastScheduledAtMs = 0;
+                _outboundLastScheduledAtMs = 0;
+                _inboundSwitchBarrierMs = 0;
+                _outboundSwitchBarrierMs = 0;
             }
+        }
+
+        internal void Retire()
+        {
+            lock (_gate)
+            {
+                _retired = true;
+                ClearPending();
+            }
+        }
+
+        internal void UpdateRules(NetworkConditionProfile profile, NetworkConditionScenario? scenario, int seed)
+        {
+            lock (_gate)
+            {
+                _profile = profile;
+                _scenario = scenario;
+                _scenarioStartMs = null;
+                _random = new Random(seed);
+                if (_stableRandom != null) _stableRandom = new StableNetworkRandom(seed);
+                Seed = seed;
+
+                /*
+                 * 旧队列及其截止时间保留。新规则即便为零延迟，也不能越过切换前已计划的包。
+                 */
+                foreach (var packet in _pending)
+                {
+                    if (packet.Inbound) _inboundSwitchBarrierMs = Math.Max(_inboundSwitchBarrierMs, packet.DeliverAtMs);
+                    else _outboundSwitchBarrierMs = Math.Max(_outboundSwitchBarrierMs, packet.DeliverAtMs);
+                }
+            }
+        }
+
+        private void ClearElapsedSwitchBarriers(long nowMs)
+        {
+            if (nowMs >= _inboundSwitchBarrierMs) _inboundSwitchBarrierMs = 0;
+            if (nowMs >= _outboundSwitchBarrierMs) _outboundSwitchBarrierMs = 0;
+        }
+
+        /// <summary>
+        /// 读取两方向最近一次本地投递等待时间；未投递过时为空。
+        /// </summary>
+        public (long? InboundMs, long? OutboundMs) GetLastDeliveryDelays()
+        {
+            lock (_gate) return (_lastInboundDelayMs, _lastOutboundDelayMs);
         }
 
         public NetworkConditioningStats GetStats()
@@ -258,17 +341,34 @@ namespace AbilityKit.Network.Runtime.Conditioning
                 _pending.Count);
         }
 
-        private void Schedule(bool inbound, NetworkPacketHeader header, ArraySegment<byte> payload, Action<NetworkPacketHeader, ArraySegment<byte>> next)
+        private bool Schedule(bool inbound, NetworkPacketHeader header, ArraySegment<byte> payload, Action<NetworkPacketHeader, ArraySegment<byte>> next)
         {
             long now = _clockMs();
             _scenarioStartMs ??= now;
             var profile = _scenario?.Resolve(Math.Max(0L, now - _scenarioStartMs.Value), inbound, header.OpCode) ?? _profile;
+            var switchBarrier = inbound ? _inboundSwitchBarrierMs : _outboundSwitchBarrierMs;
+            if (_preserveOrder && profile.BaseLatencyMs == 0 && profile.JitterMs == 0 && profile.BandwidthKbps == 0 &&
+                profile.PacketLossRate == 0d && profile.ReorderRate == 0d && switchBarrier == 0)
+            {
+                RecordDecision(now, now, inbound, header, NetworkConditionDropReason.None);
+                if (inbound)
+                {
+                    _inboundDelivered++;
+                    _lastInboundDelayMs = 0;
+                }
+                else
+                {
+                    _outboundDelivered++;
+                    _lastOutboundDelayMs = 0;
+                }
+                return false;
+            }
             if (profile.PacketLossRate > 0d && NextDouble() < profile.PacketLossRate)
             {
                 RecordDecision(now, -1, inbound, header, NetworkConditionDropReason.RandomLoss);
                 if (inbound) _inboundDropped++;
                 else _outboundDropped++;
-                return;
+                return true;
             }
 
             if (_maxPendingPackets > 0 && _pending.Count >= _maxPendingPackets)
@@ -276,7 +376,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
                 RecordDecision(now, -1, inbound, header, NetworkConditionDropReason.QueueOverflow);
                 if (inbound) _inboundDropped++;
                 else _outboundDropped++;
-                return;
+                return true;
             }
 
             long delay = profile.BaseLatencyMs;
@@ -311,7 +411,16 @@ namespace AbilityKit.Network.Runtime.Conditioning
             }
 
             var packet = RentPacket();
+            packet.ObservedAtMs = now;
             packet.DeliverAtMs = now + delay + bandwidthDelay;
+            if (_preserveOrder && !reordered)
+            {
+                packet.DeliverAtMs = Math.Max(packet.DeliverAtMs, switchBarrier);
+                if (inbound)
+                    packet.DeliverAtMs = _inboundLastScheduledAtMs = Math.Max(packet.DeliverAtMs, _inboundLastScheduledAtMs);
+                else
+                    packet.DeliverAtMs = _outboundLastScheduledAtMs = Math.Max(packet.DeliverAtMs, _outboundLastScheduledAtMs);
+            }
             packet.Sequence = reordered ? long.MinValue + _enqueueCounter++ : _enqueueCounter++;
             packet.Inbound = inbound;
             packet.Header = header;
@@ -320,6 +429,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
             packet.Next = next;
             _pending.Add(packet);
             RecordDecision(now, packet.DeliverAtMs, inbound, header, NetworkConditionDropReason.None, reordered);
+            return true;
         }
 
         private void RecordDecision(long now, long deliverAt, bool inbound, NetworkPacketHeader header,

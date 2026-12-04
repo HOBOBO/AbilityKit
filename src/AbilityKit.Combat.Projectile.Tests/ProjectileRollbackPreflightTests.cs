@@ -10,6 +10,96 @@ namespace AbilityKit.Combat.Projectile.Tests;
 
 public sealed class ProjectileRollbackPreflightTests
 {
+    [Theory]
+    [InlineData(3f, 1)]
+    [InlineData(9f, 7)]
+    public void Straight_flight_values_rebuild_an_independent_service_and_match_each_future_tick(float speed, int lifetime)
+    {
+        const int mask = 1 << 24;
+        using var sourceCollision = new CollisionService();
+        using var targetCollision = new CollisionService();
+        using var source = new ProjectileService(sourceCollision);
+        using var target = new ProjectileService(targetCollision);
+        var spawn = new ProjectileSpawnParams(1, 17, 0, 1, 0, new Vec3(2, 3, 4), new Vec3(3, 0, 4),
+            speed, 0, 0f, 0f, lifetime, 30f, mask, ColliderId.Invalid);
+        var id = source.Spawn(in spawn);
+        source.Tick(1, .0625f);
+        DrainNotifications(source);
+        var frame = new FrameIndex(1);
+        var cut = source.CaptureLocalFlightCut(frame, mask);
+        var values = ProjectileService.ExportStraightFlightValues(cut, frame, mask);
+        var decoded = ProjectileService.ReadStraightFlightValues(in values, frame, mask);
+        target.RestoreLocalFlightCut(frame, decoded, mask);
+        Assert.Equal(0, target.PendingNotificationCount);
+        Assert.Equal(source.ExportRollback(frame), target.ExportRollback(frame));
+
+        for (var tick = 2; tick <= lifetime + 2; tick++)
+        {
+            source.Tick(tick, .0625f);
+            target.Tick(tick, .0625f);
+            var sourceExits = new List<ProjectileExitEvent>();
+            var targetExits = new List<ProjectileExitEvent>();
+            source.DrainExitEvents(sourceExits);
+            target.DrainExitEvents(targetExits);
+            Assert.Equal(sourceExits.Select(exit => exit.Projectile), targetExits.Select(exit => exit.Projectile));
+            DrainNotifications(source);
+            DrainNotifications(target);
+            Assert.Equal(source.ExportRollback(new FrameIndex(tick)), target.ExportRollback(new FrameIndex(tick)));
+        }
+        Assert.False(target.TryGetRuntimeState(id, out _));
+        Assert.Equal(source.Spawn(in spawn), target.Spawn(in spawn));
+        Assert.Equal(id.Value, values.Flight!.Value.Id);
+    }
+
+    [Fact]
+    public void Straight_flight_values_preserve_empty_roster_allocators_and_reject_bad_identity_without_mutation()
+    {
+        const int mask = 1 << 24;
+        using var collision = new CollisionService();
+        using var source = new ProjectileService(collision);
+        using var target = new ProjectileService(collision);
+        var spawn = new ProjectileSpawnParams(1, 17, 0, 1, 0, Vec3.Zero, Vec3.Right, 2f, 0, 0f, 0f, 1, 30f,
+            mask, ColliderId.Invalid);
+        source.Spawn(in spawn);
+        source.Tick(1, .25f);
+        source.Tick(2, .25f);
+        DrainNotifications(source);
+        var frame = new FrameIndex(2);
+        var values = ProjectileService.ExportStraightFlightValues(source.CaptureLocalFlightCut(frame, mask), frame, mask);
+        Assert.Null(values.Flight);
+        Assert.Equal(2, values.NextId);
+        var wrongId = new ProjectileStraightFlightValues(2, 0, values.NextFilterKey, null);
+        var wrongFilter = new ProjectileStraightFlightValues(2, values.NextId, 0, null);
+        Assert.Throws<InvalidOperationException>(() => ProjectileService.ReadStraightFlightValues(in wrongId, frame, mask));
+        Assert.Throws<InvalidOperationException>(() => ProjectileService.ReadStraightFlightValues(in wrongFilter, frame, mask));
+        Assert.Throws<InvalidOperationException>(() => ProjectileService.ReadStraightFlightValues(in values, new FrameIndex(3), mask));
+        Assert.Throws<InvalidOperationException>(() => ProjectileService.ReadStraightFlightValues(in values, frame, 0));
+        Assert.Equal(0, target.ActiveCount);
+        var decoded = ProjectileService.ReadStraightFlightValues(in values, frame, mask);
+        target.RestoreLocalFlightCut(frame, decoded, mask);
+        Assert.Equal(0, target.PendingNotificationCount);
+        Assert.Equal(source.Spawn(in spawn), target.Spawn(in spawn));
+    }
+
+    [Fact]
+    public void Straight_flight_values_do_not_accept_first_hit_recovery()
+    {
+        const int mask = 1 << 24;
+        using var collision = new CollisionService();
+        using var source = new ProjectileService(collision);
+        var spawn = new ProjectileSpawnParams(1, 17, 0, 1, 0, Vec3.Zero, Vec3.Right, 2f, 0, 7f, 0f, 5, 30f,
+            mask, ColliderId.Invalid);
+        source.Spawn(in spawn);
+        source.Tick(1, .25f);
+        DrainNotifications(source);
+        var frame = new FrameIndex(1);
+        var cut = source.CaptureLocalFlightCut(frame, mask);
+        var values = ProjectileService.ExportStraightFlightValues(cut, frame, mask);
+        Assert.True(values.Flight!.Value.ReturnSpeedRaw > 0);
+        var firstHit = source.CaptureLocalFirstHitFlightCut(frame, mask);
+        Assert.Throws<InvalidOperationException>(() => ProjectileService.ExportStraightFlightValues(firstHit, frame, mask));
+    }
+
     [Fact]
     public void Local_type_cut_preserves_the_zero_lifetime_boundary_and_next_id_without_spawning()
     {

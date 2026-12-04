@@ -93,6 +93,15 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         public void ValidateImport(FrameIndex frame, byte[] payload) => ReadAndValidate(frame, payload);
 
+        /// <summary>
+        /// 在状态同步实体尚未导入时，按本次权威名单解析定义并只读预检；不创建实体或执行状态动作。
+        /// </summary>
+        public void ValidateImport(FrameIndex frame, byte[] payload, Func<int, StateMachineDefinition> resolveDefinition)
+        {
+            if (resolveDefinition == null) throw new ArgumentNullException(nameof(resolveDefinition));
+            ReadAndValidate(frame, payload, resolveDefinition);
+        }
+
         public void ValidateSnapshot(RollbackSnapshotPreflightContext context) =>
             ValidateImport(context.Frame, context.RequirePayload(Key).ToArray());
 
@@ -125,7 +134,8 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
         }
 
-        private List<Entry> ReadAndValidate(FrameIndex frame, byte[] payload)
+        private List<Entry> ReadAndValidate(FrameIndex frame, byte[] payload,
+            Func<int, StateMachineDefinition> resolveDefinition = null)
         {
             if (payload == null || payload.Length == 0) return null;
             var entries = JsonConvert.DeserializeObject<List<Entry>>(Encoding.UTF8.GetString(payload))
@@ -137,7 +147,9 @@ namespace AbilityKit.Demo.Moba.Rollback
                     throw new InvalidOperationException("Character HFSM recovery contains a duplicate or null entry.");
                 if (entry.Machine.Frame != frame.Value)
                     throw new InvalidOperationException("Character HFSM recovery frame differs from actor snapshot frame.");
-                var definition = ResolveDefinition(entry.ActorId, frame.Value);
+                var definition = resolveDefinition != null
+                    ? resolveDefinition(entry.ActorId) ?? throw new InvalidOperationException("Character HFSM definition is unavailable for incoming actor.")
+                    : ResolveDefinition(entry.ActorId, frame.Value);
                 _parameters?.ValidateActorProfile(entry.ActorId, definition);
                 var snapshot = new MobaCharacterHfsmSnapshot
                 {

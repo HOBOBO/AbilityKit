@@ -158,6 +158,13 @@ namespace AbilityKit.Game.Flow
         private void ApplyLaunchSpecSkillTemplates()
         {
             if (_ctx == null) return;
+            if (_ctx.Plan.UsesStateSyncAuthority && _ctx.LocalActorId <= 0)
+            {
+                _inputController?.ClearSkillBinding();
+                _session.MarkLoadoutBound();
+                _aimPreview?.Clear();
+                return;
+            }
             var launchSpec = _ctx.Plan.LaunchSpec;
             if (launchSpec.Players == null || launchSpec.Players.Length == 0) return;
 
@@ -316,16 +323,15 @@ namespace AbilityKit.Game.Flow
         private void OnSkillStateSnapshot(SkillStateData[] entries)
         {
             if (_ctx == null || entries == null) return;
-            SynchronizeSessionFromContext();
+            EnsureLocalControlSkillTemplates();
             System.Predicate<SkillStateData> matchesLoadout = null;
             if (_inputController != null)
             {
                 matchesLoadout = _inputController.SkillStateMatchesTemplate;
             }
 
-            var localActorId = _session.ResolveLocalActorId(
-                entries,
-                matchesLoadout);
+            var localActorId = _ctx.Plan.UsesStateSyncAuthority ? _ctx.LocalActorId :
+                _session.ResolveLocalActorId(entries, matchesLoadout);
             PublishLocalActorId();
 
             _binder?.OnSkillStates(entries, localActorId);
@@ -360,7 +366,7 @@ namespace AbilityKit.Game.Flow
 
         private void PublishLocalActorId()
         {
-            if (_ctx != null && _ctx.LocalActorId <= 0 && _session.LocalActorId > 0)
+            if (_ctx != null && !_ctx.Plan.UsesStateSyncAuthority && _ctx.LocalActorId <= 0 && _session.LocalActorId > 0)
             {
                 _ctx.LocalActorId = _session.LocalActorId;
             }

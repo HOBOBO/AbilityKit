@@ -2,8 +2,12 @@ using System.Reflection;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Ability.World.DI;
+using AbilityKit.Combat.Collision;
+using AbilityKit.Combat.Projectile;
 using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Systems.EntityManager;
 using Xunit;
 
@@ -14,6 +18,60 @@ namespace AbilityKit.Demo.Moba.Tests.Skill;
 /// </summary>
 public sealed class MobaActorDespawnCleanupOrderTests
 {
+    [Fact]
+    public void Exited_projectile_uses_simulation_frame_and_keeps_first_confirmation_threshold()
+    {
+        using var collisions = new CollisionService();
+        using var projectiles = new ProjectileService(collisions);
+        using var f = new Fixture(useAuthority: true, projectiles: projectiles);
+        var actor = f.Actor(10);
+        f.Registry.Register(10, actor);
+        f.Links.Link(new ProjectileId(77), 10);
+
+        f.Cleanup.Execute();
+        Assert.True(actor.isEnabled);
+        Assert.Equal(1000, actor.actorDespawnRequest.RequestFrame);
+        Assert.Equal(1000, actor.actorDespawnRequest.MinConfirmedFrame);
+        Assert.Equal(ActorDespawnReason.ProjectileHitOrExit, actor.actorDespawnRequest.Reason);
+
+        f.SetPredictedFrame(1001);
+        f.Cleanup.Execute();
+        Assert.Equal(1000, actor.actorDespawnRequest.RequestFrame);
+        Assert.Equal(1000, actor.actorDespawnRequest.MinConfirmedFrame);
+        f.SetConfirmedFrame(1000);
+        f.SetPredictedFrame(1002);
+        f.Cleanup.Execute();
+        Assert.False(actor.isEnabled);
+        Assert.Equal(new[] { 10 }, f.DestroyedIds);
+    }
+
+    [Fact]
+    public void Completed_launcher_keeps_first_confirmation_threshold_until_cleanup()
+    {
+        using var f = new Fixture(useAuthority: true);
+        var launcher = f.Actor(10);
+        launcher.AddProjectileLauncher(10, 20, 1, 0, 0, 0, 0, 1);
+        f.LauncherCleanup.Execute();
+        Assert.Equal(1000, launcher.actorDespawnRequest.RequestFrame);
+        Assert.Equal(1000, launcher.actorDespawnRequest.MinConfirmedFrame);
+        f.Cleanup.Execute();
+        Assert.True(launcher.isEnabled);
+
+        for (var frame = 1001; frame <= 1003; frame++)
+        {
+            f.SetPredictedFrame(frame);
+            f.LauncherCleanup.Execute();
+            Assert.Equal(1000, launcher.actorDespawnRequest.RequestFrame);
+            Assert.Equal(1000, launcher.actorDespawnRequest.MinConfirmedFrame);
+        }
+        f.SetConfirmedFrame(1000);
+        f.SetPredictedFrame(1004);
+        f.LauncherCleanup.Execute();
+        f.Cleanup.Execute();
+        Assert.False(launcher.isEnabled);
+        Assert.Equal(new[] { 10 }, f.DestroyedIds);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -212,17 +270,26 @@ public sealed class MobaActorDespawnCleanupOrderTests
     {
         public readonly Contexts Contexts = new();
         public readonly MobaActorDespawnCleanupSystem Cleanup;
+        public readonly MobaProjectileLauncherCleanupSystem LauncherCleanup;
+        public readonly MobaActorRegistry Registry = new();
+        public readonly MobaProjectileLinkService Links = new();
         public readonly List<int> DestroyedIds = new();
         public readonly List<ActorEntity> DestroyedActors = new();
         public Action<ActorEntity>? DuringDestroy;
         private readonly FrameTime _time = new();
         private readonly AuthorityFrames _authority = new();
 
-        public Fixture(bool useAuthority = false)
+        public Fixture(bool useAuthority = false, IProjectileService? projectiles = null)
         {
             var services = new Resolver();
             _time.StepTo(new FrameIndex(useAuthority ? 1000 : 100), 1f / 30f);
             services.Add<IFrameTime>(_time);
+            services.Add(Registry);
+            if (projectiles != null)
+            {
+                services.Add<IProjectileService>(projectiles);
+                services.Add(Links);
+            }
             if (useAuthority)
             {
                 var authority = new MobaAuthorityFrameService();
@@ -233,6 +300,8 @@ public sealed class MobaActorDespawnCleanupOrderTests
             }
             Cleanup = new MobaActorDespawnCleanupSystem(Contexts, services);
             Cleanup.Initialize();
+            LauncherCleanup = new MobaProjectileLauncherCleanupSystem(Contexts, services);
+            LauncherCleanup.Initialize();
             Contexts.actor.OnEntityWillBeDestroyed += OnDestroying;
         }
 
@@ -250,6 +319,8 @@ public sealed class MobaActorDespawnCleanupOrderTests
             _time.StepTo(new FrameIndex(frame), 1f / 30f);
         }
 
+        public void SetPredictedFrame(int frame) => _time.StepTo(new FrameIndex(frame), 1f / 30f);
+
         private void OnDestroying(Entitas.IContext context, Entitas.IEntity entity)
         {
             var actor = (ActorEntity)entity;
@@ -262,6 +333,7 @@ public sealed class MobaActorDespawnCleanupOrderTests
         {
             Contexts.actor.OnEntityWillBeDestroyed -= OnDestroying;
             Cleanup.TearDown();
+            LauncherCleanup.TearDown();
             Contexts.actor.DestroyAllEntities();
         }
     }

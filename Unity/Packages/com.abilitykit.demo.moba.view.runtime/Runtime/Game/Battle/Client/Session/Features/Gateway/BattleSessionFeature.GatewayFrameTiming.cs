@@ -51,7 +51,9 @@ namespace AbilityKit.Game.Flow
                 _state.GatewayRoomTimeSync.ClockOffsetSecondsEwma,
                 _state.GatewayRoomTimeSync.RttSecondsEwma,
                 _plan.TimeSync);
-            return GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+            return GatewayFrameTimingHelper.ResolveIdealFrameLimit(in input,
+                Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency,
+                _ctx?.ResolvePredictionClockAllowanceFrames(worldId) ?? 0);
         }
     }
 }

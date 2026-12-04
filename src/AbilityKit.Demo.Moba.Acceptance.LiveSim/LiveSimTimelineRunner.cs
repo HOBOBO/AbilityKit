@@ -9,6 +9,9 @@ using AbilityKit.Demo.Moba.Services.LogicWorld;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Game.Battle.Testing;
+using AbilityKit.Scenario;
+using AbilityKit.Deterministic;
 
 namespace AbilityKit.Demo.Moba.Acceptance.LiveSim;
 
@@ -55,6 +58,25 @@ public sealed class LiveSimTimelineRunner
             return _setup.TickMilliseconds(step.durationMs);
         }
 
+        if (step.action == "move_to" || step.action == "set_attr" &&
+            Enum.TryParse(step.property, true, out MobaGmResource _))
+        {
+            if (!_setup.TryGetPlayerId(step.actorAlias, out var gmPlayer))
+                throw new InvalidOperationException("Runtime GM requires a player-bound actor: " + step.actorAlias);
+            if (step.action == "move_to")
+            {
+                var position = step.position ?? throw new InvalidOperationException("GM position is missing.");
+                SubmitPlayerInput(gmPlayer, MobaOpCodes.Input.DebugSetPosition,
+                    MobaGmInputCodec.SerializePosition(position.x, position.y, position.z), "move_to");
+            }
+            else
+                SubmitPlayerInput(gmPlayer, MobaOpCodes.Input.DebugSetResource,
+                    MobaGmInputCodec.SerializeResource(Enum.Parse<MobaGmResource>(step.property, true),
+                        Fixed64.FromDouble(step.value).RawValue), "set_resource");
+            _setup.Tick(1);
+            return _setup.FixedDelta * 1000d;
+        }
+
         if (LiveSimSetupActionExecutor.IsEnvironmentCommand(step.action))
         {
             _setup.Execute(ConvertTimelineStepToSetupAction(step));
@@ -90,6 +112,29 @@ public sealed class LiveSimTimelineRunner
         if (atMs > maxDurationMs + 1e-6d)
             throw new TimeoutException(
                 $"BattleScenario simulation exceeded maxDurationMs={maxDurationMs} at t={atMs:F3}ms.");
+    }
+
+    /// <summary>
+    /// 使用预览与联机共用的固定帧计划提交 GM 场景；不直接执行布置 setter。
+    /// </summary>
+    public double RunScenarioInputs(TestScenario scenario)
+    {
+        var plan = MobaBattleScenarioFrameInputs.CompileTimeline(scenario, out var end);
+        var targets = scenario.Actors.ToDictionary(actor => actor.Alias, actor =>
+            _setup.TryGetActorId(actor.Alias, out var id) ? id : throw new InvalidOperationException("Missing actor: " + actor.Alias));
+        var elapsed = 0;
+        foreach (var pair in plan)
+        {
+            _setup.Tick(pair.Key - 1 - elapsed);
+            if (!_setup.TryGetPlayerId(pair.Value.ActorAlias, out var player))
+                throw new InvalidOperationException("Scenario input requires a player-bound actor: " + pair.Value.ActorAlias);
+            var input = pair.Value.CreateInput(player, targets, _bootstrapper.Context.LastFrame + 1);
+            SubmitPlayerInput(player, input.OpCode, input.Payload, pair.Value.Action);
+            _setup.Tick(1);
+            elapsed = pair.Key;
+        }
+        _setup.Tick(end - elapsed);
+        return end * _setup.FixedDelta * 1000d;
     }
 
     private void SubmitSkillInputAndGetResult(

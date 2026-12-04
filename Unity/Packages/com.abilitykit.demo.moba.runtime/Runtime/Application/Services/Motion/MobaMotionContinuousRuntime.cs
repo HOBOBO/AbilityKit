@@ -13,7 +13,7 @@ namespace AbilityKit.Demo.Moba.Services.Motion
     public readonly struct MobaMotionContinuousIdentity
     {
         public MobaMotionContinuousIdentity(string kind, int configId, int sourceActorId,
-            int targetActorId, int ownerActorId, long sourceContextId, MobaContextSourceView source)
+            int targetActorId, int ownerActorId, long sourceContextId, MobaContextSourceView source, int bornFrame = 0)
         {
             Kind = kind;
             ConfigId = configId;
@@ -22,6 +22,7 @@ namespace AbilityKit.Demo.Moba.Services.Motion
             OwnerActorId = ownerActorId;
             SourceContextId = sourceContextId;
             Source = source;
+            BornFrame = bornFrame;
         }
 
         public string Kind { get; }
@@ -31,6 +32,11 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         public int OwnerActorId { get; }
         public long SourceContextId { get; }
         public MobaContextSourceView Source { get; }
+        /// <summary>
+        /// 运动实例实际创建的世界帧；零值表示调用方未提供出生证明。
+        /// 来源上下文可能更早创建，不能用其 Frame 替代运动出生帧。
+        /// </summary>
+        public int BornFrame { get; }
     }
 
     public readonly struct MobaMotionContinuousResolvedConfig
@@ -108,6 +114,7 @@ namespace AbilityKit.Demo.Moba.Services.Motion
             TargetActorId = identity.TargetActorId > 0 ? identity.TargetActorId : identity.SourceActorId;
             OwnerActorId = identity.OwnerActorId > 0 ? identity.OwnerActorId : TargetActorId;
             SourceContextId = identity.SourceContextId;
+            BornFrame = identity.BornFrame;
             _actors = dependencies.Actors;
             _motionSource = dependencies.MotionSource;
             if (_motionSource is MobaCollisionDashMotionSource collisionDash) collisionDash.Bind(this);
@@ -133,6 +140,10 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         public int OwnerActorId { get; }
         public long SourceContextId { get; }
         public int ModifierSourceId => AllocatedModifierSourceId;
+        /// <summary>
+        /// 冻结的实例出生帧，用于证明预测检查点之后新增的运动。
+        /// </summary>
+        public int BornFrame { get; }
         public override IContinuousConfig Config => _config;
 
         // Read-only access for the joint lifecycle owner; never used to reconstruct a source.
@@ -184,7 +195,7 @@ namespace AbilityKit.Demo.Moba.Services.Motion
                 MobaMotionHitTriggerRuntime hit, bool collisionDash, bool hitClaimed)
             {
                 Identity = new MobaMotionContinuousIdentity(runtime.Kind, runtime.ConfigId, runtime.SourceActorId,
-                    runtime.TargetActorId, runtime.OwnerActorId, runtime.SourceContextId, runtime._source);
+                    runtime.TargetActorId, runtime.OwnerActorId, runtime.SourceContextId, runtime._source, runtime.BornFrame);
                 ModifierSourceId = runtime.ModifierSourceId;
                 Motion = motion;
                 Hit = hit;
@@ -225,8 +236,10 @@ namespace AbilityKit.Demo.Moba.Services.Motion
 
         internal void ValidateLocalMotionBinding()
         {
-            if (!(_motionSource is FixedDeltaMotionSource))
+            if (!(_motionSource is FixedDeltaMotionSource) && !(_motionSource is MobaCollisionDashMotionSource))
                 throw new InvalidOperationException($"Unsupported managed Motion source: {_motionSource?.GetType().FullName ?? "null"}.");
+            if (_motionSource is MobaCollisionDashMotionSource dash && !dash.HasLocalOwner(this, in _hitTriggerRuntime))
+                throw new InvalidOperationException("Collision dash owner, callback or terminal latch differs from its active Continuous.");
             if (!IsActive || !_sourceAdded || _sourceStopped || _landingTriggered || !_motionSource.IsActive ||
                 _actors == null || !_actors.TryGet(OwnerActorId, out var actor) || !actor.hasMotion ||
                 !actor.motion.Initialized || actor.motion.Pipeline == null ||
