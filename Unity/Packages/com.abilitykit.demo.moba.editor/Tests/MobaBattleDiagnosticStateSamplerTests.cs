@@ -6,6 +6,7 @@ using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Attributes.Core;
+using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Components;
@@ -20,6 +21,10 @@ using AbilityKit.ECS;
 using AbilityKit.Effect;
 using AbilityKit.GameplayTags;
 using AbilityKit.Modifiers;
+using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Eventing;
+using AbilityKit.Triggering.Registry;
+using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using NUnit.Framework;
 
@@ -382,6 +387,48 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             Assert.That(first, Is.Not.Null);
             Assert.That(firstAgain, Is.SameAs(first));
             Assert.That(second, Is.Not.SameAs(first));
+        }
+
+        [Test]
+        public void TriggerRegistrations_ReadsOnlyTheCurrentScopeAndTracksRelease()
+        {
+            AttributeWorldServicesModule.ClearCache();
+            var builder = CreateAttributedRuntimeBuilder()
+                .RegisterExternalInstance<IEventBus>(new EventBus())
+                .RegisterExternalInstance<IOwnerBlackboardStore>(new OwnerBlackboardStore())
+                .RegisterExternalInstance(new FunctionRegistry())
+                .RegisterExternalInstance(new ActionRegistry())
+                .Register<TriggerRunner<IWorldResolver>>(WorldLifetime.Scoped, resolver =>
+                    new TriggerRunner<IWorldResolver>(resolver.Resolve<IEventBus>(), resolver.Resolve<FunctionRegistry>(), resolver.Resolve<ActionRegistry>()));
+            using var container = builder.Build();
+            using var scope = container.CreateScope();
+            using var otherScope = container.CreateScope();
+            var session = (MobaBattleDiagnosticLocalSession)scope.Resolve<IBattleDiagnosticReadOnlySession>();
+            var otherSession = (MobaBattleDiagnosticLocalSession)otherScope.Resolve<IBattleDiagnosticReadOnlySession>();
+            var sampler = scope.Resolve<MobaBattleDiagnosticStateSampler>();
+            var runner = scope.Resolve<TriggerRunner<IWorldResolver>>();
+            var key = new EventKey<bool>(9183);
+            var trigger = new DelegateTrigger<bool, IWorldResolver>((_, _) => throw new InvalidOperationException(), (_, _) => { });
+            using var registration = runner.Register(key, trigger, phase: 2, priority: 7);
+
+            Assert.That(session.TriggerRegistrations, Is.Null);
+            Assert.That(sampler.Sample(), Is.True);
+            var snapshot = session.TriggerRegistrations;
+            Assert.That(sampler.TriggerRegistrations, Is.Not.Null);
+            Assert.That(snapshot, Is.SameAs(sampler.TriggerRegistrations));
+            Assert.That(snapshot.Scope, Is.EqualTo(session.SessionInfo.Scope));
+            Assert.That(snapshot.Rows, Has.Count.EqualTo(1));
+            Assert.That(snapshot.Rows[0].Entry.EventId, Is.EqualTo(key.IntId));
+            Assert.That(snapshot.Rows[0].Entry.ArgsType, Is.EqualTo(typeof(bool)));
+            Assert.That(snapshot.Rows[0].Entry.Phase, Is.EqualTo(2));
+            Assert.That(snapshot.Rows[0].Entry.Priority, Is.EqualTo(7));
+            Assert.That(otherScope.Resolve<MobaBattleDiagnosticStateSampler>().Sample(), Is.True);
+            Assert.That(otherSession.TriggerRegistrations.Rows, Is.Empty);
+
+            registration.Dispose();
+            Assert.That(sampler.Sample(), Is.True);
+            Assert.That(session.TriggerRegistrations.Rows, Is.Empty);
+            Assert.That(snapshot.Rows, Has.Count.EqualTo(1));
         }
 
         [Test]

@@ -17,7 +17,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal const string FlowAsset = "Packages/com.abilitykit.demo.moba.view.runtime/Configs/Moba/SkillFlowCO.asset";
         private const string ResourceRoot = "Packages/com.abilitykit.demo.moba.view.runtime/Resources/moba";
         private const string LubanSkills = "Packages/com.abilitykit.demo.moba.view.runtime/Resources/luban/moba/skills.json";
-        private const string ConsoleRoot = "../src/AbilityKit.Demo.Moba.Console/Configs/moba";
+        private const string ConsoleSource = "src/AbilityKit.Demo.Moba.Console";
+        private const string ConsoleRoot = ConsoleSource + "/Configs/moba";
         private static readonly JsonSerializerSettings JsonSettings = new JsonSerializerSettings
         {
             NullValueHandling = NullValueHandling.Ignore,
@@ -48,7 +49,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 else
                 {
                     var run = $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}";
-                    var preview = Absolute($"../local/Logs/moba-pipeline-preview/{run}/{output.ReportPath}");
+                    var preview = Path.Combine(RepositoryRoot(), $"local/Logs/moba-pipeline-preview/{run}/{output.ReportPath}");
                     WriteOutput(preview, output.Content);
                     throw new InvalidDataException($"Published flow differs from SkillFlowCO: {output.Path}. Preview: {preview}");
                 }
@@ -56,6 +57,11 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (apply) AssetDatabase.Refresh();
             Debug.Log($"[MobaSkillPipelineExporter] {(apply ? "Published" : "Validated")} {rows.Count} flows.");
         }
+
+        internal static int ValidateSavedSource() => ReadValidatedFlows().Count;
+
+        internal static string RepositoryRoot() => MobaEditorRepository.FindContaining(ConsoleSource + "/AbilityKit.Demo.Moba.Console.csproj")
+            ?? throw new DirectoryNotFoundException("当前 Unity 工程找不到 MOBA Console 发布目录所属的仓库。");
 
         internal static void PublishFromInspector(Func<string, bool> confirm)
         {
@@ -112,21 +118,33 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             {
                 if (flow == null || flow.Id <= 0 || !ids.Add(flow.Id))
                     throw new InvalidDataException("Null, invalid or duplicate SkillFlow ID: " + flow?.Id);
-                ValidatePhases(flow);
-                var dto = flow.ToDto();
-                SkillRecoveryContract.Validate(dto);
-                BasicAttackFlowDTO.Validate(dto);
-                rows.Add(dto);
+                rows.Add(CompileFlow(flow));
             }
             rows.Sort((a, b) => a.Id.CompareTo(b.Id));
             ValidateSkillReferences(ids);
             return rows;
         }
 
+        internal static SkillFlowDTO CompileFlow(SkillFlowDef flow)
+        {
+            ValidatePhases(flow);
+            var dto = flow.ToDto();
+            SkillRecoveryContract.Validate(dto);
+            BasicAttackFlowDTO.Validate(dto);
+            return dto;
+        }
+
+        internal static JToken RuntimeContent(object value)
+        {
+            var token = JToken.FromObject(value);
+            PruneDefaults(token);
+            return token;
+        }
+
         private static IEnumerable<(string Path, string ReportPath, string Content)> EnumerateOutputs(List<SkillFlowDTO> rows)
         {
             var unityRoot = Absolute(ResourceRoot);
-            var consoleRoot = Absolute(ConsoleRoot);
+            var consoleRoot = Path.Combine(RepositoryRoot(), ConsoleRoot);
             var aggregate = JsonConvert.SerializeObject(rows, JsonSettings) + "\n";
             yield return (Path.Combine(unityRoot, "skill_flows.json"), "Unity/skill_flows.json", aggregate);
             yield return (Path.Combine(consoleRoot, "skill_flows.json"), "Console/skill_flows.json", aggregate);
@@ -207,11 +225,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private static JToken Canonical(string json)
         {
             var token = JToken.Parse(json);
-            var dto = token.Type == JTokenType.Array
-                ? JToken.FromObject(token.ToObject<SkillFlowDTO[]>())
-                : JToken.FromObject(token.ToObject<SkillFlowDTO>());
-            PruneDefaults(dto);
-            return dto;
+            return token.Type == JTokenType.Array
+                ? RuntimeContent(token.ToObject<SkillFlowDTO[]>())
+                : RuntimeContent(token.ToObject<SkillFlowDTO>());
         }
 
         private static void PruneDefaults(JToken token)

@@ -182,6 +182,9 @@ namespace AbilityKit.HFSM.Editor
             return true;
         }
 
+        /// <summary>
+        /// 导航到转换所属层并选中转换；任意状态转换以目标节点定位。
+        /// </summary>
         public bool FocusTransition(string transitionId)
         {
             var edge = _graphAsset?.GetEdgeById(transitionId);
@@ -201,33 +204,67 @@ namespace AbilityKit.HFSM.Editor
             if (owner != null && !NavigateToMachine(owner)) return false;
             SelectEdge(edge);
             var source = _graphAsset.GetNodeById(edge.SourceNodeId);
-            if (source != null) CenterViewOnNode(source);
+            var target = _graphAsset.GetNodeById(edge.TargetNodeId);
+            CenterViewOnNode(source ?? target);
+            if (source != null && target != null && _viewBounds.width > 0 && _viewBounds.height > 0)
+            {
+                var start = source.Position + source.Size * 0.5f;
+                var end = target.Position + target.Size * 0.5f;
+                var span = end - start;
+                ZoomFactor = Mathf.Min(1f, Mathf.Min(_viewBounds.width / (Mathf.Abs(span.x) + 120f),
+                    _viewBounds.height / (Mathf.Abs(span.y) + 120f)));
+                PanOffset = _viewBounds.size * 0.5f - (start + end) * (ZoomFactor * 0.5f);
+                OnContextChanged?.Invoke();
+            }
             return true;
         }
 
+        private readonly Dictionary<string, (Vector2 pan, float zoom)> _machineViews = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 沿图资产的父子关系打开指定层，并恢复该层在本次编辑会话中的视图。
+        /// </summary>
         public bool NavigateToMachine(StateMachineNode machine)
         {
             if (_graphAsset == null || machine == null) return false;
 
             var path = new List<StateMachineNode>();
             var visited = new HashSet<string>(StringComparer.Ordinal);
-            var current = machine;
+            var current = _graphAsset.GetNodeById<StateMachineNode>(machine.Id);
             while (current != null)
             {
                 if (!visited.Add(current.Id)) return false;
                 path.Add(current);
-                current = string.IsNullOrEmpty(current.ParentStateMachineId)
-                    ? null
-                    : _graphAsset.GetNodeById<StateMachineNode>(current.ParentStateMachineId);
+                if (string.IsNullOrEmpty(current.ParentStateMachineId)) break;
+                var parent = _graphAsset.GetNodeById<StateMachineNode>(current.ParentStateMachineId);
+                if (parent == null || !parent.ChildNodeIds.Contains(current.Id)) return false;
+                current = parent;
             }
 
             path.Reverse();
             if (path.Count == 0 || path[0].Id != _graphAsset.RootStateMachineId) return false;
+            bool switchedLayer = CurrentStateMachine?.Id != machine.Id;
+            if (switchedLayer && CurrentStateMachine != null)
+                _machineViews[CurrentStateMachine.Id] = (PanOffset, ZoomFactor);
             StateMachinePath.Clear();
             StateMachinePath.AddRange(path);
-            CurrentStateMachine = machine;
+            CurrentStateMachine = path[path.Count - 1];
             ClearSelection();
+            CancelTransition();
             UpdateCurrentView();
+            if (switchedLayer)
+            {
+                if (_machineViews.TryGetValue(machine.Id, out var view))
+                {
+                    PanOffset = view.pan;
+                    ZoomFactor = view.zoom;
+                }
+                else if (!FrameCurrentView())
+                {
+                    PanOffset = Vector2.zero;
+                    ZoomFactor = 1f;
+                }
+            }
             OnContextChanged?.Invoke();
             OnStateMachineChanged?.Invoke();
             return true;
@@ -239,23 +276,10 @@ namespace AbilityKit.HFSM.Editor
         public void Reset()
         {
             EndObserve();
-
-            if (_graphAsset == null)
-            {
-                CurrentStateMachine = null;
-                StateMachinePath.Clear();
-                ClearCurrentView();
-                OnContextChanged?.Invoke();
-                return;
-            }
-
-            var root = _graphAsset.GetRootStateMachine();
-            if (root != null)
-            {
-                StateMachinePath.Clear();
-                StateMachinePath.Add(root);
-                CurrentStateMachine = root;
-            }
+            _machineViews.Clear();
+            StateMachinePath.Clear();
+            CurrentStateMachine = _graphAsset?.GetRootStateMachine();
+            if (CurrentStateMachine != null) StateMachinePath.Add(CurrentStateMachine);
 
             ClearCurrentView();
             UpdateCurrentView();
@@ -268,15 +292,9 @@ namespace AbilityKit.HFSM.Editor
         /// </summary>
         public void NavigateInto(StateMachineNode stateMachine)
         {
-            if (stateMachine == null || stateMachine.NodeType != GraphNodeType.StateMachine)
-                return;
-
-            StateMachinePath.Add(stateMachine);
-            CurrentStateMachine = stateMachine;
-            ClearSelection();
-            UpdateCurrentView();
-            OnContextChanged?.Invoke();
-            OnStateMachineChanged?.Invoke();
+            if (stateMachine != null && CurrentStateMachine != null &&
+                CurrentStateMachine.ChildNodeIds.Contains(stateMachine.Id) && stateMachine.ParentStateMachineId == CurrentStateMachine.Id)
+                NavigateToMachine(stateMachine);
         }
 
         /// <summary>
@@ -284,15 +302,7 @@ namespace AbilityKit.HFSM.Editor
         /// </summary>
         public void NavigateBack()
         {
-            if (StateMachinePath.Count <= 1)
-                return;
-
-            StateMachinePath.RemoveAt(StateMachinePath.Count - 1);
-            CurrentStateMachine = StateMachinePath[StateMachinePath.Count - 1];
-            ClearSelection();
-            UpdateCurrentView();
-            OnContextChanged?.Invoke();
-            OnStateMachineChanged?.Invoke();
+            NavigateTo(StateMachinePath.Count - 2);
         }
 
         /// <summary>
@@ -300,19 +310,8 @@ namespace AbilityKit.HFSM.Editor
         /// </summary>
         public void NavigateTo(int pathIndex)
         {
-            if (pathIndex < 0 || pathIndex >= StateMachinePath.Count)
-                return;
-
-            while (StateMachinePath.Count > pathIndex + 1)
-            {
-                StateMachinePath.RemoveAt(StateMachinePath.Count - 1);
-            }
-
-            CurrentStateMachine = StateMachinePath[pathIndex];
-            ClearSelection();
-            UpdateCurrentView();
-            OnContextChanged?.Invoke();
-            OnStateMachineChanged?.Invoke();
+            if (pathIndex >= 0 && pathIndex < StateMachinePath.Count - 1)
+                NavigateToMachine(StateMachinePath[pathIndex]);
         }
 
         /// <summary>
@@ -527,6 +526,16 @@ namespace AbilityKit.HFSM.Editor
         public void UpdateViewBounds(Rect viewBounds)
         {
             _viewBounds = viewBounds;
+        }
+
+        internal bool FrameCurrentView()
+        {
+            if (CurrentStateMachine == null || _viewBounds.width <= 0f || _viewBounds.height <= 0f) return false;
+            var bounds = GetNodesBounds();
+            ZoomFactor = CurrentChildNodes.Count == 0 ? 1f : Mathf.Min(1f,
+                _viewBounds.width / (bounds.width + 100f), _viewBounds.height / (bounds.height + 100f));
+            PanOffset = _viewBounds.size * 0.5f - (CurrentChildNodes.Count == 0 ? Vector2.zero : bounds.center * ZoomFactor);
+            return true;
         }
 
         /// <summary>

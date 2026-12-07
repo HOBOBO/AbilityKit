@@ -29,6 +29,15 @@ namespace AbilityKit.Combat.Projectile
         private readonly Dictionary<AreaGroupIdentity, int> _groupKeys = new Dictionary<AreaGroupIdentity, int>();
         private readonly List<ColliderBounds> _bounds = new List<ColliderBounds>(64);
 
+        internal void CopyStageStates(List<AreaStageState> destination)
+        {
+            destination.Clear();
+            foreach (var area in _active)
+                if (area != null)
+                    destination.Add(new AreaStageState(area.Id, area.EnterConsumed, area.BoundarySweep,
+                        area.StayIntervalFrames > 0 ? area.NextStayFrame : (int?)null));
+        }
+
         public AreaWorld(ICollisionWorld collision)
         {
             _collision = collision ?? throw new ArgumentNullException(nameof(collision));

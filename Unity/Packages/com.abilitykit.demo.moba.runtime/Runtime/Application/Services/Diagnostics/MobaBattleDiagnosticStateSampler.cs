@@ -1,17 +1,28 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Share.ECS;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
+using AbilityKit.Combat.Projectile;
+using AbilityKit.Continuous;
+using AbilityKit.Core.Logging;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Diagnostics;
+using AbilityKit.Demo.Moba.Gameplay.Triggering;
+using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.Observability;
+using AbilityKit.Demo.Moba.Services.Projectile;
+using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.ECS;
+using AbilityKit.Triggering.Runtime;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 
 namespace AbilityKit.Demo.Moba.Services
 {
@@ -37,6 +48,19 @@ namespace AbilityKit.Demo.Moba.Services
         private readonly List<BattleDiagnosticActorBuff> _buffs = new List<BattleDiagnosticActorBuff>();
         private readonly List<BattleDiagnosticActorTag> _tags = new List<BattleDiagnosticActorTag>();
         private readonly List<BattleDiagnosticActorEffect> _effects = new List<BattleDiagnosticActorEffect>();
+        private readonly MobaBattleTriggerRegistrationSampler _triggerRegistrations = new();
+        private readonly MobaBattleTriggerCallbackSampler _triggerCallbacks = new();
+        private MobaBattleTriggerCallbackSnapshot _triggerCallbackSnapshot;
+        private bool _triggerCallbackSamplingFailed;
+
+        [WorldInject(required: false)] private TriggerRunner<IWorldResolver> _triggerRunner = null;
+        [WorldInject(required: false)] private TriggerPlanJsonDatabase _triggerPlans = null;
+        [WorldInject(required: false)] private IWorldResolver _services = null;
+        private bool _triggerSamplingFailed;
+        private HashSet<Type> _triggerMetadataResolutionFailures;
+
+        internal MobaBattleTriggerRegistrationSnapshot TriggerRegistrations => _triggerRegistrations.Snapshot;
+        internal MobaBattleTriggerCallbackSnapshot TriggerCallbacks => Volatile.Read(ref _triggerCallbackSnapshot);
 
         [WorldInject(required: false)]
         private IFrameTime _frameTime = null;
@@ -144,6 +168,8 @@ namespace AbilityKit.Demo.Moba.Services
                 var frame = ResolveFrame();
                 var timestamp = _timestampProvider();
                 var scope = _stateStore.Scope;
+                SampleTriggerRegistrations(scope, frame);
+                SampleTriggerCallbacks(scope, frame);
                 _actors.Clear();
                 _actorIds.Clear();
                 _attributes.Clear();
@@ -278,6 +304,70 @@ namespace AbilityKit.Demo.Moba.Services
             {
                 return RecordSampleFailure(ex.GetType().Name + ": " + ex.Message);
             }
+        }
+
+        private void SampleTriggerRegistrations(BattleDiagnosticSessionScope scope, int frame)
+        {
+            if (_triggerRunner == null) return;
+            try
+            {
+                _triggerRegistrations.Sample(scope, frame, _triggerRunner, _triggerPlans,
+                    ResolveTriggerMetadata<MobaTriggerPlanSubscriptionService>(),
+                    ResolveTriggerMetadata<MobaOwnerBoundTriggerGateService>(),
+                    ResolveTriggerMetadata<MobaGameplayTriggerBindingService>());
+                _triggerSamplingFailed = false;
+            }
+            catch (Exception error)
+            {
+                _triggerRegistrations.Clear();
+                if (!_triggerSamplingFailed) Log.Exception(error, "[MobaBattleDiagnosticStateSampler] 触发器注册采样失败。");
+                _triggerSamplingFailed = true;
+            }
+        }
+
+        private void SampleTriggerCallbacks(BattleDiagnosticSessionScope scope, int frame)
+        {
+            try
+            {
+                var continuous = ResolveTriggerMetadata<IContinuousManager>() as MobaContinuousManager;
+                var projectiles = ResolveTriggerMetadata<IProjectileGameplay>() as ProjectileService;
+                if (continuous == null && projectiles == null)
+                {
+                    Volatile.Write(ref _triggerCallbackSnapshot, null);
+                    return;
+                }
+
+                var snapshot = _triggerCallbacks.Sample(scope, frame, continuous, projectiles,
+                    ResolveTriggerMetadata<MobaAreaRuntimeService>(), ResolveTriggerMetadata<MobaConfigDatabase>(),
+                    ResolveTriggerMetadata<MobaProjectileLinkService>());
+                Volatile.Write(ref _triggerCallbackSnapshot, snapshot);
+                _triggerCallbackSamplingFailed = false;
+            }
+            catch (Exception error)
+            {
+                Volatile.Write(ref _triggerCallbackSnapshot, null);
+                if (!_triggerCallbackSamplingFailed) Log.Exception(error, "[MobaBattleDiagnosticStateSampler] 实例回调采样失败。");
+                _triggerCallbackSamplingFailed = true;
+            }
+        }
+
+        private T ResolveTriggerMetadata<T>() where T : class
+        {
+            try
+            {
+                if (_services != null && _services.TryResolve<T>(out var service))
+                {
+                    _triggerMetadataResolutionFailures?.Remove(typeof(T));
+                    return service;
+                }
+            }
+            catch (Exception error)
+            {
+                _triggerMetadataResolutionFailures ??= new HashSet<Type>();
+                if (_triggerMetadataResolutionFailures.Add(typeof(T)))
+                    Log.Exception(error, $"[MobaBattleDiagnosticStateSampler] 无法解析触发器来源服务 {typeof(T).Name}。");
+            }
+            return null;
         }
 
         private bool RecordSampleFailure(string error)

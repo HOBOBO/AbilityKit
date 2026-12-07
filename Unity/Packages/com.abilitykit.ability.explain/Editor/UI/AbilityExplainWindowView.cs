@@ -429,13 +429,8 @@ namespace AbilityKit.Ability.Explain.Editor
                 (n, dbl) => NodeInvoked?.Invoke(n, dbl),
                 (n, menu) => NodeContextMenuPopulateRequested?.Invoke(n, menu));
             _forestRenderer = new ExplainForestRenderer(_forestView, nodeRowFactory, (d, expand) => DiscoveryToggleRequested?.Invoke(d, expand));
-            _relationRenderer = new ExplainRelationRenderer(_relationView, nodeId =>
-            {
-                if (!string.IsNullOrEmpty(nodeId) && TryFocusNode(nodeId, out var _))
-                {
-                    SetSelectedNodeId(nodeId);
-                }
-            }, key => RelationEntityInvoked?.Invoke(key));
+            _relationRenderer = new ExplainRelationRenderer(_relationView, RenderNodeDetails,
+                key => RelationEntityInvoked?.Invoke(key));
 
             main.Add(left);
             main.Add(splitterLC);

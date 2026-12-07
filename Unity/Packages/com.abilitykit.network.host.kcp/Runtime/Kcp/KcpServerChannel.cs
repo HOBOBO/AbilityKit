@@ -62,12 +62,12 @@ namespace AbilityKit.Network.Host.Kcp
             }
         }
 
-        internal void Update(uint now)
+        internal void Update()
         {
             lock (_gate)
             {
                 if (_kcp == null || !IsConnected) return;
-                try { _kcp.Update(now); }
+                try { _kcp.Update(unchecked((uint)_clock.ElapsedMilliseconds)); }
                 catch (Exception ex)
                 {
                     PublishError(ex);

@@ -11,6 +11,7 @@ using AbilityKit.Ability.World.Services;
 using AbilityKit.Network.Battle.Projection;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Motion;
 using AbilityKit.Demo.Moba.Services.StateImport;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Worlds.Blueprints;
@@ -61,7 +62,11 @@ internal sealed partial class MobaPredictionScenario
         var admission = new MobaSnapshotAdmission();
         admission.Reset(battle.WorldId);
         var samples = new List<object>();
+        var recoverySamples = new List<object>();
         var activeRestores = 0;
+        var runnerRestores = 0;
+        var buffRestores = 0;
+        var motionRestores = 0;
         var pendingReplay = 0;
         var corrections = 0;
         var publishedCorrections = 0;
@@ -111,11 +116,21 @@ internal sealed partial class MobaPredictionScenario
              * 首次泛型序列化可能触发 JIT；在采样锚点之前准备测试输入字节，
              * 不把编码冷启动耗时误算为本次配置的发送延迟。
              */
-            var sequence = seed + 1;
-            var wireCommand = new SkillInputEvent(rejectedLeg ? 0 : 2, SkillInputPhase.Press,
-                aimPos: new Vec3(100, 0, 120), aimDir: Vec3.Forward, inputSequence: sequence,
+            var sequence = seed + (UsesMovementBatch ? 2 : 1);
+            var skillSequence = UsesMovementBatch && !SkillFirst ? sequence : seed + 1;
+            var wireCommand = new SkillInputEvent(rejectedLeg && !UsesMovementBatch ? 0 : 2, SkillInputPhase.Press,
+                aimPos: new Vec3(100, 0, 120), aimDir: Vec3.Forward, inputSequence: skillSequence,
                 entityVersion: replica.Services.Resolve<MobaActorRegistry>().GetEntityVersion(
                     replica.Services.Resolve<MobaActorRegistry>().CopyActorIdsInOrder()[localIndex]));
+            /*
+             * 批次只允许合法槽位的 Press。拒绝分支注入过期中断代际，走原处理器
+             * 已有的确定性拒绝，不把未知施法失败改判为终结事实。
+             */
+            if (rejectedLeg && UsesMovementBatch)
+            {
+                wireCommand.PredictionKey = checked((int)skillSequence);
+                wireCommand.InterruptEpoch = int.MaxValue;
+            }
             var wirePayload = MemoryPackSerializer.Serialize(wireCommand);
             Require((await client.RequestFullStateSyncAsync(battle.BattleId, room.RoomId, battle.WorldId, 0, token)).Accepted,
                 "Skill full baseline request was rejected.");
@@ -147,7 +162,7 @@ internal sealed partial class MobaPredictionScenario
                 {
                     return preparedWorlds.Take() ?? BuildWorld();
                 },
-                    projectileMask: settings.Mask), projectileMask: settings.Mask);
+                    projectileMask: settings.Mask), projectileMask: settings.Mask, movementEnabled: UsesMovementBatch);
             session.MeasureRecovery = true;
             Require(Adopt(initial) == LocalStateSyncCastResult.Published, "Initial skill candidate was not published: " + session.LastCandidateFailure);
             /*
@@ -178,19 +193,34 @@ internal sealed partial class MobaPredictionScenario
             var lead = leg == 0 ? 16 : leg == 2 ? 2 : (int)Math.Ceiling(ageMs * Scenario.TickRate / 1000d) + 2;
             for (var i = 0; i < lead; i++) Require(session.Advance(session.ClockTick + 1, null), "Skill empty tick failed.");
             var command = new SkillInputEvent(2, SkillInputPhase.Press, aimPos: new Vec3(100, 0, 120), aimDir: Vec3.Forward,
-                targetFrame: session.ClockTick + 1, inputSequence: sequence, entityVersion: scope.EntityVersion);
-            Require(session.Advance(command.TargetFrame, command) && session.HasPrediction && session.Observation.Flight.HasValue &&
-                session.PendingCount == 1 && session.TerminalThrough == seed, "No projectile predicted before confirmation: " + session.LastCandidateFailure);
+                targetFrame: session.ClockTick + 1, inputSequence: skillSequence, entityVersion: scope.EntityVersion);
+            var moveSequence = SkillFirst ? sequence : seed + 1;
+            var dx = (leg & 1) == 0 ? 1f : -1f;
+            var moveCommand = new LocalStateSyncTickCommand(command.TargetFrame, moveSequence, scope.EntityVersion, dx, 0);
+            var batchCommands = SkillFirst ? new[] { new LocalStateSyncTickCommand(in command), moveCommand } :
+                new[] { moveCommand, new LocalStateSyncTickCommand(in command) };
+            Require((UsesMovementBatch ? session.AdvanceBatch(in scope, command.TargetFrame, batchCommands) :
+                session.Advance(command.TargetFrame, command)) && session.HasPrediction && HasActivity(session.Observation) &&
+                session.PendingCount == (UsesMovementBatch ? 2 : 1) && session.TerminalThrough == seed, "No projectile predicted before confirmation: " + session.LastCandidateFailure);
             predictedBeforeConfirmation++;
             var predictedFrames = new Dictionary<int, LocalStateSyncBattleCastObservation> { [session.ClockTick] = session.Observation };
             Console.WriteLine($"MOBA_STATE_SKILL_INPUT Leg={leg} Anchor={initial.Full.Frame} InputTick={command.TargetFrame} Sequence={sequence} TickMs={preparationTimer.ElapsedMilliseconds}");
             /*
-             * 交替在测试传输边界注入不在装载中的槽位，验证权威拒绝后不会复活旧预测。
+             * 交替在测试传输边界注入确定性拒绝，验证权威拒绝后不会复活旧预测。
              * 重演始终保留原输入；它不发送 RPC，也不读取这份故障注入载荷。
              */
             Require(wireCommand.EntityVersion == scope.EntityVersion, "Prepared skill input belongs to another actor generation.");
-            var submitted = client.SubmitBattleInputAsync(battle.BattleId, battle.WorldId, player, 0,
-                MobaOpCodes.Input.SkillInput, wirePayload, token);
+            wireCommand.TargetFrame = command.TargetFrame;
+            if (UsesMovementBatch) wirePayload = MemoryPackSerializer.Serialize(wireCommand);
+            var moveWire = new MobaStateSyncBatchCommand { Sequence = moveSequence, InputOpCode = MobaOpCodes.Input.Move,
+                Payload = MobaMoveCodec.Serialize(dx, 0) };
+            var pressWire = new MobaStateSyncBatchCommand { Sequence = skillSequence, InputOpCode = MobaOpCodes.Input.SkillInput,
+                Payload = wirePayload };
+            var wireBatch = SkillFirst ? new[] { pressWire, moveWire } : new[] { moveWire, pressWire };
+            var submitted = UsesMovementBatch ? client.SubmitStateBatchAsync(battle.BattleId, room.RoomId, battle.WorldId,
+                player, scope.ActorId, scope.EntityVersion, command.TargetFrame, wireBatch, token) :
+                client.SubmitBattleInputAsync(battle.BattleId, battle.WorldId, player, 0,
+                    MobaOpCodes.Input.SkillInput, wirePayload, token);
             /*
              * 成功输入后经同一受延迟连接请求全量，让短弹体的活动期也覆盖正式全量路径。
              * 不等待应答阻塞预测时钟；服务器仍决定请求准入和实际推送 Tick。
@@ -207,10 +237,21 @@ internal sealed partial class MobaPredictionScenario
             var legFullCommitted = false;
             var legFullRecovered = false;
             var legActiveRestored = false;
+            var batchRetried = false;
             (GatewayStateSyncSnapshot Raw, GatewayStateSyncSnapshot Full)? priorDelivery = null;
             while (timer.Elapsed < TimeSpan.FromSeconds(15))
             {
                 token.ThrowIfCancellationRequested();
+                if (UsesMovementBatch && !batchRetried && submitted.IsCompleted)
+                {
+                    var original = await submitted;
+                    Require(original.Success && !original.ShouldResync, "Skill batch admission failed: " + original.Message);
+                    var retry = await client.SubmitStateBatchAsync(battle.BattleId, room.RoomId, battle.WorldId, player,
+                        scope.ActorId, scope.EntityVersion, command.TargetFrame, wireBatch, token, retry: true);
+                    Require(retry.Success && retry.AcceptedFrame == original.AcceptedFrame && retry.CurrentFrame == original.CurrentFrame,
+                        "Whole batch retry changed its original admission fact.");
+                    batchRetried = true;
+                }
                 /*
                  * 测试时钟最多领先已提交权威二十四刻，为会话三十二刻历史留出余量。
                  * 本机服务器低于目标帧率时暂停领先，避免墙钟持续推进制造永久历史缺口。
@@ -238,7 +279,7 @@ internal sealed partial class MobaPredictionScenario
                          */
                         if (!legActiveRestored && committed is { } active &&
                             active.Raw.SkillRecovery is { } activeProof && activeProof.TerminalThrough == sequence &&
-                            active.Full.Actors.Any(actor => actor.Kind == (int)SpawnEntityKind.Projectile)) break;
+                            HasAuthoritativeActivity(active.Raw)) break;
                     }
                 }
                 if (newest is { } delivery && delivery.Raw.SkillRecovery is { } proof)
@@ -246,15 +287,14 @@ internal sealed partial class MobaPredictionScenario
                     var adoptTimer = Stopwatch.StartNew();
                     var before = session.Observation;
                     var hadPrediction = session.HasPrediction;
-                    var omitSection = leg == 1 && session.PendingCount == 1 && !missingPreservedInputs;
+                    var omitSection = leg == 1 && session.PendingCount == (UsesMovementBatch ? 2 : 1) && !missingPreservedInputs;
                     var pendingBefore = session.PendingCount;
                     var throughBefore = session.TerminalThrough;
                     var result = omitSection ? Adopt((WithoutSection(delivery.Raw), WithoutSection(delivery.Full))) : Adopt(delivery);
                     if (omitSection)
                         missingPreservedInputs = result == LocalStateSyncCastResult.AuthorityOnly &&
                             session.PendingCount == pendingBefore && session.TerminalThrough == throughBefore && !session.HasPrediction;
-                    var changedFlight = before.Flight.HasValue != session.Observation.Flight.HasValue ||
-                        before.Flight is { } old && session.Observation.Flight is { } next && !old.Pose.Equals(next.Pose);
+                    var changedFlight = DifferentActivity(before, session.Observation);
                     if (hadPrediction && changedFlight)
                     {
                         corrections++;
@@ -270,17 +310,21 @@ internal sealed partial class MobaPredictionScenario
                          * 不用两个不同 Tick 的坐标变化冒充校正，也不把收到坐标本身当作通过。
                          */
                         if (predictedFrames.TryGetValue(proof.Tick, out var predictedAtAuthority) &&
-                            DifferentFlight(predictedAtAuthority, authoritative.Cut.Observe()))
+                            DifferentActivity(predictedAtAuthority, authoritative.Cut.Observe()))
                         {
                             historyCorrections++;
                             corrections++;
                         }
-                        if (authoritative.Cut.Projectile.Observation.HasValue)
+                        if (HasActivity(authoritative.Cut.Observe()))
                         {
+                            var activity = authoritative.Cut.Observe();
+                            if (activity.RunnerCount > 0) runnerRestores++;
+                            if (activity.BuffCount > 0) buffRestores++;
+                            if (activity.MotionCount > 0) motionRestores++;
                             activeRestores++;
                             legActiveRestored = true;
                         }
-                        pendingReplay += session.LastReplay.Count(step => step.Input.HasValue);
+                        pendingReplay += session.LastReplay.Sum(step => step.Commands.Count);
                         duplicateIgnored |= Adopt(delivery) == LocalStateSyncCastResult.Ignored;
                         if (priorDelivery is { } late)
                         {
@@ -293,17 +337,25 @@ internal sealed partial class MobaPredictionScenario
                         }
                         resumedAfterMissing |= missingPreservedInputs;
                         terminalObserved |= proof.TerminalThrough == sequence && session.PendingCount == 0;
-                        if (terminalObserved && !authoritative.Cut.Projectile.Observation.HasValue && !session.Observation.Flight.HasValue)
+                        if (terminalObserved && !HasActivity(authoritative.Cut.Observe()) && !HasActivity(session.Observation))
                             emptyAfterTerminal++;
                         else emptyAfterTerminal = 0;
-                        if (rejectedLeg && terminalObserved && !session.Observation.Flight.HasValue) rejectedWithdrawn = true;
+                        if (rejectedLeg && terminalObserved && !HasActivity(session.Observation)) rejectedWithdrawn = true;
                         if (!rejectedLeg && emptyAfterTerminal >= 3) expiredWithoutResurrection = true;
                         legFullRecovered |= legFullCommitted;
                     }
                     priorDelivery = delivery;
                     samples.Add(new { Leg = leg, proof.Tick, proof.SnapshotId, proof.TerminalThrough, LocalTick = session.ClockTick,
                         Result = result.ToString(), session.PendingCount, Flight = session.Observation.Flight?.ActorId,
-                        Failure = session.LastCandidateFailure?.ToString(), ReplayedInputs = session.LastReplay.Count(step => step.Input.HasValue),
+                        MotionCount = session.Observation.MotionCount, Position = new { session.Observation.Position.X, session.Observation.Position.Y, session.Observation.Position.Z },
+                        RunnerCount = session.Observation.RunnerCount, BuffCount = session.Observation.BuffCount,
+                        AuthorityExecution = UsesFiniteExecution ? JsonSerializer.SerializeToElement(Execution(proof.CopySection()),
+                            new JsonSerializerOptions { IncludeFields = true }) : (JsonElement?)null,
+                        AuthorityMotion = UsesFiniteMotion ? JsonSerializer.SerializeToElement(MobaSkillRecoveryMotionCodec.Decode(proof.CopySection()),
+                            new JsonSerializerOptions { IncludeFields = true }) : (JsonElement?)null,
+                        PredictedMotion = UsesFiniteMotion && session.PublishedWorld is LocalStateSyncBattleCastWorld published
+                            ? ObserveMotion((EntitasWorld)published.ProjectionWorld) : null,
+                        Failure = session.LastCandidateFailure?.ToString(), ReplayedInputs = session.LastReplay.Sum(step => step.Commands.Count),
                         ChangedFlight = changedFlight, BeforeFlight = before.Flight?.ActorId, HadPrediction = hadPrediction,
                         HasPrediction = session.HasPrediction });
                     File.WriteAllText(Path.Combine(root, "state-skill-samples.json"), JsonSerializer.Serialize(samples));
@@ -311,7 +363,19 @@ internal sealed partial class MobaPredictionScenario
                 else if (newest is { } withoutSection) Adopt(withoutSection);
                 foreach (var peer in clients.Where(value => value != client))
                     while (peer.TryReadSnapshot(out var peerPush))
-                        peerSawProjectile |= peerPush.Actors?.Any(actor => actor.Kind == (int)SpawnEntityKind.Projectile) == true;
+                    {
+                        if (UsesFiniteExecution)
+                        {
+                            var mappedPeer = peer.MapSnapshot(in peerPush);
+                            var baseline = MobaStateSyncPlayerBaselineCodec.Decode(mappedPeer.PlayerSkillBaseline);
+                            peerSawProjectile |= MobaSkillStateSnapshotCodec.Deserialize(baseline.Skills).Any(skill =>
+                                skill.ActorId == scope.ActorId && skill.Slot == 2 && skill.CooldownRemainingMs > 0);
+                            continue;
+                        }
+                        peerSawProjectile |= peerPush.Actors?.Any(actor => UsesFiniteMotion
+                            ? actor.ActorId == scope.ActorId && (Math.Abs(actor.VelocityX) > .01f || Math.Abs(actor.VelocityZ) > .01f)
+                            : actor.Kind == (int)SpawnEntityKind.Projectile) == true;
+                    }
                 if (terminalObserved && emptyAfterTerminal >= 3 && !requestedFull)
                 {
                     Require((await client.RequestFullStateSyncAsync(battle.BattleId, room.RoomId, battle.WorldId,
@@ -323,10 +387,11 @@ internal sealed partial class MobaPredictionScenario
             }
             var response = await submitted;
             Require(response.Success && !response.ShouldResync, "Skill transport admission failed: " + response.Message);
+            Require(!UsesMovementBatch || batchRetried, "Whole batch retry was not observed.");
             if (activeFullRequest != null)
                 Require((await activeFullRequest).Accepted, "Skill active-flight full baseline request was rejected.");
             File.WriteAllText(Path.Combine(root, "state-skill-samples.json"), JsonSerializer.Serialize(samples));
-            Require(terminalObserved && session.HasPrediction && session.PendingCount == 0 && !session.Observation.Flight.HasValue,
+            Require(terminalObserved && session.HasPrediction && session.PendingCount == 0 && !HasActivity(session.Observation),
                 $"Skill leg {leg} did not converge; terminal={terminalObserved}, failure={session.LastCandidateFailure}.");
             Require(legFullRecovered, $"Skill leg {leg} did not recover after its requested full baseline.");
             fullRecovered = leg == 0 ? legFullRecovered : fullRecovered && legFullRecovered;
@@ -337,6 +402,7 @@ internal sealed partial class MobaPredictionScenario
                     settings.Fingerprint, settings.Mask, 2, 3);
             LocalStateSyncCastResult Adopt((GatewayStateSyncSnapshot Raw, GatewayStateSyncSnapshot Full) value)
             {
+                var deliveryStart = Stopwatch.GetTimestamp();
                 if (value.Raw.SkillRecovery == null)
                 {
                     var rejected = false;
@@ -350,12 +416,32 @@ internal sealed partial class MobaPredictionScenario
                     var cut = new LocalStateSyncBattleCastCut(stamp.Tick, state, default);
                     var authorityAnchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
                         in stamp, cut, cut.Observe());
-                    return session.Adopt(in authorityAnchor, null, withdrawPreviousOnFailure: true);
+                    return Record(session.Adopt(in authorityAnchor, null, withdrawPreviousOnFailure: true));
                 }
                 var decoded = Read(value);
                 var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
                     in decoded.Stamp, decoded.Cut, decoded.Cut.Observe());
-                return session.Adopt(in anchor, decoded.Terminal, retainPredictionUntilReady: true, withdrawPreviousOnFailure: true);
+                return Record(session.Adopt(in anchor, decoded.Terminal, retainPredictionUntilReady: true, withdrawPreviousOnFailure: true));
+
+                LocalStateSyncCastResult Record(LocalStateSyncCastResult result)
+                {
+                    var deliveryEnd = Stopwatch.GetTimestamp();
+                    var timing = result == LocalStateSyncCastResult.Published ? session.LastRecoveryTiming : null;
+                    var milliseconds = 1000d / Stopwatch.Frequency;
+                    recoverySamples.Add(new
+                    {
+                        Leg = leg, Revision = value.Raw.SnapshotId, AuthorityTick = value.Full.Frame,
+                        TargetTick = session.ClockTick, Result = result.ToString(),
+                        FailureStage = result == LocalStateSyncCastResult.Ignored ? null : session.LastRecoveryFailure.ToString(),
+                        Failure = result == LocalStateSyncCastResult.Ignored ? null : session.LastCandidateFailure?.Message,
+                        PendingInputs = session.PendingCount, RetainedTicks = session.RetainedTickCount,
+                        DeliveryMs = (deliveryEnd - deliveryStart) * milliseconds,
+                        CreateMs = timing?.Create * milliseconds, RestoreIncludingCreateMs = timing?.Restore * milliseconds,
+                        ReplayMs = timing?.Replay * milliseconds, ReplayTicks = timing?.ReplayTicks,
+                        PublishMs = timing?.Publish * milliseconds, ReleaseMs = timing?.Release * milliseconds,
+                    });
+                    return result;
+                }
             }
         }
         Require(predictedBeforeConfirmation == legs && activeRestores > 0 && pendingReplay > 0 && corrections > 0 &&
@@ -364,23 +450,77 @@ internal sealed partial class MobaPredictionScenario
             $"Skill evidence incomplete: active={activeRestores}, pendingReplay={pendingReplay}, corrections={corrections}, " +
             $"rejected={rejectedWithdrawn}, expired={expiredWithoutResurrection}, duplicate={duplicateIgnored}, " +
             $"late={lateIgnored}, missing={missingPreservedInputs}, resumed={resumedAfterMissing}, full={fullRecovered}, peer={peerSawProjectile}.");
+        if (UsesFiniteExecution)
+            Require((Tags.Contains("skill-execution-buff-only") || runnerRestores > 0) &&
+                (Tags.Contains("skill-execution-pipeline-only") || buffRestores > 0) &&
+                (!Tags.Contains("skill-execution-motion") || motionRestores > 0),
+                $"Execution domain sample missing: runner={runnerRestores}, buff={buffRestores}, motion={motionRestores}.");
+        File.WriteAllText(Path.Combine(root, "state-skill-recovery.json"), JsonSerializer.Serialize(new
+        {
+            Scope = "controlled same-machine scenario; successful candidate timing only; prepared worlds exclude prior assembly cost",
+            Samples = recoverySamples,
+        }));
         File.WriteAllText(Path.Combine(root, "state-skill-verdict.json"), JsonSerializer.Serialize(new
         {
             Passed = true, Transport = "loopback TCP", ClientConnections = clients.Length,
-            Scope = "N1 fixed roles; zero or one finite straight projectile; no hit dependencies",
+            Scope = UsesMovementBatch ? "N4-B-P atomic moving batch and complete v4 recovery" : UsesFiniteExecution ? "N3-A finite committed Pipeline and timed self Buff, optional N2 Motion" :
+                UsesFiniteMotion ? "N2-A fixed roles; finite managed motion; complete unit collision coverage" : "N1 fixed roles; zero or one finite straight projectile; no hit dependencies",
+            MovementBatch = UsesMovementBatch, SkillFirst = SkillFirst,
+            RunnerRestores = runnerRestores, BuffRestores = buffRestores, MotionRestores = motionRestores,
+            PeerSawSkillCooldown = UsesFiniteExecution && peerSawProjectile,
             settings.Fingerprint, PredictedBeforeConfirmation = predictedBeforeConfirmation, ActiveRestores = activeRestores,
             PendingReplay = pendingReplay, Corrections = corrections, PublishedCorrections = publishedCorrections,
             WithdrawnCorrections = withdrawnCorrections, HistoryCorrections = historyCorrections, RejectedWithdrawn = rejectedWithdrawn,
             ExpiredWithoutResurrection = expiredWithoutResurrection, DuplicateIgnored = duplicateIgnored,
             LateIgnored = lateIgnored, MissingSectionPreservedInputs = missingPreservedInputs, ResumedAfterMissing = resumedAfterMissing,
-            FullRecovered = fullRecovered, PeerSawProjectile = peerSawProjectile
+            FullRecovered = fullRecovered, PeerSawProjectile = UsesStraightFlight && peerSawProjectile, PeerSawMotion = UsesFiniteMotion && peerSawProjectile
         }));
         client.ExportNetworkEvidence(Path.Combine(root, "state-skill-network-evidence.json"));
         Console.WriteLine($"MOBA_STATE_SKILL_PREDICTION_VERIFIED Active={activeRestores} PendingReplay={pendingReplay} Corrections={corrections}");
 
-        static bool DifferentFlight(LocalStateSyncBattleCastObservation left, LocalStateSyncBattleCastObservation right) =>
+        MobaSkillRecoveryPayloadV3 Execution(byte[] bytes)
+        {
+            if (!UsesMovementBatch) return MobaSkillRecoveryExecutionCodec.Decode(bytes);
+            var complete = MobaSkillRecoveryMovementCodec.Decode(bytes);
+            return MobaSkillRecoveryMovementCodec.ProjectExecution(in complete);
+        }
+
+        bool DifferentActivity(LocalStateSyncBattleCastObservation left, LocalStateSyncBattleCastObservation right) =>
+            UsesFiniteExecution ? left.RunnerCount != right.RunnerCount || left.BuffCount != right.BuffCount ||
+                left.MotionCount != right.MotionCount || !left.Position.Equals(right.Position) :
+            UsesFiniteMotion ? left.MotionCount != right.MotionCount || !left.Position.Equals(right.Position) :
             left.Flight.HasValue != right.Flight.HasValue || left.Flight is { } a && right.Flight is { } b &&
                 (a.ActorId != b.ActorId || !a.Pose.Equals(b.Pose));
+
+        bool HasActivity(LocalStateSyncBattleCastObservation observation) => UsesFiniteExecution
+            ? observation.RunnerCount + observation.BuffCount + observation.MotionCount > 0 :
+            UsesFiniteMotion ? observation.MotionCount > 0 : observation.Flight.HasValue;
+        bool HasAuthoritativeActivity(GatewayStateSyncSnapshot snapshot) => UsesFiniteExecution
+            ? snapshot.SkillRecovery is { } executionProof && Execution(executionProof.CopySection()).Continuous.Length > 0
+            : UsesFiniteMotion
+            ? snapshot.SkillRecovery is { } proof && MobaSkillRecoveryMotionCodec.Decode(proof.CopySection()).Sources.Length > 0
+            : snapshot.Actors.Any(actor => actor.Kind == (int)SpawnEntityKind.Projectile);
+
+        object ObserveMotion(EntitasWorld world)
+        {
+            var runtimes = world.Services.Resolve<MobaContinuousManager>().GetAllContinuous().OfType<MobaMotionContinuousRuntime>().ToArray();
+            var sources = runtimes.Select(runtime => LocalStateSyncMotionValues.Write(runtime.CaptureStateSyncMotion())).ToArray();
+            var actors = world.Services.Resolve<MobaActorRegistry>();
+            return new {
+                Tick = world.Services.Resolve<IFrameTime>().Frame.Value,
+                Sources = JsonSerializer.SerializeToElement(sources, new JsonSerializerOptions { IncludeFields = true }),
+                Actors = actors.CopyActorIdsInOrder().Select(id => {
+                    actors.TryGet(id, out var actor);
+                    var motion = actor.motion;
+                    return new { ActorId = id, motion.State.Time,
+                        Velocity = new[] { motion.State.Velocity.X, motion.State.Velocity.Y, motion.State.Velocity.Z },
+                        Desired = new[] { motion.Output.DesiredDelta.X, motion.Output.DesiredDelta.Y, motion.Output.DesiredDelta.Z },
+                        Applied = new[] { motion.Output.AppliedDelta.X, motion.Output.AppliedDelta.Y, motion.Output.AppliedDelta.Z },
+                        Order = motion.Pipeline.CaptureSourceOrder().Select(source => Array.FindIndex(runtimes,
+                            runtime => ReferenceEquals(runtime.LocalMotionSource, source))).ToArray() };
+                }).ToArray()
+            };
+        }
 
         (GatewayStateSyncSnapshot Raw, GatewayStateSyncSnapshot Full)? Commit(WireStateSyncSnapshotPush push)
         {
@@ -406,7 +546,7 @@ internal sealed partial class MobaPredictionScenario
             options.ServiceBuilder.RegisterInstance<ITextAssetLoader>(assets);
             options.ServiceBuilder.RegisterInstance<ITextAssetDirectoryLoader>(assets);
             options.ServiceBuilder.RegisterInstance(launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode));
-            options.Modules.Add(StraightFlightRecipe());
+            options.Modules.Add(NetworkSkillRecipe());
             new MobaBattleWorldBlueprint().Configure(options);
             var world = new EntitasWorld(options);
             try { world.Initialize(); Console.WriteLine($"MOBA_STATE_SKILL_WORLD_BUILD Ms={buildTimer.ElapsedMilliseconds}"); return world; }

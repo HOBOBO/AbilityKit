@@ -107,10 +107,10 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             if (!_vfxSpawner.CanSpawn) return;
             if (_query == null) return;
 
-            for (int i = 0; i < entries.Length; i++)
-            {
-                HandleSnapshotEntry(entries[i], snapshotFrame);
-            }
+           for (int i = 0; i < entries.Length; i++)
+           {
+               HandleSnapshotEntry(entries[i], snapshotFrame);
+           }
         }
 
         /// <summary>

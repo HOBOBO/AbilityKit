@@ -1,5 +1,7 @@
+using System;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
 using AbilityKit.Game.Battle.Agent;
+using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Room;
 using AbilityKit.Protocol.Moba;
 
@@ -77,11 +79,31 @@ namespace AbilityKit.Game.Flow
         }
     }
 
+    /// <summary>
+    /// 开战时解析并固定的传输配置。工厂每次调用必须创建新实例，包括断线重连。
+    /// </summary>
+    public sealed class BattleWireTransport
+    {
+        public string Name { get; }
+        public int Port { get; }
+        public Func<ITransport> CreateTransport { get; }
+
+        public BattleWireTransport(string name, int port, Func<ITransport> createTransport)
+        {
+            if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("战斗传输名称不能为空。", nameof(name));
+            if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), "战斗端口必须在 1 到 65535 之间。");
+            Name = name;
+            Port = port;
+            CreateTransport = createTransport ?? throw new ArgumentNullException(nameof(createTransport));
+        }
+    }
+
     public readonly struct BattleStartPlanGatewayOptions
     {
         public readonly bool UseGatewayTransport;
         public readonly string Host;
         public readonly int Port;
+        public readonly BattleWireTransport BattleTransport;
         public readonly ulong NumericRoomId;
         public readonly string SessionToken;
         public readonly string Region;
@@ -118,12 +140,14 @@ namespace AbilityKit.Game.Flow
             uint joinRoomOpCode,
             string battleId = "",
             int maxPlayers = 2,
-            bool useScopedStateSyncInput = false, bool useStateSyncSkillRecovery = false)
+            bool useScopedStateSyncInput = false, bool useStateSyncSkillRecovery = false,
+            BattleWireTransport battleTransport = null)
         {
             if (maxPlayers <= 0) throw new System.ArgumentOutOfRangeException(nameof(maxPlayers));
             UseGatewayTransport = useGatewayTransport;
             Host = host;
             Port = port;
+            BattleTransport = battleTransport;
             NumericRoomId = numericRoomId;
             SessionToken = sessionToken;
             Region = region;

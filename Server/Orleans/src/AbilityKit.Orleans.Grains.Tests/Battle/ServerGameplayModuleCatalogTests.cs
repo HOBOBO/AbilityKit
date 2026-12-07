@@ -46,7 +46,7 @@ public sealed class ServerGameplayModuleCatalogTests
         Assert.False(encoded.IsFullSnapshot);
         var prepared = encoded with { Recipient = recipient };
         var source = new SkillSource(new MobaCommittedSkillSample("battle", 42, 12, 1, 1, 3,
-            connection, input, 7, new byte[] { 1, 2, 3 }));
+            connection, input, 7, MemoryPack.MemoryPackSerializer.Serialize(new MobaSkillRecoveryPayload { Version = 1 })));
         Assert.True(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared, recipient, source, delta, roles,
             out var proof, out var bytes));
         Assert.Same(roles, source.CompleteActors);
@@ -69,6 +69,13 @@ public sealed class ServerGameplayModuleCatalogTests
             recipient with { InputGeneration = Guid.NewGuid() }, recipient with { PlayerId = 2 } })
             Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared with { Recipient = stale }, stale,
                 source, delta, roles, out _, out _));
+        source.Sample = source.Sample with { Recovery = MemoryPack.MemoryPackSerializer.Serialize(new MobaSkillRecoveryPayloadV4 { Version = 4 }) };
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared, recipient, source, delta, roles, out _, out _));
+        var negotiated = recipient with { SkillRecoveryVersion = 4 };
+        Assert.True(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared with { Recipient = negotiated }, negotiated,
+            source, delta, roles, out _, out _));
+        source.Sample = source.Sample with { Recovery = new byte[] { 1, 2, 3 } };
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", prepared, recipient, source, delta, roles, out _, out _));
     }
 
     private sealed class SkillSource(MobaCommittedSkillSample sample) : IMobaStateSyncSkillSource

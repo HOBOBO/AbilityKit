@@ -160,7 +160,8 @@ namespace AbilityKit.Game.Flow
             string joinRoomId,
             uint createRoomOpCode,
             uint joinRoomOpCode,
-            int maxPlayers = 2)
+            int maxPlayers = 2,
+            BattleWireTransport battleTransport = null)
         {
             _gateway = new BattleStartPlanGatewayOptions(
                 useGatewayTransport,
@@ -175,7 +176,7 @@ namespace AbilityKit.Game.Flow
                 joinRoomId,
                 createRoomOpCode,
                 joinRoomOpCode,
-                maxPlayers: maxPlayers);
+                maxPlayers: maxPlayers, battleTransport: battleTransport);
             return this;
         }
 

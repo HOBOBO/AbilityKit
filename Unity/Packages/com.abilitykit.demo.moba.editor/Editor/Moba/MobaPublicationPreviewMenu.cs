@@ -22,13 +22,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private static bool CanPreview() => !_running && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]
-        private static async void Preview()
+        internal static async void Preview()
         {
             if (!CanPreview()) return;
             _running = true;
             try
             {
-                var repository = MobaCharacterAnimationSync.RepositoryRoot;
+                var repository = MobaExplainWorkbenchTools.FindRepository()
+                    ?? throw new DirectoryNotFoundException("当前 Unity 工程找不到仓库中的 Luban 编辑源。");
                 var python = EditorPrefs.GetString(MobaCharacterAnimationSync.PythonPreference, "python");
                 var logs = Path.Combine(repository, "local", "Logs", "moba-publication-preview");
                 var report = await Task.Run(() => Run(repository, python, logs));

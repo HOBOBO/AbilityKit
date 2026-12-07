@@ -47,6 +47,11 @@ namespace AbilityKit.Protocol.Generated
             registry.TryRegister("abilitykit.moba.battle", "state-sync-overhead.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaStateSyncOverheadPayload>);
             registry.TryRegister("abilitykit.moba.battle", "state-sync-player-baseline.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaStateSyncPlayerBaselinePayload>);
             registry.TryRegister("abilitykit.moba.battle", "skill-recovery.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload>);
+            registry.TryRegister("abilitykit.moba.battle", "skill-recovery-motion.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV2>);
+            registry.TryRegister("abilitykit.moba.battle", "skill-recovery-execution.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV3>);
+            registry.TryRegister("abilitykit.moba.battle", "state-input-batch.request", Decode<AbilityKit.Protocol.Moba.MobaStateSyncInputBatchRequest>);
+            registry.TryRegister("abilitykit.moba.battle", "state-input-batch.response", Decode<AbilityKit.Protocol.Moba.MobaStateSyncInputBatchResponse>);
+            registry.TryRegister("abilitykit.moba.battle", "skill-recovery-execution-movement.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV4>);
         }
 
         private static object? Decode<T>(ArraySegment<byte> payload)

@@ -93,8 +93,8 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
                 throw new InvalidOperationException($"Cannot restore settled correction boundary {boundary.Value}.");
             }
 
-            state.TotalRollbackCount++;
-            ctx.Replay.Mode = ClientPredictionReplayMode.Replaying;
+           state.TotalRollbackCount++;
+           ctx.Replay.Mode = ClientPredictionReplayMode.Replaying;
             ctx.Replay.ReplayTo = new FrameIndex(replayTo);
             ctx.Progress.PredictedFrame = boundary;
             ctx.Progress.PredictedBeforeTick = boundary;

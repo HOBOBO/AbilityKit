@@ -91,7 +91,6 @@ public sealed class WebSocketTransportServer : IGatewayTransportServer
     private readonly object _lifecycleGate = new();
     private readonly ConcurrentDictionary<long, WebSocket> _sockets = new();
     private HttpListener? _listener;
-    private long _nextConnectionId;
 
     public WebSocketTransportServer(
         IOptions<WebSocketTransportOptions> options,
@@ -146,7 +145,7 @@ public sealed class WebSocketTransportServer : IGatewayTransportServer
                 }
 
                 var wsContext = await context.AcceptWebSocketAsync(null);
-                var connectionId = Interlocked.Increment(ref _nextConnectionId);
+                var connectionId = GatewayConnectionIds.Next();
                 _sockets.TryAdd(connectionId, wsContext.WebSocket);
 
                 TrackTask(Task.Run(() => HandleWebSocketAsync(connectionId, wsContext.WebSocket, cancellationToken)), CancellationToken.None);

@@ -22,6 +22,10 @@ namespace AbilityKit.Network.Transport.Kcp
         public int Mtu { get; set; } = 1200;
         public int MinimumRetransmissionTimeout { get; set; } = 30;
         public int ReceiveBufferSize { get; set; } = 64 * 1024;
+        /// <summary>
+        /// 为帧解码器将连续字节拆成有序 KCP 消息；零保留原消息边界。
+        /// </summary>
+        public int SendChunkSize { get; set; }
 
         internal void Validate()
         {
@@ -31,6 +35,7 @@ namespace AbilityKit.Network.Transport.Kcp
             if (ReceiveWindowSize <= 0) throw new ArgumentOutOfRangeException(nameof(ReceiveWindowSize));
             if (Mtu < 576 || Mtu > 65507) throw new ArgumentOutOfRangeException(nameof(Mtu));
             if (ReceiveBufferSize < Mtu) throw new ArgumentOutOfRangeException(nameof(ReceiveBufferSize));
+            if (SendChunkSize < 0) throw new ArgumentOutOfRangeException(nameof(SendChunkSize));
         }
     }
 
@@ -106,7 +111,12 @@ namespace AbilityKit.Network.Transport.Kcp
             {
                 var kcp = _kcp;
                 if (kcp == null || !IsConnected) throw new InvalidOperationException("Not connected.");
-                if (kcp.Send(bytes) < 0) throw new InvalidOperationException("KCP send queue rejected the payload.");
+                var chunkSize = _options.SendChunkSize > 0 ? _options.SendChunkSize : bytes.Count;
+                for (var offset = 0; offset < bytes.Count; offset += Math.Min(chunkSize, bytes.Count - offset))
+                {
+                    var chunk = new ArraySegment<byte>(bytes.Array, bytes.Offset + offset, Math.Min(chunkSize, bytes.Count - offset));
+                    if (kcp.Send(chunk) < 0) throw new InvalidOperationException("KCP 发送队列拒绝了消息。");
+                }
                 kcp.Update(NowMilliseconds());
                 kcp.Flush();
             }

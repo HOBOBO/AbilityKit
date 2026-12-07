@@ -11,7 +11,7 @@ using AbilityKit.HFSM;
 
 namespace AbilityKit.Game.Flow
 {
-    internal sealed class MobaFlowDomainCore : IMobaFlowActionTarget, IFlowCommandSink,
+    internal sealed partial class MobaFlowDomainCore : IMobaFlowActionTarget, IFlowCommandSink,
         IGameFlowFeatureInstaller, IFeatureSchedulerHost, IBattleScopeHost
     {
         private readonly IGameFlowRuntimeServices _runtime;
@@ -214,6 +214,9 @@ namespace AbilityKit.Game.Flow
 
         public void Tick(float deltaTime)
         {
+#if UNITY_EDITOR
+            AdvanceEditorLocalRestart();
+#endif
             if (!_isStarted || _isFaulted || _isShutdown)
                 return;
 
@@ -266,6 +269,9 @@ namespace AbilityKit.Game.Flow
             if (_shutdownTask != null && !_shutdownTask.IsFaulted) return _shutdownTask;
             if (_isShutdown && _shutdownTask == null) return Task.CompletedTask;
             _isShutdown = true;
+#if UNITY_EDITOR
+            CompleteEditorLocalRestart(null, "宿主已退出，未完成配置应用。");
+#endif
             _shutdownTask = ShutdownCoreAsync();
             return _shutdownTask;
         }
@@ -352,6 +358,9 @@ namespace AbilityKit.Game.Flow
                     _featureFactories, _featurePlanFactory, ValidateSessionModules, dungeon);
                 _featureScheduler.ConfigureBattle(assembly.Configuration, assembly.FeaturePlan);
                 _activeAssembly = assembly;
+#if UNITY_EDITOR
+                _editorRestartProfile = selectedProfile;
+#endif
                 _gameplayPresentation.Reset();
                 _battleOutcome.Reset();
                 _pendingGatewayConnectionFactory = gatewayConnectionFactory;

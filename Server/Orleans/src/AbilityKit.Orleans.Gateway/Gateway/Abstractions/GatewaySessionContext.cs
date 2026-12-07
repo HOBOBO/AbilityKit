@@ -12,6 +12,8 @@ public sealed class GatewaySessionContext
     /// </summary>
     internal Guid ConnectionGeneration { get; } = Guid.NewGuid();
     internal volatile ScopedStateSyncInputIdentity? ScopedStateSyncInput;
+    internal AbilityKit.Protocol.Catalog.ProtocolCatalogNegotiationSession MobaCatalogs { get; } = new(
+        AbilityKit.Protocol.Generated.BuiltInProtocolCatalogs.All.Single(catalog => catalog.CatalogId == "abilitykit.moba.battle"));
     public string? AccountId { get; set; }
     public string? RoomId { get; set; }
     public string? SessionToken { get; set; }

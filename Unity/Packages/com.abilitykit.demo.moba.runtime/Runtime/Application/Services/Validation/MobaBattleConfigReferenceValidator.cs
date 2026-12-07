@@ -998,7 +998,10 @@ namespace AbilityKit.Demo.Moba.Services
             }
         }
 
-        private static void ValidateSkillFlow(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, SkillFlowMO flow, string path, int businessId)
+        /// <summary>
+        /// 检查单条流程及其阶段引用，不替换配置库中的流程，也不执行技能装配级校验。
+        /// </summary>
+        public static void ValidateSkillFlow(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, SkillFlowMO flow, string path, int businessId)
         {
             if (flow == null) return;
             OptionalRef(Ref<ContinuousTagTemplateMO>(config.TryGetContinuousTagTemplate), flow.PipelineContinuousTagTemplateId, report, path + ".pipelineContinuousTagTemplateId", "continuous tag template", businessId);

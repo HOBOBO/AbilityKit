@@ -192,6 +192,10 @@ namespace AbilityKit.Game.Flow
             _battleWorldScope.EndBattle();
         }
 
+#if UNITY_EDITOR
+        internal BattleSessionFeature EditorSession => _battleSessionFeature as BattleSessionFeature;
+#endif
+
         // --- BattleSessionFeature 工厂 ---
 
         internal IBattleSessionFeature CreateBattleSessionFeature()

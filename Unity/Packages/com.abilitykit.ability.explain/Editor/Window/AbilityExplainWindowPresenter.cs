@@ -140,6 +140,7 @@ namespace AbilityKit.Ability.Explain.Editor
 
         private void OnRefreshClicked()
         {
+            RefreshEntities();
             RefreshForest();
         }
 
@@ -164,6 +165,12 @@ namespace AbilityKit.Ability.Explain.Editor
                 {
                     _view.ClearRelation();
                     _view.RenderForest(_lastForest);
+                    if (_lastForest.Roots is { Count: 1 } && _lastForest.Roots[0]?.Root is ExplainNode root)
+                    {
+                        var selectedId = _state.SelectedNode?.NodeId;
+                        var selected = !string.IsNullOrEmpty(selectedId) && _view.TryFocusNode(selectedId, out var node) ? node : root;
+                        OnNodeInvoked(selected, false);
+                    }
                 }
             }
         }
@@ -330,6 +337,19 @@ namespace AbilityKit.Ability.Explain.Editor
         {
             if (target == null) return false;
 
+            if (target.Kind == "open_editor" && target.EditorId == "select_entity")
+            {
+                if (target.Extra != null && target.Extra.TryGetValue("type", out var type) &&
+                    target.Extra.TryGetValue("id", out var id) && !string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(id))
+                {
+                    _view.SetSearchTextWithoutNotify(string.Empty);
+                    _relationMode = false;
+                    _view.SetRelationModeWithoutNotify(false);
+                    OnEntitySelected(new PipelineItemKey(type, id));
+                }
+                return true;
+            }
+
             if (target.Kind == "open_editor" && target.EditorId == "focus_tree")
             {
                 if (target.Extra == null) return true;
@@ -475,6 +495,7 @@ namespace AbilityKit.Ability.Explain.Editor
                 if (has)
                 {
                     _state.SelectedEntity = first;
+                    RefreshContextEditorButton(first);
                     RefreshForest();
                     _view.RenderEntityGroups(groups, _state.SelectedEntity);
                 }

@@ -65,3 +65,27 @@ types:
         name: interruptEpoch
         scalarType: int32
         required: true
+  - name: MobaStateSyncBatchCommand
+    fields:
+      - { id: 0, name: sequence, scalarType: int64, required: true }
+      - { id: 1, name: inputOpCode, scalarType: int32, required: true }
+      - { id: 2, name: payload, scalarType: bytes, required: true }
+  - name: MobaStateSyncInputBatchRequest
+    fields:
+      - { id: 0, name: sessionToken, scalarType: string, required: true }
+      - { id: 1, name: roomId, scalarType: string, required: true }
+      - { id: 2, name: battleId, scalarType: string, required: true }
+      - { id: 3, name: worldId, scalarType: uint64, required: true }
+      - { id: 4, name: playerId, scalarType: uint32, required: true }
+      - { id: 5, name: inputGeneration, type: System.Guid, external: true, required: true }
+      - { id: 6, name: actorId, scalarType: int32, required: true }
+      - { id: 7, name: entityVersion, scalarType: int32, required: true }
+      - { id: 8, name: requestedTick, scalarType: int32, required: true }
+      - { id: 9, name: commands, type: AbilityKit.Protocol.Moba.MobaStateSyncBatchCommand, array: true, required: true }
+  - name: MobaStateSyncInputBatchResponse
+    fields:
+      - { id: 0, name: admitted, scalarType: bool, required: true }
+      - { id: 1, name: requestedTick, scalarType: int32, required: true }
+      - { id: 2, name: admissionTick, scalarType: int32, required: true }
+      - { id: 3, name: serverTick, scalarType: int32, required: true }
+      - { id: 4, name: status, scalarType: string, required: true }

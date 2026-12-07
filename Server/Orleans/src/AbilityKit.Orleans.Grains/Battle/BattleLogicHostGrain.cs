@@ -23,7 +23,7 @@ namespace AbilityKit.Orleans.Grains.Battle;
 /// Battle Logic Host Grain 实现。
 /// 负责通用战斗生命周期、输入缓冲、Tick 与状态同步，具体玩法运行时由 BattleRuntimeAdapter 提供。
 /// </summary>
-public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
+public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
 {
     private readonly ILogger<BattleLogicHostGrain> _logger;
     private readonly ServerGameplayModuleCatalog _gameplayModules;
@@ -32,6 +32,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
     private readonly IBattleInputBuffer<BattleInputItem> _inputBuffer = new BattleInputBuffer<BattleInputItem>();
     private readonly BattleInputSecurityOptions _inputSecurityOptions;
     private readonly BattleInputAdmissionGuard _inputAdmissionGuard;
+    private readonly BattleInputBatchAdmission _inputBatchAdmission;
     private readonly IBattleTickDriver<BattleInputItem> _tickDriver;
     private readonly BattleObserverRegistry<IStateSyncObserverGrain> _observerRegistry = new();
     private readonly Dictionary<IStateSyncObserverGrain, BattleStateSyncObserverContext> _observerContexts = new();
@@ -81,6 +82,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         _logger = logger;
         _inputSecurityOptions = inputSecurityOptions.Value.Snapshot();
         _inputAdmissionGuard = new BattleInputAdmissionGuard(_inputSecurityOptions);
+        _inputBatchAdmission = new BattleInputBatchAdmission(_inputAdmissionGuard, _inputSecurityOptions);
         _gameplayModules = gameplayModules ?? throw new ArgumentNullException(nameof(gameplayModules));
         _runtimeRegistry = new BattleRuntimeRegistry(
             _gameplayModules.CreateBattleRuntimeAdapters(worldManager),
@@ -636,6 +638,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         if (_observerContexts.Remove(observer, out var observerContext))
         {
             _reliableEvents?.UnregisterObserver(observerContext.ObserverKey);
+            if (observerContext.PreparedRecipient is { } source) _inputBatchAdmission.Remove(source.PlayerId);
         }
 
         if (_observerRegistry.Unsubscribe(observer))
@@ -1209,6 +1212,13 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
             sample.SourceConnectionGeneration != target.ConnectionGeneration || sample.ActorId <= 0 || sample.EntityVersion <= 0 ||
             sample.TerminalThrough < 0 || sample.Recovery is not { Length: > 0 } ||
             sample.Recovery.Length > WireStateSyncSkillRecoveryCodec.MaxRecoveryBytes) return false;
+        try
+        {
+            if (AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionCodec.ReadVersion(sample.Recovery) == 4 &&
+                target.SkillRecoveryVersion != 4) return false;
+        }
+        catch (ArgumentException) { return false; }
+        catch (MemoryPack.MemoryPackSerializationException) { return false; }
         proof = new WireStateSyncSkillRecoveryProof
         {
             InputGeneration = target.InputGeneration, PlayerId = target.PlayerId, WorldId = revision.WorldId,
@@ -1566,6 +1576,7 @@ public sealed class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         _initSpecHash = null;
         _inputBuffer.Clear();
         _inputAdmissionGuard.Clear();
+        _inputBatchAdmission.Clear();
         _consumedCommandSequences.Clear();
         _cachedCommandAcknowledgements = Array.Empty<BattleCommandAcknowledgement>();
         _consumedCommandSequenceVersion = 0;

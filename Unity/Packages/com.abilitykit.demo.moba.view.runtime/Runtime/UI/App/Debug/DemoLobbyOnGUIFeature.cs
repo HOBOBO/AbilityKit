@@ -31,6 +31,9 @@ namespace AbilityKit.Game.Flow
         public void Tick(in GamePhaseContext ctx, float deltaTime)
         {
             if (_autoEntryAttempted || ctx.Entry == null) return;
+#if UNITY_EDITOR
+            if (ctx.Entry.Get<GameFlowDomain>()?.IsEditorLocalRestartPending == true) return;
+#endif
 
             var selection = ctx.Entry.Get<LobbyBattleEntrySelection>();
             if (!_loaded)
@@ -71,6 +74,9 @@ namespace AbilityKit.Game.Flow
         {
             if (ctx.Entry == null || _config == null || !_config.EnableSyncModeSelection)
                 return;
+#if UNITY_EDITOR
+            if (ctx.Entry.Get<GameFlowDomain>()?.IsEditorLocalRestartPending == true) return;
+#endif
 
             var sink = ctx.Entry.Get<IFlowCommandSink>();
             if (sink != null && sink.CurrentRootPhase == MobaRootState.Battle)

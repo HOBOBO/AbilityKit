@@ -78,7 +78,8 @@ namespace AbilityKit.Game.Flow
                 Gateway.UseGatewayTransport, Gateway.Host, Gateway.Port, Gateway.NumericRoomId,
                 gatewaySessionToken, Gateway.Region, Gateway.ServerId, Gateway.AutoCreateRoom,
                 Gateway.AutoJoinRoom, Gateway.JoinRoomId, Gateway.CreateRoomOpCode,
-                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput, Gateway.UseStateSyncSkillRecovery);
+                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput,
+                Gateway.UseStateSyncSkillRecovery, Gateway.BattleTransport);
             return Rebuild(World, gateway, Sync, Authority, RunModeOptions);
         }
 
@@ -91,7 +92,8 @@ namespace AbilityKit.Game.Flow
                 Gateway.UseGatewayTransport, Gateway.Host, Gateway.Port, numericRoomId,
                 Gateway.SessionToken, Gateway.Region, Gateway.ServerId, Gateway.AutoCreateRoom,
                 Gateway.AutoJoinRoom, Gateway.JoinRoomId, Gateway.CreateRoomOpCode,
-                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput, Gateway.UseStateSyncSkillRecovery);
+                Gateway.JoinRoomOpCode, Gateway.BattleId, Gateway.MaxPlayers, Gateway.UseScopedStateSyncInput,
+                Gateway.UseStateSyncSkillRecovery, Gateway.BattleTransport);
             return Rebuild(world, gateway, Sync, Authority, RunModeOptions);
         }
 

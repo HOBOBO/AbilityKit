@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using AbilityKit.Game.Battle.Vfx;
 using EC = AbilityKit.World.ECS;
 
@@ -9,6 +10,8 @@ namespace AbilityKit.Game.Flow
         private long _remoteInterpolationGeneration;
 
         public bool EnableRemoteInterpolation { get; set; }
+        internal int SettledPoseFrame { get; set; } = -1;
+        internal HashSet<int> SettledPoseCorrections { get; } = new HashSet<int>();
         public BattleVfxManager ViewVfxManager { get; set; }
         public EC.IEntity ViewVfxNode { get; set; }
 
@@ -52,8 +55,15 @@ namespace AbilityKit.Game.Flow
             return true;
         }
 
+        internal void ClearSettledPose()
+        {
+            SettledPoseFrame = -1;
+            SettledPoseCorrections.Clear();
+        }
+
         public void Reset()
         {
+            ClearSettledPose();
             EnableRemoteInterpolation = false;
             ViewVfxManager = null;
             ViewVfxNode = default;

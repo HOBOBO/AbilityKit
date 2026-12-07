@@ -104,6 +104,15 @@ namespace AbilityKit.Game.Flow
         public void StartWithPersistentSettingsSync() => _core.StartWithPersistentSettingsSync();
         public bool TrySaveSettingsOverridesToPersistent() => _core.TrySaveSettingsOverridesToPersistent();
         public void Tick(float deltaTime) => _core.Tick(deltaTime);
+#if UNITY_EDITOR
+        internal bool IsEditorLocalRestartPending => _core.IsEditorLocalRestartPending;
+        internal bool CanRestartEditorLocalBattle(out string reason) => _core.CanRestartEditorLocalBattle(out reason);
+
+        internal Task<string> RestartEditorLocalBattle(
+            Action<AbilityKit.Ability.World.DI.IWorldResolver> preflight,
+            Func<AbilityKit.Ability.World.DI.IWorldResolver, string> verify) =>
+            _core.RestartEditorLocalBattle(preflight, verify);
+#endif
         public void OnGUI() => _core.OnGUI();
         public void Shutdown() => _core.Shutdown();
         public Task ShutdownAsync() => _core.ShutdownAsync();

@@ -4,6 +4,7 @@ namespace AbilityKit.Game.Flow
 {
     internal sealed class BattleViewPositionApplier
     {
+        private const float SettledCorrectionSeconds = 0.10f;
         private readonly BattleViewHandleStore _handles;
         private readonly BattleViewAttachedVfxController _attachedVfx;
 
@@ -69,28 +70,39 @@ namespace AbilityKit.Game.Flow
             ApplyPosition(handle, in pos, deltaTime);
         }
 
-        public void ApplyInterpolatedPositions(double renderTime, float deltaTime)
+        /// <summary>
+        /// 应用表现时钟的插值结果。已追平的帧同步位姿不再叠加常态阻尼，
+        /// 但已显示对象被回滚纠正时仍沿用原有的短时校正。
+        /// </summary>
+        public void ApplyInterpolatedPositions(double renderTime, float deltaTime, double? settledSampleTime = null)
         {
             _handles.ForEach((_, handle) =>
             {
                 if (handle == null || handle.Destroyed) return;
                 if (handle.GameObject == null) return;
 
-                if (!handle.Pos.TryEvaluate(renderTime, out var pos))
+                Vector3 pos;
+                if (settledSampleTime.HasValue && !handle.HasLastDisplayed && handle.HasPendingPos)
+                {
+                    /* 首次显示从追平后的最新位姿开始，旧样本不能在下一次刷新时把模型拉回。 */
+                    pos = handle.PendingPos;
+                    handle.Pos.Clear();
+                    handle.Pos.Add(settledSampleTime.Value, in pos);
+                }
+                else if (!handle.Pos.TryEvaluate(renderTime, out pos))
                 {
                     if (handle.HasPendingPos) pos = handle.PendingPos;
                     else return;
                 }
 
-                ApplyPosition(handle, in pos, deltaTime);
+                ApplyPosition(handle, in pos, deltaTime, smoothUncorrected: !settledSampleTime.HasValue);
             });
         }
 
-        private void ApplyPosition(BattleViewHandle handle, in Vector3 pos, float deltaTime)
+        private void ApplyPosition(BattleViewHandle handle, in Vector3 pos, float deltaTime, bool smoothUncorrected = true)
         {
             var go = handle.GameObject;
-            var current = handle.HasLastDisplayed ? handle.LastDisplayedPos : go.transform.position;
-            var next = Smooth(current, pos, deltaTime);
+            var next = ResolvePosition(handle, in pos, deltaTime, smoothUncorrected);
 
             go.transform.position = next;
             if (handle.HasPendingForward)
@@ -108,9 +120,43 @@ namespace AbilityKit.Game.Flow
             _attachedVfx?.SyncPosition(handle, in next);
         }
 
+        private Vector3 ResolvePosition(BattleViewHandle handle, in Vector3 target, float deltaTime, bool smoothUncorrected)
+        {
+            /*
+             * 新出现的对象没有可用于插值的已显示位置，池对象的位置不是它的历史。
+             * 首个有效采样直接定位，已在画面中的对象才平滑移动或纠正。
+             */
+            if (!handle.HasLastDisplayed)
+            {
+                handle.SettledCorrectionPending = false;
+                handle.SettledCorrectionOffset = Vector3.zero;
+                handle.SettledCorrectionSecondsLeft = 0f;
+                return target;
+            }
+
+            var current = handle.LastDisplayedPos;
+            if (handle.SettledCorrectionPending)
+            {
+                handle.SettledCorrectionPending = false;
+                handle.SettledCorrectionOffset = current - target;
+                handle.SettledCorrectionSecondsLeft = SmoothingHz > 0f
+                    ? SettledCorrectionSeconds : 0f;
+                if (handle.SettledCorrectionSecondsLeft == 0f) return target;
+            }
+
+            if (handle.SettledCorrectionSecondsLeft > 0f)
+            {
+                handle.SettledCorrectionSecondsLeft = Mathf.Max(0f,
+                    handle.SettledCorrectionSecondsLeft - Mathf.Max(0f, deltaTime));
+                return target + handle.SettledCorrectionOffset *
+                    (handle.SettledCorrectionSecondsLeft / SettledCorrectionSeconds);
+            }
+
+            return smoothUncorrected ? Smooth(current, target, deltaTime) : target;
+        }
+
         private Vector3 Smooth(in Vector3 current, in Vector3 target, float deltaTime)
         {
-            // No smoothing on the first frame or when disabled.
             if (SmoothingHz <= 0f || deltaTime <= 0f)
             {
                 return target;

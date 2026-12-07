@@ -20,7 +20,7 @@ internal sealed partial class MobaPredictionScenario
     private async Task RunStateSyncAsync(MobaSmokeClient[] clients, WireCreateRoomRes room, WireRoomSnapshot snapshot,
         IReadOnlyDictionary<string, PlayerId> players, string root, CancellationToken token)
     {
-        if (UsesStraightFlight)
+        if (UsesNetworkSkill)
         {
             await RunStateSkillAsync(clients, room, snapshot, players, root, token);
             return;

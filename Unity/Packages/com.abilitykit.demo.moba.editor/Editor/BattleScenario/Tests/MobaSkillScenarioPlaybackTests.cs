@@ -29,6 +29,7 @@ using MobaPresentationCueSnapshotCodec = AbilityKit.Protocol.Moba.StateSync.Moba
 using AbilityKit.Triggering.Eventing;
 using NUnit.Framework;
 using UnityEditor;
+using SessionState = UnityEditor.SessionState;
 using UnityEngine;
 using UnityEngine.TestTools;
 

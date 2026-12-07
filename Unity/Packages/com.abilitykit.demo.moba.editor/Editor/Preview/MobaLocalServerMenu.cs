@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
+using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -15,13 +16,18 @@ namespace AbilityKit.Game.Editor
     /// </summary>
     internal static class MobaLocalServerMenu
     {
-        private const string MenuPath = MobaDemoSceneMenu.MenuRoot + "网络/启动本地服务器…";
-        private const string StatusPath = MobaDemoSceneMenu.MenuRoot + "网络/查看本地服务器状态";
-        private const string StopPath = MobaDemoSceneMenu.MenuRoot + "网络/停止本地服务器…";
+        private const string ServerMenuRoot = MobaDemoSceneMenu.MenuRoot + "本地服务器/";
+        private const string MenuPath = ServerMenuRoot + "启动本地服务器…";
+        private const string KcpMenuPath = ServerMenuRoot + "启动本地服务器（含 KCP）…";
+        private const string StatusPath = ServerMenuRoot + "查看本地服务器状态";
+        private const string StopPath = ServerMenuRoot + "停止本地服务器…";
+        private const string StartScript = "Server/Orleans/tools/start_abilitykit.ps1";
+        private const string StopScript = "Server/Orleans/tools/stop_abilitykit.ps1";
         private const string Title = "MOBA 本地服务器";
         private static bool _starting;
 
         [MenuItem(MenuPath, true)]
+        [MenuItem(KcpMenuPath, true)]
         [MenuItem(StatusPath, true)]
         [MenuItem(StopPath, true)]
         private static bool CanStart() => Application.platform == RuntimePlatform.WindowsEditor && !_starting;
@@ -47,14 +53,10 @@ namespace AbilityKit.Game.Editor
         private static async void ManageServerAsync(bool stop)
         {
             if (!CanStart()) return;
-            var root = Path.GetFullPath(Path.Combine(Application.dataPath, "../.."));
+            var root = FindServerRepository();
+            if (root == null) return;
             var serverDirectory = Path.Combine(root, "Server", "Orleans");
-            var script = Path.Combine(serverDirectory, "tools", "stop_abilitykit.ps1");
-            if (!File.Exists(script))
-            {
-                EditorUtility.DisplayDialog(Title, "未找到服务器管理脚本。请在完整 AbilityKit 仓库的 Unity 工程中使用。", "关闭");
-                return;
-            }
+            var script = Path.Combine(root, StopScript);
             if (stop && !EditorUtility.DisplayDialog(Title,
                     "停止由本仓库编辑器启动的本地服务器？联机对局会断开；其他服务不会被结束。",
                     "停止服务器", "取消")) return;
@@ -86,21 +88,23 @@ namespace AbilityKit.Game.Editor
         }
 
         [MenuItem(MenuPath, priority = 20)]
-        private static async void Start()
+        private static void Start() => StartCore(false);
+
+        [MenuItem(KcpMenuPath, priority = 20)]
+        private static void StartWithKcp() => StartCore(true);
+
+        private static async void StartCore(bool enableKcp)
         {
             if (!CanStart()) return;
 
-            var root = Path.GetFullPath(Path.Combine(Application.dataPath, "../.."));
+            var root = FindServerRepository();
+            if (root == null) return;
             var serverDirectory = Path.Combine(root, "Server", "Orleans");
-            var script = Path.Combine(serverDirectory, "tools", "start_abilitykit.ps1");
-            if (!File.Exists(script))
-            {
-                EditorUtility.DisplayDialog(Title, "未找到服务器启动脚本。请在完整 AbilityKit 仓库的 Unity 工程中使用。", "关闭");
-                return;
-            }
+            var script = Path.Combine(root, StartScript);
 
             if (!EditorUtility.DisplayDialog(Title,
-                    "使用 dev 配置后台构建并启动 Host 和网关，需要 .NET 10 SDK。仅监听本机回环地址；如果端口已占用，不会结束现有进程。服务器不会随 Unity 自动退出。",
+                    "使用 dev 配置后台构建并启动 Host 和网关，需要 .NET 10 SDK。仅监听本机回环地址；如果端口已占用，不会结束现有进程。服务器不会随 Unity 自动退出。" +
+                    (enableKcp ? "\n同时启用战斗 KCP：127.0.0.1:4000（UDP）。" : string.Empty),
                     "启动", "取消")) return;
 
             var logs = Path.Combine(root, "local", "Logs", "moba-local-server",
@@ -110,9 +114,10 @@ namespace AbilityKit.Game.Editor
             {
                 Directory.CreateDirectory(logs);
                 Debug.Log($"正在后台启动 MOBA 本地服务器。启动日志目录：{logs}");
-                var exitCode = await Task.Run(() => Run(script, serverDirectory, logs));
+                var exitCode = await Task.Run(() => Run(script, serverDirectory, logs, enableKcp));
                 var message = exitCode == 0
-                    ? "启动器已通过网关 HTTP 健康端点及游戏 TCP 检查。联机地址以 dev 配置为准（默认 127.0.0.1:4000）。"
+                    ? "启动器已通过网关 HTTP 健康端点及游戏 TCP 检查。联机地址以 dev 配置为准（默认 127.0.0.1:4000）。" +
+                      (enableKcp ? "\n已配置 KCP；实际可用性以战斗订阅成功为准。" : string.Empty)
                     : $"服务器未通过启动检查（退出码 {exitCode}）。请查看日志，核对 SDK、端口及启动错误。";
                 ShowResult(message, logs);
             }
@@ -128,21 +133,30 @@ namespace AbilityKit.Game.Editor
             }
         }
 
+        private static string FindServerRepository()
+        {
+            var root = MobaEditorRepository.FindContaining(StartScript);
+            if (root != null && File.Exists(Path.Combine(root, StopScript))) return root;
+            EditorUtility.DisplayDialog(Title, "未找到完整的服务器脚本。请打开 AbilityKit 仓库的 Unity 工程，或让双开工程的 Packages 链接到该仓库。", "关闭");
+            return null;
+        }
+
         private static void ShowResult(string message, string logs)
         {
             if (EditorUtility.DisplayDialog(Title, $"{message}\n\n日志目录：\n{logs}", "打开日志目录", "关闭"))
                 EditorUtility.RevealInFinder(logs);
         }
 
-        private static int Run(string script, string serverDirectory, string logs)
+        private static int Run(string script, string serverDirectory, string logs, bool enableKcp)
         {
             var result = RunProcess(script, serverDirectory,
-                $"-Profile dev -NoCleanup -LoopbackOnly -HiddenWindows -LogRoot \"{logs}\"");
+                $"-Profile dev -NoCleanup -LoopbackOnly -HiddenWindows -LogRoot \"{logs}\"", enableKcp);
             File.WriteAllText(Path.Combine(logs, "launcher.log"), result.Output + Environment.NewLine + result.Errors, Encoding.UTF8);
             return result.ExitCode;
         }
 
-        private static (int ExitCode, string Output, string Errors) RunProcess(string script, string serverDirectory, string arguments)
+        private static (int ExitCode, string Output, string Errors) RunProcess(string script, string serverDirectory, string arguments,
+            bool enableKcp = false)
         {
             var encoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
             var info = new ProcessStartInfo
@@ -157,6 +171,12 @@ namespace AbilityKit.Game.Editor
                 StandardOutputEncoding = encoding,
                 StandardErrorEncoding = encoding
             };
+            if (enableKcp)
+            {
+                info.EnvironmentVariables["AbilityKit__Gateway__Kcp__Enabled"] = "true";
+                info.EnvironmentVariables["AbilityKit__Gateway__Kcp__Host"] = "127.0.0.1";
+                info.EnvironmentVariables["AbilityKit__Gateway__Kcp__Port"] = "4000";
+            }
             using var process = Process.Start(info) ?? throw new InvalidOperationException("无法启动 PowerShell。");
             var output = process.StandardOutput.ReadToEndAsync();
             var errors = process.StandardError.ReadToEndAsync();

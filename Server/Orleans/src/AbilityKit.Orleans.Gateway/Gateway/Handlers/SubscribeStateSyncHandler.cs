@@ -100,7 +100,9 @@ public sealed partial class SubscribeStateSyncHandler : GatewayRequestHandlerBas
                     recipient with
                     {
                         SubscriptionGeneration = Guid.NewGuid(), InputGeneration = inputGeneration, PlayerId = playerId,
-                        ReceivesMovementProof = receivesMovementProof, ReceivesSkillRecovery = receivesSkillRecovery
+                        ReceivesMovementProof = receivesMovementProof, ReceivesSkillRecovery = receivesSkillRecovery,
+                        SkillRecoveryVersion = context.MobaCatalogs.Result?.SelectedSchemaVersions.TryGetValue(
+                            "skill-recovery-execution-movement.push", out var recoveryVersion) == true ? recoveryVersion : 0
                     });
             else
                 await observerGrain.SubscribeAsync(req.BattleId, cursor);

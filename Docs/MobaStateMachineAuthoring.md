@@ -100,6 +100,12 @@ AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaMechanismPublisher.PublishAnd
 不要直接编辑 `Resources/moba` 或 Console 副本。旧 `effect_plans` 已停止加载；
 事件条件和动作在 Trigger Authoring 编辑，普通 `effects` 数值表仍由 Luban 发布。
 
+## 从动作参考角色转换时长
+
+在 **MOBA 状态机编辑器 → 角色 HFSM** 选中一条普通转换，展开「从动作参考时长」。专属图在已发布目录中有对应模型时会预选模型；共享默认图必须显式选择模型，修改会影响使用该图的所有角色。然后选择动作，检查素材帧/FPS、毫秒、按 30 Hz 向上取整的参考逻辑帧，以及转换修改前后的时长。动作目录有新发布时，可点「刷新已发布动作目录」重新选择。
+
+确认「导入到所选转换」只写当前编辑缓冲中该转换的 `minimumActiveDurationRaw`（Q32.32 秒，取最接近的可表示值），不会写参考帧数。之后仍需「保存源文件」并发布。Any State、强制、退出子机、硬控、生死及投射物转换不提供导入。素材时长不含 Animator 播放速度、过渡和循环，不会修改动作引用、Flow 或施法前后摇；之后更换 Clip 或再次导出动作也不会改变已经保存的逻辑时长。
+
 ## 正式角色动画同步
 
 模型动作资料与状态 Action 分开维护：`Production/Datas/model-animations.xlsx` 导出独立
@@ -125,7 +131,7 @@ AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaMechanismPublisher.PublishAnd
 金克丝的 `moving.powpow` / `moving.fishbones` 分别引用 `Base Layer.Walk` / `Base Layer.Walk_Rocket`；停止和技能退出仍由现有 HFSM 参数决定。
 不要将循环移动 Clip 接成有界技能 Cast。七英雄映射及接入边界见 [七英雄移动动作接入](../plans/SevenHeroMovementAnimationIntegration.md)。
 
-在角色 HFSM 编辑器点击“角色动画同步”，或打开 `Window/AbilityKit/MOBA 角色动画同步`。
+从能力说明中打开某个英雄的「动画配置」→「打开当前模型的动作导出」，可以预选该英雄的模型。也可在角色 HFSM 编辑器点击“角色动画同步”，或打开 `Window/AbilityKit/MOBA 角色动画同步`。
 模型页直接选择模型扫描，不依赖状态图；旧节点页先保存状态图，再按角色 ID 扫描。
 工具从 `M-模型表.xlsx` 读取模型绑定，旧节点页另读 `J-角色表.xlsx`，
 通过 Unity 获取模型实际 Controller、Animator State 和 AnimationClip；不按 Clip 文件名猜测 State。

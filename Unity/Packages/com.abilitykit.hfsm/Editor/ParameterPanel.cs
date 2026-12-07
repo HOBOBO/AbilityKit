@@ -1,188 +1,204 @@
 using System;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using AbilityKit.HFSM.Graph;
+using AbilityKit.HFSM.Graph.Conditions;
 
 namespace AbilityKit.HFSM.Editor
 {
     /// <summary>
-    /// Panel for editing HFSM parameters.
+    /// 浏览和编辑图参数，并定位图内引用这些参数的转换条件。
     /// </summary>
     public class ParameterPanel
     {
+        private static readonly string[] TypeLabels = { "布尔", "浮点", "整数", "触发器" };
+        private static readonly string[] FilterLabels = { "全部类型", "布尔", "浮点", "整数", "触发器" };
         private EditorContext _context;
         private Vector2 _scrollPosition;
-        private string _newParameterName = "新参数";
-        private ParameterValueType _newParameterType = ParameterValueType.Bool;
+        private string _query = string.Empty;
+        private int _typeFilter;
 
+        /// <summary>
+        /// 使用当前图窗口的上下文进行编辑与定位。
+        /// </summary>
         public void Initialize(EditorContext context)
         {
             _context = context;
         }
 
+        /// <summary>
+        /// 绘制参数筛选、类型和默认值，以及引用导航入口。
+        /// </summary>
         public void OnGUI()
         {
-            if (_context == null || _context.GraphAsset == null)
+            var graph = _context?.GraphAsset;
+            if (graph == null)
             {
                 EditorGUILayout.HelpBox("尚未加载状态机图。", MessageType.Info);
                 return;
             }
 
-            EditorGUILayout.Space(5);
+            float previousLabelWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = 50f;
+            try
+            {
+                DrawParameters(graph);
+            }
+            finally
+            {
+                EditorGUIUtility.labelWidth = previousLabelWidth;
+            }
+        }
 
-            // Header
-            EditorGUILayout.LabelField("参数", EditorStyles.boldLabel);
-            EditorGUILayout.Space(3);
-
-            // Add new parameter section
+        private void DrawParameters(GraphAsset graph)
+        {
             EditorGUILayout.BeginHorizontal();
-            _newParameterName = EditorGUILayout.TextField(_newParameterName, GUILayout.Width(130));
-
-            _newParameterType = (ParameterValueType)EditorGUILayout.Popup(
-                (int)_newParameterType,
-                new[] { "布尔", "浮点", "整数", "触发器" },
-                GUILayout.Width(80));
-
-            if (GUILayout.Button("+", GUILayout.Width(25)))
-            {
-                AddNewParameter();
-            }
+            EditorGUILayout.LabelField($"参数 ({graph.Parameters.Count})", EditorStyles.boldLabel);
+            if (EditorGUILayout.DropdownButton(new GUIContent("+ 添加参数"), FocusType.Passive, GUILayout.Width(83)))
+                ShowAddMenu(graph);
             EditorGUILayout.EndHorizontal();
 
-            EditorGUILayout.Space(5);
+            _query = EditorGUILayout.TextField(new GUIContent("搜索", "按参数名称搜索"), _query);
+            _typeFilter = EditorGUILayout.Popup(_typeFilter, FilterLabels);
 
-            // Parameter list
-            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition, GUILayout.Height(200));
-
-            var parameters = _context.GraphAsset.Parameters;
-            for (int i = 0; i < parameters.Count; i++)
+            var references = graph.Edges.SelectMany(edge => edge.Conditions.OfType<ParameterCondition>()
+                .Select(condition => (edge, condition))).ToLookup(item => item.condition.ParameterName, StringComparer.Ordinal);
+            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
+            int visible = 0;
+            foreach (var parameter in graph.Parameters.ToArray())
             {
-                DrawParameter(parameters[i], i);
+                if (_typeFilter != 0 && (int)parameter.ParameterType != _typeFilter - 1) continue;
+                if ((parameter.Name ?? string.Empty).IndexOf(_query.Trim(), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                visible++;
+                var items = references[parameter.Name].ToArray();
+                DrawParameter(graph, parameter, items);
             }
-
+            if (visible == 0)
+                EditorGUILayout.HelpBox(graph.Parameters.Count == 0 ? "暂无参数。添加后可用作转换条件。" : "没有匹配的参数。", MessageType.None);
             EditorGUILayout.EndScrollView();
-
-            if (parameters.Count == 0)
-            {
-                EditorGUILayout.HelpBox("暂无参数。添加参数后可在转换条件中使用。", MessageType.None);
-            }
         }
 
-        private void DrawParameter(Parameter parameter, int index)
+        private void DrawParameter(GraphAsset graph, Parameter parameter,
+            (TransitionEdge edge, ParameterCondition condition)[] references)
         {
-            EditorGUILayout.BeginHorizontal(EditorStyles.helpBox);
-
-            // Parameter name
-            EditorGUI.BeginChangeCheck();
-            string newName = EditorGUILayout.TextField(parameter.Name, GUILayout.Width(150));
-            if (EditorGUI.EndChangeCheck())
+            var edges = references.Select(item => item.edge).Distinct().ToArray();
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.BeginHorizontal();
+            Color previous = GUI.contentColor;
+            if (parameter.ParameterType == ParameterValueType.Trigger)
+                GUI.contentColor = EditorGUIUtility.isProSkin ? new Color(1f, 0.76f, 0.34f) : new Color(0.5f, 0.29f, 0.08f);
+            EditorGUILayout.LabelField(TypeLabel(parameter.ParameterType), EditorStyles.boldLabel);
+            GUI.contentColor = previous;
+            using (new EditorGUI.DisabledScope(edges.Length == 0))
             {
-                Undo.RecordObject(_context.GraphAsset, "重命名参数");
-                parameter.Name = newName;
-                EditorUtility.SetDirty(_context.GraphAsset);
+                if (GUILayout.Button(new GUIContent($"{edges.Length} 处转换", "查找图内直接引用该名称的转换条件（含其他层）"),
+                        EditorStyles.miniButton, GUILayout.Width(73)))
+                    ShowReferences(graph, edges);
             }
-
-            // Parameter type (read-only display)
-            EditorGUILayout.LabelField(GetTypeLabel(parameter.ParameterType), EditorStyles.miniLabel, GUILayout.Width(50));
-
-            DrawDefaultValue(parameter);
-
-            GUILayout.FlexibleSpace();
-
-            /*
-             * 删除按钮。
-             */
-            if (GUILayout.Button(new GUIContent("X", "删除参数"), GUILayout.Width(20)))
-            {
-                DeleteParameter(parameter);
-            }
-
+            if (GUILayout.Button(new GUIContent("×", "删除参数"), EditorStyles.miniButton, GUILayout.Width(21)))
+                DeleteParameter(graph, parameter, edges.Length);
             EditorGUILayout.EndHorizontal();
+
+            string previousName = parameter.Name ?? string.Empty;
+            string name = EditorGUILayout.DelayedTextField(new GUIContent("名称", "改名会同步本图的转换参数条件；外部代码和绑定不在更新范围内。"), previousName);
+            if (name != previousName)
+            {
+                if (string.IsNullOrWhiteSpace(name) || graph.GetParameterByName(name) != null)
+                    EditorUtility.DisplayDialog("无法重命名", "参数名称不能为空，也不能与其他参数重名。", "确定");
+                else if (graph.Parameters.Count(other => other.Name == parameter.Name) > 1)
+                    EditorUtility.DisplayDialog("无法重命名", "当前名称存在重复，无法可靠区分这些条件引用。", "确定");
+                else
+                {
+                    Undo.RecordObject(graph, "重命名 HFSM 参数");
+                    if (_query == parameter.Name) _query = name;
+                    parameter.Name = name;
+                    foreach (var item in references) item.condition.ParameterName = name;
+                    EditorUtility.SetDirty(graph);
+                }
+            }
+
+            DrawDefaultValue(graph, parameter);
+            EditorGUILayout.EndVertical();
         }
 
-        private void DrawDefaultValue(Parameter parameter)
+        private static void DrawDefaultValue(GraphAsset graph, Parameter parameter)
         {
+            if (parameter.ParameterType == ParameterValueType.Trigger)
+            {
+                EditorGUILayout.LabelField("默认未触发 · 无默认值可编辑", EditorStyles.miniLabel);
+                return;
+            }
+
             var boolValue = parameter.DefaultBoolValue;
             var floatValue = parameter.DefaultFloatValue;
             var intValue = parameter.DefaultIntValue;
             EditorGUI.BeginChangeCheck();
             switch (parameter.ParameterType)
             {
-                case ParameterValueType.Bool:
-                    boolValue = EditorGUILayout.Toggle(boolValue, GUILayout.Width(45));
-                    break;
-                case ParameterValueType.Float:
-                    floatValue = EditorGUILayout.FloatField(floatValue, GUILayout.Width(60));
-                    break;
-                case ParameterValueType.Int:
-                    intValue = EditorGUILayout.IntField(intValue, GUILayout.Width(60));
-                    break;
-                case ParameterValueType.Trigger:
-                    EditorGUILayout.LabelField("假", EditorStyles.miniLabel, GUILayout.Width(45));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException();
+                case ParameterValueType.Bool: boolValue = EditorGUILayout.Toggle("默认值", boolValue); break;
+                case ParameterValueType.Float: floatValue = EditorGUILayout.FloatField("默认值", floatValue); break;
+                case ParameterValueType.Int: intValue = EditorGUILayout.IntField("默认值", intValue); break;
             }
-
-            if (EditorGUI.EndChangeCheck())
-            {
-                Undo.RecordObject(_context.GraphAsset, "修改参数默认值");
-                parameter.DefaultBoolValue = boolValue;
-                parameter.DefaultFloatValue = floatValue;
-                parameter.DefaultIntValue = intValue;
-                EditorUtility.SetDirty(_context.GraphAsset);
-            }
+            if (!EditorGUI.EndChangeCheck()) return;
+            Undo.RecordObject(graph, "修改 HFSM 参数默认值");
+            parameter.DefaultBoolValue = boolValue;
+            parameter.DefaultFloatValue = floatValue;
+            parameter.DefaultIntValue = intValue;
+            EditorUtility.SetDirty(graph);
         }
 
-        private string GetTypeLabel(ParameterValueType type)
+        internal static string TypeLabel(ParameterValueType type) => (int)type >= 0 && (int)type < TypeLabels.Length
+            ? TypeLabels[(int)type] : type.ToString();
+
+        private void ShowAddMenu(GraphAsset graph)
         {
-            return type switch
-            {
-                ParameterValueType.Bool => "布尔",
-                ParameterValueType.Float => "浮点",
-                ParameterValueType.Int => "整数",
-                ParameterValueType.Trigger => "触发器",
-                _ => type.ToString()
-            };
+            var menu = new GenericMenu();
+            foreach (ParameterValueType type in Enum.GetValues(typeof(ParameterValueType)))
+                menu.AddItem(new GUIContent(TypeLabel(type)), false, () =>
+                {
+                    int suffix = 1;
+                    string name = "新" + TypeLabel(type);
+                    string candidate = name;
+                    while (graph.GetParameterByName(candidate) != null) candidate = name + "_" + ++suffix;
+                    Undo.RecordObject(graph, "添加 HFSM 参数");
+                    graph.AddParameter(new Parameter(candidate, type));
+                    EditorUtility.SetDirty(graph);
+                    _query = candidate;
+                    _typeFilter = (int)type + 1;
+                    _scrollPosition = Vector2.zero;
+                    _context.RefreshCurrentView();
+                });
+            menu.ShowAsContext();
         }
 
-        private void AddNewParameter()
+        private void ShowReferences(GraphAsset graph, TransitionEdge[] edges)
         {
-            if (string.IsNullOrWhiteSpace(_newParameterName))
+            var menu = new GenericMenu();
+            for (int index = 0; index < edges.Length; index++)
             {
-                EditorUtility.DisplayDialog("错误", "请输入参数名称。", "确定");
+                var edge = edges[index];
+                var source = graph.GetNodeById(edge.SourceNodeId);
+                var target = graph.GetNodeById(edge.TargetNodeId);
+                var machine = graph.GetNodeById(source?.ParentStateMachineId ?? target?.ParentStateMachineId);
+                string title = $"{machine?.DisplayName ?? "状态机"} · {InspectorPanel.GetTransitionEndpointName(graph, edge.SourceNodeId)} → " +
+                    $"{InspectorPanel.GetTransitionEndpointName(graph, edge.TargetNodeId)} · #{index + 1}";
+                menu.AddItem(new GUIContent(title.Replace('/', '／')), false, () => _context.FocusTransition(edge.Id));
+            }
+            menu.ShowAsContext();
+        }
+
+        private static void DeleteParameter(GraphAsset graph, Parameter parameter, int usageCount)
+        {
+            if (usageCount > 0)
+            {
+                EditorUtility.DisplayDialog("参数仍被引用", $"还有 {usageCount} 处转换引用“{parameter.Name}”。请先从引用清单定位并修改这些条件。", "确定");
                 return;
             }
-
-            // Check for duplicate names
-            foreach (var param in _context.GraphAsset.Parameters)
-            {
-                if (param.Name == _newParameterName)
-                {
-                    EditorUtility.DisplayDialog("错误", "已存在同名参数。", "确定");
-                    return;
-                }
-            }
-
-            Undo.RecordObject(_context.GraphAsset, "添加参数");
-            var parameter = new Parameter(_newParameterName, _newParameterType);
-            _context.GraphAsset.AddParameter(parameter);
-            EditorUtility.SetDirty(_context.GraphAsset);
-
-            // Reset and increment name for next parameter
-            _newParameterName = "新参数_" + (_context.GraphAsset.Parameters.Count + 1);
-        }
-
-        private void DeleteParameter(Parameter parameter)
-        {
-            if (EditorUtility.DisplayDialog("删除参数",
-                $"确定要删除参数“{parameter.Name}”吗？",
-                "删除", "取消"))
-            {
-                Undo.RecordObject(_context.GraphAsset, "删除参数");
-                _context.GraphAsset.RemoveParameter(parameter);
-                EditorUtility.SetDirty(_context.GraphAsset);
-            }
+            if (!EditorUtility.DisplayDialog("删除参数", $"删除“{parameter.Name}”？图外的代码和绑定不会被检查。", "删除", "取消")) return;
+            Undo.RecordObject(graph, "删除 HFSM 参数");
+            graph.RemoveParameter(parameter);
+            EditorUtility.SetDirty(graph);
         }
     }
 }

@@ -30,6 +30,18 @@ internal sealed partial class MobaPredictionScenario
     private readonly bool _stateSync;
     private readonly bool _verifyStateMovement;
     private bool UsesStraightFlight => Tags.Contains("skill-straight-flight-n1");
+    private bool UsesFiniteMotion => Tags.Contains("skill-finite-motion-n2");
+    private bool UsesMovementBatch => Tags.Contains("skill-movement-batch-n4");
+    private bool SkillFirst => Tags.Contains("skill-movement-press-first-n4");
+    private bool UsesFiniteExecution => Tags.Contains("skill-finite-execution-n3");
+    private bool UsesNetworkSkill => UsesStraightFlight || UsesFiniteMotion || UsesFiniteExecution;
+    private IWorldModule NetworkSkillRecipe() => UsesFiniteExecution
+        ? new MobaFiniteExecutionScenarioRecipe(!Tags.Contains("skill-execution-buff-only"),
+            !Tags.Contains("skill-execution-pipeline-only"), Tags.Contains("skill-execution-motion"), recoveryVersion: UsesMovementBatch ? 4 : 3)
+        : UsesFiniteMotion
+        ? new MobaFiniteMotionScenarioRecipe(Tags.Contains("skill-finite-motion-short") ? 10 : 6,
+            Tags.Contains("skill-finite-motion-short") ? 350 : 800, Tags.Contains("skill-finite-motion-two-sources"))
+        : StraightFlightRecipe();
     private MobaStraightFlightScenarioRecipe StraightFlightRecipe() => Tags.Contains("skill-straight-flight-short")
         ? new MobaStraightFlightScenarioRecipe(4, 250) : new MobaStraightFlightScenarioRecipe(8, 800);
 
@@ -42,7 +54,7 @@ internal sealed partial class MobaPredictionScenario
         Scenario = BattleScenarioCompiler.CompileFile(path);
         Timeline = MobaBattleScenarioFrameInputs.CompileTimeline(Scenario, out var timelineEnd);
         Tags = BattleScenarioCodec.Load(path).Tags.ToArray();
-        if (UsesStraightFlight && (verifyStateMovement || Scenario.Actors.Count != 2))
+        if (UsesNetworkSkill && (verifyStateMovement || Scenario.Actors.Count != 2))
             throw new ArgumentException("Straight flight requires two fixed roles and an independent skill prediction scope.");
         if (Tags.Contains(MobaTriggerSchedulerProbe.Tag) && (stateSync || Scenario.TickRate != 30))
             throw new ArgumentException("Trigger scheduler probe requires the 30Hz FrameSync smoke host.");
@@ -110,7 +122,7 @@ internal sealed partial class MobaPredictionScenario
             return new WorldInitData(init.OpCode, MobaCreateWorldInitCodec.Serialize(in updated));
         });
         options.Modules.Add(new SetupModule(this));
-        if (UsesStraightFlight) options.Modules.Add(StraightFlightRecipe());
+        if (UsesNetworkSkill) options.Modules.Add(NetworkSkillRecipe());
         if (Tags.Contains(MobaTriggerSchedulerProbe.Tag)) options.Modules.Add(new MobaTriggerSchedulerProbe.Module());
         options.Modules.Add(new MobaGmModule(new WorldInputCommandSwitch(true, _stateSync
             ? new[] { MobaGmCapabilities.EditActor, MobaGmCapabilities.Lifecycle, MobaGmCapabilities.Cooldowns }

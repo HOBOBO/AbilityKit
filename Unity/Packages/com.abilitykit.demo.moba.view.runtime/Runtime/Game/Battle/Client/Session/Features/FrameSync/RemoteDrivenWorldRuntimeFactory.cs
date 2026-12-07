@@ -25,6 +25,7 @@ namespace AbilityKit.Game.Flow
         public readonly Func<IWorld, Func<FrameIndex, WorldStateHash>> BuildComputeHash;
         public readonly ClientPredictionDriverBufferOptions PredictionBufferOptions;
         public readonly Func<WorldId, IConsumableRemoteFrameSource<WorldSettledInputFrame>> ResolveSettledFrames;
+        public readonly Func<int> ResolvePredictionWindowFloor;
 
         public RemoteDrivenWorldRuntimeFactoryOptions(
             BattleStartPlan plan,
@@ -37,7 +38,8 @@ namespace AbilityKit.Game.Flow
             Func<IWorld, RollbackRegistry> buildRollbackRegistry,
             Func<IWorld, Func<FrameIndex, WorldStateHash>> buildComputeHash,
             ClientPredictionDriverBufferOptions predictionBufferOptions = null,
-            Func<WorldId, IConsumableRemoteFrameSource<WorldSettledInputFrame>> resolveSettledFrames = null)
+            Func<WorldId, IConsumableRemoteFrameSource<WorldSettledInputFrame>> resolveSettledFrames = null,
+            Func<int> resolvePredictionWindowFloor = null)
         {
             Plan = plan;
             FixedDelta = fixedDelta;
@@ -50,6 +52,7 @@ namespace AbilityKit.Game.Flow
             BuildComputeHash = buildComputeHash;
             PredictionBufferOptions = predictionBufferOptions;
             ResolveSettledFrames = resolveSettledFrames;
+            ResolvePredictionWindowFloor = resolvePredictionWindowFloor;
         }
     }
 

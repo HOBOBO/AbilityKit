@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using AbilityKit.Core.Mathematics;
@@ -102,6 +102,28 @@ namespace AbilityKit.Game.Flow
     internal enum LocalStateSyncCastResult { Ignored, AuthorityOnly, CandidateFailed, Published }
 
     /// <summary>
+    /// 最近一次有效提交的恢复、清理失败阶段或证明缺口；仅供诊断，不参与准入。
+    /// 领域内具体不支持项仍由原异常说明，不能从阶段推断恢复资格。
+    /// </summary>
+    internal enum LocalStateSyncCastRecoveryFailure
+    {
+        None,
+        TerminalProof,
+        PreviousWorldRelease,
+        HistoryWindow,
+        PendingInputBeforeBaseline,
+        InputFreeReplayRequired,
+        MissingReplayTick,
+        CandidateCreation,
+        CandidateRestore,
+        RemoteLifetime,
+        Replay,
+        ReplayValidation,
+        Observation,
+        PublishedWorldRelease,
+    }
+
+    /// <summary>
     /// 本地权威伤害事件；序号只属于本事件流，与快照和输入序号无关。
     /// </summary>
     internal readonly struct LocalStateSyncConfirmedDamage
@@ -185,7 +207,7 @@ namespace AbilityKit.Game.Flow
     }
 
     /// <summary>
-    /// 每 Tick 封存一条无附载的类型化 Press、可选普通移动或显式空 Tick；候选追平后才接管。
+    /// 每 Tick 封存有界有序的 Press／方向移动批次，包含显式空 Tick；候选追平后才接管。
     /// 不输出半程候选，也不重发游戏输入；名单投递可保留旧预测直到候选追平。
     /// </summary>
     internal sealed class LocalStateSyncCastSession<TAnchor, TObservation> : ILocalStateSyncCastSession
@@ -194,7 +216,7 @@ namespace AbilityKit.Game.Flow
         private const int PendingLimit = 64;
         internal const int RemoteDirectionHorizon = 2;
         private readonly Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> _create;
-        private readonly SortedDictionary<int, (long? Sequence, SkillInputEvent? Press, MobaActorIntent? Move)> _history = new();
+        private readonly SortedDictionary<int, LocalStateSyncTickInputs> _history = new();
         private readonly List<(int Tick, long Sequence)> _pending = new();
         private ILocalStateSyncCastWorld<TAnchor, TObservation> _published;
         private TObservation _authority;
@@ -232,14 +254,19 @@ namespace AbilityKit.Game.Flow
         internal TObservation Observation => _observation;
         internal string LastInputRejection { get; private set; }
         internal Exception LastCandidateFailure { get; private set; }
+        internal LocalStateSyncCastRecoveryFailure LastRecoveryFailure { get; private set; }
 
         /// <summary>
-        /// 仅本地诊断启用；记录一次成功发布的导入（含装配）和追帧时长，不参与发布决策。
+        /// 仅本地诊断启用；记录一次成功发布的导入（含创建）、追帧、发布和旧候选释放时长。
+        /// Create 是 Restore 的子区间，Release 独立计量；不参与发布决策，也不代表完整网络处理耗时。
         /// </summary>
         internal bool MeasureRecovery { get; set; }
-        internal (long Restore, long Replay, int ReplayTicks, long Publish)? LastRecoveryTiming { get; private set; }
-        internal IReadOnlyList<(int Tick, long? Input, TObservation State, string Rejection)> LastReplay { get; private set; } =
-            Array.Empty<(int, long?, TObservation, string)>();
+        internal (long Restore, long Replay, int ReplayTicks, long Publish, long Create, long Release)? LastRecoveryTiming { get; private set; }
+        /// <summary>
+        /// 每个重演 Tick 的完整命令和观测；Input 保留该 Tick 首条序号的旧诊断投影，数量以 Commands 为准。
+        /// </summary>
+        internal IReadOnlyList<(int Tick, long? Input, TObservation State, string Rejection, IReadOnlyList<LocalStateSyncTickCommand> Commands)> LastReplay { get; private set; } =
+            Array.Empty<(int, long?, TObservation, string, IReadOnlyList<LocalStateSyncTickCommand>)>();
 
         /// <summary>
         /// 只在首次提交前为本地配方启用一个固定远端生命周期；默认禁用。
@@ -298,29 +325,32 @@ namespace AbilityKit.Game.Flow
 
         internal bool Advance(int tick, SkillInputEvent? newInput)
         {
-            if (newInput is { } command)
-            {
-                if (command.Phase != SkillInputPhase.Press || command.Slot <= 0 || command.TargetFrame != tick ||
-                    command.OpCode != 0 || command.Payload != null)
-                    return false;
-            }
-            return AdvanceCore(tick, (newInput?.InputSequence, newInput, null));
+            var scope = Scope;
+            if (newInput is not { } press)
+                return AdvanceBatch(in scope, tick, Array.Empty<LocalStateSyncTickCommand>());
+            /* 旧离线入口允许省略版本；显式版本仍须匹配当前生命周期。 */
+            return AdvanceBatch(in scope, tick, new[] { new LocalStateSyncTickCommand(in press,
+                press.EntityVersion == 0 ? scope.EntityVersion : press.EntityVersion) });
         }
 
         internal bool AdvanceMovement(int tick, long sequence, float dx, float dz)
         {
-            var intent = MobaActorIntent.MoveDirection(dx, dz);
-            return MovementEnabled && intent.IsValid() && AdvanceCore(tick, (sequence, null, intent));
+            var scope = Scope;
+            return AdvanceBatch(in scope, tick, new[] {
+                new LocalStateSyncTickCommand(tick, sequence, scope.EntityVersion, dx, dz) });
         }
 
-        private bool AdvanceCore(int tick, (long? Sequence, SkillInputEvent? Press, MobaActorIntent? Move) input)
+        internal bool AdvanceBatch(in LocalStateSyncCastScope scope, int tick,
+            IReadOnlyList<LocalStateSyncTickCommand> commands)
         {
-            if (_disposed || _steppingPublishedWorld || _revision == 0 || tick <= ClockTick || tick - ClockTick != 1) return false;
-            if (input.Sequence is { } sequence)
+            if (_disposed || _steppingPublishedWorld || _revision == 0 || tick <= ClockTick || tick - ClockTick != 1 ||
+                !Scope.Matches(in scope) || commands == null || commands.Count > PendingLimit - _pending.Count ||
+                !LocalStateSyncTickInputs.TrySeal(in scope, tick, commands, _lastInput, MovementEnabled, out var input))
+                return false;
+            foreach (var command in input)
             {
-                if (sequence <= 0 || sequence != _lastInput + 1 || _pending.Count >= PendingLimit) return false;
-                _pending.Add((tick, sequence));
-                _lastInput = sequence;
+                _pending.Add((tick, command.Sequence));
+                _lastInput = command.Sequence;
             }
             _history.Add(tick, input);
             _history.Remove(tick - HistoryLimit);
@@ -334,7 +364,7 @@ namespace AbilityKit.Game.Flow
             _steppingPublishedWorld = true;
             try
             {
-                var stepped = TryStep(world, tick, input.Press, input.Move, out var rejection);
+                var stepped = TryStep(world, input, out var rejection);
                 if (!IsCurrentStep()) return true;
                 if (stepped)
                 {
@@ -378,66 +408,77 @@ namespace AbilityKit.Game.Flow
             var expectedEpoch = keepPrevious ? _predictionEpoch : unchecked(_predictionEpoch + 1);
             _authority = anchor.Observation;
             LastCandidateFailure = null;
+            LastRecoveryFailure = LocalStateSyncCastRecoveryFailure.None;
             LastRecoveryTiming = null;
             LastInputRejection = null;
-            LastReplay = Array.Empty<(int, long?, TObservation, string)>();
+            LastReplay = Array.Empty<(int, long?, TObservation, string, IReadOnlyList<LocalStateSyncTickCommand>)>();
             var retired = keepPrevious || Suspend();
             if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
             if (terminal is not { } proof || !stamp.Matches(in proof.Stamp) ||
                 proof.Through < TerminalThrough || proof.Through < 0 || (!firstCommit && proof.Through > _lastInput) ||
                 _pending.Exists(input => input.Sequence <= proof.Through && input.Tick > stamp.Tick))
-                return Fail(LocalStateSyncCastResult.AuthorityOnly);
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.TerminalProof);
 
             TerminalThrough = proof.Through;
             _lastInput = Math.Max(_lastInput, TerminalThrough);
             _pending.RemoveAll(input => input.Sequence <= TerminalThrough);
-            if (!retired) return LocalStateSyncCastResult.CandidateFailed;
+            if (!retired) return Reject(LocalStateSyncCastResult.CandidateFailed, LocalStateSyncCastRecoveryFailure.PreviousWorldRelease);
             var replayTicks = targetTick - stamp.Tick;
-            if (replayTicks > HistoryLimit || _pending.Exists(input => input.Tick <= stamp.Tick) ||
-                (requireInputFreeReplay && _pending.Count != 0))
-                return Fail(LocalStateSyncCastResult.AuthorityOnly);
+            if (replayTicks > HistoryLimit)
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.HistoryWindow);
+            if (_pending.Exists(input => input.Tick <= stamp.Tick))
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline);
+            if (requireInputFreeReplay && _pending.Count != 0)
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputFreeReplayRequired);
             for (var offset = 1; offset <= replayTicks; offset++)
-                if (!_history.ContainsKey(stamp.Tick + offset)) return Fail(LocalStateSyncCastResult.AuthorityOnly);
+                if (!_history.ContainsKey(stamp.Tick + offset))
+                    return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.MissingReplayTick);
 
             ILocalStateSyncCastWorld<TAnchor, TObservation> candidate = null;
             var published = false;
+            var phase = LocalStateSyncCastRecoveryFailure.CandidateCreation;
             try
             {
+                var measure = MeasureRecovery;
+                var restoreStart = measure ? Stopwatch.GetTimestamp() : 0;
                 var created = _create();
                 if (created == null || ReferenceEquals(created, previousWorld) || ReferenceEquals(created, _published))
                     throw new InvalidOperationException("预测候选工厂必须返回独立拥有的新世界。");
                 candidate = created;
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
-                var measure = MeasureRecovery;
-                var restoreStart = measure ? Stopwatch.GetTimestamp() : 0;
+                var createEnd = measure ? Stopwatch.GetTimestamp() : 0;
+                phase = LocalStateSyncCastRecoveryFailure.CandidateRestore;
                 candidate.Restore(anchor.State);
                 var replayStart = measure ? Stopwatch.GetTimestamp() : 0;
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
+                phase = LocalStateSyncCastRecoveryFailure.RemoteLifetime;
                 if (_remoteDirections != null && (candidate is not ILocalStateSyncRemoteDirectionWorld remote ||
                     !remote.TryReadRemotePose(_remoteActorId, _remoteVersion, out _, out _)))
                     throw new InvalidOperationException("远端方向候选缺少已绑定的角色生命周期。");
-                var steps = new (int Tick, long? Input, TObservation State, string Rejection)[replayTicks];
+                var steps = new (int Tick, long? Input, TObservation State, string Rejection, IReadOnlyList<LocalStateSyncTickCommand> Commands)[replayTicks];
                 var remoteCovered = TryResolveRemoteDirection(stamp.Tick, out _);
+                phase = LocalStateSyncCastRecoveryFailure.Replay;
                 for (var offset = 0; offset < replayTicks; offset++)
                 {
                     if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                     var tick = stamp.Tick + offset + 1;
-                    var input = _history[tick];
+                    var input = _history[tick].After(TerminalThrough);
                     remoteCovered = remoteCovered && TryResolveRemoteDirection(tick, out _);
-                    if (input.Sequence <= TerminalThrough) input = default;
-                    if (!TryStep(candidate, tick, input.Press, input.Move, out var rejection))
+                    if (!TryStep(candidate, input, out var rejection))
                         throw new InvalidOperationException($"施法候选在 Tick {tick} 追平失败。");
                     if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
-                    steps[offset] = (tick, input.Sequence, candidate.Read(), rejection);
+                    steps[offset] = (tick, input.Count == 0 ? null : input[0].Sequence, candidate.Read(), rejection, input);
                 }
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                 if (requireInputFreeReplay)
                 {
+                    phase = LocalStateSyncCastRecoveryFailure.ReplayValidation;
                     if (candidate is not ILocalStateSyncPostReplayValidation validation)
                         throw new InvalidOperationException("候选没有声明空输入追平后的验证能力。");
                     validation.ValidateInputFreeReplay();
                 }
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
+                phase = LocalStateSyncCastRecoveryFailure.Observation;
                 var observation = candidate.Read();
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                 var publishStart = measure ? Stopwatch.GetTimestamp() : 0;
@@ -449,9 +490,21 @@ namespace AbilityKit.Game.Flow
                 _observation = observation;
                 _hasPublishedRemoteDirection = remoteCovered;
                 LastReplay = steps;
+                var releaseStart = measure ? Stopwatch.GetTimestamp() : 0;
                 if (measure) LastRecoveryTiming = (replayStart - restoreStart, publishStart - replayStart, replayTicks,
-                    Stopwatch.GetTimestamp() - publishStart);
-                TryRelease(previous);
+                    releaseStart - publishStart, createEnd - restoreStart, 0);
+                var released = TryRelease(previous);
+                /*
+                 * 释放入口允许重入提交或暂停；旧尝试不能覆盖新发布的诊断。
+                 * 普通推进并不替换本次发布，仍可补齐这次旧世界释放的成本。
+                 */
+                if (!_disposed && _predictionEpoch == expectedEpoch && _revision == stamp.Revision &&
+                    ReferenceEquals(_published, next))
+                {
+                    if (!released) LastRecoveryFailure = LocalStateSyncCastRecoveryFailure.PublishedWorldRelease;
+                    if (measure) LastRecoveryTiming = (replayStart - restoreStart, publishStart - replayStart, replayTicks,
+                        releaseStart - publishStart, createEnd - restoreStart, Stopwatch.GetTimestamp() - releaseStart);
+                }
                 return !_disposed && _predictionEpoch == expectedEpoch && _revision == stamp.Revision &&
                     ReferenceEquals(_published, next)
                     ? LocalStateSyncCastResult.Published : LocalStateSyncCastResult.Ignored;
@@ -460,6 +513,7 @@ namespace AbilityKit.Game.Flow
             {
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                 LastCandidateFailure = failure;
+                LastRecoveryFailure = phase;
                 return LocalStateSyncCastResult.CandidateFailed;
             }
             finally
@@ -470,6 +524,12 @@ namespace AbilityKit.Game.Flow
 
             bool IsCurrentAttempt() => !_disposed && _predictionEpoch == expectedEpoch && _revision == stamp.Revision &&
                 AuthorityTick == stamp.Tick && ClockTick == targetTick;
+
+            LocalStateSyncCastResult Reject(LocalStateSyncCastResult result, LocalStateSyncCastRecoveryFailure reason)
+            {
+                LastRecoveryFailure = reason;
+                return Fail(result);
+            }
 
             LocalStateSyncCastResult Fail(LocalStateSyncCastResult result)
             {
@@ -496,19 +556,23 @@ namespace AbilityKit.Game.Flow
                 _history.Remove(tick);
         }
 
-        private bool TryStep(ILocalStateSyncCastWorld<TAnchor, TObservation> world, int tick,
-            SkillInputEvent? press, MobaActorIntent? move, out string rejection)
+        private bool TryStep(ILocalStateSyncCastWorld<TAnchor, TObservation> world,
+            LocalStateSyncTickInputs inputs, out string rejection)
         {
             rejection = null;
+            var tick = inputs.Tick;
             if (_remoteDirections != null)
             {
                 TryResolveRemoteDirection(tick, out var remoteDirection);
                 if (world is not ILocalStateSyncRemoteDirectionWorld remote ||
                     !remote.TrySetRemoteDirection(_remoteActorId, _remoteVersion, remoteDirection.X, remoteDirection.Z)) return false;
             }
-            return move is { } direction
+            if (world is ILocalStateSyncBatchWorld batch) return batch.TryStepBatch(inputs, out rejection);
+            if (inputs.Count > 1) return false;
+            var input = inputs.Count == 0 ? default : inputs[0];
+            return input.Move is { } direction
                 ? world is ILocalStateSyncMovementWorld movement && movement.TryStepMovement(tick, in direction, out rejection)
-                : world.TryStep(tick, press, out rejection);
+                : world.TryStep(tick, input.Press, out rejection);
         }
 
         void ILocalStateSyncCastSession.Suspend() => Suspend();
@@ -521,7 +585,7 @@ namespace AbilityKit.Game.Flow
             _hasPublishedRemoteDirection = false;
             _observation = _authority;
             LastInputRejection = null;
-            LastReplay = Array.Empty<(int, long?, TObservation, string)>();
+            LastReplay = Array.Empty<(int, long?, TObservation, string, IReadOnlyList<LocalStateSyncTickCommand>)>();
             return TryRelease(previous);
         }
 

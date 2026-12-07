@@ -1,3 +1,4 @@
+using AbilityKit.Demo.Moba.View.Abstractions.Battle.View;
 using UnityEngine;
 using EC = AbilityKit.World.ECS;
 
@@ -83,7 +84,8 @@ namespace AbilityKit.Game.Flow
             if (runtimeContext == null || entityContext?.EntityWorld == null) return;
             if (deltaTime <= 0f) return;
 
-            if (!InterpolationEnabled)
+            var usesSettledPose = BattleViewInterpolationClock.TryGetSettledPose(runtimeContext, out var presentation);
+            if (!InterpolationEnabled && !usesSettledPose)
             {
                 _applier.ApplyPendingPositions(deltaTime);
                 return;
@@ -95,12 +97,17 @@ namespace AbilityKit.Game.Flow
                 BackTimeTicks,
                 MaxLagTicks,
                 out var sampleTime);
-            if (frameAdvanced)
+            var corrections = usesSettledPose ? presentation.SettledPoseCorrections : null;
+            if (usesSettledPose && !frameAdvanced)
+                sampleTime = BattleViewSampleTimeResolver.Resolve(presentation.SettledPoseFrame, runtimeContext.Plan.World.TickRate);
+            if (frameAdvanced || corrections?.Count > 0)
             {
-                _sampler.SampleAliveEntityPositions(entityContext, sampleTime);
+                _sampler.SampleAliveEntityPositions(entityContext, sampleTime, corrections);
             }
 
-            _applier.ApplyInterpolatedPositions(_clock.RenderTime, deltaTime);
+            if (InterpolationEnabled)
+                _applier.ApplyInterpolatedPositions(_clock.RenderTime, deltaTime, usesSettledPose ? (double?)sampleTime : null);
+            else _applier.ApplyPendingPositions(deltaTime);
         }
 
         public void Reset()

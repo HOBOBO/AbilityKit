@@ -29,6 +29,8 @@ var sdk = new NetworkSdkBuilder()
 
 `Connect(host, port)` 要求非空 host 与 1..65535 端口，初始化 UDP socket 和 KCP 后就发出 `Connected`；没有远端握手确认。业务仍需请求响应、认证和协议层探活。双方 `ConversationId` 应相同，但该参数不是用户身份或恢复 generation。endpoint 变化后的 NAT 迁移不在当前契约中。
 
+默认一次 `Send` 对应一个 KCP 消息。承载有长度前缀的连续字节时，可显式设置 `SendChunkSize`，使大帧拆成若干顺序消息；接收端必须使用能跨回调累积的帧解码器。不要对依赖每次回调即一条完整消息的调用开启此选项。
+
 ## 时钟、回调与失败
 
 KCP 的接收和更新使用内部后台任务；宿主仍必须以真实墙钟间隔驱动上层 SDK `Tick`，否则心跳、超时与重连不会按预期工作。KCP 内部更新不能代替它。

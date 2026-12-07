@@ -9,18 +9,8 @@ using UnityEngine;
 namespace AbilityKit.Game.Flow
 {
     /// <summary>
-    /// P0-3 FIX: 预测 world → view EntityWorld 桥接。
-    ///
-    /// 当前渲染层只读服务端 snapshot 驱动的 view EntityWorld。预测 world 的状态
-    /// 完全不流入渲染——玩家按键后要等完整 RTT 才看到反馈。预测回滚"暗跑"。
-    ///
-    /// 本桥在每帧预测 tick 后，通过 <see cref="IActorProjectionProducer"/> 提取本地玩家的
-    /// 投影数据并覆写 view EntityWorld 中对应实体的值。远程玩家继续走 snapshot 插值（不变）。
-    ///
-    /// 投影规范迁移（2026-07-24）已完成：
-    /// 本类实现 <see cref="IActorProjectionConsumer"/>，与 snapshot 通道共享同一套
-    /// 提取/消费接口——提取逻辑只在 MobaActorProjectionProducer 一份，
-    /// 字段增减不再需要双侧同步修改。
+    /// 将模拟世界的角色投影写入表现世界。主视图保留快照驱动的实体生命周期，
+    /// 帧同步纠正可直接补写已有角色的姿态；独立对照视图可以维护自己的角色集合。
     /// </summary>
     internal sealed class PredictionViewBridge : IActorProjectionConsumer
     {
@@ -32,6 +22,7 @@ namespace AbilityKit.Game.Flow
         private readonly HashSet<int> _activeActors = new HashSet<int>();
         private readonly HashSet<int> _currentActors = new HashSet<int>();
         private readonly List<int> _removedActors = new List<int>();
+        private readonly Dictionary<IEntityId, Vector3> _publishedPositions = new Dictionary<IEntityId, Vector3>();
 
         public PredictionViewBridge(IECWorld viewWorld, BattleEntityLookup viewLookup,
             BattleContext viewContext = null, Vector3 offset = default)
@@ -77,9 +68,41 @@ namespace AbilityKit.Game.Flow
             _currentActors.Clear();
         }
 
+        internal void FindSettledPoseCorrections(IActorProjectionProducer producer, HashSet<int> correctedActors)
+        {
+            producer.ExtractAll(_buffer);
+            foreach (var data in _buffer)
+            {
+                if (!TryResolveExistingActor(in data, out var entity) ||
+                    !_publishedPositions.TryGetValue(entity.Id, out var oldPosition)) continue;
+                var correctedPosition = new Vector3(data.PosX, data.PosY, data.PosZ) + _offset;
+                if ((correctedPosition - oldPosition).sqrMagnitude > 0.000025f)
+                    correctedActors.Add(data.ActorId);
+            }
+        }
+
+        internal void PublishSettledActorTransforms(IActorProjectionProducer producer)
+        {
+            if (producer == null || _viewWorld == null || _viewLookup == null) return;
+            _publishedPositions.Clear();
+            producer.ExtractAll(_buffer);
+            foreach (var data in _buffer)
+            {
+                if (!TryResolveExistingActor(in data, out var entity)) continue;
+                ApplyTransform(in data, in entity);
+                _publishedPositions[entity.Id] = new Vector3(data.PosX, data.PosY, data.PosZ) + _offset;
+            }
+        }
+
+        private bool TryResolveExistingActor(in ActorProjectionData data, out IEntity entity)
+        {
+            entity = default;
+            return _viewWorld != null && _viewLookup != null && data.Has(ActorProjectionFields.Core) &&
+                _viewLookup.TryResolve(_viewWorld, new BattleNetId(data.ActorId), out entity);
+        }
+
         /// <summary>
-        /// 从预测 world 读本地玩家状态，推送到 view EntityWorld。
-        /// 只覆盖本地玩家——远程玩家由 snapshot 插值负责。
+        /// 将本地玩家的预测覆盖到主视图，不更新远端角色。
         /// </summary>
         /// <param name="producer">预测 world 的投影生产方（从 world Services 解析）</param>
         /// <param name="localActorId">本地玩家的 actorId</param>
@@ -116,12 +139,7 @@ namespace AbilityKit.Game.Flow
                             : _viewContext.EntityFactory.CreateCharacter(netId, data.Code);
             }
 
-            if (viewEntity.TryGetRef(out BattleTransformComponent viewTransform) && viewTransform != null)
-            {
-                viewTransform.Position = new Vector3(data.PosX, data.PosY, data.PosZ) + _offset;
-                viewTransform.Forward = RotationToForward(data.RotX, data.RotY, data.RotZ, data.RotW);
-                _viewContext?.DirtyEntities?.Add(viewEntity.Id);
-            }
+            ApplyTransform(in data, in viewEntity);
             if (_viewContext != null &&
                 viewEntity.TryGetRef(out BattleCharacterComponent character) && character != null)
             {
@@ -133,6 +151,14 @@ namespace AbilityKit.Game.Flow
                 }
                 if (data.Has(ActorProjectionFields.Spawn)) character.ModelId = data.Code;
             }
+        }
+
+        private void ApplyTransform(in ActorProjectionData data, in IEntity entity)
+        {
+            if (!entity.TryGetRef(out BattleTransformComponent viewTransform) || viewTransform == null) return;
+            viewTransform.Position = new Vector3(data.PosX, data.PosY, data.PosZ) + _offset;
+            viewTransform.Forward = RotationToForward(data.RotX, data.RotY, data.RotZ, data.RotW);
+            _viewContext?.DirtyEntities?.Add(entity.Id);
         }
 
         /// <summary>

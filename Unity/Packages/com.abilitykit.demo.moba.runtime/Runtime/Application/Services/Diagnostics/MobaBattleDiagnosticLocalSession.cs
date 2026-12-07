@@ -34,6 +34,33 @@ namespace AbilityKit.Demo.Moba.Services
         [WorldInject(required: false)]
         private IMobaBattleDiagnosticDefinitionResolver _definitionResolver = null;
 
+        [WorldInject(required: false)]
+        private MobaBattleDiagnosticStateSampler _triggerRegistrationSource = null;
+
+        /// <summary>
+        /// 当前本地会话最近一次帧末注册快照；未采样或会话不匹配时返回空。
+        /// </summary>
+        public MobaBattleTriggerRegistrationSnapshot TriggerRegistrations
+        {
+            get
+            {
+                var snapshot = _triggerRegistrationSource?.TriggerRegistrations;
+                return snapshot != null && snapshot.Scope == SessionInfo.Scope ? snapshot : null;
+            }
+        }
+
+        /// <summary>
+        /// 当前会话的实例回调快照，缺少采样或作用域不匹配时返回空。
+        /// </summary>
+        public MobaBattleTriggerCallbackSnapshot TriggerCallbacks
+        {
+            get
+            {
+                var snapshot = _triggerRegistrationSource?.TriggerCallbacks;
+                return snapshot != null && snapshot.Scope == SessionInfo.Scope ? snapshot : null;
+            }
+        }
+
         public MobaBattleDiagnosticLocalSession(
             IBattleDiagnosticEventReadStore eventStore,
             IBattleDiagnosticStateReadStore stateStore)

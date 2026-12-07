@@ -6,6 +6,7 @@ using AbilityKit.Ability.Config;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
+using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Ability.World.DI;
@@ -14,6 +15,8 @@ using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Diagnostics;
+using AbilityKit.Demo.Moba.EnvironmentModel;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Systems;
@@ -38,22 +41,35 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             internal readonly PreviewTimeline<BattlePresentationFrame> Timeline;
             internal readonly IReadOnlyList<string> InputRejections;
             internal readonly RollbackPreview Rollback;
+            internal readonly BattleDiagnosticEventTrackSnapshot Observations;
+            internal readonly IReadOnlyList<(BattleDiagnosticDefinitionKind Kind, int Id)> CaseObjects;
+            internal readonly string FlowRevision;
+            internal readonly TestScenario Scenario;
 
             internal Result(PreviewTimeline<BattlePresentationFrame> timeline, IReadOnlyList<string> inputRejections,
-                RollbackPreview rollback = null)
+                RollbackPreview rollback = null, BattleDiagnosticEventTrackSnapshot observations = null,
+                IReadOnlyList<(BattleDiagnosticDefinitionKind Kind, int Id)> caseObjects = null, string flowRevision = null,
+                TestScenario scenario = null)
             {
                 Timeline = timeline;
                 InputRejections = inputRejections;
                 Rollback = rollback;
+                Observations = observations;
+                CaseObjects = caseObjects ?? Array.Empty<(BattleDiagnosticDefinitionKind, int)>();
+                FlowRevision = flowRevision;
+                Scenario = scenario;
             }
         }
 
-        internal static Result Capture(TestScenario scenario, MobaConfigDatabase configs)
+        internal static Result Capture(TestScenario scenario, MobaConfigDatabase configs, int focusedActiveSkillId = 0)
         {
             MobaBattleScenarioPlayback.Validate(scenario);
             var execution = scenario.ResolveExecution();
             var players = MobaBattleScenarioPlayback.BuildPlayerIds(scenario);
             using var world = CreateWorld(scenario, configs, players, execution.TickRate);
+            var flowRevision = focusedActiveSkillId > 0
+                ? MobaSkillFlowRevision.FromLoaded(world.Services.Resolve<MobaConfigDatabase>(), focusedActiveSkillId)
+                : null;
             var registry = world.Services.Resolve<MobaActorRegistry>();
             var playerMap = world.Services.Resolve<MobaPlayerActorMapService>();
             var inputs = world.Services.Resolve<MobaInputCoordinator>();
@@ -88,7 +104,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             if (execution.EndCondition.Kind == TestEndConditionKinds.Duration)
                 scheduled = Math.Max(scheduled, ToFrames(execution.EndCondition.DurationMs));
             AdvanceTo(scheduled + ToFrames(execution.SettleDurationMs));
-            return new Result(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, frames), inputRejections.AsReadOnly());
+            var observations = world.Services.TryResolve<MobaBattleDiagnosticEventCollector>(out var diagnostics) &&
+                diagnostics.IsEnabled(BattleDiagnosticEventChannel.Skill) &&
+                diagnostics.IsEnabled(BattleDiagnosticEventChannel.Buff) &&
+                diagnostics.IsEnabled(BattleDiagnosticEventChannel.TemporaryEntity)
+                ? diagnostics.Store.CaptureEventSnapshot() : null;
+            return new Result(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, frames), inputRejections.AsReadOnly(),
+                observations: observations, caseObjects: DescribeCaseObjects(scenario.Expectations as MobaBattleScenarioAssertions),
+                flowRevision: flowRevision, scenario: scenario);
 
             int ToFrames(int milliseconds) => (int)Math.Ceiling(milliseconds * (double)execution.TickRate / 1000);
 
@@ -112,6 +135,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
             void CaptureFrame() => frames.Add(sample(new FrameIndex(frame)));
         }
+
+        private static (BattleDiagnosticDefinitionKind Kind, int Id)[] DescribeCaseObjects(MobaBattleScenarioAssertions assertions) =>
+            assertions?.MustContain.Where(item => item.ConfigId > 0 && item.MinCount > 0)
+                .Select(item => (Kind: item.Kind switch
+                {
+                    "BuffApply" => BattleDiagnosticDefinitionKind.Buff,
+                    "AreaSpawn" => BattleDiagnosticDefinitionKind.Area,
+                    _ => BattleDiagnosticDefinitionKind.Unknown
+                }, Id: item.ConfigId))
+                .Where(key => key.Kind != BattleDiagnosticDefinitionKind.Unknown).Distinct().ToArray();
 
         private static Dictionary<string, int> ResolveActorIds(IReadOnlyDictionary<string, PlayerId> players,
             MobaPlayerActorMapService playerMap) => players.ToDictionary(pair => pair.Key, pair =>

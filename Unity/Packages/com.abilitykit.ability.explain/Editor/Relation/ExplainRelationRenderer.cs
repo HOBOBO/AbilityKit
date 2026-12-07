@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.Ability.Explain;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -9,7 +11,7 @@ namespace AbilityKit.Ability.Explain.Editor
     internal sealed class ExplainRelationRenderer
     {
         private readonly ScrollView _view;
-        private readonly Action<string> _onNodeIdClicked;
+        private readonly Action<ExplainNode> _onDetailsSelected;
         private readonly Action<PipelineItemKey> _onEntityInvoked;
 
         private readonly Dictionary<string, VisualElement> _nodeElementIndex = new Dictionary<string, VisualElement>();
@@ -17,6 +19,8 @@ namespace AbilityKit.Ability.Explain.Editor
 
         private ExplainRelationGraph _graph;
         private VisualElement _overlay;
+        private ExplainForest _forest;
+        private bool _showAllDependencies;
 
         private string _selectedNodeId;
         private string _selectedEntityKey;
@@ -24,16 +28,21 @@ namespace AbilityKit.Ability.Explain.Editor
         private Button _selectedNodeButton;
         private Label _selectedEntityLabel;
 
-        public ExplainRelationRenderer(ScrollView view, Action<string> onNodeIdClicked, Action<PipelineItemKey> onEntityInvoked)
+        public ExplainRelationRenderer(ScrollView view, Action<ExplainNode> onDetailsSelected, Action<PipelineItemKey> onEntityInvoked)
         {
             _view = view;
-            _onNodeIdClicked = onNodeIdClicked;
+            _onDetailsSelected = onDetailsSelected;
             _onEntityInvoked = onEntityInvoked;
+            _view.RegisterCallback<GeometryChangedEvent>(_ => _overlay?.MarkDirtyRepaint());
+            _view.verticalScroller.valueChanged += _ => _overlay?.MarkDirtyRepaint();
         }
 
         public void Clear()
         {
             _graph = null;
+            _overlay = null;
+            _forest = null;
+            _showAllDependencies = false;
             _nodeElementIndex.Clear();
             _entityElementIndex.Clear();
             _selectedNodeId = null;
@@ -47,19 +56,50 @@ namespace AbilityKit.Ability.Explain.Editor
         {
             if (_view == null) return;
 
+            if (forest == null)
+            {
+                Clear();
+                return;
+            }
+
+            if (_forest != forest) _showAllDependencies = false;
+            _forest = forest;
             _view.Clear();
-            if (forest == null) return;
+            _graph = null;
+            _overlay = null;
+            _nodeElementIndex.Clear();
+            _entityElementIndex.Clear();
 
             _selectedNodeId = null;
             _selectedEntityKey = null;
             _selectedNodeButton = null;
             _selectedEntityLabel = null;
 
+            var tree = forest.Roots?.Count == 1 ? forest.Roots[0] : null;
+            if (tree?.RelationOverview != null)
+            {
+                var tabs = new Toolbar();
+                tabs.Add(new ToolbarButton(() => Switch(false)) { text = _showAllDependencies ? "玩法流程" : "● 玩法流程" });
+                tabs.Add(new ToolbarButton(() => Switch(true)) { text = _showAllDependencies ? "● 全部依赖" : "全部依赖" });
+                _view.Add(tabs);
+                if (!_showAllDependencies)
+                {
+                    RenderOverview(tree.RelationOverview, tree.RelationObjects);
+                    return;
+                }
+
+                void Switch(bool showAll)
+                {
+                    if (showAll == _showAllDependencies) return;
+                    _showAllDependencies = showAll;
+                    Render(forest, expandedRoots);
+                    _view.scrollOffset = Vector2.zero;
+                    if (showAll && forest.Roots[0].Root is ExplainNode details) _onDetailsSelected?.Invoke(details);
+                }
+            }
+
             _graph = ExplainRelationGraphBuilder.Build(forest, expandedRoots);
             if (_graph == null) return;
-
-            _nodeElementIndex.Clear();
-            _entityElementIndex.Clear();
 
             var header = new Label("关系 (连线)");
             AbilityExplainStyles.ApplyTreeHeader(header);
@@ -109,8 +149,120 @@ namespace AbilityKit.Ability.Explain.Editor
             RenderEntities(right, _graph);
 
             root.RegisterCallback<GeometryChangedEvent>(_ => _overlay?.MarkDirtyRepaint());
-            _view.RegisterCallback<GeometryChangedEvent>(_ => _overlay?.MarkDirtyRepaint());
-            _view.verticalScroller.valueChanged += _ => _overlay?.MarkDirtyRepaint();
+        }
+
+        private void RenderOverview(ExplainNode overview, IReadOnlyList<ExplainRelationObject> objects)
+        {
+            var stepButtons = new Dictionary<string, (ExplainNode Node, Button Button)>();
+            var objectButtons = new Dictionary<ExplainRelationObject, Button>();
+            var displayedObjects = objects?.Where(item => item?.Details != null).ToArray() ?? Array.Empty<ExplainRelationObject>();
+            var objectsByStep = displayedObjects.SelectMany(item => (item.Uses ?? Enumerable.Empty<ExplainRelationObjectUse>())
+                    .Where(use => !string.IsNullOrEmpty(use?.StepNodeId) && !use.IsCallback).Select(use => (use.StepNodeId, Object: item)))
+                .ToLookup(link => link.StepNodeId, link => link.Object);
+
+            var hint = new Label("从上往下读；缩进表示条件或回调归属。选中卡片可查看说明和编辑入口。");
+            AbilityExplainStyles.ApplyDetailsSummary(hint);
+            _view.Add(hint);
+            RenderCard(overview, 0);
+            _onDetailsSelected?.Invoke(overview);
+            RenderObjects();
+
+            void Select(ExplainNode node, Button button, bool scroll = false)
+            {
+                SetSelectedNodeButton(button);
+                _onDetailsSelected?.Invoke(node);
+                if (scroll) _view.ScrollTo(button);
+            }
+
+            void RenderCard(ExplainNode node, int depth)
+            {
+                var card = new Button { text = (depth > 1 ? "↳  " : "") + node.Title };
+                card.clicked += () => Select(node, card);
+                card.style.marginLeft = 8 + Mathf.Min(depth, 5) * 16;
+                card.style.marginRight = 8;
+                card.style.marginBottom = 4;
+                card.style.minHeight = 28;
+                card.style.whiteSpace = WhiteSpace.Normal;
+                card.style.unityTextAlign = TextAnchor.MiddleLeft;
+                if (node.HasChildren) card.style.unityFontStyleAndWeight = FontStyle.Bold;
+                _view.Add(card);
+                if (!string.IsNullOrEmpty(node.NodeId)) stepButtons[node.NodeId] = (node, card);
+                if (depth == 0) SetSelectedNodeButton(card);
+                foreach (var related in objectsByStep[node.NodeId].Distinct())
+                {
+                    var link = new Button(() =>
+                    {
+                        if (objectButtons.TryGetValue(related, out var button)) Select(related.Details, button, true);
+                    }) { text = $"↓  {related.Category} · {related.Details.Title}", tooltip = "定位下方对象及其编辑入口" };
+                    StyleLink(link, 18 + Mathf.Min(depth, 5) * 16);
+                    _view.Add(link);
+                }
+                if (node.Children == null) return;
+                foreach (var child in node.Children) RenderCard(child, depth + 1);
+            }
+
+            void RenderObjects()
+            {
+                if (displayedObjects.Length == 0) return;
+                var header = new Label($"衍生对象（{displayedObjects.Length}）");
+                AbilityExplainStyles.ApplyTreeHeader(header);
+                header.style.marginTop = 12;
+                _view.Add(header);
+                var note = new Label("选中对象可在右侧打开源配置；展开使用来源可跳回相应步骤。");
+                AbilityExplainStyles.ApplyDetailsSummary(note);
+                _view.Add(note);
+
+                foreach (var group in displayedObjects.GroupBy(item => item.Category))
+                {
+                    var category = new Label(group.Key);
+                    AbilityExplainStyles.ApplyTreeHeader(category);
+                    category.style.marginLeft = 8;
+                    _view.Add(category);
+                    foreach (var related in group)
+                    {
+                        var uses = (related.Uses ?? Enumerable.Empty<ExplainRelationObjectUse>())
+                            .Where(use => use?.StepNodeId != null && stepButtons.ContainsKey(use.StepNodeId)).ToArray();
+                        var card = new Button { text = related.Details.Title };
+                        card.clicked += () => Select(related.Details, card);
+                        card.style.minHeight = 26;
+                        StyleLink(card, 12);
+                        objectButtons.Add(related, card);
+                        _view.Add(card);
+
+                        if (uses.Length == 0) continue;
+                        var purposes = uses.Where(use => !use.IsCallback).Select(use => stepButtons[use.StepNodeId].Node.Title).Distinct().ToArray();
+                        if (purposes.Length > 0)
+                        {
+                            var purpose = new Label("用途：" + string.Join("、", purposes));
+                            AbilityExplainStyles.ApplyDetailsSummary(purpose);
+                            purpose.style.marginLeft = 20;
+                            _view.Add(purpose);
+                        }
+                        var sources = new Foldout { text = $"使用来源（{uses.Length}）", value = false };
+                        sources.style.marginLeft = 20;
+                        sources.style.marginBottom = 4;
+                        foreach (var use in uses)
+                        {
+                            var step = stepButtons[use.StepNodeId];
+                            var link = new Button(() => Select(step.Node, step.Button, true)) { text = "↑  " + use.Label };
+                            StyleLink(link, 0);
+                            sources.Add(link);
+                        }
+                        _view.Add(sources);
+                    }
+                }
+            }
+
+            void StyleLink(Button button, int margin)
+            {
+                button.style.alignSelf = Align.FlexStart;
+                button.style.maxWidth = Length.Percent(94);
+                button.style.marginLeft = margin;
+                button.style.marginRight = 8;
+                button.style.marginBottom = 3;
+                button.style.whiteSpace = WhiteSpace.Normal;
+                button.style.unityTextAlign = TextAnchor.MiddleLeft;
+            }
         }
 
         private void RenderNodes(VisualElement parent, ExplainRelationGraph graph)
@@ -160,7 +312,7 @@ namespace AbilityKit.Ability.Explain.Editor
                     SetSelectedEntityLabel(null);
                     TryScrollToFirstEntityOfNode(_selectedNodeId);
                     _overlay?.MarkDirtyRepaint();
-                    _onNodeIdClicked?.Invoke(n.NodeId);
+                    if (n.Details != null) _onDetailsSelected?.Invoke(n.Details);
 
                     if (n.Kind == "discovered_entry" && n.ReferencedEntities.Count > 0)
                     {

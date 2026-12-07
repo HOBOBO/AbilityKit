@@ -80,7 +80,8 @@ namespace AbilityKit.Ability.Explain.Editor
                         ParentNodeId = parentId,
                         Title = n.Title,
                         Kind = n.Kind,
-                        Depth = depth
+                        Depth = depth,
+                        Details = n
                     };
                     g.Nodes.Add(rel);
                     g.NodeIndex[relNodeId] = rel;
@@ -169,7 +170,8 @@ namespace AbilityKit.Ability.Explain.Editor
                     ParentNodeId = parentNodeId,
                     Title = n.Title,
                     Kind = n.Kind,
-                    Depth = depth
+                    Depth = depth,
+                    Details = n
                 };
                 g.Nodes.Add(node);
                 g.NodeIndex[id] = node;

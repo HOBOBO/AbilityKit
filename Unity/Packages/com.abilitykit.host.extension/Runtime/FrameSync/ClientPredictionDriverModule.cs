@@ -173,6 +173,11 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
 
         public int MinPredictionWindow => _tuningMinPredictionWindow;
 
+        /// <summary>
+        /// 可选的会话窗口下限，不改变输入积压、权威时间线或手动配置，仍受最大窗口和理想帧限制。
+        /// </summary>
+        public Func<int> ResolvePredictionWindowFloor { private get; set; }
+
         public float BacklogEwmaAlpha => _tuningBacklogEwmaAlpha;
 
         public ClientPredictionDriverBufferOptions BufferOptions => _bufferOptions;
@@ -826,7 +831,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
                 var timelineSource = _resolveSettledFrames?.Invoke(worldId);
                 var local = _resolveLocalInputs != null ? _resolveLocalInputs(worldId) : null;
                 var ideal = _resolveIdealFrameLimit != null ? _resolveIdealFrameLimit(worldId) : 0;
-                var settings = new ClientPredictionTickSettings(_inputDelayFrames, _tuningMinPredictionWindow,
+                var minWindow = _tuningMaxPredictionAheadFrames > 0
+                    ? Math.Max(_tuningMinPredictionWindow, ResolvePredictionWindowFloor?.Invoke() ?? 0) : 0;
+                var settings = new ClientPredictionTickSettings(_inputDelayFrames, minWindow,
                     _tuningMaxPredictionAheadFrames, _tuningBacklogEwmaAlpha, _enableRollback, _maxLocalDelayQueueDepth);
                 ClientPredictionTickCoordinator.Advance(ctx, _state, remote, timelineSource, local, ideal, settings, deltaTime);
             }

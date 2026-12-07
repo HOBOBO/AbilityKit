@@ -35,7 +35,7 @@
 
 `dev` 启动后，管理页是 `http://localhost:5001/admin`；游戏客户端连 `127.0.0.1:4000`，不是 HTTP 端口或 Orleans client gateway 端口。
 
-在 Windows 的仓库 Unity 工程中，可从「工具（Tools）→ AbilityKit → 示例 → MOBA → 网络 → 启动本地服务器…」使用同一 `dev` 启动器。该入口传入 `-NoCleanup -LoopbackOnly -HiddenWindows`：只绑定本机回环，检测到占用就拒绝启动，不结束已有进程。菜单会打开 `local/Logs/moba-local-server/<本次运行>/`，其中 `launcher.log` 是构建与启动检查日志，`dev/` 下是 Host 和网关日志。服务器不会随 Unity 退出；需要结束服务时，先确认目标进程归属，参照下方的停止与清理说明。通过健康端点和游戏 TCP 检查不等于联机对局已验证。
+在 Windows 的仓库 Unity 工程中，可从「工具（Tools）→ AbilityKit → 示例 → MOBA → 本地服务器」启动、查看状态或停止本仓库管理的服务。启动复用 `dev` 启动器并传入 `-NoCleanup -LoopbackOnly -HiddenWindows`：只绑定本机回环，检测到占用就拒绝启动，不结束已有进程。运行日志位于 `local/Logs/moba-local-server/<本次运行>/`，其中 `launcher.log` 是构建与启动检查日志，`dev/` 下是 Host 和网关日志。服务器不会随 Unity 退出。同一仓库的双开工程共享这组服务；停止前请确认没有需要继续的对局。通过健康端点和游戏 TCP 检查不等于联机对局已验证。
 
 Admin 页面构建、开发代理与 404 排查见 [Admin Console 使用指南](../AdminConsole/README.md)。这是本地开发和验收入口，不是已鉴权的生产管理面；部署限制见 [Admin 设计](../../Docs/design/12-ServerArchitecture/03-WebAdminConsoleDesign.md#63-会话校验与部署边界)。
 
@@ -84,6 +84,22 @@ Test-NetConnection -ComputerName 127.0.0.1 -Port 4000
 ```
 
 `shooter-integration` 执行 Gateway、Grains 与 Smoke 契约测试；`shooter-multiprocess` 执行 TEST-01B 的 `minimal` 故障预设。[`run_shooter_smoke.ps1`](tools/run_shooter_smoke.ps1) / [`run_shooter_smoke.bat`](tools/run_shooter_smoke.bat) 仍可用于单进程自托管调试，不能当作两个独立客户端均为真实房间成员的验收。Smoke 拓扑和协议证据见 [Shooter 设计专题](../../Docs/design/09-ImplementationExamples/Shooter/03-GatewayOrleansSmoke.md#9-smokerunner-验收链路)。
+
+## MOBA 帧同步：选择 TCP 或 KCP
+
+大厅、登录和房间准备保持 TCP。远程帧同步在创建战斗启动计划时读取当前预设引用的 `BattleGatewayConfig`：将「帧同步战斗传输」设为 `KCP`，填写「战斗 KCP 端口（UDP）」；「KCP 会话编号」默认是 `1`，须与服务端 `AbilityKit:Gateway:Kcp:ConversationId` 一致。默认仍为 `TCP`，状态同步不使用此选择；同一场对局的重连保持原设置，不支持热切换。
+
+Unity 编辑器可通过「Tools → AbilityKit → 示例 → MOBA → 本地服务器 → 启动本地服务器（含 KCP）…」启动本机的 TCP 与 KCP 监听。已有普通本地服务器需用同一菜单下的停止入口结束后再启动。默认 KCP 地址是 `127.0.0.1:4000`（UDP，与 TCP 4000 可共存）。其他本地启动方式可按需配置 `AbilityKit:Gateway:Kcp:Enabled`、`Host` 和 `Port`；现有 Gateway 默认不启用 KCP。战斗窗口显示实际传输与订阅状态，UDP 本地初始化或 HTTP 健康检查通过不代表战斗订阅成功。
+
+接入替代传输时，客户端实现 `ITransport` 并通过 `BattleWireTransportProfileSO` 提供显示名称、端口和实例工厂，将资产赋给「帧同步传输配置覆盖（可选）」。工厂每次应创建新连接实例，且只捕获开战时的配置。服务端在 Gateway 装配层注册自己的监听服务，通过 `IChannelListener` / `IServerChannel` 把可靠有序的双向字节流接给 `GatewayChannelListenerAdapter`，由适配器复用成帧、会话和请求分发；同步协议与恢复逻辑不随传输替换。KCP 目前仅为运行时可选，Unity 客户端装配包与 Gateway 仍保留其构建依赖。
+
+用现有双客户端场景验证大厅和战斗（默认使用本地 `local/Logs/`）：
+
+```powershell
+./Server/Orleans/tools/run_moba_smoke.ps1 -TcpPort 41971 -BattleKcpPort 41971
+```
+
+省略 `-BattleKcpPort` 即为全 TCP 基线。网络模拟器注入的是应用协议消息延迟或丢弃，不模拟传输层的数据报丢失；不要用该结果推导 KCP 底层重传性能。
 
 ## MOBA 真实连接预测回滚与网络调参
 
@@ -215,5 +231,37 @@ N1 单弹体预测沿用本入口，显式配方在服务端和候选初始化�
 ```
 
 短寿命配方改用同目录 `skill-straight-flight-short-network.battlescenario`。固定矩阵分别运行两种收发延迟，热调另作一轮；验收读取 `state-skill-verdict.json`、逐截面 `state-skill-samples.json` 和网络证据。预热的新世界各消费一次，不代表持续重建性能已通过。共享 Projectile 的 FrameSync 回归仍用同配方、模板 `moba-settled-frame-sync-v2` 与 `-PredictionMode OmitCast`，读取独立 `prediction-summary.json`。
+
+N2-A 有限 Motion 复用相同入口和控制文件，将配方替换为同目录 `skill-finite-motion-long-network.battlescenario`、`skill-finite-motion-short-network.battlescenario` 或 `skill-finite-motion-two-sources-network.battlescenario`。它们在初始化前装配无 World 障碍的同指纹配置，通过正式 SkillInput/Cast/Dash/Continuous/Motion 链执行；状态恢复只接受两个固定角色、至多两条无 Hit/Landing 回调的有限 FixedDelta 和静止 Locomotion。正式英雄资源不修改。
+
+```powershell
+./Server/Orleans/tools/run_moba_multiprocess_smoke.ps1 -Configuration Debug -PredictionProbe `
+  -SyncTemplateId moba-state-sync-authority -PredictionSeconds 20 `
+  -PredictionScenario src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/Smoke/skill-finite-motion-two-sources-network.battlescenario `
+  -SendLatencyMs 180 -ReceiveLatencyMs 40 -JitterMs 10 -NetworkSeed 41 -TcpPort 44431 `
+  -ArtifactRoot local/Logs/moba-prediction/skill-motion
+```
+
+运行中仍以 `-UpdateNetworkOnly` 指向本次 `skill-motion/network-control.json`，核对两条连接应用 revision。Motion 结果复用 `state-skill-verdict.json` 和逐 Tick 样本，包含来源/次序、raw 计时和期望/实际位移。FrameSync 单独去掉状态模板参数，分别以 `-PredictionMode OmitCast` 和 `LateRemote` 验证预测撤回和活动位移重演。完整有限边界和本机矩阵见 [N2-A 决策](../../plans/MobaStateSyncProjectileDecision.2026-11-25.md#n2活动-motion-的网络值与逐-tick-观测2026-12-04n2-a-已完成有限验收)；普通 HUD、双 Unity 联机、活动 Buff/Trigger 和运行中技能 Pipeline 不由该配方获得资格。
+
+N3-A 使用同目录 `skill-execution-pipeline-only-network.battlescenario`、`skill-execution-buff-only-network.battlescenario`、`skill-execution-pipeline-buff-network.battlescenario` 和 `skill-execution-pipeline-buff-motion-network.battlescenario`。同一正式技能入口组合已扣费的有限等待 Pipeline、无附加效果计时 Buff 和可选 N2 Motion；GM 只重置冷却，不直接创建运行对象。
+
+N4-B-P 为上述四配方各增加 `-movement-move-first.battlescenario` 和 `-movement-press-first.battlescenario`，验证同 Tick 移动/Press 两种顺序。登录后先走正式目录声明，再按当前连接订阅输入来源；2007 批次一次提交、排帧一次，原 handler 和 Tick 处理，只有提交后的原终结账本才确认输入。4026/v4 提供完整 Locomotion 和 MoveInput，旧 v3 仍只支持空闲移动。整批原样重试核对首次入队 Tick，不把入队应答当成执行确认。
+
+例如将下面命令的场景改为 `skill-execution-pipeline-buff-motion-network-movement-move-first.battlescenario`；另以 40/180 ms 和 `press-first` 分别复现其他组合。运行产物仍在指定 `ArtifactRoot`，热调继续使用同一 `network-control.json`。如默认输出被其他服务占用，可用 `-BuildArtifactsPath <local/Logs/.../build>` 指定隔离构建路径，之后 `-NoBuild` 必须传同一路径。该参数只改变构建和程序集定位，不另设测试入口。
+
+```powershell
+./Server/Orleans/tools/run_moba_multiprocess_smoke.ps1 -Configuration Debug -PredictionProbe `
+  -SyncTemplateId moba-state-sync-authority -PredictionSeconds 6 -HostTimeoutSeconds 180 `
+  -PredictionScenario src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/Smoke/skill-execution-pipeline-buff-motion-network.battlescenario `
+  -SendLatencyMs 180 -ReceiveLatencyMs 40 -JitterMs 10 -NetworkSeed 41 -TcpPort 44451 `
+  -ArtifactRoot local/Logs/moba-prediction/skill-execution
+```
+
+场景成功完成后另写出 `state-skill-recovery.json`，逐投递记录结果、恢复失败阶段、pending/历史数量及处理耗时；
+Ignored 不借用上一条测量。成功候选的 `RestoreIncludingCreateMs` 包含 `CreateMs`，另列 Replay/Publish/Release，
+不得重复相加创建成本。`DeliveryMs` 不含网络排队、先前权威导入或预装配世界，不能作为生产端到端性能结果。
+
+固定延迟矩阵分别跑 180/40 和 40/180 ms；热调另作一轮，沿 `-UpdateNetworkOnly` 修改该次网络控制文件并核对两个连接实际应用新 revision。宿主与客户端共同采用显式超时预算，测试仍要求真实活动 Runner/Buff/Motion 恢复和 pending 重演，不能用空窗口通过。`state-skill-verdict.json` 记录各域恢复次数、拒绝撤回、到期不复活、缺域/重复/迟到及全量恢复；对端只核对权威冷却，不算敌方技能预测。FrameSync 同配方单独用结算帧模板跑 `OmitCast`/`LateRemote` 并比较正式 Provider，不使用 v3 恢复。拓扑为本地独立服务端进程与双 TCP 连接客户端进程；Unity 提交测试、双 Unity 联机和性能验收分开报告。完整准入及预算见 [N3-A 决策](../../plans/MobaStateSyncProjectileDecision.2026-11-25.md)。
 
 分段结果为 `state-movement-open-verdict.json` 和 `state-movement-wall-slide-reverse-verdict.json`：均要求提前预测、校正、pending 重演、停止收敛；墙段另外要求阻挡、滑动和反向离墙。之后仅在候选边界故意省略一次真实快照的依赖，验证暂停且零重演，再请求服务器全量、重建候选并验证新移动收敛。此注入不改变服务器地图；几何变更的修订合同另由测试覆盖。未知 Solver、额外来源或缺依赖仍明确拒绝并保存 `state-movement-unavailable.json`。完整范围见 [标准碰撞移动合同](../../Docs/design/07-NetworkSynchronization/03.2-FrameStatePredictionRollback.md#44-标准碰撞普通移动的联网截面2026-12-03-已确认并实施)。这不是 Unity HUD 在线技能预测；不传该选项仍可独立验证 GM/玩家基线。

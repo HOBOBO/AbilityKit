@@ -12,7 +12,7 @@
       "catalogId": "abilitykit.moba.battle",
       "projectId": "abilitykit.moba",
       "domain": "battle",
-      "revision": 7,
+      "revision": 10,
       "defaultCodec": "memorypack",
       "messages": [
         {
@@ -421,6 +421,72 @@
           "maximumSchemaVersion": 1,
           "maximumPayloadBytes": 524288,
           "captureSampleRate": 0.25
+        },
+        {
+          "id": "skill-recovery-motion.push",
+          "opCode": 4024,
+          "direction": "s2c",
+          "kind": "push",
+          "payloadType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV2",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 524288,
+          "captureSampleRate": 0.25
+        },
+        {
+          "id": "skill-recovery-execution.push",
+          "opCode": 4025,
+          "direction": "s2c",
+          "kind": "push",
+          "payloadType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV3",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 524288,
+          "captureSampleRate": 0.25
+        },
+        {
+          "id": "state-input-batch.request",
+          "opCode": 2007,
+          "direction": "c2s",
+          "kind": "request",
+          "payloadType": "AbilityKit.Protocol.Moba.MobaStateSyncInputBatchRequest",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "response": "state-input-batch.response",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 16384,
+          "captureSampleRate": 1
+        },
+        {
+          "id": "state-input-batch.response",
+          "opCode": 2007,
+          "direction": "s2c",
+          "kind": "response",
+          "payloadType": "AbilityKit.Protocol.Moba.MobaStateSyncInputBatchResponse",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 1,
+          "maximumSchemaVersion": 1,
+          "maximumPayloadBytes": 4096,
+          "captureSampleRate": 1
+        },
+        {
+          "id": "skill-recovery-execution-movement.push",
+          "opCode": 4026,
+          "direction": "s2c",
+          "kind": "push",
+          "payloadType": "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV4",
+          "codec": "memorypack",
+          "reliability": "reliable",
+          "minimumSchemaVersion": 4,
+          "maximumSchemaVersion": 4,
+          "maximumPayloadBytes": 524288,
+          "captureSampleRate": 1
         }
       ]
     },

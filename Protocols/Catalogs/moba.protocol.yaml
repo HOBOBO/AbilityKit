@@ -3,7 +3,7 @@ schemaVersion: 1
 catalogId: abilitykit.moba.battle
 projectId: abilitykit.moba
 domain: battle
-revision: 7
+revision: 10
 defaultCodec: memorypack
 messages:
   - id: frame-sync-submit-input.request
@@ -222,3 +222,38 @@ messages:
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload
     maximumPayloadBytes: 524288
     captureSampleRate: 0.25
+  - id: skill-recovery-motion.push
+    opCode: 4024
+    direction: s2c
+    kind: push
+    payloadType: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV2
+    maximumPayloadBytes: 524288
+    captureSampleRate: 0.25
+  - id: skill-recovery-execution.push
+    opCode: 4025
+    direction: s2c
+    kind: push
+    payloadType: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV3
+    maximumPayloadBytes: 524288
+    captureSampleRate: 0.25
+  - id: state-input-batch.request
+    opCode: 2007
+    direction: c2s
+    kind: request
+    payloadType: AbilityKit.Protocol.Moba.MobaStateSyncInputBatchRequest
+    response: state-input-batch.response
+    maximumPayloadBytes: 16384
+  - id: state-input-batch.response
+    opCode: 2007
+    direction: s2c
+    kind: response
+    payloadType: AbilityKit.Protocol.Moba.MobaStateSyncInputBatchResponse
+    maximumPayloadBytes: 4096
+  - id: skill-recovery-execution-movement.push
+    opCode: 4026
+    direction: s2c
+    kind: push
+    payloadType: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV4
+    minimumSchemaVersion: 4
+    maximumSchemaVersion: 4
+    maximumPayloadBytes: 524288

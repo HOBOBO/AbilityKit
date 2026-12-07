@@ -35,3 +35,66 @@
     padding: 8px;
     margin: 4px;
 }
+.hfsm-hierarchy-navigation {
+    flex-direction: row;
+    flex-shrink: 0;
+    height: 26px;
+    padding-left: 8px;
+    background-color: #303030;
+}
+
+.hfsm-hierarchy-crumb {
+    flex-shrink: 0;
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-left: 4px;
+    -unity-text-align: middle-left;
+}
+
+.hfsm-hierarchy {
+    flex-grow: 1;
+    min-height: 0;
+    padding: 12px;
+}
+
+.hfsm-hierarchy-title {
+    font-size: 17px;
+    -unity-font-style: bold;
+}
+
+.hfsm-hierarchy-summary {
+    margin-top: 4px;
+    margin-bottom: 8px;
+    white-space: normal;
+}
+
+.hfsm-hierarchy-row {
+    flex-direction: row;
+    align-items: center;
+    height: 30px;
+    margin-top: 3px;
+    margin-right: 12px;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
+.hfsm-hierarchy-row-current {
+    background-color: #2d4c66;
+    color: #ffffff;
+}
+
+.hfsm-hierarchy-name {
+    flex-grow: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -unity-text-align: middle-left;
+}
+
+.hfsm-hierarchy-details {
+    flex-shrink: 0;
+    margin-left: 8px;
+}

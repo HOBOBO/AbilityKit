@@ -301,7 +301,7 @@ public sealed class WireSchemaParserTests
             .OrderBy(MemoryPackExportPlanner.QualifiedType, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(58, schemas.Length);
+        Assert.Equal(86, schemas.Length);
         Assert.Equal(new[] { "input", "room", "settled-frames", "state-sync" },
             schemas.Select(schema => schema.GroupId).Distinct().OrderBy(value => value, StringComparer.Ordinal));
 

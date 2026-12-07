@@ -22,7 +22,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         public const string BindingPath = "Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/" +
             "MobaAnimationAuthoring/character_animation_bindings.json";
         public const string PythonPreference = "AbilityKit.Moba.AnimationSync.Python";
-        public static string RepositoryRoot => Path.GetFullPath(Path.Combine(Application.dataPath, "../.."));
+        public static string RepositoryRoot => MobaEditorRepository.FindContaining(SyncScript) ??
+            throw new DirectoryNotFoundException("当前 Unity 工程找不到仓库中的动作同步工具。");
+        private const string SyncScript = "LubanConfig/Moba/tools/character_animation_sync.py";
         public static string ReportDirectory => Path.Combine(RepositoryRoot, "local/Logs/character-animation-sync");
 
         public sealed class StateInfo
@@ -550,7 +552,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     File.WriteAllText(input, request.ToString(Formatting.Indented), new UTF8Encoding(false));
                     arguments += " --request " + Quote(input);
                 }
-                RunPythonScript("LubanConfig/Moba/tools/character_animation_sync.py", arguments);
+                RunPythonScript(SyncScript, arguments);
                 return JObject.Parse(File.ReadAllText(output));
             }
             finally { if (File.Exists(input)) File.Delete(input); if (File.Exists(output)) File.Delete(output); }

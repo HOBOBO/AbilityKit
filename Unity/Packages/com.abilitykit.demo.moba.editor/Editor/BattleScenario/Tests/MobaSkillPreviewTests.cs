@@ -26,34 +26,61 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
     /// </summary>
     public sealed class MobaSkillPreviewTests
     {
-        [TestCase("lux-q-frame-rollback", "LateRemote")]
-        [TestCase("lux-q-frame-rollback", "Match")]
-        [TestCase("lux-q-frame-rollback", "OmitCast")]
-        [TestCase("lux-q-dodge-frame-rollback", "LateRemote")]
-        [TestCase("gragas-q", "LateRemote")]
-        [TestCase("gragas-q-frame-enemy-detonation", "LateRemote")]
-        [TestCase("gragas-e-miss", "Match")]
-        [TestCase("gragas-e-miss", "OmitActiveCast")]
-        [TestCase("gragas-r-frame-knockback", "LateRemote")]
-        [TestCase("annie-r-tibbers-follow", "LateRemote")]
-        [TestCase("annie-r-tibbers-follow", "Match")]
-        [TestCase("annie-r-tibbers-follow", "OppositeMovement")]
-        [TestCase("annie-r-frame-enemy-summon", "LateRemote")]
-        [TestCase("annie-r-frame-enemy-summon-killed", "LateRemote")]
-        [TestCase("karthus-e", "LateRemote")]
-        [TestCase("jhin-e", "LateRemote")]
-        [TestCase("jhin-r-frame-aiming", "LateRemote")]
-        [TestCase("jhin-r", "LateRemote")]
-        [TestCase("jhin-r-angled-shots", "LateRemote")]
-        [TestCase("jhin-e-charges", "LateRemote")]
-        [TestCase("jhin-e-charges", "Match")]
-        [TestCase("karthus-r-interrupted", "LateRemote")]
-        [TestCase("annie-w-gragas-e-frame-miss", "LateRemote")]
-        [TestCase("jinx-e", "LateRemote")]
-        [TestCase("veigar-e", "LateRemote")]
-        [TestCase("lux-gm-position-health-frame-rollback", "LateRemote")]
-        [TestCase("lux-gm-position-health-frame-rollback", "Match")]
-        public void FrameSyncExamples_CompareRuntimeProgressAcrossCorrectionAndConfirmedCleanup(string caseId, string prediction)
+        private static readonly (string CaseId, string Prediction)[] FrameRollbackCases =
+        {
+            ("lux-q-frame-rollback", "LateRemote"),
+            ("lux-q-frame-rollback", "Match"),
+            ("lux-q-frame-rollback", "OmitCast"),
+            ("lux-q-dodge-frame-rollback", "LateRemote"),
+            ("gragas-q", "LateRemote"),
+            ("gragas-q-frame-enemy-detonation", "LateRemote"),
+            ("gragas-e-miss", "Match"),
+            ("gragas-e-miss", "OmitActiveCast"),
+            ("gragas-r-frame-knockback", "LateRemote"),
+            ("annie-r-tibbers-follow", "LateRemote"),
+            ("annie-r-tibbers-follow", "Match"),
+            ("annie-r-tibbers-follow", "OppositeMovement"),
+            ("annie-r-frame-enemy-summon", "LateRemote"),
+            ("annie-r-frame-enemy-summon-killed", "LateRemote"),
+            ("karthus-e", "LateRemote"),
+            ("jhin-e", "LateRemote"),
+            ("jhin-r-frame-aiming", "LateRemote"),
+            ("jhin-r", "LateRemote"),
+            ("jhin-r-angled-shots", "LateRemote"),
+            ("jhin-e-charges", "LateRemote"),
+            ("jhin-e-charges", "Match"),
+            ("karthus-r-interrupted", "LateRemote"),
+            ("annie-w-gragas-e-frame-miss", "LateRemote"),
+            ("jinx-e", "LateRemote"),
+            ("veigar-e", "LateRemote"),
+            ("lux-gm-position-health-frame-rollback", "LateRemote"),
+            ("lux-gm-position-health-frame-rollback", "Match"),
+        };
+
+        private static IEnumerable<TestCaseData> FrameRollbackWithReceiveDelay()
+        {
+            foreach (var group in FrameRollbackCases.GroupBy(entry => entry.CaseId))
+            {
+                var prediction = group.Select(entry => entry.Prediction)
+                    .FirstOrDefault(mode => mode == "LateRemote" || mode == "OmitActiveCast") ?? group.First().Prediction;
+                foreach (var delayMs in new[] { 500, 1000 })
+                    yield return new TestCaseData(group.Key, prediction, delayMs)
+                        .SetName($"FrameSyncExamples_ReceiveDelay{delayMs}ms({group.Key},{prediction})");
+            }
+        }
+
+        [TestCaseSource(nameof(FrameRollbackWithReceiveDelay))]
+        public void FrameSyncExamples_ReceiveDelay(string caseId, string prediction, int delayMs) =>
+            CompareFrameRollbackProgress(caseId, prediction, delayMs);
+
+        private static IEnumerable<TestCaseData> DefaultFrameRollbackCases() =>
+            FrameRollbackCases.Select(entry => new TestCaseData(entry.CaseId, entry.Prediction));
+
+        [TestCaseSource(nameof(DefaultFrameRollbackCases))]
+        public void FrameSyncExamples_CompareRuntimeProgressAcrossCorrectionAndConfirmedCleanup(string caseId, string prediction) =>
+            CompareFrameRollbackProgress(caseId, prediction, null);
+
+        private static void CompareFrameRollbackProgress(string caseId, string prediction, int? receiveDelayMs)
         {
             using var stage = new BattlePreviewStage();
             var path = BattleScenarioFiles.FindCase(MobaBattleScenarioRunner.DefaultArchivePresetDirectory(), caseId);
@@ -72,7 +99,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 captureCharges: tags.Contains(MobaBattleScenarioCapture.CompareChargesTag),
                 useLastInput: tags.Contains(MobaBattleScenarioCapture.LastInputTag),
                 useExtendedDelay: tags.Contains(MobaBattleScenarioCapture.ExtendedDelayTag),
-                verifySettledFrame: Verify);
+                verifySettledFrame: Verify, receiveDelayMs: receiveDelayMs);
+            if (receiveDelayMs.HasValue)
+            {
+                Assert.That(preview.Rollback.ReplayTarget - preview.Rollback.LateInputFrame + 1,
+                    Is.EqualTo((int)Math.Ceiling(receiveDelayMs.Value * preview.Timeline.TickRate / 1000d)));
+                VerifyQuickCorrectionPlayback(preview);
+            }
             Assert.That(compared, Is.GreaterThan(preview.Rollback.ReplayTarget));
             Assert.That(pendingCleanupActors, Is.Zero, "用例结束前应完成确认清理并恢复所有探针的严格对账。");
             TestContext.WriteLine($"{caseId}/{prediction}：对账 {compared} 帧，等待确认清理 {deferredCleanupFrames} 帧。");
@@ -124,6 +157,45 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 if (extras.Length != 0) deferredCleanupFrames++;
                 compared++;
             }
+        }
+
+        private static void VerifyQuickCorrectionPlayback(MobaBattleScenarioCapture.Result preview)
+        {
+            var window = ScriptableObject.CreateInstance<MobaSkillPreviewWindow>();
+            try
+            {
+                window.LoadPlayback(preview);
+                window.SetQuickCorrection(true);
+                window.SetSameFrame(true);
+                var steps = window.ComparisonSteps.ToList();
+                var lastPrediction = steps.FindLastIndex(step => step.Phase == RollbackPhase.Prediction);
+                var caughtUp = steps.FindIndex(step => step.Phase == RollbackPhase.CaughtUp);
+                Assert.That(lastPrediction, Is.GreaterThanOrEqualTo(0));
+                Assert.That(caughtUp, Is.EqualTo(lastPrediction + 1));
+                window.Seek(lastPrediction);
+                Assert.That(window.ComparisonFrames, Is.EqualTo((preview.Rollback.ReplayTarget, preview.Rollback.ReplayTarget)));
+                window.Seek(caughtUp);
+                var settledFrame = steps[caughtUp].LogicFrame;
+                Assert.That(settledFrame, Is.GreaterThanOrEqualTo(preview.Rollback.ReplayTarget),
+                    "追帧后的显示不能落回迟到输入所在的旧帧。");
+                Assert.That(window.ComparisonFrames, Is.EqualTo((settledFrame, settledFrame)));
+                var clientActors = preview.Timeline.Frames[settledFrame].Actors.ToDictionary(actor => actor.Projection.ActorId);
+                foreach (var expected in preview.Rollback.Authority.Frames[settledFrame].Actors)
+                {
+                    Assert.That(clientActors.TryGetValue(expected.Projection.ActorId, out var actual), Is.True,
+                        $"追到第 {settledFrame} 帧后缺失实体 {expected.Projection.ActorId}。");
+                    Assert.That(actual.Projection, Is.EqualTo(expected.Projection),
+                        $"追到第 {settledFrame} 帧后，实体 {expected.Projection.ActorId} 的投影未对齐。");
+                    Assert.That(actual.Action, Is.EqualTo(expected.Action),
+                        $"追到第 {settledFrame} 帧后，实体 {expected.Projection.ActorId} 的动作进度未对齐。");
+                }
+                window.Seek(steps.Count - 1);
+                var finalFrame = steps[steps.Count - 1].LogicFrame;
+                Assert.That(window.ComparisonFrames, Is.EqualTo((finalFrame, finalFrame)));
+                Assert.That(MobaBattleScenarioCapture.RoleProjectionsMatch(
+                    preview.Timeline.Frames[finalFrame], preview.Rollback.Authority.Frames[finalFrame]), Is.True);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(window); }
         }
 
         [Test]

@@ -1,0 +1,350 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using AbilityKit.Ability.Explain;
+using AbilityKit.Demo.Moba.Editor.BattleScenario;
+using AbilityKit.Demo.Moba.Share.Config;
+using Newtonsoft.Json.Linq;
+using Sirenix.Utilities.Editor;
+using UnityEditor;
+using UnityEditor.IMGUI.Controls;
+using UnityEngine;
+using UnityEngine.UIElements;
+using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaExplainPublishedContent;
+
+namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
+{
+    internal sealed partial class MobaSkillFlowWorkbench
+    {
+        private readonly Dictionary<SkillTimelinePhaseDef, string> _timelineCandidates = new Dictionary<SkillTimelinePhaseDef, string>();
+        private SkillPhaseDef _inspectedPhase;
+        private bool _showBasicFields;
+        private bool _showTimelineFields;
+        private bool _showTriggerFields;
+        private Dictionary<int, (string Name, string Path)> _stageTriggerSources;
+
+        private void DrawInspector()
+        {
+            if (_inspector == null) return;
+            _inspector.Clear();
+            _stageTriggerSources = null;
+            var stage = _selected;
+            if (stage == null)
+            {
+                _inspector.Add(LabelText("选择一个阶段查看参数。"));
+                return;
+            }
+
+            _inspector.Add(LabelText(MobaExplainSkillFlowSection.PhaseLabel(stage.Phase.PhaseType), bold: true));
+            _inspector.Add(LabelText(string.IsNullOrWhiteSpace(stage.Phase.PhaseId) ? "无稳定阶段 ID（旧配置）" : stage.Phase.PhaseId));
+            var controls = Row();
+            AddStageButton(controls, "前移", stage.CanMove(-1), () => { if (stage.Move(_asset, -1)) Rebuild(); });
+            AddStageButton(controls, "后移", stage.CanMove(1), () => { if (stage.Move(_asset, 1)) Rebuild(); });
+            if (stage.CanAddChild) AddStageButton(controls, "+ 子阶段", true, () => ChoosePhase(stage));
+            AddStageButton(controls, "删除…", true, () =>
+            {
+                if (EditorUtility.DisplayDialog("删除技能阶段", $"删除 {stage.Phase.DisplayTitle} 及其子阶段？", "删除", "取消") &&
+                    stage.Remove(_asset)) SelectNewPhase(null);
+            });
+            _inspector.Add(controls);
+            _inspector.Add(new IMGUIContainer(DrawStageFields));
+        }
+
+        private void AddStageButton(VisualElement controls, string label, bool available, Action action)
+        {
+            var button = new Button(() => Run(() => { RequireEdit(); action(); })) { text = label };
+            button.SetEnabled(available && CanEdit);
+            controls.Add(button);
+        }
+
+        private void DrawStageFields()
+        {
+            if (_serialized == null || _selected == null) return;
+            _serialized.UpdateIfRequiredOrScript();
+            var phase = _serialized.FindProperty(_selected.Path);
+            if (phase == null || !ReferenceEquals(phase.managedReferenceValue, _selected.Phase))
+            {
+                if (Event.current.type == EventType.Layout) rootVisualElement.schedule.Execute(Rebuild);
+                return;
+            }
+
+            using (new EditorGUI.DisabledScope(!CanEdit))
+            {
+                var timeline = _selected.Phase as SkillTimelinePhaseDef;
+                var fields = DirectFields(phase).Where(field => field.name is not (nameof(SkillPhaseDef.PhaseId) or
+                    nameof(SkillCompositePhaseDef.Children) or nameof(SkillRepeatPhaseDef.Phase) or
+                    nameof(SkillTimelinePhaseDef.MobaLogicTimeline))).ToArray();
+                var triggers = fields.Where(IsTriggerField).ToArray();
+                var basic = fields.Where(field => field.name != nameof(SkillTimelinePhaseDef.Timeline) && !IsTriggerField(field)).ToArray();
+                if (!ReferenceEquals(_inspectedPhase, _selected.Phase))
+                {
+                    _inspectedPhase = _selected.Phase;
+                    _showBasicFields = timeline == null && triggers.Length == 0;
+                    _showTimelineFields = _showTriggerFields = true;
+                }
+
+                if (timeline != null)
+                {
+                    var binding = phase.FindPropertyRelative(nameof(SkillTimelinePhaseDef.MobaLogicTimeline));
+                    var fieldsRoot = phase.FindPropertyRelative(nameof(SkillTimelinePhaseDef.Timeline));
+                    DrawStageGroup(ref _showTimelineFields, "时间轴 · " + TimelineMode(binding), () =>
+                    {
+                        if (binding != null) DrawLogicBinding(timeline, binding);
+                        if (fieldsRoot != null) DrawTimelineFields(fieldsRoot, TimelineIsExternal(binding));
+                    });
+                }
+                if (triggers.Length > 0)
+                    DrawStageGroup(ref _showTriggerFields, $"Trigger · {triggers.Sum(field => field.arraySize)} 条引用", () =>
+                    {
+                        foreach (var field in triggers) DrawTriggerField(field);
+                    });
+                if (basic.Length > 0)
+                    DrawStageGroup(ref _showBasicFields, "基础参数", () =>
+                    {
+                        foreach (var field in basic) EditorGUILayout.PropertyField(field, includeChildren: true);
+                    });
+                if (_serialized.ApplyModifiedProperties()) UpdateStatus();
+            }
+        }
+
+        private static void DrawStageGroup(ref bool expanded, string title, Action draw)
+        {
+            SirenixEditorGUI.BeginBox();
+            try
+            {
+                expanded = SirenixEditorGUI.Foldout(expanded, title);
+                if (expanded) draw();
+            }
+            finally { SirenixEditorGUI.EndBox(); }
+        }
+
+        private static IEnumerable<SerializedProperty> DirectFields(SerializedProperty parent)
+        {
+            var field = parent.Copy();
+            var end = parent.GetEndProperty();
+            var enterChildren = true;
+            while (field.NextVisible(enterChildren) && !SerializedProperty.EqualContents(field, end))
+            {
+                enterChildren = false;
+                if (field.depth != parent.depth + 1) yield break;
+                yield return field.Copy();
+            }
+        }
+
+        private static bool IsTriggerField(SerializedProperty field) => field.isArray && field.name.EndsWith("TriggerIds", StringComparison.Ordinal);
+
+        private static bool TimelineIsExternal(SerializedProperty binding) => binding != null &&
+            (binding.objectReferenceValue != null || binding.objectReferenceInstanceIDValue != 0);
+
+        internal static string TimelineMode(SerializedProperty binding) => !TimelineIsExternal(binding) ? "内联编辑" :
+            binding.objectReferenceValue == null ? "逻辑导出丢失" : "ActionEditor 绑定";
+
+        private void DrawLogicBinding(SkillTimelinePhaseDef timeline, SerializedProperty binding)
+        {
+            var current = binding.objectReferenceValue as TextAsset;
+            using (new EditorGUI.DisabledScope(true)) EditorGUILayout.ObjectField("当前逻辑导出", current, typeof(TextAsset), false);
+            if (TimelineIsExternal(binding))
+            {
+                var path = current != null ? AssetDatabase.GetAssetPath(current) : string.Empty;
+                if (current == null)
+                    SirenixEditorGUI.MessageBox("已绑定的逻辑导出找不到。请重新绑定，或解除绑定后编辑内联打点。", MessageType.Warning);
+                else if (!path.EndsWith(MobaSkillFlowTimelineBinding.LogicSuffix, StringComparison.Ordinal))
+                    SirenixEditorGUI.MessageBox("当前绑定不是逻辑导出。", MessageType.Warning);
+                else
+                {
+                    var source = MobaSkillFlowTimelineBinding.PairedPath(path, ".json");
+                    if (!File.Exists(Absolute(source))) EditorGUILayout.HelpBox("已绑定逻辑导出，但找不到 ActionEditor 源。", MessageType.Warning);
+                    else if (GUILayout.Button("在 ActionEditor 编辑时长和打点")) OpenTimelineSource(source);
+                }
+                if (GUILayout.Button("解除绑定…") && EditorUtility.DisplayDialog("解除时间轴绑定",
+                        "该阶段将恢复使用内联时长和打点。不会删除文件或发布。", "解除绑定", "取消"))
+                    binding.objectReferenceValue = null;
+            }
+            else SirenixEditorGUI.MessageBox("时长和打点在此面板编辑。确认绑定后才改用 ActionEditor 的逻辑导出。", MessageType.Info);
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("选择已有时间轴…")) Run(() => ChooseTimeline(timeline, GUILayoutUtility.GetLastRect()));
+                if (GUILayout.Button("新建时间轴…")) Run(() => CreateTimeline(timeline));
+            }
+            if (!_timelineCandidates.TryGetValue(timeline, out var candidate)) return;
+            EditorGUILayout.HelpBox("待绑定：" + candidate.Substring(MobaSkillFlowTimelineBinding.Folder.Length + 1) +
+                "\n请在 ActionEditor 保存，然后回到这里检查双通道导出。", MessageType.Info);
+            if (GUILayout.Button("打开候选时间轴")) OpenTimelineSource(candidate);
+            if (GUILayout.Button("检查导出并确认绑定…")) Run(() => ReviewTimelineBinding(timeline, candidate));
+        }
+
+        private void ChooseTimeline(SkillTimelinePhaseDef timeline, Rect anchor)
+        {
+            var paths = AssetDatabase.FindAssets("t:TextAsset", new[] { MobaSkillFlowTimelineBinding.Folder })
+                .Select(AssetDatabase.GUIDToAssetPath).Where(MobaSkillFlowTimelineBinding.IsSourcePath)
+                .OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            var entries = paths.Select((path, index) => new MobaBattleScenarioConfigEntry(index,
+                path.Substring(MobaSkillFlowTimelineBinding.Folder.Length + 1), MobaBattleScenarioConfigKind.Effect, "作者时间轴")).ToArray();
+            new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择已有时间轴", entries, entry => Run(() =>
+            {
+                if (!CanEdit || !ReferenceEquals(_selected?.Phase, timeline)) return;
+                var source = paths[entry.Id];
+                MobaSkillFlowTimelineBinding.ValidateSource(Absolute(source));
+                _timelineCandidates[timeline] = source;
+                OpenTimelineSource(source);
+                Repaint();
+            })).Show(anchor);
+        }
+
+        private void CreateTimeline(SkillTimelinePhaseDef timeline)
+        {
+            if (!EditorUtility.DisplayDialog("新建时间轴", "创建没有打点的 ActionEditor 草稿；不会复制内联事件或绑定本阶段。",
+                    "创建并打开", "取消")) return;
+            var source = MobaSkillFlowTimelineBinding.CreateDraft(_flowId, timeline.Timeline?.DurationMs ?? 0);
+            _timelineCandidates[timeline] = source;
+            OpenTimelineSource(source);
+        }
+
+        private static void OpenTimelineSource(string source) =>
+            MobaExplainWorkbenchTools.Navigate(MobaExplainWorkbenchTools.Route("timeline", source));
+
+        private void ReviewTimelineBinding(SkillTimelinePhaseDef timeline, string source)
+        {
+            RequireEdit();
+            var stagePath = _selected.Path;
+            var logicPath = MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.LogicSuffix);
+            var compiled = MobaSkillFlowTimelineBinding.ReadExport(Absolute(source));
+            var changes = MobaSkillFlowTimelineBinding.DescribeChange(timeline.ToDto().Timeline, compiled);
+            if (!EditorUtility.DisplayDialog("确认绑定时间轴",
+                    $"Flow #{_flowId} / {timeline.DisplayTitle}\n{Path.GetFileName(source)}\n\n{changes}\n\n" +
+                    "只改当前阶段的逻辑导出引用，保留阶段策略；仍需保存并发布 Flow。", "绑定", "取消")) return;
+
+            AssetDatabase.ImportAsset(logicPath, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var logic = AssetDatabase.LoadAssetAtPath<TextAsset>(logicPath);
+            if (logic == null) throw new InvalidDataException("无法导入已检查的逻辑导出。");
+            if (!ReferenceEquals(_selected?.Phase, timeline)) throw new InvalidOperationException("当前阶段已变更，请重新确认绑定。");
+            if (MobaSkillFlowTimelineBinding.ApplyBinding(_serialized, stagePath, timeline, logic) || timeline.MobaLogicTimeline == logic)
+            {
+                _timelineCandidates.Remove(timeline);
+                SetMessage("逻辑导出已绑定到当前阶段；请保存并发布 Flow。");
+            }
+            else throw new InvalidOperationException("阶段位置已变更，请重新选择阶段并确认。");
+        }
+
+        internal static IEnumerable<SerializedProperty> TimelineFields(SerializedProperty timeline, bool external) =>
+            DirectFields(timeline).Where(field => !external || field.name is not
+                (nameof(SkillTimelinePhaseDTO.DurationMs) or nameof(SkillTimelinePhaseDTO.Events)));
+
+        private static void DrawTimelineFields(SerializedProperty timeline, bool external)
+        {
+            GUILayout.Label(external ? "阶段策略 · 时长和打点由逻辑导出提供" : "内联时长和打点", EditorStyles.miniBoldLabel);
+            foreach (var field in TimelineFields(timeline, external).OrderBy(field => field.name switch
+                     { nameof(SkillTimelinePhaseDTO.DurationMs) => 0, nameof(SkillTimelinePhaseDTO.Events) => 1, _ => 2 }))
+            {
+                var label = field.name switch
+                {
+                    nameof(SkillTimelinePhaseDTO.DurationMs) => "时长（ms）",
+                    nameof(SkillTimelinePhaseDTO.Events) => $"事件打点 · {field.arraySize} 条",
+                    nameof(SkillTimelinePhaseDTO.RecoveryStartMs) => "恢复段起点（ms）",
+                    nameof(SkillTimelinePhaseDTO.CastGateTagTemplateId) => "施法门禁标签 ID",
+                    nameof(SkillTimelinePhaseDTO.CastGateEndMs) => "施法门禁结束（ms）",
+                    nameof(SkillTimelinePhaseDTO.Windup) => "前摇压缩",
+                    _ => field.displayName
+                };
+                EditorGUILayout.PropertyField(field, new GUIContent(label, field.tooltip), includeChildren: true);
+                if (field.name == nameof(SkillTimelinePhaseDTO.Events) && !field.isExpanded && field.arraySize > 0)
+                {
+                    var points = Enumerable.Range(0, Math.Min(field.arraySize, 4)).Select(index =>
+                    {
+                        var point = field.GetArrayElementAtIndex(index);
+                        var ms = point.FindPropertyRelative(nameof(SkillTimelineEventDTO.AtMs));
+                        var effect = point.FindPropertyRelative(nameof(SkillTimelineEventDTO.EffectId));
+                        return ms == null || effect == null ? $"第 {index + 1} 条打点不可读" : $"{ms.intValue} ms → 效果 #{effect.intValue}";
+                    });
+                    GUILayout.Label(string.Join("\n", points) + (field.arraySize > 4 ? "\n展开查看全部打点" : ""), EditorStyles.wordWrappedMiniLabel);
+                }
+            }
+        }
+
+        private void DrawTriggerField(SerializedProperty field)
+        {
+            var title = field.name switch
+            {
+                nameof(SkillWindowPhaseDef.OpenTriggerIds) => "窗口开启",
+                nameof(SkillWindowPhaseDef.TickTriggerIds) => "窗口周期",
+                nameof(SkillWindowPhaseDef.CloseTriggerIds) => "窗口关闭",
+                _ => "规则执行"
+            };
+            GUILayout.Label(title, EditorStyles.miniBoldLabel);
+            if (field.arraySize == 0) GUILayout.Label("未绑定 Trigger", EditorStyles.miniLabel);
+            var sources = StageTriggerSources();
+            var catalogUnavailable = _content.Issues.Any(issue => issue.NavigateTo?.FilePath == PublishedPath(Triggers));
+            for (var index = 0; index < field.arraySize; index++)
+            {
+                var id = field.GetArrayElementAtIndex(index).intValue;
+                var row = DescribeTrigger(_content, sources, id, catalogUnavailable);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(row.Title, EditorStyles.wordWrappedMiniLabel);
+                    if (row.Source != null && GUILayout.Button("打开源", GUILayout.ExpandWidth(false)))
+                        MobaExplainWorkbenchTools.Navigate(MobaExplainWorkbenchTools.Route("asset", row.Source));
+                    else if (row.Source == null && row.Rule != null && GUILayout.Button("查看规则", GUILayout.ExpandWidth(false)))
+                        MobaExplainWorkbenchTools.Navigate(NavigationTarget.OpenFile(row.Rule));
+                }
+                if (row.Warning != null) SirenixEditorGUI.MessageBox(row.Warning, MessageType.Warning);
+            }
+            DrawTriggerPicker(field);
+            EditorGUILayout.PropertyField(field, new GUIContent("编辑 ID / 顺序"), includeChildren: true);
+        }
+
+        private Dictionary<int, (string Name, string Path)> StageTriggerSources() => _stageTriggerSources ??=
+            MobaExplainWorkbenchTools.ReadTriggerModules()
+                .Where(module => module.Asset?.Module?.Triggers != null)
+                .SelectMany(module => module.Asset.Module.Triggers.Where(trigger => trigger != null && trigger.Id > 0)
+                    .Select(trigger => (trigger.Id, trigger.Name, module.Path)))
+                .GroupBy(entry => entry.Id).Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => (group.First().Name, group.First().Path));
+
+        internal static int PublishedTriggerId(JObject row) => row.Value<int?>("TriggerId") ?? row.Value<int?>("id") ?? 0;
+
+        internal static (string Title, string Source, string Rule, string Warning) DescribeTrigger(MobaExplainPublishedContent content,
+            IReadOnlyDictionary<int, (string Name, string Path)> sources, int id, bool catalogUnavailable)
+        {
+            var row = content.Find(Triggers, id);
+            sources.TryGetValue(id, out var source);
+            var name = source.Name ?? row?.Value<string>("Name") ?? row?.Value<string>("name");
+            var title = string.IsNullOrWhiteSpace(name) ? $"Trigger #{id}" : $"{name} · #{id}";
+            var warning = id <= 0 ? "Trigger ID 必须大于 0。"
+                : row != null ? null
+                : catalogUnavailable ? "发布目录不可读，暂时无法核对该引用。"
+                : "已发布目录找不到此 Trigger；请检查 ID 或发布对应编辑源。";
+            return (title, source.Path, content.RulePath(id), warning);
+        }
+
+        private void DrawTriggerPicker(SerializedProperty field)
+        {
+            if (GUILayout.Button("+ 选择已发布 Trigger"))
+            {
+                var owner = _selected;
+                var path = field.propertyPath;
+                var sources = StageTriggerSources();
+                var entries = _content.Rows(Triggers)
+                    .Select(row => (Id: PublishedTriggerId(row), Row: row)).Where(entry => entry.Id > 0).OrderBy(entry => entry.Id)
+                    .Select(entry => new MobaBattleScenarioConfigEntry(entry.Id,
+                        sources.TryGetValue(entry.Id, out var source) && !string.IsNullOrWhiteSpace(source.Name)
+                            ? source.Name : entry.Row.Value<string>("Name") ?? entry.Row.Value<string>("name"),
+                        MobaBattleScenarioConfigKind.Effect, "已发布 Trigger")).ToArray();
+                new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择 Trigger", entries, entry => Run(() =>
+                {
+                    if (!CanEdit || owner != _selected || _serialized == null) return;
+                    _serialized.UpdateIfRequiredOrScript();
+                    var list = _serialized.FindProperty(path);
+                    if (list == null || !ReferenceEquals(_serialized.FindProperty(owner.Path)?.managedReferenceValue, owner.Phase)) return;
+                    for (var index = 0; index < list.arraySize; index++)
+                        if (list.GetArrayElementAtIndex(index).intValue == entry.Id) return;
+                    var size = list.arraySize++;
+                    list.GetArrayElementAtIndex(size).intValue = entry.Id;
+                    _serialized.ApplyModifiedProperties();
+                    UpdateStatus();
+                })).Show(GUILayoutUtility.GetLastRect());
+            }
+        }
+    }
+}

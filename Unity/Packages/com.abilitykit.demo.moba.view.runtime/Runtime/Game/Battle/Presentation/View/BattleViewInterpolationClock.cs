@@ -8,6 +8,12 @@ namespace AbilityKit.Game.Flow
 
         public double RenderTime => _renderTime;
 
+        internal static bool TryGetSettledPose(IBattleRuntimeContext context, out BattlePresentationContext presentation)
+        {
+            presentation = (context as BattleContext)?.Presentation;
+            return presentation != null && presentation.SettledPoseFrame >= 0;
+        }
+
         public bool Advance(
             IBattleRuntimeContext ctx,
             float deltaTime,
@@ -22,10 +28,12 @@ namespace AbilityKit.Game.Flow
             if (tickRate <= 0) tickRate = 30;
 
             var fixedDelta = 1d / tickRate;
-            var logicTime = ctx.LogicTimeSeconds;
+            var useSettledFrame = TryGetSettledPose(ctx, out var presentation);
+            var frame = useSettledFrame ? presentation.SettledPoseFrame : ctx.LastFrame;
+            var logicTime = useSettledFrame ? frame * fixedDelta : ctx.LogicTimeSeconds;
             if (logicTime <= 0d)
             {
-                logicTime = ctx.LastFrame * fixedDelta;
+                logicTime = frame * fixedDelta;
             }
 
             if (backTimeTicks <= 0f) backTimeTicks = 1f;
@@ -44,7 +52,6 @@ namespace AbilityKit.Game.Flow
             }
 
             var frameAdvanced = false;
-            var frame = ctx.LastFrame;
             if (initialize || _lastFrame != frame)
             {
                 _lastFrame = frame;

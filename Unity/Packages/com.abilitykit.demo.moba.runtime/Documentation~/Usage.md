@@ -77,9 +77,66 @@ gmSwitch.Enabled = false;
 编辑器与 .NET 客户端适配共享。宿主先提交权威基线，再将同次完整名单、玩家/技能投影及可选技能恢复值
 交给原会话；领域不持有网络时钟、收件人或输入确认游标。正式 Tick、来源、retain 和 allocator 保持原所有权。
 
+内部接入按职责分离：`LocalStateSyncCommittedBaseline` 只读核验同次提交及玩家/技能基线，
+各领域 Cut 提供充分状态和静默恢复，`LocalStateSyncBattleRecoveryPlan` 统一检查依赖并先预检后导入，
+`LocalStateSyncCastSession` 负责输入历史、追平和最终发布。新增模块复用这套编排，
+不另建确认游标或候选发布器；`*.Network.cs` 只适配值，不参与模拟 Tick 或正常生命周期。
+
+内部诊断 `LastRecoveryFailure` 标识有效提交的证明缺口或失败阶段，具体领域原因仍查看原异常。
+开启 `MeasureRecovery` 后，成功发布的 `Restore` 包含候选创建，`Create` 是其子区间，
+`Replay`、`Publish` 和旧世界 `Release` 分开记录原始 Stopwatch ticks；不得重复累加 Create。
+这些值不含先前网络处理、权威导入或候选预装配成本；计时与诊断不参与准入或输入裁剪。
+
 网络 N1 仅准入显式受控配置：最多两个固定角色、零/一枚有限寿命的无命中直线弹体，本地主控产生输入。
 配置在初始化前装配并核对指纹；不清空运行中的被动或持续对象。缺失、错代际、名单/槽位/来源不一致及
 历史不足时撤下候选，不能以失败载荷裁剪输入。后续完整截面重新准入；成功追平前不发布候选或补发历史事件。
 此内部适配不是所有英雄默认可用的通用网络对象图恢复 API，普通移动及 FrameSync 仍使用各自既有恢复契约。
 无命中依赖的空碰撞层中，弹体碰撞注册号属于各候选的局部索引；稳定身份由弹体、Actor 和实体代际绑定。
 服务器此前创建/清理过弹体不要求候选消耗相同注册序号；此规则不放宽带命中依赖切片的碰撞身份合同。
+
+### 有限受管位移恢复
+
+同一内部候选和会话可消费显式 v2 的有限 Motion 基线：最多两个固定角色，本地技能输入、至多两条无命中或落地回调的
+FixedDelta 来源和静止 Locomotion。领域恢复保留精确 raw 时间、来源身份、Policy、Pipeline/Continuous 次序与 allocator，
+经完整预检后静默构造来源，再由正式 System 推进；不按英雄或技能 ID 选择恢复算法。
+
+宿主必须证明标准 Solver、全部角色碰撞体及空 World 层。角色帧末姿态与碰撞同步阶段采样的姿态分别保存，
+恢复不补跑碰撞同步；缺失覆盖、额外形状、未知依赖或跨代际时撤下候选并保留不能确认覆盖的输入。
+该资格不包含活动 Buff/Trigger、运行中技能 Pipeline、Path、命中/落地回调、世界障碍或与活动弹体的组合。
+它复用既有输入历史、追平和发布流程，保持 FrameSync 的检查点/输入恢复契约独立。
+
+### 有限 Pipeline 与计时 Buff 恢复
+
+显式 v3 基线在同一候选上组合有限 Pipeline、计时 Buff 和可选 N2 Motion；不为各组合建立独立会话。
+上限为两个固定角色、一个来源 Cast/活动 Runner、八个自施自受计时 Buff 和两条受管 FixedDelta。
+只重演本地主控输入，远端继续消费权威状态。Pipeline 可独立于 Motion 存活，Buff 也可在 Cast 释放后保留原来源。
+
+活动 Runner 必须已提交扣费，当前为 Delay 或效果全部消费完的 Timeline，未来阶段仅允许 Delay。
+Buff 必须 Active、有限时长，无周期、Modifier、Tag、订阅及增删效果；支持原标准计时 HUD。
+原领域负责阶段树、配置 revision、冻结标量、输入来源身份、context/retain、精确 raw 时间和 allocator；
+全体 Continuous 只保存一份完整次序。恢复静默绑定原身份，不重新施法、AddBuff、扣费或补发历史效果。
+
+网络转换独立于领域恢复算法，section 最多 512 KiB，阶段最多 64 个且深度最多 8，
+SharedData/标量黑板各最多 32 项，Buff/HUD 各最多 8 项。未知种类、缺域、引用或配置失配在全体导入前拒绝；
+导入失败则丢弃私有候选。v1/v2 的布局和准入保持各自版本合同，FrameSync 继续使用原检查点重演。
+该资格不包含未来玩法效果、角色模式/HFSM 所有者、活动 Trigger、带效果 Buff、Path/Launcher/AOE、
+活动弹体组合，也不代表普通 HUD 自动开启任意技能预测或规模性能已验证。
+
+### 内部同 Tick 输入批次
+
+原候选会话通过 `AdvanceBatch(scope, tick, commands)` 封存至多八条有序方向移动/无附载 Press，
+整体校验通过后才消费连续序号；空 Tick 同样封存。旧单条入口适配同一账本，历史最多 32 Tick、pending 最多 64 条命令。
+首次预测与恢复重演按同一批次顺序执行原玩法入口，只推进一次世界，不采集设备或重新发送输入。
+`LastReplay.Commands` 是完整命令列表，旧 `Input` 仅表示首条序号。
+
+有限执行域的本地移动组合必须显式捕获 `localMovement: true`：完整 Locomotion/MoveInput、来源次序、
+固定自身关系、标准 Solver 和空 World 层均须覆盖。v1/v2/v3 仍拒绝非空闲 Locomotion。
+显式 v4 才保存独立的 Locomotion 输入和 MoveInput 存在性/方向；两者来自不同采样时点，不能互相推导。
+v4 复用原经济、上下文、Runner、Buff、Motion 验证与恢复计划，不增加另一条玩法执行链。
+
+受控网络宿主须先完成正式目录协商，再绑定当前连接的 scoped 订阅，使用
+`MobaStateSyncInputBatchRequest` 一次提交 1–8 条连续序号的命令。整个批次只排帧一次并原子入队；
+业务拒绝后仍逐条分发，最后只推进一次世界。入队回执不能替代同次提交的逐命令终结证明。
+整批原样重试在保留窗口内返回首次入队事实，部分重叠或内容变化整体拒绝；过期回执不会重置防重序号。
+网络移动候选还须显式绑定已协商的恢复版本 4，且每次提供完整同次 v4 section；缺失时撤下候选并保留未终结输入。
+普通 HUD 自动启用、任意英雄/效果、双 Unity 和规模性能不由此内部合同保证。

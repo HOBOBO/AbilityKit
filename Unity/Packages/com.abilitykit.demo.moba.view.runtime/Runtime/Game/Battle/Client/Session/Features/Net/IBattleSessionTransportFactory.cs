@@ -46,8 +46,8 @@ namespace AbilityKit.Game.Flow
             var gatewayOptions = NetworkTransportOptionsFactory.Create(new NetworkTransportOptionsFactoryOptions
             {
                 Host = gateway.Host,
-                Port = gateway.Port,
-                TransportFactory = () => new TcpTransport(),
+                Port = gateway.BattleTransport?.Port ?? gateway.Port,
+                TransportFactory = gateway.BattleTransport?.CreateTransport ?? CreateTcpTransport,
                 IdCodec = NetworkIdCodec.Numeric,
                 RoomId = roomId,
                 SessionToken = gateway.SessionToken,
@@ -71,7 +71,7 @@ namespace AbilityKit.Game.Flow
                 options.ConnectionId = "moba-battle-primary";
                 options.Role = "battle";
                 options.CatalogId = "abilitykit.moba.battle";
-                options.TransportName = "tcp";
+                options.TransportName = gateway.BattleTransport?.Name ?? "TCP";
                 options.MaximumPayloadPreviewBytes = 65536;
                 options.FilterFactory = NetworkTrafficMonitor.Default.CreateSamplingFilter;
             };
@@ -83,6 +83,8 @@ namespace AbilityKit.Game.Flow
             settledFrames?.Attach(transport);
             return transport;
         }
+
+        private static ITransport CreateTcpTransport() => new TcpTransport();
 
     }
 }

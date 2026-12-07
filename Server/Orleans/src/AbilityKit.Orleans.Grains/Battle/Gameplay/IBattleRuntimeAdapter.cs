@@ -143,3 +143,12 @@ public readonly record struct BattleInputValidationResult(bool Accepted, string 
 
     public static BattleInputValidationResult Reject(string status, string message) => new(false, status, message);
 }
+
+/// <summary>
+/// 状态同步批次的可选只读准入；玩法核对当前主控身份及全部输入合同，宿主统一排帧。
+/// </summary>
+public interface IBattleRuntimeStateSyncBatchValidation
+{
+    BattleInputValidationResult ValidateStateSyncBatch(int tick, int actorId, int entityVersion,
+        IReadOnlyList<BattleInputItem> inputs);
+}

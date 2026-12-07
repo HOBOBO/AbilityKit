@@ -12,6 +12,51 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
     public sealed class BattleDebugDiagnosticViewModelTests
     {
         [Test]
+        public void LiveTriggerSnapshots_HoldRetainsDisplayedFrameAndResumeUsesLatest()
+        {
+            var scope = new BattleDiagnosticSessionScope("session", "world", 1);
+            var monitor = new BattleTriggerAnalysisPage.LiveSnapshots();
+            var inspected = EmptyCallbackSnapshot(scope, 41);
+            var latest = EmptyCallbackSnapshot(scope, 43);
+
+            monitor.ToggleHold();
+            Assert.That(monitor.IsHeld, Is.False);
+            monitor.Observe(scope, null, inspected);
+            monitor.ToggleHold();
+            Assert.That(monitor.Observe(scope, null, latest), Is.False);
+            Assert.That(monitor.Callbacks, Is.SameAs(inspected));
+
+            monitor.ToggleHold();
+            Assert.That(monitor.IsHeld, Is.False);
+            Assert.That(monitor.Callbacks, Is.SameAs(latest));
+        }
+
+        [Test]
+        public void LiveTriggerSnapshots_ReleaseHoldOnFrameRewindOrWorldSwitch()
+        {
+            var scope = new BattleDiagnosticSessionScope("session", "world", 1);
+            var otherScope = new BattleDiagnosticSessionScope("session", "world", 2);
+            var monitor = new BattleTriggerAnalysisPage.LiveSnapshots();
+            monitor.Observe(scope, null, EmptyCallbackSnapshot(scope, 43));
+            monitor.ToggleHold();
+            monitor.Observe(scope, null, null);
+            var rewound = EmptyCallbackSnapshot(scope, 29);
+
+            Assert.That(monitor.Observe(scope, null, rewound), Is.True);
+            Assert.That(monitor.IsHeld, Is.False);
+            Assert.That(monitor.Callbacks, Is.SameAs(rewound));
+
+            monitor.ToggleHold();
+            Assert.That(monitor.Observe(otherScope, null, rewound), Is.True);
+            Assert.That(monitor.IsHeld, Is.False);
+            Assert.That(monitor.Callbacks, Is.Null);
+        }
+
+        private static MobaBattleTriggerCallbackSnapshot EmptyCallbackSnapshot(BattleDiagnosticSessionScope scope, int frame) =>
+            new(scope, frame, true, true, true, new List<MobaBattleTriggerCallbackSnapshot.Callback>(),
+                new Dictionary<long, MobaBattleTriggerCallbackSnapshot.Host>());
+
+        [Test]
         public void EventsFilter_TargetingAndInputUseTheirOwnChannels()
         {
             var session = new RecordingSession();
@@ -370,12 +415,16 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 TriggerFlowEvent(40, 2, 7001, 200, 140,
                     BattleDiagnosticTriggerAnalysisStage.Execution,
                     BattleDiagnosticTriggerAnalysisResult.Passed),
-                TriggerAggregateEvent(39, 1, 7001, 200, 139, in aggregate)
+                TriggerAggregateEvent(39, 1, 7001, 200, 139, in aggregate),
+                TriggerFlowEvent(38, 3, 7001, 0, 139,
+                    BattleDiagnosticTriggerAnalysisStage.Conditions,
+                    BattleDiagnosticTriggerAnalysisResult.Failed)
             };
 
             var flows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(events);
+            var groups = BattleDebugDiagnosticEventsViewModel.GroupTriggerFlows(flows);
 
-            Assert.That(flows, Has.Count.EqualTo(2));
+            Assert.That(flows, Has.Count.EqualTo(3));
             Assert.That(flows[0].RootContextId, Is.EqualTo(200));
             Assert.That(flows[0].SpansMultipleRoots, Is.False);
             Assert.That(flows[1].RootContextId, Is.Zero);
@@ -383,7 +432,150 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             Assert.That(flows[1].FirstRootContextId, Is.EqualTo(100));
             Assert.That(flows[1].LastRootContextId, Is.EqualTo(200));
             Assert.That(flows[1].Conditions.OccurrenceCount, Is.EqualTo(20));
+            Assert.That(flows[1].Conditions.LatestIssueSequence, Is.EqualTo(1));
             Assert.That(flows[1].Execution.IsObserved, Is.False);
+            Assert.That(groups, Has.Count.EqualTo(3));
+            Assert.That(groups[0].Key, Is.EqualTo((200L, false)));
+            Assert.That(groups[1].Key, Is.EqualTo((0L, true)));
+            Assert.That(groups[2].Key, Is.EqualTo((0L, false)));
+            Assert.That(groups[1].Flows[0].LatestSequence, Is.EqualTo(1));
+            Assert.That(groups[2].Flows[0].LatestSequence, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void EventsTriggerFlowTree_KeepsAllFlowsInTheLoadedWorkset()
+        {
+            var events = new BattleDiagnosticEvent[15];
+            for (var index = 0; index < events.Length; index++)
+            {
+                events[index] = TriggerFlowEvent(index, index + 1, 7001 + index, 900, 910 + index,
+                    BattleDiagnosticTriggerAnalysisStage.Execution, BattleDiagnosticTriggerAnalysisResult.Passed);
+            }
+
+            var table = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(events);
+            var treeFlows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(events, limitToRecent: false);
+            var groups = BattleDebugDiagnosticEventsViewModel.GroupTriggerFlows(treeFlows);
+
+            Assert.That(table, Has.Count.EqualTo(12));
+            Assert.That(groups, Has.Count.EqualTo(1));
+            Assert.That(groups[0].Key, Is.EqualTo((900L, false)));
+            Assert.That(groups[0].Flows, Has.Count.EqualTo(15));
+            Assert.That(groups[0].Flows[0].LatestSequence, Is.EqualTo(15));
+            Assert.That(groups[0].Flows[14].LatestSequence, Is.EqualTo(1));
+            Assert.That(groups[0].IssueFlowCount, Is.Zero);
+        }
+
+        [Test]
+        public void EventsTriggerFlowTree_KeepsIssueEvidenceAfterAStagePasses()
+        {
+            var events = new[]
+            {
+                TriggerFlowEvent(12, 4, 7001, 900, 904,
+                    BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Passed),
+                TriggerFlowEvent(11, 3, 7001, 900, 903,
+                    BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Blocked),
+                TriggerFlowEvent(10, 2, 7001, 900, 902,
+                    BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Failed),
+                TriggerFlowEvent(9, 1, 7001, 900, 901,
+                    BattleDiagnosticTriggerAnalysisStage.Budget, BattleDiagnosticTriggerAnalysisResult.Blocked)
+            };
+
+            var flows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(events, limitToRecent: false);
+            var group = BattleDebugDiagnosticEventsViewModel.GroupTriggerFlows(flows)[0];
+            var flow = group.Flows[0];
+
+            Assert.That(group.IssueFlowCount, Is.EqualTo(1));
+            Assert.That(flow.Conditions.LatestResult, Is.EqualTo(BattleDiagnosticTriggerAnalysisResult.Passed));
+            Assert.That(flow.Conditions.LatestSequence, Is.EqualTo(4));
+            Assert.That(flow.Conditions.LatestIssueSequence, Is.EqualTo(3));
+            Assert.That(flow.Conditions.FailedCount, Is.EqualTo(1));
+            Assert.That(flow.Conditions.BlockedCount, Is.EqualTo(1));
+            Assert.That(flow.Execution.IsObserved, Is.False);
+            Assert.That(flow.Execution.HasIssue, Is.False);
+        }
+
+        [Test]
+        public void EventsTriggerAnalysis_SeparatesRetainedEventCountFromAggregateOccurrences()
+        {
+            var index = new BattleTriggerAnalysisIndex();
+            var firstCase = new AbilityKit.Demo.Moba.EnvironmentModel.MobaScenarioRunIndex.Case { caseId = "first" };
+            var secondCase = new AbilityKit.Demo.Moba.EnvironmentModel.MobaScenarioRunIndex.Case { caseId = "second" };
+            var raw = TriggerFlowEvent(12, 3, 7001, 900, 904,
+                BattleDiagnosticTriggerAnalysisStage.Execution, BattleDiagnosticTriggerAnalysisResult.Passed);
+            var payload = new BattleDiagnosticTriggerAnalysisAggregatePayload(
+                7001, 2, 3, BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Failed,
+                detailCode: 1, occurrenceCount: 20, firstFrame: 10, lastFrame: 12, firstContextId: 901, lastContextId: 904,
+                firstRootContextId: 901, lastRootContextId: 900);
+            var summary = TriggerAggregateEvent(12, 4, 7001, 900, 904, in payload);
+            index.AddCase(firstCase, new[] { raw, summary });
+            index.AddCase(secondCase, new[] { summary });
+
+            var observed = index.Observed[7001];
+            Assert.That(observed.RecordCount, Is.EqualTo(3));
+            Assert.That(observed.ObservedCount, Is.EqualTo(41));
+            Assert.That(observed.Issues[(BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Failed)], Is.EqualTo(40));
+            Assert.That(observed.Cases, Has.Count.EqualTo(2));
+            Assert.That(observed.Cases[0].IsRaw, Is.True);
+            Assert.That(observed.Cases[0].Event.Sequence, Is.EqualTo(3));
+            Assert.That(observed.Cases[1].IsRaw, Is.False);
+        }
+
+        [Test]
+        public void EventsTriggerTraceLink_ResolvesRecordedNodeWithoutGuessingFromItsRoot()
+        {
+            var evidence = TriggerFlowEvent(12, 4, 7001, 900, 904,
+                BattleDiagnosticTriggerAnalysisStage.Execution, BattleDiagnosticTriggerAnalysisResult.Passed);
+            var root = TraceNode(900, 900, 0, "Cast");
+            var child = TraceNode(900, 904, 900, "Effect");
+            var session = new RecordingSession { TraceNodes = new[] { root, child } };
+
+            Assert.That(BattleDebugNavigation.TryResolveTriggerTraceNode(session, in evidence, out var node), Is.True);
+            Assert.That(node.ContextId, Is.EqualTo(904));
+            session.TraceNodes = new[] { root };
+            Assert.That(BattleDebugNavigation.TryResolveTriggerTraceNode(session, in evidence, out _), Is.False);
+            var otherSession = new RecordingSession(worldInstanceId: 2) { TraceNodes = new[] { root, child } };
+            Assert.That(BattleDebugNavigation.TryResolveTriggerTraceNode(otherSession, in evidence, out _), Is.False);
+
+            var rootEvidence = TriggerFlowEvent(12, 5, 7001, 900, 0,
+                BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Failed);
+            Assert.That(BattleDebugNavigation.TryResolveTriggerTraceNode(session, in rootEvidence, out var rootNode), Is.True);
+            Assert.That(rootNode.ContextId, Is.EqualTo(900));
+        }
+
+        [Test]
+        public void EventsTriggerTraceLink_FocusesNodeOrRootAndRejectsAggregateDuringPaging()
+        {
+            var evidence = TriggerFlowEvent(12, 3, 7001, 900, 904,
+                BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Failed);
+            var sameRoot = TriggerFlowEvent(11, 2, 7001, 900, 905,
+                BattleDiagnosticTriggerAnalysisStage.Execution, BattleDiagnosticTriggerAnalysisResult.Passed);
+            var aggregate = new BattleDiagnosticTriggerAnalysisAggregatePayload(
+                7001, 2, 3, BattleDiagnosticTriggerAnalysisStage.Conditions, BattleDiagnosticTriggerAnalysisResult.Failed,
+                detailCode: 1, occurrenceCount: 2, firstFrame: 10, lastFrame: 12, firstContextId: 901, lastContextId: 904,
+                firstRootContextId: 901, lastRootContextId: 900);
+            var summary = TriggerAggregateEvent(12, 1, 7001, 900, 904, in aggregate);
+            var events = new BattleDiagnosticEvent[201];
+            for (var index = 0; index < 199; index++) events[index] = summary;
+            events[199] = evidence;
+            events[200] = sameRoot;
+            var session = new RecordingSession { Events = events, PageEventResults = true, EventStoreRevision = 7 };
+            var model = new BattleDebugDiagnosticEventsViewModel();
+
+            Assert.That(BattleDebugNavigation.TryGetTriggerTraceEvidence(RecordingSession.Scope, in summary, out _, out _), Is.False);
+            model.FocusTriggerTrace(900, 904);
+            Assert.That(model.RefreshIfNeeded(session, 0, false), Is.EqualTo(new[] { evidence }));
+            Assert.That(session.LastEventQuery.Filter.RootContextId, Is.EqualTo(900));
+            Assert.That(session.LastEventQuery.Filter.ContextId, Is.EqualTo(904));
+            Assert.That(model.LoadMore(session, 0, false, BattleDiagnosticFilter.Default), Is.True);
+            Assert.That(model.Items, Is.EqualTo(new[] { evidence }));
+
+            model.FocusTriggerTrace(900, 0);
+            model.RefreshIfNeeded(session, 0, false);
+            Assert.That(session.LastEventQuery.Filter.ContextId, Is.Zero);
+            Assert.That(model.LoadMore(session, 0, false, BattleDiagnosticFilter.Default), Is.True);
+            Assert.That(model.Items, Is.EqualTo(new[] { evidence, sameRoot }));
+            model.ClearCorrelationFocus();
+            Assert.That(model.IsTriggerTraceFocus, Is.False);
         }
 
         [Test]

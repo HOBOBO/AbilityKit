@@ -1,12 +1,21 @@
 using System;
 using System.Threading.Tasks;
 using AbilityKit.Core.Logging;
+using AbilityKit.Ability.World.DI;
 
 namespace AbilityKit.Game.Flow
 {
     public sealed partial class BattleSessionFeature
     {
 #if UNITY_EDITOR
+        internal IBattleBootstrapper EditorBootstrapper => _bootstrapper;
+
+        internal bool TryGetEditorBattleServices(out IWorldResolver services)
+        {
+            services = _ctx != null && _ctx.TryGetRuntimeWorld(out var world) ? world.Services : null;
+            return services != null;
+        }
+
         private void TryInstallEditorPlayModeStopHook()
         {
             if (_editorPlayModeHookActive) return;

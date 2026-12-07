@@ -7,6 +7,11 @@ namespace AbilityKit.Demo.Moba.Services
 {
     public sealed class SkillPipelineContinuousRuntime : MobaContinuousRuntimeBase
     {
+        /*
+         * 配置与恢复预检共用同一稳定身份，预检不创建或注册持续对象。
+         */
+        internal static string Identity(int actorId, int skillId, int configId, long contextId) =>
+            $"skill_pipeline:{actorId}:{skillId}:{configId}:{contextId}";
         private readonly SkillPipelineContinuousConfig _config;
         private readonly ContinuousTagRequirements _baseRequirements;
         private Dictionary<SkillTimelinePhase, GameplayTagContainer> _timelineGrants;
@@ -85,7 +90,7 @@ namespace AbilityKit.Demo.Moba.Services
                 OwnerExecutionBlockedResultMask = ownerExecutionBlockedResultMask;
             }
 
-            public override string Id => $"skill_pipeline:{_runtime.CasterActorId}:{_runtime.SkillId}:{_runtime.ConfigId}:{_runtime.SourceContextId}";
+            public override string Id => Identity(_runtime.CasterActorId, _runtime.SkillId, _runtime.ConfigId, _runtime.SourceContextId);
             public override long OwnerId => _runtime.CasterActorId;
             public override int OwnerActorId => _runtime.CasterActorId;
             public override int ModifierSourceId => _runtime.ModifierSourceId;

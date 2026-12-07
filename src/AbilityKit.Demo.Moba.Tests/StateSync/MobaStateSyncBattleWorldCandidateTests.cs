@@ -50,7 +50,7 @@ using Xunit.Abstractions;
 namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 [Collection("Moba lifecycle preparation")]
-public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper output)
+public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData(4, 250, false, false)]
@@ -1347,25 +1347,17 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
             long through) => session.Adopt(in anchor, new LocalStateSyncCastTerminalProof(in anchor.Stamp, through),
                 retainPredictionUntilReady: true);
 
-        (Vec3 Position, Vec3 Delta, FixedDeltaMotionExactState[] Sources)[] ReadMotion(EntitasWorld world) =>
-            ids.Select(id =>
-            {
-                Assert.True(world.Services.Resolve<MobaActorRegistry>().TryGet(id, out var actor));
-                return (actor.transform.Value.Position, actor.motion.Output.AppliedDelta,
-                    actor.motion.Pipeline.CaptureSourceOrder().OfType<FixedDeltaMotionSource>().Where(source => source.IsActive)
-                        .Select(source => source.CaptureExactState()).ToArray());
-            }).ToArray();
-
         void AssertMotion(EntitasWorld candidate)
         {
-            var expected = ReadMotion(authority);
-            var actual = ReadMotion(candidate);
-            Assert.Equal(2, expected[0].Sources.Length);
+            var candidateActors = candidate.Services.Resolve<MobaActorRegistry>();
             for (var index = 0; index < ids.Count; index++)
             {
-                Assert.Equal(expected[index].Position, actual[index].Position);
-                Assert.Equal(expected[index].Delta, actual[index].Delta);
-                Assert.Equal(expected[index].Sources, actual[index].Sources);
+                Assert.True(registry.TryGet(ids[index], out var expected));
+                Assert.True(candidateActors.TryGet(ids[index], out var actual));
+                if (index == 0)
+                    Assert.Equal(2, expected.motion.Pipeline.CaptureSourceOrder()
+                        .Count(source => source is FixedDeltaMotionSource && source.IsActive));
+                AssertMotionEquivalent(expected, actual);
             }
             if (!intervalEnabled) return;
             var authorityOrder = authority.Services.Resolve<MobaContinuousManager>().GetAllContinuous();
@@ -1728,6 +1720,7 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
         void AssertEquivalent()
         {
             Assert.Equal(actor.transform.Value.Position, session.Observation.Position);
+            AssertMotionEquivalent(actor, restoredActor);
             sawMove |= !pose.Position.Equals(session.Observation.Position);
             Assert.Equal(actor.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue, session.Observation.Economy.ManaRaw);
             var running = cast.TryGetLatestRunning(actorId, out var expected);
@@ -2900,6 +2893,72 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
     private static SkillPipelineRunner.RunningSnapshot? ReadRunning(SkillCastCoordinator cast, int actorId) =>
         cast.TryGetLatestRunning(actorId, out var running) ? running : null;
 
+    /// <summary>
+    /// 对照独立正式世界的运动值、仲裁次序与候选内绑定，避免相同位置掩盖精确计时或来源恢复缺项。
+    /// 只比较活动来源；已结束来源的临时清理槽位不构成恢复名单。
+    /// </summary>
+    private static void AssertMotionEquivalent(ActorEntity expected, ActorEntity actual)
+    {
+        Assert.Equal(expected.transform.Value, actual.transform.Value);
+        Assert.Equal(expected.motion.State, actual.motion.State);
+        var expectedOutput = expected.motion.Output;
+        var actualOutput = actual.motion.Output;
+        Assert.Equal(expectedOutput.DesiredDelta, actualOutput.DesiredDelta);
+        Assert.Equal(expectedOutput.AppliedDelta, actualOutput.AppliedDelta);
+        Assert.Equal(expectedOutput.NewVelocity, actualOutput.NewVelocity);
+        Assert.Equal(expectedOutput.NewForward, actualOutput.NewForward);
+        Assert.Equal(expectedOutput.HasDominantCollisionPolicy, actualOutput.HasDominantCollisionPolicy);
+        if (expectedOutput.HasDominantCollisionPolicy)
+            Assert.Equal(expectedOutput.DominantCollisionPolicy, actualOutput.DominantCollisionPolicy);
+
+        var expectedPolicy = expected.motion.Pipeline.Policy.CaptureState().Rules;
+        var actualPolicy = actual.motion.Pipeline.Policy.CaptureState().Rules;
+        Assert.Equal(expectedPolicy.Length, actualPolicy.Length);
+        for (var index = 0; index < expectedPolicy.Length; index++)
+        {
+            Assert.Equal(expectedPolicy[index].SuppressorGroupId, actualPolicy[index].SuppressorGroupId);
+            Assert.Equal(expectedPolicy[index].SuppressedGroupIds, actualPolicy[index].SuppressedGroupIds);
+        }
+
+        var expectedSources = expected.motion.Pipeline.CaptureSourceOrder().Where(source => source.IsActive).ToArray();
+        var actualSources = actual.motion.Pipeline.CaptureSourceOrder().Where(source => source.IsActive).ToArray();
+        Assert.Equal(expectedSources.Length, actualSources.Length);
+        for (var index = 0; index < expectedSources.Length; index++)
+        {
+            var source = expectedSources[index];
+            var restored = actualSources[index];
+            Assert.NotSame(source, restored);
+            Assert.Equal(source.GetType(), restored.GetType());
+            switch (source)
+            {
+                case FixedDeltaMotionSource delta:
+                    Assert.Equal(delta.CaptureExactState(), Assert.IsType<FixedDeltaMotionSource>(restored).CaptureExactState());
+                    break;
+                case MobaCollisionDashMotionSource dash:
+                    var restoredDash = Assert.IsType<MobaCollisionDashMotionSource>(restored);
+                    Assert.Equal(dash.CaptureExactMotion(), restoredDash.CaptureExactMotion());
+                    Assert.Equal(dash.HitClaimed, restoredDash.HitClaimed);
+                    Assert.Equal(dash.SourceContextId, restoredDash.SourceContextId);
+                    break;
+                case LocomotionMotionSource locomotion:
+                    Assert.True(locomotion.ExportSnapshot(out var snapshot));
+                    Assert.True(Assert.IsType<LocomotionMotionSource>(restored).ExportSnapshot(out var restoredSnapshot));
+                    Assert.Equal(snapshot, restoredSnapshot);
+                    break;
+                default:
+                    Assert.Fail($"运动观测未覆盖来源 {source.GetType().FullName}。");
+                    break;
+            }
+        }
+
+        if (expectedOutput.CollisionSource?.IsActive == true)
+        {
+            var collisionIndex = Array.FindIndex(expectedSources, source => ReferenceEquals(source, expectedOutput.CollisionSource));
+            Assert.True(collisionIndex >= 0);
+            Assert.Same(actualSources[collisionIndex], actualOutput.CollisionSource);
+        }
+    }
+
     private readonly record struct OwnerState(int Tick, long Mana, int FirstSkill, long FirstEnd, int FirstDuration,
         int SecondSkill, long SecondEnd, int SecondDuration, Vec3 Position);
 
@@ -2954,14 +3013,16 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
         internal static EntitasWorld Build(string id, bool windup = false, BattleLoadout? loadout = null, bool movement = false,
             int flightSpeed = 0, bool includeOpponent = false, ContinuousProcessDTO? intervalFixture = null,
             BattleLoadout? opponentLoadout = null, int opponentDistance = 6, bool empty = false, bool firstHit = false,
-            int networkRecipeSpeed = 0, int networkRecipeLifetime = 800) =>
+            int networkRecipeSpeed = 0, int networkRecipeLifetime = 800,
+            int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0) =>
             Build(id, includeOpponent, out _, empty, windup, loadout, movement, flightSpeed, intervalFixture, opponentLoadout, opponentDistance, firstHit,
-                networkRecipeSpeed, networkRecipeLifetime);
+                networkRecipeSpeed, networkRecipeLifetime, motionRecipeSpeed, motionRecipeDuration, motionTwoSources, executionRecipe);
 
         internal static EntitasWorld Build(string id, bool includeOpponent, out MobaPlayerLoadout[] captureLoadouts,
             bool empty = false, bool windup = false, BattleLoadout? loadout = null, bool movement = false,
             int flightSpeed = 0, ContinuousProcessDTO? intervalFixture = null, BattleLoadout? opponentLoadout = null,
-            int opponentDistance = 6, bool firstHit = false, int networkRecipeSpeed = 0, int networkRecipeLifetime = 800)
+            int opponentDistance = 6, bool firstHit = false, int networkRecipeSpeed = 0, int networkRecipeLifetime = 800,
+            int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0)
         {
             var config = BattleStartConfig.CreateDefault();
             config.TickRate = 32;
@@ -2990,7 +3051,7 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
             player.BasicAttackSkillId = loadout?.BasicAttack ?? 30030101;
             player.SkillIds = loadout is null ? [30030201, 30030301, 30030401] : [.. loadout.Skills];
             player.EnableBrainOnSpawn = false;
-            if (networkRecipeSpeed > 0)
+            if (networkRecipeSpeed > 0 || motionRecipeSpeed > 0 || executionRecipe > 0)
             {
                 player.PlayerId = config.PlayerId = "1";
                 if (includeOpponent) config.Players[1].PlayerId = "2";
@@ -3007,6 +3068,12 @@ public sealed class MobaStateSyncBattleWorldCandidateTests(ITestOutputHelper out
             var options = new WorldCreateOptions(new WorldId(id), MobaBattleWorldBlueprint.Type) { ServiceBuilder = builder };
             if (networkRecipeSpeed > 0)
                 options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe(networkRecipeSpeed, networkRecipeLifetime));
+            if (motionRecipeSpeed > 0)
+                options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaFiniteMotionScenarioRecipe(motionRecipeSpeed, motionRecipeDuration, motionTwoSources));
+            if (executionRecipe > 0)
+                options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaFiniteExecutionScenarioRecipe(
+                    pipeline: executionRecipe != 2, buff: executionRecipe != 1, motion: executionRecipe >= 4,
+                    buffMs: executionRecipe == 5 ? 350 : 1200, motionMs: executionRecipe == 5 ? 1200 : 350));
             new MobaBattleWorldBlueprint().Configure(options);
             var world = new EntitasWorld(options);
             try

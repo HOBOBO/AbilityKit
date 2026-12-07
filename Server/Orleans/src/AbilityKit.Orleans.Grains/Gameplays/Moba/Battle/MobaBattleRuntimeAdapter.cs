@@ -75,7 +75,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
 
     private sealed class MobaBattleRuntimeSession : IBattleRuntimeSession, IBattleRuntimeInputDiagnostics,
         IBattleRuntimeFrameCompletion, IBattleRuntimeExternalFrameClock, IMobaSettledFrameRuntime,
-        IFixedBaselineBattleSnapshotSource, IMobaStateSyncMovementSource, IMobaStateSyncSkillSource, IBattleRuntimeStateSyncClock
+        IFixedBaselineBattleSnapshotSource, IMobaStateSyncMovementSource, IMobaStateSyncSkillSource, IBattleRuntimeStateSyncClock, IBattleRuntimeStateSyncBatchValidation
     {
         private bool _settledFrameFaulted;
         public string SkillRecoveryUnavailableReason { get; private set; } = string.Empty;
@@ -326,6 +326,29 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             });
         }
 
+        public BattleInputValidationResult ValidateStateSyncBatch(int tick, int actorId, int entityVersion,
+            IReadOnlyList<BattleInputItem> inputs)
+        {
+            if (_stateSyncTerminals == null || inputs == null || inputs.Count is < 1 or > 8 || inputs.Any(input => input == null) ||
+                !TryResolveStateSyncActor(new PlayerId(inputs[0].PlayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                    out var currentActor, out var currentVersion) || actorId != currentActor || entityVersion != currentVersion)
+                return BattleInputValidationResult.Reject("RejectedBatchOwner", string.Empty);
+            try
+            {
+                var value = new AbilityKit.Protocol.Moba.MobaStateSyncInputBatchRequest {
+                    SessionToken = "authenticated", RoomId = "authenticated", BattleId = _battleId, WorldId = _worldId,
+                    PlayerId = inputs[0].PlayerId, InputGeneration = inputs[0].InputGeneration,
+                    ActorId = actorId, EntityVersion = entityVersion, RequestedTick = tick,
+                    Commands = inputs.Select(input => new AbilityKit.Protocol.Moba.MobaStateSyncBatchCommand {
+                        Sequence = checked((long)input.CommandSequence), InputOpCode = input.OpCode, Payload = input.Payload! }).ToArray()
+                };
+                AbilityKit.Protocol.Moba.MobaStateSyncInputBatchCodec.Validate(in value);
+                return BattleInputValidationResult.Valid;
+            }
+            catch (ArgumentException) { return BattleInputValidationResult.Reject("RejectedInvalidBatch", string.Empty); }
+            catch (OverflowException) { return BattleInputValidationResult.Reject("RejectedInvalidBatch", string.Empty); }
+        }
+
         private bool TryResolveStateSyncActor(PlayerId controller, out int actorId, out int version)
         {
             actorId = version = 0;
@@ -394,9 +417,13 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                 var stamp = new LocalStateSyncCastStamp(in scope, tick, revision.SnapshotId);
                 var rows = completeActors.Select(row => new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z,
                     row.Rotation, row.VelocityX, row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, row.Code, row.OwnerNetId)).ToArray();
-                var cut = LocalStateSyncBattleRosterCut.CaptureWithFlight(world, in stamp, rows, settings.Mask,
-                    networkProjection: true);
-                var bytes = cut.WriteNetwork(settings.Fingerprint);
+                var cut = settings.Version >= 3
+                    ? LocalStateSyncBattleRosterCut.CaptureFiniteExecution(world, in stamp, rows, settings.Mask, localMovement: settings.Version == 4)
+                    : settings.Version == 2
+                    ? LocalStateSyncBattleRosterCut.CaptureFiniteMotion(world, in stamp, rows, settings.Mask, networkProjection: true)
+                    : LocalStateSyncBattleRosterCut.CaptureWithFlight(world, in stamp, rows, settings.Mask, networkProjection: true);
+                var bytes = settings.Version == 4 ? cut.WriteMovementNetwork(settings.Fingerprint) : settings.Version == 3 ? cut.WriteExecutionNetwork(settings.Fingerprint) :
+                    settings.Version == 2 ? cut.WriteMotionNetwork(settings.Fingerprint) : cut.WriteNetwork(settings.Fingerprint);
                 sample = new MobaCommittedSkillSample(_battleId, _worldId, tick, playerId, actorId, version,
                     sourceConnectionGeneration, inputGeneration, through, bytes);
                 SkillRecoveryUnavailableReason = string.Empty;

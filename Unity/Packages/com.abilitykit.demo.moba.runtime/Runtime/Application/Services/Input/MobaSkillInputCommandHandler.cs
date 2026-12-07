@@ -238,11 +238,8 @@ namespace AbilityKit.Demo.Moba.Services
             }
 
             var requestEntityVersion = actors != null ? actors.GetEntityVersion(actorId) : evt.EntityVersion;
-            var summonInputIdentity = evt.InputSequence > 0 && requestEntityVersion > 0
-                ? new MobaSummonInputIdentity(actorId, requestEntityVersion, evt.InputSequence, frame.Value)
-                : default;
-            var skillResult = context.Skills.TryHandleInputResult(actorId, in evt,
-                context.DiagnosticCommandId, in summonInputIdentity);
+            var skillResult = ApplyInput(context.Skills, actorId, requestEntityVersion, frame.Value,
+                in evt, context.DiagnosticCommandId);
             if (clientLiveInput && evt.PredictionKey > 0)
                 context.RecordClientBatchDecision(actorId, evt.EntityVersion, evt.PredictionKey, skillResult.Success);
             if (!skillResult.Success)
@@ -288,6 +285,19 @@ namespace AbilityKit.Demo.Moba.Services
                 .WithSkillDiagnostic(evt.Slot, (int)evt.Phase, evt.TargetActorId,
                     in runtimeHandle);
             return true;
+        }
+
+        /// <summary>
+        /// 网络处理器和隔离预测世界共用的类型化执行入口；调用方先验证输入结构及角色生命周期。
+        /// 来源身份保留逐命令序号和实际执行 Tick，不产生网络发送或权威终结证明。
+        /// </summary>
+        internal static MobaSkillInputHandleResult ApplyInput(SkillCastCoordinator skills, int actorId,
+            int entityVersion, int tick, in SkillInputEvent input, long diagnosticCommandId = 0)
+        {
+            var identity = input.InputSequence > 0 && entityVersion > 0
+                ? new MobaSummonInputIdentity(actorId, entityVersion, input.InputSequence, tick)
+                : default;
+            return skills.TryHandleInputResult(actorId, in input, diagnosticCommandId, in identity);
         }
 
         private static bool ResolveDuplicate(PlayerInputCommand command, int actorId, bool accepted, out MobaInputCommandResult result)

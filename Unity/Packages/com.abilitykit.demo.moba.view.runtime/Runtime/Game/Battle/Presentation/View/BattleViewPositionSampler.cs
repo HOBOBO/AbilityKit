@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using AbilityKit.Demo.Moba.View.Abstractions.Battle.View;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.Game.Battle.Entity;
@@ -17,11 +18,14 @@ namespace AbilityKit.Game.Flow
 
         public void SampleEntity(in EC.IEntity entity, in Vector3 pos, in Vector3 forward, IBattleRuntimeContext ctx)
         {
+            if (BattleViewInterpolationClock.TryGetSettledPose(ctx, out _) &&
+                _handles.TryGet(entity.Id, out var handle) && handle.HasPendingPos) return;
+
             var sampleTime = ResolveSampleTime(ctx);
             SampleEntity(entity, in pos, in forward, sampleTime);
         }
 
-        public void SampleAliveEntityPositions(IBattleEntityContext ctx, double sampleTime)
+        public void SampleAliveEntityPositions(IBattleEntityContext ctx, double sampleTime, HashSet<int> corrections = null)
         {
             if (ctx?.EntityWorld == null) return;
  
@@ -29,6 +33,14 @@ namespace AbilityKit.Game.Flow
             {
                 if (!entity.TryGetRef(out BattleNetIdComponent netIdComp) || netIdComp == null) return;
                 if (!entity.TryGetRef(out BattleTransformComponent transform) || transform == null) return;
+
+                if (corrections?.Contains(netIdComp.NetId.Value) == true)
+                {
+                    var handle = _handles.GetOrCreate(entity.Id);
+                    handle.Pos.Clear();
+                    handle.HasLastSampledPos = false;
+                    handle.SettledCorrectionPending = true;
+                }
 
                 SampleEntity(entity, in transform.Position, in transform.Forward, sampleTime);
             });
@@ -95,7 +107,9 @@ namespace AbilityKit.Game.Flow
         {
             if (ctx == null) return 0d;
 
-            return BattleViewSampleTimeResolver.Resolve(ctx.LastFrame, ctx.Plan.World.TickRate);
+            var frame = BattleViewInterpolationClock.TryGetSettledPose(ctx, out var presentation)
+                ? presentation.SettledPoseFrame : ctx.LastFrame;
+            return BattleViewSampleTimeResolver.Resolve(frame, ctx.Plan.World.TickRate);
         }
     }
 }

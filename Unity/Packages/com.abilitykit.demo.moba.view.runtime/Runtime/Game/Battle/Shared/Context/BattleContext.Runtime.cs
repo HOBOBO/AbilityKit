@@ -79,6 +79,7 @@ namespace AbilityKit.Game.Flow
         {
             SettledFrames?.Dispose();
             SettledFrames = null;
+            _presentation.ClearSettledPose();
             Session = null;
             TriggerViewEventSource = null;
             RuntimeWorld = null;

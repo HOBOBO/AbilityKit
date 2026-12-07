@@ -1679,6 +1679,31 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsFalse(module.BufferOptions.Has(ClientPredictionDriverBufferFeatures.AuthoritativeStateHashHistory));
         }
 
+        [TestCase(30, false, true, 30)]
+        [TestCase(30, true, true, 30)]
+        [TestCase(60, true, true, 60)]
+        [TestCase(31, true, true, 31)]
+        [TestCase(30, true, false, 0)]
+        [TestCase(30, false, false, 0)]
+        public void RemoteDrivenRuntimeModuleFactory_DefaultPredictionCapsAtOneSecondWithoutForcingTheWindow(
+            int tickRate, bool useSettledFrames, bool enablePrediction, int expectedFrames)
+        {
+            var plan = BattleStartPlanBuilder.ForWorld("1001", "battle", "client_1", "7", tickRate, 0).Build();
+            var options = new RemoteDrivenWorldRuntimeFactoryOptions(
+                plan, 1f / tickRate, inputDelayFrames: 0, enableClientPrediction: enablePrediction,
+                resolveRemoteInputs: null, resolveLocalInputs: null, resolveIdealFrameLimit: null,
+                buildRollbackRegistry: null, buildComputeHash: null,
+                resolveSettledFrames: useSettledFrames ? _ => null : null);
+
+            var module = (ClientPredictionDriverModule)typeof(RemoteDrivenRuntimeModuleFactory)
+                .GetMethod("CreatePredictionModule",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, new object[] { options });
+
+            Assert.That(module.MaxPredictionAheadFrames, Is.EqualTo(expectedFrames));
+            Assert.That(module.MinPredictionWindow, Is.EqualTo(enablePrediction ? useSettledFrames ? 4 : 1 : 0));
+        }
+
         [Test]
         public void RemoteDrivenWorldTickDriver_UsesActualPredictionFrameWhenLoopCounterIsAhead()
         {

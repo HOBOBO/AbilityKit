@@ -28,6 +28,7 @@ using AbilityKit.Orleans.Contracts.FrameSync;
 using GatewayNetworking = Gateway::AbilityKit.Orleans.Gateway.Networking;
 
 var tcpPort = ParseIntArgument(args, "--tcp-port", 41101, 1, 65535);
+var kcpPort = ParseIntArgument(args, "--battle-kcp-port", 0, 0, 65535);
 var hostOnly = HasArgument(args, "--host-only");
 var clientOnly = HasArgument(args, "--client-only");
 var probeFrameCommit = HasArgument(args, "--probe-frame-commit");
@@ -61,6 +62,8 @@ var hostTimeoutSeconds = ParseIntArgument(args, "--host-timeout-seconds", 180, 1
 var effectivePredictionSeconds = predictionScenario?.PredictionDurationSeconds(predictionSeconds) ?? predictionSeconds;
 if (predictionProbe) hostTimeoutSeconds = Math.Max(hostTimeoutSeconds, effectivePredictionSeconds + 90);
 var syncTemplateId = ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId);
+if (kcpPort != 0 && (syncTemplateId != MobaSmokeConstants.SettledSyncTemplateId || predictionProbe || predictionScenario != null))
+    throw new ArgumentException("KCP 战斗验收只支持标准结算帧同步场景。");
 var networkCondition = new MobaSmokeNetworkOptions(
     ParseIntArgument(args, "--receive-latency-ms", 0, 0, 60000),
     ParseIntArgument(args, "--jitter-ms", 0, 0, 60000),
@@ -75,8 +78,9 @@ if (clientOnly)
     try
     {
         Console.WriteLine($"MOBA_SMOKE_CLIENT_ONLY connecting to {MobaSmokeConstants.HostAddress}:{connectPort} syncTemplate={syncTemplateId}");
-        var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, connectPort, TimeSpan.FromSeconds(effectivePredictionSeconds + 60), syncTemplateId,
-            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario);
+        /* 多轮候选重建同样受显式宿主预算约束，避免脚本预算被固定短超时覆盖。 */
+        var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, connectPort, TimeSpan.FromSeconds(hostTimeoutSeconds), syncTemplateId,
+            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario, kcpPort: kcpPort);
         Console.WriteLine(
             $"MOBA_SMOKE_PASSED RoomId={result.RoomId} NumericRoomId={result.NumericRoomId} " +
             $"BattleId={result.BattleId} WorldId={result.WorldId} Phase={result.Phase} " +
@@ -94,6 +98,9 @@ builder.Services.AddAbilityKitServerOptions(builder.Configuration);
 builder.Services.AddStateSyncObserverOptions(builder.Configuration);
 builder.Services.AddBattleInputSecurityOptions(builder.Configuration);
 builder.Logging.AddAbilityKitServerLogging(builder.Configuration, "AbilityKit.Orleans.MobaSmoke");
+/* 受控预测探针保留准入拒绝原因，用于区分恢复缺口与未采到活动窗口。 */
+if (predictionScenario != null)
+    builder.Logging.AddFilter("AbilityKit.Orleans.Grains.Battle.BattleLogicHostGrain", LogLevel.Debug);
 
 var storageOptions = builder.Configuration.GetAbilityKitStorageOptions();
 builder.Services.AddAbilityKitGrainStateStorage(
@@ -109,6 +116,16 @@ builder.Services.AddSingleton<ServerBattleWorldManager>(sp =>
         sp.GetRequiredService<ILogger<ServerBattleWorldManager>>(),
         sp.GetRequiredService<ServerGameplayModuleCatalog>()));
 builder.Services.AddShooterSmokeGateway(tcpPort);
+if (kcpPort != 0)
+{
+    builder.Services.Configure<GatewayNetworking.KcpGatewayOptions>(options =>
+    {
+        options.Enabled = true;
+        options.Port = kcpPort;
+    });
+    builder.Services.AddSingleton<GatewayNetworking.KcpGatewayHostedService>();
+    builder.Services.AddHostedService(provider => provider.GetRequiredService<GatewayNetworking.KcpGatewayHostedService>());
+}
 builder.UseAbilityKitLocalOrleansSilo();
 
 using var host = builder.Build();
@@ -133,6 +150,12 @@ try
     var transport = host.Services.GetRequiredService<GatewayNetworking.TcpTransportServer>();
     transportTask = transport.StartAsync(transportCancellation.Token);
     await WaitForTcpAsync(MobaSmokeConstants.HostAddress, tcpPort, TimeSpan.FromSeconds(10));
+    if (kcpPort != 0)
+    {
+        using var listenTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var kcp = host.Services.GetRequiredService<GatewayNetworking.KcpGatewayHostedService>();
+        while (kcp.BoundEndpoint == null) await Task.Delay(20, listenTimeout.Token);
+    }
 
     if (hostOnly)
     {
@@ -146,7 +169,7 @@ try
     {
         var cluster = host.Services.GetRequiredService<Orleans.IClusterClient>();
         var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, tcpPort, TimeSpan.FromSeconds(60), syncTemplateId, cluster,
-            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario);
+            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario, kcpPort: kcpPort);
         if (syncTemplateId == MobaSmokeConstants.DefaultSyncTemplateId)
         {
             var frames = cluster.GetGrain<IBattleFrameSyncGrain>(result.NumericRoomId.ToString());
@@ -196,7 +219,7 @@ finally
 static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeSpan timeout, string syncTemplateId,
     Orleans.IClusterClient? cluster = null, bool probeFixedBaseline = false,
     string predictionEvidenceRoot = "", string networkControl = "", int predictionSeconds = 4, bool predictionSkills = false, int predictionPeerSkillSlot = 1,
-    MobaSmokeNetworkOptions networkCondition = default, MobaPredictionScenario? predictionScenario = null)
+    MobaSmokeNetworkOptions networkCondition = default, MobaPredictionScenario? predictionScenario = null, int kcpPort = 0)
 {
     using var timeoutCts = new CancellationTokenSource(timeout);
     if (predictionScenario != null)
@@ -254,8 +277,9 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
 
     var ownerPlayerId = ResolvePlayerId(final.Snapshot, heroId: 1001);
     var memberPlayerId = ResolvePlayerId(final.Snapshot, heroId: 1002);
-    using var ownerBattle = new MobaSmokeClient("owner-battle", host, port, syncTemplateId, networkCondition);
-    using var memberBattle = new MobaSmokeClient("member-battle", host, port, syncTemplateId, networkCondition);
+    var battlePort = kcpPort == 0 ? port : kcpPort;
+    using var ownerBattle = new MobaSmokeClient("owner-battle", host, battlePort, syncTemplateId, networkCondition, useKcp: kcpPort != 0);
+    using var memberBattle = new MobaSmokeClient("member-battle", host, battlePort, syncTemplateId, networkCondition, useKcp: kcpPort != 0);
     await ownerBattle.BindSessionAsync(owner.SessionToken, timeoutCts.Token);
     await memberBattle.BindSessionAsync(member.SessionToken, timeoutCts.Token);
 
@@ -291,7 +315,7 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
                 $"预期载荷字节数={input.InputPayload.Length}，结算命令=[{DescribeSettledCommands(ownerRecord)}]。");
         }
 
-        using var reconnected = new MobaSmokeClient("v2-reconnect", host, port, syncTemplateId, networkCondition);
+        using var reconnected = new MobaSmokeClient("v2-reconnect", host, battlePort, syncTemplateId, networkCondition, useKcp: kcpPort != 0);
         await reconnected.BindSessionAsync(owner.SessionToken, token);
         await ExpectVersionRejection(() => reconnected.SubmitSettledInputAsync(oldInput, token));
         var rebound = await reconnected.SubscribeSettledAsync(roomId, worldId, battleId, false, token);
@@ -715,10 +739,10 @@ internal sealed class MobaSmokeClient : IDisposable
     public string SessionToken => _sessionToken;
 
     public MobaSmokeClient(string name, string host, int port, string syncTemplateId,
-        MobaSmokeNetworkOptions networkCondition = default)
+        MobaSmokeNetworkOptions networkCondition = default, bool useKcp = false)
     {
         _syncTemplateId = syncTemplateId;
-        _network = new MobaSmokeConnection(host, port, networkCondition);
+        _network = new MobaSmokeConnection(host, port, networkCondition, useKcp);
         _connection = _network.Connection;
         /*
          * TCP 网关为每份响应包装四字节状态信封。反序列化房间载荷前先解码信封，使错误响应正常呈现，避免被解释为默认 MemoryPack 值。
@@ -845,6 +869,7 @@ internal sealed class MobaSmokeClient : IDisposable
     internal async Task SubscribeSkillRecoveryAsync(string battleId, string roomId, ulong worldId, uint playerId,
         Guid inputGeneration, CancellationToken token)
     {
+        await NegotiateMobaCatalogAsync(token);
         var response = await SendAsync<WireSubscribeScopedStateSyncReq, RoomSubscribeStateSyncRes>(
             RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery, new WireSubscribeScopedStateSyncReq
             {
@@ -856,6 +881,38 @@ internal sealed class MobaSmokeClient : IDisposable
         StateInputGeneration = inputGeneration;
         _stateWorldId = worldId;
         _statePlayerId = playerId;
+    }
+
+    private async Task NegotiateMobaCatalogAsync(CancellationToken token)
+    {
+        var local = AbilityKit.Protocol.Generated.BuiltInProtocolCatalogs.All;
+        var bytes = AbilityKit.Protocol.Catalog.ProtocolCatalogAdvertisementCodec.Encode(
+            AbilityKit.Protocol.Catalog.ProtocolCatalogAdvertisement.FromCatalogs(local));
+        var response = await _network.SendAsync(_requests, 1, new ArraySegment<byte>(bytes), token);
+        if (!AbilityKit.Protocol.Catalog.ProtocolCatalogAdvertisementCodec.TryDecode(response, out var remote, out var error) ||
+            !AbilityKit.Protocol.Generated.BuiltInProtocolCatalogs.CreateRegistry().TryNegotiateAdvertisement(remote!, out var result) ||
+            !result!.Catalogs.TryGetValue("abilitykit.moba.battle", out var moba) ||
+            !moba.SelectedSchemaVersions.TryGetValue("skill-recovery-execution-movement.push", out var selected) || selected != 4)
+            throw new InvalidOperationException("Moba v4 catalog negotiation failed: " + error);
+    }
+
+    internal async Task<WireSubmitBattleInputRes> SubmitStateBatchAsync(string battleId, string roomId, ulong worldId,
+        uint playerId, int actorId, int entityVersion, int tick, AbilityKit.Protocol.Moba.MobaStateSyncBatchCommand[] commands,
+        CancellationToken token, bool retry = false)
+    {
+        var value = new AbilityKit.Protocol.Moba.MobaStateSyncInputBatchRequest {
+            SessionToken = _sessionToken, BattleId = battleId, RoomId = roomId, WorldId = worldId, PlayerId = playerId,
+            InputGeneration = StateInputGeneration, ActorId = actorId, EntityVersion = entityVersion, RequestedTick = tick,
+            Commands = commands
+        };
+        var bytes = AbilityKit.Protocol.Moba.MobaStateSyncInputBatchCodec.Encode(in value);
+        if (!retry && Interlocked.Add(ref _nextCommandSequence, commands.Length) != commands[^1].Sequence)
+            throw new InvalidOperationException("Batch input sequence allocation diverged.");
+        var response = await _network.SendAsync(_requests, AbilityKit.Protocol.Moba.MobaStateSyncInputBatchCodec.OpCode,
+            new ArraySegment<byte>(bytes), token);
+        var result = MemoryPack.MemoryPackSerializer.Deserialize<AbilityKit.Protocol.Moba.MobaStateSyncInputBatchResponse>(response);
+        return new WireSubmitBattleInputRes { Success = result.Admitted, AcceptedFrame = result.AdmissionTick,
+            CurrentFrame = result.ServerTick, Status = result.Status, Message = result.Status };
     }
 
     internal Task<WireSubmitBattleInputRes> SubmitScopedInputAsync(string battleId, ulong worldId, uint playerId,

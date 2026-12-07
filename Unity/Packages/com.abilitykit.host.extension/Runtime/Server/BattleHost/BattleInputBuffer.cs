@@ -23,6 +23,11 @@ namespace AbilityKit.Ability.Host.Extensions.Server.BattleHost
 
         bool Enqueue(int frame, TInput input);
 
+        /// <summary>
+        /// 全量复制后原子追加同帧输入，拒绝时不创建帧或写入部分命令。
+        /// </summary>
+        bool EnqueueBatch(int frame, IReadOnlyList<TInput> inputs);
+
         BattleInputDrainResult<TInput> Drain(int frame);
 
         void ClearFrame(int frame);
@@ -74,6 +79,26 @@ namespace AbilityKit.Ability.Host.Extensions.Server.BattleHost
             }
 
             list.Add(input);
+            return true;
+        }
+
+        /// <summary>
+        /// 在容量检查及输入复制成功后一次追加，保持原数组次序。
+        /// </summary>
+        public bool EnqueueBatch(int frame, IReadOnlyList<TInput> inputs)
+        {
+            if (frame < 0 || inputs == null || inputs.Count == 0 ||
+                !_inputsByFrame.ContainsKey(frame) && _inputsByFrame.Count >= _maxPendingFrames) return false;
+            var copy = new TInput[inputs.Count];
+            for (var index = 0; index < copy.Length; index++) copy[index] = inputs[index];
+            if (_inputsByFrame.TryGetValue(frame, out var previous))
+            {
+                var combined = new List<TInput>(previous.Count + copy.Length);
+                combined.AddRange(previous);
+                combined.AddRange(copy);
+                _inputsByFrame[frame] = combined;
+            }
+            else _inputsByFrame.Add(frame, new List<TInput>(copy));
             return true;
         }
 

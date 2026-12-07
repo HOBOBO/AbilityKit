@@ -292,7 +292,7 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.That(GatewayFrameTimingHelper.ResolveIdealFrameLimit(in unsynchronized, now, 30), Is.Zero);
         }
 
-        [TestCase(BattleSyncMode.Lockstep, true, true, 6)]
+        [TestCase(BattleSyncMode.Lockstep, true, true, 30)]
         [TestCase(BattleSyncMode.Lockstep, true, false, 0)]
         [TestCase(BattleSyncMode.Lockstep, false, true, 0)]
         [TestCase(BattleSyncMode.SnapshotAuthority, true, true, 0)]

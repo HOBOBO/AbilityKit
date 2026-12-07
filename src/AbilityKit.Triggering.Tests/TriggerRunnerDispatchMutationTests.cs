@@ -11,6 +11,35 @@ public sealed class TriggerRunnerDispatchMutationTests
     private static readonly EventKey<bool> Event = new(9183);
 
     [Fact]
+    public void Registration_snapshot_keeps_individual_handles_and_dispatch_order()
+    {
+        var bus = new EventBus();
+        var runner = CreateRunner(bus);
+        var calls = 0;
+        var trigger = Trigger(_ => calls++);
+        using var first = runner.Register(Event, trigger, phase: 1);
+        using var second = runner.Register(Event, trigger, phase: 0, priority: 10);
+        Assert.True(TriggerRunner<object>.TryGetRegistrationOrder(first, out var firstOrder));
+        Assert.True(TriggerRunner<object>.TryGetRegistrationOrder(second, out var secondOrder));
+
+        var rows = new List<TriggerRunner<object>.ActiveRegistration>();
+        runner.CopyActiveRegistrations(rows);
+        Assert.Equal(new[] { secondOrder, firstOrder }, rows.Select(row => row.Order));
+        Assert.All(rows, row => Assert.Equal(Event.IntId, row.EventId));
+        Assert.Equal(0, calls);
+        var revision = runner.RegistrationRevision;
+
+        second.Dispose();
+        second.Dispose();
+        runner.CopyActiveRegistrations(rows);
+        Assert.Equal(firstOrder, Assert.Single(rows).Order);
+        Assert.False(TriggerRunner<object>.TryGetRegistrationOrder(second, out _));
+        Assert.Equal(revision + 1, runner.RegistrationRevision);
+        bus.Publish(Event, false);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void Self_disposal_does_not_skip_the_next_rule()
     {
         var bus = new EventBus();
@@ -207,6 +236,22 @@ public sealed class TriggerRunnerDispatchMutationTests
         bus.Publish(otherKey, true);
         bus.Publish(otherType, 7);
         Assert.Equal(new[] { "first", "second", "other", "int:7" }, calls);
+    }
+
+    [Fact]
+    public void Active_registration_snapshot_preserves_string_and_integer_key_kinds()
+    {
+        var runner = CreateRunner(new EventBus());
+        var trigger = Trigger(_ => { });
+        using var number = runner.Register(new EventKey<bool>(0), trigger);
+        using var text = runner.Register(new EventKey<bool>(string.Empty), trigger);
+
+        var rows = new List<TriggerRunner<object>.ActiveRegistration>();
+        runner.CopyActiveRegistrations(rows);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, row => row.IsIntegerEvent && row.EventId == 0 && row.StringEventId == null);
+        Assert.Contains(rows, row => !row.IsIntegerEvent && row.StringEventId == string.Empty);
     }
 
     private static TriggerRunner<object> CreateRunner(EventBus bus) => new(bus, new FunctionRegistry(), new ActionRegistry());

@@ -232,8 +232,30 @@ namespace AbilityKit.Demo.Moba.Rollback
             else if (node.CreatedFrame <= frame.Value || node.ContextId < target.Execution.NextContextId)
                 throw new InvalidOperationException("Extra Motion source has no target identity or post-checkpoint birth proof.");
             var handle = source.SkillRuntimeHandle;
-            if (handle.IsValid && (!_skills.TryGet(in handle, out var runtime) || runtime.RootContextId != source.RootContextId))
-                throw new InvalidOperationException("Extra Motion refers to a missing or different-generation Cast runtime.");
+            if (handle.IsValid)
+            {
+                if (_skills.TryGet(handle.RuntimeId, out var runtime))
+                {
+                    if (runtime.Generation != handle.Generation || runtime.RootContextId != handle.RootContextId ||
+                        runtime.RootContextId != source.RootContextId)
+                        throw new InvalidOperationException("Extra Motion refers to a different-generation Cast runtime.");
+                }
+                else
+                {
+                    /*
+                     * 无 retain 的短 Cast 可先于其 Motion 正常结束。来源句柄是出生时的历史身份，
+                     * 不能据此要求 Cast 仍存活；只在已结束的同源根及当前分配器均能证明时撤下。
+                     * 当前仍存在同 ID 的其它代、未结束根或外来句柄继续在零导入预检拒绝。
+                     */
+                    var current = _skills.CaptureRollbackSnapshot();
+                    if (handle.RootContextId != source.RootContextId || handle.RuntimeId >= current.NextRuntimeId ||
+                        handle.Generation >= current.NextGeneration ||
+                        !_skills.ExecutionContextRegistry.TryGet(handle.RootContextId, out var root) ||
+                        root.Kind != MobaExecutionKind.SkillCast || !root.IsEnded ||
+                        root.SourceActorId != source.SourceActorId || root.CreatedFrame > motion.BornFrame)
+                        throw new InvalidOperationException("Extra Motion has no completed historical Cast proof.");
+                }
+            }
         }
 
         private static Dictionary<(string, long, string, int), MobaContinuousRuntimeBase> Index(IReadOnlyList<IContinuous> instances)

@@ -12,6 +12,7 @@ namespace AbilityKit.Game.Flow
     internal static class RemoteDrivenRuntimeModuleFactory
     {
         internal const int PredictionRollbackHistoryFrames = 600;
+        private const int DefaultPredictionAheadMilliseconds = 1000;
 
         public static HostRuntimeModuleHost Create(RemoteDrivenWorldRuntimeFactoryOptions options)
         {
@@ -31,13 +32,16 @@ namespace AbilityKit.Game.Flow
                     resolveLocalInputs: options.EnableClientPrediction ? options.ResolveLocalInputs : _ => null,
                     resolveIdealFrameLimit: options.ResolveIdealFrameLimit,
                     inputDelayFrames: options.InputDelayFrames,
-                    maxPredictionAheadFrames: options.EnableClientPrediction ? 30 : 0,
+                    maxPredictionAheadFrames: options.EnableClientPrediction ? ResolveDefaultPredictionAheadFrames(options.Plan) : 0,
                     minPredictionWindow: options.EnableClientPrediction ? 4 : 0,
                     enableRollback: true,
                     rollbackHistoryFrames: PredictionRollbackHistoryFrames,
                     rollbackCaptureEveryNFrames: 1,
                     buildRollbackRegistry: options.BuildRollbackRegistry,
-                    resolveSettledFrames: options.ResolveSettledFrames);
+                    resolveSettledFrames: options.ResolveSettledFrames)
+                {
+                    ResolvePredictionWindowFloor = options.ResolvePredictionWindowFloor
+                };
 
             return options.EnableClientPrediction
                 ? CreateClientPredictionModule(options)
@@ -51,7 +55,7 @@ namespace AbilityKit.Game.Flow
                 resolveLocalInputs: options.ResolveLocalInputs,
                 resolveIdealFrameLimit: options.ResolveIdealFrameLimit,
                 inputDelayFrames: options.InputDelayFrames,
-                maxPredictionAheadFrames: 30,
+                maxPredictionAheadFrames: ResolveDefaultPredictionAheadFrames(options.Plan),
                 minPredictionWindow: 1,
                 backlogEwmaAlpha: 0.20f,
                 enableRollback: true,
@@ -61,6 +65,9 @@ namespace AbilityKit.Game.Flow
                 buildComputeHash: options.BuildComputeHash,
                 bufferOptions: options.PredictionBufferOptions);
         }
+
+        private static int ResolveDefaultPredictionAheadFrames(BattleStartPlan plan) =>
+            (int)((long)plan.World.TickRate * DefaultPredictionAheadMilliseconds / 1000);
 
         private static ClientPredictionDriverModule CreateRemoteOnlyModule(RemoteDrivenWorldRuntimeFactoryOptions options)
         {

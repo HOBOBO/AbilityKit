@@ -257,7 +257,11 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
             {
                 if (_summons.ExecuteRequestedDespawn(actorId, ToSummonReason(request.Reason)))
                 {
-                    if (!retainExpired) ReleaseActorBlackboard(actorId);
+                    /*
+                     * 到期保留的是供回滚重绑的壳体，不是活跃 Actor 的黑板。
+                     * 回退到到期前时，由既有的黑板成员快照恢复其内容。
+                     */
+                    ReleaseActorBlackboard(actorId);
                     return;
                 }
             }

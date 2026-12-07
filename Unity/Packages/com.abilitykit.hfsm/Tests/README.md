@@ -6,6 +6,7 @@
 
 - `ActionStateMachineTests.cs`：动作状态机及行为执行测试。
 - `GraphIntegrityTests.cs`：图资产完整性及条件求值测试。
+- `GraphAuthoringTests.cs`：分层排版、Undo、导航和镜头恢复、总览数据及小地图坐标映射。
 - `LegacyGraphImporterTests.cs`：旧版图导入器测试。
 - `DefinitionExporterTests.cs`：定义导出器测试。
 - `DiagnosticsTests.cs`：编辑器诊断测试。

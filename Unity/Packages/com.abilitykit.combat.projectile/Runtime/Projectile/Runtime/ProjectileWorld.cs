@@ -205,6 +205,13 @@ namespace AbilityKit.Combat.Projectile
             return proj.Id;
         }
 
+        internal void CopyStageStates(List<ProjectileStageState> destination)
+        {
+            destination.Clear();
+            foreach (var projectile in _active)
+                if (projectile != null) destination.Add(new ProjectileStageState(projectile));
+        }
+
         public bool TryGetRuntimeState(ProjectileId id, out ProjectileRuntimeState state)
         {
             var projectile = Find(id);

@@ -283,7 +283,6 @@ public sealed class TcpTransportServer : IGatewayTransportServer
             TaskScheduler.Default);
     }
 
-    private static long _nextConnectionId;
-    private static long GenerateConnectionId() => Interlocked.Increment(ref _nextConnectionId);
+    private static long GenerateConnectionId() => GatewayConnectionIds.Next();
 }
 

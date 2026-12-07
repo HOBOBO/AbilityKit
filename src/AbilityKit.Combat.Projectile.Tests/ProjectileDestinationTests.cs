@@ -20,6 +20,9 @@ public sealed class ProjectileDestinationTests
             .WithSpawnFrame(1).WithLifetimeFrames(3).WithPatternSlot(0, 1)
             .WithHitPolicyParam(-1).WithTrackingArc(0).WithTrackingArcHeightPerUnit(0);
         var id = world.Spawn(spawn);
+        var stageStates = new List<ProjectileStageState>();
+        world.CopyStageStates(stageStates);
+        Assert.True(Assert.Single(stageStates).AwaitsArrival);
         var before = world.ExportRollback(default);
         var arrivals = new List<ProjectileArrivalEvent>();
         var exits = new List<ProjectileExitEvent>();
@@ -29,6 +32,11 @@ public sealed class ProjectileDestinationTests
         Assert.True(world.TryGetRuntimeState(id, out var state));
         Assert.True(state.HasArrived);
         Assert.True(state.IsSuspended);
+        world.CopyStageStates(stageStates);
+        var parked = Assert.Single(stageStates);
+        Assert.Equal(id, parked.Id);
+        Assert.True(parked.IsSuspended);
+        Assert.False(parked.AwaitsArrival);
         Assert.InRange(state.Position.X, 10 + distance - .0001f, 10 + distance + .0001f);
         Assert.Equal(2, state.ArrivedFrame);
         Assert.False(world.ResumeSimulation(id));
@@ -43,11 +51,15 @@ public sealed class ProjectileDestinationTests
         Assert.Equal(state.Position, resumed.Position);
         Assert.Equal(after, restored.ExportRollback(default));
         restored.ImportRollback(default, before);
+        restored.CopyStageStates(stageStates);
+        Assert.True(Assert.Single(stageStates).AwaitsArrival);
         restored.Tick(2, 1f, null, exits, null, arrivals);
         Assert.Single(arrivals);
         Assert.Equal(after, restored.ExportRollback(default));
         Assert.True(restored.Despawn(id, 20, ProjectileExitReason.Manual, out _));
         Assert.Equal(0, restored.ActiveCount);
+        restored.CopyStageStates(stageStates);
+        Assert.Empty(stageStates);
     }
 
     [Fact]

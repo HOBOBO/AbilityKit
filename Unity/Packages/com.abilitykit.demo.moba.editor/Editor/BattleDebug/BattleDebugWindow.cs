@@ -35,6 +35,11 @@ namespace AbilityKit.Game.Editor
         private void OnGUI()
         {
             if (_viewer == null) return;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("触发器分析", EditorStyles.toolbarButton)) BattleAnalysisWindow.OpenLiveTriggers();
+            }
             _viewer.Draw();
             _showSceneOverlay = _viewer.ShowSceneOverlay;
         }

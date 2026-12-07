@@ -1,13 +1,14 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using AbilityKit.HFSM.Graph;
-using AbilityKit.HFSM.Graph.Conditions;
 
 namespace AbilityKit.HFSM.Editor
 {
     /// <summary>
-    /// Layer that renders and handles transition edges between states.
+    /// 绘制并选择当前状态机的转换及其触发条件摘要。
     /// </summary>
     public class GraphTransitionLayer : GraphLayer
     {
@@ -16,436 +17,257 @@ namespace AbilityKit.HFSM.Editor
         public static readonly Color PreviewColor = new Color(0.6f, 1f, 0.6f);
         public static readonly Color AnyStateColor = new Color(1f, 0.8f, 0.2f);
 
-        private const float LineWidth = 3f;
-        private const float ArrowSize = 12f;
-        private const float HitTestWidth = 15f;
-        private const float ConditionLabelOffset = 8f;
-        private const float BidirectionalOffset = 15f;
-
-        // 条件标签背景贴图：缓存复用，避免每帧 new Texture2D 造成泄漏。
-        private static Texture2D s_LabelBackground;
-
-        // Cache for edge grouping (source-target pairs)
-        private System.Collections.Generic.Dictionary<string, int> _edgeIndexCache = new System.Collections.Generic.Dictionary<string, int>();
+        private const float LaneGap = 36f;
+        private const float HitRadius = 8f;
+        private const int CurveSegments = 16;
+        private readonly List<(TransitionEdge edge, Rect rect)> _labels = new();
+        private GUIStyle _labelStyle;
 
         public GraphTransitionLayer(EditorWindow editorWindow) : base(editorWindow)
         {
         }
 
+        /// <summary>
+        /// 绘制转换路径；缩小时收起非选中标签，避免覆盖节点与其他标签。
+        /// </summary>
         public override void OnGUI(Rect rect)
         {
             base.OnGUI(rect);
+            if (Event.current.type != EventType.Repaint) return;
+            _labels.Clear();
+            if (Context.GraphAsset == null) return;
 
-            if (Event.current.type != EventType.Repaint)
-                return;
+            var routes = BuildRoutes();
+            var selected = Context.SelectedEdge;
+            foreach (var route in routes)
+                DrawPath(route.points, route.edge == selected ? SelectedColor : DefaultColor);
 
-            if (Context.GraphAsset == null)
-                return;
-
-            // Build edge index cache for bidirectional edge detection
-            BuildEdgeIndexCache();
-
-            // Draw all transitions
-            foreach (var edge in Context.CurrentTransitions)
-            {
-                DrawTransition(edge);
-            }
-
-            // Draw preview transition
             if (Context.IsPreviewTransition && Context.TransitionSourceNode != null)
             {
-                DrawPreviewTransition();
+                var source = Context.TransitionSourceNode;
+                var target = Context.TransitionTargetNode;
+                var end = target == null ? ScreenPosToContent(Event.current.mousePosition) : Boundary(target, Center(source));
+                DrawPath(new[] { ContentPosToScreen(Boundary(source, end)), ContentPosToScreen(end) }, PreviewColor);
             }
-        }
 
-        private void BuildEdgeIndexCache()
-        {
-            _edgeIndexCache.Clear();
-            foreach (var edge in Context.CurrentTransitions)
+            var nodeRects = Context.CurrentChildNodes.Select(node =>
+                new Rect(ContentPosToScreen(node.Position), node.Size * Context.ZoomFactor)).ToArray();
+            foreach (var route in routes.OrderByDescending(route => route.edge == selected))
             {
-                string key = GetEdgePairKey(edge.SourceNodeId, edge.TargetNodeId);
-                if (!_edgeIndexCache.ContainsKey(key))
-                {
-                    _edgeIndexCache[key] = 0;
-                }
-                else
-                {
-                    _edgeIndexCache[key]++;
-                }
+                bool isSelected = route.edge == selected;
+                if (isSelected || Context.ZoomFactor >= 0.6f)
+                    DrawLabel(route.edge, route.points[route.points.Length / 2], nodeRects, isSelected);
             }
         }
 
-        private string GetEdgePairKey(string sourceId, string targetId)
-        {
-            // Create a normalized key for bidirectional edges
-            if (string.Compare(sourceId, targetId, StringComparison.Ordinal) < 0)
-                return sourceId + "|" + targetId;
-            else
-                return targetId + "|" + sourceId;
-        }
-
-        private bool IsBidirectionalEdge(string sourceId, string targetId)
-        {
-            // Check if there's an edge going the opposite direction
-            foreach (var edge in Context.CurrentTransitions)
-            {
-                if (edge.SourceNodeId == targetId && edge.TargetNodeId == sourceId)
-                    return true;
-            }
-            return false;
-        }
-
-        private int GetEdgeIndexInPair(string sourceId, string targetId)
-        {
-            string key = GetEdgePairKey(sourceId, targetId);
-            if (_edgeIndexCache.TryGetValue(key, out int index))
-                return index;
-            return 0;
-        }
-
+        /// <summary>
+        /// 按可见标签或最近的路径选择转换；右键提供现有删除入口。
+        /// </summary>
         public override void ProcessEvent()
         {
-            HandleTransitionClick();
-            HandleTransitionContextMenu();
-        }
+            var current = Event.current;
+            bool isClick = current.type == EventType.MouseUp && current.button == 0;
+            bool isMenu = current.type == EventType.ContextClick;
+            if ((!isClick && !isMenu) || Context.GraphAsset == null) return;
 
-        private void HandleTransitionClick()
-        {
-            if (Event.current.type != EventType.MouseUp || Event.current.button != 0)
-                return;
-
-            Vector2 mousePos = Event.current.mousePosition;
-
-            foreach (var edge in Context.CurrentTransitions)
+            var edge = FindEdgeAt(current.mousePosition);
+            if (edge == null)
             {
-                if (IsMouseOverTransition(mousePos, edge))
+                if (isClick && Context.SelectedEdge != null)
+                {
+                    Context.ClearSelection();
+                    current.Use();
+                }
+                return;
+            }
+
+            Context.SelectEdge(edge);
+            if (isMenu)
+            {
+                var menu = new GenericMenu();
+                menu.AddItem(new GUIContent("删除"), false, () =>
                 {
                     Context.SelectEdge(edge);
-                    Event.current.Use();
-                    return;
-                }
+                    Context.DeleteSelectedEdge();
+                });
+                menu.ShowAsContext();
             }
-
-            // Clicked on empty space - clear selection
-            if (Context.SelectedEdge != null)
-            {
-                Context.ClearSelection();
-                Event.current.Use();
-            }
+            current.Use();
         }
 
-        private void HandleTransitionContextMenu()
+        private TransitionEdge FindEdgeAt(Vector2 point)
         {
-            if (Event.current.type != EventType.ContextClick)
-                return;
+            foreach (var (edge, rect) in _labels)
+                if (rect.Contains(point) && Context.CurrentTransitions.Contains(edge)) return edge;
 
-            Vector2 mousePos = Event.current.mousePosition;
-
-            foreach (var edge in Context.CurrentTransitions)
+            TransitionEdge nearest = null;
+            float best = HitRadius * HitRadius;
+            foreach (var (edge, points) in BuildRoutes())
             {
-                if (IsMouseOverTransition(mousePos, edge))
+                for (int index = 1; index < points.Length; index++)
                 {
-                    ShowTransitionContextMenu(edge, mousePos);
-                    Event.current.Use();
-                    return;
+                    var start = points[index - 1];
+                    var segment = points[index] - start;
+                    float fraction = segment.sqrMagnitude == 0 ? 0
+                        : Mathf.Clamp01(Vector2.Dot(point - start, segment) / segment.sqrMagnitude);
+                    float distance = (point - start - segment * fraction).sqrMagnitude;
+                    if (distance >= best) continue;
+                    best = distance;
+                    nearest = edge;
                 }
             }
+            return nearest;
         }
 
-        private void ShowTransitionContextMenu(TransitionEdge edge, Vector2 position)
+        private List<(TransitionEdge edge, Vector2[] points)> BuildRoutes()
         {
-            GenericMenu menu = new GenericMenu();
-
-            menu.AddItem(new GUIContent("删除"), false, () =>
+            var routes = new List<(TransitionEdge, Vector2[])>();
+            var groups = Context.CurrentTransitions.GroupBy(edge =>
+                string.CompareOrdinal(edge.SourceNodeId, edge.TargetNodeId) <= 0
+                    ? (edge.SourceNodeId, edge.TargetNodeId) : (edge.TargetNodeId, edge.SourceNodeId));
+            foreach (var group in groups)
             {
-                Context.SelectEdge(edge);
-                Context.DeleteSelectedEdge();
-            });
-
-            menu.ShowAsContext();
-        }
-
-        private bool IsMouseOverTransition(Vector2 mousePos, TransitionEdge edge)
-        {
-            var sourceNode = Context.GraphAsset.GetNodeById(edge.SourceNodeId);
-            var targetNode = Context.GraphAsset.GetNodeById(edge.TargetNodeId);
-
-            if (sourceNode == null || targetNode == null)
-                return false;
-
-            // Calculate edge positions
-            Vector2 start, end;
-            CalculateEdgePositions(sourceNode, targetNode, edge.SourceNodeId, edge.TargetNodeId, out start, out end);
-
-            // Convert to screen coordinates
-            start = ContentPosToScreen(start);
-            end = ContentPosToScreen(end);
-
-            // Check distance to line
-            float distance = DistanceToLine(start, end, mousePos);
-            return distance < HitTestWidth * Context.ZoomFactor;
-        }
-
-        private float DistanceToLine(Vector2 lineStart, Vector2 lineEnd, Vector2 point)
-        {
-            float dx = lineEnd.x - lineStart.x;
-            float dy = lineEnd.y - lineStart.y;
-
-            if (Mathf.Approximately(dx, 0) && Mathf.Approximately(dy, 0))
-            {
-                return Vector2.Distance(lineStart, point);
+                var edges = group.ToArray();
+                for (int index = 0; index < edges.Length; index++)
+                {
+                    var edge = edges[index];
+                    var source = Context.GraphAsset.GetNodeById(edge.SourceNodeId);
+                    var target = Context.GraphAsset.GetNodeById(edge.TargetNodeId);
+                    if (source == null || target == null) continue;
+                    float lane = (index - (edges.Length - 1) * 0.5f) * LaneGap;
+                    if (string.CompareOrdinal(edge.SourceNodeId, edge.TargetNodeId) > 0) lane = -lane;
+                    routes.Add((edge, BuildRoute(source, target, index, lane)));
+                }
             }
-
-            float t = Mathf.Clamp01(((point.x - lineStart.x) * dx + (point.y - lineStart.y) * dy) / (dx * dx + dy * dy));
-            Vector2 projection = new Vector2(lineStart.x + t * dx, lineStart.y + t * dy);
-            return Vector2.Distance(point, projection);
+            return routes;
         }
 
-        private void DrawTransition(TransitionEdge edge)
+        private Vector2[] BuildRoute(NodeBase source, NodeBase target, int index, float lane)
         {
-            var sourceNode = Context.GraphAsset.GetNodeById(edge.SourceNodeId);
-            var targetNode = Context.GraphAsset.GetNodeById(edge.TargetNodeId);
-
-            if (sourceNode == null || targetNode == null)
-                return;
-
-            bool isSelected = Context.SelectedEdge == edge;
-            Color color = isSelected ? SelectedColor : DefaultColor;
-
-            Vector2 start, end;
-            CalculateEdgePositions(sourceNode, targetNode, edge.SourceNodeId, edge.TargetNodeId, out start, out end);
-
-            DrawArrowLine(start, end, color);
-
-            // Draw condition label if there are conditions
-            if (edge.HasConditions)
+            Vector2 from, to, first, second;
+            if (source == target)
             {
-                // Pass edge info to adjust label position for bidirectional edges
-                bool isBidirectional = IsBidirectionalEdge(edge.SourceNodeId, edge.TargetNodeId);
-                int edgeIndex = GetEdgeIndexInPair(edge.SourceNodeId, edge.TargetNodeId);
-                DrawConditionLabel(start, end, edge, color, isBidirectional, edgeIndex);
-            }
-        }
-
-        private void DrawPreviewTransition()
-        {
-            Vector2 start = GetNodeCenter(Context.TransitionSourceNode);
-            Vector2 end;
-
-            if (Context.TransitionTargetNode != null)
-            {
-                Vector2 targetCenter = GetNodeCenter(Context.TransitionTargetNode);
-                end = GetNodeEdgePoint(Context.TransitionSourceNode, targetCenter);
+                Vector2 top = new Vector2(Center(source).x, source.Position.y);
+                float half = source.Size.x * 0.25f;
+                float reach = 52f + index * LaneGap;
+                from = top + new Vector2(-half, 0);
+                to = top + new Vector2(half, 0);
+                first = from + new Vector2(-reach * 0.5f, -reach);
+                second = to + new Vector2(reach * 0.5f, -reach);
             }
             else
             {
-                end = ScreenPosToContent(Event.current.mousePosition);
+                var direction = (Center(target) - Center(source)).normalized;
+                var offset = new Vector2(-direction.y, direction.x) * lane;
+                from = Boundary(source, Center(target) + offset);
+                to = Boundary(target, Center(source) + offset);
+                first = Vector2.Lerp(from, to, 1f / 3f) + offset;
+                second = Vector2.Lerp(from, to, 2f / 3f) + offset;
             }
 
-            DrawArrowLine(start, end, PreviewColor);
-        }
-
-        private void CalculateEdgePositions(NodeBase source, NodeBase target, string sourceId, string targetId, out Vector2 start, out Vector2 end)
-        {
-            Vector2 sourceCenter = GetNodeCenter(source);
-            Vector2 targetCenter = GetNodeCenter(target);
-
-            // Get base edge points on node boundaries
-            start = GetNodeEdgePoint(source, targetCenter);
-            end = GetNodeEdgePoint(target, sourceCenter);
-
-            // Check if this is a bidirectional edge that needs offset
-            if (IsBidirectionalEdge(sourceId, targetId))
+            var points = new Vector2[CurveSegments + 1];
+            for (int indexOfPoint = 0; indexOfPoint <= CurveSegments; indexOfPoint++)
             {
-                int edgeIndex = GetEdgeIndexInPair(sourceId, targetId);
-                Vector2 direction = (targetCenter - sourceCenter).normalized;
-                Vector2 perpendicular = new Vector2(-direction.y, direction.x);
-
-                // Alternate offset direction based on edge index
-                float offsetMultiplier = (edgeIndex % 2 == 0) ? 1 : -1;
-                Vector2 offset = perpendicular * BidirectionalOffset * offsetMultiplier;
-
-                // Apply offset to both start and end points
-                start += offset;
-                end += offset;
+                float time = (float)indexOfPoint / CurveSegments;
+                float inverse = 1f - time;
+                points[indexOfPoint] = ContentPosToScreen(inverse * inverse * inverse * from +
+                    3f * inverse * inverse * time * first + 3f * inverse * time * time * second + time * time * time * to);
             }
+            return points;
         }
 
-        private Vector2 GetNodeCenter(NodeBase node)
+        private static Vector2 Center(NodeBase node) => node.Position + node.Size * 0.5f;
+
+        private static Vector2 Boundary(NodeBase node, Vector2 toward)
         {
-            return node.Position + node.Size * 0.5f;
+            var center = Center(node);
+            var delta = toward - center;
+            if (delta == Vector2.zero) return center;
+            float scaleX = delta.x == 0 ? float.MaxValue : node.Size.x * 0.5f / Mathf.Abs(delta.x);
+            float scaleY = delta.y == 0 ? float.MaxValue : node.Size.y * 0.5f / Mathf.Abs(delta.y);
+            return center + delta * Mathf.Min(scaleX, scaleY);
         }
 
-        private Vector2 GetNodeEdgePoint(NodeBase node, Vector2 targetPoint)
+        private void DrawPath(Vector2[] points, Color color)
         {
-            Vector2 center = GetNodeCenter(node);
-            Vector2 direction = (targetPoint - center).normalized;
-
-            // Calculate intersection with node rectangle
-            Rect nodeRect = new Rect(node.Position, node.Size);
-
-            // Check which edge the line intersects
-            float scaleX = direction.x != 0 ? (direction.x > 0 ? (nodeRect.xMax - center.x) : (center.x - nodeRect.xMin)) / Mathf.Abs(direction.x) : float.MaxValue;
-            float scaleY = direction.y != 0 ? (direction.y > 0 ? (nodeRect.yMax - center.y) : (center.y - nodeRect.yMin)) / Mathf.Abs(direction.y) : float.MaxValue;
-
-            float scale = Mathf.Min(scaleX, scaleY);
-            return center + direction * scale;
-        }
-
-        private void DrawArrowLine(Vector2 from, Vector2 to, Color color)
-        {
-            from = ContentPosToScreen(from);
-            to = ContentPosToScreen(to);
-
-            // Draw shadow/glow for better visibility
-            Color shadowColor = new Color(0, 0, 0, 0.3f);
-
+            var vertices = Array.ConvertAll(points, point => (Vector3)point);
+            var tip = points[points.Length - 1];
+            var direction = (tip - points[points.Length - 2]).normalized;
+            var arrow = direction * Mathf.Clamp(12 * Context.ZoomFactor, 6, 15);
+            var wing = new Vector2(-arrow.y, arrow.x) * 0.5f;
             Handles.BeginGUI();
-
-            // Draw shadow line
-            Handles.color = shadowColor;
-            Handles.DrawLine(from + new Vector2(1, 1), to + new Vector2(1, 1));
-
-            // Draw main line with thicker width
+            var previous = Handles.color;
             Handles.color = color;
-            Handles.DrawLine(from, to);
-
-            // Draw arrow head as filled triangle
-            Vector2 direction = (to - from).normalized;
-            Vector2 perpendicular = new Vector2(-direction.y, direction.x) * 0.5f;
-            float arrowSize = ArrowSize * Context.ZoomFactor;
-
-            Vector2 arrowBase = to - direction * arrowSize;
-            Vector2 arrowLeft = arrowBase + perpendicular * arrowSize;
-            Vector2 arrowRight = arrowBase - perpendicular * arrowSize;
-
-            // Draw arrow shape
-            Handles.color = color;
-            DrawTriangle(arrowLeft, to, arrowRight);
-
+            Handles.DrawAAPolyLine(2f, vertices);
+            Handles.DrawAAConvexPolygon(tip, tip - arrow + wing, tip - arrow - wing);
+            Handles.color = previous;
             Handles.EndGUI();
         }
 
-        private void DrawTriangle(Vector2 p1, Vector2 p2, Vector3 p3)
+        private void DrawLabel(TransitionEdge edge, Vector2 anchor, Rect[] nodeRects, bool selected)
         {
-            // Use Handles.DrawLine to draw the three edges of the triangle
-            Handles.DrawLine(p1, p2);
-            Handles.DrawLine(p2, new Vector2(p3.x, p3.y));
-            Handles.DrawLine(new Vector2(p3.x, p3.y), p1);
-        }
+            string legacy = DescribeLegacyConditions(edge, compact: true);
+            string next = DescribeNextBindings(edge, compact: true);
+            if (!selected && legacy.Length == 0 && next.Length == 0) return;
 
-        private void DrawConditionLabel(Vector2 from, Vector2 to, TransitionEdge edge, Color lineColor, bool isBidirectional, int edgeIndex)
-        {
-            // Calculate midpoint
-            Vector2 midPoint = Vector2.Lerp(from, to, 0.5f);
-            Vector2 screenMid = ContentPosToScreen(midPoint);
-
-            // Calculate direction for text rotation
-            Vector2 screenFrom = ContentPosToScreen(from);
-            Vector2 screenTo = ContentPosToScreen(to);
-            Vector2 direction = (screenTo - screenFrom).normalized;
-            float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
-
-            // For bidirectional edges, offset label to avoid overlap
-            Vector2 perpendicular = new Vector2(-direction.y, direction.x);
-            float offsetMultiplier = isBidirectional ? (edgeIndex % 2 == 0 ? 1.5f : -1.5f) : 1f;
-            Vector2 labelOffset = perpendicular * ConditionLabelOffset * offsetMultiplier * Context.ZoomFactor;
-
-            // Draw background for label
-            string labelText = GetConditionSummary(edge);
-            GUIStyle labelStyle = new GUIStyle(GUI.skin.box)
+            _labelStyle ??= new GUIStyle(EditorStyles.miniLabel)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 13,
+                clipping = TextClipping.Clip,
                 fontStyle = FontStyle.Bold,
-                normal = { textColor = Color.white, background = LabelBackground() }
+                normal = { textColor = Color.white }
             };
+            string text = string.Join(" · ", new[] { next, legacy }.Where(value => value.Length > 0));
+            if (text.Length == 0) text = "无触发或条件配置";
+            string tooltip = $"Next：{DescribeNextBindings(edge, compact: false)}\n旧图：{DescribeLegacyConditions(edge, compact: false)}";
+            const float height = 18f;
+            float width = Mathf.Min(180f, _labelStyle.CalcSize(new GUIContent(text)).x + 12f);
+            var rect = new Rect(anchor.x - width * 0.5f, anchor.y - height * 0.5f, width, height);
+            if (!ViewBounds.Overlaps(rect) || (!selected &&
+                (_labels.Any(label => label.rect.Overlaps(rect)) || nodeRects.Any(node => node.Overlaps(rect))))) return;
 
-            Vector2 labelSize = labelStyle.CalcSize(new GUIContent(labelText));
-            Vector2 labelCenter = screenMid + labelOffset;
-
-            Rect labelRect = new Rect(
-                labelCenter.x - labelSize.x * 0.5f,
-                labelCenter.y - labelSize.y * 0.5f,
-                labelSize.x,
-                labelSize.y
-            );
-
-            // Draw rotated label text using GUI.matrix
-            DrawRotatedLabel(labelRect, angle, labelText, labelStyle);
+            if (_labelStyle.CalcSize(new GUIContent(text)).x > width - 8f)
+            {
+                int minimum = 0;
+                int maximum = text.Length;
+                while (minimum < maximum)
+                {
+                    int length = (minimum + maximum + 1) / 2;
+                    if (_labelStyle.CalcSize(new GUIContent(text.Substring(0, length) + "…")).x <= width - 8f)
+                        minimum = length;
+                    else maximum = length - 1;
+                }
+                text = text.Substring(0, minimum) + "…";
+            }
+            Color background = selected ? new Color(0.12f, 0.33f, 0.48f) : next.Length > 0
+                ? new Color(0.31f, 0.22f, 0.43f) : new Color(0.13f, 0.26f, 0.26f);
+            EditorGUI.DrawRect(rect, background);
+            GUI.Label(rect, new GUIContent(text, tooltip), _labelStyle);
+            _labels.Add((edge, rect));
         }
 
-        private static string GetConditionSummary(TransitionEdge edge)
+        internal static string DescribeNextBindings(TransitionEdge edge, bool compact)
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(edge.NextTriggerId)) parts.Add("Next 触发：" + edge.NextTriggerId);
+            if (!compact || parts.Count == 0)
+            {
+                if (!string.IsNullOrWhiteSpace(edge.NextConditionKey)) parts.Add("Next 条件：" + edge.NextConditionKey);
+                if (!compact && !string.IsNullOrWhiteSpace(edge.NextActionKey)) parts.Add("Next 动作：" + edge.NextActionKey);
+            }
+            if (!compact && edge.NextMinimumActiveDurationRaw != 0) parts.Add("最短持续时间 raw：" + edge.NextMinimumActiveDurationRaw);
+            return !compact && parts.Count == 0 ? "未配置绑定" : string.Join(" · ", parts);
+        }
+
+        internal static string DescribeLegacyConditions(TransitionEdge edge, bool compact)
         {
             var conditions = edge.Conditions;
-            if (conditions == null || conditions.Count == 0)
-                return "始终";
-            if (conditions.Count > 1)
-                return $"{conditions.Count} 个条件（{(edge.UseAndLogic ? "AND" : "OR")}）";
-
-            var condition = conditions[0];
-            if (condition is ParameterCondition parameter)
-            {
-                if (parameter.ParameterType == ParameterValueType.Bool)
-                    return $"{parameter.ParameterName} = {(parameter.BoolValue ? "真" : "假")}";
-                if (parameter.ParameterType == ParameterValueType.Trigger)
-                    return $"{parameter.ParameterName} 已触发";
-                var value = parameter.ParameterType == ParameterValueType.Float
-                    ? parameter.FloatValue.ToString()
-                    : parameter.IntValue.ToString();
-                return $"{parameter.ParameterName} {GetOperatorSymbol(parameter.Operator)} {value}";
-            }
-            if (condition is TimeElapsedCondition elapsed)
-                return $"时间 {GetOperatorSymbol(elapsed.Operator)} {elapsed.Duration:F2} 秒";
-            if (condition is BehaviorCompleteCondition)
-                return "所有行为均已完成";
-            return condition.GetDescription();
+            if (conditions == null || conditions.Count == 0) return compact ? string.Empty : "无条件";
+            string first = InspectorPanel.GetConditionDescription(conditions[0]);
+            if (conditions.Count == 1) return first;
+            string logic = edge.UseAndLogic ? "AND" : "OR";
+            return compact ? $"{first} {logic} +{conditions.Count - 1}" :
+                string.Join(" " + logic + " ", conditions.Select(InspectorPanel.GetConditionDescription));
         }
-
-        private static string GetOperatorSymbol(CompareOperator value)
-        {
-            switch (value)
-            {
-                case CompareOperator.Equal: return "==";
-                case CompareOperator.NotEqual: return "!=";
-                case CompareOperator.GreaterThan: return ">";
-                case CompareOperator.LessThan: return "<";
-                case CompareOperator.GreaterOrEqual: return ">=";
-                case CompareOperator.LessOrEqual: return "<=";
-                default: return "?";
-            }
-        }
-
-        private static Texture2D LabelBackground()
-        {
-            if (s_LabelBackground == null)
-            {
-                s_LabelBackground = new Texture2D(1, 1);
-                // Use a semi-transparent dark background for better readability with white text
-                s_LabelBackground.SetPixel(0, 0, new Color(0.15f, 0.15f, 0.15f, 0.9f));
-                s_LabelBackground.Apply();
-                s_LabelBackground.hideFlags = HideFlags.HideAndDontSave;
-            }
-
-            return s_LabelBackground;
-        }
-
-        private void DrawRotatedLabel(Rect rect, float angleDegrees, string text, GUIStyle style)
-        {
-            Vector2 pivot = new Vector2(rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f);
-
-            // Save current matrix
-            Matrix4x4 oldMatrix = GUI.matrix;
-
-            // Rotate around pivot
-            GUIUtility.RotateAroundPivot(angleDegrees, pivot);
-
-            // Draw the label at the rect position
-            GUI.Label(rect, text, style);
-
-            // Restore matrix
-            GUI.matrix = oldMatrix;
-        }
-
     }
 }

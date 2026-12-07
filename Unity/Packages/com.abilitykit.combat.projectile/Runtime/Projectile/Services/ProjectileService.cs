@@ -101,6 +101,15 @@ namespace AbilityKit.Combat.Projectile
 
         public bool Despawn(ProjectileId id) => _world.Despawn(id);
 
+        /// <summary>
+        /// 在步进所属线程复制当前活动阶段状态，不消费通知或改变模拟。
+        /// </summary>
+        public void CopyStageStates(List<ProjectileStageState> projectiles, List<AreaStageState> areas)
+        {
+            _world.CopyStageStates(projectiles ?? throw new ArgumentNullException(nameof(projectiles)));
+            _areas.CopyStageStates(areas ?? throw new ArgumentNullException(nameof(areas)));
+        }
+
         public bool TryGetRuntimeState(ProjectileId id, out ProjectileRuntimeState state) =>
             _world.TryGetRuntimeState(id, out state);
 
@@ -120,12 +129,12 @@ namespace AbilityKit.Combat.Projectile
             return true;
         }
 
-        public void Tick(int frame, float fixedDeltaSeconds)
-        {
-            TickSchedules(frame);
-            _areas.Tick(frame, _areaEnterEvents, _areaStayEvents, _areaExitEvents, _areaExpireEvents);
-            _world.Tick(frame, fixedDeltaSeconds, _hitEvents, _exitEvents, _tickEvents, _arrivalEvents);
-        }
+       public void Tick(int frame, float fixedDeltaSeconds)
+       {
+           TickSchedules(frame);
+           _areas.Tick(frame, _areaEnterEvents, _areaStayEvents, _areaExitEvents, _areaExpireEvents);
+           _world.Tick(frame, fixedDeltaSeconds, _hitEvents, _exitEvents, _tickEvents, _arrivalEvents);
+       }
 
         public AreaId SpawnArea(in AreaSpawnParams p, int frame)
         {

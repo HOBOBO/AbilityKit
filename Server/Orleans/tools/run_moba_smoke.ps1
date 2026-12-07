@@ -1,7 +1,8 @@
-param(
+﻿param(
     [switch]$NoBuild,
     [string]$Configuration = 'Debug',
     [int]$TcpPort = 41101,
+    [ValidateRange(0,65535)][int]$BattleKcpPort = 0,
     [int]$SiloPort = ($TcpPort + 200),
     [int]$OrleansGatewayPort = ($TcpPort + 201),
     [int]$SendLatencyMs = 0,
@@ -67,11 +68,21 @@ if (-not (Test-Path -LiteralPath $assembly)) {
     throw "MOBA smoke assembly was not found: $assembly"
 }
 
-Write-Host "Running MOBA two-client TCP Gateway smoke on 127.0.0.1:$TcpPort..." -ForegroundColor Cyan
+if ($BattleKcpPort -ne 0) {
+    $udpProbe = [System.Net.Sockets.UdpClient]::new([System.Net.Sockets.AddressFamily]::InterNetwork)
+    try {
+        $udpProbe.ExclusiveAddressUse = $true
+        $udpProbe.Client.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, $BattleKcpPort))
+    }
+    catch { throw "本地 UDP 端口 $BattleKcpPort 已被占用，请改用其他端口。" }
+    finally { $udpProbe.Dispose() }
+}
+$battleTransport = if ($BattleKcpPort -eq 0) { 'TCP' } else { "KCP (UDP $BattleKcpPort)" }
+Write-Host "运行 MOBA 双客户端验收：大厅 TCP $TcpPort，战斗 $battleTransport。" -ForegroundColor Cyan
 $clientLog = Join-Path $artifactRoot 'moba-smoke.log'
 Push-Location (Split-Path -Parent $project)
 try {
-    & dotnet $assembly --tcp-port $TcpPort `
+    & dotnet $assembly --tcp-port $TcpPort --battle-kcp-port $BattleKcpPort `
         --send-latency-ms $SendLatencyMs --receive-latency-ms $ReceiveLatencyMs --jitter-ms $JitterMs --network-seed $NetworkSeed `
         --AbilityKit:Orleans:SiloPort $SiloPort --AbilityKit:Orleans:GatewayPort $OrleansGatewayPort `
         *> $clientLog
@@ -85,6 +96,7 @@ finally {
 [ordered]@{
     result = 'passed'
     tcpPort = $TcpPort
+    battleKcpPort = $BattleKcpPort
     orleansSiloPort = $SiloPort
     orleansGatewayPort = $OrleansGatewayPort
     sendLatencyMs = $SendLatencyMs

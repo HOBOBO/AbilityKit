@@ -3,11 +3,12 @@ using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Network.Runtime.Conditioning;
 using AbilityKit.Network.Protocol;
+using AbilityKit.Network.Transport.Kcp;
 using System.Text.Json;
 
 /*
- * 本地验收复用正式 TCP 连接及网络模拟中间件。
- * 收包、发包和时钟泵在同一串行区域执行，延迟包排队不阻塞 TCP 读取。
+ * 本地验收复用正式连接及网络模拟中间件。
+ * 收包、发包和时钟泵在同一串行区域执行，延迟包排队不阻塞读取。
  */
 internal readonly record struct MobaSmokeNetworkOptions(int ReceiveLatencyMs, int JitterMs, int SendLatencyMs, int Seed)
 {
@@ -30,10 +31,12 @@ internal sealed class MobaSmokeConnection : IDisposable
     private readonly List<MobaSmokeNetworkOptions> _conditions = new();
     internal ConnectionManager Connection { get; }
 
-    internal MobaSmokeConnection(string host, int port, MobaSmokeNetworkOptions options)
+    internal MobaSmokeConnection(string host, int port, MobaSmokeNetworkOptions options, bool useKcp = false)
     {
         _conditions.Add(options);
-        Connection = new ConnectionManager(() => new TcpTransport(), new ConnectionOptions
+        Connection = new ConnectionManager(useKcp
+            ? () => new KcpTransport(new KcpTransportOptions { SendChunkSize = 16 * 1024 })
+            : () => new TcpTransport(), new ConnectionOptions
         {
             EnableReconnect = false,
             HeartbeatInterval = TimeSpan.Zero

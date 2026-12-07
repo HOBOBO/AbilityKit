@@ -16,9 +16,11 @@ using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Battle;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Network.Runtime.Conditioning;
+using AbilityKit.Network.Runtime.Observability;
 using AbilityKit.Network.Runtime.Sync;
 using AbilityKit.Network.Sdk;
 using AbilityKit.Demo.Common.Rooms;
+using AbilityKit.Protocol.Moba;
 using AbilityKit.World.ECS;
 using NUnit.Framework;
 using UnityEngine;
@@ -106,6 +108,122 @@ namespace AbilityKit.Game.Test.UnitTest
                 () => DefaultBattleSessionTransportFactory.ParseWorldId(
                     new AbilityKit.Ability.World.Abstractions.WorldId("world-a")),
                 Throws.TypeOf<FormatException>());
+        }
+
+        [TestCase(BattleConnectionTransport.TCP, 4000, "TcpTransport")]
+        [TestCase(BattleConnectionTransport.KCP, 41971, "KcpTransport")]
+        public void BattleTransportFactory_UsesSelectedTransportAfterRoomBinding(
+            BattleConnectionTransport selected, int expectedPort, string expectedType)
+        {
+            var config = ScriptableObject.CreateInstance<BattleGatewayConfigSO>();
+            try
+            {
+                Assert.That(config.ResolveFrameTransport(), Is.Null);
+                config.BattleTransport = selected;
+                config.KcpPort = 41971;
+                var selection = config.ResolveFrameTransport();
+                var plan = CreateBoundLockstepPlan(selection);
+
+                Assert.That(plan.Gateway.Port, Is.EqualTo(4000));
+                Assert.That(plan.Gateway.BattleTransport, Is.SameAs(selection));
+                AssertBattleTransport(plan, expectedPort, expectedType, selected.ToString());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(config);
+            }
+        }
+
+        [Test]
+        public void BattleTransportFactory_CustomProfileOverridesBuiltInAndFreezesSelection()
+        {
+            var config = ScriptableObject.CreateInstance<BattleGatewayConfigSO>();
+            var profile = ScriptableObject.CreateInstance<TestBattleTransportProfile>();
+            try
+            {
+                config.BattleTransport = BattleConnectionTransport.KCP;
+                config.FrameTransportOverride = profile;
+                var selection = config.ResolveFrameTransport();
+                var plan = CreateBoundLockstepPlan(selection);
+                profile.Port = 41973;
+                config.FrameTransportOverride = null;
+
+                Assert.That(plan.Gateway.BattleTransport, Is.SameAs(selection));
+                AssertBattleTransport(plan, 41972, nameof(TcpTransport), "测试替代传输");
+                Assert.That(config.ResolveFrameTransport().Name, Is.EqualTo("KCP"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(profile);
+                UnityEngine.Object.DestroyImmediate(config);
+            }
+        }
+
+        [TestCase(BattleHostMode.GatewayRemote, BattleSyncMode.Lockstep, true)]
+        [TestCase(BattleHostMode.GatewayRemote, BattleSyncMode.SnapshotAuthority, false)]
+        [TestCase(BattleHostMode.Local, BattleSyncMode.Lockstep, false)]
+        public void BattleStartPlanAssembler_ResolvesKcpOnlyForRemoteLockstep(
+            BattleHostMode hostMode, BattleSyncMode syncMode, bool expectsKcp)
+        {
+            var config = ScriptableObject.CreateInstance<BattleStartConfig>();
+            var preset = ScriptableObject.CreateInstance<BattleStartPresetSO>();
+            var gateway = ScriptableObject.CreateInstance<BattleGatewayConfigSO>();
+            try
+            {
+                config.Preset = preset;
+                preset.HostMode = hostMode;
+                preset.SyncMode = syncMode;
+                preset.AutoCreateWorld = false;
+                preset.GatewaySO = gateway;
+                gateway.UseGatewayTransport = true;
+                gateway.BattleTransport = BattleConnectionTransport.KCP;
+                gateway.KcpConversationId = expectsKcp ? 3u : 0u;
+                var request = new EnterMobaGameReq(new PlayerId("1"), "10", 1, 42, 30, 0);
+                var options = BattleStartPlanAssembler.BuildPlanOptions(config, in request, null, 0);
+
+                Assert.That(options.Gateway.BattleTransport?.Name, Is.EqualTo(expectsKcp ? "KCP" : null));
+                Assert.That(options.Gateway.Port, Is.EqualTo(4000));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(gateway);
+                UnityEngine.Object.DestroyImmediate(preset);
+                UnityEngine.Object.DestroyImmediate(config);
+            }
+        }
+
+        private static void AssertBattleTransport(BattleStartPlan plan, int expectedPort, string expectedType, string expectedName)
+        {
+            using var frames = new MobaSettledFrameSession(plan);
+            using var transport = (NetworkTransport)new DefaultBattleSessionTransportFactory().CreateGatewayRemoteTransport(
+                plan, 1, 10, new InlineDispatcher(), new InlineDispatcher(), frames);
+            using var first = transport.Options.TransportFactory();
+            using var second = transport.Options.TransportFactory();
+            var capture = new NetworkTrafficCaptureOptions();
+            transport.Options.ConfigureTrafficCapture(capture);
+
+            Assert.That(transport.Options.Port, Is.EqualTo(expectedPort));
+            Assert.That(capture.TransportName, Is.EqualTo(expectedName));
+            Assert.That(first.GetType().Name, Is.EqualTo(expectedType));
+            Assert.That(second, Is.Not.SameAs(first));
+        }
+
+        private static BattleStartPlan CreateBoundLockstepPlan(BattleWireTransport selection)
+        {
+            var required = new BattleStartPlanRequiredData("10", "moba", "client", "1", 30, 0);
+            return new BattleStartPlanBuilder(in required)
+                .WithHostMode(BattleHostMode.GatewayRemote)
+                .WithSync(BattleSyncMode.Lockstep, BattleViewEventSourceMode.SnapshotOnly)
+                .WithGateway(new BattleStartPlanGatewayOptions(true, "127.0.0.1", 4000, 1, "token", "test", "local",
+                    false, false, "room", 110, 111, battleId: "battle", battleTransport: selection))
+                .Build().WithGatewayRoom("10", 10).WithGatewaySessionToken("bound-token");
+        }
+
+        private sealed class TestBattleTransportProfile : BattleWireTransportProfileSO
+        {
+            public int Port = 41972;
+
+            public override BattleWireTransport CreateSelection() => new("测试替代传输", Port, () => new TcpTransport());
         }
 
         [Test]

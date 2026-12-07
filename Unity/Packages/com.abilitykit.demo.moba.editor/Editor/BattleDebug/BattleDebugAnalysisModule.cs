@@ -95,6 +95,47 @@ namespace AbilityKit.Game.Editor
             return new BattleDiagnosticSelection(node.Scope, kind, node.ContextId, node.StartFrame, node.RootContextId);
         }
 
+        internal static bool TryGetTriggerTraceEvidence(
+            BattleDiagnosticSessionScope scope, in BattleDiagnosticEvent evidence, out long rootId, out long contextId)
+        {
+            rootId = contextId = 0;
+            if (!scope.IsValid || evidence.Scope != scope || evidence.RootContextId <= 0 ||
+                !evidence.Payload.TryGetTriggerAnalysis(out var trigger) ||
+                trigger.Stage == BattleDiagnosticTriggerAnalysisStage.Unknown)
+                return false;
+
+            rootId = evidence.RootContextId;
+            contextId = evidence.ContextId > 0 ? evidence.ContextId : rootId;
+            return true;
+        }
+
+        internal static bool MatchesTriggerTraceEvidence(
+            BattleDiagnosticSessionScope scope, long rootId, long contextId, in BattleDiagnosticEvent evidence)
+        {
+            return TryGetTriggerTraceEvidence(scope, in evidence, out var eventRoot, out _) &&
+                   rootId == eventRoot && (contextId == 0 || contextId == evidence.ContextId);
+        }
+
+        internal static bool TryResolveTriggerTraceNode(
+            IBattleDiagnosticReadOnlySession session, in BattleDiagnosticEvent evidence, out BattleDiagnosticTraceNodeSummary node)
+        {
+            node = default;
+            if (session == null || !session.SessionInfo.Supports(BattleDiagnosticCapabilities.Trace) ||
+                !TryGetTriggerTraceEvidence(session.SessionInfo.Scope, in evidence, out var rootId, out var contextId))
+                return false;
+
+            var result = session.QueryTrace(evidence.Sequence > 0 ? evidence.Sequence : 1, rootId);
+            if (!result.Status.CanDisplayResults) return false;
+            foreach (var candidate in result.Items)
+            {
+                if (candidate.Scope != evidence.Scope || candidate.RootContextId != rootId || candidate.ContextId != contextId)
+                    continue;
+                node = candidate;
+                return true;
+            }
+            return false;
+        }
+
         internal static bool TryCreateTraceAttributeRoute(
             BattleDiagnosticSessionScope activeScope, in BattleDiagnosticTraceNodeSummary node, long actorId,
             out BattleDiagnosticSelection origin, out BattleDiagnosticSelection destination)

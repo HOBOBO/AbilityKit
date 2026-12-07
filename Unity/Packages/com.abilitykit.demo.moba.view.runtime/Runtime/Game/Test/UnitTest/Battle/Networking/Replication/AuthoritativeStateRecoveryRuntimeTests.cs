@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -66,12 +66,41 @@ namespace AbilityKit.Game.Test.UnitTest
          * 真实客户端提交入口必须先提交模型投影和玩家基线，再采用同修订技能值。
          * 缺失或错配的 section 撤下预测并保留输入；后续完整基线仍可在同代恢复。
          */
-        [TestCase("valid")]
-        [TestCase("missing-section")]
-        [TestCase("wrong-model")]
-        [TestCase("wrong-revision")]
-        [TestCase("wrong-input-generation")]
-        public void NetworkSkillSection_HandleSnapshotCommitsBeforePublishingAndResumes(string mode)
+        [TestCase("valid", false, 0)]
+        [TestCase("valid", true, 0)]
+        [TestCase("missing-section", false, 0)]
+        [TestCase("missing-section", true, 0)]
+        [TestCase("wrong-model", false, 0)]
+        [TestCase("wrong-fingerprint", true, 0)]
+        [TestCase("wrong-revision", false, 0)]
+        [TestCase("wrong-revision", true, 0)]
+        [TestCase("wrong-input-generation", false, 0)]
+        [TestCase("wrong-input-generation", true, 0)]
+        [TestCase("valid", false, 1)]
+        [TestCase("missing-section", false, 1)]
+        [TestCase("wrong-model", false, 1)]
+        [TestCase("wrong-fingerprint", false, 1)]
+        [TestCase("wrong-revision", false, 1)]
+        [TestCase("wrong-input-generation", false, 1)]
+        [TestCase("valid", false, 2)]
+        [TestCase("missing-section", false, 2)]
+        [TestCase("wrong-model", false, 2)]
+        [TestCase("wrong-fingerprint", false, 2)]
+        [TestCase("wrong-revision", false, 2)]
+        [TestCase("wrong-input-generation", false, 2)]
+        [TestCase("valid", false, 3)]
+        [TestCase("missing-section", false, 3)]
+        [TestCase("wrong-model", false, 3)]
+        [TestCase("wrong-fingerprint", false, 3)]
+        [TestCase("wrong-revision", false, 3)]
+        [TestCase("wrong-input-generation", false, 3)]
+        [TestCase("valid", false, 4)]
+        [TestCase("missing-section", false, 4)]
+        [TestCase("wrong-model", false, 4)]
+        [TestCase("wrong-fingerprint", false, 4)]
+        [TestCase("wrong-revision", false, 4)]
+        [TestCase("wrong-input-generation", false, 4)]
+        public void NetworkSkillSection_HandleSnapshotCommitsBeforePublishingAndResumes(string mode, bool motion, int executionRecipe)
         {
             const float delta = 1f / 30;
             var plan = CreateLocalProofPlan(scoped: true, playerId: "1");
@@ -97,19 +126,21 @@ namespace AbilityKit.Game.Test.UnitTest
             var input = new SkillInputEvent(2, SkillInputPhase.Press, aimPos: new Vec3(100, 0, 120), aimDir: Vec3.Forward,
                 targetFrame: 2, inputSequence: 1, entityVersion: scope.EntityVersion);
             Assert.That(session.Advance(2, input), Is.True);
-            Assert.That(session.Observation.Flight.HasValue, Is.True);
+            Assert.That(executionRecipe > 0 ? session.Observation.RunnerCount + session.Observation.BuffCount > 0 : motion ? session.Observation.MotionCount > 0 : session.Observation.Flight.HasValue, Is.True);
             Assert.That(session.PendingCount, Is.EqualTo(1));
             Step(2, input);
             Step(3);
             Assert.That(session.Advance(3, null), Is.True);
             var delivery = Snapshot(2, 1, mode);
             fixture.Runtime.HandleSnapshot(delivery);
-            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(3));
+            /* 角色模型与玩家基线不匹配时，整份权威提交应拒绝。 */
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame,
+                Is.EqualTo(executionRecipe > 0 && mode == "wrong-model" ? 1 : 3));
             Assert.That(fixture.Runtime.HostedBattleCast, Is.SameAs(session));
             if (mode == "valid")
             {
                 Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
-                Assert.That(session.Observation.Flight.HasValue, Is.True);
+                Assert.That(executionRecipe > 0 ? session.Observation.RunnerCount + session.Observation.BuffCount > 0 : motion ? session.Observation.MotionCount > 0 : session.Observation.Flight.HasValue, Is.True);
                 Assert.That(session.PendingCount, Is.Zero);
             }
             else
@@ -123,7 +154,7 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
             Assert.That(session.PendingCount, Is.Zero);
             Assert.That(session.TerminalThrough, Is.EqualTo(1));
-            Assert.That(session.Observation.Flight.HasValue, Is.True);
+            Assert.That(executionRecipe > 0 ? session.Observation.RunnerCount + session.Observation.BuffCount > 0 : motion ? session.Observation.MotionCount > 0 : session.Observation.Flight.HasValue, Is.True);
             var published = session.PublishedWorld;
             fixture.Runtime.HandleSnapshot(delivery);
             Assert.That(session.PublishedWorld, Is.SameAs(published));
@@ -133,7 +164,12 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 ((FrameTime)Resolve<IFrameTime>(source)).StepTo(new FrameIndex(tick), delta);
                 if (command is { } press)
-                    Assert.That(Resolve<SkillCastCoordinator>(source).TryHandleInputResult(actorId, in press).Success, Is.True);
+                {
+                    var identity = executionRecipe > 0
+                        ? new MobaSummonInputIdentity(actorId, scope.EntityVersion, press.InputSequence, tick)
+                        : default;
+                    Assert.That(Resolve<SkillCastCoordinator>(source).TryHandleInputResult(actorId, in press, 0, in identity).Success, Is.True);
+                }
                 source.Tick(delta);
             }
 
@@ -142,12 +178,31 @@ namespace AbilityKit.Game.Test.UnitTest
                 var tick = Resolve<IFrameTime>(source).Frame.Value;
                 var rows = CaptureLocalActors(Resolve<IActorProjectionProducer>(source));
                 var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
-                var cut = LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, rows, settings.Mask,
-                    networkProjection: true);
+                var cut = executionRecipe > 0
+                    ? LocalStateSyncBattleRosterCut.CaptureFiniteExecution(source, in stamp, rows, settings.Mask)
+                    : motion
+                    ? LocalStateSyncBattleRosterCut.CaptureFiniteMotion(source, in stamp, rows, settings.Mask, networkProjection: true)
+                    : LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, rows, settings.Mask, networkProjection: true);
+                var section = executionRecipe > 0 ? cut.WriteExecutionNetwork(settings.Fingerprint) : motion ? cut.WriteMotionNetwork(settings.Fingerprint) : cut.WriteNetwork(settings.Fingerprint);
+                if (fault == "wrong-fingerprint")
+                {
+                    if (executionRecipe > 0)
+                    {
+                        var invalid = MobaSkillRecoveryExecutionCodec.Decode(section);
+                        invalid.Motion.Baseline.Fingerprint = "different-configuration";
+                        section = MobaSkillRecoveryExecutionCodec.Encode(in invalid);
+                    }
+                    else
+                    {
+                        var invalid = MobaSkillRecoveryMotionCodec.Decode(section);
+                        invalid.Baseline.Fingerprint = "different-configuration";
+                        section = MobaSkillRecoveryMotionCodec.Encode(in invalid);
+                    }
+                }
                 var proof = new GatewayStateSyncSkillRecovery(fault == "wrong-input-generation" ? Guid.NewGuid() : inputGeneration,
-                    1, 1, scope.Stream, revision, 0, tick, terminal, actorId, scope.EntityVersion, cut.WriteNetwork(settings.Fingerprint));
+                    1, 1, scope.Stream, revision, 0, tick, terminal, actorId, scope.EntityVersion, section);
                 if (fault == "wrong-model")
-                    rows = rows.Select(row => row.Kind != (int)SpawnEntityKind.Projectile ? row :
+                    rows = rows.Select(row => (motion || executionRecipe > 0 ? row.Kind != (int)SpawnEntityKind.Character : row.Kind != (int)SpawnEntityKind.Projectile) ? row :
                         new GatewayStateSyncActorSnapshot(row.ActorId, row.X, row.Y, row.Z, row.Rotation, 0, 0,
                             row.Hp, row.HpMax, row.TeamId, row.Kind, row.Code + 1, row.OwnerNetId)).ToArray();
                 if (fault == "wrong-revision")
@@ -177,7 +232,10 @@ namespace AbilityKit.Game.Test.UnitTest
                     .WithHostMode(BattleHostMode.Local).WithSync(BattleSyncMode.SnapshotAuthority, BattleViewEventSourceMode.SnapshotOnly)
                     .WithLaunchSpec(launch).WithCreateWorld(init.OpCode, init.Payload).Build();
                 var options = SessionMobaWorldBootstrapFactory.CreateWorldOptions(worldPlan, new WorldId(name));
-                options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe());
+                if (executionRecipe > 0) options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaFiniteExecutionScenarioRecipe(
+                    executionRecipe != 2, executionRecipe != 1, executionRecipe == 4));
+                else if (motion) options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaFiniteMotionScenarioRecipe());
+                else options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaStraightFlightScenarioRecipe());
                 new MobaBattleWorldBlueprint().Configure(options);
                 var world = new EntitasWorld(options);
                 try { world.Initialize(); return world; }

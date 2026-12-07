@@ -237,6 +237,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private bool _showBindings;
         private Vector2 _scroll;
         private bool _dirty;
+        private bool _showAnimationDuration;
+        private JObject _animationTransition;
+        private ILookup<int, JObject> _animationsByModel;
+        private string _animationCatalogError;
+        private int _animationModelId;
+        private int _animationActionIndex;
 
         [MenuItem("Window/AbilityKit/MOBA 状态机编辑器")]
         public static void Open()
@@ -258,6 +264,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void Reload()
         {
+            _animationTransition = null;
+            _animationsByModel = null;
+            _animationCatalogError = null;
             _characterNames = MobaStateMachinePublisher.CharacterProfileNames();
             if (!_characterNames.Contains(_activeCharacterName, StringComparer.Ordinal))
                 _activeCharacterName = _characterNames.FirstOrDefault() ?? "character_hfsm_default";
@@ -742,6 +751,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     StringField(transition, "toStateId", "目标状态");
                     StringField(transition, "conditionKey", "条件绑定");
                     IntField(transition, "priority", "优先级");
+                    DrawAnimationDuration(transition);
                 }
                 else
                 {
@@ -758,6 +768,117 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     _dirty = true;
                 }
             }
+        }
+
+        private void DrawAnimationDuration(JObject transition)
+        {
+            _showAnimationDuration = EditorGUILayout.Foldout(_showAnimationDuration, "从动作参考时长", true);
+            if (!_showAnimationDuration) return;
+            if (!MobaAnimationDuration.CanApplyTo(transition))
+            {
+                EditorGUILayout.HelpBox("只支持普通角色转换；Any State、强制转换、退出子机、硬控和生死转换不支持导入。", MessageType.Info);
+                return;
+            }
+
+            var isNewTransition = !ReferenceEquals(_animationTransition, transition);
+            var refresh = GUILayout.Button("刷新已发布动作目录");
+            if (refresh || (_animationsByModel == null && _animationCatalogError == null)) LoadAnimationCatalog();
+            if (isNewTransition || refresh)
+            {
+                _animationTransition = transition;
+                _animationModelId = FindProfileModel();
+                _animationActionIndex = 0;
+            }
+            if (_animationCatalogError != null)
+            {
+                EditorGUILayout.HelpBox(_animationCatalogError, MessageType.Warning);
+                return;
+            }
+            if (_animationsByModel.Count == 0)
+            {
+                EditorGUILayout.HelpBox("没有已发布动作。请先在角色动画同步工具中导出并发布。", MessageType.Info);
+                return;
+            }
+
+            var shared = _activeCharacterName == "character_hfsm_default";
+            if (shared)
+                EditorGUILayout.HelpBox("这是共享默认图。请显式选择参考模型；修改会影响使用该图的所有角色。", MessageType.Warning);
+
+            var models = _animationsByModel.OrderBy(group => group.Key).Select(group => group.Key).Prepend(0).ToArray();
+            var currentModel = Mathf.Max(0, Array.IndexOf(models, _animationModelId));
+            var selectedModel = EditorGUILayout.Popup("参考模型", currentModel,
+                models.Select(id => id == 0 ? "请选择模型" : $"模型 {id} · {_animationsByModel[id].Count()} 个动作").ToArray());
+            if (selectedModel != currentModel)
+            {
+                _animationModelId = models[selectedModel];
+                _animationActionIndex = 0;
+            }
+            if (selectedModel == 0) return;
+
+            var actions = _animationsByModel[_animationModelId].ToArray();
+            _animationActionIndex = EditorGUILayout.Popup("参考动作", _animationActionIndex,
+                actions.Select(action => action.Value<string>("ActionKey")).Prepend("请选择动作").ToArray());
+            if (_animationActionIndex == 0) return;
+            var selectedAction = actions[_animationActionIndex - 1];
+            if (!MobaAnimationDuration.TryCalculate(selectedAction, out var duration))
+            {
+                EditorGUILayout.HelpBox("此动作的素材帧数或帧率无效，不能导入。", MessageType.Warning);
+                return;
+            }
+
+            var oldRaw = transition.Value<long>(MobaAnimationDuration.MinimumDurationField);
+            var change = $"{MobaAnimationDuration.ToMilliseconds(oldRaw):F2} ms → {duration.Milliseconds:F2} ms";
+            var timing = $"{selectedAction["FrameCount"]} 素材帧 / {selectedAction["FrameRate"]} FPS · {duration.Summary}";
+            EditorGUILayout.LabelField("素材时长", timing, EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("转换最短激活时长", change);
+            EditorGUILayout.HelpBox("参考逻辑帧向上取整，不是运行时帧数。素材时长不含播放速度、过渡或循环。", MessageType.Info);
+            using (new EditorGUI.DisabledScope(oldRaw == duration.RawSeconds || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (GUILayout.Button("导入到所选转换…") && EditorUtility.DisplayDialog("确认导入转换时长",
+                        $"{_activeCharacterName} / {transition["id"]}\n{transition["fromStateId"]} → {transition["toStateId"]}\n" +
+                        $"模型 {_animationModelId} / {selectedAction["ActionKey"]}\n{timing}\n{change}\n\n" +
+                        (shared ? "此更改影响使用该默认图的所有角色。\n" : string.Empty) +
+                        "只修改该转换的最短激活时长，需另行保存和发布。", "导入", "取消") &&
+                    duration.TryApplyTo(transition)) _dirty = true;
+            }
+        }
+
+        private static JArray ReadPublishedRows(string table)
+        {
+            var path = MobaExplainPublishedContent.Absolute(MobaExplainPublishedContent.PublishedPath(table));
+            return JArray.Parse(File.ReadAllText(path));
+        }
+
+        private void LoadAnimationCatalog()
+        {
+            _animationCatalogError = null;
+            try
+            {
+                _animationsByModel = ReadPublishedRows(MobaExplainPublishedContent.Luban + "model_animations")
+                    .OfType<JObject>()
+                    .Where(row => row.Value<int>("ModelId") > 0 && !string.IsNullOrWhiteSpace(row.Value<string>("ActionKey")))
+                    .OrderBy(row => row.Value<string>("ActionKey"), StringComparer.Ordinal)
+                    .ToLookup(row => row.Value<int>("ModelId"));
+            }
+            catch (Exception error)
+            {
+                _animationsByModel = null;
+                _animationCatalogError = "无法读取已发布动作目录：" + error.Message;
+            }
+        }
+
+        private int FindProfileModel()
+        {
+            const string prefix = "character_hfsm_";
+            if (_animationsByModel == null || !_activeCharacterName.StartsWith(prefix, StringComparison.Ordinal) ||
+                !int.TryParse(_activeCharacterName.Substring(prefix.Length), out var heroId)) return 0;
+            try
+            {
+                var modelId = ReadPublishedRows(MobaExplainPublishedContent.Heroes).OfType<JObject>()
+                    .FirstOrDefault(row => row.Value<int>("Id") == heroId)?.Value<int>("ModelId") ?? 0;
+                return _animationsByModel.Contains(modelId) ? modelId : 0;
+            }
+            catch (Exception) { return 0; }
         }
 
         private void StringField(JObject obj, string key, string label)

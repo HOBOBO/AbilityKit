@@ -94,6 +94,8 @@ namespace AbilityKit.Demo.Moba.Services
 
         public string Name => "continuous";
 
+        internal bool TryGetOwnerKey(IContinuous continuous, out long ownerKey) => _ownerKeyByContinuous.TryGetValue(continuous, out ownerKey);
+
         public void CopyActiveOwnerKeys(List<long> destination)
         {
             if (destination == null) return;

@@ -25,6 +25,20 @@ namespace AbilityKit.Game.Editor
         public int LatestCompleteFrame =>
             _offlineSnapshot?.State.Frame ?? BattleDiagnosticFrames.Invalid;
         public bool HasEvents => _offlineSnapshot?.Events.Events.Count > 0;
+
+        internal bool TryGetOfflineEvent(in BattleDiagnosticEvent sample, out BattleDiagnosticEvent evidence)
+        {
+            evidence = default;
+            if (_offlineSnapshot == null || _offlineSnapshot.SessionInfo.Scope != sample.Scope) return false;
+            foreach (var item in _offlineSnapshot.Events.Events)
+            {
+                if (item.Sequence != sample.Sequence || item.Frame != sample.Frame || item.Kind != sample.Kind ||
+                    item.ContextId != sample.ContextId || item.RootContextId != sample.RootContextId || item.ConfigId != sample.ConfigId) continue;
+                evidence = item;
+                return true;
+            }
+            return false;
+        }
         internal BattleOfflineInvestigation CreateInvestigation() => _offlineSession == null
             ? null : new BattleOfflineInvestigation(_offlineSnapshot, _offlineSession);
         public BattleDiagnosticHealthSnapshot? HealthSnapshot =>

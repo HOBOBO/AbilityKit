@@ -131,7 +131,8 @@ namespace AbilityKit.Game.Flow
             var gatewayOptions = new BattleStartPlanGatewayOptions(
                 true, _gatewayHost, _gatewayPort, _numericRoomId, _sessionToken,
                 _gatewayRegion, _gatewayServerId, false, false, _roomId,
-                gateway.CreateRoomOpCode, gateway.JoinRoomOpCode, _battleId, gateway.MaxPlayers);
+                gateway.CreateRoomOpCode, gateway.JoinRoomOpCode, _battleId, gateway.MaxPlayers,
+                battleTransport: gateway.BattleTransport);
             var syncOptions = new BattleStartPlanSyncOptions(
                 plan.Sync.SyncMode, plan.Sync.ViewEventSourceMode, plan.Sync.EnabledSnapshotRegistryIds);
             var createWorldOptions = new BattleStartPlanCreateWorldOptions(

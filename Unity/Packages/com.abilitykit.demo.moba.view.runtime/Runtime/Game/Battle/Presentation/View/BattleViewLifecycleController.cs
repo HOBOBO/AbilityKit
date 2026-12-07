@@ -95,7 +95,11 @@ namespace AbilityKit.Game.Flow
 
         public void ClearRuntimeSamples(BattleViewHandle handle)
         {
-            handle?.Pos.Clear();
+            if (handle == null) return;
+            handle.Pos.Clear();
+            handle.SettledCorrectionPending = false;
+            handle.SettledCorrectionOffset = default;
+            handle.SettledCorrectionSecondsLeft = 0f;
         }
     }
 

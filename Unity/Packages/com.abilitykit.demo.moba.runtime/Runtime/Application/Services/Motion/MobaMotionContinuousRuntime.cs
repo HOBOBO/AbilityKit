@@ -84,7 +84,7 @@ namespace AbilityKit.Demo.Moba.Services.Motion
         public MobaMotionLandingTriggerService LandingTriggerService { get; }
     }
 
-    public sealed class MobaMotionContinuousRuntime : MobaContinuousRuntimeBase,
+    public sealed partial class MobaMotionContinuousRuntime : MobaContinuousRuntimeBase,
         IMobaTickableContinuous,
         IMobaContinuousIntervalState,
         IMobaContinuousRuntimeStateSync,
@@ -177,62 +177,6 @@ namespace AbilityKit.Demo.Moba.Services.Motion
 
         private static bool HasRequirements(GameplayTagRequirements requirements) =>
             ((requirements.Required?.Count ?? 0) != 0 || (requirements.Blocked?.Count ?? 0) != 0);
-
-        /// <summary>
-        /// 表示受管运动的冻结配置、来源身份与进度；仅用于本地状态同步候选装配。
-        /// </summary>
-        internal readonly struct StateSyncMotion
-        {
-            internal readonly MobaMotionContinuousIdentity Identity;
-            internal readonly int ModifierSourceId;
-            internal readonly FixedDeltaMotionExactState Motion;
-            internal readonly MobaMotionHitTriggerRuntime Hit;
-            private readonly long _elapsedRaw;
-            private readonly float _duration;
-            private readonly bool _collisionDash, _hitClaimed;
-
-            internal StateSyncMotion(MobaMotionContinuousRuntime runtime, FixedDeltaMotionExactState motion,
-                MobaMotionHitTriggerRuntime hit, bool collisionDash, bool hitClaimed)
-            {
-                Identity = new MobaMotionContinuousIdentity(runtime.Kind, runtime.ConfigId, runtime.SourceActorId,
-                    runtime.TargetActorId, runtime.OwnerActorId, runtime.SourceContextId, runtime._source, runtime.BornFrame);
-                ModifierSourceId = runtime.ModifierSourceId;
-                Motion = motion;
-                Hit = hit;
-                _duration = runtime._config.DurationSeconds.Value;
-                _elapsedRaw = runtime.ElapsedRaw;
-                _collisionDash = collisionDash;
-                _hitClaimed = hitClaimed;
-            }
-
-            /// <summary>
-            /// 创建并静默绑定候选来源；注册顺序和仲裁顺序由截面拥有者统一安装。
-            /// </summary>
-            internal MobaMotionContinuousRuntime Rebuild(MobaActorRegistry actors, MotionPipeline pipeline)
-            {
-                if (!Motion.Active || _hitClaimed || (!_collisionDash && Hit.IsValid))
-                    throw new InvalidOperationException("活动运动的终结状态无效。");
-                var inner = new FixedDeltaMotionSource(Motion.Velocity, Fixed64.FromRaw(Motion.DurationRaw).ToSingle(),
-                    Motion.Priority, Motion.GroupId, Motion.Stacking, Motion.CollisionPolicy, Motion.HasCollisionPolicy,
-                    Motion.CompletionCollisionPolicy, Motion.HasCompletionCollisionPolicy);
-                inner.RestoreExactState(in Motion);
-                IMotionSource source = inner;
-                if (_collisionDash)
-                {
-                    var dash = new MobaCollisionDashMotionSource(inner, Hit);
-                    dash.RestoreHitClaim(_hitClaimed);
-                    source = dash;
-                }
-                var config = new MobaMotionContinuousResolvedConfig(Identity.ConfigId, _duration, null, null, null, 0f, null);
-                var dependencies = new MobaMotionContinuousDependencies(actors, source, Hit, default, null);
-                var runtime = new MobaMotionContinuousRuntime(in Identity, in config, in dependencies);
-                runtime.AssignModifierSourceId(ModifierSourceId);
-                runtime.RestoreLocalLifecycle(ContinuousState.Active, _elapsedRaw, 0);
-                runtime._addedPipeline = pipeline;
-                runtime._sourceAdded = true;
-                return runtime;
-            }
-        }
 
         internal void ValidateLocalMotionBinding()
         {

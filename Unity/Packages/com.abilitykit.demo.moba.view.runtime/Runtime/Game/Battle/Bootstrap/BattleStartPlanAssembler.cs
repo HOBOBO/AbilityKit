@@ -99,7 +99,9 @@ namespace AbilityKit.Game.Flow
                     joinRoomId: joinRoomId,
                     createRoomOpCode: RoomGatewayOpCodes.CreateRoom,
                     joinRoomOpCode: RoomGatewayOpCodes.JoinRoom,
-                    maxPlayers: gateway != null ? gateway.MaxPlayers : 2)
+                    maxPlayers: gateway != null ? gateway.MaxPlayers : 2,
+                    battleTransport: gateway != null && hostMode == BattleHostMode.GatewayRemote && syncMode == BattleSyncMode.Lockstep
+                        ? gateway.ResolveFrameTransport() : null)
                 .WithAutoFlow(autoConnect, autoCreateWorld, autoJoin, autoReady)
                 .WithRunMode(
                     runMode: runMode,

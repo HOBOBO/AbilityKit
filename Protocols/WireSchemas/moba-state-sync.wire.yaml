@@ -812,3 +812,419 @@ types:
       - { id: 16, name: casts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCast, array: true, required: true }
       - { id: 17, name: projectiles, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryProjectile, array: true, required: true }
       - { id: 18, name: retiredLinks, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRetiredLink, array: true, required: true }
+
+  - name: MobaSkillRecoveryCollision
+    fields:
+      - { id: 0, name: enable, scalarType: bool, required: true }
+      - { id: 1, name: allowPassThrough, scalarType: bool, required: true }
+      - { id: 2, name: endOverlapPolicy, scalarType: int32, required: true }
+      - { id: 3, name: radius, scalarType: float, required: true }
+      - { id: 4, name: skin, scalarType: float, required: true }
+      - { id: 5, name: obstacleMask, scalarType: int32, required: true }
+      - { id: 6, name: ignoreMask, scalarType: int32, required: true }
+      - { id: 7, name: selectionKey, scalarType: int32, required: true }
+      - { id: 8, name: slideAlongWalls, scalarType: bool, required: true }
+      - { id: 9, name: maxSlideIterations, scalarType: int32, required: true }
+      - { id: 10, name: wallSlideSpeedRecovery, scalarType: float, required: true }
+
+  - name: MobaSkillRecoveryMotionOrigin
+    fields:
+      - { id: 0, name: resolveKind, scalarType: int32, required: true }
+      - { id: 1, name: boundary, scalarType: int32, required: true }
+      - { id: 2, name: contextKind, scalarType: int32, required: true }
+      - { id: 3, name: executionKind, scalarType: int32, required: true }
+      - { id: 4, name: sourceActorId, scalarType: int32, required: true }
+      - { id: 5, name: targetActorId, scalarType: int32, required: true }
+      - { id: 6, name: sourceContextId, scalarType: int64, required: true }
+      - { id: 7, name: parentContextId, scalarType: int64, required: true }
+      - { id: 8, name: rootContextId, scalarType: int64, required: true }
+      - { id: 9, name: ownerContextId, scalarType: int64, required: true }
+      - { id: 10, name: configId, scalarType: int32, required: true }
+      - { id: 11, name: triggerId, scalarType: int32, required: true }
+      - { id: 12, name: frame, scalarType: int32, required: true }
+      - { id: 13, name: runtimeKind, scalarType: string, required: true }
+      - { id: 14, name: runtimeConfigId, scalarType: int32, required: true }
+      - { id: 15, name: hasLiveRuntime, scalarType: bool, required: true }
+      - { id: 16, name: runtimeId, scalarType: int64, required: true }
+      - { id: 17, name: runtimeGeneration, scalarType: int32, required: true }
+      - { id: 18, name: runtimeRootContextId, scalarType: int64, required: true }
+
+  - name: MobaSkillRecoveryFixedDelta
+    fields:
+      - { id: 0, name: durationRaw, scalarType: int64, required: true }
+      - { id: 1, name: timeLeftRaw, scalarType: int64, required: true }
+      - { id: 2, name: active, scalarType: bool, required: true }
+      - { id: 3, name: velocityX, scalarType: float, required: true }
+      - { id: 4, name: velocityY, scalarType: float, required: true }
+      - { id: 5, name: velocityZ, scalarType: float, required: true }
+      - { id: 6, name: groupId, scalarType: int32, required: true }
+      - { id: 7, name: priority, scalarType: int32, required: true }
+      - { id: 8, name: stacking, scalarType: int32, required: true }
+      - { id: 9, name: hasCollisionPolicy, scalarType: bool, required: true }
+      - { id: 10, name: collisionPolicy, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCollision, required: true }
+      - { id: 11, name: hasCompletionCollisionPolicy, scalarType: bool, required: true }
+      - { id: 12, name: completionCollisionPolicy, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCollision, required: true }
+
+  - name: MobaSkillRecoveryManagedMotion
+    fields:
+      - { id: 0, name: kind, scalarType: string, required: true }
+      - { id: 1, name: configId, scalarType: int32, required: true }
+      - { id: 2, name: sourceActorId, scalarType: int32, required: true }
+      - { id: 3, name: targetActorId, scalarType: int32, required: true }
+      - { id: 4, name: ownerActorId, scalarType: int32, required: true }
+      - { id: 5, name: sourceContextId, scalarType: int64, required: true }
+      - { id: 6, name: source, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionOrigin, required: true }
+      - { id: 7, name: bornFrame, scalarType: int32, required: true }
+      - { id: 8, name: modifierSourceId, scalarType: int32, required: true }
+      - { id: 9, name: durationSeconds, scalarType: float, required: true }
+      - { id: 10, name: elapsedRaw, scalarType: int64, required: true }
+      - { id: 11, name: motion, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryFixedDelta, required: true }
+
+  - name: MobaSkillRecoveryMotionBinding
+    fields:
+      - { id: 0, name: actorId, scalarType: int32, required: true }
+      - { id: 1, name: order, scalarType: int32, array: true, required: true }
+      - { id: 2, name: hasDominantCollisionPolicy, scalarType: bool, required: true }
+      - { id: 3, name: dominantCollisionPolicy, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCollision, required: true }
+      - { id: 4, name: collisionMember, scalarType: int32, required: true }
+
+  - name: MobaSkillRecoveryMotionCollider
+    fields:
+      - { id: 0, name: actorId, scalarType: int32, required: true }
+      - { id: 1, name: layerId, scalarType: int32, required: true }
+      - { id: 2, name: pose, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPose, required: true }
+      - { id: 3, name: shapeKind, scalarType: int32, required: true }
+      - { id: 4, name: centerX, scalarType: float, required: true }
+      - { id: 5, name: centerY, scalarType: float, required: true }
+      - { id: 6, name: centerZ, scalarType: float, required: true }
+      - { id: 7, name: radius, scalarType: float, required: true }
+      - { id: 8, name: halfX, scalarType: float, required: true }
+      - { id: 9, name: halfY, scalarType: float, required: true }
+      - { id: 10, name: halfZ, scalarType: float, required: true }
+      - { id: 11, name: rotationX, scalarType: float, required: true }
+      - { id: 12, name: rotationY, scalarType: float, required: true }
+      - { id: 13, name: rotationZ, scalarType: float, required: true }
+      - { id: 14, name: rotationW, scalarType: float, required: true }
+
+  - name: MobaSkillRecoveryPayloadV2
+    fields:
+      - { id: 0, name: version, scalarType: int32, required: true }
+      - { id: 1, name: baseline, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayload, required: true }
+      - { id: 2, name: sources, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryManagedMotion, array: true, required: true }
+      - { id: 3, name: bindings, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionBinding, array: true, required: true }
+      - { id: 4, name: broadphaseType, scalarType: int32, required: true }
+      - { id: 5, name: gridCellSize, scalarType: float, required: true }
+      - { id: 6, name: colliders, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionCollider, array: true, required: true }
+
+  - name: MobaSkillRecoverySequence
+    fields:
+      - { id: 0, name: actorId, scalarType: int32, required: true }
+      - { id: 1, name: sequence, scalarType: int32, required: true }
+
+  - name: MobaSkillRecoveryRuntime
+    fields:
+      - { id: 0, name: runtimeId, scalarType: int64, required: true }
+      - { id: 1, name: generation, scalarType: int32, required: true }
+      - { id: 2, name: rootContextId, scalarType: int64, required: true }
+      - { id: 3, name: skillId, scalarType: int32, required: true }
+      - { id: 4, name: skillSlot, scalarType: int32, required: true }
+      - { id: 5, name: skillLevel, scalarType: int32, required: true }
+      - { id: 6, name: sequence, scalarType: int32, required: true }
+      - { id: 7, name: casterActorId, scalarType: int32, required: true }
+      - { id: 8, name: targetActorId, scalarType: int32, required: true }
+      - { id: 9, name: aimX, scalarType: float, required: true }
+      - { id: 10, name: aimY, scalarType: float, required: true }
+      - { id: 11, name: aimZ, scalarType: float, required: true }
+      - { id: 12, name: directionX, scalarType: float, required: true }
+      - { id: 13, name: directionY, scalarType: float, required: true }
+      - { id: 14, name: directionZ, scalarType: float, required: true }
+      - { id: 15, name: stage, scalarType: int32, required: true }
+      - { id: 16, name: pipelineEnded, scalarType: bool, required: true }
+      - { id: 17, name: isEnding, scalarType: bool, required: true }
+      - { id: 18, name: isEnded, scalarType: bool, required: true }
+      - { id: 19, name: endReason, scalarType: int32, required: true }
+      - { id: 20, name: baseSkillId, scalarType: int32, required: true }
+      - { id: 21, name: championLevel, scalarType: int32, required: true }
+      - { id: 22, name: blackboard, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryBlackboardValue, array: true, required: true }
+
+  - name: MobaSkillRecoveryRetain
+    fields:
+      - { id: 0, name: retainId, scalarType: int64, required: true }
+      - { id: 1, name: runtimeId, scalarType: int64, required: true }
+      - { id: 2, name: generation, scalarType: int32, required: true }
+      - { id: 3, name: rootContextId, scalarType: int64, required: true }
+      - { id: 4, name: childKind, scalarType: int32, required: true }
+      - { id: 5, name: childId, scalarType: int64, required: true }
+      - { id: 6, name: contextId, scalarType: int64, required: true }
+      - { id: 7, name: configId, scalarType: int32, required: true }
+
+  - name: MobaSkillRecoveryTransaction
+    fields:
+      - { id: 0, name: runtimeId, scalarType: int64, required: true }
+      - { id: 1, name: generation, scalarType: int32, required: true }
+      - { id: 2, name: rootContextId, scalarType: int64, required: true }
+      - { id: 3, name: actorId, scalarType: int32, required: true }
+      - { id: 4, name: skillId, scalarType: int32, required: true }
+      - { id: 5, name: skillSlot, scalarType: int32, required: true }
+      - { id: 6, name: resourceType, scalarType: int32, required: true }
+      - { id: 7, name: resourceAmountRaw, scalarType: int64, required: true }
+      - { id: 8, name: chargeCost, scalarType: int32, required: true }
+      - { id: 9, name: refundBeforeCommit, scalarType: bool, required: true }
+      - { id: 10, name: cooldownMs, scalarType: int32, required: true }
+      - { id: 11, name: cooldownGroupId, scalarType: int32, required: true }
+      - { id: 12, name: sharedCooldownMs, scalarType: int32, required: true }
+      - { id: 13, name: globalCooldownMs, scalarType: int32, required: true }
+      - { id: 14, name: state, scalarType: int32, required: true }
+      - { id: 15, name: requireExplicitCommit, scalarType: bool, required: true }
+      - { id: 16, name: resourceConsumed, scalarType: bool, required: true }
+      - { id: 17, name: ignoreResourceCostCheck, scalarType: bool, required: true }
+
+  - name: MobaSkillRecoverySharedValue
+    fields:
+      - { id: 0, name: key, scalarType: string, required: true }
+      - { id: 1, name: kind, scalarType: uint8, required: true }
+      - { id: 2, name: integerValue, scalarType: int32, required: true }
+      - { id: 3, name: longValue, scalarType: int64, required: true }
+      - { id: 4, name: number, scalarType: double, required: true }
+      - { id: 5, name: text, scalarType: string, required: true }
+      - { id: 6, name: vectorX, scalarType: float, required: true }
+      - { id: 7, name: vectorY, scalarType: float, required: true }
+      - { id: 8, name: vectorZ, scalarType: float, required: true }
+      - { id: 9, name: runtimeId, scalarType: int64, required: true }
+      - { id: 10, name: generation, scalarType: int32, required: true }
+      - { id: 11, name: rootContextId, scalarType: int64, required: true }
+
+  - name: MobaSkillRecoveryPhase
+    fields:
+      - { id: 0, name: phaseId, scalarType: string, required: true }
+      - { id: 1, name: kind, scalarType: int32, required: true }
+      - { id: 2, name: isComplete, scalarType: bool, required: true }
+      - { id: 3, name: parentIndex, scalarType: int32, required: true }
+      - { id: 4, name: integers, scalarType: int32, array: true, required: true }
+      - { id: 5, name: longs, scalarType: int64, array: true, required: true }
+      - { id: 6, name: numbers, scalarType: double, array: true, required: true }
+
+  - name: MobaSkillRecoveryRunner
+    fields:
+      - { id: 0, name: actorId, scalarType: int32, required: true }
+      - { id: 1, name: skillId, scalarType: int32, required: true }
+      - { id: 2, name: skillSlot, scalarType: int32, required: true }
+      - { id: 3, name: skillLevel, scalarType: int32, required: true }
+      - { id: 4, name: baseSkillId, scalarType: int32, required: true }
+      - { id: 5, name: sequence, scalarType: int32, required: true }
+      - { id: 6, name: runtimeId, scalarType: int64, required: true }
+      - { id: 7, name: runtimeGeneration, scalarType: int32, required: true }
+      - { id: 8, name: rootContextId, scalarType: int64, required: true }
+      - { id: 9, name: sourceContextId, scalarType: int64, required: true }
+      - { id: 10, name: castFlowId, scalarType: int32, required: true }
+      - { id: 11, name: triggerFailReason, scalarType: string, required: true }
+      - { id: 12, name: stage, scalarType: int32, required: true }
+      - { id: 13, name: startFrame, scalarType: int32, required: true }
+      - { id: 14, name: phaseContextId, scalarType: int64, required: true }
+      - { id: 15, name: allowParallel, scalarType: bool, required: true }
+      - { id: 16, name: interruptRunning, scalarType: bool, required: true }
+      - { id: 17, name: conflictGroup, scalarType: int32, required: true }
+      - { id: 18, name: interruptPriority, scalarType: int32, required: true }
+      - { id: 19, name: uninterruptible, scalarType: bool, required: true }
+      - { id: 20, name: targetLostPolicy, scalarType: int32, required: true }
+      - { id: 21, name: elapsedRaw, scalarType: int64, required: true }
+      - { id: 22, name: frame, scalarType: int32, required: true }
+      - { id: 23, name: targetActorId, scalarType: int32, required: true }
+      - { id: 24, name: aimX, scalarType: float, required: true }
+      - { id: 25, name: aimY, scalarType: float, required: true }
+      - { id: 26, name: aimZ, scalarType: float, required: true }
+      - { id: 27, name: directionX, scalarType: float, required: true }
+      - { id: 28, name: directionY, scalarType: float, required: true }
+      - { id: 29, name: directionZ, scalarType: float, required: true }
+      - { id: 30, name: timelineNextEventIndex, scalarType: int32, required: true }
+      - { id: 31, name: inputReleased, scalarType: bool, required: true }
+      - { id: 32, name: skillCooldownMs, scalarType: int32, required: true }
+      - { id: 33, name: failReason, scalarType: string, required: true }
+      - { id: 34, name: resourceType, scalarType: int32, required: true }
+      - { id: 35, name: resourceCost, scalarType: int32, required: true }
+      - { id: 36, name: cooldownMs, scalarType: int32, required: true }
+      - { id: 37, name: hasLevelConfiguration, scalarType: bool, required: true }
+      - { id: 38, name: isAborted, scalarType: bool, required: true }
+      - { id: 39, name: startTime, scalarType: float, required: true }
+      - { id: 40, name: sharedData, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoverySharedValue, array: true, required: true }
+      - { id: 41, name: configId, scalarType: int32, required: true }
+      - { id: 42, name: configName, scalarType: string, required: true }
+      - { id: 43, name: currentPhaseIndex, scalarType: int32, required: true }
+      - { id: 44, name: hasCurrentPhase, scalarType: bool, required: true }
+      - { id: 45, name: isPaused, scalarType: bool, required: true }
+      - { id: 46, name: isCancelled, scalarType: bool, required: true }
+      - { id: 47, name: phases, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPhase, array: true, required: true }
+      - { id: 48, name: definitionRevision, scalarType: string, required: true }
+      - { id: 49, name: inputActorId, scalarType: int32, required: true }
+      - { id: 50, name: inputEntityVersion, scalarType: int32, required: true }
+      - { id: 51, name: inputSequence, scalarType: int64, required: true }
+      - { id: 52, name: inputFrame, scalarType: int32, required: true }
+
+  - name: MobaSkillRecoveryTimedBuff
+    fields:
+      - { id: 0, name: targetActorId, scalarType: int32, required: true }
+      - { id: 1, name: buffId, scalarType: int32, required: true }
+      - { id: 2, name: remainingSeconds, scalarType: float, required: true }
+      - { id: 3, name: intervalRemainingSeconds, scalarType: float, required: true }
+      - { id: 4, name: sourceActorId, scalarType: int32, required: true }
+      - { id: 5, name: stackCount, scalarType: int32, required: true }
+      - { id: 6, name: sourceContextId, scalarType: int64, required: true }
+      - { id: 7, name: runtimeContextId, scalarType: int64, required: true }
+      - { id: 8, name: runtimeContextVersion, scalarType: int64, required: true }
+      - { id: 9, name: origin, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryOrigin, required: true }
+      - { id: 10, name: source, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionOrigin, required: true }
+      - { id: 11, name: retainId, scalarType: int64, required: true }
+      - { id: 12, name: modifierSourceId, scalarType: int32, required: true }
+      - { id: 13, name: durationRaw, scalarType: int64, required: true }
+      - { id: 14, name: elapsedRaw, scalarType: int64, required: true }
+      - { id: 15, name: intervalRemainingRaw, scalarType: int64, required: true }
+      - { id: 16, name: state, scalarType: int32, required: true }
+      - { id: 17, name: configurationFingerprint, scalarType: string, required: true }
+
+  - name: MobaSkillRecoveryBuffHud
+    fields:
+      - { id: 0, name: instanceKey, scalarType: string, required: true }
+      - { id: 1, name: sourceVersion, scalarType: int32, required: true }
+      - { id: 2, name: targetVersion, scalarType: int32, required: true }
+
+  - name: MobaSkillRecoveryContinuousMember
+    fields:
+      - { id: 0, name: kind, scalarType: int32, required: true }
+      - { id: 1, name: member, scalarType: int32, required: true }
+      - { id: 2, name: key, scalarType: string, required: true }
+      - { id: 3, name: elapsedRaw, scalarType: int64, required: true }
+      - { id: 4, name: intervalRemainingRaw, scalarType: int64, required: true }
+
+  - name: MobaSkillRecoveryPayloadV3
+    fields:
+      - { id: 0, name: version, scalarType: int32, required: true }
+      - { id: 1, name: motion, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV2, required: true }
+      - { id: 2, name: runtimes, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRuntime, array: true, required: true }
+      - { id: 3, name: retains, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRetain, array: true, required: true }
+      - { id: 4, name: transactions, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryTransaction, array: true, required: true }
+      - { id: 5, name: sequences, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoverySequence, array: true, required: true }
+      - { id: 6, name: runners, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRunner, array: true, required: true }
+      - { id: 7, name: buffs, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryTimedBuff, array: true, required: true }
+      - { id: 8, name: buffContextIds, scalarType: int64, array: true, required: true }
+      - { id: 9, name: nextBuffContextId, scalarType: int64, required: true }
+      - { id: 10, name: hud, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryBuffHud, array: true, required: true }
+      - { id: 11, name: continuous, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryContinuousMember, array: true, required: true }
+      - { id: 12, name: receipts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryReceipt, array: true, required: true }
+
+  - name: MobaSkillRecoveryReceipt
+    fields:
+      - { id: 0, name: runtimeId, scalarType: int64, required: true }
+      - { id: 1, name: generation, scalarType: int32, required: true }
+      - { id: 2, name: rootContextId, scalarType: int64, required: true }
+      - { id: 3, name: actorId, scalarType: int32, required: true }
+      - { id: 4, name: skillId, scalarType: int32, required: true }
+      - { id: 5, name: resourceType, scalarType: int32, required: true }
+      - { id: 6, name: amountRaw, scalarType: int64, required: true }
+
+  - name: MobaSkillRecoveryBlackboardValue
+    fields:
+      - { id: 0, name: keyId, scalarType: int32, required: true }
+      - { id: 1, name: name, scalarType: string, required: true }
+      - { id: 2, name: kind, scalarType: int32, required: true }
+      - { id: 3, name: flags, scalarType: int32, required: true }
+      - { id: 4, name: ownerModuleId, scalarType: int32, required: true }
+      - { id: 5, name: isSnapshotCaptured, scalarType: bool, required: true }
+      - { id: 6, name: integerValue, scalarType: int32, required: true }
+      - { id: 7, name: longValue, scalarType: int64, required: true }
+      - { id: 8, name: number, scalarType: double, required: true }
+      - { id: 9, name: text, scalarType: string, required: true }
+      - { id: 10, name: vectorX, scalarType: float, required: true }
+      - { id: 11, name: vectorY, scalarType: float, required: true }
+      - { id: 12, name: vectorZ, scalarType: float, required: true }
+  - name: MobaSkillRecoveryMotionV4
+    fields:
+      - { id: 0, name: positionX, scalarType: float, required: true }
+      - { id: 1, name: positionY, scalarType: float, required: true }
+      - { id: 2, name: positionZ, scalarType: float, required: true }
+      - { id: 3, name: velocityX, scalarType: float, required: true }
+      - { id: 4, name: velocityY, scalarType: float, required: true }
+      - { id: 5, name: velocityZ, scalarType: float, required: true }
+      - { id: 6, name: forwardX, scalarType: float, required: true }
+      - { id: 7, name: forwardY, scalarType: float, required: true }
+      - { id: 8, name: forwardZ, scalarType: float, required: true }
+      - { id: 9, name: time, scalarType: float, required: true }
+      - { id: 10, name: desiredX, scalarType: float, required: true }
+      - { id: 11, name: desiredY, scalarType: float, required: true }
+      - { id: 12, name: desiredZ, scalarType: float, required: true }
+      - { id: 13, name: appliedX, scalarType: float, required: true }
+      - { id: 14, name: appliedY, scalarType: float, required: true }
+      - { id: 15, name: appliedZ, scalarType: float, required: true }
+      - { id: 16, name: newVelocityX, scalarType: float, required: true }
+      - { id: 17, name: newVelocityY, scalarType: float, required: true }
+      - { id: 18, name: newVelocityZ, scalarType: float, required: true }
+      - { id: 19, name: newForwardX, scalarType: float, required: true }
+      - { id: 20, name: newForwardY, scalarType: float, required: true }
+      - { id: 21, name: newForwardZ, scalarType: float, required: true }
+      - { id: 22, name: policy, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPolicy, array: true, required: true }
+      - { id: 23, name: hasLocomotion, scalarType: bool, required: true }
+      - { id: 24, name: locomotionInputX, scalarType: float, required: true }
+      - { id: 25, name: locomotionInputY, scalarType: float, required: true }
+      - { id: 26, name: locomotionInputZ, scalarType: float, required: true }
+      - { id: 27, name: locomotionSpeed, scalarType: float, required: true }
+      - { id: 28, name: locomotionPriority, scalarType: int32, required: true }
+      - { id: 29, name: locomotionInputSpace, scalarType: int32, required: true }
+      - { id: 30, name: hasMoveInput, scalarType: bool, required: true }
+      - { id: 31, name: moveInputX, scalarType: float, required: true }
+      - { id: 32, name: moveInputZ, scalarType: float, required: true }
+  - name: MobaSkillRecoveryRoleV4
+    fields:
+      - { id: 0, name: actorId, scalarType: int32, required: true }
+      - { id: 1, name: entityVersion, scalarType: int32, required: true }
+      - { id: 2, name: hpRaw, scalarType: int64, required: true }
+      - { id: 3, name: manaRaw, scalarType: int64, required: true }
+      - { id: 4, name: pose, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPose, required: true }
+      - { id: 5, name: motion, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionV4, required: true }
+      - { id: 6, name: slots, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoverySlot, array: true, required: true }
+
+  - name: MobaSkillRecoveryBaselineV4
+    fields:
+      - { id: 0, name: version, scalarType: int32, required: true }
+      - { id: 1, name: tick, scalarType: int32, required: true }
+      - { id: 2, name: mask, scalarType: int32, required: true }
+      - { id: 3, name: nextActorId, scalarType: int32, required: true }
+      - { id: 4, name: nextGeneration, scalarType: int32, required: true }
+      - { id: 5, name: nextSourceId, scalarType: int32, required: true }
+      - { id: 6, name: nextProjectileId, scalarType: int32, required: true }
+      - { id: 7, name: nextFilterKey, scalarType: int32, required: true }
+      - { id: 8, name: ownerColliderId, scalarType: int32, required: true }
+      - { id: 9, name: nextContextId, scalarType: int64, required: true }
+      - { id: 10, name: nextRuntimeId, scalarType: int64, required: true }
+      - { id: 11, name: nextRetainId, scalarType: int64, required: true }
+      - { id: 12, name: fingerprint, scalarType: string, required: true }
+      - { id: 13, name: colliderActorOrder, scalarType: int32, array: true, required: true }
+      - { id: 14, name: roles, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRoleV4, array: true, required: true }
+      - { id: 15, name: contexts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryContext, array: true, required: true }
+      - { id: 16, name: casts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCast, array: true, required: true }
+      - { id: 17, name: projectiles, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryProjectile, array: true, required: true }
+      - { id: 18, name: retiredLinks, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRetiredLink, array: true, required: true }
+
+  - name: MobaSkillRecoveryMotionDomainV4
+    fields:
+      - { id: 0, name: version, scalarType: int32, required: true }
+      - { id: 1, name: baseline, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryBaselineV4, required: true }
+      - { id: 2, name: sources, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryManagedMotion, array: true, required: true }
+      - { id: 3, name: bindings, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionBinding, array: true, required: true }
+      - { id: 4, name: broadphaseType, scalarType: int32, required: true }
+      - { id: 5, name: gridCellSize, scalarType: float, required: true }
+      - { id: 6, name: colliders, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionCollider, array: true, required: true }
+
+  - name: MobaSkillRecoveryPayloadV4
+    fields:
+      - { id: 0, name: version, scalarType: int32, required: true }
+      - { id: 1, name: motion, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionDomainV4, required: true }
+      - { id: 2, name: runtimes, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRuntime, array: true, required: true }
+      - { id: 3, name: retains, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRetain, array: true, required: true }
+      - { id: 4, name: transactions, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryTransaction, array: true, required: true }
+      - { id: 5, name: sequences, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoverySequence, array: true, required: true }
+      - { id: 6, name: runners, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryRunner, array: true, required: true }
+      - { id: 7, name: buffs, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryTimedBuff, array: true, required: true }
+      - { id: 8, name: buffContextIds, scalarType: int64, array: true, required: true }
+      - { id: 9, name: nextBuffContextId, scalarType: int64, required: true }
+      - { id: 10, name: hud, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryBuffHud, array: true, required: true }
+      - { id: 11, name: continuous, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryContinuousMember, array: true, required: true }
+      - { id: 12, name: receipts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryReceipt, array: true, required: true }

@@ -5,19 +5,23 @@ using Newtonsoft.Json;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Combat.MotionSystem.Core;
 using AbilityKit.Combat.MotionSystem.Generic;
+using AbilityKit.Continuous;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Acceptance.LiveSim;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Console;
 using AbilityKit.Demo.Moba.Console.Battle.Config;
+using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Motion;
+using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
@@ -25,6 +29,7 @@ using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Trace;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
+using AbilityKit.Triggering.Runtime;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -36,6 +41,53 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 [Collection("Moba lifecycle preparation")]
 public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void Live_trigger_sample_joins_XiaoQiao_buff_subscription_and_interval_by_instance()
+    {
+        using var battle = new Battle(1002, "live-trigger-buff", enableRollback: false);
+        var scope = new BattleDiagnosticSessionScope("composition", "live-trigger-buff", 1);
+        var sampler = new MobaBattleTriggerCallbackSampler();
+        Assert.DoesNotContain(battle.SampleTriggerCallbacks(sampler, scope).Rows, row => row.TriggerId == 10020311);
+
+        battle.Cast(3, new Vec3(100, 0, 100));
+        battle.Setup.Tick(4);
+
+        var callbacks = battle.SampleTriggerCallbacks(sampler, scope);
+        var interval = Assert.Single(callbacks.Rows.Where(row => row.TriggerId == 10020311));
+        Assert.Equal(MobaBattleTriggerCallbackSnapshot.Stage.Interval, interval.WaitingFor);
+        Assert.Equal(10020301, interval.Owner.ConfigId);
+        Assert.Equal(battle.Caster, interval.Owner.ActorId);
+
+        var services = battle.World.Services;
+        var registrations = new MobaBattleTriggerRegistrationSampler();
+        registrations.Sample(scope, battle.Frame, services.Resolve<TriggerRunner<IWorldResolver>>(), null,
+            services.Resolve<MobaTriggerPlanSubscriptionService>(), services.Resolve<MobaOwnerBoundTriggerGateService>(), null);
+        var subscription = Assert.Single(registrations.Snapshot.Rows.Where(row => row.Entry.TriggerId == 10020312));
+        Assert.True(callbacks.Owners.TryGetValue(subscription.OwnerKey, out var owner));
+        Assert.Equal(interval.Owner.InstanceId, owner.InstanceId);
+    }
+
+    [Fact]
+    public void Live_trigger_sample_keeps_same_template_projectiles_separate_through_despawn()
+    {
+        using var battle = new Battle(1002, "live-trigger-projectiles", enableRollback: false);
+        var scope = new BattleDiagnosticSessionScope("composition", "live-trigger-projectiles", 1);
+        var sampler = new MobaBattleTriggerCallbackSampler();
+        var first = battle.SpawnTestProjectile(30020101);
+        var second = battle.SpawnTestProjectile(30020101);
+
+        static IEnumerable<string> FanInstances(MobaBattleTriggerCallbackSnapshot snapshot) => snapshot.Rows
+            .Where(row => row.TriggerId == 10020111 && row.WaitingFor == MobaBattleTriggerCallbackSnapshot.Stage.HitEffect)
+            .Select(row => row.Owner.InstanceId);
+
+        var before = battle.SampleTriggerCallbacks(sampler, scope);
+        Assert.Equal(new[] { first.Value.ToString(), second.Value.ToString() }.OrderBy(id => id), FanInstances(before).OrderBy(id => id));
+        Assert.True(battle.World.Services.Resolve<IProjectileService>().Despawn(first));
+        var after = battle.SampleTriggerCallbacks(sampler, scope);
+        Assert.Equal(second.Value.ToString(), Assert.Single(FanInstances(after)));
+        Assert.Equal(2, FanInstances(before).Count());
+    }
+
     [Theory]
     [InlineData(false, false, ActorDespawnReason.ProjectileHitOrExit)]
     [InlineData(true, false, ActorDespawnReason.ProjectileHitOrExit)]
@@ -1976,6 +2028,11 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
             Services.Resolve<MobaProjectileLinkService>().BindSource(id, in source);
             return id;
         }
+
+        public MobaBattleTriggerCallbackSnapshot SampleTriggerCallbacks(MobaBattleTriggerCallbackSampler sampler, BattleDiagnosticSessionScope scope) =>
+            sampler.Sample(scope, Frame, Assert.IsType<MobaContinuousManager>(Services.Resolve<IContinuousManager>()),
+                Assert.IsType<ProjectileService>(Services.Resolve<IProjectileGameplay>()), Services.Resolve<MobaAreaRuntimeService>(),
+                Services.Resolve<MobaConfigDatabase>(), Services.Resolve<MobaProjectileLinkService>());
 
         public void AssertCaptureAllowed()
         {

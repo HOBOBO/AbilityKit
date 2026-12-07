@@ -96,6 +96,19 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
             foreach (var kv in _regsByOwnerKey) dest.Add(kv.Key);
         }
 
+        internal void CopyRegistrationOwners(Dictionary<long, long> destination)
+        {
+            destination.Clear();
+            foreach (var owner in _regsByOwnerKey)
+            {
+                foreach (var token in owner.Value.Values)
+                {
+                    if (TriggerRunner<IWorldResolver>.TryGetRegistrationOrder(token, out var order))
+                        destination.Add(order, owner.Key);
+                }
+            }
+        }
+
         public void OnInit(IWorldResolver services)
         {
             // OnInit may be called again by a hot-reload or world reinitialization path.

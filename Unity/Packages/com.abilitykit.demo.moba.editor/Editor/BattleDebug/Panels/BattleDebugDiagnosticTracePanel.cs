@@ -1550,6 +1550,18 @@ namespace AbilityKit.Game.Editor
 
         private void DrawRelatedEvidence(in BattleDebugContext ctx, in BattleDiagnosticTraceNodeSummary node)
         {
+            var sessionInfo = ctx.DiagnosticSession?.SessionInfo;
+            if (ctx.OpenTriggerFlow != null && node.RootContextId > 0 && node.ContextId > 0 &&
+                sessionInfo.HasValue && sessionInfo.Value.Scope == node.Scope &&
+                sessionInfo.Value.Supports(BattleDiagnosticCapabilities.Events))
+            {
+                using var routes = new EditorGUILayout.HorizontalScope();
+                if (GUILayout.Button(new GUIContent("节点触发流程", "匹配记录了本节点 Context 的原始触发证据"), EditorStyles.miniButton))
+                    ctx.OpenTriggerFlow(node, false);
+                if (GUILayout.Button(new GUIContent("同根触发流程", "查找同一溯源根的触发证据，不代表由本节点触发"), EditorStyles.miniButton))
+                    ctx.OpenTriggerFlow(node, true);
+            }
+
             if (GUILayout.Button(_showRelatedObjects ? "收起关联对象" : "关联运行时对象", GUILayout.Width(126)))
             {
                 var show = !_showRelatedObjects;

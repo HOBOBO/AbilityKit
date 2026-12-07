@@ -26,6 +26,9 @@ namespace AbilityKit.Game.Flow
         public readonly PresentationScaleResolver ScaleSources = new PresentationScaleResolver();
         public Vector3 PendingPos;
         public bool HasPendingPos;
+        public bool SettledCorrectionPending;
+        public Vector3 SettledCorrectionOffset;
+        public float SettledCorrectionSecondsLeft;
         public Vector3 PendingForward;
         public bool HasPendingForward;
         public Vector3 LastSampledPos;

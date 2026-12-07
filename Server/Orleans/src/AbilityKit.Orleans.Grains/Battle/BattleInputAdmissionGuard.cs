@@ -102,6 +102,40 @@ internal sealed class BattleInputAdmissionGuard
         state.Sequences.RemoveWhere(value => value < minimum);
     }
 
+    /*
+     * 批次预检只计算克隆状态。宿主完成排帧及整批入队后调用提交，
+     * 因此失败既不消费令牌，也不记录任何已接纳序号。
+     */
+    internal BattleInputGuardResult PrepareBatch(uint playerId, IReadOnlyList<BattleInputItem> inputs,
+        long nowTicks, bool newSource, out Action commit)
+    {
+        commit = null!;
+        _players.TryGetValue(playerId, out var original);
+        if (original == null && _players.Count >= _options.MaxBattleTrackedPlayers)
+            return new(BattleInputGuardStatus.RejectedCapacity);
+        var state = new PlayerState(original?.Tokens ?? _options.BurstInputs, original?.LastRefillTicks ?? nowTicks);
+        if (original != null && !newSource)
+        {
+            state.HighestSequence = original.HighestSequence;
+            state.Sequences.UnionWith(original.Sequences);
+        }
+        foreach (var input in inputs)
+        {
+            var sequence = input.CommandSequence;
+            if (sequence == 0 || state.Sequences.Contains(sequence)) return new(BattleInputGuardStatus.RejectedDuplicate);
+            if (state.HighestSequence > sequence && state.HighestSequence - sequence >= (ulong)_options.ReplayWindowSize)
+                return new(BattleInputGuardStatus.RejectedTooOld);
+            if (!TryConsumeToken(state, nowTicks)) return new(BattleInputGuardStatus.RejectedRateLimited);
+            state.Sequences.Add(sequence);
+            state.HighestSequence = Math.Max(state.HighestSequence, sequence);
+        }
+        var minimum = state.HighestSequence >= (ulong)_options.ReplayWindowSize
+            ? state.HighestSequence - (ulong)_options.ReplayWindowSize + 1 : 1;
+        state.Sequences.RemoveWhere(value => value < minimum);
+        commit = () => _players[playerId] = state;
+        return new(BattleInputGuardStatus.Accepted);
+    }
+
     public void Clear() => _players.Clear();
 
     private bool TryConsumeToken(PlayerState state, long nowTicks)

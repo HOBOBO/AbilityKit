@@ -28,6 +28,15 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         public int BoundGameplayId => _boundGameplayId;
         public string LastFailureReason { get; private set; }
 
+        internal void CopyRegistrationOrders(HashSet<long> destination)
+        {
+            destination.Clear();
+            foreach (var token in _registrations)
+            {
+                if (TriggerRunner<IWorldResolver>.TryGetRegistrationOrder(token, out var order)) destination.Add(order);
+            }
+        }
+
         public bool Bind(GameplayMO gameplay)
         {
             Unbind();

@@ -1,20 +1,64 @@
 using System;
+using AbilityKit.Network.Transport.Kcp;
 using Sirenix.OdinInspector;
 using UnityEngine;
 
 namespace AbilityKit.Game.Flow
 {
+    /// <summary>
+    /// 网关配置面板内建的传输选项；扩展传输通过独立配置资产接入。
+    /// </summary>
+    public enum BattleConnectionTransport { TCP = 0, KCP = 1 }
+
     [CreateAssetMenu(menuName = "AbilityKit/Game/Battle Gateway Config", fileName = "BattleGatewayConfig")]
     public sealed class BattleGatewayConfigSO : ScriptableObject
     {
-        [LabelText("Use Gateway Transport")]
+        [LabelText("使用网关连接")]
         public bool UseGatewayTransport;
 
-        [LabelText("Host")]
+        [LabelText("网关地址")]
         public string Host = "127.0.0.1";
 
-        [LabelText("Port")]
+        [LabelText("网关 TCP 端口")]
         public int Port = 4000;
+
+        [LabelText("帧同步传输配置覆盖（可选）")]
+        public BattleWireTransportProfileSO FrameTransportOverride;
+
+        [HideIf(nameof(HasFrameTransportOverride))]
+        [LabelText("帧同步战斗传输")]
+        public BattleConnectionTransport BattleTransport = BattleConnectionTransport.TCP;
+
+        [ShowIf(nameof(UsesBuiltInKcp))]
+        [LabelText("战斗 KCP 端口（UDP）")]
+        public int KcpPort = 4000;
+
+        [ShowIf(nameof(UsesBuiltInKcp))]
+        [LabelText("KCP 会话编号")]
+        public uint KcpConversationId = 1;
+
+        private bool HasFrameTransportOverride => FrameTransportOverride != null;
+        private bool UsesBuiltInKcp => !HasFrameTransportOverride && BattleTransport == BattleConnectionTransport.KCP;
+
+        internal BattleWireTransport ResolveFrameTransport()
+        {
+            if (FrameTransportOverride != null)
+                return FrameTransportOverride.CreateSelection() ?? throw new InvalidOperationException("战斗传输配置未返回有效的传输项。");
+
+            return BattleTransport switch
+            {
+                BattleConnectionTransport.TCP => null,
+                BattleConnectionTransport.KCP => CreateKcpSelection(KcpPort, KcpConversationId),
+                _ => throw new InvalidOperationException("未识别的帧同步战斗传输选项。")
+            };
+        }
+
+        private static BattleWireTransport CreateKcpSelection(int port, uint conversationId)
+        {
+            if (conversationId == 0) throw new InvalidOperationException("KCP 会话编号必须大于零。");
+            return new BattleWireTransport("KCP", port,
+                () => new KcpTransport(new KcpTransportOptions { ConversationId = conversationId, SendChunkSize = 16 * 1024 }));
+        }
 
         [LabelText("Restore Fallback Player Id")]
         public uint RestoreFallbackPlayerId = 1u;

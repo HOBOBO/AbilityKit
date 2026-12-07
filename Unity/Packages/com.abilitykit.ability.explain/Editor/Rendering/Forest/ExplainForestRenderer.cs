@@ -165,6 +165,7 @@ namespace AbilityKit.Ability.Explain.Editor
                 Title = node.Title,
                 Severity = node.Severity,
                 SummaryLines = node.SummaryLines,
+                TechnicalDetailsLabel = node.TechnicalDetailsLabel,
                 Source = node.Source,
                 Actions = node.Actions,
                 Children = null
@@ -230,6 +231,8 @@ namespace AbilityKit.Ability.Explain.Editor
             if (r.Row == null || r.Node == null) return false;
 
             node = r.Node;
+            for (var parent = r.Row.parent; parent != null; parent = parent.parent)
+                if (parent is Foldout foldout) foldout.value = true;
             var scrollTarget = GetScrollTarget(r.Row);
             if (scrollTarget == null) return false;
             _forestView.ScrollTo(scrollTarget);
@@ -528,8 +531,9 @@ namespace AbilityKit.Ability.Explain.Editor
             return $"{d.Key.Type}:{d.Key.Id}";
         }
 
-        private void AppendNodeRecursive(ExplainNode node, int indent)
+        private void AppendNodeRecursive(ExplainNode node, int indent, VisualElement container = null)
         {
+            container ??= _forestView;
             var diffKind = ExplainDiffKind.None;
             if (_diffMap != null && node != null && !string.IsNullOrEmpty(node.NodeId) && _diffMap.TryGetValue(node.NodeId, out var k))
             {
@@ -537,7 +541,7 @@ namespace AbilityKit.Ability.Explain.Editor
             }
 
             var row = _nodeRowFactory.Create(node, indent, diffKind);
-            _forestView.Add(row);
+            container.Add(row);
 
             if (!string.IsNullOrEmpty(node.NodeId) && !_nodeIndex.ContainsKey(node.NodeId))
             {
@@ -545,9 +549,15 @@ namespace AbilityKit.Ability.Explain.Editor
             }
 
             if (node.Children == null || node.Children.Count <= 0) return;
+            if (!string.IsNullOrEmpty(node.TechnicalDetailsLabel))
+            {
+                var group = new Foldout { text = node.TechnicalDetailsLabel, value = false };
+                container.Add(group);
+                container = group;
+            }
             foreach (var c in node.Children)
             {
-                AppendNodeRecursive(c, indent + 1);
+                AppendNodeRecursive(c, indent + 1, container);
             }
         }
 

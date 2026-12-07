@@ -131,6 +131,15 @@ namespace AbilityKit.Game.Editor
         {
             if (HasEvidence && clue.Event.HasValue) OpenEvent(clue.Event.Value);
         }
+
+        internal bool LocateOfflineTriggerEvent(in BattleDiagnosticEvent sample)
+        {
+            if (!_diagnosticSource.TryGetOfflineEvent(in sample, out var evidence)) return false;
+            if (evidence.Payload.TryGetTriggerAnalysis(out _) && evidence.RootContextId > 0)
+                OpenEventsTarget(target => target.OpenTriggerEvidence(in evidence, _diagnosticWorkspaceState), BattleDebugWidgetIds.EventsTriggerFlow);
+            else OpenEvent(evidence);
+            return true;
+        }
         internal string EvidencePath => _diagnosticSource.FilePath;
 
         private void Repaint() => _host.Repaint();
@@ -338,7 +347,9 @@ namespace AbilityKit.Game.Editor
                 openObject: isOffline ? OpenOfflineObject : null,
                 objectIndex: _diagnosticSource.ObjectIndex,
                 traceSequence: _diagnosticSource.TraceSequence,
-                focusTrace: isOffline ? FocusOfflineTrace : null);
+                focusTrace: isOffline ? FocusOfflineTrace : null,
+                openTriggerTrace: OpenTriggerTrace,
+                openTriggerFlow: OpenTriggerFlow);
 
             if (isOffline && _focusOfflineTrace)
             {
@@ -2376,7 +2387,13 @@ namespace AbilityKit.Game.Editor
             OpenEventsTarget(target => target.OpenRecentFailures());
         }
 
-        private void OpenEventsTarget(Action<IBattleDebugEventsTarget> open)
+        private void OpenTriggerFlow(BattleDiagnosticTraceNodeSummary node, bool sameRoot)
+        {
+            if (node.Scope != _diagnosticWorkspaceState.Scope || node.RootContextId <= 0 || node.ContextId <= 0) return;
+            OpenEventsTarget(target => target.OpenTriggerFlow(in node, sameRoot), BattleDebugWidgetIds.EventsTriggerFlow);
+        }
+
+        private void OpenEventsTarget(Action<IBattleDebugEventsTarget> open, string widgetId = BattleDebugWidgetIds.EventsList)
         {
             _focusOfflineTrace = false;
             var panels = _panels.GetAll();
@@ -2399,7 +2416,14 @@ namespace AbilityKit.Game.Editor
                     _selectedDiagnosticsPanelIndex = CountDiagnosticsPanelsBefore(panels, i);
                     _primaryDiagnosticModuleId = BattleDebugModuleCatalog.GetStableId(panel);
                     RememberDiagnosticModule();
-                    _primaryDiagnosticWidgetId = BattleDebugWidgetIds.EventsList;
+                    _primaryDiagnosticWidgetId = widgetId;
+                    if (widgetId == BattleDebugWidgetIds.EventsTriggerFlow)
+                    {
+                        _secondaryDiagnosticModuleId = _primaryDiagnosticModuleId;
+                        _secondaryDiagnosticWidgetId = BattleDebugWidgetIds.EventsDetails;
+                        _showSecondaryDiagnostics = true;
+                        _secondaryDetailScroll = Vector2.zero;
+                    }
                     _activeWorkspacePresetId = string.Empty;
                     _detailScroll = Vector2.zero;
                     Repaint();
@@ -2514,7 +2538,14 @@ namespace AbilityKit.Game.Editor
             OpenTrace(rootContextId, contextId, recordNavigation: true);
         }
 
-        private void OpenTrace(long rootContextId, long contextId, bool recordNavigation)
+        private void OpenTriggerTrace(BattleDiagnosticTraceNodeSummary node)
+        {
+            if (node.Scope != _diagnosticWorkspaceState.Scope) return;
+            _diagnosticWorkspaceState.Select(BattleDebugNavigation.CreateTraceSelection(in node));
+            OpenTrace(node.RootContextId, node.ContextId, recordNavigation: false, preferTree: true);
+        }
+
+        private void OpenTrace(long rootContextId, long contextId, bool recordNavigation, bool preferTree = false)
         {
             if (rootContextId <= 0) return;
 
@@ -2593,7 +2624,7 @@ namespace AbilityKit.Game.Editor
                     _selectedDiagnosticsPanelIndex = diagnosticsIndex;
                     _primaryDiagnosticModuleId = BattleDebugModuleCatalog.GetStableId(panel);
                     RememberDiagnosticModule();
-                    _primaryDiagnosticWidgetId = BattleDebugWidgetIds.TraceWaterfall;
+                    _primaryDiagnosticWidgetId = preferTree ? BattleDebugWidgetIds.TraceTree : BattleDebugWidgetIds.TraceWaterfall;
                     _secondaryDiagnosticModuleId = _primaryDiagnosticModuleId;
                     _secondaryDiagnosticWidgetId = BattleDebugWidgetIds.TraceDetails;
                     _showSecondaryDiagnostics = true;

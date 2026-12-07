@@ -217,6 +217,7 @@ namespace AbilityKit.HFSM.Editor
         private void DrawStateMachineInspector(StateMachineNode stateMachine)
         {
             EditorGUILayout.LabelField("状态机设置", EditorStyles.boldLabel);
+            if (GUILayout.Button("进入此状态机")) _context.NavigateInto(stateMachine);
 
             /*
              * 记住上一个状态。
@@ -368,11 +369,8 @@ namespace AbilityKit.HFSM.Editor
             /*
              * 源节点与目标节点。
              */
-            var sourceNode = _context.GraphAsset.GetNodeById(edge.SourceNodeId);
-            var targetNode = _context.GraphAsset.GetNodeById(edge.TargetNodeId);
-
-            EditorGUILayout.LabelField("来源", sourceNode?.DisplayName ?? "未知");
-            EditorGUILayout.LabelField("目标", targetNode?.DisplayName ?? "未知");
+            EditorGUILayout.LabelField("来源", GetTransitionEndpointName(_context.GraphAsset, edge.SourceNodeId));
+            EditorGUILayout.LabelField("目标", GetTransitionEndpointName(_context.GraphAsset, edge.TargetNodeId));
 
             EditorGUILayout.Space();
 
@@ -414,7 +412,8 @@ namespace AbilityKit.HFSM.Editor
             EditorGUILayout.LabelField("Next Runtime 绑定", EditorStyles.boldLabel);
 
             EditorGUI.BeginChangeCheck();
-            string triggerId = EditorGUILayout.TextField("触发器 ID", edge.NextTriggerId);
+            string triggerId = EditorGUILayout.TextField(new GUIContent("触发器 ID",
+                "Next Runtime 的触发 ID，与下方旧图条件的触发器参数不是同一个字段。"), edge.NextTriggerId);
             if (EditorGUI.EndChangeCheck())
             {
                 RecordUndo("修改 NextTriggerId");
@@ -464,7 +463,7 @@ namespace AbilityKit.HFSM.Editor
 
         private void DrawConditionSection(TransitionEdge edge)
         {
-            EditorGUILayout.LabelField("条件", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("旧图条件", EditorStyles.boldLabel);
 
             // Condition combination mode
             EditorGUI.BeginChangeCheck();
@@ -507,9 +506,7 @@ namespace AbilityKit.HFSM.Editor
 
             // 使用 Dummy 创建可点击区域
             EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField(GetConditionDisplayName(condition), EditorStyles.boldLabel, GUILayout.Width(100));
-            EditorGUILayout.LabelField(GetConditionDescription(condition), EditorStyles.miniLabel);
-            GUILayout.FlexibleSpace();
+            EditorGUILayout.LabelField(GetConditionDisplayName(condition), EditorStyles.boldLabel);
 
             // X 按钮删除 - 使用更明显的样式
             GUI.backgroundColor = new Color(1f, 0.4f, 0.4f, 1f);
@@ -521,6 +518,7 @@ namespace AbilityKit.HFSM.Editor
             }
             GUI.backgroundColor = Color.white;
             EditorGUILayout.EndHorizontal();
+            EditorGUILayout.LabelField(GetConditionDescription(condition), EditorStyles.wordWrappedMiniLabel);
 
             // Draw condition-specific fields
             DrawConditionFields(edge, condition);
@@ -577,7 +575,7 @@ namespace AbilityKit.HFSM.Editor
             int selectedIndex = -1;
             for (int i = 0; i < parameters.Count; i++)
             {
-                parameterNames[i] = parameters[i].Name;
+                parameterNames[i] = $"{parameters[i].Name} · {ParameterPanel.TypeLabel(parameters[i].ParameterType)}";
                 if (parameters[i].Name == condition.ParameterName)
                     selectedIndex = i;
             }
@@ -587,19 +585,22 @@ namespace AbilityKit.HFSM.Editor
             if (EditorGUI.EndChangeCheck() && selectedIndex >= 0)
             {
                 RecordUndo("修改 ParameterName");
-                condition.ParameterName = parameterNames[selectedIndex];
+                condition.ParameterName = parameters[selectedIndex].Name;
                 condition.ParameterType = parameters[selectedIndex].ParameterType;
                 EditorUtility.SetDirty(_context.GraphAsset);
             }
 
-            // Parameter type
-            EditorGUI.BeginChangeCheck();
-            ParameterValueType paramType = DrawParameterTypePopup("类型", condition.ParameterType);
-            if (EditorGUI.EndChangeCheck())
+            if (selectedIndex < 0)
+                EditorGUILayout.HelpBox("未绑定有效参数，请选择已有声明。", MessageType.Warning);
+            else if (parameters[selectedIndex].ParameterType != condition.ParameterType)
             {
-                RecordUndo("修改 ParameterType");
-                condition.ParameterType = paramType;
-                EditorUtility.SetDirty(_context.GraphAsset);
+                EditorGUILayout.HelpBox("条件类型与参数声明不一致。", MessageType.Warning);
+                if (GUILayout.Button("按参数声明修复类型"))
+                {
+                    RecordUndo("修复参数条件类型");
+                    condition.ParameterType = parameters[selectedIndex].ParameterType;
+                    EditorUtility.SetDirty(_context.GraphAsset);
+                }
             }
 
             // Operator (for numeric types)
@@ -651,7 +652,7 @@ namespace AbilityKit.HFSM.Editor
             }
             else if (condition.ParameterType == ParameterValueType.Trigger)
             {
-                EditorGUILayout.LabelField("条件", "触发器已设置", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("满足条件", "参数已触发", EditorStyles.miniLabel);
             }
         }
 
@@ -686,11 +687,18 @@ namespace AbilityKit.HFSM.Editor
         {
             var menu = new GenericMenu();
 
-            // Parameter conditions
-            menu.AddItem(new GUIContent("参数/布尔比较"), false, () => AddCondition(edge, new ParameterCondition { ParameterType = ParameterValueType.Bool }));
-            menu.AddItem(new GUIContent("参数/浮点比较"), false, () => AddCondition(edge, new ParameterCondition { ParameterType = ParameterValueType.Float }));
-            menu.AddItem(new GUIContent("参数/整数比较"), false, () => AddCondition(edge, new ParameterCondition { ParameterType = ParameterValueType.Int }));
-            menu.AddItem(new GUIContent("参数/触发器"), false, () => AddCondition(edge, new ParameterCondition { ParameterType = ParameterValueType.Trigger }));
+            var parameters = _context.GraphAsset.Parameters;
+            if (parameters.Count == 0) menu.AddDisabledItem(new GUIContent("参数（请先添加声明）"));
+            foreach (var parameter in parameters.Where(parameter => !string.IsNullOrWhiteSpace(parameter.Name))
+                         .OrderBy(parameter => parameter.ParameterType))
+            {
+                var label = $"参数/{ParameterPanel.TypeLabel(parameter.ParameterType)}/{parameter.Name.Replace('/', '／')}";
+                menu.AddItem(new GUIContent(label), false, () => AddCondition(edge, new ParameterCondition
+                {
+                    ParameterName = parameter.Name,
+                    ParameterType = parameter.ParameterType
+                }));
+            }
 
             menu.AddSeparator("");
 
@@ -759,12 +767,6 @@ namespace AbilityKit.HFSM.Editor
             }
         }
 
-        private static ParameterValueType DrawParameterTypePopup(string label, ParameterValueType value)
-        {
-            var index = EditorGUILayout.Popup(label, (int)value, new[] { "布尔", "浮点", "整数", "触发器" });
-            return (ParameterValueType)index;
-        }
-
         private static CompareOperator DrawCompareOperatorPopup(string label, CompareOperator value)
         {
             var index = EditorGUILayout.Popup(label, (int)value, new[]
@@ -796,18 +798,22 @@ namespace AbilityKit.HFSM.Editor
             return condition.DisplayName;
         }
 
-        private static string GetConditionDescription(TransitionCondition condition)
+        internal static string GetTransitionEndpointName(GraphAsset graph, string nodeId) => nodeId == SpecialNodeIds.AnyState
+            ? "任意状态" : graph.GetNodeById(nodeId)?.DisplayName ?? "未知状态";
+
+        internal static string GetConditionDescription(TransitionCondition condition)
         {
             if (condition is ParameterCondition parameter)
             {
+                var name = string.IsNullOrWhiteSpace(parameter.ParameterName) ? "（未绑定参数）" : parameter.ParameterName;
                 if (parameter.ParameterType == ParameterValueType.Bool)
-                    return $"{parameter.ParameterName} = {(parameter.BoolValue ? "真" : "假")}";
+                    return $"{name} = {(parameter.BoolValue ? "真" : "假")}";
                 if (parameter.ParameterType == ParameterValueType.Trigger)
-                    return $"{parameter.ParameterName} 已触发";
+                    return $"触发参数：{name}";
                 var value = parameter.ParameterType == ParameterValueType.Float
                     ? parameter.FloatValue.ToString()
                     : parameter.IntValue.ToString();
-                return $"{parameter.ParameterName} {GetCompareOperatorSymbol(parameter.Operator)} {value}";
+                return $"{name} {GetCompareOperatorSymbol(parameter.Operator)} {value}";
             }
             if (condition is TimeElapsedCondition elapsed)
                 return $"时间 {GetCompareOperatorSymbol(elapsed.Operator)} {elapsed.Duration:F2} 秒";

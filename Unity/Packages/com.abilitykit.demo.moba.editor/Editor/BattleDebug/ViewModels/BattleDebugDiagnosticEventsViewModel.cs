@@ -81,7 +81,8 @@ namespace AbilityKit.Game.Editor
             long latestSequence,
             long latestContextId,
             string failureKey,
-            string reason)
+            string reason,
+            long latestIssueSequence = 0)
         {
             Stage = stage;
             EventCount = eventCount;
@@ -97,6 +98,7 @@ namespace AbilityKit.Game.Editor
             LatestContextId = latestContextId;
             FailureKey = failureKey ?? string.Empty;
             Reason = reason ?? string.Empty;
+            LatestIssueSequence = latestIssueSequence;
         }
 
         public BattleDiagnosticTriggerAnalysisStage Stage { get; }
@@ -113,6 +115,8 @@ namespace AbilityKit.Game.Editor
         public long LatestContextId { get; }
         public string FailureKey { get; }
         public string Reason { get; }
+        public long LatestIssueSequence { get; }
+        public bool HasIssue => FailedCount > 0 || BlockedCount > 0;
         public bool IsObserved => EventCount > 0;
     }
 
@@ -171,6 +175,7 @@ namespace AbilityKit.Game.Editor
         public BattleDebugTriggerStageSummary Conditions { get; }
         public BattleDebugTriggerStageSummary Plan { get; }
         public BattleDebugTriggerStageSummary Execution { get; }
+        public bool HasIssue => Budget.HasIssue || Conditions.HasIssue || Plan.HasIssue || Execution.HasIssue;
 
         public BattleDebugTriggerStageSummary GetStage(BattleDiagnosticTriggerAnalysisStage stage)
         {
@@ -187,6 +192,29 @@ namespace AbilityKit.Game.Editor
                 default:
                     return default;
             }
+        }
+    }
+
+    /// <summary>
+    /// 树视图的分组，不为未知根或跨根聚合补造父子关系。
+    /// </summary>
+    internal sealed class BattleDebugTriggerFlowGroup
+    {
+        private readonly List<BattleDebugTriggerFlow> _flows = new List<BattleDebugTriggerFlow>();
+
+        public (long RootContextId, bool SpansMultipleRoots) Key { get; }
+        public IReadOnlyList<BattleDebugTriggerFlow> Flows => _flows;
+        public int IssueFlowCount { get; private set; }
+
+        public BattleDebugTriggerFlowGroup((long RootContextId, bool SpansMultipleRoots) key)
+        {
+            Key = key;
+        }
+
+        public void Add(BattleDebugTriggerFlow flow)
+        {
+            _flows.Add(flow);
+            if (flow.HasIssue) IssueFlowCount++;
         }
     }
 
@@ -462,6 +490,7 @@ namespace AbilityKit.Game.Editor
 
         public long RootContextId { get; private set; }
         public long ContextId { get; private set; }
+        public bool IsTriggerTraceFocus { get; private set; }
         public long SkillRuntimeId { get; private set; }
         public long AttackId { get; private set; }
         public bool HasCorrelationFocus =>
@@ -557,6 +586,7 @@ namespace AbilityKit.Game.Editor
 
         public void ClearCorrelationFocus()
         {
+            IsTriggerTraceFocus = false;
             RootContextId = 0;
             ContextId = 0;
             SkillRuntimeId = 0;
@@ -566,6 +596,7 @@ namespace AbilityKit.Game.Editor
 
         public void ClearLocalFilters()
         {
+            IsTriggerTraceFocus = false;
             FilterBySelectedActor = false;
             ActorRelation = BattleDiagnosticActorRelation.Either;
             FailuresOnly = false;
@@ -648,6 +679,16 @@ namespace AbilityKit.Game.Editor
             TriggerResult = BattleDiagnosticTriggerAnalysisResult.Unknown;
             TriggerValueFilter = BattleDiagnosticTriggerValueFilter.Valuable;
             InvalidateCache();
+        }
+
+        internal void FocusTriggerTrace(long rootContextId, long contextId)
+        {
+            ClearLocalFilters();
+            ClearCorrelationFocus();
+            EventScope = BattleDebugDiagnosticEventScope.Triggers;
+            RootContextId = rootContextId;
+            ContextId = contextId;
+            IsTriggerTraceFocus = true;
         }
 
         public void FocusSkillCasts()
@@ -756,13 +797,13 @@ namespace AbilityKit.Game.Editor
 
             if (result.Status.CanDisplayResults)
             {
-                _cachedItems = result.Items;
-                _issueGroups = BuildIssueGroups(result.Items);
-                _triggerFlows = BuildTriggerFlows(result.Items);
-                _skillCastFlows = BuildSkillCastFlows(result.Items);
+                _cachedItems = ProjectTraceFocus(session.SessionInfo.Scope, result.Items);
+                _issueGroups = BuildIssueGroups(_cachedItems);
+                _triggerFlows = BuildTriggerFlows(_cachedItems);
+                _skillCastFlows = BuildSkillCastFlows(_cachedItems);
                 _skillCastComparisons = BuildSkillCastComparisons(_skillCastFlows);
                 StatusMessage = result.Status.HasMore
-                    ? $"已加载 {result.Items.Count} 条（仍有更多）"
+                    ? $"已加载 {_cachedItems.Count} 条（仍有更多）"
                     : string.Empty;
             }
             else
@@ -851,7 +892,7 @@ namespace AbilityKit.Game.Editor
                 return false;
             }
 
-            _cachedItems = AppendDistinct(_cachedItems, result.Items);
+            _cachedItems = AppendDistinct(_cachedItems, ProjectTraceFocus(session.SessionInfo.Scope, result.Items));
             _issueGroups = BuildIssueGroups(_cachedItems);
             _triggerFlows = BuildTriggerFlows(_cachedItems);
             _skillCastFlows = BuildSkillCastFlows(_cachedItems);
@@ -863,6 +904,19 @@ namespace AbilityKit.Game.Editor
                 ? $"已加载 {_cachedItems.Count} 条，快照版本 {_worksetRevision} 仍有更多。"
                 : $"已加载全部 {_cachedItems.Count} 条，快照版本 {_worksetRevision}。";
             return true;
+        }
+
+        private IReadOnlyList<BattleDiagnosticEvent> ProjectTraceFocus(
+            BattleDiagnosticSessionScope scope, IReadOnlyList<BattleDiagnosticEvent> items)
+        {
+            if (!IsTriggerTraceFocus) return items;
+            var matches = new List<BattleDiagnosticEvent>();
+            foreach (var item in items)
+            {
+                if (BattleDebugNavigation.MatchesTriggerTraceEvidence(scope, RootContextId, ContextId, in item))
+                    matches.Add(item);
+            }
+            return matches;
         }
 
         private bool MatchesCachedFilter(
@@ -1057,7 +1111,8 @@ namespace AbilityKit.Game.Editor
         }
 
         internal static IReadOnlyList<BattleDebugTriggerFlow> BuildTriggerFlows(
-            IReadOnlyList<BattleDiagnosticEvent> events)
+            IReadOnlyList<BattleDiagnosticEvent> events,
+            bool limitToRecent = true)
         {
             if (events == null || events.Count == 0)
             {
@@ -1164,12 +1219,32 @@ namespace AbilityKit.Game.Editor
                     ? frameComparison
                     : right.LatestSequence.CompareTo(left.LatestSequence);
             });
-            if (flows.Count > TriggerFlowLimit)
+            if (limitToRecent && flows.Count > TriggerFlowLimit)
             {
                 flows.RemoveRange(TriggerFlowLimit, flows.Count - TriggerFlowLimit);
             }
 
             return flows;
+        }
+
+        internal static IReadOnlyList<BattleDebugTriggerFlowGroup> GroupTriggerFlows(
+            IReadOnlyList<BattleDebugTriggerFlow> flows)
+        {
+            var groups = new List<BattleDebugTriggerFlowGroup>();
+            var groupsByRoot = new Dictionary<(long, bool), BattleDebugTriggerFlowGroup>();
+            for (var index = 0; index < flows.Count; index++)
+            {
+                var flow = flows[index];
+                var key = (flow.RootContextId, flow.SpansMultipleRoots);
+                if (!groupsByRoot.TryGetValue(key, out var group))
+                {
+                    group = new BattleDebugTriggerFlowGroup(key);
+                    groupsByRoot.Add(key, group);
+                    groups.Add(group);
+                }
+                group.Add(flow);
+            }
+            return groups;
         }
 
         internal static IReadOnlyList<BattleDebugSkillCastFlow> BuildSkillCastFlows(
@@ -1743,10 +1818,12 @@ namespace AbilityKit.Game.Editor
             bool spansMultipleRoots)
         {
             if (spansMultipleRoots) return $"window|{sequence}";
-            if (rootContextId != 0) return $"root|{rootContextId}|trigger|{triggerId}";
+            if (rootContextId != 0) return TriggerRootFlowKey(rootContextId, triggerId);
             if (contextId != 0) return $"context|{contextId}|trigger|{triggerId}";
             return $"event|{sequence}";
         }
+
+        internal static string TriggerRootFlowKey(long rootContextId, int triggerId) => $"root|{rootContextId}|trigger|{triggerId}";
 
         private sealed class TriggerFlowBuilder
         {
@@ -1885,6 +1962,8 @@ namespace AbilityKit.Game.Editor
             private long _latestContextId;
             private string _failureKey = string.Empty;
             private string _reason = string.Empty;
+            private int _latestIssueFrame = BattleDiagnosticFrames.Invalid;
+            private long _latestIssueSequence;
 
             public TriggerStageBuilder(BattleDiagnosticTriggerAnalysisStage stage)
             {
@@ -1917,6 +1996,15 @@ namespace AbilityKit.Game.Editor
                     case BattleDiagnosticTriggerAnalysisResult.Skipped:
                         _skippedCount += occurrenceCount;
                         break;
+                }
+
+                if ((result == BattleDiagnosticTriggerAnalysisResult.Failed ||
+                     result == BattleDiagnosticTriggerAnalysisResult.Blocked) &&
+                    (_latestIssueFrame == BattleDiagnosticFrames.Invalid || lastFrame > _latestIssueFrame ||
+                     (lastFrame == _latestIssueFrame && sequence >= _latestIssueSequence)))
+                {
+                    _latestIssueFrame = lastFrame;
+                    _latestIssueSequence = sequence;
                 }
 
                 if (_firstFrame == BattleDiagnosticFrames.Invalid || firstFrame < _firstFrame)
@@ -1953,7 +2041,8 @@ namespace AbilityKit.Game.Editor
                     _latestSequence,
                     _latestContextId,
                     _failureKey,
-                    _reason);
+                    _reason,
+                    _latestIssueSequence);
             }
         }
 

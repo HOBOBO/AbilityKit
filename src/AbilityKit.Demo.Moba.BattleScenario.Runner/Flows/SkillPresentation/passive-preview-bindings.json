@@ -1,0 +1,14 @@
+{
+  "annie-passive-pyromania": [30030000],
+  "gragas-passive-happy-hour": [30050000],
+  "jhin-passive-magazine": [30010000],
+  "jinx-passive-hero-assist": [30020000],
+  "jinx-passive-hero-kill": [30020000],
+  "jinx-passive-no-participation": [30020000],
+  "jinx-passive-participation-expiry": [30020000],
+  "jinx-passive-takedown-refresh": [30020000],
+  "karthus-passive-respawn": [30060000],
+  "lux-passive-illumination": [30070000],
+  "lux-passive-illumination-expiry": [30070000],
+  "veigar-passive-growth": [30040000]
+}

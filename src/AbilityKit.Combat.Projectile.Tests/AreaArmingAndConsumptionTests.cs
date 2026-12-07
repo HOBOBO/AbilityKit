@@ -61,6 +61,9 @@ public sealed class AreaArmingAndConsumptionTests
         var center = Vec3.Zero;
         var parameters = new AreaSpawnParams(1, in center, 3, 10, -1, 0, consumeOnFirstEnter: true);
         var areaId = world.Spawn(in parameters, 0, spawnEvents);
+        var stageStates = new List<AreaStageState>();
+        world.CopyStageStates(stageStates);
+        Assert.False(Assert.Single(stageStates).EnterConsumed);
 
         world.Tick(0, enters, stays, exits, expires);
         Assert.Equal(2, enters.Count);
@@ -74,6 +77,13 @@ public sealed class AreaArmingAndConsumptionTests
         world.Tick(1, enters, stays, exits, expires);
         Assert.Empty(enters);
         Assert.Equal(1, world.ActiveCount);
+        world.CopyStageStates(stageStates);
+        var consumed = Assert.Single(stageStates);
+        Assert.Equal(areaId, consumed.Id);
+        Assert.True(consumed.EnterConsumed);
+        Assert.True(world.Cancel(areaId));
+        world.CopyStageStates(stageStates);
+        Assert.Empty(stageStates);
     }
 
     [Fact]

@@ -34,7 +34,9 @@ namespace AbilityKit.Game.Editor
             Action<BattleDiagnosticSelection> openObject = null,
             BattleOfflineObjectIndex objectIndex = null,
             BattleOfflineTraceSequence traceSequence = null,
-            Action focusTrace = null)
+            Action focusTrace = null,
+            Action<BattleDiagnosticTraceNodeSummary> openTriggerTrace = null,
+            Action<BattleDiagnosticTraceNodeSummary, bool> openTriggerFlow = null)
         {
             Facade = facade;
             SelectedId = selectedId;
@@ -60,6 +62,8 @@ namespace AbilityKit.Game.Editor
             ObjectIndex = objectIndex;
             TraceSequence = traceSequence;
             FocusTrace = focusTrace;
+            OpenTriggerTrace = openTriggerTrace;
+            OpenTriggerFlow = openTriggerFlow;
         }
 
         public IBattleDebugFacade Facade { get; }
@@ -86,6 +90,8 @@ namespace AbilityKit.Game.Editor
         internal BattleOfflineObjectIndex ObjectIndex { get; }
         internal BattleOfflineTraceSequence TraceSequence { get; }
         internal Action FocusTrace { get; }
+        internal Action<BattleDiagnosticTraceNodeSummary> OpenTriggerTrace { get; }
+        internal Action<BattleDiagnosticTraceNodeSummary, bool> OpenTriggerFlow { get; }
 
         public bool HasSelection => SelectedId.IsValid;
         public bool HasRuntimeSelection => SelectedId.IsValid && SelectedUnit != null;
@@ -116,7 +122,9 @@ namespace AbilityKit.Game.Editor
                 OpenObject,
                 ObjectIndex,
                 TraceSequence,
-                FocusTrace);
+                FocusTrace,
+                OpenTriggerTrace,
+                OpenTriggerFlow);
         }
     }
 }

@@ -5,7 +5,7 @@ namespace AbilityKit.Game.Flow
 {
     public sealed partial class BattleContext
     {
-        internal const int DefaultPredictionClockAllowanceFrames = 6;
+        internal const int DefaultPredictionClockAllowanceFrames = 30;
         internal const int MaxPredictionClockAllowanceFrames = 30;
         private int _predictionClockAllowanceFrames = DefaultPredictionClockAllowanceFrames;
 

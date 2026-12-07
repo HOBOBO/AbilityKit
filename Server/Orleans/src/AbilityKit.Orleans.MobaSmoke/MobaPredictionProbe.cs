@@ -170,7 +170,8 @@ internal static class MobaPredictionProbe
             var start = System.Diagnostics.Stopwatch.StartNew();
             var baseFrame = ready.Value;
             var controlRevision = "";
-            var deadline = DateTime.UtcNow.AddSeconds(durationSeconds + 20);
+            var progress = System.Diagnostics.Stopwatch.StartNew();
+            var lastConsumed = receiver.LastConsumedFrame;
             var nextMoveAt = 1d;
             Console.WriteLine($"MOBA_PREDICTION_LIVE_READY InputFrame={inputFrame} StopFrame={stopFrame} NetworkControl={networkControl}");
             while (true)
@@ -196,7 +197,13 @@ internal static class MobaPredictionProbe
                 host.Tick(1f / subscription.TickRate);
                 CheckGuard(client);
                 Require(driver.TotalRollbackRestoreFailed == 0, "Gateway prediction restore failed.");
-                Require(DateTime.UtcNow < deadline, $"Gateway prediction timed out at {receiver.LastConsumedFrame}/{stopFrame}.");
+                if (receiver.LastConsumedFrame > lastConsumed)
+                {
+                    lastConsumed = receiver.LastConsumedFrame;
+                    progress.Restart();
+                }
+                Require(progress.Elapsed < TimeSpan.FromSeconds(20),
+                    $"连续 20 秒未推进结算帧：{lastConsumed}/{stopFrame}。");
                 if (driver.TryGetFrames(client.Id, out var confirmed, out var predicted) &&
                     confirmed.Value == stopFrame && predicted.Value == stopFrame && !driver.IsReplaying) break;
                 await Task.Delay(4, token);

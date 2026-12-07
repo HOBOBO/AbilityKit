@@ -152,6 +152,169 @@ public sealed class MobaProtocolWireRoundTripTests
     };
 
     [Fact]
+    public void MotionRecoveryV2_UsesIndependentGoldenLayoutAndBoundsEveryNewCollection()
+    {
+        var collision = new MobaSkillRecoveryCollision { Enable = true, AllowPassThrough = true, EndOverlapPolicy = 2,
+            Radius = 3, Skin = 4, ObstacleMask = 5, IgnoreMask = 6, SelectionKey = 7, SlideAlongWalls = true,
+            MaxSlideIterations = 8, WallSlideSpeedRecovery = 9 };
+        var motion = new MobaSkillRecoveryFixedDelta { DurationRaw = 11, TimeLeftRaw = 12, Active = true,
+            VelocityX = 13, VelocityY = 14, VelocityZ = 15, GroupId = 16, Priority = 17, Stacking = 18,
+            HasCollisionPolicy = true, CollisionPolicy = collision, HasCompletionCollisionPolicy = true, CompletionCollisionPolicy = collision };
+        var origin = new MobaSkillRecoveryMotionOrigin { ResolveKind = 21, Boundary = 22, ContextKind = 23, ExecutionKind = 24,
+            SourceActorId = 25, TargetActorId = 26, SourceContextId = 27, ParentContextId = 28, RootContextId = 29,
+            OwnerContextId = 30, ConfigId = 31, TriggerId = 32, Frame = 33, RuntimeKind = null!, RuntimeConfigId = 34,
+            HasLiveRuntime = true, RuntimeId = 35, RuntimeGeneration = 36, RuntimeRootContextId = 37 };
+        var collider = new MobaSkillRecoveryMotionCollider { ActorId = 41, LayerId = 42,
+            Pose = new MobaSkillRecoveryPose { X = 1, Y = 2, Z = 3, RotationX = 4, RotationY = 5, RotationZ = 6,
+                RotationW = 7, ScaleX = 8, ScaleY = 9, ScaleZ = 10 }, ShapeKind = 43,
+            CenterX = 44, CenterY = 45, CenterZ = 46, Radius = 47, HalfX = 48, HalfY = 49, HalfZ = 50,
+            RotationX = 51, RotationY = 52, RotationZ = 53, RotationW = 54 };
+        var value = new MobaSkillRecoveryPayloadV2 { Version = 2, Baseline = SkillRecoveryFixture(),
+            Sources = [new MobaSkillRecoveryManagedMotion { Kind = "motion", ConfigId = 61, SourceActorId = 62,
+                TargetActorId = 63, OwnerActorId = 64, SourceContextId = 65, Source = origin, BornFrame = 66,
+                ModifierSourceId = 67, DurationSeconds = 68, ElapsedRaw = 69, Motion = motion }],
+            Bindings = [new MobaSkillRecoveryMotionBinding { ActorId = 71, Order = [-1, 0], HasDominantCollisionPolicy = true,
+                DominantCollisionPolicy = collision, CollisionMember = 0 }], BroadphaseType = 1, GridCellSize = 4,
+            Colliders = [collider] };
+        /*
+         * 逐字段独立写出新增布局及非托管结构的对齐空位；不以当前序列化器自身往返作为布局证据。
+         * 本用例只验证协议值，领域关系和几何资格由候选测试验证。
+         */
+        using var golden = new MemoryStream();
+        using var writer = new BinaryWriter(golden, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write((byte)7); writer.Write(2); writer.Write(MobaSkillRecoveryCodec.Encode(in value.Baseline));
+        var sourceOffset = (int)golden.Position;
+        writer.Write(1); writer.Write((byte)12);
+        writer.Write(~6); writer.Write(6); writer.Write(System.Text.Encoding.UTF8.GetBytes("motion"));
+        for (var i = 61; i <= 64; i++) writer.Write(i);
+        writer.Write(65L); writer.Write((byte)19);
+        for (var i = 21; i <= 26; i++) writer.Write(i);
+        for (var i = 27; i <= 30; i++) writer.Write((long)i);
+        for (var i = 31; i <= 33; i++) writer.Write(i);
+        writer.Write(-1); writer.Write(34); writer.Write(true); writer.Write(35L); writer.Write(36); writer.Write(37L);
+        writer.Write(66); writer.Write(67); writer.Write(68f); writer.Write(69L);
+        writer.Write(11L); writer.Write(12L); writer.Write(true); writer.Write(new byte[3]);
+        for (var i = 13; i <= 15; i++) writer.Write((float)i);
+        for (var i = 16; i <= 18; i++) writer.Write(i);
+        writer.Write(true); writer.Write(new byte[3]); WriteCollision();
+        writer.Write(true); writer.Write(new byte[3]); WriteCollision(); writer.Write(new byte[4]);
+        var bindingOffset = (int)golden.Position;
+        writer.Write(1); writer.Write((byte)5); writer.Write(71);
+        var orderOffset = (int)golden.Position;
+        writer.Write(2); writer.Write(-1); writer.Write(0); writer.Write(true); WriteCollision(); writer.Write(0);
+        writer.Write(1); writer.Write(4f);
+        var colliderOffset = (int)golden.Position;
+        writer.Write(1); writer.Write(41); writer.Write(42);
+        for (var i = 1; i <= 10; i++) writer.Write((float)i);
+        writer.Write(43);
+        for (var i = 44; i <= 54; i++) writer.Write((float)i);
+        var bytes = MobaSkillRecoveryMotionCodec.Encode(in value);
+        Assert.Equal(golden.ToArray(), bytes);
+        Assert.Equal(bytes, MobaSkillRecoveryMotionCodec.Encode(MobaSkillRecoveryMotionCodec.Decode(bytes)));
+        foreach (var offset in new[] { sourceOffset, bindingOffset, orderOffset, colliderOffset })
+        foreach (var count in new[] { -1, 4, int.MaxValue })
+        {
+            var malformed = bytes.ToArray();
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(offset), count);
+            Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryMotionCodec.Decode(malformed));
+        }
+
+        void WriteCollision()
+        {
+            writer.Write(true); writer.Write(true); writer.Write(new byte[2]); writer.Write(2);
+            writer.Write(3f); writer.Write(4f); writer.Write(5); writer.Write(6); writer.Write(7);
+            writer.Write(true); writer.Write(new byte[3]); writer.Write(8); writer.Write(9f);
+        }
+    }
+
+    [Fact]
+    public void ExecutionRecoveryV3_UsesIndependentLayoutAndRejectsNestedBudgets()
+    {
+        var value = new MobaSkillRecoveryPayloadV3 {
+            Version = 3, Motion = new MobaSkillRecoveryPayloadV2 { Version = 2, Baseline = SkillRecoveryFixture(),
+                Sources = [], Bindings = [], Colliders = [], GridCellSize = 4 },
+            Runtimes = [new MobaSkillRecoveryRuntime { RuntimeId = 11, Generation = 12, RootContextId = 13,
+                Blackboard = [new MobaSkillRecoveryBlackboardValue { KeyId = 14, Name = "key", Kind = 1,
+                    Flags = 1, OwnerModuleId = 15, IsSnapshotCaptured = true, IntegerValue = 16,
+                    LongValue = 17, Number = 18, Text = "text", VectorX = 19, VectorY = 20, VectorZ = 21 }] }],
+            Retains = [], Transactions = [], Sequences = [],
+            Runners = [new MobaSkillRecoveryRunner { ActorId = 1, SkillId = 2, SkillSlot = 3, SkillLevel = 4,
+                BaseSkillId = 5, Sequence = 6, RuntimeId = 7, RuntimeGeneration = 8, RootContextId = 9,
+                SourceContextId = 10, CastFlowId = 11, TriggerFailReason = "trigger", Stage = 12, StartFrame = 13,
+                PhaseContextId = 14, AllowParallel = true, InterruptRunning = false, ConflictGroup = 15,
+                InterruptPriority = 16, Uninterruptible = true, TargetLostPolicy = 17, ElapsedRaw = 18,
+                Frame = 19, TargetActorId = 20, AimX = 21, AimY = 22, AimZ = 23, DirectionX = 24,
+                DirectionY = 25, DirectionZ = 26, TimelineNextEventIndex = 27, InputReleased = true,
+                SkillCooldownMs = 28, FailReason = "fail", ResourceType = 29, ResourceCost = 30, CooldownMs = 31,
+                HasLevelConfiguration = false, IsAborted = false, StartTime = 32, SharedData = [], ConfigId = 33,
+                ConfigName = "pipeline", CurrentPhaseIndex = 34, HasCurrentPhase = true, IsPaused = false,
+                IsCancelled = false, Phases = [], DefinitionRevision = "revision", InputActorId = 35,
+                InputEntityVersion = 36, InputSequence = 37, InputFrame = 38 }], Buffs = [], BuffContextIds = [],
+            NextBuffContextId = 22, Hud = [], Continuous = [],
+            Receipts = [new MobaSkillRecoveryReceipt { RuntimeId = 23, Generation = 24, RootContextId = 25,
+                ActorId = 26, SkillId = 27, ResourceType = 28, AmountRaw = 29 }] };
+        using var golden = new MemoryStream();
+        using var writer = new BinaryWriter(golden, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write((byte)13); writer.Write(3);
+        /* 此夹具只检查值布局；完整角色碰撞关系由领域恢复测试负责。 */
+        writer.Write((byte)7); writer.Write(2);
+        writer.Write(MobaSkillRecoveryCodec.Encode(in value.Motion.Baseline));
+        writer.Write(0); writer.Write(0); writer.Write(0); writer.Write(4f); writer.Write(0);
+        var counts = new List<int>();
+        Count(1); writer.Write((byte)23);
+        writer.Write(11L); writer.Write(12); writer.Write(13L);
+        for (var i = 0; i < 6; i++) writer.Write(0);
+        for (var i = 0; i < 6; i++) writer.Write(0f);
+        writer.Write(0);
+        for (var i = 0; i < 3; i++) writer.Write(false);
+        for (var i = 0; i < 3; i++) writer.Write(0);
+        Count(1); writer.Write((byte)13); writer.Write(14);
+        var nameOffset = (int)golden.Position;
+        Text("key"); writer.Write(1); writer.Write(1); writer.Write(15); writer.Write(true);
+        writer.Write(16); writer.Write(17L); writer.Write(18d); Text("text");
+        writer.Write(19f); writer.Write(20f); writer.Write(21f);
+        for (var i = 0; i < 3; i++) Count(0);
+        Count(1); writer.Write((byte)53);
+        for (var i = 1; i <= 6; i++) writer.Write(i);
+        writer.Write(7L); writer.Write(8); writer.Write(9L); writer.Write(10L); writer.Write(11); Text("trigger");
+        writer.Write(12); writer.Write(13); writer.Write(14L); writer.Write(true); writer.Write(false);
+        writer.Write(15); writer.Write(16); writer.Write(true); writer.Write(17); writer.Write(18L);
+        writer.Write(19); writer.Write(20);
+        for (var i = 21; i <= 26; i++) writer.Write((float)i);
+        writer.Write(27); writer.Write(true); writer.Write(28); Text("fail");
+        writer.Write(29); writer.Write(30); writer.Write(31); writer.Write(false); writer.Write(false); writer.Write(32f);
+        Count(0); writer.Write(33); Text("pipeline"); writer.Write(34); writer.Write(true); writer.Write(false); writer.Write(false);
+        Count(0); Text("revision"); writer.Write(35); writer.Write(36); writer.Write(37L); writer.Write(38);
+        Count(0); Count(0);
+        writer.Write(22L); Count(0); Count(0); Count(1);
+        /* 非托管凭证的布局包含对齐空位，独立写出而非重新调用序列化器。 */
+        writer.Write(23L); writer.Write(24); writer.Write(new byte[4]); writer.Write(25L);
+        writer.Write(26); writer.Write(27); writer.Write(28); writer.Write(new byte[4]); writer.Write(29L);
+        var bytes = MobaSkillRecoveryExecutionCodec.Encode(in value);
+        Assert.Equal(golden.ToArray(), bytes);
+        Assert.Equal(3, MobaSkillRecoveryMotionCodec.ReadVersion(bytes));
+        Assert.Equal(bytes, MobaSkillRecoveryExecutionCodec.Encode(MobaSkillRecoveryExecutionCodec.Decode(bytes)));
+        Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryCodec.Decode(bytes));
+        Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryMotionCodec.Decode(bytes));
+        foreach (var offset in counts.Append(nameOffset))
+        foreach (var count in new[] { -1, 1025, int.MaxValue })
+        {
+            var malformed = bytes.ToArray();
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(offset), count);
+            Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryExecutionCodec.Decode(malformed));
+        }
+        Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryExecutionCodec.Decode(bytes[..^1]));
+        Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryExecutionCodec.Decode([.. bytes, 0]));
+
+        void Count(int count) { counts.Add((int)golden.Position); writer.Write(count); }
+        void Text(string text)
+        {
+            var encoded = System.Text.Encoding.UTF8.GetBytes(text);
+            writer.Write(~encoded.Length); writer.Write(text.Length); writer.Write(encoded);
+        }
+    }
+
+    [Fact]
     public void GeneratedDtos_RoundTripExternalValueTypesAndNestedArrays()
     {
         var aimPos = new Vec3(1.25f, -2.5f, 3.75f);

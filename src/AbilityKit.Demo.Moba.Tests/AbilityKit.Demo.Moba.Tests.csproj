@@ -43,6 +43,7 @@
     <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Platform/Unity/Presentation/Entities/Components/CharacterPresentationActions.cs" />
     <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Platform/Unity/Presentation/Entities/Components/ModelAnimationCatalog.cs" />
     <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.editor/Tests/MobaModifierNumericGoldenCases.cs" />
+    <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Client/Session/Features/Controllers/SessionWorldCatchUpController.cs" />
   </ItemGroup>
 
   <ItemGroup>

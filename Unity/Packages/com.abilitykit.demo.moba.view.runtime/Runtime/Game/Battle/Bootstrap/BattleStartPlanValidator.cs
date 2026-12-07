@@ -9,6 +9,10 @@ namespace AbilityKit.Game.Flow
         {
             ValidateWorld(in options.World);
             ValidateGateway(options.HostMode, in options.Gateway);
+            if (options.Gateway.BattleTransport != null &&
+                (options.HostMode != BattleHostMode.GatewayRemote || !options.Gateway.UseGatewayTransport ||
+                 options.Sync.SyncMode != BattleSyncMode.Lockstep))
+                throw new InvalidOperationException("自定义战斗传输目前仅支持远程帧同步。");
             if (options.Auto.AutoCreateWorld)
             {
                 ValidateCreateWorld(in options.CreateWorld);

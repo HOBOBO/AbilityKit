@@ -710,22 +710,29 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             if (apply == null) return;
 
-            var owner = Selection.activeObject;
+            ShowPicker(phase => RecordChange(undoLabel, () => apply(phase)));
+        }
+
+        internal static void ShowPicker(Action<SkillPhaseDef> apply)
+        {
             var menu = new GenericMenu();
-            Add(menu, "执行/RulePlan", () => new SkillRulePlanPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "执行/Timeline", () => new SkillTimelinePhaseDef(), apply, owner, undoLabel);
-            Add(menu, "组合/Sequence", () => new SkillSequencePhaseDef(), apply, owner, undoLabel);
-            Add(menu, "组合/Parallel", () => new SkillParallelPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "组合/Race", () => new SkillRacePhaseDef(), apply, owner, undoLabel);
-            Add(menu, "组合/Repeat", () => new SkillRepeatPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "控制/Delay", () => new SkillDelayPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "控制/WaitUntil", () => new SkillWaitUntilPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "控制/AwaitEvent", () => new SkillAwaitEventPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "技能窗口/Window", () => new SkillWindowPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "技能窗口/CommitPoint", () => new SkillCommitPointPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "技能经济/Economy", () => new SkillEconomyPhaseDef(), apply, owner, undoLabel);
-            Add(menu, "技能编排/Derived Skill", () => new SkillDerivedSkillPhaseDef(), apply, owner, undoLabel);
+            Add("执行/RulePlan", () => new SkillRulePlanPhaseDef());
+            Add("执行/Timeline", () => new SkillTimelinePhaseDef());
+            Add("组合/Sequence", () => new SkillSequencePhaseDef());
+            Add("组合/Parallel", () => new SkillParallelPhaseDef());
+            Add("组合/Race", () => new SkillRacePhaseDef());
+            Add("组合/Repeat", () => new SkillRepeatPhaseDef());
+            Add("控制/Delay", () => new SkillDelayPhaseDef());
+            Add("控制/WaitUntil", () => new SkillWaitUntilPhaseDef());
+            Add("控制/AwaitEvent", () => new SkillAwaitEventPhaseDef());
+            Add("技能窗口/Window", () => new SkillWindowPhaseDef());
+            Add("技能窗口/CommitPoint", () => new SkillCommitPointPhaseDef());
+            Add("技能经济/Economy", () => new SkillEconomyPhaseDef());
+            Add("技能编排/Derived Skill", () => new SkillDerivedSkillPhaseDef());
             menu.ShowAsContext();
+
+            void Add(string path, Func<SkillPhaseDef> factory) =>
+                menu.AddItem(new GUIContent(path), false, () => apply(factory()));
         }
 
         public static void RecordChange(string undoLabel, Action change)
@@ -738,21 +745,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (owner != null) EditorUtility.SetDirty(owner);
         }
 
-        private static void Add(
-            GenericMenu menu,
-            string path,
-            Func<SkillPhaseDef> factory,
-            Action<SkillPhaseDef> apply,
-            UnityEngine.Object owner,
-            string undoLabel)
-        {
-            menu.AddItem(new GUIContent(path), false, () =>
-            {
-                if (owner != null) Undo.RecordObject(owner, undoLabel);
-                apply(factory());
-                if (owner != null) EditorUtility.SetDirty(owner);
-            });
-        }
     }
 }
 #endif

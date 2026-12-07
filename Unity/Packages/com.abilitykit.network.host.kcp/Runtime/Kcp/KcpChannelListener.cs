@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using AbilityKit.Network.Host;
@@ -19,7 +18,6 @@ namespace AbilityKit.Network.Host.Kcp
         private Task? _receiveLoop;
         private Task? _updateLoop;
         private long _nextId;
-        private readonly Stopwatch _clock = new Stopwatch();
 
         public KcpChannelListener(KcpChannelListenerOptions options)
         {
@@ -49,7 +47,6 @@ namespace AbilityKit.Network.Host.Kcp
                 socket.Bind(new IPEndPoint(_options.Address, _options.Port));
                 _socket = socket;
                 _cts = new CancellationTokenSource();
-                _clock.Restart();
                 Endpoint = ((IPEndPoint)socket.LocalEndPoint!).ToString();
                 var cancellationToken = _cts.Token;
                 _receiveLoop = Task.Run(() => ReceiveLoopAsync(cancellationToken));
@@ -136,8 +133,7 @@ namespace AbilityKit.Network.Host.Kcp
                         channels = new KcpServerChannel[_channels.Count];
                         _channels.Values.CopyTo(channels, 0);
                     }
-                    var now = unchecked((uint)_clock.ElapsedMilliseconds);
-                    foreach (var channel in channels) channel.Update(now);
+                    foreach (var channel in channels) channel.Update();
                     await Task.Delay(_options.UpdateIntervalMilliseconds, cancellationToken).ConfigureAwait(false);
                 }
             }

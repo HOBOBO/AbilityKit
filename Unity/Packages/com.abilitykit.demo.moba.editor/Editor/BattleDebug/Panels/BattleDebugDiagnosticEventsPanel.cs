@@ -43,6 +43,7 @@ namespace AbilityKit.Game.Editor
         private static readonly string[] ActorRelationLabels = { "任意关系", "来源", "目标", "来源或目标" };
         private static readonly string[] TriggerStageLabels = { "全部阶段", "预算", "条件", "计划", "执行" };
         private static readonly string[] TriggerResultLabels = { "全部结果", "通过", "失败", "阻止", "跳过" };
+        private static readonly string[] TriggerFlowViewLabels = { "表格", "树状流程" };
         private static readonly string[] InvestigationConfidenceLabels = { "全部置信度", "已确认", "推断", "证据不足" };
         private static readonly string[] InvestigationCauseLabels =
         {
@@ -73,6 +74,10 @@ namespace AbilityKit.Game.Editor
         private readonly BattleDebugTimelineOverviewBuffer _overviewBuffer =
             new BattleDebugTimelineOverviewBuffer();
         private Vector2 _flowScroll;
+        private bool _showTriggerFlowTree;
+        private readonly HashSet<(long RootContextId, bool SpansMultipleRoots)> _expandedTriggerRoots =
+            new HashSet<(long, bool)>();
+        private readonly HashSet<string> _expandedTriggerFlows = new HashSet<string>();
         private Vector2 _castScroll;
         private string _expandedSkillCastKey = string.Empty;
         private BattleDebugDiagnosticEventsPresentation _presentation =
@@ -132,6 +137,8 @@ namespace AbilityKit.Game.Editor
             _viewModel.EventScope = BattleDebugDiagnosticEventScope.DamageAndEffects;
             _expandedSkillCastKey = string.Empty;
             _flowScroll = Vector2.zero;
+            _expandedTriggerRoots.Clear();
+            _expandedTriggerFlows.Clear();
             _castScroll = Vector2.zero;
             _triggerFlowWidgetInitialized = false;
             ClearSelection();
@@ -141,6 +148,7 @@ namespace AbilityKit.Game.Editor
             in BattleDiagnosticEvent diagnosticEvent,
             BattleDiagnosticWorkspaceState workspaceState)
         {
+            if (_viewModel.IsTriggerTraceFocus) _viewModel.ClearCorrelationFocus();
             _selectedEvent = diagnosticEvent;
             _selectedInvestigation = null;
             _actionStatus = string.Empty;
@@ -153,6 +161,33 @@ namespace AbilityKit.Game.Editor
         {
             _viewModel.FocusRecentFailures();
             _presentation = BattleDebugDiagnosticEventsPresentation.Overview;
+            ClearSelection();
+        }
+
+        public void OpenTriggerFlow(in BattleDiagnosticTraceNodeSummary node, bool sameRoot)
+        {
+            OpenTriggerTree(node.RootContextId, sameRoot ? 0 : node.ContextId);
+        }
+
+        public void OpenTriggerEvidence(in BattleDiagnosticEvent evidence, BattleDiagnosticWorkspaceState workspaceState)
+        {
+            OpenTriggerTree(evidence.RootContextId, evidence.ContextId);
+            _selectedEvent = evidence;
+            if (evidence.Payload.TryGetTriggerAnalysis(out var trigger))
+                _expandedTriggerFlows.Add(BattleDebugDiagnosticEventsViewModel.TriggerRootFlowKey(evidence.RootContextId, trigger.TriggerId));
+            workspaceState?.Select(CreateEventSelection(in evidence));
+        }
+
+        private void OpenTriggerTree(long rootContextId, long contextId)
+        {
+            _viewModel.FocusTriggerTrace(rootContextId, contextId);
+            _presentation = BattleDebugDiagnosticEventsPresentation.TriggerFlow;
+            _triggerFlowWidgetInitialized = true;
+            _showTriggerFlowTree = true;
+            _flowScroll = Vector2.zero;
+            _expandedTriggerRoots.Clear();
+            _expandedTriggerFlows.Clear();
+            _expandedTriggerRoots.Add((rootContextId, false));
             ClearSelection();
         }
 
@@ -178,15 +213,9 @@ namespace AbilityKit.Game.Editor
             EditorGUILayout.Space(4);
 
             var selectedActorId = ctx.HasSelection ? ctx.SelectedId.ActorId : 0;
-            var workspaceFilter = ctx.WorkspaceState.Filter;
-            var items = _viewModel.RefreshIfNeeded(
-                session,
-                selectedActorId,
-                ctx.HasSelection,
-                in workspaceFilter);
-            RestoreWorkspaceEventSelection(in ctx, items);
+            if (!TryRefresh(in ctx, session, out var items)) return;
             DrawWorksetControls(in ctx, session, selectedActorId);
-            items = ApplySharedTimeRange(in ctx, _viewModel.Items);
+            items = _viewModel.IsTriggerTraceFocus ? _viewModel.Items : ApplySharedTimeRange(in ctx, _viewModel.Items);
             DrawPresentationTabs(in ctx, items);
             var useSplitLayout = (_selectedEvent.HasValue || _selectedInvestigation.HasValue) &&
                                  EditorGUIUtility.currentViewWidth >= 900f;
@@ -438,16 +467,22 @@ namespace AbilityKit.Game.Editor
             out IReadOnlyList<BattleDiagnosticEvent> items)
         {
             var selectedActorId = ctx.HasSelection ? ctx.SelectedId.ActorId : 0;
-            var workspaceFilter = ctx.WorkspaceState?.Filter ?? BattleDiagnosticFilter.Default;
+            var workspaceFilter = GetWorkspaceFilter(in ctx);
             items = _viewModel.RefreshIfNeeded(
                 session,
                 selectedActorId,
                 ctx.HasSelection,
                 in workspaceFilter);
-            RestoreWorkspaceEventSelection(in ctx, items);
-            items = ApplySharedTimeRange(in ctx, items);
+            if (!_viewModel.IsTriggerTraceFocus)
+            {
+                RestoreWorkspaceEventSelection(in ctx, items);
+                items = ApplySharedTimeRange(in ctx, items);
+            }
             return true;
         }
+
+        private BattleDiagnosticFilter GetWorkspaceFilter(in BattleDebugContext ctx) =>
+            _viewModel.IsTriggerTraceFocus ? BattleDiagnosticFilter.Default : ctx.WorkspaceState?.Filter ?? BattleDiagnosticFilter.Default;
 
         private IReadOnlyList<BattleDiagnosticEvent> ApplySharedTimeRange(
             in BattleDebugContext ctx,
@@ -799,7 +834,7 @@ namespace AbilityKit.Game.Editor
                 var selectedCaseKey = _selectedInvestigation.HasValue
                     ? _selectedInvestigation.Value.Key
                     : string.Empty;
-                var workspaceFilter = ctx.WorkspaceState.Filter;
+                var workspaceFilter = GetWorkspaceFilter(in ctx);
                 if (_viewModel.LoadMore(
                         session,
                         selectedActorId,
@@ -853,7 +888,6 @@ namespace AbilityKit.Game.Editor
             in BattleDebugContext ctx,
             IReadOnlyList<BattleDiagnosticEvent> items)
         {
-            var flows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(items);
             var casts = ResolveSkillCastFlows(items);
             var groups = _viewModel.IssueGroups;
             var issueCount = groups?.Count ?? 0;
@@ -873,7 +907,7 @@ namespace AbilityKit.Game.Editor
             }
             if (GUILayout.Toggle(
                     next == BattleDebugDiagnosticEventsPresentation.TriggerFlow,
-                    new GUIContent(compact ? "触发" : $"触发流程  {flows.Count}", "按根节点和触发器查看四阶段触发链路"),
+                    new GUIContent(compact ? "触发" : "触发流程", "按根节点和触发器查看四阶段触发链路"),
                     EditorStyles.toolbarButton,
                     GUILayout.Width(compact ? 58f : 104f)))
             {
@@ -1297,10 +1331,44 @@ namespace AbilityKit.Game.Editor
             IReadOnlyList<BattleDiagnosticEvent> items,
             bool expandHeight)
         {
-            var flows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(items);
+            var traceFocus = _viewModel.IsTriggerTraceFocus;
+            if (traceFocus)
+            {
+                using var focusRow = new EditorGUILayout.HorizontalScope();
+                var focus = _viewModel.ContextId > 0 ? $"节点 #{_viewModel.ContextId}" : "同根";
+                GUILayout.Label(new GUIContent($"Trace #{_viewModel.RootContextId} · {focus}",
+                    "定位时暂不应用工作区的共享筛选与时间范围。只匹配原始触发事件。"), EditorStyles.miniBoldLabel);
+                if (GUILayout.Button("退出定位", EditorStyles.miniButton, GUILayout.Width(64f)))
+                {
+                    _viewModel.ClearCorrelationFocus();
+                    _viewModel.FocusTriggerFlows();
+                    ClearSelection();
+                    ctx.RequestRepaint?.Invoke();
+                }
+            }
+
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                var showTree = GUILayout.Toolbar(_showTriggerFlowTree ? 1 : 0, TriggerFlowViewLabels,
+                    EditorStyles.toolbarButton, GUILayout.Width(138f)) == 1;
+                if (showTree != _showTriggerFlowTree)
+                {
+                    _showTriggerFlowTree = showTree;
+                    _flowScroll = Vector2.zero;
+                }
+                if (_showTriggerFlowTree && GUILayout.Button("全部折叠", EditorStyles.toolbarButton, GUILayout.Width(64f)))
+                {
+                    _expandedTriggerRoots.Clear();
+                    _expandedTriggerFlows.Clear();
+                    _flowScroll = Vector2.zero;
+                }
+                GUILayout.FlexibleSpace();
+            }
+
+            var flows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(items, limitToRecent: !_showTriggerFlowTree);
             if (flows.Count == 0)
             {
-                EditorGUILayout.HelpBox("当前工作集没有触发流程。", MessageType.Info);
+                EditorGUILayout.HelpBox(traceFocus ? "当前工作集没有匹配的原始触发证据。" : "当前工作集没有触发流程。", MessageType.Info);
                 return;
             }
 
@@ -1313,8 +1381,109 @@ namespace AbilityKit.Game.Editor
                     _flowScroll,
                     GUILayout.MinHeight(180f),
                     GUILayout.MaxHeight(Mathf.Max(280f, EditorGUIUtility.currentViewWidth * 0.5f)));
-            DrawTriggerFlows(in ctx, items);
+            if (_showTriggerFlowTree)
+                DrawTriggerFlowTree(in ctx, items, flows);
+            else
+                DrawTriggerFlows(in ctx, items, flows);
             EditorGUILayout.EndScrollView();
+        }
+
+        private void DrawTriggerFlowTree(
+            in BattleDebugContext ctx,
+            IReadOnlyList<BattleDiagnosticEvent> items,
+            IReadOnlyList<BattleDebugTriggerFlow> flows)
+        {
+            var groups = BattleDebugDiagnosticEventsViewModel.GroupTriggerFlows(flows);
+            EditorGUILayout.LabelField($"当前工作集 · {flows.Count} 条触发流程", EditorStyles.miniBoldLabel);
+            foreach (var group in groups)
+            {
+                using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+                var (rootId, spansMultipleRoots) = group.Key;
+                var rootLabel = spansMultipleRoots ? "跨根汇总" : rootId != 0 ? $"Trace #{rootId}" : "未记录溯源根";
+                var issueLabel = group.IssueFlowCount > 0 ? $" · {group.IssueFlowCount} 条有失败/阻止" : string.Empty;
+                var expanded = EditorGUILayout.Foldout(_expandedTriggerRoots.Contains(group.Key),
+                    $"{rootLabel} · {group.Flows.Count} 条{issueLabel}", true);
+                if (!expanded)
+                {
+                    _expandedTriggerRoots.Remove(group.Key);
+                    continue;
+                }
+
+                _expandedTriggerRoots.Add(group.Key);
+                using var indent = new EditorGUI.IndentLevelScope(1);
+                foreach (var flow in group.Flows)
+                    DrawTriggerFlowBranch(in ctx, items, flow);
+            }
+        }
+
+        private void DrawTriggerFlowBranch(
+            in BattleDebugContext ctx,
+            IReadOnlyList<BattleDiagnosticEvent> items,
+            BattleDebugTriggerFlow flow)
+        {
+            var issueLabel = flow.HasIssue ? " · 有失败/阻止" : string.Empty;
+            var roots = flow.SpansMultipleRoots
+                ? $"\n首个根 #{flow.FirstRootContextId}，末次根 #{flow.LastRootContextId}（跨根汇总）"
+                : string.Empty;
+            var label = new GUIContent($"触发器 {flow.TriggerId} · F{flow.FirstFrame}–F{flow.LastFrame}{issueLabel}",
+                $"来源={flow.SourceActorId}，目标={flow.TargetActorId}{roots}");
+            if (!EditorGUILayout.Foldout(_expandedTriggerFlows.Contains(flow.Key), label, true))
+            {
+                _expandedTriggerFlows.Remove(flow.Key);
+                return;
+            }
+
+            _expandedTriggerFlows.Add(flow.Key);
+            DrawTriggerStageBranch(in ctx, items, flow.Budget);
+            DrawTriggerStageBranch(in ctx, items, flow.Conditions);
+            DrawTriggerStageBranch(in ctx, items, flow.Plan);
+            DrawTriggerStageBranch(in ctx, items, flow.Execution);
+        }
+
+        private void DrawTriggerStageBranch(
+            in BattleDebugContext ctx,
+            IReadOnlyList<BattleDiagnosticEvent> items,
+            BattleDebugTriggerStageSummary stage)
+        {
+            using var row = new EditorGUILayout.HorizontalScope();
+            GUILayout.Space(30f);
+            var stageName = BattleDebugDisplayText.TriggerStage(stage.Stage);
+            if (!stage.IsObserved)
+            {
+                GUILayout.Label(new GUIContent($"{stageName} · 未记录", "当前工作集没有该阶段的记录"), EditorStyles.miniLabel);
+                return;
+            }
+
+            var result = BattleDebugDisplayText.TriggerResult(stage.LatestResult);
+            var issueLabel = stage.HasIssue ? $" · 问题 ×{(long)stage.FailedCount + stage.BlockedCount}" : string.Empty;
+            var tooltip = $"F{stage.FirstFrame}–F{stage.LastFrame} · 共 {stage.OccurrenceCount} 次\n通过={stage.PassedCount}，失败={stage.FailedCount}，" +
+                          $"阻止={stage.BlockedCount}，跳过={stage.SkippedCount}\n点击查看最新证据 #{stage.LatestSequence}";
+            var oldColor = GUI.color;
+            GUI.color = GetTriggerResultColor(stage.HasIssue
+                ? BattleDiagnosticTriggerAnalysisResult.Failed
+                : stage.LatestResult);
+            DrawTriggerEvidenceButton(in ctx, items, stage.LatestSequence,
+                new GUIContent($"{stageName} · 最新{result}{issueLabel}", tooltip));
+            GUI.color = oldColor;
+
+            if (stage.HasIssue && stage.LatestIssueSequence != stage.LatestSequence)
+                DrawTriggerEvidenceButton(in ctx, items, stage.LatestIssueSequence,
+                    new GUIContent("问题证据", $"查看最新失败/阻止事件 #{stage.LatestIssueSequence}"), GUILayout.Width(70f));
+        }
+
+        private void DrawTriggerEvidenceButton(
+            in BattleDebugContext ctx,
+            IReadOnlyList<BattleDiagnosticEvent> items,
+            long sequence,
+            GUIContent label,
+            params GUILayoutOption[] options)
+        {
+            var selected = _selectedEvent.HasValue && _selectedEvent.Value.Sequence == sequence;
+            if (!GUILayout.Button(label, selected ? EditorStyles.toolbarButton : EditorStyles.miniButton, options)) return;
+            var index = FindEventIndex(items, sequence);
+            if (index < 0) return;
+            var diagnosticEvent = items[index];
+            SelectEvent(in ctx, in diagnosticEvent);
         }
 
         private void DrawInvestigations(
@@ -1453,11 +1622,9 @@ namespace AbilityKit.Game.Editor
 
         private void DrawTriggerFlows(
             in BattleDebugContext ctx,
-            IReadOnlyList<BattleDiagnosticEvent> items)
+            IReadOnlyList<BattleDiagnosticEvent> items,
+            IReadOnlyList<BattleDebugTriggerFlow> flows)
         {
-            var flows = BattleDebugDiagnosticEventsViewModel.BuildTriggerFlows(items);
-            if (flows == null || flows.Count == 0) return;
-
             var availableWidth = Mathf.Max(280f, ctx.AvailableContentWidth);
             var compact = availableWidth < 760f;
             var compactStageWidth = Mathf.Clamp(
@@ -2020,12 +2187,31 @@ namespace AbilityKit.Game.Editor
                 ctx.OpenConfig?.Invoke(configReference);
             }
             EditorGUI.EndDisabledGroup();
-            EditorGUI.BeginDisabledGroup(evt.RootContextId <= 0 || ctx.OpenTrace == null);
-            if (GUILayout.Button("打开 Trace", GUILayout.Width(90)))
+            var payloadIsTrigger = evt.Payload.TryGetTriggerAnalysis(out _) || evt.Payload.TryGetTriggerAnalysisAggregate(out _);
+            if (payloadIsTrigger)
             {
-                ctx.OpenTrace?.Invoke(evt.RootContextId, evt.ContextId);
+                var session = ctx.DiagnosticSession;
+                var hasLink = session != null && session.SessionInfo.Supports(BattleDiagnosticCapabilities.Trace) &&
+                    BattleDebugNavigation.TryGetTriggerTraceEvidence(session.SessionInfo.Scope, in evt, out _, out _);
+                using (new EditorGUI.DisabledScope(!hasLink || ctx.OpenTriggerTrace == null))
+                {
+                    if (GUILayout.Button(new GUIContent("定位溯源树", "仅按原始触发事件记录的根和节点定位，汇总记录不做直接关联。"), GUILayout.Width(90)))
+                    {
+                        if (BattleDebugNavigation.TryResolveTriggerTraceNode(session, in evt, out var node))
+                            ctx.OpenTriggerTrace?.Invoke(node);
+                        else
+                            _actionStatus = "当前来源没有采集或保留该溯源节点，未跳转。";
+                    }
+                }
             }
-            EditorGUI.EndDisabledGroup();
+            else
+            {
+                using (new EditorGUI.DisabledScope(evt.RootContextId <= 0 || ctx.OpenTrace == null))
+                {
+                    if (GUILayout.Button("打开 Trace", GUILayout.Width(90)))
+                        ctx.OpenTrace?.Invoke(evt.RootContextId, evt.ContextId);
+                }
+            }
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.BeginHorizontal();

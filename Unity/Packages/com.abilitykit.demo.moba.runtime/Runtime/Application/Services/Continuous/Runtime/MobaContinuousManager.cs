@@ -32,6 +32,9 @@ namespace AbilityKit.Demo.Moba.Services
         private MobaContinuousLifecycleBinder _lifecycleBinder;
         private MobaContinuousContextLifecycleBinder _contextLifecycleBinder;
         private MobaContinuousOwnerBoundTriggerLifecycleBinder _ownerBoundTriggerBinder;
+
+        internal long GetTriggerOwnerKey(IContinuous continuous) =>
+            _ownerBoundTriggerBinder != null && _ownerBoundTriggerBinder.TryGetOwnerKey(continuous, out var ownerKey) ? ownerKey : 0;
         private BuffContinuousIntervalHandler _buffIntervalHandler;
         private MobaTriggerIntervalContinuousHandler _triggerIntervalHandler;
 

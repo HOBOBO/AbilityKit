@@ -23,6 +23,7 @@
     [int]$SiloPort = ($TcpPort + 200),
     [int]$OrleansGatewayPort = ($TcpPort + 201),
     [string]$ArtifactRoot = '',
+    [string]$BuildArtifactsPath = '',
     [switch]$NoBuild,
     [switch]$NoCleanup
 )
@@ -128,12 +129,15 @@ $projectDirectory = Split-Path -Parent $project
 if (-not $NoBuild) {
     Write-Host 'Building MOBA smoke project...' -ForegroundColor Cyan
     $buildLog = Join-Path $artifactRoot 'moba-smoke-build.log'
-    & dotnet build $project -c $Configuration -m:1 -p:UseSharedCompilation=false -p:nodeReuse=false *> $buildLog
+    $isolatedBuildArgs = if ($BuildArtifactsPath) { @('--artifacts-path', (Assert-LocalLogPath $BuildArtifactsPath)) } else { @() }
+    & dotnet build $project -c $Configuration -m:1 -p:UseSharedCompilation=false -p:nodeReuse=false @isolatedBuildArgs *> $buildLog
     if ($LASTEXITCODE -ne 0) {
         throw "MOBA smoke build failed with exit code $LASTEXITCODE. See $buildLog."
     }
 }
-$assembly = Join-Path $projectDirectory "bin\$Configuration\net10.0\AbilityKit.Orleans.MobaSmoke.dll"
+$assembly = if ($BuildArtifactsPath) {
+    Join-Path (Assert-LocalLogPath $BuildArtifactsPath) "bin\AbilityKit.Orleans.MobaSmoke\$($Configuration.ToLowerInvariant())\AbilityKit.Orleans.MobaSmoke.dll"
+} else { Join-Path $projectDirectory "bin\$Configuration\net10.0\AbilityKit.Orleans.MobaSmoke.dll" }
 if (-not (Test-Path -LiteralPath $assembly)) {
     throw "MOBA smoke assembly was not found: $assembly"
 }
@@ -146,7 +150,7 @@ $siloProc = Start-Process -FilePath 'dotnet' -ArgumentList @(
     '--AbilityKit:Orleans:GatewayPort', $OrleansGatewayPort,
     '--prediction-evidence-root', ('"' + $(if ($PredictionProbe) { $artifactRoot } else { '' }) + '"'),
     '--prediction-scenario', ('"' + $PredictionScenario + '"'), '--prediction-mode', $PredictionMode
-) -WorkingDirectory $projectDirectory -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $artifactRoot 'moba-silo-out.log') -RedirectStandardError (Join-Path $artifactRoot 'moba-silo-err.log')
+) -WorkingDirectory $projectDirectory -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $artifactRoot 'moba-silo-out.log') -RedirectStandardError (Join-Path $artifactRoot 'moba-silo-err.log')
 
 try {
     # 等待 silo ready
@@ -189,7 +193,7 @@ try {
         $previousPreference = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            & dotnet $assembly --client-only --connect-port $TcpPort --sync-template $SyncTemplateId `
+            & dotnet $assembly --client-only --connect-port $TcpPort --sync-template $SyncTemplateId --host-timeout-seconds $HostTimeoutSeconds `
                 --send-latency-ms $SendLatencyMs --receive-latency-ms $ReceiveLatencyMs --jitter-ms $JitterMs --network-seed $NetworkSeed `
                 @predictionArgs `
                 *> $clientOut

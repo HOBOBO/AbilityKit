@@ -19,6 +19,11 @@ namespace AbilityKit.Ability.Explain
 
         public List<ExplainNode> Children;
 
+        /// <summary>
+        /// 非空时，详情中的来源与配置摘要、树中的子项默认收起。
+        /// </summary>
+        public string TechnicalDetailsLabel;
+
         public bool HasChildren => Children != null && Children.Count > 0;
 
         public static ExplainNode Create(string title)

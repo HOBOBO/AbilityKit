@@ -25,13 +25,17 @@ namespace AbilityKit.Ability.Explain.Editor
             AbilityExplainStyles.ApplyDetailsTitle(title);
             _detailsView.Add(title);
 
+            VisualElement technical = _detailsView;
+            if (!string.IsNullOrEmpty(node.TechnicalDetailsLabel))
+                technical = new Foldout { text = node.TechnicalDetailsLabel, value = false };
+
             if (node.SummaryLines != null)
             {
                 foreach (var line in node.SummaryLines)
                 {
                     var l = new Label(line);
                     AbilityExplainStyles.ApplyDetailsSummary(l);
-                    _detailsView.Add(l);
+                    technical.Add(l);
                 }
             }
 
@@ -54,8 +58,10 @@ namespace AbilityKit.Ability.Explain.Editor
             {
                 var src = new Label($"Source: {node.Source.Kind} {node.Source.TableName}#{node.Source.RowId} {node.Source.FieldPath}");
                 AbilityExplainStyles.ApplyDetailsSource(src);
-                _detailsView.Add(src);
+                technical.Add(src);
             }
+
+            if (technical != _detailsView) _detailsView.Add(technical);
 
             var providers = AbilityExplainRegistry.GetDetailsSectionProviders(node, context);
             if (providers == null || providers.Count <= 0) return;

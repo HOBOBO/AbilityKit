@@ -72,10 +72,10 @@ namespace AbilityKit.Game.Flow
             // IMGUI Window 的标题栏和内边距也占高度。暂停态比运行态多一行帧号，
             // 错误态还会多一行诊断；为当前状态只绘制一个主操作按钮，并保留足够高度，
             // 避免 Resume 按钮落到窗口裁剪区域之外。
-            var height = isPaused ? (hasRecoveryError ? 190f : 166f) : 138f;
+            var height = isPaused ? (hasRecoveryError ? 210f : 186f) : 158f;
             var rect = new Rect(Screen.width - width - 12f, 12f, width, height);
             var context = ctx;
-            GUILayout.Window(PauseControlWindowId, rect, id => DrawPauseControlWindowContent(id, controller, context), "Battle Control (FrameSync Demo)");
+            GUILayout.Window(PauseControlWindowId, rect, id => DrawPauseControlWindowContent(id, controller, context), "联机战斗连接");
         }
 
         private static void DrawPauseControlWindowContent(int windowId, MultiplayerRoomFlowController controller, in GamePhaseContext ctx)
@@ -84,17 +84,23 @@ namespace AbilityKit.Game.Flow
             var recovery = MobaBattlePauseController.For(battleContext);
             var isPaused = recovery?.IsPaused == true;
             var isRecovering = recovery?.IsRecovering == true;
-            GUILayout.Label($"State: {(isRecovering ? "Reconnecting…" : isPaused ? "Paused (disconnected)" : "Running")}");
-            GUILayout.Label($"Room: {controller.CurrentRoomId}");
+            var transport = battleContext?.Session?.NetworkTransport;
+            var kind = battleContext?.Plan.Gateway.BattleTransport?.Name ?? "TCP";
+            var status = isRecovering ? "正在重连并补帧" : isPaused ? "已暂停（断开连接）" :
+                transport?.IsAuthenticated == true ? "已认证并订阅" :
+                transport?.Connection.IsConnected == true ? "传输已初始化，等待战斗订阅" : "未连接";
+            GUILayout.Label($"战斗传输：{kind}");
+            GUILayout.Label($"状态：{status}");
+            GUILayout.Label($"房间：{controller.CurrentRoomId}");
             if (isPaused)
             {
-                GUILayout.Label($"Paused at confirmed frame: {recovery?.PausedAtConfirmedFrame ?? 0}");
+                GUILayout.Label($"暂停时的确认帧：{recovery?.PausedAtConfirmedFrame ?? 0}");
             }
 
             var recoveryError = recovery?.RecoveryError;
             if (!string.IsNullOrEmpty(recoveryError))
             {
-                GUILayout.Label($"Error: {recoveryError}");
+                GUILayout.Label($"恢复失败：{recoveryError}");
             }
 
             // 暂停 = 断开战斗连接模拟断线：帧停推→服务器战斗继续。
@@ -104,7 +110,7 @@ namespace AbilityKit.Game.Flow
             {
                 GUI.enabled = !isRecovering && battleContext != null && battleContext.Session != null;
                 if (GUILayout.Button(
-                        isRecovering ? "Resuming…" : "Resume & Catch Up",
+                        isRecovering ? "正在恢复…" : "重连并补帧",
                         GUILayout.Height(34f)))
                 {
                     MobaBattlePauseController.Resume(battleContext);
@@ -113,7 +119,7 @@ namespace AbilityKit.Game.Flow
             else
             {
                 GUI.enabled = !isRecovering && battleContext != null && battleContext.Session != null;
-                if (GUILayout.Button("Pause Client", GUILayout.Height(34f)))
+                if (GUILayout.Button("暂停客户端连接", GUILayout.Height(34f)))
                 {
                     MobaBattlePauseController.Pause(battleContext);
                 }

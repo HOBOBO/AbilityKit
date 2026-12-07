@@ -26,6 +26,12 @@ public interface IBattleLogicHostGrain : IGrainWithStringKey
     Task<BattleInputSubmitResult> SubmitInputAsync(ulong worldId, int frame, BattleInputItem input);
 
     /// <summary>
+    /// 在同一宿主 Tick 原子接纳有序输入，不代表世界执行或终结确认。
+    /// </summary>
+    Task<BattleInputSubmitResult> SubmitInputBatchAsync(ulong worldId, int frame, int actorId, int entityVersion,
+        IReadOnlyList<BattleInputItem> inputs);
+
+    /// <summary>
     /// 将玩家增量加入正在运行的战斗世界。
     /// </summary>
     Task<BattlePlayerJoinResult> JoinPlayerAsync(BattlePlayerJoinRequest request);

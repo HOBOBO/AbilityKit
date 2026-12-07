@@ -17,6 +17,60 @@ namespace AbilityKit.Ability.Explain
         public PipelineItemKey Key;
         public string Title;
         public ExplainNode Root;
+
+        /// <summary>
+        /// 可选的关系概览；子节点按语义分组，完整依赖仍从 Root 构建。
+        /// </summary>
+        public ExplainNode RelationOverview;
+
+        /// <summary>
+        /// 关系概览下方的可选对象清单；完整依赖图不使用该清单。
+        /// </summary>
+        public List<ExplainRelationObject> RelationObjects = new List<ExplainRelationObject>();
+    }
+
+    /// <summary>
+    /// 提供一份对象详情，以及指向玩法概览中使用该对象的步骤。
+    /// </summary>
+    [Serializable]
+    public sealed class ExplainRelationObject
+    {
+        /// <summary>
+        /// 用于在对象清单中分组的显示名称。
+        /// </summary>
+        public string Category;
+
+        /// <summary>
+        /// 对象详情，包含仅适用于该对象的来源和编辑动作。
+        /// </summary>
+        public ExplainNode Details;
+
+        /// <summary>
+        /// 对象在当前概览中的使用位置。
+        /// </summary>
+        public List<ExplainRelationObjectUse> Uses = new List<ExplainRelationObjectUse>();
+    }
+
+    /// <summary>
+    /// 对象与一个已显示玩法步骤之间的定位关系。
+    /// </summary>
+    [Serializable]
+    public sealed class ExplainRelationObjectUse
+    {
+        /// <summary>
+        /// 对应 ExplainTreeRoot.RelationOverview 中的节点标识。
+        /// </summary>
+        public string StepNodeId;
+
+        /// <summary>
+        /// 显示给用户的步骤用途与路径，用于区分重名步骤。
+        /// </summary>
+        public string Label;
+
+        /// <summary>
+        /// 对象下的回调定位仅从清单展示，不在主线上重复加对象链接。
+        /// </summary>
+        public bool IsCallback;
     }
 
     [Serializable]

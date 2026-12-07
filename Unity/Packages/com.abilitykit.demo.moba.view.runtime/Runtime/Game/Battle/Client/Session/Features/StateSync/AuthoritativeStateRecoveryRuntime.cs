@@ -746,10 +746,10 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal void BindNetworkSkillRecovery(
             LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
-            string fingerprint, int firstSlot, int secondSlot)
+            string fingerprint, int firstSlot, int secondSlot, int negotiatedRecoveryVersion = 0)
         {
             if (session == null || !ReferenceEquals(session, HostedBattleCast) || session.ProjectileMask == 0 ||
-                session.MovementEnabled || string.IsNullOrWhiteSpace(fingerprint) || fingerprint.Length > 128 ||
+                session.MovementEnabled && negotiatedRecoveryVersion != 4 || string.IsNullOrWhiteSpace(fingerprint) || fingerprint.Length > 128 ||
                 firstSlot <= 0 || secondSlot <= 0 || firstSlot == secondSlot)
                 throw new InvalidOperationException("网络技能恢复需要显式绑定当前受限候选。");
             _networkSkillFingerprint = fingerprint;
@@ -765,6 +765,9 @@ namespace AbilityKit.Game.Flow
                 var scope = session.Scope;
                 var configs = ((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).AuthorityWorld.Services
                     .Resolve<AbilityKit.Demo.Moba.Config.Core.MobaConfigDatabase>();
+                if (session.MovementEnabled && (snapshot.SkillRecovery is not { } movementProof ||
+                    AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionCodec.ReadVersion(movementProof.CopySection()) != 4))
+                    throw new InvalidOperationException("移动候选需要同次完整 v4 恢复截面。");
                 var value = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in snapshot, in materialized,
                     in scope, configs, _networkSkillFingerprint, session.ProjectileMask, _networkFirstSlot, _networkSecondSlot);
                 var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(

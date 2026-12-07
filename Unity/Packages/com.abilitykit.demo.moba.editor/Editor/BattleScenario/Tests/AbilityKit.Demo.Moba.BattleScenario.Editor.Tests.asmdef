@@ -1,13 +1,18 @@
 {
     "name": "AbilityKit.Demo.Moba.BattleScenario.Editor.Tests",
     "references": [
+        "AbilityKit.Ability",
+        "AbilityKit.Ability.Explain",
+        "AbilityKit.Ability.Explain.Editor",
         "AbilityKit.Demo.Moba.Editor",
         "AbilityKit.Demo.Moba.Environment",
+        "AbilityKit.Demo.Moba.Diagnostics.Core",
         "AbilityKit.Core",
         "AbilityKit.Combat.Collision.Abstractions",
         "AbilityKit.Demo.Moba.Presentation.Contracts",
         "AbilityKit.Demo.Moba.Presentation.Core",
         "AbilityKit.Demo.Moba.Runtime",
+        "AbilityKit.Demo.Moba.Share",
         "AbilityKit.Demo.Moba.Trace.Adapter",
         "AbilityKit.Demo.Moba.View.Runtime",
         "AbilityKit.Host",
@@ -25,7 +30,7 @@
     ],
     "includePlatforms": ["Editor"],
     "overrideReferences": true,
-    "precompiledReferences": ["Entitas.dll"],
+    "precompiledReferences": ["Entitas.dll", "Newtonsoft.Json.dll"],
     "optionalUnityReferences": ["TestAssemblies"],
     "autoReferenced": false
 }

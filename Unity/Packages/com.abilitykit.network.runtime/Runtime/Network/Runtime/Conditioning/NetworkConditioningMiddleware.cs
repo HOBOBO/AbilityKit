@@ -327,6 +327,21 @@ namespace AbilityKit.Network.Runtime.Conditioning
             lock (_gate) return (_lastInboundDelayMs, _lastOutboundDelayMs);
         }
 
+        /// <summary>
+        /// 读取指定方向和操作码当前配置的基础延迟，不包含抖动、排队和带宽等待。
+        /// </summary>
+        public int GetConfiguredBaseLatencyMs(bool inbound, uint opCode)
+        {
+            lock (_gate)
+            {
+                var now = _clockMs();
+                return ResolveProfile(now, inbound, opCode).BaseLatencyMs;
+            }
+        }
+
+        private NetworkConditionProfile ResolveProfile(long now, bool inbound, uint opCode) =>
+            _scenario?.Resolve(Math.Max(0L, now - (_scenarioStartMs ?? now)), inbound, opCode) ?? _profile;
+
         public NetworkConditioningStats GetStats()
         {
             lock (_gate) return new NetworkConditioningStats(
@@ -345,7 +360,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
         {
             long now = _clockMs();
             _scenarioStartMs ??= now;
-            var profile = _scenario?.Resolve(Math.Max(0L, now - _scenarioStartMs.Value), inbound, header.OpCode) ?? _profile;
+            var profile = ResolveProfile(now, inbound, header.OpCode);
             var switchBarrier = inbound ? _inboundSwitchBarrierMs : _outboundSwitchBarrierMs;
             if (_preserveOrder && profile.BaseLatencyMs == 0 && profile.JitterMs == 0 && profile.BandwidthKbps == 0 &&
                 profile.PacketLossRate == 0d && profile.ReorderRate == 0d && switchBarrier == 0)

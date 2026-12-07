@@ -3,6 +3,7 @@ using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Demo.Moba.Rollback;
+using AbilityKit.Protocol.Moba.SettledFrames;
 
 namespace AbilityKit.Game.Flow
 {
@@ -85,11 +86,23 @@ namespace AbilityKit.Game.Flow
                 resolveIdealFrameLimit,
                 MobaRollbackRegistryBuilder.CreateForPrediction,
                 world => CreateStateHash(world, shouldForceHashMismatch),
-                resolveSettledFrames: settled != null ? _ => settled.Receiver : null));
+                resolveSettledFrames: settled != null ? _ => settled.Receiver : null,
+                resolvePredictionWindowFloor: settled != null && plan.Authority.EnableClientPrediction
+                    ? () => ResolveSimulatedReceiveWindow(ctx?.NetworkCondition, plan.World.TickRate, inputDelayFrames)
+                    : null));
 
             handles.BindWorldRuntime(worldRuntime);
             RemoteDrivenPredictionContextBinder.Bind(ctx, plan, handles.Runtime);
             SessionWorldBootstrapValidator.ValidateServices(handles.World, "RemoteDrivenLocalWorld");
+        }
+
+        internal static int ResolveSimulatedReceiveWindow(NetworkConditionController networkCondition, int tickRate, int inputDelayFrames)
+        {
+            var delayMs = networkCondition?.Middleware?.GetConfiguredBaseLatencyMs(
+                inbound: true, opCode: SettledFrameProtocol.FramePushed) ?? 0;
+            if (delayMs <= 0 || tickRate <= 0) return 0;
+            var frames = ((long)delayMs * tickRate + 999) / 1000;
+            return (int)Math.Min(int.MaxValue, frames + inputDelayFrames);
         }
 
         private static Func<FrameIndex, WorldStateHash> CreateStateHash(

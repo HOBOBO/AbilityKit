@@ -29,6 +29,8 @@ namespace AbilityKit.Protocol.Moba
             Register<WireSubmitFrameInputRes>(registry, "frame-sync-submit-input.response");
             registry.TryRegister(CatalogId, "frame-sync-metrics.request", payload => payload.ToArray());
             Register<WireFrameSyncMetrics>(registry, "frame-sync-metrics.response");
+            registry.TryRegister(CatalogId, "state-input-batch.request", payload => MobaStateSyncInputBatchCodec.Decode(payload.ToArray()));
+            registry.TryRegister(CatalogId, "skill-recovery-execution-movement.push", payload => StateSync.MobaSkillRecoveryMovementCodec.Decode(payload.ToArray()));
             ProjectMemoryPackCodecs.Register(registry);
         }
 

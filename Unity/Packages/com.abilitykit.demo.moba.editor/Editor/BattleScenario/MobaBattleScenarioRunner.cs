@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Components;
@@ -295,12 +296,27 @@ expect {expectedDamage} DamageApply config=30070201");
         public BattleScenarioRunResult Run(TestScenario scenario)
         {
             if (scenario == null) throw new ArgumentNullException(nameof(scenario));
-            var backend = MobaPredictionBackendIds.Normalize(
-                (scenario.Expectations as MobaBattleScenarioAssertions)?.PredictionBackend ??
-                MobaPredictionBackendIds.Headless);
-            if (backend == MobaPredictionBackendIds.UnityRoute)
+            if (UsesUnityRoute(scenario))
                 return RunUnityRoute(scenario);
+            return RunHeadless(scenario, ResolveRunnerProject());
+        }
+
+        /// <summary>
+        /// 复用场景断言入口；独立的 Console 校验不阻塞预览窗口，也不使用其实演采样判定。
+        /// </summary>
+        internal static Task<BattleScenarioRunResult> RunPreviewAssertionsAsync(TestScenario scenario)
+        {
+            if (UsesUnityRoute(scenario)) return Task.FromResult(RunUnityRoute(scenario));
             var projectPath = ResolveRunnerProject();
+            return Task.Run(() => RunHeadless(scenario, projectPath));
+        }
+
+        internal static bool UsesUnityRoute(TestScenario scenario) => MobaPredictionBackendIds.Normalize(
+            (scenario?.Expectations as MobaBattleScenarioAssertions)?.PredictionBackend ??
+            MobaPredictionBackendIds.Headless) == MobaPredictionBackendIds.UnityRoute;
+
+        private static BattleScenarioRunResult RunHeadless(TestScenario scenario, string projectPath)
+        {
             var repository = Directory.GetParent(Path.GetDirectoryName(projectPath)).Parent.FullName;
             var logDirectory = Path.Combine(repository, "local", "Logs", "moba-scenario-editor",
                 $"assertions-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
@@ -454,13 +470,9 @@ expect {expectedDamage} DamageApply config=30070201");
 
         private static string ResolveRunnerProject()
         {
-            var repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
             const string relativeProjectPath = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/AbilityKit.Demo.Moba.BattleScenario.Runner.csproj";
-            for (var directory = new DirectoryInfo(repoRoot); directory != null; directory = directory.Parent)
-            {
-                var candidate = Path.Combine(directory.FullName, relativeProjectPath);
-                if (File.Exists(candidate)) return candidate;
-            }
+            var repoRoot = MobaEditorRepository.FindContaining(relativeProjectPath)
+                ?? Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
             return Path.Combine(repoRoot, relativeProjectPath);
         }
 

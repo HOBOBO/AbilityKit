@@ -22,13 +22,30 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         public static void OpenForEntity(int entityCode)
         {
             var window = GetWindow<MobaCharacterAnimationSyncWindow>();
-            window.titleContent = new GUIContent("角色动画同步");
-            window.minSize = new Vector2(900, 550);
             window._entityCode = entityCode;
             if (entityCode > 0) window._modelId = MobaCharacterAnimationSync.ModelForEntity(entityCode);
-            window._scan = null;
-            window._message = null;
-            window.Show();
+            window.ShowSelection();
+        }
+
+        public static void OpenForModel(int modelId)
+        {
+            if (modelId <= 0) throw new ArgumentOutOfRangeException(nameof(modelId));
+            var window = GetWindow<MobaCharacterAnimationSyncWindow>();
+            window._modelMode = true;
+            window._modelId = modelId;
+            window._entityCode = 0;
+            window.ShowSelection();
+        }
+
+        private void ShowSelection()
+        {
+            titleContent = new GUIContent("角色动画同步");
+            minSize = new Vector2(900, 550);
+            _scroll = Vector2.zero;
+            _scan = null;
+            _message = null;
+            Show();
+            Focus();
         }
 
         private void OnGUI()
@@ -123,8 +140,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         var clip = row.State.Clip;
                         var frames = row.After.Value<int>("frameCount");
                         var rate = row.After.Value<double>("frameRate");
-                        EditorGUILayout.LabelField("导入 / 逻辑跨度", $"{clip.length:F6} 秒；{clip.frameRate} FPS；" +
-                            $"{frames} 素材帧；30 Hz={Math.Ceiling(frames * 30 / rate)} 帧，60 Hz={Math.Ceiling(frames * 60 / rate)} 帧");
+                        var timing = MobaAnimationDuration.TryCalculate(frames, rate, out var duration)
+                            ? duration.Summary : "时长无效";
+                        EditorGUILayout.LabelField("导出时长", $"{frames} 素材帧 / {rate} FPS · {timing}");
+                        EditorGUILayout.LabelField("原始 Clip 长度", $"{clip.length:F6} 秒 / {clip.frameRate} FPS");
                         using (new EditorGUI.DisabledScope(true)) EditorGUILayout.ObjectField("正式 Clip", clip, typeof(AnimationClip), false);
                     }
                     if (row.Error != null) EditorGUILayout.HelpBox(row.Error, MessageType.Error);

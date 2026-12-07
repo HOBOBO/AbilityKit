@@ -110,14 +110,71 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests
         Assert.Equal(WorldRollbackSnapshotCodec.Serialize(before), WorldRollbackSnapshotCodec.Serialize(coordinator.Capture(new(_frame.Value + 1))));
     }
 
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("unended-root")]
+    [InlineData("future-runtime")]
+    [InlineData("future-generation")]
+    [InlineData("wrong-root")]
+    [InlineData("wrong-root-owner")]
+    [InlineData("live-wrong-generation")]
+    public void Post_checkpoint_motion_checks_completed_cast_as_history_without_requiring_it_alive(string defect)
+    {
+        var pipeline = PrepareManagedOnlyMotionPipeline(1);
+        var coordinator = new RollbackCoordinator(MobaRollbackRegistryBuilder.Create(_world), new RollbackSnapshotRingBuffer(2));
+        var target = coordinator.Capture(_frame);
+        var contexts = Get<MobaExecutionContextRegistry>();
+        var root = contexts.Create(new MobaExecutionContextCreateRequest(MobaExecutionKind.SkillCast,
+            10010101, defect == "wrong-root-owner" ? 3 : 1, 1, frame: _frame.Value + 1));
+        var skills = Get<MobaSkillCastRuntimeService>();
+        var cast = skills.Create(new MobaSkillCastRuntimeCreateRequest(10010101, 1, 1, 1, 1, 1,
+            Vec3.Zero, Vec3.Zero, root.ContextId));
+        var handle = cast.Handle;
+        var node = contexts.Create(new MobaExecutionContextCreateRequest(MobaExecutionKind.EffectExecution,
+            91001, 1, 1, parentContextId: root.ContextId, rootContextId: root.ContextId, frame: _frame.Value + 1));
+        if (defect == "future-runtime") handle = new MobaSkillCastRuntimeHandle(handle.RuntimeId + 1, handle.Generation, handle.RootContextId);
+        if (defect is "future-generation" or "live-wrong-generation")
+            handle = new MobaSkillCastRuntimeHandle(handle.RuntimeId, handle.Generation + 1, handle.RootContextId);
+        if (defect == "wrong-root") handle = new MobaSkillCastRuntimeHandle(handle.RuntimeId, handle.Generation, node.ContextId);
+        var motion = AddProvenPredictedMotion(false, _frame.Value + 1, node, skillHandle: handle);
+        if (defect != "live-wrong-generation")
+        {
+            Assert.True(skills.MarkPipelineEnded(cast.RuntimeId, MobaSkillRuntimeEndReason.PipelineCompleted));
+            Assert.False(skills.TryGet(cast.RuntimeId, out _));
+            if (defect == "unended-root")
+            {
+                var state = contexts.CaptureLifecycleSnapshot().Select(value => value.ContextId == root.ContextId ? root : value).ToArray();
+                contexts.RestoreLocalRegistry(state, contexts.NextContextId);
+            }
+        }
+        var before = coordinator.Capture(new(_frame.Value + 1));
+        var notices = 0;
+        Get<MobaContinuousManager>().OnUnregistered += (_, _) => notices++;
+        var restored = coordinator.TryRestore(in target, out var result);
+        if (defect == "completed")
+        {
+            Assert.True(restored, result.ToString());
+            Assert.DoesNotContain(motion, Get<MobaContinuousManager>().GetAllContinuous());
+            Assert.False(pipeline.ContainsSource(motion.LocalMotionSource));
+            Assert.Equal(WorldRollbackSnapshotCodec.Serialize(target), WorldRollbackSnapshotCodec.Serialize(coordinator.Capture(_frame)));
+        }
+        else
+        {
+            Assert.False(restored);
+            Assert.Equal(0, result.ProviderCount);
+            Assert.Equal(WorldRollbackSnapshotCodec.Serialize(before), WorldRollbackSnapshotCodec.Serialize(coordinator.Capture(new(_frame.Value + 1))));
+        }
+        Assert.Equal(0, notices);
+    }
+
     private MobaMotionContinuousRuntime AddProvenPredictedMotion(bool collision, int bornFrame, MobaExecutionContextNode? sourceNode = null,
-        bool invalidParent = false)
+        bool invalidParent = false, MobaSkillCastRuntimeHandle skillHandle = default)
     {
         var node = sourceNode ?? Get<MobaExecutionContextRegistry>().Create(new MobaExecutionContextCreateRequest(
             MobaExecutionKind.EffectExecution, 91001, 1, 1, frame: bornFrame));
         var source = new MobaContextSourceView(MobaContextSourceResolveKind.DirectProvider, MobaContextSourceBoundary.LiveRuntime,
             EffectContextKind.ContinuousPeriodic, node.Kind, 1, 1, node.ContextId, invalidParent ? -1 : node.ContextId, node.RootContextId,
-            node.OwnerContextId, node.ConfigId, 0, node.CreatedFrame, "acceptance-motion", 91001, true, default);
+            node.OwnerContextId, node.ConfigId, 0, node.CreatedFrame, "acceptance-motion", 91001, true, skillHandle);
         var identity = new MobaMotionContinuousIdentity("acceptance-motion", 91001, 1, 1, 1, node.ContextId, source, bornFrame);
         var config = new MobaMotionContinuousResolvedConfig(91001, 1, null, null, null, 0, null);
         IMotionSource motion = collision ? new MobaCollisionDashMotionSource(ExactSource(10), default) : ExactSource(10);
@@ -125,6 +182,88 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests
         var runtime = new MobaMotionContinuousRuntime(in identity, in config, in dependencies);
         Assert.True(Get<MobaContinuousManager>().TryActivate(runtime));
         return runtime;
+    }
+
+    [Theory]
+    [InlineData(1, 91001)]
+    [InlineData(3, 92002)]
+    public void Independent_fixed_delta_values_rebuild_after_source_ends_without_activation(int actorId, int configId)
+    {
+        PrepareManagedOnlyMotionPipeline(actorId);
+        var originalSource = ExactSource(10);
+        var original = AddMotion(actorId, configId, originalSource);
+        original.AdvanceElapsedRaw(1234567897);
+        originalSource.RestoreExactState(WithTime(originalSource.CaptureExactState(), 1234567897));
+        var captured = original.CaptureStateSyncMotion();
+        captured.ValidateFixedDeltaValues();
+        var identity = captured.Identity;
+        var motion = captured.Motion;
+        var values = MobaMotionContinuousRuntime.StateSyncMotion.ReadFixedDeltaValues(in identity,
+            captured.ModifierSourceId, in motion, captured.DurationSeconds, captured.ElapsedRaw);
+        Assert.True(Get<MobaContinuousManager>().TryEnd(original));
+        Assert.False(originalSource.IsActive);
+
+        using var destination = new MobaSkillLifecycleRollbackPreparationTests();
+        var pipeline = destination.PrepareManagedOnlyMotionPipeline(actorId);
+        var manager = destination.Get<MobaContinuousManager>();
+        var activated = 0;
+        manager.OnActivated += _ => activated++;
+        manager.OnRegistered += _ => activated++;
+        var rebuilt = values.Rebuild(destination.Get<MobaActorRegistry>(), pipeline);
+        pipeline.RestoreSourceMembership([rebuilt.LocalMotionSource]);
+        rebuilt.ValidateLocalMotionBinding();
+        var independent = rebuilt.CaptureStateSyncMotion();
+        Assert.Equal(identity, independent.Identity);
+        Assert.Equal(captured.ModifierSourceId, independent.ModifierSourceId);
+        Assert.Equal(captured.DurationSeconds, independent.DurationSeconds);
+        Assert.Equal(captured.ElapsedRaw, independent.ElapsedRaw);
+        Assert.Equal(motion, independent.Motion);
+        Assert.NotSame(originalSource, rebuilt.LocalMotionSource);
+        var source = Assert.IsType<FixedDeltaMotionSource>(rebuilt.LocalMotionSource);
+        Assert.InRange(TickSource(source, .5f).X, 2.87f, 2.88f);
+        rebuilt.TickManaged(.5f);
+        Assert.False(source.IsActive);
+        Assert.False(pipeline.ContainsSource(source));
+        Assert.Equal(0, activated);
+    }
+
+    [Theory]
+    [InlineData("negative-elapsed")]
+    [InlineData("duration-nan")]
+    [InlineData("duration-infinite")]
+    [InlineData("source-id")]
+    [InlineData("negative-time")]
+    [InlineData("excess-time")]
+    [InlineData("velocity-nan")]
+    [InlineData("stacking")]
+    [InlineData("collision-dash")]
+    public void Independent_fixed_delta_values_reject_unsupported_state_without_mutating_source(string defect)
+    {
+        PrepareManagedOnlyMotionPipeline(1);
+        var source = ExactSource(10);
+        var runtime = AddMotion(1, 91001, defect == "collision-dash"
+            ? new MobaCollisionDashMotionSource(source, default) : source);
+        var captured = runtime.CaptureStateSyncMotion();
+        var before = source.CaptureExactState();
+        if (defect == "collision-dash")
+        {
+            Assert.Throws<InvalidOperationException>(() => captured.ValidateFixedDeltaValues());
+        }
+        else
+        {
+            var identity = captured.Identity;
+            var motion = new FixedDeltaMotionExactState(before.DurationRaw,
+                defect == "negative-time" ? -1 : defect == "excess-time" ? before.DurationRaw + 1 : before.TimeLeftRaw,
+                before.Active, defect == "velocity-nan" ? new Vec3(float.NaN, 0, 0) : before.Velocity,
+                before.GroupId, before.Priority, defect == "stacking" ? (MotionStacking)999 : before.Stacking,
+                before.HasCollisionPolicy, before.CollisionPolicy, before.HasCompletionCollisionPolicy, before.CompletionCollisionPolicy);
+            var duration = defect == "duration-nan" ? float.NaN : defect == "duration-infinite" ? float.PositiveInfinity : captured.DurationSeconds;
+            Assert.Throws<InvalidOperationException>(() => MobaMotionContinuousRuntime.StateSyncMotion.ReadFixedDeltaValues(
+                in identity, defect == "source-id" ? 0 : captured.ModifierSourceId, in motion, duration,
+                defect == "negative-elapsed" ? -1 : captured.ElapsedRaw));
+        }
+        Assert.Equal(before, source.CaptureExactState());
+        runtime.ValidateLocalMotionBinding();
     }
 
     [Theory]

@@ -8,7 +8,7 @@ namespace AbilityKit.Triggering.Runtime
         /// <summary>
         /// 持有单次注册的释放责任；事件槽统一处理实际注销和退订。
         /// </summary>
-        private sealed class TriggerRunnerRegistration<TArgs> : IDisposable
+        private sealed class TriggerRunnerRegistration<TArgs> : IDisposable, IRegistrationInfo
         {
             private EventSlot<TArgs> _slot;
             private TriggerRunnerEntry<TArgs, TCtx> _entry;
@@ -19,6 +19,12 @@ namespace AbilityKit.Triggering.Runtime
                 _slot = slot;
                 _key = key;
                 _entry = entry;
+            }
+
+            public bool TryGetOrder(out long order)
+            {
+                order = _entry?.Order ?? 0;
+                return _entry != null && _entry.IsActive;
             }
 
             /// <summary>

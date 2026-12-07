@@ -21,14 +21,14 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
     /// <summary>
     /// 运行时状态机监控窗口
     /// </summary>
-    public class RuntimeMonitorWindow : EditorWindow
+    public partial class RuntimeMonitorWindow : EditorWindow
     {
         private const string ShowParametersStateKey = "show-parameters";
         private const string ShowHistoryStateKey = "show-history";
         private const string ShowTreeStateKey = "show-tree";
         private const string ShowGraphStateKey = "show-graph";
         private const string SelectedFsmStateKey = "selected-fsm";
-        private const string LayoutModeStateKey = "layout-mode";
+        private const string LayoutModeStateKey = "scope-layout-mode";
 
         [MenuItem("Window/AbilityKit/HFSM 运行时监视器")]
         public static void OpenWindow()
@@ -68,13 +68,7 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
         private bool _showTreeView = true;
         private bool _showGraphView = true;
         private GraphLayoutMode _layoutMode = GraphLayoutMode.Hierarchy;
-        private readonly List<string> _layoutLabels = new List<string> { "Hierarchy", "Horizontal", "Vertical", "Grid" };
-        private string _dragPath;
-        private Vector2 _dragOffset;
-        private readonly Dictionary<string, Vector2> _manualPositions = new Dictionary<string, Vector2>();
-
-        // 布局引擎
-        private AutoLayoutEngine _layoutEngine;
+        private readonly List<string> _layoutLabels = new List<string> { "横向", "纵向", "网格", "按转移分列" };
 
         // 视图元素
         private VisualElement _root;
@@ -92,14 +86,6 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
         private IMGUIContainer _historyCanvas;
         private double _nextSnapshotRefreshTime;
 
-        // 样式
-        private const float kNodeWidth = 140f;
-        private const float kNodeHeight = 50f;
-        private const float kNodeSpacingX = 40f;
-        private const float kNodeSpacingY = 30f;
-        private const float kNodeMarginLeft = 50f;
-        private const float kNodeMarginTop = 30f;
-
         private void OnEnable()
         {
             _showParameters = _userState.GetBool(ShowParametersStateKey, true);
@@ -107,21 +93,12 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             _showTreeView = _userState.GetBool(ShowTreeStateKey, true);
             _showGraphView = _userState.GetBool(ShowGraphStateKey, true);
             _preferredFsmName = _userState.GetString(SelectedFsmStateKey, string.Empty);
-            _layoutMode = (GraphLayoutMode)Mathf.Clamp(_userState.GetInt(LayoutModeStateKey, 0), 0, 3);
+            _layoutMode = (GraphLayoutMode)Mathf.Clamp(_userState.GetInt(LayoutModeStateKey, (int)GraphLayoutMode.Hierarchy), 0, 3);
 
             // 订阅事件
             LiveRegistry.Changed += OnRegistryChanged;
             LiveRegistry.SnapshotUpdated += OnSnapshotUpdated;
             EditorApplication.update += OnEditorUpdate;
-
-            _layoutEngine = new AutoLayoutEngine(
-                nodeWidth: kNodeWidth,
-                nodeHeight: kNodeHeight,
-                spacingX: kNodeSpacingX,
-                spacingY: kNodeSpacingY,
-                marginLeft: kNodeMarginLeft,
-                marginTop: kNodeMarginTop
-            );
 
             CreateUI();
         }
@@ -223,10 +200,14 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             layout.tooltip = "选择运行时图布局";
             layout.RegisterValueChangedCallback(evt =>
             {
-                _layoutMode = ParseLayoutMode(evt.newValue);
+                _layoutMode = (GraphLayoutMode)_layoutLabels.IndexOf(evt.newValue);
                 _userState.SetInt(LayoutModeStateKey, (int)_layoutMode);
-                _manualPositions.Clear();
-                UpdateLayout();
+                foreach (var view in _scopeViews.Values)
+                {
+                    view.Pins.Clear();
+                    view.NeedsFit = true;
+                }
+                _scopeLayout = null;
                 RepaintViews();
             });
             toolbar.Add(layout);
@@ -328,8 +309,11 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
 
             _graphViewContainer = new VisualElement();
             _graphViewContainer.style.flexGrow = 1;
+            _graphViewContainer.style.flexDirection = FlexDirection.Column;
+            _graphViewContainer.Add(CreateScopeToolbar());
             _graphCanvas = new IMGUIContainer(DrawGraphView);
             _graphCanvas.style.flexGrow = 1f;
+            _graphCanvas.style.minHeight = 0f;
             _graphViewContainer.Add(_graphCanvas);
             rightPanel.Add(_graphViewContainer);
 
@@ -474,6 +458,8 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                 _selectedFsmIndex = -1;
                 _selectedFsm = null;
                 _currentSnapshot = null;
+                ResetScopeViews();
+                UpdateLayout();
                 _fsmDropdown.choices = new List<string> { "无运行时实例" };
                 _fsmDropdown.SetValueWithoutNotify(_fsmDropdown.choices[0]);
                 _fsmDropdown.SetEnabled(false);
@@ -511,6 +497,7 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             if (index < 0 || index >= _entryTargets.Count) return;
             _selectedFsmIndex = index;
             var target = _entryTargets[index];
+            if (!ReferenceEquals(target, _selectedFsm?.Target)) ResetScopeViews();
             _selectedFsm = new WeakReference(target);
             var entry = FindEntry(target);
             _currentSnapshot = entry?.Snapshot;
@@ -519,8 +506,7 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             _userState.SetString(SelectedFsmStateKey, _preferredFsmName);
             if (EditorApplication.isPlaying)
                 LiveRegistry.UpdateSnapshot(target);
-            else
-                UpdateLayout();
+            UpdateLayout();
             RepaintViews();
         }
 
@@ -550,31 +536,6 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             _playIndicator.tooltip = EditorApplication.isPlaying ? "正在运行" : "未运行";
         }
 
-        private void UpdateLayout()
-        {
-            if (_currentSnapshot == null || _currentSnapshot.states.Count == 0)
-                return;
-
-            // 计算布局
-            float canvasWidth = _graphViewContainer.resolvedStyle.width;
-            float canvasHeight = _graphViewContainer.resolvedStyle.height;
-
-            if (canvasWidth <= 0) canvasWidth = 600;
-            if (canvasHeight <= 0) canvasHeight = 400;
-
-            _layoutEngine.CalculateLayout(_currentSnapshot, canvasWidth, canvasHeight, _layoutMode);
-            for (int i = 0; i < _currentSnapshot.states.Count; i++)
-            {
-                var state = _currentSnapshot.states[i];
-                if (_manualPositions.TryGetValue(state.path, out var position))
-                {
-                    state.x = position.x;
-                    state.y = position.y;
-                    _currentSnapshot.states[i] = state;
-                }
-            }
-        }
-
         private void DrawTreeView()
         {
             if (!_showTreeView)
@@ -598,14 +559,11 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
 
         private void DrawStateTreeNode(string parentPath, int indent)
         {
-            if (_currentSnapshot == null)
+            if (!_children.TryGetValue(parentPath, out var children))
                 return;
 
-            foreach (var state in _currentSnapshot.states)
+            foreach (var state in children)
             {
-                if (state.parentPath != parentPath)
-                    continue;
-
                 // 绘制缩进
                 GUILayout.BeginHorizontal();
                 GUILayout.Space(indent * 15);
@@ -613,19 +571,11 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                 // 展开/折叠图标
                 if (state.isStateMachine)
                 {
-                    var hasChildren = false;
-                    foreach (var child in _currentSnapshot.states)
+                    if (_children.TryGetValue(state.path, out var nested))
                     {
-                        if (child.parentPath == state.path)
-                        {
-                            hasChildren = true;
-                            break;
-                        }
-                    }
-
-                    if (hasChildren)
-                    {
-                        GUILayout.Label("▶", GUILayout.Width(15));
+                        var scope = ChildScope(state.path, nested);
+                        if (GUILayout.Button(new GUIContent(_scope == scope ? "●" : "›", "在图中查看此层"), EditorStyles.miniButton, GUILayout.Width(19)))
+                            OpenScope(scope);
                     }
                     else
                     {
@@ -767,336 +717,6 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                 case "UntilFailure": return name == "Until Failure";
                 default: return false;
             }
-        }
-
-        private void DrawGraphView()
-        {
-            if (!_showGraphView)
-                return;
-
-            if (_currentSnapshot == null || _currentSnapshot.states.Count == 0)
-            {
-                EditorGUILayout.HelpBox(
-                    EditorApplication.isPlaying
-                        ? "所选 FSM 暂无可用的运行时快照。"
-                        : "请进入播放模式，并通过 LiveRegistry.Register(name, fsm) 注册 FSM。",
-                    MessageType.Info);
-                return;
-            }
-
-            // 图形画布
-            var size = _graphCanvas?.contentRect.size ?? new Vector2(600f, 400f);
-            var graphRect = new Rect(Vector2.zero, size);
-
-            GUI.BeginGroup(graphRect);
-
-            // 背景网格
-            DrawGrid(graphRect);
-
-            // 绘制连线
-            DrawTransitions();
-
-            // 绘制节点
-            DrawNodes();
-            DrawMiniMap(graphRect);
-            HandleGraphInput(graphRect);
-
-            GUI.EndGroup();
-        }
-
-        private static GraphLayoutMode ParseLayoutMode(string value)
-        {
-            switch (value)
-            {
-                case "Horizontal": return GraphLayoutMode.Horizontal;
-                case "Vertical": return GraphLayoutMode.Vertical;
-                case "Grid": return GraphLayoutMode.Grid;
-                default: return GraphLayoutMode.Hierarchy;
-            }
-        }
-
-        private void DrawMiniMap(Rect graphRect)
-        {
-            if (_currentSnapshot == null || _currentSnapshot.states.Count == 0) return;
-            const float width = 180f, height = 115f;
-            var map = new Rect(graphRect.width - width - 10f, graphRect.height - height - 10f, width, height);
-            EditorGUI.DrawRect(map, new Color(0.05f, 0.06f, 0.08f, 0.9f));
-            float maxX = 1f, maxY = 1f;
-            foreach (var state in _currentSnapshot.states) { maxX = Mathf.Max(maxX, state.x + state.width); maxY = Mathf.Max(maxY, state.y + state.height); }
-            float scale = Mathf.Min((width - 10f) / maxX, (height - 10f) / maxY);
-            foreach (var state in _currentSnapshot.states)
-            {
-                var r = new Rect(map.x + state.x * scale, map.y + state.y * scale,
-                    Mathf.Max(3f, state.width * scale), Mathf.Max(3f, state.height * scale));
-                EditorGUI.DrawRect(r, state.isStateMachine ? new Color(0.25f, 0.5f, 0.75f) : new Color(0.55f, 0.6f, 0.68f));
-            }
-            GUI.Label(new Rect(map.x + 5f, map.y + 2f, 100f, 16f), "Mini Map", EditorStyles.miniLabel);
-        }
-
-        private void HandleGraphInput(Rect graphRect)
-        {
-            var e = Event.current;
-            if (_currentSnapshot == null || e.type == EventType.Repaint) return;
-            if (e.type == EventType.MouseDown && e.button == 0)
-            {
-                for (int i = _currentSnapshot.states.Count - 1; i >= 0; i--)
-                {
-                    var state = _currentSnapshot.states[i];
-                    if (new Rect(state.x, state.y, state.width, state.height).Contains(e.mousePosition))
-                    {
-                        _dragPath = state.path;
-                        _dragOffset = e.mousePosition - new Vector2(state.x, state.y);
-                        e.Use();
-                        return;
-                    }
-                }
-            }
-            else if (e.type == EventType.MouseDrag && e.button == 0 && !string.IsNullOrEmpty(_dragPath))
-            {
-                for (int i = 0; i < _currentSnapshot.states.Count; i++)
-                {
-                    var state = _currentSnapshot.states[i];
-                    if (state.path != _dragPath) continue;
-                    state.x = e.mousePosition.x - _dragOffset.x;
-                    state.y = e.mousePosition.y - _dragOffset.y;
-                    _currentSnapshot.states[i] = state;
-                    _manualPositions[state.path] = new Vector2(state.x, state.y);
-                    break;
-                }
-                RepaintViews();
-                e.Use();
-            }
-            else if (e.type == EventType.MouseUp && e.button == 0)
-            {
-                _dragPath = null;
-                e.Use();
-            }
-        }
-
-        private void DrawGrid(Rect bounds)
-        {
-            var gridColor = new Color(0.3f, 0.3f, 0.3f, 0.3f);
-            float gridSize = 20f;
-
-            // 垂直线
-            for (float x = 0; x < bounds.width; x += gridSize)
-            {
-                Handles.color = gridColor;
-                Handles.DrawLine(new Vector3(x, 0), new Vector3(x, bounds.height));
-            }
-
-            // 水平线
-            for (float y = 0; y < bounds.height; y += gridSize)
-            {
-                Handles.color = gridColor;
-                Handles.DrawLine(new Vector3(0, y), new Vector3(bounds.width, y));
-            }
-        }
-
-        private void DrawNodes()
-        {
-            if (_currentSnapshot == null)
-                return;
-
-            foreach (var state in _currentSnapshot.states)
-            {
-                DrawStateNode(state);
-            }
-        }
-
-        private void DrawStateNode(StateNodeInfo state)
-        {
-            var x = state.x;
-            var y = state.y;
-            var width = kNodeWidth;
-            var height = kNodeHeight;
-
-            // 节点矩形
-            var rect = new Rect(x, y, width, height);
-
-            // 背景颜色。Pending 状态优先于 active，避免延迟退出被绿色覆盖。
-            Color bgColor;
-            if (state.isExiting)
-            {
-                bgColor = new Color(0.6f, 0.3f, 0.2f, 0.9f); // 橙色（待退出）
-            }
-            else if (state.isEntering)
-            {
-                bgColor = new Color(0.6f, 0.6f, 0.2f, 0.9f); // 黄色（待进入）
-            }
-            else if (state.isActive)
-            {
-                bgColor = new Color(0.2f, 0.6f, 0.2f, 0.9f); // 绿色（激活）
-            }
-            else if (state.isStateMachine)
-            {
-                bgColor = new Color(0.3f, 0.4f, 0.5f, 0.9f); // 蓝色（状态机）
-            }
-            else
-            {
-                bgColor = new Color(0.35f, 0.35f, 0.35f, 0.9f); // 灰色（普通状态）
-            }
-
-            // 绘制阴影
-            var shadowRect = new Rect(rect.x + 2, rect.y + 2, rect.width, rect.height);
-            EditorGUI.DrawRect(shadowRect, new Color(0, 0, 0, 0.3f));
-
-            // 绘制背景
-            EditorGUI.DrawRect(rect, bgColor);
-
-            // 绘制边框
-            var borderColor = state.isExiting
-                ? new Color(1f, 0.55f, 0.2f)
-                : state.isEntering
-                    ? new Color(1f, 0.85f, 0.25f)
-                    : state.isActive
-                        ? new Color(0.3f, 1f, 0.3f)
-                        : new Color(0.5f, 0.5f, 0.5f);
-            EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 1), borderColor);
-            EditorGUI.DrawRect(new Rect(rect.x, rect.y + rect.height - 1, rect.width, 1), borderColor);
-            EditorGUI.DrawRect(new Rect(rect.x, rect.y, 1, rect.height), borderColor);
-            EditorGUI.DrawRect(new Rect(rect.x + rect.width - 1, rect.y, 1, rect.height), borderColor);
-
-            // 绘制内容
-            GUI.BeginGroup(rect);
-
-            // 状态名称
-            var labelStyle = new GUIStyle(EditorStyles.boldLabel)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = Color.white }
-            };
-            GUI.Label(new Rect(5, 5, width - 10, 20), state.name, labelStyle);
-
-            // 类型标签
-            var typeStyle = new GUIStyle(EditorStyles.miniLabel)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color(0.8f, 0.8f, 0.8f) }
-            };
-            GUI.Label(new Rect(5, 25, width - 10, 15),
-                state.isStateMachine ? "状态机" : "状态", typeStyle);
-
-            // 激活时长
-            if (state.isActive && state.activeDuration > 0)
-            {
-                var durationStyle = new GUIStyle(EditorStyles.miniLabel)
-                {
-                    alignment = TextAnchor.MiddleRight,
-                    normal = { textColor = new Color(0.6f, 1f, 0.6f) }
-                };
-                GUI.Label(new Rect(5, 38, width - 10, 12),
-                    $"{state.activeDuration:F2} 秒", durationStyle);
-            }
-
-            GUI.EndGroup();
-        }
-
-        private void DrawTransitions()
-        {
-            if (_currentSnapshot == null)
-                return;
-
-            foreach (var transition in _currentSnapshot.transitions)
-            {
-                DrawTransition(transition);
-            }
-        }
-
-        private void DrawTransition(TransitionInfo transition)
-        {
-            var fromState = _currentSnapshot.FindState(transition.fromPath);
-            var toState = _currentSnapshot.FindState(transition.toPath);
-
-            if (fromState == null || toState == null)
-                return;
-
-            // 计算起点和终点
-            float startX = fromState.Value.x + kNodeWidth / 2;
-            float startY = fromState.Value.y + kNodeHeight;
-            float endX = toState.Value.x + kNodeWidth / 2;
-            float endY = toState.Value.y;
-
-            // 根据层级关系调整
-            if (fromState.Value.nestingLevel > toState.Value.nestingLevel)
-            {
-                // 子状态到父状态
-                startX = fromState.Value.x + kNodeWidth;
-                startY = fromState.Value.y + kNodeHeight / 2;
-                endX = toState.Value.x;
-                endY = toState.Value.y + kNodeHeight / 2;
-            }
-            else if (fromState.Value.nestingLevel < toState.Value.nestingLevel)
-            {
-                // 父状态到子状态
-                startX = fromState.Value.x + kNodeWidth / 2;
-                startY = fromState.Value.y + kNodeHeight;
-                endX = toState.Value.x + kNodeWidth / 2;
-                endY = toState.Value.y;
-            }
-
-            // 连线颜色
-            var lineColor = transition.canTransition
-                ? new Color(0.3f, 0.7f, 0.3f, 0.8f)
-                : new Color(0.5f, 0.5f, 0.5f, 0.5f);
-
-            // 贝塞尔曲线控制点
-            Vector3 start = new Vector3(startX, startY);
-            Vector3 end = new Vector3(endX, endY);
-            float controlOffset = Math.Abs(endY - startY) * 0.5f;
-
-            Vector3 control1 = new Vector3(startX, startY + controlOffset);
-            Vector3 control2 = new Vector3(endX, endY - controlOffset);
-
-            // 绘制曲线
-            Handles.color = lineColor;
-            Handles.DrawBezier(start, end, control1, control2, lineColor, null, 2f);
-
-            // 绘制箭头
-            DrawArrow(endX, endY, endX > startX ? 0 : (endX < startX ? 180 : (endY > startY ? 90 : 270)), lineColor);
-
-            // 绘制条件和真实运行语义标签。Legacy runtime 没有 priority/definition hash，
-            // 因此这里只显示 provider 可以可靠读取的 Any 和 Force。
-            var transitionLabel = BuildTransitionLabel(transition);
-            if (!string.IsNullOrEmpty(transitionLabel))
-            {
-                var midPoint = BezierUtility.BezierPoint(start, control1, control2, end, 0.5f);
-                var labelStyle = new GUIStyle(EditorStyles.miniLabel)
-                {
-                    normal = { textColor = new Color(0.7f, 0.7f, 0.7f) },
-                    alignment = TextAnchor.MiddleCenter
-                };
-
-                var labelContent = new GUIContent(transitionLabel);
-                var labelSize = labelStyle.CalcSize(labelContent);
-                GUI.Label(new Rect(midPoint.x - labelSize.x / 2, midPoint.y - labelSize.y / 2 - 10,
-                    labelSize.x, labelSize.y), labelContent, labelStyle);
-            }
-        }
-
-        private static string BuildTransitionLabel(TransitionInfo transition)
-        {
-            var prefix = transition.isFromAny ? "[任意状态] " : string.Empty;
-            if (transition.forceInstantly)
-                prefix += "[强制] ";
-            var description = transition.conditionDescription ?? string.Empty;
-            description = description.Replace(" [trigger: ", " [触发器：");
-            return prefix + description;
-        }
-
-        private void DrawArrow(float x, float y, float angle, Color color)
-        {
-            Handles.color = color;
-
-            float size = 8;
-            float rad = angle * Mathf.Deg2Rad;
-
-            Vector3 tip = new Vector3(x, y);
-            Vector3 left = new Vector3(x - size * Mathf.Cos(rad - 0.5f), y - size * Mathf.Sin(rad - 0.5f));
-            Vector3 right = new Vector3(x - size * Mathf.Cos(rad + 0.5f), y - size * Mathf.Sin(rad + 0.5f));
-
-            Handles.DrawLine(tip, left);
-            Handles.DrawLine(tip, right);
         }
 
         private void DrawParameterPanel()

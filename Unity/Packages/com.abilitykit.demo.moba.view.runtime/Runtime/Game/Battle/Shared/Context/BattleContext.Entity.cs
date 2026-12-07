@@ -21,6 +21,8 @@ namespace AbilityKit.Game.Flow
         private readonly BattlePresentationContext _presentation =
             new BattlePresentationContext();
 
+        internal BattlePresentationContext Presentation => _presentation;
+
         public WorldId RuntimeWorldId
         {
             get => _entities.RuntimeWorldId;

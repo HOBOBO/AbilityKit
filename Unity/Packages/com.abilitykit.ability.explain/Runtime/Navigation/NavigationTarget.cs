@@ -19,6 +19,14 @@ namespace AbilityKit.Ability.Explain
 
         public Dictionary<string, string> Extra;
 
+        /// <summary>
+        /// 在当前说明窗口切换主实体，不展开关联树。
+        /// </summary>
+        public static NavigationTarget SelectEntity(PipelineItemKey key)
+        {
+            return OpenEditor("select_entity", new Dictionary<string, string> { ["type"] = key.Type, ["id"] = key.Id });
+        }
+
         public static NavigationTarget OpenTableRow(string tableName, string rowId, string fieldPath = null)
         {
             return new NavigationTarget

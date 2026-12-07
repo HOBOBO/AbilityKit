@@ -13,16 +13,18 @@ using UnityEngine;
 namespace AbilityKit.Game.Editor
 {
     /// <summary>
-    /// 独立执行 Console 场景并检查离线证据，不连接实时战斗。
+    /// 执行 Console 场景、读取离线证据，并在触发器分析页只读观察当前本地战斗。
     /// </summary>
     public sealed class BattleAnalysisWindow : EditorWindow
     {
-        private static readonly string[] Pages = { "溯源排查", "批次历史" };
+        private static readonly string[] Pages = { "溯源排查", "批次历史", "触发器分析" };
         private readonly BattleAnalysisExecution _execution = BattleAnalysisExecution.Shared;
         private readonly BattleDebugScenarioRuns _batchHistory = new BattleDebugScenarioRuns(BattleAnalysisExecution.Shared);
         private readonly BattleDebugLatestEvidence _latestEvidence = new BattleDebugLatestEvidence(BattleAnalysisExecution.Shared);
         private readonly BattleOfflineInvestigationPage _investigation = new BattleOfflineInvestigationPage();
+        private readonly BattleTriggerAnalysisPage _triggerAnalysis = new BattleTriggerAnalysisPage();
         [SerializeField] private bool _showBatch;
+        [SerializeField] private bool _showTriggerAnalysis;
         private BattleDebugViewer _viewer;
         private string _lastArtifactPath;
         private string _openError;
@@ -34,6 +36,17 @@ namespace AbilityKit.Game.Editor
 
         [MenuItem("Tools/AbilityKit/示例/MOBA/战斗/战斗分析")]
         internal static void Open() => GetWindow<BattleAnalysisWindow>("战斗分析");
+
+        internal static void OpenLiveTriggers()
+        {
+            var window = GetWindow<BattleAnalysisWindow>("战斗分析");
+            if (!window._viewer.HasEvidence)
+            {
+                window._showTriggerAnalysis = true;
+                window._triggerAnalysis.ShowLive();
+            }
+            window.Repaint();
+        }
 
         private void OnEnable()
         {
@@ -54,10 +67,16 @@ namespace AbilityKit.Game.Editor
 
         private void PollExecutions()
         {
+            if (_triggerAnalysis.Poll()) Repaint();
             if (!_execution.Poll()) return;
             _batchHistory.ApplyCompletion();
             _latestEvidence.ApplyCompletion();
             Repaint();
+        }
+
+        private void OnInspectorUpdate()
+        {
+            if (_showTriggerAnalysis && _triggerAnalysis.IsLive && _viewer?.HasEvidence == false) Repaint();
         }
 
         private void OnGUI()
@@ -67,7 +86,7 @@ namespace AbilityKit.Game.Editor
             {
                 if (_viewer.HasEvidence)
                 {
-                    var back = _showEvidenceDetails ? "返回排查" : _showBatch ? "返回批次历史" : "返回溯源排查";
+                    var back = _showEvidenceDetails ? "返回排查" : _showTriggerAnalysis ? "返回触发器分析" : _showBatch ? "返回批次历史" : "返回溯源排查";
                     if (GUILayout.Button(back, EditorStyles.toolbarButton))
                     {
                         if (_showEvidenceDetails) _showEvidenceDetails = false;
@@ -90,7 +109,9 @@ namespace AbilityKit.Game.Editor
                 }
                 else
                 {
-                    _showBatch = GUILayout.Toolbar(_showBatch ? 1 : 0, Pages, EditorStyles.toolbarButton) == 1;
+                    var page = GUILayout.Toolbar(_showTriggerAnalysis ? 2 : _showBatch ? 1 : 0, Pages, EditorStyles.toolbarButton);
+                    _showBatch = page == 1;
+                    _showTriggerAnalysis = page == 2;
                 }
 
                 GUILayout.FlexibleSpace();
@@ -113,6 +134,7 @@ namespace AbilityKit.Game.Editor
                 else _investigation.Draw(position.width, _caseTitle, _caseStatus,
                     () => _showEvidenceDetails = true, LocateTrace, LocateEvent, Repaint);
             }
+            else if (_showTriggerAnalysis) _triggerAnalysis.Draw(OpenTriggerEvidence);
             else if (_showBatch) _batchHistory.Draw(position.width, OpenEvidence);
             else _latestEvidence.Draw(OpenEvidence);
         }
@@ -146,6 +168,13 @@ namespace AbilityKit.Game.Editor
         {
             _viewer.LocateOfflineEvent(clue);
             _showEvidenceDetails = true;
+        }
+
+        private void OpenTriggerEvidence(string json, string path, string title, string status, BattleDiagnosticEvent sample)
+        {
+            OpenEvidence(json, path, title, status);
+            if (_viewer.LocateOfflineTriggerEvent(in sample)) _showEvidenceDetails = true;
+            else _openError = "归档记录已变化，未定位到此前选中的证据。";
         }
 
         private void BrowseArtifact()

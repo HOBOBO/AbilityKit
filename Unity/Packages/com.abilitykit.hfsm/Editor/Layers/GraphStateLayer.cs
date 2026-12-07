@@ -30,11 +30,10 @@ namespace AbilityKit.HFSM.Editor
         private const float NodeWidth = 150f;
         private const float NodeHeight = 50f;
         private const float CornerRadius = 6f;
-        private const float DoubleClickTime = 0.3f;
-
-        private float _lastClickTime = -1f;
-        private NodeBase _lastClickedNode;
         private bool _dragUndoRecorded;
+        private bool _nodeDragArmed;
+        private bool _consumeEnterRelease;
+        private static readonly GUIContent EnterMachineLabel = new("进入 ›", "打开此子状态机；也可双击节点");
 
         public GraphStateLayer(EditorWindow editorWindow) : base(editorWindow)
         {
@@ -59,8 +58,13 @@ namespace AbilityKit.HFSM.Editor
 
         public override void ProcessEvent()
         {
-            if (Event.current.type == EventType.MouseUp)
+            if ((Event.current.rawType == EventType.MouseUp || Event.current.rawType == EventType.MouseDown) && Event.current.button == 0)
+            {
+                if (_consumeEnterRelease && Event.current.type == EventType.MouseUp) Event.current.Use();
+                _consumeEnterRelease = false;
                 _dragUndoRecorded = false;
+                _nodeDragArmed = false;
+            }
 
             HandleNodeClick();
             HandleNodeDrag();
@@ -415,19 +419,13 @@ namespace AbilityKit.HFSM.Editor
 
         private void DrawStateMachineIndicator(Rect rect)
         {
-            // Draw nested indicator icon (chevrons)
-            Rect iconRect = new Rect(rect.xMax - 20 * Context.ZoomFactor, rect.y + 4 * Context.ZoomFactor,
-                                      16 * Context.ZoomFactor, 12 * Context.ZoomFactor);
-
-            GUIStyle iconStyle = new GUIStyle(EditorStyles.label)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.RoundToInt(10 * Context.ZoomFactor),
-                normal = { textColor = new Color(0.6f, 0.8f, 1f) }
-            };
-
-            GUI.Label(iconRect, ">>", iconStyle);
+            if (Context.ZoomFactor < 0.65f || Context.IsPreviewTransition) return;
+            var entry = GetMachineEntryRect(rect);
+            GUI.Label(entry, EnterMachineLabel, EditorStyles.miniButton);
+            EditorGUIUtility.AddCursorRect(entry, MouseCursor.Link);
         }
+
+        private static Rect GetMachineEntryRect(Rect nodeRect) => new(nodeRect.xMax - 51f, nodeRect.yMax - 20f, 46f, 16f);
 
         private void DrawDefaultIndicator(Rect rect)
         {
@@ -467,47 +465,35 @@ namespace AbilityKit.HFSM.Editor
 
             // Find clicked node
             NodeBase clickedNode = null;
+            Rect clickedRect = default;
             foreach (var node in Context.CurrentChildNodes)
             {
                 Rect screenRect = new Rect(ContentPosToScreen(node.Position), node.Size * Context.ZoomFactor);
                 if (screenRect.Contains(mousePos))
                 {
                     clickedNode = node;
+                    clickedRect = screenRect;
                     break;
                 }
             }
 
             if (clickedNode != null)
             {
-                // Check for double click
-                float clickInterval = (float)EditorApplication.timeSinceStartup - _lastClickTime;
-                bool isDoubleClick = clickedNode == _lastClickedNode && clickInterval < DoubleClickTime;
-
-                _lastClickTime = (float)EditorApplication.timeSinceStartup;
-                _lastClickedNode = clickedNode;
-
-                if (isDoubleClick)
+                if (Context.IsPreviewTransition)
                 {
-                    // Double click - navigate into state machine
-                    if (clickedNode.NodeType == GraphNodeType.StateMachine)
-                    {
-                        Context.NavigateInto((StateMachineNode)clickedNode);
-                    }
+                    Context.UpdateTransitionPreviewTarget(clickedNode);
+                    Context.CompleteTransition();
+                }
+                else if (clickedNode is StateMachineNode machine && (Event.current.clickCount == 2 ||
+                         (Context.ZoomFactor >= 0.65f && GetMachineEntryRect(clickedRect).Contains(mousePos))))
+                {
+                    Context.NavigateInto(machine);
+                    _consumeEnterRelease = true;
                 }
                 else
                 {
-                    // Single click - select node or create transition
-                    if (Context.IsPreviewTransition)
-                    {
-                        // Complete transition
-                        Context.UpdateTransitionPreviewTarget(clickedNode);
-                        Context.CompleteTransition();
-                    }
-                    else
-                    {
-                        // Select node
-                        Context.SetSelection(clickedNode);
-                    }
+                    Context.SetSelection(clickedNode);
+                    _nodeDragArmed = true;
                 }
 
                 Event.current.Use();
@@ -524,7 +510,7 @@ namespace AbilityKit.HFSM.Editor
 
         private void HandleNodeDrag()
         {
-            if (Event.current.type != EventType.MouseDrag || Event.current.button != 0)
+            if (!_nodeDragArmed || Event.current.type != EventType.MouseDrag || Event.current.button != 0)
                 return;
 
             if (Context.HasSelection && Context.SelectedNodes.Count > 0)

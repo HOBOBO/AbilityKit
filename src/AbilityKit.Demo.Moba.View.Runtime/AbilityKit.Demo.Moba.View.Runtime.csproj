@@ -119,5 +119,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Testing/MobaStraightFlightScenarioRecipe.cs" />
+    <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Testing/MobaSkillScenarioOverlay.cs" />
+    <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Testing/MobaFiniteMotionScenarioRecipe.cs" />
+    <Compile Include="../../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Battle/Testing/MobaFiniteExecutionScenarioRecipe.cs" />
   </ItemGroup>
 </Project>

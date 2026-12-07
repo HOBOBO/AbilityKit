@@ -28,6 +28,7 @@ public static class GatewayModuleExtensions
             .Bind(tcpSection);
         services.AddOptions<WebSocketTransportOptions>()
             .Bind(webSocketSection);
+        services.AddOptions<KcpGatewayOptions>().Bind(gatewaySection.GetSection("Kcp"));
         services.AddOptions<BattleInputSecurityOptions>()
             .Bind(configuration.GetSection(BattleInputSecurityOptions.ConfigurationSection))
             .ValidateOnStart();
@@ -68,6 +69,7 @@ public static class GatewayModuleExtensions
         services.AddHostedService<TcpTransportHostedService>();
         services.AddSingleton<WebSocketTransportServer>();
         services.AddHostedService<WebSocketTransportHostedService>();
+        services.AddHostedService<KcpGatewayHostedService>();
 
         services.AddSingleton<GatewayPushTargetGrain>();
         services.AddSingleton<IGatewayPushTargetGrain>(serviceProvider =>

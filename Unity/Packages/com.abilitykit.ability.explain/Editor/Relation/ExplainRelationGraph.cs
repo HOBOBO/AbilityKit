@@ -22,6 +22,7 @@ namespace AbilityKit.Ability.Explain.Editor
         public string Title;
         public string Kind;
         public int Depth;
+        public ExplainNode Details;
         public readonly List<PipelineItemKey> ReferencedEntities = new List<PipelineItemKey>();
 
         public readonly List<string> ChildrenNodeIds = new List<string>();

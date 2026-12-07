@@ -363,6 +363,11 @@ namespace AbilityKit.Demo.Moba.Services.Area
         }
 
         /// <summary>
+        /// 查询当前区域的延迟是否尚未消费，不要求已到期。
+        /// </summary>
+        internal bool HasPendingDelay(int areaId) => _areas.ContainsKey(areaId) && !_delayTriggeredAreas.Contains(areaId);
+
+        /// <summary>
         /// 查询本帧是否还有到期但未消费的区域延迟，不修改触发标记。
         /// </summary>
         public bool HasDueDelayAreas(int frame)

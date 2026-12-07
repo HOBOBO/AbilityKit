@@ -43,5 +43,7 @@ namespace AbilityKit.Game.Editor
             in BattleDiagnosticEvent diagnosticEvent,
             BattleDiagnosticWorkspaceState workspaceState);
         void OpenRecentFailures();
+        void OpenTriggerFlow(in BattleDiagnosticTraceNodeSummary node, bool sameRoot);
+        void OpenTriggerEvidence(in BattleDiagnosticEvent evidence, BattleDiagnosticWorkspaceState workspaceState);
     }
 }

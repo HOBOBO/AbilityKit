@@ -93,7 +93,8 @@ public readonly record struct StateSyncPreparedRecipient(
     [property: Id(3)] Guid InputGeneration = default,
     [property: Id(4)] uint PlayerId = 0,
     [property: Id(5)] bool ReceivesMovementProof = false,
-    [property: Id(6)] bool ReceivesSkillRecovery = false);
+    [property: Id(6)] bool ReceivesSkillRecovery = false,
+    [property: Id(7)] int SkillRecoveryVersion = 0);
 
 /// <summary>
 /// Gateway 进程内的状态同步推送观察者，通过 Orleans object reference 暴露给 Silo。

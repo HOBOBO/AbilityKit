@@ -178,9 +178,13 @@ namespace AbilityKit.Game.Flow
                 fixedDeltaSeconds,
                 SessionSimRuntimeTuning.MaxCatchUpStepsPerUpdate,
                 lastServerAckFrame);
-            RemoteDrivenLastTickedFrame = plan.UsesSettledFrames
-                ? RemoteDrivenWorldTickDriver.TickSettled(tickOptions, context?.SettledFrames)
-                : RemoteDrivenWorldTickDriver.Tick(tickOptions);
+            if (plan.UsesSettledFrames)
+            {
+                TickSettledPresentation(in tickOptions, context);
+                return;
+            }
+
+            RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.Tick(tickOptions);
 
             if (!plan.Authority.EnableClientPrediction || context == null) return;
 
@@ -189,6 +193,31 @@ namespace AbilityKit.Game.Flow
 
             _predictionViewBridge ??= new PredictionViewBridge(context.EntityWorld, context.EntityLookup);
             _predictionViewBridge.SyncLocalPlayer(producer, context.LocalActorId);
+        }
+
+        private void TickSettledPresentation(in RemoteDrivenWorldTickOptions options, BattleContext context)
+        {
+            var producer = RemoteDriven.Capabilities.ProjectionProducer;
+            var presentation = context?.Presentation;
+            presentation?.SettledPoseCorrections.Clear();
+            if (!options.Plan.Authority.EnableClientPrediction || producer == null || context?.EntityWorld == null)
+            {
+                RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.TickSettled(options, context?.SettledFrames, null);
+                return;
+            }
+
+            _predictionViewBridge ??= new PredictionViewBridge(context.EntityWorld, context.EntityLookup);
+            RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.TickSettled(options, context.SettledFrames,
+                frame =>
+                {
+                    if (frame == presentation.SettledPoseFrame)
+                        _predictionViewBridge.FindSettledPoseCorrections(producer, presentation.SettledPoseCorrections);
+                });
+            if (context.SettledFrames?.CanAdvance != true || RemoteDrivenLastTickedFrame < presentation.SettledPoseFrame ||
+                (RemoteDriven.World.Services?.TryResolve<IWorldFrameGuard>(out var guard) == true && !guard.CanCommit)) return;
+
+            _predictionViewBridge.PublishSettledActorTransforms(producer);
+            presentation.SettledPoseFrame = RemoteDrivenLastTickedFrame;
         }
 
         internal void TickConfirmedAuthority(

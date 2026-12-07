@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.Editor.Platform.Commands;
 using AbilityKit.Editor.Platform.Export;
 using AbilityKit.Editor.Platform.State;
@@ -55,12 +56,18 @@ namespace AbilityKit.HFSM.Editor
         // Toolbar
         private ToolbarButton _backButton;
         private Label _breadcrumbLabel;
+        private ToolbarButton _hierarchyButton;
+        private ToolbarButton _frameButton;
+        private ScrollView _breadcrumbs;
+        private VisualElement _mainContent;
+        private GraphHierarchyOverview _hierarchyOverview;
+        private bool _hierarchyVisible;
         private ToolbarButton _diagnosticsButton;
         private VisualElement _diagnosticsPane;
         private PopupField<string> _layoutDropdown;
         private ToolbarButton _autoLayoutButton;
         private GraphLayoutMode _layoutMode = GraphLayoutMode.Hierarchy;
-        private readonly List<string> _layoutLabels = new List<string> { "Hierarchy", "Horizontal", "Vertical", "Grid" };
+        private readonly List<string> _layoutLabels = new List<string> { "横向", "纵向", "网格", "按转换分层" };
 
         [MenuItem("Window/AbilityKit/HFSM 状态机编辑器")]
         public static void OpenWindow()
@@ -116,12 +123,14 @@ namespace AbilityKit.HFSM.Editor
             CreateLayers();
 
             EditorApplication.update += OnEditorUpdate;
+            Undo.undoRedoPerformed += OnGraphUndoRedo;
 
             // Initialize view state
             bool hasSavedView = _userState.HasKey(LastZoomStateKey);
             if (_userState.HasKey(LayoutModeStateKey))
             {
                 _layoutMode = (GraphLayoutMode)Mathf.Clamp(_userState.GetInt(LayoutModeStateKey), 0, 3);
+                _layoutDropdown?.SetValueWithoutNotify(_layoutLabels[(int)_layoutMode]);
             }
             if (hasSavedView)
             {
@@ -169,7 +178,9 @@ namespace AbilityKit.HFSM.Editor
 
         private void OnDisable()
         {
+            _navigationLayer?.CancelGesture();
             EditorApplication.update -= OnEditorUpdate;
+            Undo.undoRedoPerformed -= OnGraphUndoRedo;
 
             // Save view state
             if (_context != null)
@@ -271,6 +282,7 @@ namespace AbilityKit.HFSM.Editor
 
             // Create main content area with IMGUIContainers
             CreateMainContent();
+            CreateHierarchyNavigation(rootElement);
         }
 
         private void OnGUI()
@@ -296,7 +308,11 @@ namespace AbilityKit.HFSM.Editor
             // Wire up back button
             if (_backButton != null)
             {
-                _backButton.clickable = new Clickable(() => ExecuteCommand("hfsm.graph.back"));
+                _backButton.clickable = new Clickable(() =>
+                {
+                    ExecuteCommand("hfsm.graph.back");
+                    SetHierarchyVisible(false);
+                });
                 _backButton.SetEnabled(false);
             }
 
@@ -317,9 +333,9 @@ namespace AbilityKit.HFSM.Editor
             if (validateButton != null)
                 validateButton.clickable = new Clickable(() => ExecuteCommand("hfsm.graph.validate-menu"));
 
-            ToolbarButton frameButton = _root.Q<ToolbarButton>("FrameButton");
-            if (frameButton != null)
-                frameButton.clickable = new Clickable(() => ExecuteCommand("hfsm.graph.frame-all"));
+            _frameButton = _root.Q<ToolbarButton>("FrameButton");
+            if (_frameButton != null)
+                _frameButton.clickable = new Clickable(() => ExecuteCommand("hfsm.graph.frame-all"));
 
             CreateLayoutControls(breadcrumbArea);
 
@@ -346,39 +362,97 @@ namespace AbilityKit.HFSM.Editor
             if (toolbar == null) return;
             _layoutDropdown = new PopupField<string>(_layoutLabels, 0);
             _layoutDropdown.SetValueWithoutNotify(_layoutLabels[(int)_layoutMode]);
-            _layoutDropdown.tooltip = "Select the default automatic graph layout";
+            _layoutDropdown.tooltip = "选择排版方式，不会立即移动节点";
             _layoutDropdown.style.width = 105f;
             _layoutDropdown.style.marginLeft = 4f;
             _layoutDropdown.RegisterValueChangedCallback(evt =>
             {
-                _layoutMode = ParseLayoutMode(evt.newValue);
-                ApplyLayout(false);
+                _layoutMode = (GraphLayoutMode)_layoutLabels.IndexOf(evt.newValue);
             });
             toolbar.Add(_layoutDropdown);
 
-            _autoLayoutButton = new ToolbarButton(() => ApplyLayout(true)) { text = "Auto Layout" };
-            _autoLayoutButton.tooltip = "Arrange nodes in the selected layout";
+            _autoLayoutButton = new ToolbarButton(ApplyLayout) { text = "自动排版" };
+            _autoLayoutButton.tooltip = "排版当前层并适配视图；可撤销";
             toolbar.Add(_autoLayoutButton);
         }
 
-        private static GraphLayoutMode ParseLayoutMode(string value)
+        private void CreateHierarchyNavigation(VisualElement rootElement)
         {
-            switch (value)
+            var bar = _root.Q<VisualElement>("HierarchyNavigation");
+            _mainContent = _root.Q<VisualElement>("MainContent");
+            _hierarchyButton = bar.Q<ToolbarButton>("HierarchyButton");
+            _hierarchyButton.tooltip = "打开整张图的层级总览，点击任意状态机编辑";
+            _hierarchyButton.clicked += () => SetHierarchyVisible(!_hierarchyVisible);
+            _breadcrumbs = new ScrollView(ScrollViewMode.Horizontal)
             {
-                case "Horizontal": return GraphLayoutMode.Horizontal;
-                case "Vertical": return GraphLayoutMode.Vertical;
-                case "Grid": return GraphLayoutMode.Grid;
-                default: return GraphLayoutMode.Hierarchy;
+                horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                verticalScrollerVisibility = ScrollerVisibility.Hidden
+            };
+            _breadcrumbs.style.flexGrow = 1;
+            _breadcrumbs.style.minWidth = 0;
+            _breadcrumbs.contentContainer.style.flexDirection = FlexDirection.Row;
+            _breadcrumbs.contentContainer.style.alignItems = Align.Center;
+            bar.Add(_breadcrumbs);
+
+            _hierarchyOverview = new GraphHierarchyOverview(_context, machine =>
+            {
+                if (_context.NavigateToMachine(machine)) SetHierarchyVisible(false);
+            });
+            rootElement.Add(_hierarchyOverview);
+            SetHierarchyVisible(false);
+            RefreshHierarchyPath();
+        }
+
+        private void SetHierarchyVisible(bool visible)
+        {
+            if (_hierarchyOverview == null) return;
+            _hierarchyVisible = visible && _context.CurrentStateMachine != null;
+            _navigationLayer?.CancelGesture();
+            _mainContent.style.display = _hierarchyVisible ? DisplayStyle.None : DisplayStyle.Flex;
+            _hierarchyOverview.style.display = _hierarchyVisible ? DisplayStyle.Flex : DisplayStyle.None;
+            _hierarchyButton.text = _hierarchyVisible ? "返回画布" : "层级总览";
+            _frameButton?.SetEnabled(!_hierarchyVisible);
+            _layoutDropdown?.SetEnabled(!_hierarchyVisible);
+            _autoLayoutButton?.SetEnabled(!_hierarchyVisible);
+            if (_hierarchyVisible) _hierarchyOverview.Refresh();
+            Repaint();
+        }
+
+        private void RefreshHierarchyPath()
+        {
+            if (_breadcrumbs == null) return;
+            _breadcrumbs.Clear();
+            var path = _context.StateMachinePath;
+            _backButton?.SetEnabled(path.Count > 1);
+            _hierarchyButton?.SetEnabled(path.Count > 0);
+            for (int index = 0; index < path.Count; index++)
+            {
+                int targetIndex = index;
+                bool isCurrent = index == path.Count - 1;
+                var name = path[index].DisplayName;
+                if (index > 0) _breadcrumbs.Add(new Label("›") { pickingMode = PickingMode.Ignore });
+                VisualElement crumb = isCurrent ? new Label(name) : new ToolbarButton(() =>
+                {
+                    _context.NavigateTo(targetIndex);
+                    SetHierarchyVisible(false);
+                }) { text = name };
+                crumb.AddToClassList("hfsm-hierarchy-crumb");
+                crumb.tooltip = isCurrent ? _context.GetPathString() : $"返回 {name}";
+                _breadcrumbs.Add(crumb);
+                if (isCurrent) _breadcrumbs.schedule.Execute(() =>
+                {
+                    if (crumb.parent != null) _breadcrumbs.ScrollTo(crumb);
+                });
             }
         }
 
-        private void ApplyLayout(bool frameAfter)
+        private void ApplyLayout()
         {
             if (_context == null || _context.GraphAsset == null || _context.CurrentChildNodes.Count == 0) return;
             GraphLayoutUtility.Apply(_context.GraphAsset, _context.CurrentChildNodes,
                 _context.CurrentTransitions, _layoutMode);
             _context.RefreshCurrentView();
-            if (frameAfter) FrameAll();
+            FrameAll();
             Repaint();
         }
 
@@ -527,6 +601,9 @@ namespace AbilityKit.HFSM.Editor
             }
 
             _graphContainer.onGUIHandler += OnGraphGUI;
+            _graphContainer.focusable = true;
+            _graphContainer.RegisterCallback<MouseDownEvent>(_ => _graphContainer.Focus(), TrickleDown.TrickleDown);
+            _graphContainer.RegisterCallback<FocusOutEvent>(_ => _navigationLayer?.CancelGesture());
 
             // Create parameter panel
             _parameterPanel = new ParameterPanel();
@@ -596,19 +673,18 @@ namespace AbilityKit.HFSM.Editor
             Rect viewRect = _graphContainer.contentRect;
 
             // Auto-frame if pending (for initial load)
-            if (_pendingFrameAll)
-            {
-                TryAutoFrameOnValidView(viewRect);
-            }
-
-            if (viewRect.width <= 0 || viewRect.height <= 0)
+            if (!(viewRect.width > 0f && viewRect.height > 0f))
                 return;
 
             // Update context view bounds for centering
             _context.UpdateViewBounds(viewRect);
+            if (_pendingFrameAll) _pendingFrameAll = !_context.FrameCurrentView();
 
             // Begin GUI group to clip content to view bounds
             GUI.BeginGroup(viewRect);
+            var canvasRect = new Rect(Vector2.zero, viewRect.size);
+            _navigationLayer.ViewBounds = canvasRect;
+            _navigationLayer.ProcessEvent();
 
             // Render layers in order
             _backgroundLayer.ViewBounds = viewRect;
@@ -619,11 +695,6 @@ namespace AbilityKit.HFSM.Editor
 
             _stateLayer.ViewBounds = viewRect;
             _stateLayer.OnGUI(viewRect);
-            DrawMiniMap(viewRect);
-
-            // Process events in order: navigation first, then state, then transition
-            _navigationLayer.ProcessEvent();
-            HandleMiniMapInput(viewRect);
             _stateLayer.ProcessEvent();
             _transitionLayer.ProcessEvent();
 
@@ -638,6 +709,8 @@ namespace AbilityKit.HFSM.Editor
                 DrawTransitionPreviewInfo(viewRect);
             }
 
+            _navigationLayer.OnGUI(canvasRect);
+
             // End GUI group
             GUI.EndGroup();
 
@@ -646,63 +719,6 @@ namespace AbilityKit.HFSM.Editor
             {
                 _inspectorPanel.Repaint();
             }
-        }
-
-        private void DrawMiniMap(Rect viewRect)
-        {
-            if (_context == null || _context.CurrentChildNodes.Count == 0) return;
-            const float width = 190f;
-            const float height = 125f;
-            Rect map = new Rect(viewRect.width - width - 12f, viewRect.height - height - 12f, width, height);
-            EditorGUI.DrawRect(map, new Color(0.055f, 0.065f, 0.08f, 0.92f));
-            var bounds = _context.GetNodesBounds();
-            float scale = Mathf.Min((map.width - 12f) / Mathf.Max(1f, bounds.width),
-                (map.height - 12f) / Mathf.Max(1f, bounds.height));
-            Vector2 origin = map.position + new Vector2(6f, 6f) - bounds.position * scale;
-            foreach (var edge in _context.CurrentTransitions)
-            {
-                var source = _context.GraphAsset.GetNodeById(edge.SourceNodeId);
-                var target = _context.GraphAsset.GetNodeById(edge.TargetNodeId);
-                if (source == null || target == null) continue;
-                Handles.color = new Color(0.45f, 0.55f, 0.65f, 0.7f);
-                Handles.DrawLine(origin + (source.Position + source.Size * 0.5f) * scale,
-                    origin + (target.Position + target.Size * 0.5f) * scale);
-            }
-            foreach (var node in _context.CurrentChildNodes)
-            {
-                Rect r = new Rect(origin + node.Position * scale, node.Size * scale);
-                r.width = Mathf.Max(3f, r.width); r.height = Mathf.Max(3f, r.height);
-                EditorGUI.DrawRect(r, node.NodeType == GraphNodeType.StateMachine
-                    ? new Color(0.25f, 0.5f, 0.75f) : new Color(0.55f, 0.6f, 0.68f));
-            }
-            Vector2 topLeft = ContentToMiniMap(origin, scale, (new Vector2(0, 0) - _context.PanOffset) / _context.ZoomFactor);
-            Vector2 bottomRight = ContentToMiniMap(origin, scale, (viewRect.size - _context.PanOffset) / _context.ZoomFactor);
-            Rect viewport = Rect.MinMaxRect(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y);
-            Handles.color = new Color(1f, 0.85f, 0.25f, 0.9f);
-            Handles.DrawAAPolyLine(2f, new[] {
-                new Vector3(viewport.x, viewport.y), new Vector3(viewport.xMax, viewport.y),
-                new Vector3(viewport.xMax, viewport.yMax), new Vector3(viewport.x, viewport.yMax),
-                new Vector3(viewport.x, viewport.y) });
-            GUI.Label(new Rect(map.x + 6f, map.y + 3f, 100f, 16f), "Mini Map", EditorStyles.miniLabel);
-        }
-
-        private static Vector2 ContentToMiniMap(Vector2 origin, float scale, Vector2 content)
-        {
-            return origin + content * scale;
-        }
-
-        private void HandleMiniMapInput(Rect viewRect)
-        {
-            if (_context == null || _context.CurrentChildNodes.Count == 0 || Event.current.type != EventType.MouseDown || Event.current.button != 0) return;
-            const float width = 190f, height = 125f;
-            Rect map = new Rect(viewRect.width - width - 12f, viewRect.height - height - 12f, width, height);
-            if (!map.Contains(Event.current.mousePosition)) return;
-            var bounds = _context.GetNodesBounds();
-            float scale = Mathf.Min((map.width - 12f) / Mathf.Max(1f, bounds.width), (map.height - 12f) / Mathf.Max(1f, bounds.height));
-            Vector2 origin = map.position + new Vector2(6f, 6f) - bounds.position * scale;
-            Vector2 content = (Event.current.mousePosition - origin) / scale;
-            _context.PanOffset = viewRect.center - content * _context.ZoomFactor;
-            Event.current.Use();
         }
 
         private void DrawNoGraphMessage(Rect rect)
@@ -750,16 +766,37 @@ namespace AbilityKit.HFSM.Editor
             Repaint();
         }
 
+        private void OnGraphUndoRedo()
+        {
+            var graph = _context.GraphAsset;
+            var current = _context.CurrentStateMachine;
+            if (graph == null || current == null) return;
+
+            var edge = graph.GetEdgeById(_context.SelectedEdge?.Id);
+            var selectedNodes = _context.SelectedNodes.Select(node => graph.GetNodeById(node.Id)).Where(node => node != null).ToArray();
+            var machine = graph.GetNodeById<StateMachineNode>(current.Id) ?? graph.GetRootStateMachine();
+            if (!_context.NavigateToMachine(machine)) return;
+            if (edge != null) _context.SelectEdge(edge);
+            else foreach (var node in selectedNodes) _context.SelectedNodes.Add(node);
+            Repaint();
+        }
+
         private void OnContextChanged()
         {
             UpdateBreadcrumb();
             Repaint();
         }
 
+        private void OnLostFocus()
+        {
+            _navigationLayer?.CancelGesture();
+        }
+
         private void OnStateMachineChanged()
         {
-            UpdateBreadcrumb();
-            _backButton.SetEnabled(_context.StateMachinePath.Count > 1);
+            _navigationLayer?.CancelGesture();
+            RefreshHierarchyPath();
+            if (_hierarchyVisible) _hierarchyOverview.Refresh();
             Repaint();
         }
 
@@ -771,7 +808,7 @@ namespace AbilityKit.HFSM.Editor
                 return;
             }
 
-            var text = $"{_context.GraphAsset.GraphName} > {_context.GetPathString()}";
+            var text = _context.GraphAsset.GraphName;
             var snapshot = _context.LiveSnapshot;
             if (_context.IsObserving && snapshot != null)
             {
@@ -779,6 +816,7 @@ namespace AbilityKit.HFSM.Editor
             }
 
             _breadcrumbLabel.text = text;
+            _breadcrumbLabel.tooltip = text;
         }
 
         #region Actions
@@ -859,51 +897,11 @@ namespace AbilityKit.HFSM.Editor
                 return;
 
             _context.GraphAsset = graph;
-            _context.Reset();
+            SetHierarchyVisible(false);
             UpdateBreadcrumb();
 
             // Defer framing until view has valid size
             _pendingFrameAll = true;
-
-            Repaint();
-        }
-
-        private void TryAutoFrameOnValidView(Rect viewRect)
-        {
-            if (!_pendingFrameAll)
-                return;
-
-            // Determine the view rect to use
-            float viewWidth = viewRect.width > 0 ? viewRect.width : 800f;
-            float viewHeight = viewRect.height > 0 ? viewRect.height : 600f;
-            Rect effectiveRect = new Rect(0, 0, viewWidth, viewHeight);
-
-            _pendingFrameAll = false;
-
-            // Update context view bounds for calculations
-            _context.UpdateViewBounds(effectiveRect);
-
-            // Check if we have nodes
-            if (_context.CurrentChildNodes.Count > 0)
-            {
-                // Frame all nodes
-                Rect bounds = _context.GetNodesBounds();
-                float zoomX = viewWidth / (bounds.width + 100);
-                float zoomY = viewHeight / (bounds.height + 100);
-                float zoom = Mathf.Min(zoomX, zoomY, 1f);
-
-                _context.ZoomFactor = zoom;
-                _context.PanOffset = new Vector2(
-                    viewWidth / 2 - (bounds.x + bounds.width / 2) * zoom,
-                    viewHeight / 2 - (bounds.y + bounds.height / 2) * zoom
-                );
-            }
-            else
-            {
-                // No nodes - center on origin (where new nodes will be placed)
-                _context.ZoomFactor = 1f;
-                _context.PanOffset = new Vector2(viewWidth / 2, viewHeight / 2);
-            }
 
             Repaint();
         }
@@ -951,6 +949,7 @@ namespace AbilityKit.HFSM.Editor
 
         private void SetDiagnosticsVisible(bool visible)
         {
+            if (visible && _hierarchyVisible) SetHierarchyVisible(false);
             if (_diagnosticsPane != null)
                 _diagnosticsPane.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
             _userState.SetBool(DiagnosticsVisibleStateKey, visible);
@@ -958,22 +957,9 @@ namespace AbilityKit.HFSM.Editor
 
         private void FrameAll()
         {
-            if (_context.GraphAsset == null)
-                return;
-
-            Rect bounds = _context.GetNodesBounds();
-            Rect viewRect = _graphContainer.contentRect;
-
-            float zoomX = viewRect.width / (bounds.width + 100);
-            float zoomY = viewRect.height / (bounds.height + 100);
-            float zoom = Mathf.Min(zoomX, zoomY, 1f);
-
-            _context.ZoomFactor = zoom;
-            _context.PanOffset = new Vector2(
-                viewRect.width / 2 - (bounds.x + bounds.width / 2) * zoom,
-                viewRect.height / 2 - (bounds.y + bounds.height / 2) * zoom
-            );
-
+            if (_context.GraphAsset == null || _graphContainer == null) return;
+            _context.UpdateViewBounds(_graphContainer.contentRect);
+            _pendingFrameAll = !_context.FrameCurrentView();
             Repaint();
         }
 

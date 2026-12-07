@@ -27,6 +27,7 @@
         "AbilityKit.Game.View.Runtime",
         "AbilityKit.Game.Battle.Runtime",
         "AbilityKit.Network.Battle",
+        "AbilityKit.Network.Transport.Kcp",
         "AbilityKit.Network.Battle.Config",
         "AbilityKit.Network.Client",
         "AbilityKit.Game.Battle.Shared.Logging",

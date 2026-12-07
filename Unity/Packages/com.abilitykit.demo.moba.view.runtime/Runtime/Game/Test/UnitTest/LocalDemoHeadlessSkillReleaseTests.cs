@@ -28,6 +28,49 @@ namespace AbilityKit.Game.Test.UnitTest
     {
         private const float FixedDeltaTime = 1f / 30f;
 
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_ReopensWithFreshWorldAfterFlowPreflight()
+        {
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "初始对局未进入 InMatch。");
+            Assert.That(flow.CanRestartEditorLocalBattle(out var reason), Is.True, reason);
+
+            Assert.That(entry.TryGet(out BattleContext oldContext), Is.True);
+            Assert.That(oldContext.TryGetRuntimeWorld(out var oldWorld), Is.True);
+            var oldConfigs = oldWorld.Services.Resolve<MobaConfigDatabase>();
+            var previousPlan = oldContext.Plan;
+            var previousProfile = flow.CurrentBattleProfileId;
+            Assert.Throws<System.InvalidOperationException>(() => flow.RestartEditorLocalBattle(
+                _ => throw new System.InvalidOperationException("invalid published flow"), _ => "unexpected"));
+            FlowTick(flow, 1);
+            yield return null;
+            Assert.That(flow.CurrentBattlePhase, Is.EqualTo(MobaBattleState.InMatch));
+            Assert.That(entry.TryGet(out BattleContext currentContext) && ReferenceEquals(oldContext, currentContext), Is.True);
+
+            var request = flow.RestartEditorLocalBattle(services =>
+                Assert.That(services.Resolve<MobaConfigDatabase>(), Is.SameAs(oldConfigs)), services =>
+            {
+                Assert.That(services.Resolve<MobaConfigDatabase>(), Is.Not.SameAs(oldConfigs));
+                return "verified";
+            });
+            Assert.That(flow.CanRestartEditorLocalBattle(out _), Is.False);
+            yield return TickUntil(flow, () => request.IsCompleted, 18000, "重开未完成。");
+            Assert.That(request.GetAwaiter().GetResult(), Is.EqualTo("verified"));
+            Assert.That(flow.CurrentBattlePhase, Is.EqualTo(MobaBattleState.InMatch));
+            Assert.That(flow.CurrentBattleProfileId, Is.EqualTo(previousProfile));
+            Assert.That(entry.TryGet(out BattleContext newContext) && newContext.TryGetRuntimeWorld(out var newWorld) &&
+                !ReferenceEquals(newWorld, oldWorld), Is.True);
+            Assert.That(newContext.Plan.World.WorldId, Is.EqualTo(previousPlan.World.WorldId));
+            Assert.That(newContext.Plan.LaunchSpec.MapId, Is.EqualTo(previousPlan.LaunchSpec.MapId));
+            Assert.That(newContext.Plan.LaunchSpec.AuthorityMode, Is.EqualTo(previousPlan.LaunchSpec.AuthorityMode));
+            Assert.That(flow.CanRestartEditorLocalBattle(out reason), Is.True, reason);
+        }
+
         /// <summary>
         /// 使用正式本地会话、地图障碍和 HUD 移动输入，验证重叠脱离及圆柱、矩形边缘的连续切向滑动。
         /// </summary>

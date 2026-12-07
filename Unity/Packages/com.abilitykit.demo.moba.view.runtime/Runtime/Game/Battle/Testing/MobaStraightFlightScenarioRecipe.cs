@@ -71,113 +71,19 @@ namespace AbilityKit.Game.Battle.Testing
         public void Configure(WorldContainerBuilder builder)
         {
             ActionSchemaRegistry.Register(new AbilityKit.Triggering.Registry.ActionId(ActionId), new RecipeSchema());
-            using var metadata = builder.Build();
-            var plans = metadata.GetDescriptor(typeof(TriggerPlanJsonDatabase)) ??
-                throw new InvalidOperationException("直线配方需要先安装正式计划模块。");
-            builder.Register<MobaConfigDatabase>(WorldLifetime.Singleton, services =>
-            {
-                var assets = services.Resolve<ITextAssetLoader>();
-                var registry = services.Resolve<IMobaConfigTableRegistry>();
-                var players = ReadPlayers(services);
-                var database = new MobaConfigDatabase(registry, services.Resolve<IMobaConfigDtoDeserializer>());
-                var groups = MobaLubanConfigGroups.Create(assets, registry.Tables
-                    .Where(table => table.FilePath != MobaConfigPaths.SkillFlowsFile).Select(table => table.FilePath).ToArray());
-                database.LoadFromGroups(groups);
-                var activeSkills = players.Select(player =>
-                {
-                    if (!database.TryGetAttributeTemplate(player.AttributeTemplateId, out var template) ||
-                        template.ActiveSkills.Count < 3)
-                        throw new InvalidOperationException("直线配方需要正式属性模板中的两个技能槽。");
-                    return template.ActiveSkills.ToArray();
-                }).ToArray();
-                database.LoadFromGroups(groups.Select(group => (IConfigGroup)new ConfigGroup(group.Name, group.Loader,
-                    new RecipeDeserializer(group.Deserializer, (rows, type) => ConfigureRows(rows, type, players, activeSkills)), group.Tables.ToArray())).ToArray());
-                return database;
-            });
-            builder.Register<TriggerPlanJsonDatabase>(WorldLifetime.Scoped, services =>
-            {
-                var database = (TriggerPlanJsonDatabase)plans.Factory(services);
-                var overlay = new TriggerPlanJsonDatabase();
-                overlay.LoadFromJson("{\"format\":\"runtime\",\"formatVersion\":1,\"triggers\":[" +
-                    "{\"triggerId\":" + TriggerId + ",\"actions\":[{\"actionId\":" + ActionId + ",\"arity\":0}]}]}");
-                database.MergeFrom(overlay);
-                return database;
-            });
-            builder.Register<LocalStateSyncSkillRecoverySettings>(WorldLifetime.Scoped, services =>
-            {
-                var database = services.Resolve<MobaConfigDatabase>();
-                var players = ReadPlayers(services);
-                var inputs = new object[] { "moba-straight-flight-n1-v1", _speed, _lifetimeMs,
-                    players.Select(player => new { player.HeroId, player.AttributeTemplateId, player.Level,
-                        player.BasicAttackSkillId, player.SkillIds }).ToArray(),
-                    database.GetAllCharacters().OrderBy(row => row.Id).ToArray(),
-                    database.GetAllSkills().OrderBy(row => row.Id).ToArray(),
-                    database.GetTable<BattleAttributeTemplateMO>().All().OrderBy(row => row.Id).ToArray(),
-                    database.GetTable<ModelMO>().All().OrderBy(row => row.Id).ToArray(),
-                    database.GetAllMotionGroups().OrderBy(row => row.Id).ToArray(),
-                    services.Resolve<TriggerPlanJsonDatabase>().ContentRevision };
-                using var hash = SHA256.Create();
-                var fingerprint = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(inputs))))
-                    .Replace("-", string.Empty);
-                return new LocalStateSyncSkillRecoverySettings(Mask, fingerprint);
-            });
+            var json = "{\"format\":\"runtime\",\"formatVersion\":1,\"triggers\":[" +
+                "{\"triggerId\":" + TriggerId + ",\"actions\":[{\"actionId\":" + ActionId + ",\"arity\":0}]}]}";
+            new MobaSkillScenarioOverlay(Mask, 1, FlowId, IdleFlowId, TriggerId,
+                new object[] { "moba-straight-flight-n1-v1", _speed, _lifetimeMs }, json, ConfigureContentRows).Configure(builder);
         }
 
-        private static MobaPlayerLoadout[] ReadPlayers(IWorldResolver services)
+        private Array ConfigureContentRows(Array original, Type type)
         {
-            var data = services.Resolve<WorldInitData>();
-            if (!MobaCreateWorldInitCodec.TryDeserialize(data.Payload, out var payload))
-                throw new InvalidOperationException("直线配方缺少正式开局装载。");
-            return payload.Spec.Players;
-        }
-
-        private Array ConfigureRows(Array original, Type type, MobaPlayerLoadout[] players, int[][] activeSkills)
-        {
-            if (type == typeof(CharacterDTO))
-            {
-                foreach (var character in (CharacterDTO[])original)
-                    if (players.Any(player => player.HeroId == character.Id)) character.PassiveSkillIds = Array.Empty<int>();
-            }
-            if (type == typeof(BattleAttributeTemplateDTO))
-                foreach (var template in (BattleAttributeTemplateDTO[])original)
-                    if (players.Any(player => player.AttributeTemplateId == template.Id)) template.PassiveSkills = Array.Empty<int>();
-            if (type == typeof(SkillDTO))
-            {
-                foreach (var skills in activeSkills)
-                {
-                    for (var index = 1; index < 3; index++)
-                    {
-                        foreach (var skill in ((SkillDTO[])original).Where(skill => skill.Id == skills[index]))
-                        {
-                            skill.PreCastFlowId = 0; skill.CastFlowId = index == 1 ? FlowId : IdleFlowId;
-                            skill.LevelTableId = 0; skill.RequiredTargetQueryId = 0; skill.AllowCastWithoutTarget = true;
-                        }
-                    }
-                }
-            }
             if (type == typeof(ProjectileDTO))
                 return ((ProjectileDTO[])original).Where(row => row.Id != ProjectileId).Append(
                     new ProjectileDTO { Id = ProjectileId, Speed = _speed, LifetimeMs = _lifetimeMs,
                         MaxDistance = 40, CollisionLayerMask = Mask, HitPolicyKind = (int)ProjectileHitPolicyKind.ExitOnHit }).ToArray();
-            if (type == typeof(SkillFlowDTO))
-                return ((SkillFlowDTO[])original).Where(row => row.Id != FlowId && row.Id != IdleFlowId).Concat(new[] {
-                    new SkillFlowDTO { Id = FlowId, Phases = new[] { new SkillPhaseDTO { Type = (int)SkillPhaseType.RulePlan,
-                        PhaseId = "flight", RulePlan = new SkillRulePlanPhaseDTO { TriggerIds = new[] { TriggerId }, AbortOnFailure = true } } } },
-                    new SkillFlowDTO { Id = IdleFlowId, Phases = new[] { new SkillPhaseDTO { Type = (int)SkillPhaseType.Delay,
-                        PhaseId = "idle", Delay = new SkillDelayPhaseDTO { DelayMs = 1 } } } }
-                }).ToArray();
             return original;
-        }
-
-        private sealed class RecipeDeserializer : IConfigGroupDeserializer
-        {
-            private readonly IConfigGroupDeserializer _original;
-            private readonly Func<Array, Type, Array> _configure;
-            internal RecipeDeserializer(IConfigGroupDeserializer original, Func<Array, Type, Array> configure)
-            { _original = original; _configure = configure; }
-            public Array DeserializeFromText(string text, Type type) => _configure(_original.DeserializeFromText(text, type), type);
-            public Array DeserializeFromBytes(byte[] bytes, Type type) => _configure(_original.DeserializeFromBytes(bytes, type), type);
-            public bool CanHandle(Type type) => _original.CanHandle(type);
         }
 
         private sealed class RecipeSchema : IActionSchema

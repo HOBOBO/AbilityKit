@@ -20,6 +20,7 @@ using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Trace;
+using AbilityKit.Triggering.Blackboard;
 using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Game.Test.UnitTest
@@ -235,6 +236,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 Until(() => summons.GetAliveCount(casterId, tibbersConfig) == 1, 100, "Annie R spawned Tibbers");
                 Require(spawned.Count == 1, "the real cast must publish exactly one summon spawn");
                 var tibbersId = spawned[0].SummonActorId;
+                var blackboards = services.Resolve<IOwnerBlackboardStore>();
+                blackboards.GetOrCreate(tibbersId);
                 var entity = Actor(tibbersId);
                 Require(entity.hasLifetime && entity.hasActorBrain, "Tibbers must have a lifetime and brain");
                 var endTime = entity.lifetime.EndTimeMs;
@@ -358,6 +361,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         (cast.skillCastOwnerActorId.Value == casterId || cast.skillCastOwnerActorId.Value == tibbersId)),
                         "late checkpoint must not contain an Annie or Tibbers Cast Entity");
                     Require(spawned.Count == 1 && despawned.Count == priorTimeouts, "live restore must not publish summon lifecycle events");
+                    Require(blackboards.TryGet(tibbersId, out _), "到期前检查点恢复后，召唤物必须拥有黑板。");
                 }
 
                 void CheckExpired(int timeoutCount, bool reclaimed)
@@ -366,6 +370,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         summons.GetAliveCount(casterId, tibbersConfig) == 0, "expired Tibbers must remain absent from actor, brain and summon indexes");
                     Require(entity.isEnabled != reclaimed && (reclaimed || (!entity.hasActorId && entity.hasActorDespawnRequest)),
                         "physical release must happen only after the restore floor reaches expiry");
+                    Require(!blackboards.TryGet(tibbersId, out _), "召唤物到期后，保留的回滚壳体不得保留活跃黑板。");
                     Require(spawned.Count == 1 && despawned.Count == timeoutCount && despawned.All(item =>
                         item.SummonActorId == tibbersId && item.Reason == (int)SummonDespawnReason.Timeout),
                         "natural timeout must publish once per simulated trajectory; rebind and reclaim are silent");

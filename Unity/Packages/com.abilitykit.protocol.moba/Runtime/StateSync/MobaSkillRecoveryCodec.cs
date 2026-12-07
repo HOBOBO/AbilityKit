@@ -46,20 +46,20 @@ namespace AbilityKit.Protocol.Moba.StateSync
             return value;
         }
 
-        private static void Header(ref MemoryPackReader reader, int count)
+        internal static void Header(ref MemoryPackReader reader, int count)
         {
             if (!reader.TryReadObjectHeader(out var members) || members != count)
                 throw new ArgumentException("Unsupported skill recovery layout.");
         }
 
-        private static int Count(ref MemoryPackReader reader, int maximum)
+        internal static int Count(ref MemoryPackReader reader, int maximum)
         {
             if (!reader.TryReadCollectionHeader(out var count) || count < 0 || count > maximum)
                 throw new ArgumentException("Skill recovery collection exceeds budget.");
             return count;
         }
 
-        private static void Fingerprint(ref MemoryPackReader reader)
+        internal static void Fingerprint(ref MemoryPackReader reader)
         {
             var inspect = reader;
             var length = inspect.ReadUnmanaged<int>();
@@ -83,9 +83,9 @@ namespace AbilityKit.Protocol.Moba.StateSync
                 reader.ReadUnmanaged<int>();
         }
 
-        private static void InspectMotion(ref MemoryPackReader reader)
+        private static void InspectMotion(ref MemoryPackReader reader, bool movement)
         {
-            Header(ref reader, 28);
+            Header(ref reader, movement ? 33 : 28);
             reader.ReadUnmanaged<float>();
             reader.ReadUnmanaged<float>();
             reader.ReadUnmanaged<float>();
@@ -112,13 +112,18 @@ namespace AbilityKit.Protocol.Moba.StateSync
             for (var index = 0; index < policy; index++)
                 InspectPolicy(ref reader);
             reader.ReadUnmanaged<bool>();
+            if (movement)
+            {
+                reader.ReadUnmanaged<float>(); reader.ReadUnmanaged<float>(); reader.ReadUnmanaged<float>();
+            }
             reader.ReadUnmanaged<float>();
             reader.ReadUnmanaged<int>();
             reader.ReadUnmanaged<int>();
             reader.ReadUnmanaged<bool>();
+            if (movement) { reader.ReadUnmanaged<float>(); reader.ReadUnmanaged<float>(); }
         }
 
-        private static void InspectRole(ref MemoryPackReader reader)
+        private static void InspectRole(ref MemoryPackReader reader, bool movement)
         {
             Header(ref reader, 7);
             reader.ReadUnmanaged<int>();
@@ -126,13 +131,13 @@ namespace AbilityKit.Protocol.Moba.StateSync
             reader.ReadUnmanaged<long>();
             reader.ReadUnmanaged<long>();
             reader.ReadValue<MobaSkillRecoveryPose>();
-            InspectMotion(ref reader);
+            InspectMotion(ref reader, movement);
             var slots = Count(ref reader, 21);
             for (var index = 0; index < slots; index++)
                 reader.ReadValue<MobaSkillRecoverySlot>();
         }
 
-        private static void InspectPayload(ref MemoryPackReader reader)
+        internal static void InspectPayload(ref MemoryPackReader reader, bool movement = false)
         {
             Header(ref reader, 19);
             reader.ReadUnmanaged<int>();
@@ -153,7 +158,7 @@ namespace AbilityKit.Protocol.Moba.StateSync
                 reader.ReadUnmanaged<int>();
             var roles = Count(ref reader, 2);
             for (var index = 0; index < roles; index++)
-                InspectRole(ref reader);
+                InspectRole(ref reader, movement);
             var contexts = Count(ref reader, 32);
             for (var index = 0; index < contexts; index++)
                 reader.ReadValue<MobaSkillRecoveryContext>();
@@ -188,7 +193,7 @@ namespace AbilityKit.Protocol.Moba.StateSync
             }
         }
 
-        private static void Validate(in MobaSkillRecoveryPayload value)
+        internal static void Validate(in MobaSkillRecoveryPayload value)
         {
             if (value.Version != Version || value.Tick < 0 || value.Mask == 0 || (value.Mask & (value.Mask - 1)) != 0 ||
                 string.IsNullOrWhiteSpace(value.Fingerprint) || value.Fingerprint.Length > 128 ||

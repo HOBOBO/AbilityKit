@@ -106,7 +106,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         internal static Result CaptureFrameRollback(TestScenario scenario, MobaConfigDatabase configs, bool useLiveCheckpoint,
             PredictionInput input = PredictionInput.LateRemote, bool overlapLocalInput = false, bool captureCharges = false,
             bool useLastInput = false, bool useExtendedDelay = false,
-            Action<IWorld, FrameIndex, bool, int> verifySettledFrame = null)
+            Action<IWorld, FrameIndex, bool, int> verifySettledFrame = null, int? receiveDelayMs = null)
         {
             MobaBattleScenarioPlayback.Validate(scenario);
             var execution = scenario.ResolveExecution();
@@ -122,14 +122,18 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 (omitCast && late.Value.Action != "cast_skill"))
                 throw new NotSupportedException("本地预测演示与该用例的输入类型不匹配。");
             var lateFrame = late.Key;
-            var delayFrames = input == PredictionInput.OmitCast ? WindupDelayFrames :
-                useExtendedDelay ? ExtendedDelayFrames : DelayFrames;
+            var delayFrames = receiveDelayMs is int milliseconds
+                ? ToFrames(milliseconds)
+                : input == PredictionInput.OmitCast ? WindupDelayFrames : useExtendedDelay ? ExtendedDelayFrames : DelayFrames;
+            if (delayFrames < 2 || delayFrames >= HistoryFrames)
+                throw new ArgumentOutOfRangeException(nameof(receiveDelayMs), "收包延迟超出预览检查点历史范围。");
             var predictedThrough = lateFrame + delayFrames - 1;
             var overlapping = scheduled.Where(pair => pair.Key > lateFrame && pair.Key <= predictedThrough).ToArray();
             if (overlapLocalInput && (input != PredictionInput.LateRemote || overlapping.Length != 1 ||
                 overlapping[0].Value.ActorAlias == late.Value.ActorAlias || overlapping[0].Value.Action != "cast_skill"))
                 throw new NotSupportedException("对手交互预览需要在预测窗口内安排一条来自另一角色的本地施法输入。");
-            if (!overlapLocalInput && overlapping.Length != 0)
+            var hasOverlappingAuthorityInputs = !overlapLocalInput && overlapping.Length != 0;
+            if (hasOverlappingAuthorityInputs && (!receiveDelayMs.HasValue || hasLocalInput))
                 throw new NotSupportedException("当前预览要求迟到输入后的预测窗口内没有其他脚本输入。");
             var localStep = overlapLocalInput ? overlapping[0] : late;
             var localInputFrame = hasLocalInput ? localStep.Key : -1;
@@ -149,7 +153,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             var delta = 1f / execution.TickRate;
             var limit = 0;
             var driver = new ClientPredictionDriverModule(null, _ => hasLocalInput ? local : null, resolveIdealFrameLimit: _ => limit,
-                maxPredictionAheadFrames: useExtendedDelay ? ExtendedDelayFrames : 30,
+                maxPredictionAheadFrames: receiveDelayMs.HasValue ? delayFrames : useExtendedDelay ? ExtendedDelayFrames : 30,
                 minPredictionWindow: delayFrames, enableRollback: true, rollbackHistoryFrames: HistoryFrames,
                 buildRollbackRegistry: MobaRollbackRegistryBuilder.CreateForPrediction, resolveSettledFrames: _ => remote);
 
@@ -194,6 +198,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     corrected.Add(actual);
                 }
                 var predicted = new List<BattlePresentationFrame>(corrected);
+                if (hasOverlappingAuthorityInputs) return VerifyOverlappingAuthorityInputs();
                 var localActorId = hasLocalInput ? clientIds[localStep.Value.ActorAlias] : 0;
                 for (var frame = lateFrame; frame <= predictedThrough; frame++)
                 {
@@ -214,6 +219,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 Require(delayed[0].ExecutedInputs.Count == (omitCast ? 0 : 1),
                     "迟到帧没有产生预期的权威输入执行项。");
                 var matches = input == PredictionInput.Match;
+                var registry = client.Services.Resolve<MobaActorRegistry>();
+                var authorityDespawns = new Dictionary<int, (int Frame, byte Reason)>();
                 observations.Add(new RollbackStep(matches ? RollbackPhase.AuthorityMatch : RollbackPhase.LateAuthority,
                     lateFrame - 1, predictedThrough, predictedThrough));
                 if (matches)
@@ -224,8 +231,6 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 }
                 else
                 {
-                    var registry = client.Services.Resolve<MobaActorRegistry>();
-                    var authorityDespawns = new Dictionary<int, (int Frame, byte Reason)>();
                     remote.Add(lateFrame, delayed[0]);
                     var firstReplay = Advance(lateFrame, lateFrame, RollbackPhase.Replay);
                     Require(driver.TotalRollbackCount == 1 && driver.TotalRollbackRestoreFailed == 0 && driver.IsReplaying &&
@@ -233,30 +238,15 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         "迟到结算帧未从上一帧检查点恢复到预期重演区间。");
                     observations.Insert(observations.Count - 1,
                         new RollbackStep(RollbackPhase.Restore, lateFrame - 1, lateFrame - 1, predictedThrough));
-                    RecordReplay(firstReplay, lateFrame, lateFrame - 1);
+                    RecordReplay(firstReplay, lateFrame);
                     for (var frame = lateFrame + 1; frame <= predictedThrough; frame++)
-                        RecordReplay(Advance(frame, lateFrame, RollbackPhase.Replay), frame, lateFrame);
+                        RecordReplay(Advance(frame, lateFrame, RollbackPhase.Replay), frame);
 
-                    void RecordReplay(BattlePresentationFrame actual, int frame, int confirmedBeforeTick)
+                    void RecordReplay(BattlePresentationFrame actual, int frame)
                     {
                         verifySettledFrame?.Invoke(client, new FrameIndex(frame), false, cleanupConfirmedFrame);
                         corrected.Add(actual);
-                        var expected = authorityTrack[frame];
-                        foreach (var despawn in expected.Despawns)
-                            authorityDespawns[despawn.ActorId] = (frame, despawn.Reason);
-                        var expectedRoles = RoleProjections(expected).ToArray();
-                        Require(RoleProjections(actual).Where(actor => !AwaitsConfirmedDespawn(actor.ActorId))
-                                .SequenceEqual(expectedRoles),
-                            $"帧 {frame} 重演后的角色投影与本地权威不一致。");
-                        CompareActions(actual, expected, frame);
-
-                        bool AwaitsConfirmedDespawn(int actorId) =>
-                            authorityDespawns.TryGetValue(actorId, out var exit) &&
-                            !expectedRoles.Any(actor => actor.ActorId == actorId) &&
-                            registry.TryGet(actorId, out var entity) && entity.hasActorDespawnRequest &&
-                            entity.actorDespawnRequest.RequestFrame == exit.Frame &&
-                            (byte)entity.actorDespawnRequest.Reason == exit.Reason &&
-                            entity.actorDespawnRequest.MinConfirmedFrame > confirmedBeforeTick;
+                        CompareWithConfirmedCleanup(actual, frame);
                     }
                 }
 
@@ -275,7 +265,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 {
                     remote.Add(frame, SettleAuthority(frame));
                     var actual = Advance(frame, frame, RollbackPhase.Settlement);
-                    CompareProjection(actual, authorityTrack[frame], frame);
+                    CompareWithConfirmedCleanup(actual, frame);
                     verifySettledFrame?.Invoke(client, new FrameIndex(frame), false, cleanupConfirmedFrame);
                     corrected.Add(actual);
                 }
@@ -285,6 +275,107 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, authorityTrack), observations,
                         lateFrame, matches ? -1 : driver.LastRollbackFrame.Value, predictedThrough, delayed[0].ExecutedInputs.Count,
                         input, localActorId, localInputFrame, firstFeedback, localDisposition));
+
+                void CompareWithConfirmedCleanup(BattlePresentationFrame actual, int frame)
+                {
+                    var expected = authorityTrack[frame];
+                    foreach (var despawn in expected.Despawns)
+                        authorityDespawns[despawn.ActorId] = (frame, despawn.Reason);
+                    var expectedRoles = RoleProjections(expected).ToArray();
+                    Require(RoleProjections(actual).Where(actor => !AwaitsConfirmedDespawn(actor.ActorId))
+                            .SequenceEqual(expectedRoles),
+                        $"帧 {frame} 的角色投影与本地权威不一致。");
+                    CompareActions(actual, expected, frame);
+
+                    bool AwaitsConfirmedDespawn(int actorId) =>
+                        authorityDespawns.TryGetValue(actorId, out var exit) &&
+                        !expectedRoles.Any(actor => actor.ActorId == actorId) &&
+                        registry.TryGet(actorId, out var entity) && entity.hasActorDespawnRequest &&
+                        entity.actorDespawnRequest.RequestFrame == exit.Frame &&
+                        (byte)entity.actorDespawnRequest.Reason == exit.Reason &&
+                        entity.actorDespawnRequest.MinConfirmedFrame > cleanupConfirmedFrame;
+                }
+
+                Result VerifyOverlappingAuthorityInputs()
+                {
+                    var inFlight = new Queue<WorldSettledInputFrame>();
+                    var checkpoint = -1;
+                    var correctedInputs = 0;
+                    var firstCommandCount = 0;
+                    var lastScriptFrame = scheduled.Keys.Last();
+                    for (var now = lateFrame; now <= endFrame + delayFrames; now++)
+                    {
+                        var head = Math.Min(now, endFrame);
+                        if (now <= endFrame) inFlight.Enqueue(SettleAuthority(now));
+                        var due = now - delayFrames;
+                        var expectedConfirmed = Math.Max(lateFrame - 1, due);
+                        var commandCount = 0;
+                        if (due >= lateFrame)
+                        {
+                            var record = inFlight.Dequeue();
+                            Require(record.Frame.Value == due, "结算帧未按各自的延迟到达。");
+                            commandCount = record.ExecutedInputs.Count;
+                            remote.Add(due, record);
+                        }
+
+                        var rollbacksBefore = driver.TotalRollbackCount;
+                        limit = head;
+                        for (var step = 0; step <= delayFrames + 1; step++)
+                        {
+                            Require(driver.TryGetFrames(client.Id, out var confirmed, out var index), "结算驱动无法读取帧进度。");
+                            if (confirmed.Value == expectedConfirmed && index.Value == head) break;
+                            cleanupConfirmedFrame = authorityFrames.ConfirmedFrame.Value;
+                            TickClientOnce(head);
+                            if (due == lateFrame && checkpoint < 0 && driver.TotalRollbackCount > rollbacksBefore)
+                                checkpoint = driver.LastRollbackFrame.Value;
+                            Require(driver.TryGetFrames(client.Id, out var nextConfirmed, out var nextFrame), "结算驱动无法读取帧进度。");
+                            if (nextFrame.Value == index.Value && nextConfirmed.Value == confirmed.Value) break;
+                            if (!driver.ShouldRunWorldTick || clientClock.Frame.Value != nextFrame.Value) continue;
+                            var sample = sampleClient(nextFrame);
+                            if (nextFrame.Value == corrected.Count) corrected.Add(sample);
+                            else corrected[nextFrame.Value] = sample;
+                            if (nextFrame.Value == nextConfirmed.Value || nextConfirmed.Value >= lastScriptFrame)
+                            {
+                                CompareProjection(sample, authorityTrack[nextFrame.Value], nextFrame.Value);
+                                verifySettledFrame?.Invoke(client, nextFrame, false, cleanupConfirmedFrame);
+                            }
+                        }
+
+                        Require(driver.TryGetFrames(client.Id, out var actualConfirmed, out var actualHead) &&
+                                actualConfirmed.Value == expectedConfirmed && actualHead.Value == head && clientClock.Frame.Value == head,
+                            $"迟到结算帧未追平：模拟时刻 {now}，确认目标 {expectedConfirmed}，预测目标 {head}。");
+                        Require(driver.TotalRollbackRestoreFailed == 0 &&
+                                driver.TotalRollbackCount - rollbacksBefore == (commandCount == 0 ? 0 : 1),
+                            $"帧 {due} 的权威输入没有触发预期纠正。");
+                        if (commandCount > 0) correctedInputs++;
+                        if (due == lateFrame)
+                        {
+                            firstCommandCount = commandCount;
+                            observations.Add(new RollbackStep(RollbackPhase.LateAuthority, lateFrame - 1, predictedThrough, now));
+                        }
+                        if (due < lateFrame)
+                        {
+                            predicted.Add(corrected[head]);
+                            observations.Add(new RollbackStep(RollbackPhase.Prediction, lateFrame - 1, head, head));
+                        }
+                    }
+
+                    Require(checkpoint == lateFrame - 1 && correctedInputs >= overlapping.Length + 1 && inFlight.Count == 0,
+                        "没有完整验证预测窗口内的多条迟到输入。");
+                    observations.Add(new RollbackStep(RollbackPhase.CaughtUp, endFrame, endFrame, endFrame));
+                    Require(endFrame + 1 <= ToFrames(execution.MaxDurationMs) + 1, "用例缺少确认后清理所需的结算帧。");
+                    var cleanupFrame = endFrame + 1;
+                    remote.Add(cleanupFrame, SettleAuthority(cleanupFrame));
+                    var settled = Advance(cleanupFrame, cleanupFrame, RollbackPhase.Settlement);
+                    CompareProjection(settled, authorityTrack[cleanupFrame], cleanupFrame);
+                    verifySettledFrame?.Invoke(client, new FrameIndex(cleanupFrame), false, cleanupConfirmedFrame);
+                    corrected.Add(settled);
+                    return new Result(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, corrected), Array.Empty<string>(),
+                        new RollbackPreview(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, predicted),
+                            new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, authorityTrack), observations,
+                            lateFrame, checkpoint, predictedThrough, firstCommandCount, input, 0, -1, -1,
+                            MobaFrameInputDisposition.Unknown));
+                }
 
                 WorldSettledInputFrame SettleAuthority(int frame)
                 {
@@ -322,13 +413,18 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 void TickClient(int expectedFrame, int expectedConfirmed)
                 {
                     limit = Math.Max(limit, expectedFrame);
-                    host.Tick(delta);
-                    if (client.Services.TryResolve<MobaCombatFrameGuard>(out var guard) && guard.Failure is { } failure)
-                        throw new InvalidOperationException($"客户端战斗世界未完成第 {expectedFrame} 帧。", failure);
+                    TickClientOnce(expectedFrame);
                     var found = driver.TryGetFrames(client.Id, out var confirmed, out var predictedFrame);
                     Require(found && predictedFrame.Value == expectedFrame && confirmed.Value == expectedConfirmed &&
                             clientClock.Frame.Value == expectedFrame,
                         $"客户端未到预期边界：实际确认/逻辑帧 {confirmed.Value}/{predictedFrame.Value}，预期 {expectedConfirmed}/{expectedFrame}；恢复失败 {driver.TotalRollbackRestoreFailed} 次。");
+                }
+
+                void TickClientOnce(int targetFrame)
+                {
+                    host.Tick(delta);
+                    if (client.Services.TryResolve<MobaCombatFrameGuard>(out var guard) && guard.Failure is { } failure)
+                        throw new InvalidOperationException($"客户端战斗世界未完成第 {targetFrame} 帧。", failure);
                 }
             }
             finally
