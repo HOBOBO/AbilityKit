@@ -2,6 +2,7 @@ using AbilityKit.Orleans.Contracts.Battle;
 using AbilityKit.Orleans.Contracts.FrameSync;
 using AbilityKit.Orleans.Contracts.Rooms;
 using AbilityKit.Orleans.Gateway.Abstractions;
+using MobaOpCodes = AbilityKit.Protocol.Moba.MobaOpCodes;
 using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using Microsoft.Extensions.Options;
 using Orleans;
@@ -45,16 +46,17 @@ public sealed partial class SubmitFrameInputHandler : GatewayRequestHandlerBase
         }
 
         WireSubmitFrameInputReq wireRequest;
+        ulong moveOrder;
         try
         {
-            wireRequest = WireCustomBinary.DeserializeSubmitFrameInputReq(request.Payload);
+            wireRequest = WireCustomBinary.DeserializeSubmitFrameInputReq(request.Payload.AsSpan(), out moveOrder);
         }
         catch (Exception)
         {
             return GatewayResponse.Error(request.Seq, GatewayStatusCode.BadRequest);
         }
 
-        if (!IsValidRequest(wireRequest, _inputSecurityOptions))
+        if (!IsValidRequest(wireRequest, _inputSecurityOptions, moveOrder))
         {
             return GatewayResponse.Error(request.Seq, GatewayStatusCode.BadRequest);
         }
@@ -105,7 +107,7 @@ public sealed partial class SubmitFrameInputHandler : GatewayRequestHandlerBase
             }
 
             var input = new FrameInputItem(wireRequest.PlayerId, wireRequest.InputOpCode,
-                wireRequest.InputPayload ?? Array.Empty<byte>());
+                wireRequest.InputPayload ?? Array.Empty<byte>()) { MoveOrder = moveOrder };
             var result = await frameSync.SubmitSettledInputAsync(wireRequest.WorldId, binding.RuntimeGeneration, wireRequest.Frame, input);
 
             return CreateInputResponse(request.Seq, result.Accepted, result.ServerFrame, result.Reason);
@@ -118,7 +120,8 @@ public sealed partial class SubmitFrameInputHandler : GatewayRequestHandlerBase
 
     internal static bool IsValidRequest(
         WireSubmitFrameInputReq request,
-        BattleInputSecurityOptions options)
+        BattleInputSecurityOptions options,
+        ulong moveOrder = 0)
     {
         return request.RoomId != 0
             && request.WorldId != 0
@@ -126,6 +129,7 @@ public sealed partial class SubmitFrameInputHandler : GatewayRequestHandlerBase
             && request.Frame >= 0
             && request.InputOpCode > 0
             && request.InputOpCode <= options.MaxOpCode
+            && (moveOrder == 0 || request.InputOpCode == MobaOpCodes.Input.Move)
             && (request.InputPayload?.Length ?? 0) <= options.MaxPayloadBytes;
     }
 

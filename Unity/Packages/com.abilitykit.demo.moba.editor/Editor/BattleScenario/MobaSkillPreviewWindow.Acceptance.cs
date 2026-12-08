@@ -89,13 +89,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             Repaint();
         }
 
-        internal static IEnumerable<string> DescribeExpectations(FocusedObservation observation)
+        internal static IEnumerable<string> DescribeExpectations(FocusedObservation observation) =>
+            DescribeAssertions(observation?.Capture.Scenario?.Expectations as MobaBattleScenarioAssertions);
+
+        internal static IEnumerable<string> DescribeAssertions(MobaBattleScenarioAssertions assertions)
         {
-            if (observation?.Capture.Scenario?.Expectations is not MobaBattleScenarioAssertions assertions) yield break;
+            if (assertions == null) yield break;
             foreach (var item in assertions.MustContain)
-                yield return $"出现 {DescribeTrace(item)} · {item.MinCount}–{item.MaxCount} 次";
+                yield return DescribeTraceExpectation(item, required: true);
             foreach (var item in assertions.MustNotContain)
-                yield return $"不得出现 {DescribeTrace(item)}";
+                yield return DescribeTraceExpectation(item, required: false);
             foreach (var item in assertions.State)
                 yield return $"结束状态：{item.Alias}.{item.Property} {item.Comparator} {item.ExpectedValue}";
             foreach (var item in assertions.Context)
@@ -105,12 +108,17 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             foreach (var item in assertions.Prediction)
                 yield return $"同步：{item.Property} {item.Comparator} {item.ExpectedValue}";
 
-            static string DescribeTrace(MobaTraceAssertion item) => item.Kind +
-                (item.ConfigId > 0 ? $" #{item.ConfigId}" : "") +
-                (item.UnderEffectId > 0 ? $"（上游效果 #{item.UnderEffectId}）" : "");
         }
 
-        internal static IEnumerable<(int Frame, string Caption)> DescribeEvidence(FocusedObservation current)
+        internal static string DescribeTraceExpectation(MobaTraceAssertion item, bool required)
+        {
+            var trace = item.Kind +
+                (item.ConfigId > 0 ? $" #{item.ConfigId}" : "") +
+                (item.UnderEffectId > 0 ? $"（上游效果 #{item.UnderEffectId}）" : "");
+            return required ? $"出现 {trace} · {item.MinCount}–{item.MaxCount} 次" : $"不得出现 {trace}";
+        }
+
+        internal static IEnumerable<(int Frame, string Caption, bool Attributed)> DescribeEvidence(FocusedObservation current)
         {
             var capture = current.Capture;
             if (capture.Observations == null) yield break;
@@ -123,7 +131,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var source = attributed ? "同一施法来源" : "无法归因";
                 var count = group.Count();
                 yield return (group.Min(row => row.Event.Frame), $"{label} #{id} · {source}" +
-                    (count > 1 ? $" · {count} 条，定位首条" : ""));
+                    (count > 1 ? $" · {count} 条，显示首条" : ""), attributed);
             }
         }
 
@@ -171,7 +179,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             var evidence = DescribeEvidence(current).ToArray();
             if (evidence.Length == 0)
                 EditorGUILayout.LabelField("没有采样记录，不代表未触发。", EditorStyles.wordWrappedMiniLabel);
-            foreach (var (frame, caption) in evidence)
+            foreach (var (frame, caption, _) in evidence)
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button($"F{frame}", GUILayout.Width(49))) current.OpenFrame(frame);

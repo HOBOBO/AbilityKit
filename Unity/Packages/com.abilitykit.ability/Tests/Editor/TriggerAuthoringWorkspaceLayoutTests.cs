@@ -214,32 +214,89 @@ namespace AbilityKit.Ability.Editor.Tests
             });
 
             var types = TriggerTypeDescriptorCatalog.CreateProjectDefaults();
-            var businessGroup = TriggerAuthoringRuleOverviewBuilder.BuildForGroup(
-                module,
-                0,
-                TriggerAuthoringTriggerGroupMode.GroupPath,
-                "groupPath:AAA配置",
-                null,
-                null,
-                types,
-                null);
-            var eventGroup = TriggerAuthoringRuleOverviewBuilder.BuildForGroup(
-                module,
-                0,
-                TriggerAuthoringTriggerGroupMode.Event,
-                null,
-                null,
-                null,
-                types,
-                null);
+            var businessGroups = TriggerAuthoringTriggerIndex.Build(module.Triggers, null, null,
+                TriggerAuthoringTriggerGroupMode.GroupPath, string.Empty);
+            var eventGroups = TriggerAuthoringTriggerIndex.Build(module.Triggers, null, null,
+                TriggerAuthoringTriggerGroupMode.Event, string.Empty);
+            var businessGroup = TriggerAuthoringRuleOverviewBuilder.CreatePages(module, businessGroups, types, null);
+            var eventGroup = TriggerAuthoringRuleOverviewBuilder.CreatePages(module, eventGroups, types, null);
+            businessGroup.SelectRule(0, "groupPath:AAA配置");
+            eventGroup.SelectRule(0, null);
 
             Assert.That(businessGroup.GroupLabel, Is.EqualTo("分组 / AAA配置"));
-            Assert.That(businessGroup.Rules, Has.Count.EqualTo(3));
-            Assert.That(businessGroup.Rules.Exists(item => item.Trigger.Id == 3), Is.False);
-            Assert.That(businessGroup.Rules.Exists(item => item.Trigger.Id == 4), Is.True);
-            Assert.That(eventGroup.Rules, Has.Count.EqualTo(3));
-            Assert.That(eventGroup.Rules.Exists(item => item.Trigger.Id == 3), Is.True);
-            Assert.That(eventGroup.Rules.Exists(item => item.Trigger.Id == 4), Is.False);
+            Assert.That(businessGroup.RuleCount, Is.EqualTo(3));
+            Assert.That(businessGroup.GetPage(), Has.Count.EqualTo(3));
+            Assert.That(businessGroup.GetPage()[2].Trigger.Id, Is.EqualTo(4));
+            Assert.That(eventGroup.RuleCount, Is.EqualTo(3));
+            Assert.That(eventGroup.GetPage(), Has.Count.EqualTo(3));
+            Assert.That(eventGroup.GetPage()[2].Trigger.Id, Is.EqualTo(3));
+        }
+
+        [TestCase(237, false)]
+        [TestCase(209, true)]
+        [TestCase(1000, false)]
+        public void RuleOverview_BuildsOnlyRequestedPagesAndReusesSummariesOnSameGroupSelection(
+            int ruleCount, bool groupByEvent)
+        {
+            var module = new TriggerAuthoringModuleData();
+            for (var index = 0; index < ruleCount; index++)
+                module.Triggers.Add(new TriggerDefinitionData { Id = index + 1, EntryMode = TriggerEntryMode.Callable });
+
+            var groupMode = groupByEvent ? TriggerAuthoringTriggerGroupMode.Event : TriggerAuthoringTriggerGroupMode.Flat;
+            var groups = TriggerAuthoringTriggerIndex.Build(module.Triggers, null, null, groupMode, string.Empty);
+            var builds = 0;
+            var overview = new TriggerAuthoringRuleOverviewPages(groups, entry =>
+            {
+                builds++;
+                return new TriggerAuthoringRuleOverviewItem { Index = entry.Index, Trigger = entry.Trigger };
+            });
+            overview.SelectRule(0, null);
+            Assert.That(overview.RuleCount, Is.EqualTo(ruleCount));
+            Assert.That(builds, Is.Zero);
+            var firstPage = overview.GetPage();
+            Assert.That(firstPage, Has.Count.EqualTo(25));
+            Assert.That(builds, Is.EqualTo(25));
+
+            overview.SelectRule(1, overview.GroupKey);
+            Assert.That(overview.GetPage(), Is.SameAs(firstPage));
+            Assert.That(builds, Is.EqualTo(25));
+
+            overview.ShowPage(1);
+            overview.SelectRule(1, overview.GroupKey);
+            Assert.That(overview.PageIndex, Is.EqualTo(1));
+            Assert.That(builds, Is.EqualTo(25));
+
+            overview.SelectRule(ruleCount - 1, overview.GroupKey);
+            Assert.That(overview.PageIndex, Is.EqualTo(overview.PageCount - 1));
+            var lastPage = overview.GetPage();
+            Assert.That(lastPage[lastPage.Count - 1].Trigger.Id, Is.EqualTo(ruleCount));
+            Assert.That(builds, Is.EqualTo(25 + lastPage.Count));
+
+            overview.SelectRule(0, overview.GroupKey);
+            Assert.That(overview.PageIndex, Is.Zero);
+            Assert.That(overview.GetPage(), Is.SameAs(firstPage));
+            Assert.That(builds, Is.EqualTo(25 + lastPage.Count));
+        }
+
+        [Test]
+        public void RuleOverview_PrefersSelectedTagAndFallsBackWhenThatTagDoesNotContainRule()
+        {
+            var module = new TriggerAuthoringModuleData();
+            module.Triggers.Add(new TriggerDefinitionData { Id = 1, Tags = { "alpha", "beta" } });
+            module.Triggers.Add(new TriggerDefinitionData { Id = 2, Tags = { "alpha" } });
+            var groups = TriggerAuthoringTriggerIndex.Build(module.Triggers, null, null,
+                TriggerAuthoringTriggerGroupMode.Tag, string.Empty);
+            var overview = TriggerAuthoringRuleOverviewBuilder.CreatePages(module, groups,
+                TriggerTypeDescriptorCatalog.CreateProjectDefaults(), null);
+
+            overview.SelectRule(0, "tag:beta");
+            Assert.That(overview.GroupKey, Is.EqualTo("tag:beta"));
+            Assert.That(overview.GetPage(), Has.Count.EqualTo(1));
+
+            overview.SelectRule(1, overview.GroupKey);
+            Assert.That(overview.GroupKey, Is.EqualTo("tag:alpha"));
+            Assert.That(overview.GetPage(), Has.Count.EqualTo(2));
+            Assert.That(overview.GetPage()[1].Index, Is.EqualTo(1));
         }
 
         [Test]

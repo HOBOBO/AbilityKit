@@ -7,6 +7,46 @@ namespace AbilityKit.Orleans.Grains.Tests.Battle;
 public sealed class BattleFrameSyncGrainTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Settled_frame_selects_latest_movement_regardless_of_arrival_order(bool newestFirst)
+    {
+        var oldMove = new FrameInputItem(1, 3003, [1]) { MoveOrder = 10 };
+        var stop = new FrameInputItem(1, 3003, [0]) { MoveOrder = 11 };
+        var skill = new FrameInputItem(1, 3020, [2]);
+        var otherPlayer = new FrameInputItem(2, 3003, [1]) { MoveOrder = 1 };
+        List<FrameInputItem> inputs = newestFirst ? [stop, skill, oldMove, otherPlayer] : [oldMove, skill, stop, otherPlayer];
+        Dictionary<uint, ulong> orders = new();
+
+        BattleFrameSyncGrain.RetireSupersededMoves(inputs, orders);
+
+        Assert.Equal(new[] { stop with { MoveOrder = 0 }, skill, otherPlayer with { MoveOrder = 0 } }.OrderBy(input => input.OpCode),
+            inputs.OrderBy(input => input.OpCode));
+        Assert.Equal(11UL, orders[1]);
+        Assert.Equal(1UL, orders[2]);
+    }
+
+    [Fact]
+    public void Queued_retry_cannot_restart_movement_after_a_newer_stop_has_committed()
+    {
+        var original = new FrameInputItem(1, 3003, [1]) { MoveOrder = 10 };
+        var stop = new FrameInputItem(1, 3003, [0]) { MoveOrder = 11 };
+        Dictionary<uint, ulong> orders = new();
+        List<FrameInputItem> early = [original];
+        List<FrameInputItem> stopFrame = [stop];
+        List<FrameInputItem> alreadyQueuedRetry = [original];
+
+        BattleFrameSyncGrain.RetireSupersededMoves(early, orders);
+        BattleFrameSyncGrain.RetireSupersededMoves(stopFrame, orders);
+        BattleFrameSyncGrain.RetireSupersededMoves(alreadyQueuedRetry, orders);
+
+        Assert.Single(early);
+        Assert.Single(stopFrame);
+        Assert.Empty(alreadyQueuedRetry);
+        Assert.Equal(11UL, orders[1]);
+    }
+
+    [Theory]
     [InlineData(0ul, 10, 100ul, 10)]
     [InlineData(100ul, 10, 0ul, 10)]
     [InlineData(100ul, 10, 101ul, 10)]

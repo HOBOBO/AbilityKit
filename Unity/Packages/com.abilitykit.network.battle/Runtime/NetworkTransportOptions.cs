@@ -105,7 +105,15 @@ namespace AbilityKit.Network.Battle
         public Func<object, object> PrepareSubmitInput;
         public Func<object, ArraySegment<byte>> SerializeSubmitInput;
         public Func<object, int, object> RewriteSubmitInputFrame;
+        /// <summary>
+        /// 在改帧重投前检查原请求是否仍有效；未配置时保持既有重投策略。
+        /// </summary>
+        public Func<object, bool> CanRetrySubmitInput;
         public Func<ArraySegment<byte>, NetworkSubmitInputResponse> DeserializeSubmitInputResponse;
+        /// <summary>
+        /// 可选：观测每次收到应答的提交尝试（含重投）。时间戳使用本地 Stopwatch 时钟。
+        /// </summary>
+        public Action<object, NetworkSubmitInputAttempt> ObserveSubmitInputAttempt;
 
         public Func<ArraySegment<byte>, AbilityKit.Ability.Host.FramePacket> DeserializeFramePushed;
         public Func<ArraySegment<byte>, object> DeserializeSnapshotPushed;
@@ -128,6 +136,40 @@ namespace AbilityKit.Network.Battle
             options.ReconnectMaxDelay = TimeSpan.FromSeconds(ReconnectBackoffPolicy.MaxDelaySeconds);
             options.ReconnectBackoffMultiplier = 2d;
             options.ReconnectMaxAttempts = ReconnectBackoffPolicy.MaxAttempts;
+        }
+    }
+
+    /// <summary>
+    /// 单次输入请求与应答的采样，不代表整个提交或最终结算。
+    /// </summary>
+    public readonly struct NetworkSubmitInputAttempt
+    {
+        public readonly int Index;
+        public readonly long SentTimestamp;
+        public readonly long ReceivedTimestamp;
+        /// <summary>
+        /// 默认请求客户端完成响应前的单调时间戳；零表示没有该采样。
+        /// </summary>
+        public readonly long ResponseReadyTimestamp;
+        public readonly NetworkSubmitInputResponse Response;
+
+        public NetworkSubmitInputAttempt(int index, long sentTimestamp, long receivedTimestamp,
+            NetworkSubmitInputResponse response)
+            : this(index, sentTimestamp, receivedTimestamp, response, 0)
+        {
+        }
+
+        /// <summary>
+        /// 记录一次应答在请求客户端和调用方断点上的时间。
+        /// </summary>
+        public NetworkSubmitInputAttempt(int index, long sentTimestamp, long receivedTimestamp,
+            NetworkSubmitInputResponse response, long responseReadyTimestamp)
+        {
+            Index = index;
+            SentTimestamp = sentTimestamp;
+            ReceivedTimestamp = receivedTimestamp;
+            ResponseReadyTimestamp = responseReadyTimestamp;
+            Response = response;
         }
     }
 

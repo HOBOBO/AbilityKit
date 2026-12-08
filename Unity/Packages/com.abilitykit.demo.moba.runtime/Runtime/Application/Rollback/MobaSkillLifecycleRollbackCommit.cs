@@ -34,17 +34,17 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         private byte[] CaptureContinuousLocal()
         {
-            var entries = new List<MobaContinuousLocalCheckpoint>();
             var instances = _continuous.GetAllContinuous();
-            foreach (var instance in instances)
+            var entries = new MobaContinuousLocalCheckpoint[instances.Count];
+            for (var index = 0; index < instances.Count; index++)
             {
-                if (!(instance is MobaContinuousRuntimeBase runtime))
+                if (!(instances[index] is MobaContinuousRuntimeBase runtime))
                     throw new InvalidOperationException("Local lifecycle recovery requires a continuous state accessor.");
                 var entry = MobaContinuousLocalCheckpoint.Capture(runtime);
                 entry.PausedByTags = _continuous.IsLocallyPausedByTags(runtime);
-                entries.Add(entry);
+                entries[index] = entry;
             }
-            return MobaSkillLifecycleCheckpointCodec.Encode(entries.ToArray());
+            return MobaSkillLifecycleCheckpointCodec.Encode(entries);
         }
 
         private TargetState PrepareTarget(FrameIndex frame, MobaSkillLifecycleSnapshotIndex targetState,
@@ -304,22 +304,23 @@ namespace AbilityKit.Demo.Moba.Rollback
         public void Commit(MobaSkillLifecycleRestorePlan plan)
         {
             if (plan == null) throw new ArgumentNullException(nameof(plan));
-            var frame = new FrameIndex(plan.Frame);
-            var bytes = plan.CopyCheckpoint();
-            var targetState = MobaSkillLifecycleSnapshotIndex.Read(frame, bytes);
-            PrepareCore(frame, bytes, null, out var targetRunners, targetState, allowRetractedLaunchers: true);
+            CommitAfterActorCommands(new FrameIndex(plan.Frame), plan.CopyCheckpoint());
+        }
+
+        /// <summary>
+        /// 按实际名单完成导入前校验；校验生成的对象只交给本次提交，不跨预检阶段复用。
+        /// </summary>
+        internal void CommitAfterActorCommands(FrameIndex frame, byte[] payload)
+        {
+            var targetState = MobaSkillLifecycleSnapshotIndex.Read(frame, payload);
+            var (target, targetRunners, targetAreas, contexts, metadata, _) =
+                PrepareCore(frame, targetState, null, allowRetractedLaunchers: true);
             var checkpoint = targetState.Checkpoint;
             var sections = targetState.Sections;
             var execution = targetState.Execution;
             var localSkills = targetState.LocalSkills;
             var skills = targetState.Skills;
-            var targetAreas = MobaSkillLifecycleCheckpointCodec.Decode<MobaAreaRuntimeRollbackCheckpoint>(sections["areas"]);
-            var contexts = MemoryPackSerializer.Deserialize<MobaContextEntityRollbackPayload>(sections["context-entities"]);
-            var metadata = MobaSkillLifecycleCheckpointCodec.Decode<MobaBuffLocalRollbackEntry[]>(sections["buff-local"]);
-            targetState.ValidateLiveExecution(_skills.ExecutionContextRegistry);
             var nodes = targetState.Contexts;
-            var target = PrepareTarget(frame, targetState, _buffs.PrepareLocalRollback(sections["buffs"], metadata,
-                skills, nodes, new HashSet<long>(contexts.EntityIds)), checkpoint.ActorIds, allowRetractedLaunchers: true);
 
             // Backups retain live object identities until all fallible stages have completed.
             var oldInstances = _continuous.GetAllContinuous();

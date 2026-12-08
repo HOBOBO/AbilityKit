@@ -7,6 +7,7 @@ using AbilityKit.Ability.Config;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.BattleScenario;
+using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Services;
@@ -53,6 +54,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var ambiguous = events.Append(Event(scope, 9, EventKind.SkillRuntimeStarted, 32, 11, 31)).ToArray();
             Assert.That(MobaExplainPreviewSection.SelectRows(ambiguous, 31, false, keys, 10).Any(row => row.Attributed), Is.False);
 
+            var stepScope = new MobaExplainStepAcceptance.Scope(31, false, "测试技能", Array.Empty<string>(), Array.Empty<BattleScenarioCaseEntry>(), null);
+            var binding = new MobaExplainStepAcceptance.Binding(Definition.Buff, 7, "BuffApply", EventKind.BuffAdded);
+            var stepRows = MobaExplainStepAcceptance.SelectEvidence(stepScope, binding, events, 10).ToArray();
+            Assert.That(stepRows.Select(row => row.Event.Sequence), Is.EqualTo(new long[] { 1, 3, 4, 5, 8 }));
+            Assert.That(stepRows.Single(row => row.Attributed).Event.Sequence, Is.EqualTo(3));
+            Assert.That(MobaExplainStepAcceptance.SelectEvidence(stepScope, binding, events, 9), Is.Empty);
+
             static BattleDiagnosticEvent Event(BattleDiagnosticSessionScope scope, long sequence, EventKind kind, int config,
                 long actor, long root, int actorGeneration = 1) => new(scope, 10, sequence, 0, kind,
                     BattleDiagnosticEventChannel.Skill, kind == EventKind.SkillRuntimeStarted ? BattleDiagnosticEventOutcome.None :
@@ -93,8 +101,42 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(rows.Where(row => row.Attributed && row.Event.Kind is EventKind.ProjectileEnded or EventKind.AreaSpawned or EventKind.BuffAdded)
                     .Select(row => (row.Event.DefinitionKind, row.Event.ConfigId)).Distinct(), Is.EquivalentTo(keys));
 
+                var tree = Resolve(new MobaExplainWorkbench(), new PipelineItemKey("skill", "30010301")).Forest.Roots.Single();
+                var steps = Flatten(tree.RelationOverview).ToDictionary(node => node.NodeId);
+                var trapUses = tree.RelationObjects.Single(item => item.Details.Title.StartsWith("#42010301 ")).Uses;
+                var create = steps[trapUses.Single(use => !use.IsCallback).StepNodeId];
+                var callback = steps[trapUses.Single(use => use.IsCallback && steps[use.StepNodeId].Title.Contains("进入区域")).StepNodeId];
+                var details = MobaExplainSelectionSection.For(create);
+                var beforeRun = MobaExplainStepAcceptance.Assess(details, before.Case, null);
+                Assert.That(beforeRun.Expectations, Has.Some.Contains("AreaSpawn #42010301"));
+                Assert.That(beforeRun.ObservationNote, Does.Contain("未运行"));
+                Assert.That(beforeRun.Evidence, Is.Empty);
+                Assert.That(details.Acceptance.FlowRevision, Is.EqualTo(capture.FlowRevision));
+                var report = MobaExplainStepAcceptance.Assess(details, before.Case, before);
+                Assert.That(report.Expectations, Is.EqualTo(beforeRun.Expectations));
+                Assert.That(report.Evidence.Single(item => item.Jump).Frame, Is.EqualTo(trap.Frame));
+                var summary = MobaExplainStepAcceptance.FormatSummary(create, details, before.Case, report);
+                Assert.That(summary, Does.Contain("英雄：所属英雄 #").And.Contain("jhin-e-delayed-detonation").And.Contain("Trigger #")
+                    .And.Contain($"第 {trap.Frame} 帧").And.Contain("不代表整体配置一致"));
+                var panel = new VisualElement();
+                new MobaExplainSelectionSection().Build(panel, create, null);
+                Assert.That(panel.Q<Button>("moba-step-evidence-frame").text, Does.Contain($"第 {trap.Frame} 帧"));
+                Assert.That(panel.Q<Button>("moba-step-copy"), Is.Not.Null);
+
+                var callbackReport = MobaExplainStepAcceptance.Assess(MobaExplainSelectionSection.For(callback), before.Case, before);
+                Assert.That(callbackReport.Expectations, Has.Some.Contains("AreaEnter #42010301"));
+                Assert.That(callbackReport.ObservationNote, Does.Contain("不能证明此回调执行"));
+                Assert.That(callbackReport.Evidence, Is.Empty);
+                var otherCase = window.FocusedCases.First(entry => entry.Path != before.Case.Path);
+                Assert.That(MobaExplainStepAcceptance.Assess(details, otherCase, before).Evidence, Is.Empty);
+                details.Acceptance.Register(details.Binding.Value);
+                var duplicate = MobaExplainStepAcceptance.Assess(details, before.Case, before);
+                Assert.That(duplicate.Evidence.Single().Jump, Is.False);
+                Assert.That(duplicate.ObservationNote, Does.Contain("无法归因到此步骤"));
+
                 window.RequestFocusedRefresh();
                 Assert.That(MobaSkillPreviewWindow.CurrentObservation, Is.Null);
+                Assert.That(MobaExplainStepAcceptance.Assess(details, before.Case, MobaSkillPreviewWindow.CurrentObservation).Evidence, Is.Empty);
                 window.RefreshLibrary();
                 Assert.That(window.LoadPendingPreview(), Is.True);
                 Assert.That(MobaSkillPreviewWindow.CurrentObservation?.Capture, Is.Not.SameAs(before.Capture));
@@ -130,7 +172,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(rows.Any(row => row.Event.Kind == EventKind.BuffRemoved && row.Event.Frame > applied.Frame), Is.True);
                 Assert.That(rows.Any(row => row.Attributed), Is.False);
 
-                var node = Resolve(new MobaExplainWorkbench(), new PipelineItemKey("moba_passive", "30070000")).Forest.Roots.Single().Root;
+                var tree = Resolve(new MobaExplainWorkbench(), new PipelineItemKey("moba_passive", "30070000")).Forest.Roots.Single();
+                var node = tree.Root;
                 var panel = new VisualElement();
                 var section = new MobaExplainPreviewSection();
                 Assert.That(section.CanProvide(node, null), Is.True);
@@ -145,6 +188,16 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(labels.Any(label => label.Contains("30070090") && label.Contains("用例关注对象") && label.Contains("无法归因")), Is.True,
                     string.Join("\n", labels));
                 Assert.That(labels.Any(label => label.Contains("Buff 到期移除")), Is.EqualTo(expired), string.Join("\n", labels));
+
+                var details = MobaExplainSelectionSection.For(tree.RelationOverview);
+                var report = MobaExplainStepAcceptance.Assess(details, current.Case, current);
+                Assert.That(report.Expectations, Does.Contain(expired
+                    ? "不得出现 DamageApply #30070000" : "出现 DamageApply #30070000 · 1–1 次"));
+                Assert.That(report.Evidence.Any(item => item.Frame == applied.Frame && item.Caption.Contains("30070090")), Is.True);
+                Assert.That(report.Evidence.Any(item => item.Jump), Is.False);
+                Assert.That(report.Version, Is.Null);
+                var summary = MobaExplainStepAcceptance.FormatSummary(tree.RelationOverview, details, current.Case, report);
+                Assert.That(summary, Does.Contain(caseId).And.Contain("无法归因").And.Contain("未记录 Flow 修订"));
 
                 var otherPath = window.FocusedCases.Single(entry => entry.CaseId != caseId).Path;
                 window.Select(otherPath);

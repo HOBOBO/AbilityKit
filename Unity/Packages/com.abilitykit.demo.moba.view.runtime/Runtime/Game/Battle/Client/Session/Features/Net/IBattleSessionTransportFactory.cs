@@ -55,6 +55,7 @@ namespace AbilityKit.Game.Flow
                 PublicRoomId = gateway.JoinRoomId,
                 UseFrameSyncInput = useFrameSyncInput,
                 FrameSyncTickRate = plan.World.TickRate,
+                FrameInputTiming = settledFrames?.InputTiming,
                 UseFixedBaselineStateSync = !useFrameSyncInput &&
                     plan.RemoteSyncCapabilities?.Capabilities.MaximumSchemaVersion >= FixedBaselineStateSyncProtocol.SchemaVersion,
                 UseScopedStateSyncInput = useScopedInput,

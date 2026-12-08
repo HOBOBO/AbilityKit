@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using MemoryPack;
 
 namespace AbilityKit.Protocol.Moba.Generated.GatewayFrameSync
@@ -93,9 +94,43 @@ namespace AbilityKit.Protocol.Moba.Generated.GatewayFrameSync
 
     public static class WireCustomBinary
     {
+        private const uint MoveOrderMarker = 0x314F564D;
+        private const int MoveOrderExtensionSize = sizeof(uint) + sizeof(ulong);
+
         public static ArraySegment<byte> Serialize(in WireSubmitFrameInputReq req)
         {
             return ToSegment(MemoryPackSerializer.Serialize(req));
+        }
+
+        /// <summary>
+        /// 在旧版请求之后附加移动意图顺序。正式结算仍使用原始输入载荷，不记录此提交元数据。
+        /// </summary>
+        public static ArraySegment<byte> Serialize(in WireSubmitFrameInputReq request, ulong moveOrder)
+        {
+            if (moveOrder == 0) return Serialize(in request);
+            var original = MemoryPackSerializer.Serialize(request);
+            var extended = new byte[original.Length + MoveOrderExtensionSize];
+            original.CopyTo(extended, 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(extended.AsSpan(original.Length), MoveOrderMarker);
+            BinaryPrimitives.WriteUInt64LittleEndian(extended.AsSpan(original.Length + sizeof(uint)), moveOrder);
+            return ToSegment(extended);
+        }
+
+        /// <summary>
+        /// 兼容无扩展的旧版提交，仅接受完整且版本可识别的顺序扩展。
+        /// </summary>
+        public static WireSubmitFrameInputReq DeserializeSubmitFrameInputReq(ReadOnlySpan<byte> payload, out ulong moveOrder)
+        {
+            WireSubmitFrameInputReq request = default;
+            var consumed = MemoryPackSerializer.Deserialize(payload, ref request);
+            var extension = payload.Slice(consumed);
+            moveOrder = 0;
+            if (extension.IsEmpty) return request;
+            if (extension.Length != MoveOrderExtensionSize || BinaryPrimitives.ReadUInt32LittleEndian(extension) != MoveOrderMarker)
+                throw new FormatException("无法识别帧同步输入提交的扩展。");
+            moveOrder = BinaryPrimitives.ReadUInt64LittleEndian(extension.Slice(sizeof(uint)));
+            if (moveOrder == 0) throw new FormatException("移动顺序不能为空。");
+            return request;
         }
 
         public static ArraySegment<byte> Serialize(in WireSubmitFrameInputRes res)

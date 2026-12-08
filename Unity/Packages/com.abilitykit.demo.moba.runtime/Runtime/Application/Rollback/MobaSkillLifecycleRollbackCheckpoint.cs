@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
@@ -154,9 +155,16 @@ namespace AbilityKit.Demo.Moba.Rollback
             MaxDepth = 64,
         });
 
+        /// <summary>
+        /// 直接写出原格式的紧凑 JSON，保留字段顺序、编码及载荷大小限制。
+        /// </summary>
         internal static byte[] Encode<T>(T value)
         {
-            var payload = Encoding.UTF8.GetBytes(JToken.FromObject(value, CreateSerializer()).ToString(Formatting.None));
+            if (value is null) throw new ArgumentNullException(nameof(value));
+            using var text = new StringWriter(new StringBuilder(256), CultureInfo.InvariantCulture);
+            using var writer = new JsonTextWriter(text);
+            CreateSerializer().Serialize(writer, value);
+            var payload = Encoding.UTF8.GetBytes(text.ToString());
             if (payload.Length > MaxBytes) throw new InvalidDataException("Lifecycle checkpoint exceeds the local size limit.");
             return payload;
         }

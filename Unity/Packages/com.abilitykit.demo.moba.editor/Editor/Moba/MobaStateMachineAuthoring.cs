@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using AbilityKit.Demo.Moba.Services.StateMachine;
 using AbilityKit.HFSM.Definition;
+using AbilityKit.HFSM.Editor.RuntimeMonitor;
+using AbilityKit.HFSM.Visualization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -237,6 +239,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private bool _showBindings;
         private Vector2 _scroll;
         private bool _dirty;
+        private HfsmDefinitionCanvas _characterCanvas = new HfsmDefinitionCanvas();
+        private HfsmGraphLayoutAsset _characterLayout;
+        private bool _focusGraph = true;
         private bool _showAnimationDuration;
         private JObject _animationTransition;
         private ILookup<int, JObject> _animationsByModel;
@@ -271,6 +276,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (!_characterNames.Contains(_activeCharacterName, StringComparer.Ordinal))
                 _activeCharacterName = _characterNames.FirstOrDefault() ?? "character_hfsm_default";
             _character = JObject.Parse(File.ReadAllText(MobaStateMachinePublisher.SourcePath(_activeCharacterName)));
+            ReloadCharacterLayout();
             _actors = JArray.Parse(File.ReadAllText(MobaStateMachinePublisher.SourcePath("actor_state_machines")));
             _characterBindings = JArray.Parse(File.ReadAllText(MobaStateMachinePublisher.SourcePath("character_bindings")));
             LoadSelectedBinding();
@@ -304,6 +310,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         _activeCharacterName = _characterNames[selectedCharacter];
                         _character = JObject.Parse(File.ReadAllText(
                             MobaStateMachinePublisher.SourcePath(_activeCharacterName)));
+                        ReloadCharacterLayout();
                         LoadSelectedBinding();
                         _profile = 0;
                         _selectedState = _selectedTransition = -1;
@@ -391,7 +398,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
             var states = (JArray)container["states"];
             var transitions = (JArray)container["transitions"];
-            DrawGraph(states, transitions);
+            if (_kind == 0) DrawCharacterGraph((string)container["id"], states, transitions);
+            else DrawGraph(states, transitions);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -500,6 +508,69 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
             obj[key] = new JArray(parsed);
             _dirty = true;
+        }
+
+        private string CharacterLayoutPath => MobaStateMachinePublisher.SourceFolder + "/" + _activeCharacterName + ".layout.asset";
+
+        private void ReloadCharacterLayout()
+        {
+            _characterCanvas = new HfsmDefinitionCanvas();
+            _characterLayout = AssetDatabase.LoadAssetAtPath<HfsmGraphLayoutAsset>(CharacterLayoutPath);
+        }
+
+        private void DrawCharacterGraph(string scope, JArray states, JArray transitions)
+        {
+            if (string.IsNullOrEmpty(scope)) return;
+            bool save;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                if (GUILayout.Button("适配本层", EditorStyles.toolbarButton)) _characterCanvas.Fit();
+                _focusGraph = GUILayout.Toggle(_focusGraph, "聚焦所选状态", EditorStyles.toolbarButton);
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(_dirty))
+                    save = GUILayout.Button(new GUIContent("保存正式布局", "保存本层节点与连线。若定义有修改，请先保存源文件。"), EditorStyles.toolbarButton);
+            }
+
+            var snapshot = new FsmSnapshot();
+            string StatePath(string stateId) => string.IsNullOrEmpty(stateId) ? null : scope + "/" + stateId;
+            for (int index = 0; index < states.Count; index++)
+            {
+                var state = states[index];
+                var id = (string)state["id"];
+                var path = StatePath(id);
+                if (path == null) continue;
+                snapshot.states.Add(new StateNodeInfo { name = id, path = path, parentPath = scope,
+                    isStateMachine = !string.IsNullOrEmpty((string)state["childMachineId"]) });
+            }
+            for (int index = 0; index < transitions.Count; index++)
+            {
+                var transition = transitions[index];
+                bool any = (bool?)transition["fromAnyState"] ?? false;
+                bool exit = (bool?)transition["exitMachine"] ?? false;
+                snapshot.transitions.Add(new TransitionInfo
+                {
+                    machineId = scope,
+                    transitionId = (string)transition["id"],
+                    isFromAny = any,
+                    fromPath = any ? null : StatePath((string)transition["fromStateId"]),
+                    toPath = exit ? null : StatePath((string)transition["toStateId"]) ?? scope + "/",
+                });
+            }
+
+            string selected = _selectedState >= 0 && _selectedState < states.Count ? StatePath((string)states[_selectedState]["id"]) : null;
+            var bounds = GUILayoutUtility.GetRect(100f, 300f, GUILayout.ExpandWidth(true));
+            _characterCanvas.Draw(bounds, snapshot, scope, _characterLayout, selected, _selectedTransition, _focusGraph,
+                path =>
+                {
+                    _selectedState = path == null ? -1 : states.ToList().FindIndex(state => StatePath((string)state["id"]) == path);
+                    _selectedTransition = -1;
+                },
+                index => { _selectedTransition = index; _selectedState = -1; }, Repaint);
+
+            if (!save) return;
+            var definition = DefinitionJson.Load(File.ReadAllText(MobaStateMachinePublisher.SourcePath(_activeCharacterName)));
+            _characterCanvas.SaveLayout(CharacterLayoutPath, definition.DefinitionId, definition.ComputeDefinitionHash());
+            _characterLayout = AssetDatabase.LoadAssetAtPath<HfsmGraphLayoutAsset>(CharacterLayoutPath);
         }
 
         private void DrawGraph(JArray states, JArray transitions)
@@ -739,6 +810,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     var t = transitions[i];
                     var label = ((string)t["fromStateId"] ?? (string)t["from"]) + " -> " +
                                 ((string)t["toStateId"] ?? (string)t["to"]);
+                    if (_kind == 0) label = (string)t["id"] + " · " + label;
                     if (GUILayout.Button(label, i == _selectedTransition ? EditorStyles.miniButtonMid : EditorStyles.miniButton))
                         _selectedTransition = i;
                 }

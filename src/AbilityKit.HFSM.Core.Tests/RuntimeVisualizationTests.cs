@@ -34,15 +34,19 @@ public sealed class RuntimeVisualizationTests
         Assert.Equal("root/a", transition.fromPath);
         Assert.Equal("root/b", transition.toPath);
         Assert.True(transition.canTransition);
+        Assert.Equal("root", transition.machineId);
+        Assert.Equal("go", transition.transitionId);
     }
 
     [Fact]
     public void CompletedTransitionIsRecordedWithFromState()
     {
         var definition = Fixtures.Flat(Fixtures.State("a"), Fixtures.State("b"));
+        definition.Machines[0].Transitions.Add(Fixtures.Transition("other", "a", "b", condition: "finish"));
         definition.Machines[0].Transitions.Add(Fixtures.Transition("go", "a", "b"));
         var runtime = new StateMachineRuntime<TestOwner>(
-            new TestOwner(), definition, new RuntimeBindings<TestOwner>());
+            new TestOwner { Finish = false }, definition, new RuntimeBindings<TestOwner>()
+                .RegisterCondition("finish", () => new OwnerFlagCondition(owner => owner.Finish)));
         runtime.Initialize(0, Fixed64.Zero);
 
         var provider = (IVisualizationProvider)runtime;
@@ -56,6 +60,9 @@ public sealed class RuntimeVisualizationTests
         var record = Assert.Single(snapshot.history);
         Assert.Equal("root/a", record.fromPath);
         Assert.Equal("root/b", record.toPath);
+        Assert.Equal("root", record.machineId);
+        Assert.Equal("go", record.transitionId);
+        Assert.Equal(2, snapshot.transitions.Count);
         Assert.Contains(snapshot.states, state => state.path == "root/b" && state.enterCount == 1);
     }
 

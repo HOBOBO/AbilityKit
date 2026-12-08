@@ -171,20 +171,23 @@ namespace AbilityKit.HFSM.Runtime
                     var fromPath = string.IsNullOrEmpty(fromStateId)
                         ? string.Empty
                         : StatePath(runtimeEvent.MachineId, fromStateId);
-                    RecordTransitionCore(fromPath, toPath, runtimeEvent.TriggerId, now);
+                    RecordTransitionCore(fromPath, toPath, runtimeEvent.TriggerId, now, runtimeEvent.MachineId, runtimeEvent.TransitionId);
                     _lastTransitionTimeByPath[toPath] = now;
                     break;
                 }
             }
         }
 
-        private void RecordTransitionCore(string fromPath, string toPath, string trigger, float timestamp)
+        private void RecordTransitionCore(string fromPath, string toPath, string trigger, float timestamp,
+            string machineId = null, string transitionId = null)
         {
             if (_history.Count >= Math.Max(1, HistoryCapacity))
                 _history.RemoveAt(0);
 
             _history.Add(new StateTransitionRecord
             {
+                machineId = machineId,
+                transitionId = transitionId,
                 fromPath = fromPath ?? string.Empty,
                 toPath = toPath ?? string.Empty,
                 trigger = trigger ?? string.Empty,
@@ -280,6 +283,8 @@ namespace AbilityKit.HFSM.Runtime
                     var toPath = transition.ExitMachine ? string.Empty : StatePath(machine.Id, transition.ToStateId);
                     _snapshot.transitions.Add(new TransitionInfo
                     {
+                        machineId = machine.Id,
+                        transitionId = transition.Id,
                         fromPath = transition.FromAnyState ? string.Empty : StatePath(machine.Id, transition.FromStateId),
                         toPath = toPath,
                         conditionDescription = DescribeCondition(transition),

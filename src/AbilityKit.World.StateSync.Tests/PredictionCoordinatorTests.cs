@@ -337,6 +337,67 @@ public sealed class PredictionCoordinatorTests
         Assert.False(target.Has("mutable"));
     }
 
+    [Fact]
+    public void StateSlots_CloneRejectsStrategyReturningTheOriginalReference()
+    {
+        var mutable = new MutableState { Value = 7 };
+        var state = new StateSlots(new MutableStateCloner { ReturnOriginal = true });
+        state.Set("mutable", mutable);
+        var version = state.Version;
+
+        var error = Assert.Throws<InvalidOperationException>(() => state.Clone());
+
+        Assert.Contains("mutable", error.Message);
+        Assert.Contains(nameof(IStateSlotValueCloner), error.Message);
+        Assert.Equal(version, state.Version);
+        Assert.Same(mutable, state.Get<MutableState>("mutable"));
+    }
+
+    [Fact]
+    public void StateSlots_AliasedCloneDoesNotPartiallyOverwriteTheTarget()
+    {
+        var target = new StateSlots(new MutableStateCloner { ReturnOriginal = true });
+        target.Set("position", 5f);
+        var version = target.Version;
+        var source = new StateSlots();
+        source.Set("copied", 1f);
+        source.Set("mutable", new MutableState { Value = 2 });
+
+        Assert.Throws<InvalidOperationException>(() => target.OverwriteFrom(source));
+
+        Assert.Equal(version, target.Version);
+        Assert.Equal(new[] { "position" }, target.Keys);
+        Assert.Equal(5f, target.GetFloat("position"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DictionarySnapshotStore_AliasedCloneCannotReplaceOrExposeStoredHistory(bool reading)
+    {
+        var cloner = new MutableStateCloner();
+        var state = new StateSlots(cloner);
+        var mutable = new MutableState { Value = 1 };
+        state.Set("mutable", mutable);
+        var store = new DictionarySnapshotStore(30);
+        var frame = new Frame(1);
+        store.Record(frame, state);
+        mutable.Value = 2;
+        cloner.ReturnOriginal = true;
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            if (reading) store.Get(frame);
+            else store.Record(frame, state);
+        });
+
+        cloner.ReturnOriginal = false;
+        var recovered = store.Get(frame)!;
+        Assert.Equal(1, recovered.Get<MutableState>("mutable")!.Value);
+        recovered.Get<MutableState>("mutable")!.Value = 99;
+        Assert.Equal(1, store.Get(frame)!.Get<MutableState>("mutable")!.Value);
+    }
+
     private sealed class MoveCommand : IInputCommand
     {
         public MoveCommand(int direction) => Direction = direction;
@@ -385,8 +446,11 @@ public sealed class PredictionCoordinatorTests
 
     private sealed class MutableStateCloner : IStateSlotValueCloner
     {
+        internal bool ReturnOriginal;
+
         public object Clone(string slotName, object value)
         {
+            if (ReturnOriginal) return value;
             var mutable = (MutableState)value;
             return new MutableState { Value = mutable.Value };
         }

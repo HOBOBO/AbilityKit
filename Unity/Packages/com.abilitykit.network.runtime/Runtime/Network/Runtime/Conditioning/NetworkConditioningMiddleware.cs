@@ -54,6 +54,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
         private long _outboundSwitchBarrierMs;
         private long? _lastInboundDelayMs;
         private long? _lastOutboundDelayMs;
+        private long? _lastOutboundScheduleOverrunMs;
         private int _decisionCount;
         private int _decisionNext;
         private long? _scenarioStartMs;
@@ -226,6 +227,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
                             {
                                 _outboundDelivered++;
                                 _lastOutboundDelayMs = nowMs - packet.ObservedAtMs;
+                                _lastOutboundScheduleOverrunMs = nowMs - packet.DeliverAtMs;
                             }
                         }
                         packet.Next!(packet.Header, new ArraySegment<byte>(packet.Payload, 0, packet.PayloadLength));
@@ -328,14 +330,28 @@ namespace AbilityKit.Network.Runtime.Conditioning
         }
 
         /// <summary>
+        /// 最近一个已冲刷的排队发送包从到期到本轮冲刷的等待；未排队直发的包不覆盖该值。
+        /// </summary>
+        public long? GetLastOutboundScheduleOverrunMs()
+        {
+            lock (_gate) return _lastOutboundScheduleOverrunMs;
+        }
+
+        /// <summary>
         /// 读取指定方向和操作码当前配置的基础延迟，不包含抖动、排队和带宽等待。
         /// </summary>
-        public int GetConfiguredBaseLatencyMs(bool inbound, uint opCode)
+        public int GetConfiguredBaseLatencyMs(bool inbound, uint opCode) =>
+            GetConfiguredProfile(inbound, opCode).BaseLatencyMs;
+
+        /// <summary>
+        /// 读取和投递路径相同的当前方向、操作码及场景阶段配置，不改变队列和随机状态。
+        /// </summary>
+        public NetworkConditionProfile GetConfiguredProfile(bool inbound, uint opCode)
         {
             lock (_gate)
             {
                 var now = _clockMs();
-                return ResolveProfile(now, inbound, opCode).BaseLatencyMs;
+                return ResolveProfile(now, inbound, opCode);
             }
         }
 

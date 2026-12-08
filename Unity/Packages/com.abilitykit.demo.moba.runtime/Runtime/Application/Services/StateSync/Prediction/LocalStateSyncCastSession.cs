@@ -114,6 +114,8 @@ namespace AbilityKit.Game.Flow
         PendingInputBeforeBaseline,
         InputFreeReplayRequired,
         MissingReplayTick,
+        InputBarrier,
+        PredictionPaused,
         CandidateCreation,
         CandidateRestore,
         RemoteLifetime,
@@ -217,7 +219,7 @@ namespace AbilityKit.Game.Flow
         internal const int RemoteDirectionHorizon = 2;
         private readonly Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> _create;
         private readonly SortedDictionary<int, LocalStateSyncTickInputs> _history = new();
-        private readonly List<(int Tick, long Sequence)> _pending = new();
+        private readonly List<(int Tick, long Sequence, LocalStateSyncInputBarrier Barrier)> _pending = new();
         private ILocalStateSyncCastWorld<TAnchor, TObservation> _published;
         private TObservation _authority;
         private TObservation _observation;
@@ -248,8 +250,11 @@ namespace AbilityKit.Game.Flow
         internal int ClockTick { get; private set; }
         internal int PublishedTick => _published != null ? ClockTick : AuthorityTick;
         internal int PendingCount => _pending.Count;
+        internal int RemainingInputCapacity => PendingLimit - _pending.Count;
         internal int RetainedTickCount => _history.Count;
         internal long TerminalThrough { get; private set; }
+        internal long LastInputSequence => _lastInput;
+        internal bool HasInputBarrier => _pending.Exists(input => input.Barrier != LocalStateSyncInputBarrier.None);
         internal bool HasPrediction => _published != null;
         internal TObservation Observation => _observation;
         internal string LastInputRejection { get; private set; }
@@ -349,7 +354,7 @@ namespace AbilityKit.Game.Flow
                 return false;
             foreach (var command in input)
             {
-                _pending.Add((tick, command.Sequence));
+                _pending.Add((tick, command.Sequence, command.Barrier));
                 _lastInput = command.Sequence;
             }
             _history.Add(tick, input);
@@ -358,6 +363,11 @@ namespace AbilityKit.Game.Flow
             while (_remoteDirections is { Count: > 0 } && _remoteDirections.Keys[0] < tick - HistoryLimit)
                 _remoteDirections.RemoveAt(0);
             LastInputRejection = null;
+            if (HasInputBarrier)
+            {
+                Suspend();
+                return true;
+            }
             var world = _published;
             if (world == null) return true;
             var stepEpoch = _predictionEpoch;
@@ -389,9 +399,31 @@ namespace AbilityKit.Game.Flow
             bool IsCurrentStep() => !_disposed && ReferenceEquals(_published, world) && _predictionEpoch == stepEpoch;
         }
 
+        /// <summary>
+        /// 时钟等待或暂停时仍记录已发送输入的身份，复用原 pending 容量与终结规则。
+        /// 不推进 C、不制造空历史；没有执行过的输入必须先由权威终结后才可恢复。
+        /// </summary>
+        internal bool RecordAuthorityInputs(in LocalStateSyncCastScope scope, int sampledTick,
+            IReadOnlyList<LocalStateSyncTickCommand> commands)
+        {
+            if (_disposed || _steppingPublishedWorld || !HasBaseline || !Scope.Matches(in scope) ||
+                sampledTick <= AuthorityTick || commands == null || commands.Count == 0 ||
+                commands.Count > PendingLimit - _pending.Count ||
+                !LocalStateSyncTickInputs.TrySeal(in scope, sampledTick, commands, _lastInput, MovementEnabled, out var input)) return false;
+            foreach (var command in input)
+            {
+                var reason = command.Barrier == LocalStateSyncInputBarrier.None
+                    ? LocalStateSyncInputBarrier.PredictionPaused : command.Barrier;
+                _pending.Add((sampledTick, command.Sequence, reason));
+                _lastInput = command.Sequence;
+            }
+            Suspend();
+            return true;
+        }
+
         internal LocalStateSyncCastResult Adopt(in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor,
             LocalStateSyncCastTerminalProof? terminal, bool retainPredictionUntilReady = false,
-            bool requireInputFreeReplay = false, bool withdrawPreviousOnFailure = false)
+            bool requireInputFreeReplay = false, bool withdrawPreviousOnFailure = false, bool allowPrediction = true)
         {
             var stamp = anchor.Stamp;
             if (_disposed || !Scope.Matches(in stamp.Scope) || stamp.Revision <= _revision || stamp.Tick < AuthorityTick)
@@ -423,6 +455,10 @@ namespace AbilityKit.Game.Flow
             _lastInput = Math.Max(_lastInput, TerminalThrough);
             _pending.RemoveAll(input => input.Sequence <= TerminalThrough);
             if (!retired) return Reject(LocalStateSyncCastResult.CandidateFailed, LocalStateSyncCastRecoveryFailure.PreviousWorldRelease);
+            if (HasInputBarrier)
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputBarrier);
+            if (!allowPrediction)
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PredictionPaused);
             var replayTicks = targetTick - stamp.Tick;
             if (replayTicks > HistoryLimit)
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.HistoryWindow);
@@ -560,6 +596,7 @@ namespace AbilityKit.Game.Flow
             LocalStateSyncTickInputs inputs, out string rejection)
         {
             rejection = null;
+            if (inputs.HasBarrier) return false;
             var tick = inputs.Tick;
             if (_remoteDirections != null)
             {

@@ -47,7 +47,7 @@ public interface IPredictionHandler
 public interface IStateSlotValueCloner
 {
     /// <summary>
-    /// 返回非空且可赋值给原运行时类型的独立副本；实现负责隔离嵌套可变对象。
+    /// 返回非空且可赋值给原运行时类型的独立副本，不得返回原对象；实现负责隔离嵌套可变对象。
     /// </summary>
     object Clone(string slotName, object value);
 }
@@ -243,7 +243,8 @@ public sealed class StateSlots
     }
 
     /// <summary>
-    /// 复制槽位和版本，沿用当前复制策略；含非字符串引用时依赖该策略，不支持的值会抛出异常。
+    /// 复制槽位和版本，沿用当前复制策略；含非字符串引用时依赖该策略。
+    /// 缺少策略、返回原对象或返回类型不匹配时抛出异常，源槽位不变。
     /// </summary>
     public StateSlots Clone()
     {
@@ -300,6 +301,13 @@ public sealed class StateSlots
             throw new InvalidOperationException(
                 $"The clone strategy for state slot '{slotName}' must return a non-null " +
                 $"'{value.GetType().FullName}' value.");
+        }
+
+        if (ReferenceEquals(value, clonedValue))
+        {
+            throw new InvalidOperationException(
+                $"State slot '{slotName}' requires an independent {nameof(IStateSlotValueCloner)} result; " +
+                "the clone strategy returned the original object.");
         }
 
         return new SlotValue(clonedValue);

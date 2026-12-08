@@ -259,6 +259,18 @@ namespace AbilityKit.Network.Sdk
             uint opCode, ArraySegment<byte> payload, TimeSpan? timeout, CancellationToken cancellationToken) =>
             SendRawRequestAsync(opCode, payload, timeout, cancellationToken);
 
+        /// <summary>
+        /// 发送原始请求，并在默认请求客户端完成响应时采样；自定义请求客户端不提供该时间戳。
+        /// </summary>
+        public Task<ArraySegment<byte>> SendRawRequestAsync(uint opCode, ArraySegment<byte> payload, TimeSpan? timeout,
+            CancellationToken cancellationToken, Action<long> onResponseReady)
+        {
+            ThrowIfDisposed();
+            return _requestClient is RequestClient requestClient
+                ? requestClient.SendRequestAsync(opCode, payload, timeout, cancellationToken, onResponseReady)
+                : _requestClient.SendRequestAsync(opCode, payload, timeout, cancellationToken);
+        }
+
         public NetworkProtocolAgent CreateProtocolAgent(AbilityKit.Protocol.INetworkProtocolCodec codec)
         {
             ThrowIfDisposed();

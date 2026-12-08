@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,6 +62,439 @@ namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class AuthoritativeStateRecoveryRuntimeTests
     {
+        /// <summary>
+        /// 只记录已提交权威快照；本地处理耗时、到达间隔和服务器帧差保持不同单位。
+        /// </summary>
+        [Test]
+        public void CommitTiming_RecordsOnlyCommittedSnapshotsAndBreaksIntervalsAcrossRecovery()
+        {
+            var clock = new TimingClock { NowSeconds = 10 };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.BeginGeneration();
+            var stream = Guid.NewGuid();
+            fixture.World.BeforeCommit = () => clock.NowSeconds += 0.025;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 1, 0, 10));
+            var first = fixture.Runtime.CommittedTiming.Value;
+            Assert.That(first.Tick, Is.EqualTo(10));
+            Assert.That(first.Stream, Is.EqualTo(stream));
+            Assert.That(first.ReceivedSeconds, Is.EqualTo(10));
+            Assert.That(first.CommittedSeconds - first.ReceivedSeconds, Is.EqualTo(0.025).Within(1e-9));
+            Assert.That(first.IntervalTicks, Is.Null);
+
+            clock.NowSeconds = 10.2;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 1, 0, 10));
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 1, 0, 9));
+            Assert.That(fixture.Runtime.CommittedTiming.Value, Is.EqualTo(first));
+
+            clock.NowSeconds = 10.3;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 2, 1, 13));
+            var next = fixture.Runtime.CommittedTiming.Value;
+            Assert.That(next.IntervalTicks, Is.EqualTo(3));
+            Assert.That(next.ArrivalIntervalSeconds, Is.EqualTo(0.3).Within(1e-9));
+            Assert.That(next.SnapshotId, Is.EqualTo(2));
+
+            fixture.Runtime.HandleConnectionClosed();
+            fixture.Runtime.HandleConnectionEstablished();
+            clock.NowSeconds = 20;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 3, 0, 20));
+            var recovered = fixture.Runtime.CommittedTiming.Value;
+            Assert.That(recovered.Tick, Is.EqualTo(20));
+            Assert.That(recovered.IntervalTicks, Is.Null);
+            Assert.That(recovered.ArrivalIntervalSeconds, Is.Null);
+
+            fixture.Runtime.Dispose();
+            Assert.That(fixture.Runtime.CommittedTiming, Is.Null);
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 4, 0, 21));
+            Assert.That(fixture.Runtime.CommittedTiming, Is.Null);
+        }
+
+        /// <summary>
+        /// 导入、应用、世界提交和固定基线拒绝均不得把未提交样本写进时钟证据。
+        /// </summary>
+        [TestCase("import")]
+        [TestCase("apply")]
+        [TestCase("commit")]
+        [TestCase("baseline")]
+        public void CommitTiming_FailedAuthorityDoesNotPublishTiming(string failure)
+        {
+            var clock = new TimingClock { NowSeconds = 10 };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.BeginGeneration();
+            var stream = Guid.NewGuid();
+            if (failure == "import") fixture.World.ImportSucceeds = false;
+            else fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 1, 0, 10));
+            var prior = fixture.Runtime.CommittedTiming;
+            fixture.World.ApplySucceeds = failure != "apply";
+            fixture.World.CommitSucceeds = failure != "commit";
+            clock.NowSeconds = 11;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 3, failure == "baseline" ? 2 :
+                failure == "import" ? 0 : 1, 11));
+            Assert.That(fixture.Runtime.CommittedTiming, Is.EqualTo(prior));
+            Assert.That(fixture.Runtime.PendingStateImport, Is.True);
+        }
+
+        /// <summary>
+        /// 诊断时间失效不得阻止正常权威同步；换代期间旧提交不能写入新代观测。
+        /// </summary>
+        [TestCase(double.NaN)]
+        [TestCase(double.PositiveInfinity)]
+        [TestCase(9d)]
+        public void CommitTiming_InvalidLocalTimeDoesNotAffectAuthority(double invalidTime)
+        {
+            var clock = new TimingClock { NowSeconds = 10 };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.BeginGeneration();
+            var stream = Guid.NewGuid();
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 1, 0, 10));
+            clock.NowSeconds = invalidTime;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 2, 1, 11));
+            Assert.That(fixture.Runtime.CommittedTiming, Is.Null);
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(11));
+            Assert.That(fixture.Runtime.PendingStateImport, Is.False);
+            Assert.That(fixture.Context.CanSubmitGameplayInput, Is.True);
+            clock.NowSeconds = 20;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 3, 1, 12));
+            Assert.That(fixture.Runtime.CommittedTiming.Value.IntervalTicks, Is.Null);
+        }
+
+        [Test]
+        public void CommitTiming_ReentrantGenerationCannotRetainOldObservation()
+        {
+            var clock = new TimingClock { NowSeconds = 10 };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.BeginGeneration();
+            var stream = Guid.NewGuid();
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 1, 0, 10));
+            fixture.World.BeforeCommit = () => fixture.BeginGeneration();
+            clock.NowSeconds = 11;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 2, 1, 11));
+            Assert.That(fixture.Runtime.CommittedTiming, Is.Null);
+            fixture.World.BeforeCommit = null;
+            clock.NowSeconds = 12;
+            fixture.Runtime.HandleSnapshot(FixedSnapshot(stream, 3, 0, 12));
+            Assert.That(fixture.Runtime.CommittedTiming.Value.Generation, Is.EqualTo(fixture.Runtime.LocalReplayGeneration));
+            Assert.That(fixture.Runtime.CommittedTiming.Value.IntervalTicks, Is.Null);
+        }
+
+        private sealed class TimingClock : ISessionTickClock
+        {
+            public double NowSeconds { get; set; }
+        }
+
+        /// <summary>
+        /// 每项清理独立且至多一次；全部引用在第一个外部回调之前摘除。
+        /// </summary>
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, true)]
+        [TestCase(true, true, true)]
+        [TestCase(false, true, true)]
+        public void PredictionBinding_RetiresEveryResourceOnceDespiteFailures(bool inputFails, bool damageFails, bool disposeFails)
+        {
+            var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 7, 7, 1);
+            var order = new List<string>();
+            var session = new BindingSession(() =>
+            {
+                order.Add("dispose");
+                if (disposeFails) throw new InvalidOperationException("dispose-failure");
+            });
+            var binding = new AuthoritativeStateRecoveryRuntime.LocalPredictionBinding(in scope, session, () => true, () => true, true);
+            binding.BindInput(_ => default);
+            binding.Negotiate("fixture", 2, 3);
+            binding.UnbindInput = () =>
+            {
+                order.Add("input");
+                Assert.That(binding.Session, Is.Null);
+                Assert.That(binding.ReadInput, Is.Null);
+                Assert.That(binding.NetworkFingerprint, Is.Null);
+                Assert.That(binding.Retire(), Is.Null, "重入退役不能重复清理。");
+                Assert.Throws<InvalidOperationException>(() => binding.BindInput(_ => default));
+                Assert.Throws<InvalidOperationException>(() => binding.Negotiate("old", 2, 3));
+                if (inputFails) throw new InvalidOperationException("input-failure");
+            };
+            binding.UnbindDamage = () =>
+            {
+                order.Add("damage");
+                if (damageFails) throw new InvalidOperationException("damage-failure");
+            };
+            var failure = binding.Retire();
+            Assert.That(order, Is.EqualTo(new[] { "input", "damage", "dispose" }));
+            Assert.That(binding.Observe(true, false, true).State,
+                Is.EqualTo(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.Retired));
+            var failures = failure == null ? Array.Empty<Exception>() :
+                failure is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.ToArray() : new[] { failure };
+            Assert.That(failures.Length, Is.EqualTo((inputFails ? 1 : 0) + (damageFails ? 1 : 0) + (disposeFails ? 1 : 0)));
+            var expectedFailures = new List<string>();
+            if (inputFails) expectedFailures.Add("input-failure");
+            if (damageFails) expectedFailures.Add("damage-failure");
+            if (disposeFails) expectedFailures.Add("dispose-failure");
+            Assert.That(failures.Select(value => value.Message), Is.EquivalentTo(expectedFailures));
+            Assert.That(binding.Retire(), Is.Null);
+            binding.Suspend();
+            Assert.That(session.Suspends, Is.Zero);
+            Assert.That(order.Count, Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// 准入读取原会话状态，不自行推进或裁剪输入。
+        /// </summary>
+        [Test]
+        public void PredictionBinding_ObservesAdmissionWithoutOwningAnotherBaseline()
+        {
+            var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 7, 7, 1);
+            var baseline = false;
+            var prediction = false;
+            var session = new BindingSession(() => { });
+            var binding = new AuthoritativeStateRecoveryRuntime.LocalPredictionBinding(in scope, session,
+                () => baseline, () => prediction, true);
+            var state = AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.AwaitingFullBaseline;
+            AssertState(state);
+            baseline = true;
+            AssertState(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.NotNegotiated);
+            binding.Negotiate("fixture", 2, 3);
+            AssertState(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.InsufficientCoverage);
+            prediction = true;
+            AssertState(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.Unbound);
+            binding.BindInput(_ => default);
+            AssertState(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.Ready);
+            Assert.Throws<InvalidOperationException>(() => binding.BindInput(_ => default));
+            Assert.That(binding.Observe(true, true, true).State, Is.EqualTo(state));
+            Assert.That(binding.Observe(false, false, true).State,
+                Is.EqualTo(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.Retired));
+            binding.Suspend();
+            Assert.That(session.Suspends, Is.EqualTo(1));
+            Assert.That(binding.Retire(), Is.Null);
+
+            void AssertState(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState expected)
+            {
+                var observed = binding.Observe(true, false, true);
+                Assert.That(observed.State, Is.EqualTo(expected));
+                Assert.That(observed.Scope.Matches(in scope), Is.True);
+                Assert.That(observed.Reason, Is.Not.Empty);
+            }
+        }
+
+        /// <summary>
+        /// 真宿主退订回调中开始的新代际不受旧清理尾部影响。
+        /// </summary>
+        [Test]
+        public void HostedBinding_StopReentryKeepsNewGenerationAndDamageSubscription()
+        {
+            var plan = CreateLocalProofPlan(scoped: true);
+            var inputGeneration = Guid.NewGuid();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, worlds, inputGeneration);
+            fixture.BeginGeneration(plan: plan);
+            var runtime = fixture.Runtime;
+            var scope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration, 7, 7, 1);
+            var original = runtime.AttachLocalBattleCast(in scope, 1f / 30, () => null);
+            runtime.BindHostedBattleCast(original, _ => default);
+            var oldUnbinds = 0;
+            var newUnbinds = 0;
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> next = null;
+            runtime.BindHostedConfirmedDamage(original, Guid.NewGuid(), _ => { }, () =>
+            {
+                oldUnbinds++;
+                Assert.That(runtime.HostedBattleCast, Is.Null);
+                fixture.BeginGeneration(plan: plan);
+                var nextScope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration, 7, 7, 2);
+                next = runtime.AttachLocalBattleCast(in nextScope, 1f / 30, () => null);
+                runtime.BindHostedBattleCast(next, _ => default);
+                runtime.BindHostedConfirmedDamage(next, Guid.NewGuid(), _ => { }, () => newUnbinds++);
+            });
+            runtime.StopAsync().GetAwaiter().GetResult();
+            Assert.That(runtime.HostedBattleCast, Is.SameAs(next));
+            Assert.That(next.Scope.Generation, Is.Not.EqualTo(scope.Generation));
+            Assert.That(oldUnbinds, Is.EqualTo(1));
+            Assert.That(newUnbinds, Is.Zero);
+            Assert.Throws<InvalidOperationException>(() => runtime.BindHostedBattleCast(original, _ => default));
+            Assert.Throws<InvalidOperationException>(() => runtime.BindHostedConfirmedDamage(original, Guid.NewGuid(), _ => { }, null));
+            Assert.That(runtime.PredictionAdmission.State,
+                Is.EqualTo(AuthoritativeStateRecoveryRuntime.LocalPredictionAdmissionState.AwaitingFullBaseline));
+            Assert.That(fixture.Context.EnableRemoteInterpolation, Is.True);
+            runtime.StopAsync().GetAwaiter().GetResult();
+            runtime.StopAsync().GetAwaiter().GetResult();
+            Assert.That(newUnbinds, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// 真宿主的退订异常不跳过会话释放，也不撤销回调中已经建立的新绑定。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HostedBinding_UnbindFailureStillDisposesOldSession(bool rebind)
+        {
+            var sink = new BindingLogSink();
+            var previousSink = AbilityKit.Core.Logging.Log.Sink;
+            AbilityKit.Core.Logging.Log.SetSink(sink);
+            try
+            {
+                var plan = CreateLocalProofPlan(scoped: true);
+                var inputGeneration = Guid.NewGuid();
+                using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+                using var worlds = new LocalTypedWorldInstaller();
+                using var fixture = new Fixture(logic, worlds, inputGeneration);
+                fixture.BeginGeneration(plan: plan);
+                var runtime = fixture.Runtime;
+                var scope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration, 7, 7, 1);
+                var creations = 0;
+                var original = runtime.AttachLocalBattleCast(in scope, 1f / 30, () => { creations++; return null; });
+                runtime.BindHostedBattleCast(original, _ => default);
+                var unbinds = 0;
+                LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> next = null;
+                runtime.BindHostedConfirmedDamage(original, Guid.NewGuid(), _ => { }, () =>
+                {
+                    unbinds++;
+                    if (rebind)
+                    {
+                        fixture.BeginGeneration(plan: plan);
+                        var nextScope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration, 7, 7, 2);
+                        next = runtime.AttachLocalBattleCast(in nextScope, 1f / 30, () => null);
+                        runtime.BindHostedBattleCast(next, _ => default);
+                    }
+                    throw new InvalidOperationException("unbind-failure");
+                });
+                var failure = Assert.Throws<InvalidOperationException>(() => runtime.StopAsync().GetAwaiter().GetResult());
+                Assert.That(failure.Message, Is.EqualTo("unbind-failure"));
+                Assert.That(unbinds, Is.EqualTo(1));
+                Assert.That(runtime.HostedBattleCast, Is.SameAs(next));
+                var stamp = new LocalStateSyncCastStamp(in scope, 10, 1);
+                var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(in stamp, default, default);
+                Assert.That(original.Adopt(in anchor, null), Is.EqualTo(LocalStateSyncCastResult.Ignored));
+                Assert.That(creations, Is.Zero, "退订失败仍须释放旧会话，禁止旧会话重新创建候选。");
+                Assert.Throws<InvalidOperationException>(() => runtime.StopAsync().GetAwaiter().GetResult());
+                Assert.That(unbinds, Is.EqualTo(1));
+            }
+            finally { AbilityKit.Core.Logging.Log.SetSink(previousSink); }
+        }
+
+        private sealed class BindingLogSink : AbilityKit.Core.Logging.ILogSink
+        {
+            internal readonly List<Exception> Failures = new List<Exception>();
+            public void Info(string message) { }
+            public void Warning(string message) { }
+            public void Error(string message) => Assert.Fail(message);
+            public void Exception(Exception exception, string message = null) => Failures.Add(exception);
+        }
+
+        /// <summary>
+        /// 权威移除旧角色时可在原代际装配新绑定；旧退役尾部不能摘除新输入源。
+        /// </summary>
+        [Test]
+        public void HostedBinding_ActorRemovalCanRebindWithinSameGeneration()
+        {
+            var plan = CreateLocalProofPlan(scoped: true);
+            var inputGeneration = Guid.NewGuid();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, worlds, inputGeneration);
+            fixture.BeginGeneration(plan: plan);
+            var runtime = fixture.Runtime;
+            var stream = Guid.NewGuid();
+            var scope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, stream, inputGeneration, 7, 7, 1);
+            var original = runtime.AttachLocalBattleCast(in scope, 1f / 30, () => null);
+            runtime.BindHostedBattleCast(original, _ => default);
+            runtime.HandleSnapshot(LocalFixedSnapshot(stream, 1, 0, 10, new[] { ActorSnapshot(7, 1) }));
+            Assert.That(original.HasBaseline, Is.True);
+            var unbinds = 0;
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> next = null;
+            runtime.BindHostedConfirmedDamage(original, Guid.NewGuid(), _ => { }, () =>
+            {
+                unbinds++;
+                var nextScope = new LocalStateSyncCastScope(scope.Generation, 1, stream, inputGeneration, 8, 8, 1);
+                next = runtime.AttachLocalBattleCast(in nextScope, 1f / 30, () => null);
+                runtime.BindHostedBattleCast(next, _ => default);
+            });
+            runtime.HandleSnapshot(LocalFixedSnapshot(stream, 2, 0, 11, new[] { ActorSnapshot(8, 2) }));
+            Assert.That(unbinds, Is.EqualTo(1));
+            Assert.That(runtime.HostedBattleCast, Is.SameAs(next));
+            Assert.That(next.Scope.Generation, Is.EqualTo(scope.Generation));
+            Assert.That(runtime.PredictionAdmission.Scope.ActorId, Is.EqualTo(8));
+            Assert.Throws<InvalidOperationException>(() => runtime.BindHostedBattleCast(original, _ => default));
+            runtime.StopAsync().GetAwaiter().GetResult();
+            Assert.That(unbinds, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// 挂起释放回调重开后，旧恢复信号不能请求或断开新会话的传输。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator HostedBinding_SuspendReentryDoesNotActOnNewTransport()
+        {
+            foreach (var signal in new[] { "authentication", "closed", "baseline" })
+            {
+                var plan = CreateLocalProofPlan(scoped: true);
+                var inputGeneration = Guid.NewGuid();
+                using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+                using var worlds = new LocalTypedWorldInstaller();
+                using var fixture = new Fixture(logic, worlds, inputGeneration);
+                fixture.BeginGeneration(plan: plan);
+                var runtime = fixture.Runtime;
+                var scope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration, 7, 7, 1);
+                var nextTransport = new ControllableTransport();
+                LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> next = null;
+                var domain = new TrackingCastDomain(onDispose: () =>
+                {
+                    fixture.BeginGeneration(transport: nextTransport, plan: plan);
+                    var nextScope = new LocalStateSyncCastScope(runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration, 7, 7, 2);
+                    next = runtime.AttachLocalBattleCast(in nextScope, 1f / 30, () => null);
+                    runtime.BindHostedBattleCast(next, _ => default);
+                });
+                var original = runtime.AttachLocalCast<int, int>(in scope, () => domain);
+                var stamp = new LocalStateSyncCastStamp(in scope, 10, 1);
+                var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, 10, 10);
+                var snapshot = LocalFixedSnapshot(scope.Stream, 1, 0, 10, new[] { ActorSnapshot(7, 1) });
+                Assert.That(runtime.CommitLocalCastSnapshot(original, in snapshot, in anchor,
+                    new LocalStateSyncCastTerminalProof(in stamp, 0)), Is.EqualTo(LocalStateSyncCastResult.Published));
+                if (signal == "authentication") runtime.HandleAuthenticationFailed(new InvalidOperationException("old-authentication"));
+                else if (signal == "closed") runtime.HandleConnectionClosed();
+                else runtime.HandleReliableTimelineInvalidated("old-baseline");
+                Assert.That(next, Is.Not.Null, signal);
+                Assert.That(runtime.HostedBattleCast, Is.SameAs(next), signal);
+                Assert.That(nextTransport.DisconnectCount, Is.Zero, signal);
+                Assert.That(nextTransport.FullStateRequests, Is.Empty, signal);
+                Assert.That(fixture.Transport.FullStateRequests, Is.Empty, signal);
+                Assert.That(domain.DisposalCount, Is.EqualTo(1), signal);
+                var stop = runtime.StopAsync();
+                yield return new WaitUntil(() => stop.IsCompleted);
+                stop.GetAwaiter().GetResult();
+                var committedTick = Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value;
+                runtime.HandleSnapshot(LocalFixedSnapshot(scope.Stream, 2, 0, 11, new[] { ActorSnapshot(7, 2) }));
+                Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(committedTick),
+                    "结束宿主后的迟到快照不得重新导入世界。");
+            }
+        }
+
+        /// <summary>
+        /// 取消回调异常仍须等待原代际的异步恢复，且保留两个失败。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator RecoveryOperation_CancellationFailureStillWaitsForOwnedExecution()
+        {
+            var operation = new RecoveryGenerationOperation();
+            operation.Begin();
+            Assert.That(operation.TryReserve(out var token, out var reservation), Is.True);
+            using var registration = token.Register(() => throw new InvalidOperationException("cancel-failure"));
+            var completion = operation.EndAsync();
+            Assert.That(completion.IsCompleted, Is.False);
+            reservation.SetException(new InvalidOperationException("pending-failure"));
+            yield return new WaitUntil(() => completion.IsCompleted);
+            var failure = Assert.Throws<AggregateException>(() => completion.GetAwaiter().GetResult());
+            Assert.That(failure.Flatten().InnerExceptions.Select(value => value.Message),
+                Is.EquivalentTo(new[] { "cancel-failure", "pending-failure" }));
+        }
+
+        private sealed class BindingSession : ILocalStateSyncCastSession
+        {
+            private readonly Action _dispose;
+            internal int Suspends;
+            internal BindingSession(Action dispose) => _dispose = dispose;
+            public void Suspend() => Suspends++;
+            public void Dispose() => _dispose();
+        }
+
         /*
          * 真实客户端提交入口必须先提交模型投影和玩家基线，再采用同修订技能值。
          * 缺失或错配的 section 撤下预测并保留输入；后续完整基线仍可在同代恢复。
@@ -101,13 +534,36 @@ namespace AbilityKit.Game.Test.UnitTest
         [TestCase("wrong-revision", false, 4)]
         [TestCase("wrong-input-generation", false, 4)]
         public void NetworkSkillSection_HandleSnapshotCommitsBeforePublishingAndResumes(string mode, bool motion, int executionRecipe)
+            => RunNetworkSkillSection(mode, motion, executionRecipe, false);
+
+        [TestCase("valid")]
+        [TestCase("missing-section")]
+        [TestCase("wrong-fingerprint")]
+        [TestCase("wrong-input-generation")]
+        public void NetworkPredictionClock_UsesCommittedBaselineAndSingleUpdateBudget(string mode)
+            => RunNetworkSkillSection(mode, false, 4, true);
+
+        [TestCase("hud-v4")]
+        [TestCase("hud-v3")]
+        [TestCase("authority")]
+        [TestCase("wrong-player")]
+        [TestCase("retired-prepare")]
+        [TestCase("retired-serialize")]
+        [TestCase("serialize-failure")]
+        [TestCase("hosted-binding")]
+        public void NetworkInputRoute_UsesOriginalAllocatorAndRejectsStaleBindings(string routeMode)
+            => RunNetworkSkillSection("valid", false, 4, false, routeMode);
+
+        private void RunNetworkSkillSection(string mode, bool motion, int executionRecipe, bool clocked,
+            string routeMode = null)
         {
             const float delta = 1f / 30;
             var plan = CreateLocalProofPlan(scoped: true, playerId: "1");
             var inputGeneration = Guid.NewGuid();
             using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
             using var installer = new LocalTypedWorldInstaller();
-            using var fixture = new Fixture(logic, installer, inputGeneration);
+            var clock = new TimingClock { NowSeconds = 10 };
+            using var fixture = new Fixture(logic, installer, inputGeneration, clock);
             fixture.Context.Plan = plan;
             fixture.AttachStateSyncTransport(in plan, () => { });
             using var source = Build("network-section-source");
@@ -120,6 +576,20 @@ namespace AbilityKit.Game.Test.UnitTest
                 projectileMask: settings.Mask);
             fixture.Runtime.BindHostedBattleCast(session, _ => default);
             fixture.Runtime.BindNetworkSkillRecovery(session, settings.Fingerprint, 2, 3);
+            var reads = 0;
+            var sends = 0;
+            if (clocked)
+            {
+                var options = new LocalStateSyncPredictionClock.Options(delta, 0, 1);
+                fixture.Runtime.BindNetworkBattleInput(session, in options, (tick, previous) =>
+                {
+                    reads++;
+                    return reads == 1 ? new[] { new LocalStateSyncTickCommand(tick, previous + 1, scope.EntityVersion,
+                        LocalStateSyncInputBarrier.UnsupportedCommand) } : Array.Empty<LocalStateSyncTickCommand>();
+                }, _ => sends++);
+                fixture.Runtime.ObserveNetworkPredictionRoundTrip(1, .25, 10, 9);
+                fixture.Runtime.ObserveNetworkPredictionRoundTrip(2, .25, 10, 10);
+            }
             Step(1);
             fixture.Runtime.HandleSnapshot(Snapshot(1, 0));
             Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
@@ -159,6 +629,179 @@ namespace AbilityKit.Game.Test.UnitTest
             fixture.Runtime.HandleSnapshot(delivery);
             Assert.That(session.PublishedWorld, Is.SameAs(published));
             Assert.That(session.AuthorityTick, Is.EqualTo(4));
+            if (routeMode != null) VerifyNetworkRoute();
+            if (clocked)
+            {
+                var before = session.ClockTick;
+                fixture.Runtime.TickHostedBattleCast();
+                Assert.That(session.ClockTick, Is.EqualTo(before), "正式绑定不能再随固定步推进");
+                fixture.Runtime.TickNetworkBattleCastUpdate();
+                Assert.That(session.ClockTick, Is.EqualTo(before + 5));
+                Assert.That(reads, Is.EqualTo(1));
+                Assert.That(sends, Is.EqualTo(1));
+                Assert.That(session.HasInputBarrier, Is.True);
+                Assert.That(session.HasPrediction, Is.False);
+                Assert.That(session.PendingCount, Is.EqualTo(1));
+                clock.NowSeconds = 10.6;
+                fixture.Runtime.TickNetworkBattleCastUpdate();
+                Assert.That(fixture.Runtime.NetworkPredictionClock.Value.Reason,
+                    Is.EqualTo(LocalStateSyncPredictionClock.PauseReason.SnapshotSilent));
+                Assert.That(session.ClockTick, Is.EqualTo(before + 5));
+                Assert.That(reads, Is.EqualTo(2), "暂停预测仍采样权威输入");
+                Assert.That(sends, Is.EqualTo(1), "空采样和重演均不得二次发送");
+                Step(5);
+                fixture.Runtime.HandleSnapshot(Snapshot(4, 2));
+                Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
+                Assert.That(session.PendingCount, Is.Zero);
+                Assert.That(session.TerminalThrough, Is.EqualTo(2));
+                Assert.That(sends, Is.EqualTo(1));
+                if (mode == "valid")
+                {
+                    var authorityInputTick = session.ClockTick + 1;
+                    for (var sequence = 3; sequence <= 59; sequence++)
+                        Assert.That(session.RecordAuthorityInputs(in scope, authorityInputTick,
+                            new[] { new LocalStateSyncTickCommand(authorityInputTick, sequence, scope.EntityVersion,
+                                LocalStateSyncInputBarrier.UnsupportedCommand) }), Is.True);
+                    fixture.Runtime.TickNetworkBattleCastUpdate();
+                    Assert.That(reads, Is.EqualTo(2), "整批容量不足时不得先消费手势再失败");
+                    Assert.That(sends, Is.EqualTo(1));
+                    Assert.That(session.PendingCount, Is.EqualTo(57));
+                    for (var tick = 6; tick <= authorityInputTick; tick++) Step(tick);
+                    fixture.Runtime.HandleSnapshot(Snapshot(5, 59));
+                    Assert.That(session.PendingCount, Is.Zero);
+                    fixture.Runtime.TickNetworkBattleCastUpdate();
+                    Assert.That(reads, Is.EqualTo(3), "合法权威终结释放空间后自动恢复采样");
+                    Assert.That(sends, Is.EqualTo(1));
+                    fixture.Runtime.RetireFailedNetworkBinding(session);
+                    Assert.That(fixture.Runtime.HostedBattleCast, Is.Null);
+                }
+            }
+
+            void VerifyNetworkRoute()
+            {
+                var connection = new StubConnection();
+                connection.Open("127.0.0.1", 1);
+                var options = new NetworkBattleConfig().WithGateway("127.0.0.1", 1)
+                    .WithSession("route-test", "battle-1", "room-1")
+                    .WithInjectedConnection(() => connection).UseRoomGatewayProtocol("battle-1", "room-1")
+                    .UseRoomGatewayStateSyncInput("battle-1", value => uint.Parse(value.Value), value => ulong.Parse(value.Value))
+                    .UseFixedBaselineStateSyncSubscription()
+                    .UseScopedStateSyncInput(scope.WorldId, checked((uint)scope.PlayerId), scope.InputGeneration,
+                        receivesMovementProof: false, receivesSkillRecovery: true).Build();
+                using var transport = new NetworkTransport(options);
+                var player = new PlayerId(scope.PlayerId.ToString());
+                var world = new WorldId(scope.WorldId.ToString());
+                var gm = new PlayerInputCommand(new FrameIndex(999), player, MobaOpCodes.Input.DebugResetCooldowns,
+                    MobaGmInputCodec.SerializeResetCooldowns());
+                /* 原分配器先走过已被权威终结的序号 1；路由不得建立另一个分配器。 */
+                options.PrepareSubmitInput(new SubmitInputRequest(world, gm));
+                var prepared = options.PrepareSubmitInput;
+                var serialized = options.SerializeSubmitInput;
+                var current = true;
+                var failures = new List<Exception>();
+                options.PrepareSubmitInput = value =>
+                {
+                    var result = prepared(value);
+                    if (routeMode == "retired-prepare") current = false;
+                    return result;
+                };
+                options.SerializeSubmitInput = value =>
+                {
+                    if (routeMode == "serialize-failure") throw new InvalidOperationException("injected-route-serialization");
+                    var bytes = serialized(value);
+                    if (routeMode == "retired-serialize") current = false;
+                    return bytes;
+                };
+                var sent = new List<(uint OpCode, byte[] Payload)>();
+                connection.Respond = (op, bytes) =>
+                {
+                    sent.Add((op, bytes));
+                    return op == MobaStateSyncInputBatchCodec.OpCode
+                        ? WireRoomGatewayBinary.Serialize(new MobaStateSyncInputBatchResponse { Admitted = true, Status = "admitted" }).ToArray()
+                        : WireRoomGatewayBinary.Serialize(new WireSubmitBattleInputRes { Success = true, Status = "admitted" }).ToArray();
+                };
+                if (routeMode == "hosted-binding")
+                {
+                    var clockOptions = new LocalStateSyncPredictionClock.Options(delta, 0, 1);
+                    fixture.Runtime.BindNetworkHudBattleInput(session, in clockOptions, transport,
+                        "battle-1", "room-1", 4, InlineDispatcher.Instance);
+                    var inputRuntime = fixture.Context.InputRuntime;
+                    var submission = inputRuntime.StateSyncSubmission;
+                    Assert.That(inputRuntime.UsesHostedStateSyncHud, Is.True);
+                    Assert.That(submission, Is.Not.Null);
+                    Assert.That(submission(gm, player, world), Is.True, "等待新时钟锚点时 GM 仍走原权威入口");
+                    Assert.That(session.HasInputBarrier, Is.True);
+                    Assert.That(sent.Count, Is.EqualTo(1));
+                    fixture.Runtime.RetireFailedNetworkBinding(session);
+                    Assert.That(inputRuntime.StateSyncSubmission, Is.Null);
+                    Assert.That(inputRuntime.UsesHostedStateSyncHud, Is.False);
+                    Assert.That(submission(gm, player, world), Is.False, "迟到的旧绑定提交不能污染新生命周期");
+                    Assert.That(sent.Count, Is.EqualTo(1));
+                    return;
+                }
+                var route = new StateSyncNetworkBattleInput(fixture.Context, transport, session, "battle-1", "room-1",
+                    routeMode == "hud-v3" ? 3 : 4, 2, 3, () => current, InlineDispatcher.Instance, failures.Add);
+                if (routeMode.StartsWith("hud-", StringComparison.Ordinal))
+                {
+                    fixture.Context.InputRuntime.SubmitSkillClick(2);
+                    var tick = session.ClockTick + 1;
+                    var commands = route.Read(tick, session.LastInputSequence);
+                    Assert.That(commands.Count, Is.EqualTo(1));
+                    Assert.That(LocalStateSyncTickInputs.TrySeal(in scope, tick, commands, session.LastInputSequence,
+                        false, out var batch), Is.True);
+                    Assert.That(session.AdvanceBatch(in scope, tick, batch), Is.True);
+                    Assert.Throws<InvalidOperationException>(() => route.Read(tick, session.LastInputSequence));
+                    route.Send(batch);
+                    Assert.Throws<InvalidOperationException>(() => route.Send(batch));
+                    Assert.That(sent.Count, Is.EqualTo(1));
+                    SkillInputEvent press;
+                    if (routeMode == "hud-v4")
+                    {
+                        Assert.That(sent[0].OpCode, Is.EqualTo((uint)MobaStateSyncInputBatchCodec.OpCode));
+                        var wire = MobaStateSyncInputBatchCodec.Decode(sent[0].Payload);
+                        Assert.That(wire.RequestedTick, Is.EqualTo(tick));
+                        Assert.That(wire.InputGeneration, Is.EqualTo(scope.InputGeneration));
+                        Assert.That(wire.Commands.Single().Sequence, Is.EqualTo(2));
+                        press = SkillInputCodec.Deserialize(wire.Commands.Single().Payload);
+                    }
+                    else
+                    {
+                        var wire = WireRoomGatewayBinary.Deserialize<WireSubmitScopedStateSyncInputReq>(sent[0].Payload);
+                        Assert.That(wire.Input.Frame, Is.EqualTo(tick));
+                        Assert.That(wire.Input.CommandSequence, Is.EqualTo(2));
+                        press = SkillInputCodec.Deserialize(wire.Input.Payload);
+                    }
+                    Assert.That(press.TargetFrame, Is.EqualTo(tick));
+                    Assert.That(press.InputSequence, Is.EqualTo(2));
+                    Assert.That(press.EntityVersion, Is.EqualTo(scope.EntityVersion));
+                    Assert.That(session.HasInputBarrier, Is.False);
+                }
+                else if (routeMode == "wrong-player")
+                {
+                    gm = new PlayerInputCommand(gm.Frame, new PlayerId("999"), gm.OpCode, gm.Payload);
+                    Assert.That(route.SubmitAuthority(gm, player, world), Is.False);
+                    Assert.That(session.PendingCount, Is.Zero);
+                    Assert.That(sent, Is.Empty);
+                }
+                else
+                {
+                    var tick = session.ClockTick + 1;
+                    Assert.That(route.SubmitAuthority(gm, player, world), Is.EqualTo(routeMode == "authority"));
+                    Assert.That(session.HasInputBarrier, Is.True);
+                    Assert.That(session.PendingCount, Is.EqualTo(1));
+                    Assert.That(session.LastInputSequence, Is.EqualTo(2));
+                    Assert.That(sent.Count, Is.EqualTo(routeMode == "authority" ? 1 : 0));
+                    if (sent.Count > 0)
+                    {
+                        var wire = WireRoomGatewayBinary.Deserialize<WireSubmitScopedStateSyncInputReq>(sent[0].Payload);
+                        Assert.That(wire.Input.Frame, Is.EqualTo(tick));
+                        Assert.That(wire.Input.CommandSequence, Is.EqualTo(2));
+                        Assert.That(wire.Input.InputOpCode, Is.EqualTo(MobaOpCodes.Input.DebugResetCooldowns));
+                    }
+                }
+                Assert.That(failures.Count, Is.EqualTo(routeMode == "serialize-failure" ? 1 : 0));
+                current = false;
+            }
 
             void Step(int tick, SkillInputEvent? command = null)
             {
@@ -2226,12 +2869,14 @@ namespace AbilityKit.Game.Test.UnitTest
         {
             private readonly Func<int, bool> _tryAdvance;
             private readonly Exception _disposalFailure;
+            private readonly Action _onDispose;
             private int _state;
 
-            internal TrackingCastDomain(Func<int, bool> tryAdvance = null, Exception disposalFailure = null)
+            internal TrackingCastDomain(Func<int, bool> tryAdvance = null, Exception disposalFailure = null, Action onDispose = null)
             {
                 _tryAdvance = tryAdvance;
                 _disposalFailure = disposalFailure;
+                _onDispose = onDispose;
             }
 
             internal List<(int Tick, bool Press)> Steps { get; } = new();
@@ -2252,6 +2897,7 @@ namespace AbilityKit.Game.Test.UnitTest
             public void Dispose()
             {
                 DisposalCount++;
+                _onDispose?.Invoke();
                 if (_disposalFailure != null) throw _disposalFailure;
             }
         }
@@ -2824,7 +3470,7 @@ namespace AbilityKit.Game.Test.UnitTest
             private readonly BattleSimulationRuntime _simulation;
 
             internal Fixture(BattleLogicSession session = null, IBattleSessionWorldInstaller worldInstaller = null,
-                Guid castInputGeneration = default)
+                Guid castInputGeneration = default, ISessionTickClock timingClock = null)
             {
                 Context = BattleContext.Rent();
                 Replication = new BattleReplicationRuntime();
@@ -2861,7 +3507,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 Runtime = new AuthoritativeStateRecoveryRuntime(
                     Replication,
                     _reliableEvents,
-                    worldRecovery);
+                    worldRecovery,
+                    timingClock);
             }
 
             internal BattleContext Context { get; }
@@ -3063,13 +3710,16 @@ namespace AbilityKit.Game.Test.UnitTest
                     : Task.FromResult(true);
             }
 
+            internal int DisconnectCount { get; private set; }
             public void Disconnect()
             {
+                DisconnectCount++;
             }
         }
 
         private sealed class StubConnection : IConnection
         {
+            internal Func<uint, byte[], byte[]> Respond;
             public ConnectionState State { get; private set; } = ConnectionState.Disconnected;
             public bool IsConnected => State == ConnectionState.Connected;
 
@@ -3102,6 +3752,11 @@ namespace AbilityKit.Game.Test.UnitTest
                 ushort flags = 0,
                 uint seq = 0)
             {
+                if (Respond != null)
+                {
+                    var bytes = Respond(opCode, payload.ToArray());
+                    PacketReceived?.Invoke(opCode, seq, new ArraySegment<byte>(bytes));
+                }
             }
 
             public void Dispose()

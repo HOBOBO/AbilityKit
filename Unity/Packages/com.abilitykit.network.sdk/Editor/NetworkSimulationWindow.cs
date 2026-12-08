@@ -248,16 +248,19 @@ namespace AbilityKit.Network.Sdk.Editor
             EditorGUILayout.Space();
             if (installed)
             {
-                DrawSimulationOverview(stats, middleware.GetLastDeliveryDelays());
+                DrawSimulationOverview(stats, middleware.GetLastDeliveryDelays(), middleware.GetLastOutboundScheduleOverrunMs());
                 DrawDecisions();
             }
         }
 
-        private void DrawSimulationOverview(NetworkConditioningStats stats, (long? InboundMs, long? OutboundMs) delays)
+        private void DrawSimulationOverview(NetworkConditioningStats stats, (long? InboundMs, long? OutboundMs) delays,
+            long? outboundScheduleOverrunMs)
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("模拟概况", EditorStyles.boldLabel);
             DrawAccentLabel($"最近发送本地等待：{FormatDeliveryDelay(delays.OutboundMs)}", SendColor);
+            DrawAccentLabel($"最近排队发送 · 到期后等冲刷：{FormatDeliveryDelay(outboundScheduleOverrunMs)}",
+                outboundScheduleOverrunMs.GetValueOrDefault() > 0 ? PendingColor : SendColor);
             DrawAccentLabel($"最近接收本地等待：{FormatDeliveryDelay(delays.InboundMs)}", ReceiveColor);
             EditorGUILayout.LabelField("从包进入模拟器到释放，包含宿主轮询等待，不是网络往返时延。", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.LabelField("条形占比：方向色为已投递，红色为丢弃，黄色为待投递。", EditorStyles.wordWrappedMiniLabel);

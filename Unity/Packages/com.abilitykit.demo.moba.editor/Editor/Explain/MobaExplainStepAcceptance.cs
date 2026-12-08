@@ -1,0 +1,279 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using AbilityKit.Ability.Explain;
+using AbilityKit.BattleScenario.Editor;
+using AbilityKit.Demo.Moba.Diagnostics;
+using AbilityKit.Demo.Moba.Editor.BattleScenario;
+using AbilityKit.Demo.Moba.EnvironmentModel;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
+{
+    /// <summary>对照已保存用例与现有预览；对象生命周期不能证明规则或回调执行。</summary>
+    internal static class MobaExplainStepAcceptance
+    {
+        private const int RowLimit = 5;
+        private static readonly ScenarioPreviewCache<MobaBattleScenarioAssertions> Assertions = new(4);
+
+        internal readonly struct Binding
+        {
+            internal readonly (BattleDiagnosticDefinitionKind Kind, int Id) Object;
+            internal readonly string Trace;
+            internal readonly BattleDiagnosticEventKind? Event;
+            internal readonly string Callback;
+
+            internal Binding(BattleDiagnosticDefinitionKind kind, int id, string trace,
+                BattleDiagnosticEventKind? observation, string callback = null)
+            {
+                Object = (kind, id);
+                Trace = trace;
+                Event = observation;
+                Callback = callback;
+            }
+        }
+
+        internal sealed class Scope
+        {
+            internal readonly int SkillId;
+            internal readonly bool Passive;
+            internal readonly string Title;
+            internal readonly IReadOnlyList<string> Owners;
+            internal readonly IReadOnlyList<BattleScenarioCaseEntry> Cases;
+            internal readonly string FlowRevision;
+            internal string SelectedPath;
+            private readonly Dictionary<((BattleDiagnosticDefinitionKind Kind, int Id), BattleDiagnosticEventKind?), int> _uses = new();
+
+            internal Scope(int skillId, bool passive, string title, IReadOnlyList<string> owners,
+                IReadOnlyList<BattleScenarioCaseEntry> cases, string flowRevision)
+            {
+                SkillId = skillId;
+                Passive = passive;
+                Title = title;
+                Owners = owners;
+                Cases = cases;
+                FlowRevision = flowRevision;
+            }
+
+            internal void Register(Binding binding)
+            {
+                var key = (binding.Object, binding.Event);
+                _uses.TryGetValue(key, out var count);
+                _uses[key] = count + 1;
+            }
+
+            internal bool IsAmbiguous(Binding binding) =>
+                _uses.TryGetValue((binding.Object, binding.Event), out var count) && count > 1;
+
+            internal bool Matches(MobaSkillPreviewWindow.FocusedObservation current) =>
+                current != null && current.SkillId == SkillId && current.Passive == Passive;
+        }
+
+        internal static void Build(VisualElement panel, ExplainNode node, MobaExplainSelectionSection.Details details)
+        {
+            var scope = details.Acceptance;
+            var body = new VisualElement { name = "moba-step-acceptance", style = { marginTop = 6 } };
+            panel.Add(body);
+
+            void Render()
+            {
+                body.Clear();
+                var current = MobaSkillPreviewWindow.CurrentObservation;
+                if (!scope.Matches(current)) current = null;
+                var choices = scope.Cases.ToList();
+                var entry = choices.FirstOrDefault(item => item.Path == (scope.SelectedPath ?? current?.Case.Path)) ?? choices.FirstOrDefault();
+                if (current?.Case.Path != entry?.Path) current = null;
+                var report = Assess(details, entry, current);
+                body.Add(Text("2 · 用例预期", bold: true));
+                if (entry != null)
+                {
+                    var selector = new PopupField<BattleScenarioCaseEntry>(null, choices, choices.IndexOf(entry), FormatCase, FormatCase)
+                        { name = "moba-step-case" };
+                    selector.RegisterValueChangedCallback(change => { scope.SelectedPath = change.newValue.Path; Render(); });
+                    body.Add(selector);
+                    body.Add(new Button(() => MobaSkillPreviewWindow.OpenSkill(scope.SkillId, scope.Passive, scope.Title, casePath: entry.Path))
+                        { name = "moba-step-open-case", text = current == null ? "运行已保存用例" : "打开本次预览" });
+                }
+                body.Add(Text(report.ExpectationNote));
+                AddLines(body, report.Expectations);
+                body.Add(Text("3 · 本次观测", bold: true));
+                body.Add(Text(report.ObservationNote));
+                if (report.Version != null) body.Add(Text(report.Version));
+                foreach (var evidence in report.Evidence.Take(RowLimit))
+                {
+                    if (evidence.Jump && current != null)
+                        body.Add(new Button(() => current.OpenFrame(evidence.Frame))
+                        {
+                            name = "moba-step-evidence-frame", text = EvidenceText(evidence), style = { whiteSpace = WhiteSpace.Normal }
+                        });
+                    else body.Add(Text(EvidenceText(evidence)));
+                }
+                if (report.Evidence.Count > RowLimit) body.Add(Text($"另有 {report.Evidence.Count - RowLimit} 组观测，见战斗预览。"));
+                var copy = new Button { name = "moba-step-copy", text = "复制问题摘要" };
+                copy.clicked += () => { EditorGUIUtility.systemCopyBuffer = FormatSummary(node, details, entry, report); copy.text = "已复制问题摘要"; };
+                body.Add(copy);
+            }
+
+            body.RegisterCallback<AttachToPanelEvent>(_ => { MobaSkillPreviewWindow.ObservationChanged += Render; Render(); });
+            body.RegisterCallback<DetachFromPanelEvent>(_ => MobaSkillPreviewWindow.ObservationChanged -= Render);
+            Render();
+        }
+
+        internal sealed class Report
+        {
+            internal string ExpectationNote;
+            internal string ObservationNote;
+            internal string Version;
+            internal IReadOnlyList<string> Expectations = Array.Empty<string>();
+            internal readonly List<(int Frame, string Caption, bool Jump)> Evidence = new();
+        }
+
+        internal static Report Assess(MobaExplainSelectionSection.Details details, BattleScenarioCaseEntry entry,
+            MobaSkillPreviewWindow.FocusedObservation current)
+        {
+            var scope = details.Acceptance;
+            if (!scope.Matches(current) || entry == null || current.Case.Path != entry.Path) current = null;
+            var report = new Report();
+            var binding = details.Binding;
+            var overview = details.SkillOverview;
+            if (entry == null) report.ExpectationNote = "没有关联的已保存用例。";
+            else
+            {
+                try
+                {
+                    var assertions = current != null ? current.Capture.Scenario.Expectations as MobaBattleScenarioAssertions :
+                        Assertions.GetOrCreate(entry.Path, scenario => scenario.Expectations as MobaBattleScenarioAssertions);
+                    report.Expectations = (overview ? MobaSkillPreviewWindow.DescribeAssertions(assertions) :
+                        StepExpectations(assertions, binding)).ToArray();
+                    report.ExpectationNote = report.Expectations.Count == 0
+                        ? overview ? "此用例没有声明断言。" : "用例未声明此步骤的可对照断言；技能总览可看完整预期。"
+                        : overview ? "这是用例声明，不代表当前预览通过。"
+                        : binding?.Callback != null ? "用例声明了回调的触发事件，不等于断言此回调执行。"
+                        : "用例声明了相同对象和事件；它不是对这条规则的执行断言。";
+                }
+                catch (Exception error)
+                {
+                    report.ExpectationNote = "读取用例断言失败：" + error.Message;
+                }
+            }
+
+            report.Version = VersionText(scope.FlowRevision, current?.Capture.FlowRevision);
+            if (current == null) { report.ObservationNote = "所选用例未运行，或其观测已清空。"; return report; }
+            var capture = current.Capture;
+            var tail = $" · 独立用例校验：{current.Acceptance.Status}（不等同于预览观测）";
+            if (capture.Observations == null) { report.ObservationNote = "本次未采集诊断事件。" + tail; return report; }
+            var metrics = capture.Observations.Metrics;
+            if (capture.InputRejections.Count > 0 || metrics.EvictedCount != 0 || metrics.RejectedCount != 0)
+                tail += " · 有输入未执行或诊断样本丢失，缺少事件不代表未发生。";
+            var revisionMismatch = scope.FlowRevision != null && capture.FlowRevision != null && scope.FlowRevision != capture.FlowRevision;
+
+            if (overview)
+            {
+                report.ObservationNote = "技能级观测：未提供可靠施法来源的记录仅供查看，不归因到步骤。" + tail;
+                foreach (var evidence in MobaSkillPreviewWindow.DescribeEvidence(current))
+                    report.Evidence.Add((evidence.Frame, evidence.Caption, !revisionMismatch && evidence.Attributed));
+                if (report.Evidence.Count == 0) report.ObservationNote = "本次未观察到用例关注对象的事件。" + tail;
+                return report;
+            }
+
+            if (binding is not Binding check || check.Event == null)
+            {
+                report.ObservationNote = (binding?.Callback != null
+                    ? "本次对象采集不能证明此回调执行；对象生成、命中或结束不等于回调执行。"
+                    : "此步骤暂没有可直接对应的诊断事件，请看技能总览。") + tail;
+                return report;
+            }
+            if (revisionMismatch)
+            {
+                report.ObservationNote = "预览与解释的 Flow 修订不同；请刷新解释及预览后再对照步骤。" + tail;
+                return report;
+            }
+            var rows = SelectEvidence(scope, check, capture.Observations.Events, capture.Timeline.Frames.Count - 1).ToArray();
+            var ambiguous = scope.IsAmbiguous(check);
+            foreach (var group in rows.GroupBy(row => (Label: MobaExplainPreviewSection.EventLabel(row.Event), row.Attributed)))
+            {
+                var first = group.OrderBy(row => row.Event.Frame).ThenBy(row => row.Event.Sequence).First().Event;
+                var source = group.Key.Attributed ? $"同一施法来源 #{first.RootContextId}" : "无法归因";
+                if (ambiguous) source += "，多个步骤引用同一对象";
+                var count = group.Count();
+                var identity = first.SubjectObject.HasRuntimeId ? $" · 实例 #{first.SubjectObject.RuntimeId}" : "";
+                report.Evidence.Add((first.Frame, $"{group.Key.Label} #{first.ConfigId}{identity} · {source}" +
+                    (count > 1 ? $" · {count} 条，显示首条" : ""), group.Key.Attributed && !ambiguous));
+            }
+            report.ObservationNote = (rows.Length == 0 ? "本次未观察到匹配事件；不判失败。"
+                : report.Evidence.Any(item => item.Jump) ? "已观察到同一施法的对象事件；不证明这条规则执行。"
+                : "已观察到匹配事件，但无法归因到此步骤；仅供用例对照。") + tail;
+            return report;
+        }
+
+        internal static IEnumerable<(BattleDiagnosticEvent Event, bool Attributed)> SelectEvidence(Scope scope, Binding binding,
+            IReadOnlyList<BattleDiagnosticEvent> events, int maxFrame)
+        {
+            if (binding.Event is not BattleDiagnosticEventKind kind) yield break;
+            foreach (var row in MobaExplainPreviewSection.SelectRows(events, scope.SkillId, scope.Passive,
+                new HashSet<(BattleDiagnosticDefinitionKind Kind, int Id)> { binding.Object }, maxFrame))
+            {
+                if (row.Event.Kind != kind) continue;
+                if (kind == BattleDiagnosticEventKind.BuffAdded && row.Event.Payload.TryGetBuffLifecycle(out var lifecycle) &&
+                    lifecycle.Stage is BattleDiagnosticBuffLifecycleStage.Refreshed or BattleDiagnosticBuffLifecycleStage.StackChanged or
+                        BattleDiagnosticBuffLifecycleStage.Interval) continue;
+                yield return row;
+            }
+        }
+
+        private static IEnumerable<string> StepExpectations(MobaBattleScenarioAssertions assertions, Binding? binding)
+        {
+            if (assertions == null || binding is not Binding check || string.IsNullOrEmpty(check.Trace)) yield break;
+            foreach (var item in assertions.MustContain.Where(Matches)) yield return MobaSkillPreviewWindow.DescribeTraceExpectation(item, true);
+            foreach (var item in assertions.MustNotContain.Where(Matches)) yield return MobaSkillPreviewWindow.DescribeTraceExpectation(item, false);
+
+            bool Matches(MobaTraceAssertion item) => item.ConfigId == check.Object.Id && item.Kind == check.Trace;
+        }
+
+        private static string VersionText(string explanation, string observed) => explanation == null && observed == null ? null :
+            $"Flow 修订：解释 {MobaSkillFlowRevision.Short(explanation) ?? "未记录"} / 预览 {MobaSkillFlowRevision.Short(observed) ?? "未记录"}（只对照预施法与施法 Flow，不代表整体配置一致）";
+
+        internal static string FormatSummary(ExplainNode node, MobaExplainSelectionSection.Details details,
+            BattleScenarioCaseEntry entry, Report report)
+        {
+            var scope = details.Acceptance;
+            var source = details.RuleSource ?? node.Source;
+            var locator = source?.TableName != null ? $"{source.TableName} #{source.RowId}" : source?.FilePath;
+            var lines = new List<string>
+            {
+                "【MOBA 技能验收】",
+                $"英雄：{(scope.Owners.Count == 0 ? "未定位" : string.Join(" / ", scope.Owners))}",
+                $"{(scope.Passive ? "被动" : "技能")}：{scope.Title}（ID {scope.SkillId}）",
+                $"步骤：{details.Location}",
+                $"发布规则：{string.Join(" · ", new[] { details.Evidence, locator }.Where(value => !string.IsNullOrEmpty(value)).DefaultIfEmpty("未定位"))}",
+                $"用例：{(entry == null ? "无已保存用例" : FormatCase(entry))}",
+                $"预期：{report.ExpectationNote}"
+            };
+            lines.AddRange(report.Expectations.Take(RowLimit).Select(text => "- " + text));
+            if (report.Expectations.Count > RowLimit) lines.Add($"- 另有 {report.Expectations.Count - RowLimit} 条，见技能总览。");
+            lines.Add("观测：" + report.ObservationNote);
+            lines.AddRange(report.Evidence.Take(RowLimit).Select(item => "- " + EvidenceText(item)));
+            if (report.Evidence.Count > RowLimit) lines.Add($"- 另有 {report.Evidence.Count - RowLimit} 组，见战斗预览。");
+            lines.Add(report.Version ?? "版本范围：未记录 Flow 修订；不核对整体配置版本。");
+            return string.Join("\n", lines);
+        }
+
+        private static string FormatCase(BattleScenarioCaseEntry entry) => $"{entry.Label}（{entry.CaseId}）";
+
+        private static string EvidenceText((int Frame, string Caption, bool Jump) item) => $"第 {item.Frame} 帧 · {item.Caption}";
+
+        private static void AddLines(VisualElement body, IReadOnlyList<string> lines)
+        {
+            foreach (var line in lines.Take(RowLimit)) body.Add(Text("• " + line));
+            if (lines.Count <= RowLimit) return;
+            var more = new Foldout { text = $"另有 {lines.Count - RowLimit} 条预期", value = false };
+            foreach (var line in lines.Skip(RowLimit)) more.Add(Text("• " + line));
+            body.Add(more);
+        }
+
+        private static Label Text(string value, bool bold = false) => new(value)
+            { style = { whiteSpace = WhiteSpace.Normal, unityFontStyleAndWeight = bold ? FontStyle.Bold : FontStyle.Normal } };
+    }
+}

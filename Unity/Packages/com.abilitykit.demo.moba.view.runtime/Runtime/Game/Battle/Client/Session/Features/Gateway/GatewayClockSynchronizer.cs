@@ -120,7 +120,9 @@ namespace AbilityKit.Game.Flow
                             _estimate.RttSecondsEwma,
                             _estimate.Samples,
                             in sample,
-                            options.Alpha);
+                            options.Alpha,
+                            (double)clientSendTicks / Stopwatch.Frequency,
+                            (double)clientReceiveTicks / Stopwatch.Frequency);
                         failureCount = 0;
                         estimate = _estimate;
                     }

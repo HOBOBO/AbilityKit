@@ -21,6 +21,7 @@ using AbilityKit.GameplayTags;
 using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Modifiers;
 using MemoryPack;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -57,6 +58,44 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests : IDispos
             MobaSkillPipelineRollbackProvider.DefaultKey }) Assert.False(registry.TryGet(key, out _));
         _preparation = new MobaSkillLifecycleRollbackPreparation(_world, lifecycle.OwnerBlackboards);
         _frame = new FrameIndex(_bootstrapper.Context.LastFrame);
+    }
+
+    [Fact]
+    public void Lifecycle_capture_keeps_legacy_json_bytes_for_envelope_and_continuous_entries()
+    {
+        var buff = AddRetainedBuff(1, 2);
+        buff.Continuous.AdvanceElapsedRaw(123456789);
+        Assert.True(Get<MobaContinuousManager>().TryPause(buff.Continuous));
+
+        var payload = _preparation.Capture(_frame);
+        var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(payload);
+        Assert.Equal(EncodeLegacy(checkpoint), payload);
+
+        var continuousPayload = MobaSkillLifecycleCheckpointCodec.ReadSections(checkpoint)["continuous-local"];
+        var entries = MobaSkillLifecycleCheckpointCodec.Decode<MobaContinuousLocalCheckpoint[]>(continuousPayload);
+        var instances = Get<MobaContinuousManager>().GetAllContinuous();
+        Assert.Equal(instances.Count, entries.Length);
+        for (var index = 0; index < entries.Length; index++)
+        {
+            var runtime = Assert.IsAssignableFrom<MobaContinuousRuntimeBase>(instances[index]);
+            var entry = entries[index];
+            Assert.Equal(runtime.Config.Id, entry.Id);
+            Assert.Equal(runtime.Config.OwnerId, entry.OwnerId);
+            Assert.Equal((int)runtime.State, entry.State);
+            Assert.Equal(runtime.ElapsedRaw, entry.ElapsedRaw);
+            Assert.Equal(Get<MobaContinuousManager>().IsLocallyPausedByTags(runtime), entry.PausedByTags);
+            Assert.Equal(runtime is SkillPipelineContinuousRuntime ? null : JsonConvert.SerializeObject(runtime.Config), entry.Configuration);
+        }
+        Assert.Equal(EncodeLegacy(entries), continuousPayload);
+
+        static byte[] EncodeLegacy(object value) => Encoding.UTF8.GetBytes(JToken.FromObject(value,
+            JsonSerializer.Create(new JsonSerializerSettings
+            {
+                TypeNameHandling = TypeNameHandling.None,
+                MissingMemberHandling = MissingMemberHandling.Error,
+                MetadataPropertyHandling = MetadataPropertyHandling.Ignore,
+                MaxDepth = 64,
+            })).ToString(Formatting.None));
     }
 
     [Theory]
@@ -114,10 +153,21 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests : IDispos
     }
 
     [Theory]
-    [InlineData(1, 2, false)]
-    [InlineData(3, 4, true)]
-    public void Commit_rebuilds_ended_buff_with_exact_retains_timing_and_source_then_removes_new_buff(int target, int source, bool paused)
+    [InlineData(1, 2, false, false)]
+    [InlineData(3, 4, true, false)]
+    [InlineData(1, 2, false, true)]
+    [InlineData(3, 4, true, true)]
+    public void Commit_rebuilds_ended_buff_with_exact_retains_timing_and_source_then_removes_new_buff(
+        int target, int source, bool paused, bool throughProvider)
     {
+        var registry = MobaRollbackRegistryBuilder.Create(_world);
+        Assert.True(registry.TryGet(MobaSkillLifecycleRollbackProvider.DefaultKey, out var provider));
+        void Restore(byte[] payload)
+        {
+            if (throughProvider) provider.Import(_frame, payload);
+            else _preparation.Commit(_preparation.Prepare(_frame, payload));
+        }
+
         var baseline = _preparation.Capture(_frame);
         var buff = AddRetainedBuff(target, source);
         buff.Continuous.AdvanceElapsedRaw(123456789);
@@ -135,7 +185,7 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests : IDispos
         manager.OnActivated += _ => events.Add("activated");
         manager.OnUnregistered += (_, _) => events.Add("unregistered");
 
-        _preparation.Commit(_preparation.Prepare(_frame, checkpoint));
+        Restore(checkpoint);
         Assert.Equal(checkpoint, _preparation.Capture(_frame));
         var actor = Get<MobaActorRegistry>();
         Assert.True(actor.TryGet(target, out var entity));
@@ -145,9 +195,9 @@ public sealed partial class MobaSkillLifecycleRollbackPreparationTests : IDispos
         Assert.Equal(paused, rebuilt.Continuous.IsPaused);
         Assert.True(Get<MobaRuntimeContextService>().TryGetBuffReference(rebuilt, out _));
 
-        _preparation.Commit(_preparation.Prepare(_frame, checkpoint));
+        Restore(checkpoint);
         Assert.Equal(checkpoint, _preparation.Capture(_frame));
-        _preparation.Commit(_preparation.Prepare(_frame, baseline));
+        Restore(baseline);
         Assert.Equal(baseline, _preparation.Capture(_frame));
         Assert.Empty(events);
     }

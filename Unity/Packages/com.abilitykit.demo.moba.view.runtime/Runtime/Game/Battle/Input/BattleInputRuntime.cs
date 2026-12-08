@@ -95,6 +95,7 @@ namespace AbilityKit.Game.Flow
         internal BattleContext Context => _context;
         internal BattleLocalInputQueue LocalInputQueue { get; } = new BattleLocalInputQueue();
         internal bool UsesHostedStateSyncHud { get; private set; }
+        internal Func<PlayerInputCommand, PlayerId, WorldId, bool> StateSyncSubmission { get; set; }
 
         /// <summary>
         /// 本地状态同步宿主独占 HUD 消费；切换路由时不转交上一条路由积压的手势。
@@ -125,6 +126,7 @@ namespace AbilityKit.Game.Flow
             _actorResolver = null;
             _aimProjection = null;
             UsesHostedStateSyncHud = false;
+            StateSyncSubmission = null;
             ResetTransientState();
         }
 
@@ -214,6 +216,12 @@ namespace AbilityKit.Game.Flow
             }
 
             context.InputRecordWriter?.Append(in command);
+            if (context.Plan.UsesStateSyncAuthority && StateSyncSubmission != null)
+            {
+                var accepted = StateSyncSubmission(command, playerId, worldId);
+                context.BattleCapture?.RecordInputCommand(in command, accepted);
+                return accepted;
+            }
             context.BattleCapture?.RecordInputCommand(in command, true);
             context.Session.SubmitInput(new SubmitInputRequest(worldId, command));
             LocalInputQueue.Enqueue(new LocalPlayerInputEvent(

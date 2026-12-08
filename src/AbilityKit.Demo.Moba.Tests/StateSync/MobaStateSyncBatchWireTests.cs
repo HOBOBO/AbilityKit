@@ -9,6 +9,26 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed class MobaStateSyncBatchWireTests
 {
+    [Fact]
+    public void Admission_response_is_bounded_and_does_not_substitute_for_execution_terminal()
+    {
+        var response = new MobaStateSyncInputBatchResponse {
+            Admitted = true, RequestedTick = 20, AdmissionTick = 12, ServerTick = 11, Status = "queued" };
+        var bytes = MemoryPackSerializer.Serialize(response);
+        var decoded = MobaStateSyncInputBatchCodec.DecodeResponse(bytes);
+        Assert.True(decoded.Admitted);
+        Assert.Equal(20, decoded.RequestedTick);
+        Assert.Equal(12, decoded.AdmissionTick);
+        Assert.Equal(11, decoded.ServerTick);
+        Assert.ThrowsAny<Exception>(() => MobaStateSyncInputBatchCodec.DecodeResponse(bytes[..^1]));
+        Assert.ThrowsAny<Exception>(() => MobaStateSyncInputBatchCodec.DecodeResponse([.. bytes, 0]));
+        response.Status = new string('x', 129);
+        Assert.ThrowsAny<Exception>(() => MobaStateSyncInputBatchCodec.DecodeResponse(MemoryPackSerializer.Serialize(response)));
+        response.Status = "queued";
+        response.ServerTick = -1;
+        Assert.ThrowsAny<Exception>(() => MobaStateSyncInputBatchCodec.DecodeResponse(MemoryPackSerializer.Serialize(response)));
+    }
+
     private static MobaStateSyncInputBatchRequest Batch() => new() {
         SessionToken = "local", RoomId = "room", BattleId = "battle", WorldId = 1, PlayerId = 1,
         InputGeneration = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff"), ActorId = 1, EntityVersion = 2, RequestedTick = 10,

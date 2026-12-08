@@ -8,6 +8,11 @@ using AbilityKit.Protocol.Moba;
 namespace AbilityKit.Game.Flow
 {
     /// <summary>
+    /// 原输入账本内的不可重演原因；不携带或执行未经准入的玩法载荷。
+    /// </summary>
+    internal enum LocalStateSyncInputBarrier { None, UnsupportedCommand, PredictionPaused }
+
+    /// <summary>
     /// 原输入身份和目标 Tick；只支持已有方向移动和无附载 Press。
     /// </summary>
     internal readonly struct LocalStateSyncTickCommand
@@ -17,6 +22,7 @@ namespace AbilityKit.Game.Flow
         internal readonly SkillInputEvent? Press;
         internal readonly MobaActorIntent? Move;
         internal readonly bool HasFiniteDirection;
+        internal readonly LocalStateSyncInputBarrier Barrier;
 
         internal LocalStateSyncTickCommand(in SkillInputEvent press) : this(in press, press.EntityVersion) { }
 
@@ -28,6 +34,7 @@ namespace AbilityKit.Game.Flow
             Press = press;
             Move = null;
             HasFiniteDirection = false;
+            Barrier = LocalStateSyncInputBarrier.None;
         }
 
         internal LocalStateSyncTickCommand(int tick, long sequence, int entityVersion, float dx, float dz)
@@ -38,6 +45,18 @@ namespace AbilityKit.Game.Flow
             Move = MobaActorIntent.MoveDirection(dx, dz);
             Press = null;
             HasFiniteDirection = Math.Abs(dx) <= 1f && Math.Abs(dz) <= 1f;
+            Barrier = LocalStateSyncInputBarrier.None;
+        }
+
+        internal LocalStateSyncTickCommand(int tick, long sequence, int entityVersion, LocalStateSyncInputBarrier barrier)
+        {
+            Tick = tick;
+            Sequence = sequence;
+            EntityVersion = entityVersion;
+            Barrier = barrier;
+            Press = null;
+            Move = null;
+            HasFiniteDirection = false;
         }
     }
 
@@ -59,6 +78,15 @@ namespace AbilityKit.Game.Flow
         /// 返回命令值的副本，保持封存时的数组次序。
         /// </summary>
         public LocalStateSyncTickCommand this[int index] => _commands[index];
+        internal bool HasBarrier
+        {
+            get
+            {
+                foreach (var command in _commands)
+                    if (command.Barrier != LocalStateSyncInputBarrier.None) return true;
+                return false;
+            }
+        }
 
         private LocalStateSyncTickInputs(in LocalStateSyncCastScope scope, int tick, LocalStateSyncTickCommand[] commands)
         {
@@ -80,7 +108,12 @@ namespace AbilityKit.Game.Flow
                 if (command.Tick != tick || command.EntityVersion != scope.EntityVersion ||
                     previousSequence == long.MaxValue || command.Sequence <= 0 || command.Sequence != previousSequence + 1)
                     return false;
-                if (command.Press is { } press)
+                if (command.Barrier != LocalStateSyncInputBarrier.None)
+                {
+                    if (command.Barrier is not (LocalStateSyncInputBarrier.UnsupportedCommand or LocalStateSyncInputBarrier.PredictionPaused) ||
+                        command.Press.HasValue || command.Move.HasValue) return false;
+                }
+                else if (command.Press is { } press)
                 {
                     if (command.Move.HasValue || press.Phase != SkillInputPhase.Press || press.Slot <= 0 ||
                         press.OpCode != 0 || press.Payload != null ||

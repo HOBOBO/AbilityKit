@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.World.Abstractions;
@@ -13,6 +14,7 @@ using AbilityKit.Network.Room;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Demo.Moba.Share;
+using MobaOpCodes = AbilityKit.Protocol.Moba.MobaOpCodes;
 using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using AbilityKit.Protocol.Room;
 
@@ -30,6 +32,7 @@ namespace AbilityKit.Game.Battle
         public string PublicRoomId { get; set; } = string.Empty;
         public bool UseFrameSyncInput { get; set; }
         public int FrameSyncTickRate { get; set; } = 30;
+        internal MobaFrameInputTiming FrameInputTiming { get; set; }
         public bool UseFixedBaselineStateSync { get; set; }
         /// <summary>
         /// 仅在固定基线状态同步且双方已部署时启用，其余模式保留原入口。
@@ -56,8 +59,6 @@ namespace AbilityKit.Game.Battle
     /// </summary>
     public static class NetworkTransportOptionsFactory
     {
-        private const int FrameAlreadyProcessed = 3;
-        private const int FrameTooFarAhead = 4;
         private const int MaxFutureLeadFrames = 120;
 
         public static NetworkTransportOptions Create(NetworkTransportOptionsFactoryOptions options)
@@ -108,6 +109,12 @@ namespace AbilityKit.Game.Battle
                             .WithInputSerializer(
                             serializeSubmitInput: requestObj =>
                             {
+                                var moveOrder = 0UL;
+                                if (requestObj is OrderedMove move)
+                                {
+                                    moveOrder = move.Order;
+                                    requestObj = move.Input;
+                                }
                                 if (requestObj is not SequencedInput sequenced) return default;
                                 var req = sequenced.Request;
                                 var frameWire = new WireSubmitFrameInputReq(
@@ -117,13 +124,14 @@ namespace AbilityKit.Game.Battle
                                     req.Input.Frame.Value,
                                     req.Input.OpCode,
                                     req.Input.Payload ?? Array.Empty<byte>());
-                                return WireCustomBinary.Serialize(in frameWire);
+                                return WireCustomBinary.Serialize(in frameWire, moveOrder);
                             },
                             deserializeSubmitInputResponse: payload =>
                             {
                                 var frameWire = WireCustomBinary.DeserializeSubmitFrameInputRes(payload);
                                 var retryAtAuthoritativeFrame = !frameWire.Accepted &&
-                                    (frameWire.ReasonCode == FrameAlreadyProcessed || frameWire.ReasonCode == FrameTooFarAhead);
+                                    (frameWire.ReasonCode == MobaFrameInputSubmitStatus.FrameAlreadyProcessed ||
+                                        frameWire.ReasonCode == MobaFrameInputSubmitStatus.FrameTooFarAhead);
                                 return new NetworkSubmitInputResponse(
                                     frameWire.Accepted, frameWire.ServerFrame, frameWire.ReasonCode,
                                     retryAtAuthoritativeFrame, $"FrameInputReason({frameWire.ReasonCode})");
@@ -175,6 +183,17 @@ namespace AbilityKit.Game.Battle
                         .WithReliableEventCursor(getReliableEventEpoch, getReliableEventLastAcknowledgedSequence);
                 });
 
+            if (useFrameSyncInput)
+            {
+                BindMovementOrdering(transportOptions);
+                if (options.FrameInputTiming is { } timing)
+                    transportOptions.ObserveSubmitInputAttempt = (request, attempt) =>
+                    {
+                        var unpacked = request is OrderedMove move ? move.Input : request;
+                        if (unpacked is SequencedInput input)
+                            timing.Observe(input.Request.Input.Frame.Value, attempt);
+                    };
+            }
             if (useFrameSyncInput && options.FrameSyncTickRate > 0)
             {
                 var tickRate = options.FrameSyncTickRate;
@@ -184,10 +203,75 @@ namespace AbilityKit.Game.Battle
             return transportOptions;
         }
 
+        private static int _moveSequence;
+
+        private sealed class MovementLane
+        {
+            public int OriginFrame;
+            public byte[] Direction;
+            public ulong Intent;
+        }
+
+        private sealed class OrderedMove
+        {
+            public readonly SequencedInput Input;
+            public readonly MovementLane Lane;
+            public readonly ulong Order;
+            public readonly ulong Intent;
+
+            public OrderedMove(SequencedInput input, MovementLane lane, ulong order, ulong intent)
+            {
+                Input = input;
+                Lane = lane;
+                Order = order;
+                Intent = intent;
+            }
+        }
+
+        /// <summary>
+        /// 连续方向输入的重投保留签发顺序。同方向心跳不取消重投；后续方向或停步会使旧意图失效。
+        /// </summary>
+        private static void BindMovementOrdering(NetworkTransportOptions options)
+        {
+            var lanes = new Dictionary<(WorldId, PlayerId), MovementLane>();
+            var prepare = options.PrepareSubmitInput;
+            var rewrite = options.RewriteSubmitInputFrame;
+            options.PrepareSubmitInput = request =>
+            {
+                var prepared = prepare(request);
+                if (prepared is not SequencedInput input || input.Request.Input.OpCode != MobaOpCodes.Input.Move)
+                    return prepared;
+                var command = input.Request.Input;
+                var key = (input.Request.WorldId, command.Player);
+                lock (lanes)
+                {
+                    if (!lanes.TryGetValue(key, out var lane))
+                        lanes.Add(key, lane = new MovementLane());
+                    lane.OriginFrame = Math.Max(lane.OriginFrame, command.Frame.Value);
+                    var order = ((ulong)(uint)lane.OriginFrame << 32) | unchecked((uint)Interlocked.Increment(ref _moveSequence));
+                    var direction = command.Payload ?? Array.Empty<byte>();
+                    if (lane.Direction == null || !direction.AsSpan().SequenceEqual(lane.Direction))
+                    {
+                        lane.Direction = (byte[])direction.Clone();
+                        lane.Intent = order;
+                    }
+                    return new OrderedMove(input, lane, order, lane.Intent);
+                }
+            };
+            options.CanRetrySubmitInput = request =>
+            {
+                if (request is not OrderedMove move) return true;
+                lock (lanes) return move.Lane.Intent == move.Intent;
+            };
+            options.RewriteSubmitInputFrame = (request, frame) => request is OrderedMove move
+                ? new OrderedMove((SequencedInput)rewrite(move.Input, frame), move.Lane, move.Order, move.Intent)
+                : rewrite(request, frame);
+        }
+
         private static int ResolveFrameSyncRetryLead(int reasonCode, TimeSpan roundTrip, int tickRate, int baseLead)
         {
             var minimum = Math.Max(1, Math.Min(baseLead, MaxFutureLeadFrames));
-            if (reasonCode != FrameAlreadyProcessed) return minimum;
+            if (reasonCode != MobaFrameInputSubmitStatus.FrameAlreadyProcessed) return minimum;
 
             /*
              * 服务端帧号在第一次请求到达时采样。第一次回程加第二次去程近似一个往返；

@@ -713,6 +713,18 @@ internal sealed class MobaSmokeClient : IDisposable
     private string _syncTemplateId = string.Empty;
     private long _nextCommandSequence;
     internal long LastCommandSequence => Interlocked.Read(ref _nextCommandSequence);
+    internal async Task<(double Rtt, double Received)> SamplePredictionRoundTripAsync(CancellationToken token)
+    {
+        var sent = System.Diagnostics.Stopwatch.GetTimestamp();
+        var request = new AbilityKit.Protocol.Moba.GatewayTimeSync.WireTimeSyncReq(sent);
+        var bytes = AbilityKit.Protocol.Moba.GatewayTimeSync.WireTimeSyncBinary.Serialize(in request);
+        var response = await _network.SendAsync(_requests, AbilityKit.Protocol.Moba.GatewayTimeSync.OpCodes.TimeSync, bytes, token);
+        var received = System.Diagnostics.Stopwatch.GetTimestamp();
+        var value = AbilityKit.Protocol.Moba.GatewayTimeSync.WireTimeSyncBinary.DeserializeTimeSyncRes(response);
+        if (value.ClientSendTicks != sent) throw new InvalidOperationException("Time sample identity mismatch.");
+        return ((double)(received - sent) / System.Diagnostics.Stopwatch.Frequency,
+            (double)received / System.Diagnostics.Stopwatch.Frequency);
+    }
     internal Guid StateInputGeneration { get; private set; }
     private ulong _stateWorldId;
     private uint _statePlayerId;
@@ -916,13 +928,13 @@ internal sealed class MobaSmokeClient : IDisposable
     }
 
     internal Task<WireSubmitBattleInputRes> SubmitScopedInputAsync(string battleId, ulong worldId, uint playerId,
-        Guid inputGeneration, ulong sequence, int opCode, byte[] payload, CancellationToken token) =>
+        Guid inputGeneration, ulong sequence, int frame, int opCode, byte[] payload, CancellationToken token) =>
         SendAsync<WireSubmitScopedStateSyncInputReq, WireSubmitBattleInputRes>(RoomGatewayOpCodes.SubmitScopedStateSyncInput,
             new WireSubmitScopedStateSyncInputReq
             {
                 InputGeneration = inputGeneration,
                 Input = new WireSubmitBattleInputReq { SessionToken = _sessionToken, BattleId = battleId, WorldId = worldId,
-                    PlayerId = playerId, Frame = 0, InputOpCode = opCode, Payload = payload, CommandSequence = sequence }
+                    PlayerId = playerId, Frame = frame, InputOpCode = opCode, Payload = payload, CommandSequence = sequence }
             }, token);
 
     internal bool TryReadSnapshot(out WireStateSyncSnapshotPush snapshot) => _snapshots.Reader.TryRead(out snapshot);
@@ -1080,7 +1092,7 @@ internal sealed class MobaSmokeClient : IDisposable
     {
         if (StateInputGeneration != Guid.Empty)
             return SubmitScopedInputAsync(battleId, worldId, playerId, StateInputGeneration,
-                unchecked((ulong)Interlocked.Increment(ref _nextCommandSequence)), inputOpCode, payload, cancellationToken);
+                unchecked((ulong)Interlocked.Increment(ref _nextCommandSequence)), frame, inputOpCode, payload, cancellationToken);
         return SendAsync<WireSubmitBattleInputReq, WireSubmitBattleInputRes>(
             RoomGatewayOpCodes.SubmitBattleInput,
             new WireSubmitBattleInputReq

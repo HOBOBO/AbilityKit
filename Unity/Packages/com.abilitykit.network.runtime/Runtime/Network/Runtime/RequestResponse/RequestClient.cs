@@ -53,6 +53,13 @@ namespace AbilityKit.Network.Runtime
         /// 向连接发送时不持有请求表锁；在释放前已经开始发送的请求不尝试撤回。
         /// </remarks>
         public Task<ArraySegment<byte>> SendRequestAsync(uint opCode, ArraySegment<byte> payload, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+            => SendRequestAsync(opCode, payload, timeout, cancellationToken, null);
+
+        /// <summary>
+        /// 可选地记录成功解码的响应即将完成请求时的单调时间戳。采样回调在接收端执行，不应阻塞或抛错。
+        /// </summary>
+        public Task<ArraySegment<byte>> SendRequestAsync(uint opCode, ArraySegment<byte> payload, TimeSpan? timeout,
+            CancellationToken cancellationToken, Action<long>? onResponseReady)
         {
             uint seq;
             PendingRequest pending;
@@ -63,7 +70,7 @@ namespace AbilityKit.Network.Runtime
 
                 seq = unchecked(++_nextSeq);
                 if (seq == 0) seq = unchecked(++_nextSeq);
-                pending = new PendingRequest(opCode);
+                pending = new PendingRequest(opCode, onResponseReady);
                 if (!_pending.TryAdd(seq, pending))
                     throw new InvalidOperationException($"Duplicate request seq: {seq}");
             }
@@ -152,7 +159,9 @@ namespace AbilityKit.Network.Runtime
 
             try
             {
-                pending.Completion.TrySetResult(_responseCodec.Decode(opCode, seq, Copy(payload)));
+                var response = _responseCodec.Decode(opCode, seq, Copy(payload));
+                pending.OnResponseReady?.Invoke(System.Diagnostics.Stopwatch.GetTimestamp());
+                pending.Completion.TrySetResult(response);
             }
             catch (Exception ex)
             {
@@ -248,15 +257,17 @@ namespace AbilityKit.Network.Runtime
 
         private sealed class PendingRequest
         {
-            public PendingRequest(uint opCode)
+            public PendingRequest(uint opCode, Action<long>? onResponseReady)
             {
                 OpCode = opCode;
+                OnResponseReady = onResponseReady;
                 Completion = new TaskCompletionSource<ArraySegment<byte>>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
             }
 
             public uint OpCode { get; }
             public TaskCompletionSource<ArraySegment<byte>> Completion { get; }
+            public Action<long>? OnResponseReady { get; }
         }
     }
 }

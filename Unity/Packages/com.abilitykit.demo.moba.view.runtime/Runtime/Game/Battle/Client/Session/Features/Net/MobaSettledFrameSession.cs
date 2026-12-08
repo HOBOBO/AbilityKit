@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Game.Battle;
 using AbilityKit.Network.Battle;
+using FrameOpCodes = AbilityKit.Protocol.Moba.Generated.GatewayFrameSync.OpCodes;
 using AbilityKit.Protocol.Moba.SettledFrames;
 
 namespace AbilityKit.Game.Flow
@@ -17,7 +20,7 @@ namespace AbilityKit.Game.Flow
         private const int CatchUpPageFrames = 128;
         private const int MaxQueuedPushes = 4096;
         private readonly object _gate = new object();
-        private readonly Queue<WireSettledFrame> _pushes = new Queue<WireSettledFrame>();
+        private readonly Queue<(WireSettledFrame frame, long arrived)> _pushes = new Queue<(WireSettledFrame frame, long arrived)>();
         private readonly WireSettledSubscribeRequest _request;
         private readonly int _tickRate;
         private readonly int _inputDelayFrames;
@@ -45,6 +48,7 @@ namespace AbilityKit.Game.Flow
         }
 
         internal MobaSettledFrameReceiver Receiver { get; private set; }
+        internal MobaFrameInputTiming InputTiming { get; } = new MobaFrameInputTiming();
         internal ulong WorldId => _request.WorldId;
         internal int RecoveryTarget { get; private set; }
         internal int CatchUpPayloadCount { get; private set; }
@@ -57,6 +61,15 @@ namespace AbilityKit.Game.Flow
         internal bool CanAdvance => !_disposed && Fault == null && IsConnected &&
             Receiver?.HasCheckpoint == true;
         internal bool CanSubmit => !_request.Spectator && CanAdvance && Receiver.LastConsumedFrame >= RecoveryTarget;
+
+        internal int ResolveInputTargetFrame(int baseline, int observedFrame, NetworkConditionController condition)
+        {
+            var middleware = condition?.Middleware;
+            var outbound = middleware?.GetConfiguredProfile(inbound: false, opCode: FrameOpCodes.SubmitFrameInput) ?? default;
+            var inbound = middleware?.GetConfiguredProfile(inbound: true, opCode: SettledFrameProtocol.FramePushed) ?? default;
+            return InputTiming.ResolveTarget(baseline, observedFrame, Receiver?.MaxReceivedFrame ?? 0,
+                _tickRate, Stopwatch.GetTimestamp(), outbound, inbound);
+        }
 
         internal async Task BindSpectatorAsync(INetworkClient client, CancellationToken cancellationToken)
         {
@@ -112,6 +125,7 @@ namespace AbilityKit.Game.Flow
                     throw new InvalidOperationException("Invalid settled subscription for the current battle world.");
 
                 Receiver ??= new MobaSettledFrameReceiver(subscription);
+                InputTiming.ResetAnchor();
                 _identity = identity;
                 RecoveryTarget = subscription.LastSettledFrame;
                 CatchUpStarted = false;
@@ -123,6 +137,7 @@ namespace AbilityKit.Game.Flow
         private void OnPush(uint opCode, ArraySegment<byte> payload)
         {
             if (opCode != SettledFrameProtocol.FramePushed) return;
+            var arrived = Stopwatch.GetTimestamp();
             lock (_gate)
             {
                 if (_disposed || Fault != null) return;
@@ -130,7 +145,7 @@ namespace AbilityKit.Game.Flow
                 {
                     if (_pushes.Count >= MaxQueuedPushes)
                         throw new InvalidOperationException("Settled push queue capacity exceeded.");
-                    _pushes.Enqueue(SettledFrameProtocol.Decode<WireSettledFrame>(payload));
+                    _pushes.Enqueue((SettledFrameProtocol.Decode<WireSettledFrame>(payload), arrived));
                 }
                 catch (Exception exception) { SetFault(exception); }
             }
@@ -171,7 +186,14 @@ namespace AbilityKit.Game.Flow
                         CatchUpFrameCount += response.Frames.Length;
                     }
 
-                    while (_pushes.Count != 0) Receiver.Receive(_pushes.Dequeue());
+                    while (_pushes.Count != 0)
+                    {
+                        var (frame, arrived) = _pushes.Dequeue();
+                        var previousMax = Receiver.MaxReceivedFrame;
+                        Receiver.Receive(frame);
+                        if (Receiver.MaxReceivedFrame > previousMax)
+                            InputTiming.ObserveLiveSettlement(frame.Frame, arrived);
+                    }
                     if (_fetch != null) return;
 
                     var consumed = Receiver.LastConsumedFrame;

@@ -37,6 +37,23 @@ public sealed class SubmitFrameInputHandlerTests
     };
 
     [Fact]
+    public void Movement_order_extension_keeps_legacy_request_readable()
+    {
+        byte[] move = [1, 2, 3];
+        var request = new WireSubmitFrameInputReq(100, 200, 1, 17, 3003, move);
+        var legacy = WireCustomBinary.Serialize(in request);
+        var ordered = WireCustomBinary.Serialize(in request, 0x1100000001UL);
+
+        Assert.Equal(legacy.ToArray(), ordered.AsSpan(0, legacy.Count).ToArray());
+        Assert.Equal(move, WireCustomBinary.DeserializeSubmitFrameInputReq(ordered).InputPayload);
+        Assert.Equal(move, WireCustomBinary.DeserializeSubmitFrameInputReq(legacy.AsSpan(), out var noOrder).InputPayload);
+        Assert.Equal(0UL, noOrder);
+        Assert.Equal(move, WireCustomBinary.DeserializeSubmitFrameInputReq(ordered.AsSpan(), out var order).InputPayload);
+        Assert.Equal(0x1100000001UL, order);
+        Assert.Throws<FormatException>(() => WireCustomBinary.DeserializeSubmitFrameInputReq(ordered.AsSpan(0, ordered.Count - 1), out _));
+    }
+
+    [Fact]
     public void IsValidRequest_accepts_valid_frame_input()
     {
         var request = new WireSubmitFrameInputReq(100, 200, 1, 0, 10, new byte[4]);

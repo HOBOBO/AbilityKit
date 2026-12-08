@@ -56,13 +56,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             summary.Children.AddRange(ObjectGroups.Where(group => groups.ContainsKey(group.Table)).Select(group => groups[group.Table]));
             root.Children.Insert(0, summary);
             if (cases.Count > 0) MobaExplainPreviewSection.Attach(root, skillId, passive, cases, cards.Keys
-                .Select(key => (Kind: key.Table switch
-                {
-                    Buffs => BattleDiagnosticDefinitionKind.Buff,
-                    Areas => BattleDiagnosticDefinitionKind.Area,
-                    Projectiles => BattleDiagnosticDefinitionKind.Projectile,
-                    _ => BattleDiagnosticDefinitionKind.Unknown
-                }, key.Id))
+                .Select(key => (Kind: DiagnosticDefinition(key.Table), key.Id))
                 .Where(key => key.Kind != BattleDiagnosticDefinitionKind.Unknown));
             return longest.Text;
 
@@ -205,6 +199,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var value = argument.Value<double>("ConstValue");
             return value > 0 && value < int.MaxValue && value == Math.Truncate(value) ? (int)value : 0;
         }
+
+        private static BattleDiagnosticDefinitionKind DiagnosticDefinition(string table) => table switch
+        {
+            Buffs => BattleDiagnosticDefinitionKind.Buff,
+            Areas => BattleDiagnosticDefinitionKind.Area,
+            Projectiles => BattleDiagnosticDefinitionKind.Projectile,
+            _ => BattleDiagnosticDefinitionKind.Unknown
+        };
 
         private static string Join(string prefix, string piece) => prefix.Length == 0 ? piece : prefix + " → " + piece;
     }

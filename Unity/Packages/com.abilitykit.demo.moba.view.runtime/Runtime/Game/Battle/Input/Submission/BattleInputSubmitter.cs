@@ -42,7 +42,10 @@ namespace AbilityKit.Game.Flow
             var observedFrame = SessionSimRuntimeTuning.ResolveInputObservedFrame(
                 context.LastFrame, confirmedFrame, predictedFrame, in plan,
                 context.SettledFrames?.Receiver?.MaxReceivedFrame ?? 0);
-            return SessionSimRuntimeTuning.ResolveInputSubmitFrame(observedFrame, in plan);
+            var baseline = SessionSimRuntimeTuning.ResolveInputSubmitFrame(observedFrame, in plan);
+            return plan.UsesSettledFrames && context.SettledFrames is { } settled
+                ? settled.ResolveInputTargetFrame(baseline, observedFrame, context.NetworkCondition)
+                : baseline;
         }
     }
 }

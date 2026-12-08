@@ -38,13 +38,17 @@ namespace AbilityKit.Game.Flow
         public readonly double ClockOffsetSecondsEwma;
         public readonly double RttSecondsEwma;
         public readonly int Samples;
+        public readonly double SampleStartedSeconds, SampleReceivedSeconds;
 
-        public GatewayTimeSyncEwma(bool hasClockSync, double clockOffsetSecondsEwma, double rttSecondsEwma, int samples)
+        public GatewayTimeSyncEwma(bool hasClockSync, double clockOffsetSecondsEwma, double rttSecondsEwma, int samples,
+            double sampleStartedSeconds = double.NaN, double sampleReceivedSeconds = double.NaN)
         {
             HasClockSync = hasClockSync;
             ClockOffsetSecondsEwma = clockOffsetSecondsEwma;
             RttSecondsEwma = rttSecondsEwma;
             Samples = samples;
+            SampleStartedSeconds = sampleStartedSeconds;
+            SampleReceivedSeconds = sampleReceivedSeconds;
         }
     }
 
@@ -98,7 +102,7 @@ namespace AbilityKit.Game.Flow
             double currentRttSecondsEwma,
             int currentSamples,
             in GatewayTimeSyncSample sample,
-            double alpha)
+            double alpha, double sampleStartedSeconds = double.NaN, double sampleReceivedSeconds = double.NaN)
         {
             var current = new ClockSynchronizationEstimate(
                 hasClockSync,
@@ -116,7 +120,7 @@ namespace AbilityKit.Game.Flow
                 estimate.HasSample,
                 estimate.LocalMinusServerOffsetSeconds,
                 estimate.RoundTripSeconds,
-                estimate.SampleCount);
+                estimate.SampleCount, sampleStartedSeconds, sampleReceivedSeconds);
         }
     }
 }

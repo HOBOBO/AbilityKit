@@ -16,6 +16,7 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
 
     // 按帧索引分组。
     private readonly Dictionary<int, List<FrameInputItem>> _inputsByFrame = new();
+    private readonly Dictionary<uint, ulong> _committedMoveOrders = new();
 
     private IDisposable? _timer;
 
@@ -96,6 +97,7 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
         _timer?.Dispose();
         _timer = null;
         _inputsByFrame.Clear();
+        _committedMoveOrders.Clear();
         _inputHistory.Clear();
         _fullRecording.Clear();
         _settledHistory = null;
@@ -140,6 +142,7 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
             if (_initialCheckpoint != null || checkpoint != null)
             {
                 _inputsByFrame.Clear();
+                _committedMoveOrders.Clear();
                 _inputHistory.Clear();
                 _fullRecording.Clear();
                 _totalInputCount = 0;
@@ -249,6 +252,10 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
         {
             return Task.FromResult(new FrameInputSubmitResult(false, _frame, reason));
         }
+
+        if (input.MoveOrder != 0 && _committedMoveOrders.TryGetValue(input.PlayerId, out var committedOrder) &&
+            input.MoveOrder <= committedOrder)
+            return Task.FromResult(new FrameInputSubmitResult(false, _frame, FrameInputSubmitReason.SupersededMovement));
 
         if (!_inputsByFrame.TryGetValue(frame, out var list))
         {
@@ -535,6 +542,7 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
         _settledObservers.Clear();
         _settledHistory = null;
         _inputsByFrame.Clear();
+        _committedMoveOrders.Clear();
         _inputHistory.Clear();
         _fullRecording.Clear();
         _worldId = 0UL;
@@ -636,6 +644,39 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
         return true;
     }
 
+    /// <summary>
+    /// 在权威执行前撤下被同帧或更早结算帧覆盖的移动。较晚帧的意图不能反向抹除较早帧的正常移动。
+    /// </summary>
+    internal static void RetireSupersededMoves(List<FrameInputItem> inputs, Dictionary<uint, ulong> committedOrders)
+    {
+        for (var index = inputs.Count - 1; index >= 0; index--)
+        {
+            var input = inputs[index];
+            if (input.MoveOrder == 0) continue;
+            if (committedOrders.TryGetValue(input.PlayerId, out var committedOrder) && input.MoveOrder <= committedOrder)
+            {
+                inputs.RemoveAt(index);
+                continue;
+            }
+
+            var superseded = false;
+            for (var earlier = 0; earlier < index; earlier++)
+            {
+                var other = inputs[earlier];
+                if (other.PlayerId != input.PlayerId || other.MoveOrder <= input.MoveOrder) continue;
+                superseded = true;
+                break;
+            }
+
+            if (superseded) inputs.RemoveAt(index);
+            else
+            {
+                committedOrders[input.PlayerId] = input.MoveOrder;
+                inputs[index] = input with { MoveOrder = 0 };
+            }
+        }
+    }
+
     private async Task OnTickAsync()
     {
         if (!_initialized || _settledHistory?.FaultFrame != null) return;
@@ -676,6 +717,7 @@ public sealed class BattleFrameSyncGrain : Grain, IBattleFrameSyncGrain
             if (_settledHistory is { } settledHistory)
             {
                 _inputsByFrame.Remove(cur);
+                RetireSupersededMoves(inputs, _committedMoveOrders);
                 if (!await CommitSettledTickAsync(settledHistory, cur, inputs)) return;
                 continue;
             }

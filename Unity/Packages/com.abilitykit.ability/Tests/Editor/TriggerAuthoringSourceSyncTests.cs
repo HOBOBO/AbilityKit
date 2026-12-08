@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using AbilityKit.Ability.Config.Authoring;
+using AbilityKit.Ability.Editor.Inspectors;
 using AbilityKit.Ability.Editor.Utilities;
 using NUnit.Framework;
 using UnityEditor;
@@ -29,6 +30,62 @@ namespace AbilityKit.Ability.Editor.Tests
             if (_asset != null) UnityEngine.Object.DestroyImmediate(_asset);
             if (!string.IsNullOrEmpty(_temporaryDirectory) && Directory.Exists(_temporaryDirectory))
                 Directory.Delete(_temporaryDirectory, true);
+        }
+
+        [Test]
+        public void ToolbarSourceSnapshot_ReusesSourceHashButExportChecksCurrentFile()
+        {
+            var path = GetSourcePath();
+            Assert.That(TriggerAuthoringSourceSync.Export(_asset, path).Success, Is.True);
+            var snapshot = TriggerAuthoringSourceSync.ReadSourceSnapshot(path);
+
+            _asset.Module.DisplayName = "Editor change";
+            File.WriteAllText(path, "invalid json");
+
+            var cached = TriggerAuthoringSourceSync.InspectWithSourceSnapshot(_asset, snapshot);
+            Assert.That(cached.State, Is.EqualTo(TriggerAuthoringSyncState.AssetChanged));
+            Assert.That(cached.SourceHash, Is.EqualTo(snapshot.Hash));
+            var live = TriggerAuthoringSourceSync.Inspect(_asset, path);
+            Assert.That(live.State, Is.EqualTo(TriggerAuthoringSyncState.InvalidSource));
+            Assert.That(live.AssetHash, Is.EqualTo(cached.AssetHash));
+            Assert.That(TriggerAuthoringSourceSync.Export(_asset, path).Success, Is.False);
+            Assert.That(File.ReadAllText(path), Is.EqualTo("invalid json"));
+        }
+
+        [Test]
+        public void ModuleFieldEdit_SkipsNoOpAndPreservesUndoAndRedo()
+        {
+            using var drawer = new TriggerAuthoringModuleDrawer(_asset);
+            var originalName = _asset.Module.DisplayName;
+            var originalDirtyCount = EditorUtility.GetDirtyCount(_asset);
+            Assert.That(drawer.TryEditField(originalName, originalName, out _), Is.False);
+            Assert.That(drawer.TryEditField(null, string.Empty, out _), Is.False);
+            Assert.That(EditorUtility.GetDirtyCount(_asset), Is.EqualTo(originalDirtyCount));
+
+            Undo.IncrementCurrentGroup();
+            Assert.That(drawer.TryEditField(originalName, "Updated name", out var nextName), Is.True);
+            _asset.Module.DisplayName = nextName;
+            Undo.FlushUndoRecordObjects();
+            Undo.PerformUndo();
+            Assert.That(_asset.Module.DisplayName, Is.EqualTo(originalName));
+            Undo.PerformRedo();
+            Assert.That(_asset.Module.DisplayName, Is.EqualTo("Updated name"));
+        }
+
+        [Test]
+        public void ModuleDiagnostics_UsesContentAndNavigationTargetForCacheEquivalence()
+        {
+            const string code = "TRG123";
+            const string path = "module.triggers[0].actions";
+            const string message = "missing action";
+            const TriggerAuthoringDiagnosticSeverity severity = TriggerAuthoringDiagnosticSeverity.Error;
+            var previous = new[] { new TriggerAuthoringDiagnostic(code, severity, path, message) };
+            Assert.That(TriggerAuthoringModuleDrawer.HaveSameDiagnostics(previous,
+                new[] { new TriggerAuthoringDiagnostic(code, severity, path, message) }), Is.True);
+            Assert.That(TriggerAuthoringModuleDrawer.HaveSameDiagnostics(previous,
+                new[] { new TriggerAuthoringDiagnostic(code, severity, path, message, expandedNodePath: true) }), Is.False);
+            Assert.That(TriggerAuthoringModuleDrawer.HaveSameDiagnostics(previous,
+                new[] { new TriggerAuthoringDiagnostic(code, severity, path, "different detail") }), Is.False);
         }
 
         [Test]

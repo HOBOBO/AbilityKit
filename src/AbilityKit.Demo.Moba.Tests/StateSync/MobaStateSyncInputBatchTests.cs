@@ -19,6 +19,170 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed partial class MobaStateSyncBattleWorldCandidateTests
 {
+    [Fact]
+    public void Clock_pause_accepts_only_valid_terminal_without_constructing_candidate_or_losing_unconfirmed_inputs()
+    {
+        var scope = BatchScope();
+        var created = 0;
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => { created++; return new BatchWorldProbe(); });
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
+        Assert.True(session.Advance(11, BatchPress(11, 1)));
+        Assert.True(session.Advance(12, BatchPress(12, 2)));
+        var stamp = new LocalStateSyncCastStamp(in scope, 11, 2);
+        var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, 11, 11);
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, session.Adopt(in anchor,
+            new LocalStateSyncCastTerminalProof(in stamp, 1), allowPrediction: false));
+        Assert.Equal(LocalStateSyncCastRecoveryFailure.PredictionPaused, session.LastRecoveryFailure);
+        Assert.False(session.HasPrediction);
+        Assert.Equal(1, session.PendingCount);
+        Assert.Equal(1, session.TerminalThrough);
+        Assert.Equal(1, created);
+        stamp = new LocalStateSyncCastStamp(in scope, 11, 3);
+        anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, 11, 11);
+        Assert.Equal(LocalStateSyncCastResult.Published, session.Adopt(in anchor,
+            new LocalStateSyncCastTerminalProof(in stamp, 1)));
+        Assert.Equal(2, created);
+        Assert.Equal(2, Assert.Single(Assert.Single(session.LastReplay).Commands).Sequence);
+    }
+
+    [Fact]
+    public void Authority_barrier_uses_original_ledger_and_never_dispatches_unknown_or_partial_batch()
+    {
+        var scope = BatchScope();
+        var worlds = new List<BatchWorldProbe>();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () =>
+        {
+            var world = new BatchWorldProbe(); worlds.Add(world); return world;
+        }, movementEnabled: true);
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
+        Assert.True(session.AdvanceBatch(in scope, 11, [new(11, 1, 1, 1, 0),
+            new(11, 2, 1, LocalStateSyncInputBarrier.UnsupportedCommand)]));
+        Assert.False(session.HasPrediction);
+        Assert.True(session.HasInputBarrier);
+        Assert.Equal(2, session.PendingCount);
+        Assert.Empty(worlds[0].Steps);
+        Assert.True(session.Advance(12, BatchPress(12, 3)));
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Adopt(11, 2, 1));
+        Assert.Equal(LocalStateSyncCastRecoveryFailure.InputBarrier, session.LastRecoveryFailure);
+        Assert.Equal(2, session.PendingCount);
+        Assert.Single(worlds);
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Adopt(11, 3, 4));
+        Assert.Equal(1, session.TerminalThrough);
+        Assert.Equal(LocalStateSyncCastResult.Published, Adopt(11, 4, 2));
+        Assert.False(session.HasInputBarrier);
+        Assert.Equal(1, session.PendingCount);
+        Assert.Equal(3, Assert.Single(Assert.Single(worlds[1].Steps)).Sequence);
+
+        LocalStateSyncCastResult Adopt(int tick, long revision, long through)
+        {
+            var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
+            var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, tick, tick);
+            return session.Adopt(in anchor, new LocalStateSyncCastTerminalProof(in stamp, through));
+        }
+    }
+
+    [Fact]
+    public void Paused_authority_inputs_do_not_advance_candidate_clock_or_fabricate_replay_history()
+    {
+        var scope = BatchScope();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe(), movementEnabled: true);
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 100, 1));
+        Assert.True(session.RecordAuthorityInputs(in scope, 101, [new(101, 1, 1, 1, 0)]));
+        Assert.Equal(100, session.ClockTick);
+        Assert.Equal(0, session.RetainedTickCount);
+        Assert.True(session.HasInputBarrier);
+        Assert.False(session.HasPrediction);
+        Assert.True(session.RecordAuthorityInputs(in scope, 101, [new(101, 2, 1, LocalStateSyncInputBarrier.UnsupportedCommand)]));
+        Assert.Equal(2, session.LastInputSequence);
+        var stamp = new LocalStateSyncCastStamp(in scope, 101, 2);
+        var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, 101, 101);
+        Assert.Equal(LocalStateSyncCastResult.Published, session.Adopt(in anchor, new LocalStateSyncCastTerminalProof(in stamp, 2)));
+        Assert.Equal(0, session.PendingCount);
+        Assert.Equal(101, session.ClockTick);
+        Assert.Empty(session.LastReplay);
+    }
+
+    [Fact]
+    public void Authority_barriers_share_capacity_and_rejection_does_not_consume_sequence()
+    {
+        var scope = BatchScope();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe());
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 1, 1));
+        for (var batch = 0; batch < 8; batch++)
+            Assert.True(session.RecordAuthorityInputs(in scope, 2, Enumerable.Range(batch * 8 + 1, 8)
+                .Select(seq => new LocalStateSyncTickCommand(2, seq, 1, LocalStateSyncInputBarrier.UnsupportedCommand)).ToArray()));
+        Assert.False(session.RecordAuthorityInputs(in scope, 2, [new(2, 65, 1, LocalStateSyncInputBarrier.UnsupportedCommand)]));
+        Assert.Equal(64, session.PendingCount);
+        Assert.Equal(64, session.LastInputSequence);
+        Assert.Equal(1, session.ClockTick);
+    }
+
+    [Fact]
+    public void State_prediction_clock_uses_nonzero_commit_local_age_and_round_trip_with_one_update_budget()
+    {
+        var scope = BatchScope();
+        var options = new LocalStateSyncPredictionClock.Options(1d / 32, 1d / 32, 1);
+        var clock = new LocalStateSyncPredictionClock(in scope, in options);
+        Assert.Equal(LocalStateSyncPredictionClock.PauseReason.AwaitingSnapshot, clock.Evaluate(10, 100).Reason);
+        Assert.True(clock.ObserveSnapshot(in scope, 1, 100, 10));
+        Assert.Equal(LocalStateSyncPredictionClock.PauseReason.AwaitingRoundTrip, clock.Evaluate(10, 100).Reason);
+        Assert.True(clock.ObserveRoundTrip(in scope, 1, .25, 10));
+        var decision = clock.Evaluate(10.125, 100);
+        Assert.True(decision.Available);
+        Assert.Equal(113, decision.TargetTick);
+        Assert.Equal(5, decision.Steps);
+        Assert.Equal(0, clock.Evaluate(10.125, 114).Steps);
+        Assert.True(clock.ObserveRoundTrip(in scope, 2, 0, 10.125));
+        Assert.Equal(105, clock.Evaluate(10.125, 114).TargetTick);
+        Assert.Equal(0, clock.LastDecision.Steps);
+    }
+
+    [Theory]
+    [InlineData("silent", "SnapshotSilent")]
+    [InlineData("stale", "RoundTripExpired")]
+    [InlineData("lead", "LeadLimit")]
+    [InlineData("ahead", "LeadLimit")]
+    [InlineData("backward", "InvalidTime")]
+    [InlineData("nan", "InvalidTime")]
+    [InlineData("infinity", "InvalidTime")]
+    public void State_prediction_clock_reports_pause_without_moving_world_or_clearing_input(string defect,
+        string expected)
+    {
+        var scope = BatchScope();
+        var options = new LocalStateSyncPredictionClock.Options(1d / 32, 0, defect == "stale" ? .03125 : 1);
+        var clock = new LocalStateSyncPredictionClock(in scope, in options);
+        clock.ObserveSnapshot(in scope, 1, 100, 10);
+        clock.ObserveRoundTrip(in scope, 1, defect == "lead" ? 1 : 0, 10);
+        clock.Evaluate(10, 100);
+        var now = defect switch { "silent" => 11, "stale" => 10.125, "backward" => 9,
+            "nan" => double.NaN, "infinity" => double.PositiveInfinity, _ => 10 };
+        var decision = clock.Evaluate(now, defect == "ahead" ? 125 : 100);
+        Assert.Equal(expected, decision.Reason.ToString());
+        Assert.Equal(0, decision.Steps);
+    }
+
+    [Fact]
+    public void State_prediction_clock_rejects_duplicate_late_and_old_binding_samples_and_requires_fresh_anchor_after_jump()
+    {
+        var scope = BatchScope(); var oldScope = BatchScope();
+        var options = new LocalStateSyncPredictionClock.Options(1d / 32, 0, 1);
+        var clock = new LocalStateSyncPredictionClock(in scope, in options);
+        Assert.False(clock.ObserveSnapshot(in oldScope, 100, 200, 10));
+        Assert.False(clock.ObserveRoundTrip(in oldScope, 100, .1, 10));
+        Assert.True(clock.ObserveSnapshot(in scope, 2, 100, 10));
+        Assert.True(clock.ObserveRoundTrip(in scope, 2, .25, 10));
+        Assert.False(clock.ObserveSnapshot(in scope, 1, 101, 10.125));
+        Assert.False(clock.ObserveSnapshot(in scope, 3, 99, 10.125));
+        Assert.False(clock.ObserveRoundTrip(in scope, 2, 1, 10.125));
+        Assert.Equal(108, clock.Evaluate(10, 100).TargetTick);
+        Assert.Equal(LocalStateSyncPredictionClock.PauseReason.InvalidTime, clock.Evaluate(9, 100).Reason);
+        Assert.Equal(LocalStateSyncPredictionClock.PauseReason.AwaitingSnapshot, clock.Evaluate(9, 100).Reason);
+        Assert.True(clock.ObserveSnapshot(in scope, 3, 101, 9));
+        Assert.Equal(LocalStateSyncPredictionClock.PauseReason.AwaitingRoundTrip, clock.Evaluate(9, 100).Reason);
+        Assert.True(clock.ObserveRoundTrip(in scope, 3, 0, 9));
+        Assert.True(clock.Evaluate(9, 100).Available);
+    }
+
     [Theory]
     [InlineData(10, 10, 2, 12, 13)]
     [InlineData(8, 12, 2, 14, 15)]

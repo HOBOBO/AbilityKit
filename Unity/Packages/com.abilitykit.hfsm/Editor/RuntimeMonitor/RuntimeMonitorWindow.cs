@@ -792,8 +792,9 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                 for (int i = _currentSnapshot.history.Count - count; i < _currentSnapshot.history.Count; i++)
                 {
                     var record = _currentSnapshot.history[i];
+                    var transition = string.IsNullOrEmpty(record.transitionId) ? string.Empty : $" · {record.transitionId}";
                     EditorGUILayout.LabelField(
-                        $"[{record.timeAgo:F1} 秒] {record.fromPath} → {record.toPath}",
+                        $"[{record.timeAgo:F1} 秒] {record.fromPath} → {record.toPath}{transition}",
                         EditorStyles.miniLabel);
                 }
                 EditorGUILayout.EndVertical();

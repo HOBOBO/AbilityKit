@@ -21,6 +21,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal int? DurationMs;
             internal int? PointMs;
             internal IReadOnlyList<int> TimelinePoints;
+            internal MobaExplainStepAcceptance.Scope Acceptance;
+            internal MobaExplainStepAcceptance.Binding? Binding;
+            internal ExplainSourceRef RuleSource;
+            internal bool SkillOverview;
             internal readonly List<(string Label, string Value)> Facts = new();
         }
 
@@ -38,7 +42,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var panel = new VisualElement { name = "moba-selection-details", style = { marginBottom = 10,
                 paddingLeft = 10, paddingRight = 10, paddingTop = 8, paddingBottom = 8,
                 backgroundColor = new Color(0.19f, 0.49f, 0.67f, 0.14f) } };
-            panel.Add(Text("已发布配置 · 非实战结果", bold: true));
+            panel.Add(Text(details.Acceptance == null ? "已发布配置 · 非实战结果" : "1 · 已发布规则", bold: true));
             if (!string.IsNullOrEmpty(details.Location)) panel.Add(Text(details.Location));
             if (details.DurationMs is int duration && duration > 0) DrawTimeline(panel, details, duration);
 
@@ -61,7 +65,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 panel.Add(facts);
             }
 
-            if (node.HasChildren && !string.IsNullOrEmpty(details.Location))
+            if (node.HasChildren && !details.SkillOverview && !string.IsNullOrEmpty(details.Location))
             {
                 var next = new VisualElement { name = "moba-selection-children" };
                 next.Add(Text("此项下的步骤", bold: true));
@@ -70,6 +74,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 panel.Add(next);
             }
             if (!string.IsNullOrEmpty(details.Evidence)) panel.Add(Text("依据：" + details.Evidence));
+            if (details.Acceptance != null) MobaExplainStepAcceptance.Build(panel, node, details);
             container.Insert(Math.Min(1, container.childCount), panel);
         }
 

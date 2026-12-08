@@ -14,6 +14,7 @@ using Sirenix.OdinInspector.Editor;
 using Sirenix.Utilities.Editor;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace AbilityKit.Ability.Editor.Inspectors
@@ -193,6 +194,12 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private const double DiagnosticsDebounceSeconds = 0.2d;
         private static readonly int[] TriggerPageSizes = { 25, 50, 100, 200 };
         private static readonly string[] TriggerPageSizeLabels = { "25", "50", "100", "200" };
+        private static readonly ProfilerMarker DrawRuleOverviewMarker =
+            new ProfilerMarker("AbilityKit.TriggerAuthoring.Overview.DrawRows");
+        private static readonly ProfilerMarker LegacySnapshotMarker =
+            new ProfilerMarker("AbilityKit.TriggerAuthoring.Edit.LegacySnapshot");
+        private static readonly ProfilerMarker DiagnosticsMarker =
+            new ProfilerMarker("AbilityKit.TriggerAuthoring.Edit.Diagnostics");
 
         internal event Action RepaintRequested;
 
@@ -210,7 +217,6 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private Vector2 _triggerScroll;
         private int _triggerPageIndex;
         private int _triggerPageSize;
-        private Rect _triggerPagerRect;
         private readonly EditorSearchState _triggerSearch = new EditorSearchState();
         private TriggerAuthoringTriggerGroupMode _triggerGroupMode = TriggerAuthoringTriggerGroupMode.GroupPath;
         private string _selectedTriggerGroupKey;
@@ -260,6 +266,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             };
         private double _nextSyncInspectionAt;
         private TriggerAuthoringSyncInspection _syncInspection;
+        private TriggerAuthoringSourceSync.SourceSnapshot _syncSourceSnapshot;
         private bool _syncInspectionAssetDirty = true;
         private string _syncInspectionSourcePath;
         private long _syncInspectionSourceLength = -1L;
@@ -287,15 +294,13 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private int _triggerIndexRevision;
         private TriggerAuthoringTriggerIndex.PreparedSearchIndex _triggerPreparedSearch;
         private int _triggerPreparedSearchRevision = -1;
-        private TriggerAuthoringRuleOverviewResult _cachedRuleOverview;
-        private int _cachedRuleOverviewRevision = -1;
-        private int _cachedRuleOverviewTriggerIndex = -1;
-        private TriggerAuthoringTriggerGroupMode _cachedRuleOverviewGroupMode;
-        private string _cachedRuleOverviewGroupKey;
+        private TriggerAuthoringRuleOverviewPages _ruleOverviewPages;
         private string _assetContentSnapshot;
         private bool _diagnosticsRefreshPending;
         private double _diagnosticsRefreshAt;
         private int _diagnosticsRevision = -1;
+        private int _legacyFieldsRevision;
+        private bool _legacyFieldsNavigationOnly;
 
         public TriggerAuthoringModuleDrawer(TriggerAuthoringModuleAsset asset)
         {
@@ -331,6 +336,9 @@ namespace AbilityKit.Ability.Editor.Inspectors
             if (_asset == asset) return;
             CancelScheduledDiagnosticsRefresh();
             _asset = asset;
+            _assetContentSnapshot = null;
+            _syncInspection = null;
+            InvalidateSyncInspection(true);
             _focusedDiagnosticPath = null;
             _focusedDiagnosticTargetMatches = null;
             if (_asset != null && TriggerAuthoringNodeIdentity.EnsureModule(_asset.Module) > 0)
@@ -377,9 +385,6 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 ResetNodeNavigation();
             }
 
-            var navigationOnlyEvent = IsNavigationOnlyEvent(Event.current);
-            PrepareUndoForInput();
-            EditorGUI.BeginChangeCheck();
             DrawToolbar();
             DrawExternalChangeBanner();
             DrawModuleHeader(embedded);
@@ -415,15 +420,6 @@ namespace AbilityKit.Ability.Editor.Inspectors
             }
 
             if (showDiagnostics) DrawDiagnostics();
-            if (!EditorGUI.EndChangeCheck()) return;
-            if (navigationOnlyEvent || !UpdateContentSnapshotIfChanged()) return;
-
-            _dryRunResult = null;
-            EditorUtility.SetDirty(_asset);
-            InvalidateTriggerViews();
-            ScheduleDiagnosticsRefresh();
-            _templateMatrixPanel.Invalidate();
-            InvalidateSyncInspection();
         }
 
         private void DrawToolbar()
@@ -431,7 +427,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
             RefreshSyncInspectionIfNeeded();
             SirenixEditorGUI.BeginHorizontalToolbar();
             GUILayout.Label(TriggerAuthoringEditorIntegration.T("source"), GUILayout.Width(44f));
-            var state = _syncInspection != null ? GetSyncStateLabel(_syncInspection.State) : "未知";
+            var state = _syncInspectionAssetDirty ? "待检查" :
+                _syncInspection != null ? GetSyncStateLabel(_syncInspection.State) : "未知";
             var oldColor = GUI.color;
             GUI.color = GetSyncColor(_syncInspection != null ? _syncInspection.State : TriggerAuthoringSyncState.Untracked);
             GUILayout.Label(state, EditorStyles.boldLabel, GUILayout.Width(92f));
@@ -456,7 +453,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 ImportSource,
                 ExportSource,
                 ExportRuntime,
-                RefreshDiagnostics,
+                ValidateModule,
                 () => _asset != null);
             for (var i = 0; i < commands.Count; i++)
                 _commandRegistrations.Add(_commands.Register(commands[i]));
@@ -479,6 +476,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
         private void DrawExternalChangeBanner()
         {
+            if (_syncInspectionAssetDirty) return;
             if (_syncInspection == null) return;
             var state = _syncInspection.State;
             if (_dismissedSyncBannerState == state) return;
@@ -547,25 +545,40 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 RebuildCatalogs();
             }
 
-            module.ModuleId = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("module-id"), module.ModuleId);
-            module.DisplayName = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("display-name"), module.DisplayName);
-            module.Kind = DrawModuleKindPopup(TriggerAuthoringEditorIntegration.T("kind"), module.Kind);
+            if (TryEditField(module.ModuleId, EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("module-id"), module.ModuleId), out var moduleId))
+                module.ModuleId = moduleId;
+            if (TryEditField(module.DisplayName, EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("display-name"), module.DisplayName), out var displayName))
+                module.DisplayName = displayName;
+            if (TryEditField(module.Kind, DrawModuleKindPopup(TriggerAuthoringEditorIntegration.T("kind"), module.Kind), out var kind))
+                module.Kind = kind;
             DrawPackageMetadata();
-            _asset.Metadata.Author = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("author"), _asset.Metadata.Author);
-            _asset.Metadata.Description = EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("description"), _asset.Metadata.Description);
+            var metadata = _asset.Metadata;
+            if (TryEditField(metadata.Author, EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("author"), metadata.Author), out var author))
+                metadata.Author = author;
+            if (TryEditField(metadata.Description, EditorGUILayout.TextField(TriggerAuthoringEditorIntegration.T("description"), metadata.Description), out var description))
+                metadata.Description = description;
 
             _showModuleBlackboard = EditorGUILayout.Foldout(
                 _showModuleBlackboard,
                 $"模块局部变量（{Count(module.Blackboard)}）",
                 true);
             if (_showModuleBlackboard)
+            {
+                BeginLegacyFields();
                 DrawBlackboard(module.Blackboard, "模块局部变量", TriggerAuthoringLocalBlackboardScope.Module, null);
+                EndLegacyFields();
+            }
 
             _showGroups = EditorGUILayout.Foldout(
                 _showGroups,
                 $"可复用分组（{Count(module.ConditionGroups) + Count(module.ActionGroups)}）",
                 true);
-            if (_showGroups) DrawGroups(module);
+            if (_showGroups)
+            {
+                BeginLegacyFields();
+                DrawGroups(module);
+                EndLegacyFields();
+            }
             SirenixEditorGUI.EndBox();
         }
 
@@ -692,7 +705,6 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
         private void DrawTemplateMatrixWorkspace()
         {
-            _triggerPagerRect = default;
             var triggers = _asset.Module.Triggers ?? (_asset.Module.Triggers = new List<TriggerDefinitionData>());
             var groups = GetTriggerGroups(
                 TriggerAuthoringTriggerGroupMode.Flat,
@@ -730,10 +742,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             if (!EditorUtility.DisplayDialog("参数矩阵粘贴预览", preview, confirm, "取消")) return;
             Undo.RecordObject(_asset, "粘贴函数库参数矩阵");
             plan.Apply();
-            EditorUtility.SetDirty(_asset);
-            RebuildCatalogs();
-            RefreshDiagnostics();
-            _templateMatrixPanel.Invalidate();
+            RefreshAfterContentChange();
             ShowNotification("已更新 " + plan.ChangedTriggerCount + " 个函数调用实例");
         }
 
@@ -923,7 +932,6 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 22f,
                 22f,
                 GUILayout.ExpandWidth(true));
-            if (Event.current.type == EventType.Repaint) _triggerPagerRect = rect;
 
             const float buttonWidth = 26f;
             const float pageSizeWidth = 58f;
@@ -1047,7 +1055,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
         private void OnTriggerBatchChanged()
         {
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             _expandedTriggerGroups.Clear();
             _triggerGroupsInitialized = false;
             RequestRepaint();
@@ -1167,6 +1175,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private void SelectTrigger(int index, string groupKey = null)
         {
             if (_selectedTriggerIndex != index) ResetNodeNavigation();
+            else RevealRuleOverviewSelection();
             _selectedTriggerIndex = index;
             _selectedTriggerGroupKey = groupKey;
             _focusedDiagnosticPath = null;
@@ -1176,6 +1185,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
         {
             if (_triggerGroupMode == mode) return;
             _triggerGroupMode = mode;
+            _ruleOverviewPages = null;
             ResetTriggerPage();
             _selectedTriggerGroupKey = null;
             SaveTriggerGroupMode(_asset, mode);
@@ -1391,7 +1401,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 if (affected[i] != null)
                     EditorUtility.SetDirty(affected[i]);
 
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             _expandedTriggerGroups.Clear();
             _triggerGroupsInitialized = false;
             ExpandVisibleTriggerGroups();
@@ -1463,7 +1473,9 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     break;
                 case TriggerEditorTab.Settings:
                     _detailScroll = EditorGUILayout.BeginScrollView(_detailScroll, GUILayout.MinHeight(420f));
+                    BeginLegacyFields();
                     DrawTriggerSettings(trigger);
+                    EndLegacyFields();
                     EditorGUILayout.EndScrollView();
                     break;
                 default:
@@ -1659,7 +1671,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 TriggerSemanticArea.Event);
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.BeginHorizontal();
-            trigger.Enabled = EditorGUILayout.ToggleLeft("启用", trigger.Enabled, GUILayout.Width(72f));
+            if (TryEditField(trigger.Enabled, EditorGUILayout.ToggleLeft("启用", trigger.Enabled, GUILayout.Width(72f)), out var enabled))
+                trigger.Enabled = enabled;
             GUILayout.FlexibleSpace();
             GUILayout.Label("稳定标识", EditorStyles.miniLabel);
             EditorGUILayout.EndHorizontal();
@@ -1675,20 +1688,26 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     "TriggerId: " + trigger.Id);
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
-            trigger.Name = EditorGUILayout.TextField("显示名称", trigger.Name);
+            if (TryEditField(trigger.Name, EditorGUILayout.TextField("显示名称", trigger.Name), out var name))
+                trigger.Name = name;
 
             using (new EditorGUI.DisabledScope(usesTemplate))
             {
+                var currentEntryIndex = effectiveTrigger.EntryMode == TriggerEntryMode.Callable ? 1 : 0;
                 var entryMode = GUILayout.Toolbar(
-                    effectiveTrigger.EntryMode == TriggerEntryMode.Callable ? 1 : 0,
+                    currentEntryIndex,
                     new[] { "事件触发", "仅供调用" },
                     EditorStyles.miniButton);
-                effectiveTrigger.EntryMode = entryMode == 1 ? TriggerEntryMode.Callable : TriggerEntryMode.Event;
+                if (!usesTemplate && entryMode != currentEntryIndex && TryEditField(effectiveTrigger.EntryMode,
+                        entryMode == 1 ? TriggerEntryMode.Callable : TriggerEntryMode.Event, out var mode))
+                    effectiveTrigger.EntryMode = mode;
 
                 if (effectiveTrigger.EntryMode == TriggerEntryMode.Event)
                 {
                     EditorGUILayout.BeginHorizontal();
-                    effectiveTrigger.Event = EditorGUILayout.TextField("事件", effectiveTrigger.Event);
+                    var eventId = EditorGUILayout.TextField("事件", effectiveTrigger.Event);
+                    if (!usesTemplate && TryEditField(effectiveTrigger.Event, eventId, out var changedEvent))
+                        effectiveTrigger.Event = changedEvent;
                     if (GUILayout.Button(new GUIContent("选择", "从事件目录中选择"), GUILayout.Width(48f)))
                         ShowEventMenu(effectiveTrigger);
                     using (new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(effectiveTrigger.Event) || _asset.Project == null))
@@ -1722,15 +1741,13 @@ namespace AbilityKit.Ability.Editor.Inspectors
         {
             var effectiveSelectedTrigger = ResolveEffectiveTrigger(selectedTrigger);
             GUILayout.Space(8f);
-            var overview = GetRuleOverview();
-            _selectedTriggerGroupKey = overview.GroupKey;
-            var rules = overview.Rules;
+            var overview = GetRuleOverviewPages();
 
             EditorGUILayout.BeginHorizontal();
             var groupLabel = string.IsNullOrWhiteSpace(overview.GroupLabel)
                 ? "当前视图"
                 : overview.GroupLabel;
-            GUILayout.Label("规则总览 · " + groupLabel + "（" + rules.Count + "）", EditorStyles.boldLabel);
+            GUILayout.Label("规则总览 · " + groupLabel + "（" + overview.RuleCount + "）", EditorStyles.boldLabel);
             GUILayout.FlexibleSpace();
             GUILayout.Label("视图", EditorStyles.miniLabel, GUILayout.Width(28f));
             var nextGroupMode = (TriggerAuthoringTriggerGroupMode)EditorGUILayout.Popup(
@@ -1755,7 +1772,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 GUIUtility.ExitGUI();
             }
 
-            if (rules.Count == 0)
+            if (overview.RuleCount == 0)
             {
                 EditorGUILayout.HelpBox("当前分组没有可显示的规则。", MessageType.Info);
                 return;
@@ -1763,12 +1780,39 @@ namespace AbilityKit.Ability.Editor.Inspectors
             if (_triggerGroupMode == TriggerAuthoringTriggerGroupMode.Event &&
                 effectiveSelectedTrigger.EntryMode == TriggerEntryMode.Event &&
                 !string.IsNullOrWhiteSpace(effectiveSelectedTrigger.Event) &&
-                rules.Count > 1)
+                overview.RuleCount > 1)
                 EditorGUILayout.HelpBox("这些规则会独立判断；多个条件同时成立时，对应行为都会执行。", MessageType.Info);
 
+            if (overview.PageCount > 1) DrawRuleOverviewPager(overview);
             var overviewWidth = availableWidth > 0f ? availableWidth : EditorGUIUtility.currentViewWidth;
             var split = TriggerAuthoringWorkspaceLayout.ShouldSplitRuleOverview(overviewWidth);
-            for (var i = 0; i < rules.Count; i++) DrawRuleOverviewRow(rules[i], split, overviewWidth);
+            var rules = overview.GetPage();
+            using (DrawRuleOverviewMarker.Auto())
+            {
+                for (var i = 0; i < rules.Count; i++) DrawRuleOverviewRow(rules[i], split, overviewWidth);
+            }
+        }
+
+        private void DrawRuleOverviewPager(TriggerAuthoringRuleOverviewPages overview)
+        {
+            var page = overview.PageIndex;
+            var nextPage = page;
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            using (new EditorGUI.DisabledScope(page == 0))
+                if (GUILayout.Button("上一页", EditorStyles.toolbarButton)) nextPage = page - 1;
+            GUILayout.Label($"第 {page + 1} / {overview.PageCount} 页", EditorStyles.centeredGreyMiniLabel,
+                GUILayout.ExpandWidth(true));
+            using (new EditorGUI.DisabledScope(page == overview.PageCount - 1))
+                if (GUILayout.Button("下一页", EditorStyles.toolbarButton)) nextPage = page + 1;
+            using (new EditorGUI.DisabledScope(overview.SelectedPageIndex < 0 || page == overview.SelectedPageIndex))
+                if (GUILayout.Button("定位选中规则", EditorStyles.toolbarButton)) nextPage = overview.SelectedPageIndex;
+            EditorGUILayout.EndHorizontal();
+
+            if (nextPage == page) return;
+            overview.ShowPage(nextPage);
+            GUI.FocusControl(null);
+            RequestRepaint();
+            GUIUtility.ExitGUI();
         }
 
         private void DrawRuleOverviewRow(TriggerAuthoringRuleOverviewItem item, bool split, float availableWidth)
@@ -2306,8 +2350,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
             Undo.RecordObject(_asset, "模板转为本地触发器");
             TriggerAuthoringTemplateDefinition.CopyInto(trigger, materialized);
-            EditorUtility.SetDirty(_asset);
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             _triggerGroupsInitialized = false;
             ExpandVisibleTriggerGroups();
             ShowNotification("已转为本地触发器");
@@ -3421,10 +3464,12 @@ namespace AbilityKit.Ability.Editor.Inspectors
             {
                 using (new EditorGUI.DisabledScope(item.IsReadOnly))
                 {
+                    if (!item.IsReadOnly) BeginLegacyFields();
                     if (!string.IsNullOrWhiteSpace(item.Node.GroupReference))
                         DrawGroupReferenceDetails(item);
                     else
                         DrawEditableNodeDetails(item, trigger);
+                    if (!item.IsReadOnly) EndLegacyFields();
                 }
             }
             finally
@@ -5676,8 +5721,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             _scrollToSelectedTrigger = true;
             ResetNodeNavigation();
             _selectedRuleNodeKind = TriggerNodeKind.Action;
-            EditorUtility.SetDirty(_asset);
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             _triggerGroupsInitialized = false;
             ExpandVisibleTriggerGroups();
             ShowNotification("已创建触发效果：" + extractedTrigger.Id);
@@ -5935,8 +5979,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 return;
             }
 
-            EditorUtility.SetDirty(_asset);
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             ShowNotification("已复制触发效果 " + target.Id + " 的真实逻辑");
             RequestRepaint();
         }
@@ -5987,8 +6030,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             var groups = GetGroups(kind);
             var groupIndex = groups != null ? groups.IndexOf(extractedGroup) : -1;
             if (groupIndex >= 0) _expandedGroupEditors.Add(((int)kind) + ":" + groupIndex);
-            EditorUtility.SetDirty(_asset);
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             ShowNotification("已提取可复用分组：" + extractedGroup.Id);
             RequestRepaint();
         }
@@ -6009,8 +6051,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 return;
             }
 
-            EditorUtility.SetDirty(_asset);
-            RefreshDiagnostics();
+            RefreshAfterContentChange();
             ShowNotification("已转为本地副本");
             RequestRepaint();
         }
@@ -6103,7 +6144,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             {
                 EnsureSelection();
                 RebuildCatalogs();
-                RefreshDiagnostics();
+                RefreshAfterContentChange();
             }
         }
 
@@ -6115,8 +6156,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             var path = EditorUtility.SaveFilePanel("导出 Runtime Plan JSON", Application.dataPath, defaultName, "json");
             if (string.IsNullOrWhiteSpace(path)) return;
 
-            if (_diagnosticsRefreshPending || _diagnosticsRevision != _triggerIndexRevision)
-                RefreshDiagnostics();
+            RefreshDiagnostics();
             var result = TriggerAuthoringRuntimeExporter.ExportPrevalidated(_asset, path, _diagnostics);
             if (result.Success)
             {
@@ -6125,17 +6165,16 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 return;
             }
 
-            _diagnostics = result.Diagnostics;
             EditorUtility.DisplayDialog("Runtime Plan 导出失败", result.BuildMessage(), "确定");
             RequestRepaint();
         }
 
         private void ShowSyncResult(string operation, TriggerAuthoringSyncResult result)
         {
-            InvalidateSyncInspection();
+            InvalidateSyncInspection(true);
             if (result.Success)
             {
-                CaptureAssetContentSnapshot();
+                _assetContentSnapshot = null;
                 AssetDatabase.SaveAssets();
                 ShowNotification(operation + "成功");
                 return;
@@ -6151,6 +6190,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
         private void RefreshSyncInspectionIfNeeded()
         {
+            if (_diagnosticsRefreshPending) return;
             var now = EditorApplication.timeSinceStartup;
             if (_syncInspection != null && now < _nextSyncInspectionAt) return;
 
@@ -6162,20 +6202,24 @@ namespace AbilityKit.Ability.Editor.Inspectors
                                     StringComparison.OrdinalIgnoreCase) ||
                                 sourceLength != _syncInspectionSourceLength ||
                                 sourceWriteTicks != _syncInspectionSourceWriteTicks;
-            // Parsing and hashing both documents scales with the whole module; file metadata is enough for polling.
-            if (_syncInspection == null || _syncInspectionAssetDirty || sourceChanged)
+            if (sourceChanged)
             {
-                _syncInspection = TriggerAuthoringSourceSync.Inspect(_asset, sourcePath);
-                _syncInspectionAssetDirty = false;
+                _syncSourceSnapshot = TriggerAuthoringSourceSync.ReadSourceSnapshot(sourcePath);
                 _syncInspectionSourcePath = sourcePath;
                 _syncInspectionSourceLength = sourceLength;
                 _syncInspectionSourceWriteTicks = sourceWriteTicks;
             }
+            if (_syncInspection == null || _syncInspectionAssetDirty || sourceChanged)
+            {
+                _syncInspection = TriggerAuthoringSourceSync.InspectWithSourceSnapshot(_asset, _syncSourceSnapshot);
+                _syncInspectionAssetDirty = false;
+            }
             _nextSyncInspectionAt = now + 1d;
         }
 
-        private void InvalidateSyncInspection()
+        private void InvalidateSyncInspection(bool resetSource = false)
         {
+            if (resetSource) _syncInspectionSourcePath = null;
             _syncInspectionAssetDirty = true;
             _nextSyncInspectionAt = 0d;
         }
@@ -6204,13 +6248,43 @@ namespace AbilityKit.Ability.Editor.Inspectors
             InvalidateTriggerViews();
         }
 
+        private void ValidateModule()
+        {
+            _assetContentSnapshot = null;
+            RebuildCatalogs();
+            InvalidateSyncInspection(true);
+            RefreshDiagnostics();
+        }
+
+        private void RefreshAfterContentChange()
+        {
+            MarkContentChanged();
+            RefreshDiagnostics();
+        }
+
+        private void MarkContentChanged()
+        {
+            _assetContentSnapshot = null;
+            _dryRunResult = null;
+            EditorUtility.SetDirty(_asset);
+            InvalidateTriggerViews();
+            _templateMatrixPanel.Invalidate();
+            InvalidateSyncInspection();
+        }
+
         private void RefreshDiagnostics()
         {
             if (_asset == null) return;
             CancelScheduledDiagnosticsRefresh();
-            _diagnostics = TriggerAuthoringValidator.Validate(
-                _asset.Module,
-                TriggerAuthoringValidationContext.Create(_asset));
+            using var sample = DiagnosticsMarker.Auto();
+            var diagnostics = TriggerAuthoringValidator.Validate(_asset.Module, TriggerAuthoringValidationContext.Create(_asset));
+            var changed = !HaveSameDiagnostics(_diagnostics, diagnostics);
+            if (!changed && _diagnosticsRevision == _triggerIndexRevision) return;
+            if (changed)
+            {
+                _diagnostics = diagnostics;
+                InvalidateTriggerViews(contentChanged: false);
+            }
             var module = _asset;
             _platformDiagnostics = TriggerAuthoringDiagnosticAdapter.AdaptDiagnostics(
                 _diagnostics,
@@ -6229,11 +6303,25 @@ namespace AbilityKit.Ability.Editor.Inspectors
                             FocusDiagnostic(location.DetailPath);
                     };
                 });
-            InvalidateTriggerViews();
             _diagnosticsRevision = _triggerIndexRevision;
-            CaptureAssetContentSnapshot();
-            InvalidateSyncInspection();
             RequestRepaint();
+        }
+
+        internal static bool HaveSameDiagnostics(
+            IReadOnlyList<TriggerAuthoringDiagnostic> previous,
+            IReadOnlyList<TriggerAuthoringDiagnostic> current)
+        {
+            if (previous.Count != current.Count) return false;
+            for (var index = 0; index < previous.Count; index++)
+            {
+                var oldItem = previous[index];
+                var newItem = current[index];
+                if (oldItem.Code != newItem.Code || oldItem.Severity != newItem.Severity ||
+                    oldItem.Path != newItem.Path || oldItem.Message != newItem.Message ||
+                    oldItem.ExpandedNodePath != newItem.ExpandedNodePath)
+                    return false;
+            }
+            return true;
         }
 
         private List<TriggerAuthoringTriggerIndex.Group> GetTriggerGroups(
@@ -6301,38 +6389,27 @@ namespace AbilityKit.Ability.Editor.Inspectors
             return TriggerAuthoringTriggerBatchOperations.CollectVisibleTriggerIndices(groups);
         }
 
-        private TriggerAuthoringRuleOverviewResult GetRuleOverview()
+        private TriggerAuthoringRuleOverviewPages GetRuleOverviewPages()
         {
-            if (_cachedRuleOverview != null &&
-                _cachedRuleOverviewRevision == _triggerIndexRevision &&
-                _cachedRuleOverviewTriggerIndex == _selectedTriggerIndex &&
-                _cachedRuleOverviewGroupMode == _triggerGroupMode &&
-                string.Equals(_cachedRuleOverviewGroupKey, _selectedTriggerGroupKey, StringComparison.Ordinal))
-                return _cachedRuleOverview;
+            if (_ruleOverviewPages == null)
+            {
+                var groups = GetTriggerGroups(_triggerGroupMode, string.Empty, TriggerAuthoringTriggerQuickFilter.All);
+                _ruleOverviewPages = TriggerAuthoringRuleOverviewBuilder.CreatePages(
+                    _asset.Module, groups, _types, _templates, _references);
+            }
 
-            var indexedGroups = GetTriggerGroups(
-                _triggerGroupMode,
-                string.Empty,
-                TriggerAuthoringTriggerQuickFilter.All);
-            _cachedRuleOverview = TriggerAuthoringRuleOverviewBuilder.BuildForGroup(
-                _asset.Module,
-                _selectedTriggerIndex,
-                _triggerGroupMode,
-                _selectedTriggerGroupKey,
-                _diagnostics,
-                _events,
-                _types,
-                _templates,
-                indexedGroups,
-                _references);
-            _cachedRuleOverviewRevision = _triggerIndexRevision;
-            _cachedRuleOverviewTriggerIndex = _selectedTriggerIndex;
-            _cachedRuleOverviewGroupMode = _triggerGroupMode;
-            _cachedRuleOverviewGroupKey = _cachedRuleOverview.GroupKey;
-            return _cachedRuleOverview;
+            _ruleOverviewPages.SelectRule(_selectedTriggerIndex, _selectedTriggerGroupKey);
+            _selectedTriggerGroupKey = _ruleOverviewPages.GroupKey;
+            return _ruleOverviewPages;
         }
 
-        private void InvalidateTriggerViews()
+        private void RevealRuleOverviewSelection()
+        {
+            if (_ruleOverviewPages != null && _ruleOverviewPages.SelectedPageIndex >= 0)
+                _ruleOverviewPages.ShowPage(_ruleOverviewPages.SelectedPageIndex);
+        }
+
+        private void InvalidateTriggerViews(bool contentChanged = true)
         {
             _triggerIndexRevision++;
             for (var i = 0; i < _triggerIndexCache.Length; i++)
@@ -6340,8 +6417,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 _triggerIndexCache[i].Groups = null;
                 _triggerIndexCache[i].VisibleIndices = null;
             }
-            _cachedRuleOverview = null;
-            _cachedRuleOverviewRevision = -1;
+            if (contentChanged || _triggerGroupMode == TriggerAuthoringTriggerGroupMode.Status)
+                _ruleOverviewPages = null;
             _triggerPreparedSearch = null;
             _triggerPreparedSearchRevision = -1;
         }
@@ -6355,21 +6432,52 @@ namespace AbilityKit.Ability.Editor.Inspectors
                    current.type == EventType.MouseDown && current.button != 0;
         }
 
-        private bool UpdateContentSnapshotIfChanged()
+        internal bool TryEditField<T>(T currentValue, T nextValue, out T changedValue)
         {
-            var snapshot = SerializeAssetContent();
-            if (string.Equals(snapshot, _assetContentSnapshot, StringComparison.Ordinal)) return false;
-            _assetContentSnapshot = snapshot;
+            changedValue = nextValue;
+            if (EqualityComparer<T>.Default.Equals(currentValue, nextValue) ||
+                (currentValue is null && nextValue is string { Length: 0 })) return false;
+
+            Undo.RecordObject(_asset, "编辑触发器模块");
+            MarkContentChanged();
+            ScheduleDiagnosticsRefresh();
             return true;
         }
 
-        private void CaptureAssetContentSnapshot()
+        private void BeginLegacyFields()
         {
-            _assetContentSnapshot = SerializeAssetContent();
+            _legacyFieldsRevision = _triggerIndexRevision;
+            var current = Event.current;
+            _legacyFieldsNavigationOnly = IsNavigationOnlyEvent(current);
+            if (!_legacyFieldsNavigationOnly && current != null &&
+                (current.type == EventType.MouseDown || current.type == EventType.MouseUp ||
+                 current.type == EventType.MouseDrag || current.type == EventType.KeyDown ||
+                 current.type == EventType.ExecuteCommand))
+            {
+                _assetContentSnapshot ??= SerializeAssetContent();
+                if ((current.type == EventType.MouseDown && current.button == 0) ||
+                    (current.type == EventType.KeyDown && EditorGUIUtility.editingTextField) ||
+                    current.type == EventType.ExecuteCommand)
+                    Undo.RecordObject(_asset, "编辑触发器模块");
+            }
+            EditorGUI.BeginChangeCheck();
+        }
+
+        private void EndLegacyFields()
+        {
+            if (!EditorGUI.EndChangeCheck() || _legacyFieldsNavigationOnly ||
+                _legacyFieldsRevision != _triggerIndexRevision) return;
+
+            var snapshot = SerializeAssetContent();
+            if (string.Equals(snapshot, _assetContentSnapshot, StringComparison.Ordinal)) return;
+            MarkContentChanged();
+            _assetContentSnapshot = snapshot;
+            ScheduleDiagnosticsRefresh();
         }
 
         private string SerializeAssetContent()
         {
+            using var sample = LegacySnapshotMarker.Auto();
             return _asset != null ? EditorJsonUtility.ToJson(_asset, false) : string.Empty;
         }
 
@@ -6385,12 +6493,16 @@ namespace AbilityKit.Ability.Editor.Inspectors
         {
             if (!_diagnosticsRefreshPending || EditorApplication.timeSinceStartup < _diagnosticsRefreshAt) return;
             RefreshDiagnostics();
+            RefreshSyncInspectionIfNeeded();
+            RequestRepaint();
         }
 
         private void OnUndoRedo()
         {
             if (_asset == null) return;
             _dryRunResult = null;
+            _assetContentSnapshot = null;
+            InvalidateSyncInspection();
             RebuildCatalogs();
             EnsureSelection();
             RefreshDiagnostics();
@@ -6432,6 +6544,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             _workspaceMode = TriggerWorkspaceMode.RuleEditor;
             _focusedDiagnosticPath = path;
             _focusedDiagnosticTargetMatches = TriggerAuthoringProjectDiagnosticLocation.BindModuleRule(_asset, path);
+            if (_selectedTriggerIndex == index) RevealRuleOverviewSelection();
             _selectedTriggerIndex = index;
 
             var section = rest?.Split('.', '[')[0];
@@ -6483,27 +6596,11 @@ namespace AbilityKit.Ability.Editor.Inspectors
             _selectedTriggerIndex = count > 0 ? Mathf.Clamp(_selectedTriggerIndex, 0, count - 1) : -1;
         }
 
-        private void PrepareUndoForInput()
-        {
-            var current = Event.current;
-            if (current == null) return;
-            if (current.type == EventType.MouseDown &&
-                current.button == 0 &&
-                _triggerPagerRect.Contains(current.mousePosition))
-                return;
-            if (current.type == EventType.MouseDown && current.button == 0 ||
-                current.type == EventType.KeyDown && EditorGUIUtility.editingTextField)
-                Undo.RecordObject(_asset, "编辑触发器模块");
-        }
-
         private void Edit(string undoName, Action action)
         {
             Undo.RecordObject(_asset, undoName);
             action();
-            _dryRunResult = null;
-            EditorUtility.SetDirty(_asset);
-            RefreshDiagnostics();
-            _templateMatrixPanel.Invalidate();
+            RefreshAfterContentChange();
         }
 
         private void RequestRepaint()
@@ -6714,7 +6811,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 names[i] = TriggerAuthoringEditorLabels.ModuleKind(ModuleKindOptions[i]);
                 if (ModuleKindOptions[i] == value) selected = i;
             }
-            return ModuleKindOptions[EditorGUILayout.Popup(label, selected, names)];
+            var next = EditorGUILayout.Popup(label, selected, names);
+            return next == selected ? value : ModuleKindOptions[next];
         }
 
         private static TriggerValueType DrawValueTypePopup(TriggerValueType value, params GUILayoutOption[] options)

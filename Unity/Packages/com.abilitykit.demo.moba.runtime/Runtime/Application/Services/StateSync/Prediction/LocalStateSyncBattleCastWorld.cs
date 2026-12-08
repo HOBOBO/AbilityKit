@@ -461,7 +461,7 @@ namespace AbilityKit.Game.Flow
         public bool TryStepBatch(LocalStateSyncTickInputs batch, out string rejection)
         {
             rejection = null;
-            return batch != null && batch.Scope.Matches(in _scope) && StepCommands(batch.Tick, batch, out rejection);
+            return batch != null && !batch.HasBarrier && batch.Scope.Matches(in _scope) && StepCommands(batch.Tick, batch, out rejection);
         }
 
         private bool StepCommands(int tick, IReadOnlyList<LocalStateSyncTickCommand> commands, out string rejection)

@@ -123,10 +123,12 @@ public sealed class NetworkConditionControllerTests
         Assert.Same(inboundFrame.Array, transport.LastSent.Array);
         Assert.Empty(received);
 
-        controller.Middleware.Advance(outbound.DeliverAtMs);
+        Assert.Null(controller.Middleware.GetLastOutboundScheduleOverrunMs());
+        controller.Middleware.Advance(outbound.DeliverAtMs + 37);
         Assert.NotSame(inboundFrame.Array, transport.LastSent.Array);
         Assert.Empty(received);
-        Assert.Equal(100L, controller.Middleware.GetLastDeliveryDelays().OutboundMs);
+        Assert.Equal(137L, controller.Middleware.GetLastDeliveryDelays().OutboundMs);
+        Assert.Equal(37L, controller.Middleware.GetLastOutboundScheduleOverrunMs());
         controller.Middleware.Advance(inbound.DeliverAtMs - 1);
         Assert.Empty(received);
         Assert.True(SpinWait.SpinUntil(() =>

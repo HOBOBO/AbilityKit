@@ -17,6 +17,29 @@ namespace AbilityKit.Protocol.Moba
         public const int OpCode = 2007, MaxCommands = 8, MaxBytes = 16384, MaxCommandBytes = 1024;
 
         /// <summary>
+        /// 解码原批次入队应答。入队 Tick 不充当输入终结或已提交权威帧。
+        /// </summary>
+        public static MobaStateSyncInputBatchResponse DecodeResponse(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0 || bytes.Length > 1024) throw new ArgumentException("Invalid batch response size.");
+            using var state = MemoryPackReaderOptionalStatePool.Rent(null);
+            var reader = new MemoryPackReader(bytes, state);
+            try
+            {
+                MobaSkillRecoveryCodec.Header(ref reader, 5);
+                reader.ReadValue<bool>();
+                reader.ReadValue<int>(); reader.ReadValue<int>(); reader.ReadValue<int>();
+                Text(ref reader, 128);
+                if (reader.Remaining != 0) throw new ArgumentException("Trailing batch response bytes.");
+            }
+            finally { reader.Dispose(); }
+            var response = MemoryPackSerializer.Deserialize<MobaStateSyncInputBatchResponse>(bytes);
+            if (response.RequestedTick < 0 || response.AdmissionTick < 0 || response.ServerTick < 0)
+                throw new ArgumentException("Invalid batch response tick.");
+            return response;
+        }
+
+        /// <summary>
         /// 验证完整批次后编码，不接受空 Tick 的网络请求。
         /// </summary>
         public static byte[] Encode(in MobaStateSyncInputBatchRequest value)

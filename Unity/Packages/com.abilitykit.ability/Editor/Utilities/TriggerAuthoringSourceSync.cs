@@ -8,6 +8,7 @@ using AbilityKit.Editor.Platform.Diagnostics;
 using AbilityKit.Editor.Platform.Synchronization;
 using AbilityKit.Editor.Platform.UI;
 using UnityEditor;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace AbilityKit.Ability.Editor.Utilities
@@ -772,6 +773,30 @@ namespace AbilityKit.Ability.Editor.Utilities
 
     internal static class TriggerAuthoringSourceSync
     {
+        private static readonly ProfilerMarker ReadSourceMarker =
+            new ProfilerMarker("AbilityKit.TriggerAuthoring.Sync.ReadSource");
+        private static readonly ProfilerMarker HashAssetMarker =
+            new ProfilerMarker("AbilityKit.TriggerAuthoring.Sync.HashAsset");
+
+        /// <summary>
+        /// 工具栏缓存的单侧源文件观察结果，不用于正式同步命令的预检。
+        /// </summary>
+        internal readonly struct SourceSnapshot
+        {
+            internal readonly string Path;
+            internal readonly bool Exists;
+            internal readonly string Hash;
+            internal readonly string Error;
+
+            internal SourceSnapshot(string path, bool exists, string hash, string error)
+            {
+                Path = path;
+                Exists = exists;
+                Hash = hash;
+                Error = error;
+            }
+        }
+
         public static TriggerAuthoringSourceImportPreview PreviewImport(
             TriggerAuthoringModuleAsset asset,
             string sourcePath = null)
@@ -837,30 +862,40 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
             sourcePath = ResolveSourcePath(asset, sourcePath);
+            return InspectWithSourceSnapshot(asset, ReadSourceSnapshot(sourcePath));
+        }
+
+        internal static SourceSnapshot ReadSourceSnapshot(string sourcePath)
+        {
+            using var sample = ReadSourceMarker.Auto();
+            if (!File.Exists(sourcePath)) return new SourceSnapshot(sourcePath, false, null, null);
+            try
+            {
+                var source = TriggerAuthoringSourceCodec.ReadFile(sourcePath);
+                return new SourceSnapshot(sourcePath, true, TriggerAuthoringSourceCodec.ComputeContentHash(source), null);
+            }
+            catch (Exception ex)
+            {
+                return new SourceSnapshot(sourcePath, true, null, ex.Message);
+            }
+        }
+
+        internal static TriggerAuthoringSyncInspection InspectWithSourceSnapshot(
+            TriggerAuthoringModuleAsset asset, SourceSnapshot source)
+        {
+            using var sample = HashAssetMarker.Auto();
             var assetHash = TriggerAuthoringSourceCodec.ComputeContentHash(TriggerAuthoringSourceCodec.CreateDocument(asset));
             var inspection = new TriggerAuthoringSyncInspection
             {
-                SourcePath = sourcePath,
+                SourcePath = source.Path,
+                SourceExists = source.Exists,
+                SourceHash = source.Hash,
+                Error = source.Error,
                 AssetHash = assetHash,
                 State = TriggerAuthoringSyncState.Untracked
             };
 
-            if (string.IsNullOrWhiteSpace(sourcePath)) return inspection;
-            inspection.SourceExists = File.Exists(sourcePath);
-            var sourceIsValid = true;
-            if (inspection.SourceExists)
-            {
-                try
-                {
-                    var source = TriggerAuthoringSourceCodec.ReadFile(sourcePath);
-                    inspection.SourceHash = TriggerAuthoringSourceCodec.ComputeContentHash(source);
-                }
-                catch (Exception ex)
-                {
-                    sourceIsValid = false;
-                    inspection.Error = ex.Message;
-                }
-            }
+            if (string.IsNullOrWhiteSpace(source.Path)) return inspection;
 
             var platformInspection = EditorSourceSyncClassifier.Inspect(
                 new EditorSourceSyncSnapshot(
@@ -869,8 +904,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                     asset.LastSynchronizedHash ?? string.Empty,
                     isTracked: inspection.SourceExists || !string.IsNullOrEmpty(asset.LastSynchronizedHash),
                     sourceExists: inspection.SourceExists,
-                    sourceIsValid: sourceIsValid,
-                    sourcePath: sourcePath,
+                    sourceIsValid: source.Error == null,
+                    sourcePath: source.Path,
                     error: inspection.Error));
             inspection.PlatformInspection = platformInspection;
             inspection.State = MapState(platformInspection.State);

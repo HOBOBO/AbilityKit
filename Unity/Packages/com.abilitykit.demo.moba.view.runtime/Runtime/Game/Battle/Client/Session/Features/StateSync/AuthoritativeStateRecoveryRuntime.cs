@@ -391,7 +391,7 @@ namespace AbilityKit.Game.Flow
     /// 负责单个远端复制代际的权威快照准入、断线恢复与全量状态请求。
     /// 项目恢复动作通过通用协调器和动作路由执行，避免各信号来源重复维护策略分支。
     /// </summary>
-    internal sealed class AuthoritativeStateRecoveryRuntime :
+    internal sealed partial class AuthoritativeStateRecoveryRuntime :
         IDisposable,
         INetworkSessionRecoverySignalSink
     {
@@ -409,28 +409,70 @@ namespace AbilityKit.Game.Flow
         private long _lastReliableEventResyncWindowId = -1L;
         private long _reliableEventResyncSuppressedCount;
         private bool _usesMovementProof;
-        private ILocalStateSyncCastSession _localCast;
-        private LocalRosterAdmission _rosterAdmission;
-        private LocalStateSyncConfirmedDamageDelivery _localConfirmedDamage;
-        private Action _unbindConfirmedDamage;
-        private Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> _readHostedInput;
-        private BattleInputRuntime _hostedHudInput;
-        private string _networkSkillFingerprint;
-        private int _networkFirstSlot, _networkSecondSlot;
+        private LocalPredictionBinding _localBinding;
+        private bool _detachingGeneration;
+        private LocalPredictionAdmission _lastBindingAdmission = UnboundPredictionAdmission;
+        private ILocalStateSyncCastSession LocalCast => _localBinding?.Session;
+        private static LocalPredictionAdmission UnboundPredictionAdmission => new LocalPredictionAdmission(
+            LocalPredictionAdmissionState.Unbound, default, "no-binding");
+
+        /// <summary>
+        /// 宿主准入仅观察现有门禁；不代替领域预检或创建恢复请求。
+        /// </summary>
+        internal LocalPredictionAdmission PredictionAdmission => _localBinding?.Observe(
+            _operation.IsCurrent(_localBinding.Scope.Generation),
+            _operation.ConnectionRecoveryPending || _replication.PendingStateImport,
+            _context?.CanSubmitGameplayInput == true) ?? _lastBindingAdmission;
 
         /// <summary>
         /// 当前已提交固定基线截面附带的证明。恢复中或当前截面缺少证明时为空。
         /// </summary>
         internal GatewayStateSyncMovementProof? CommittedMovementProof { get; private set; }
 
+        private readonly ISessionTickClock _timingClock;
+
+        /// <summary>
+        /// 最近一次成功权威提交的本地单调时间观测，只供诊断。
+        /// 接收时间是本宿主处理入口时间，不含此前的传输排队；不代表服务器当前 Tick 或输入确认。
+        /// </summary>
+        internal StateSyncCommitTiming? CommittedTiming { get; private set; }
+
+        /// <summary>
+        /// 已提交快照的独立值观测。间隔只连接同代、同流且未经过全量恢复门禁的样本。
+        /// ServerTicks 保留服务器原单位，不和本地 Stopwatch 时间直接相减。
+        /// </summary>
+        internal readonly struct StateSyncCommitTiming
+        {
+            internal readonly int Generation, Tick;
+            internal readonly ulong WorldId;
+            internal readonly Guid Stream;
+            internal readonly bool UsesFixedBaseline;
+            internal readonly long SnapshotId, ServerTicks;
+            internal readonly double ReceivedSeconds, CommittedSeconds;
+            internal readonly int? IntervalTicks;
+            internal readonly double? ArrivalIntervalSeconds;
+
+            internal StateSyncCommitTiming(int generation, in GatewayStateSyncSnapshot snapshot,
+                double received, double committed, int? intervalTicks, double? arrivalInterval)
+            {
+                Generation = generation; Tick = snapshot.Frame; WorldId = snapshot.WorldId;
+                Stream = snapshot.StateStreamGeneration; UsesFixedBaseline = snapshot.UsesFixedBaseline;
+                SnapshotId = snapshot.SnapshotId; ServerTicks = snapshot.ServerTicks;
+                ReceivedSeconds = received; CommittedSeconds = committed;
+                IntervalTicks = intervalTicks; ArrivalIntervalSeconds = arrivalInterval;
+            }
+        }
+
         internal AuthoritativeStateRecoveryRuntime(
             BattleReplicationRuntime replication,
             ReliableBattleEventDeliveryRuntime reliableEvents,
-            IBattleAuthoritativeWorldRecoveryPort worldRecovery)
+            IBattleAuthoritativeWorldRecoveryPort worldRecovery,
+            ISessionTickClock timingClock = null)
         {
             _replication = replication ?? throw new ArgumentNullException(nameof(replication));
             _reliableEvents = reliableEvents ?? throw new ArgumentNullException(nameof(reliableEvents));
             _worldRecovery = worldRecovery ?? throw new ArgumentNullException(nameof(worldRecovery));
+            _timingClock = timingClock ?? new StopwatchSessionTickClock();
             _sessionRecovery = new NetworkSessionRecoveryCoordinator(
                 new NetworkSessionRecoveryOptions
                 {
@@ -487,6 +529,8 @@ namespace AbilityKit.Game.Flow
             in BattleStartPlan plan, float fixedDeltaSeconds, Action<WireReliableBattleEvent> eventSink,
             Action firstFrameReceived)
         {
+            if (_detachingGeneration)
+                throw new InvalidOperationException("旧代尚在摘除资源，不能重入绑定传输。");
             if (!plan.UsesStateSyncAuthority || worldId == 0)
                 throw new ArgumentException("A state-authority plan with a numeric world id is required.", nameof(plan));
 
@@ -503,8 +547,7 @@ namespace AbilityKit.Game.Flow
             }
             catch
             {
-                EndGeneration();
-                _replication.Dispose();
+                if (_context == null) _replication.Dispose();
                 throw;
             }
         }
@@ -525,10 +568,16 @@ namespace AbilityKit.Game.Flow
             if (_replication.ReliableEventCursor == null)
                 throw new InvalidOperationException("Replication runtime must be built before recovery.");
 
+            if (_detachingGeneration)
+                throw new InvalidOperationException("旧代尚在摘除资源，不能重入开始代际。");
             EndGeneration();
+            if (_context != null)
+                throw new InvalidOperationException("清理回调已开始新的代际，拒绝覆盖该代。");
+            _lastBindingAdmission = UnboundPredictionAdmission;
             _lastReliableEventResyncWindowId = -1L;
             _reliableEventResyncSuppressedCount = 0L;
             _operation.Begin();
+            var generation = _operation.Generation;
 
             try
             {
@@ -542,6 +591,8 @@ namespace AbilityKit.Game.Flow
                     fixedDeltaSeconds,
                     resolveIdealFrameLimit,
                     shouldForceHashMismatch);
+                if (!_operation.IsCurrent(generation))
+                    throw new InvalidOperationException("初始化期间已被新代际取代。");
                 _reliableEvents.BeginGeneration(
                     _replication.SyncSession,
                     _replication.ReliableEventCursor,
@@ -556,17 +607,12 @@ namespace AbilityKit.Game.Flow
             }
             catch
             {
-                try
+                if (_operation.IsCurrent(generation))
                 {
+                    _replication.PendingStateImport = true;
+                    context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
                     EndGeneration();
                 }
-                catch
-                {
-                    // 保留最初的初始化异常；下方仍会把当前持有者恢复到不可推进状态。
-                }
-
-                _replication.PendingStateImport = true;
-                context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
                 throw;
             }
         }
@@ -574,8 +620,8 @@ namespace AbilityKit.Game.Flow
         internal void HandleSnapshot(object rawSnapshot) => HandleSnapshotCore(rawSnapshot, null);
 
         internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> HostedBattleCast =>
-            _readHostedInput == null ? null :
-                _localCast as LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>;
+            _localBinding?.ReadInput == null ? null :
+                LocalCast as LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>;
 
         /// <summary>
         /// 仅本地显式接入：由宿主固定步读取已定序的类型化命令，空值封存为空 Tick。
@@ -585,9 +631,9 @@ namespace AbilityKit.Game.Flow
             LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
             Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> readInput)
         {
-            if (session == null || !ReferenceEquals(session, _localCast) || _readHostedInput != null)
+            if (session == null || !ReferenceEquals(session, LocalCast) || !_operation.IsCurrent(session.Scope.Generation) || _localBinding.ReadInput != null)
                 throw new InvalidOperationException("仅可绑定当前状态同步会话拥有的战斗候选。");
-            _readHostedInput = readInput ?? throw new ArgumentNullException(nameof(readInput));
+            _localBinding.BindInput(readInput);
         }
 
         /// <summary>
@@ -615,16 +661,8 @@ namespace AbilityKit.Game.Flow
                 return (BattleInputCommandFactory.CreateSkillSlotPress(tick, slot, key == 0 ? 1 : key, sequence,
                     scope.EntityVersion, context.ActionInterruptEpoch), null);
             });
-            _hostedHudInput = input;
+            _localBinding.UnbindInput = () => input.SetHostedStateSyncHud(false);
             input.SetHostedStateSyncHud(true);
-        }
-
-        private void UnbindHostedInput()
-        {
-            _readHostedInput = null;
-            var input = _hostedHudInput;
-            _hostedHudInput = null;
-            input?.SetHostedStateSyncHud(false);
         }
 
         /// <summary>
@@ -635,11 +673,11 @@ namespace AbilityKit.Game.Flow
             Guid stream, Action<DamageEventData> present, Action unbind)
         {
             if (session == null || !ReferenceEquals(session, HostedBattleCast) ||
-                !_operation.IsCurrent(session.Scope.Generation) || _localConfirmedDamage != null ||
+                !_operation.IsCurrent(session.Scope.Generation) || _localBinding.ConfirmedDamage != null ||
                 _worldRecovery is not BattleAuthoritativeWorldRecoveryPort authority)
                 throw new InvalidOperationException("确认伤害只能绑定到当前本地权威事件流。");
-            _localConfirmedDamage = new LocalStateSyncConfirmedDamageDelivery(stream, authority.MatchesCommittedDamageTarget, present);
-            _unbindConfirmedDamage = unbind;
+            _localBinding.ConfirmedDamage = new LocalStateSyncConfirmedDamageDelivery(stream, authority.MatchesCommittedDamageTarget, present);
+            _localBinding.UnbindDamage = unbind;
         }
 
         /// <summary>
@@ -649,15 +687,7 @@ namespace AbilityKit.Game.Flow
             LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
             in LocalStateSyncConfirmedDamage damage) => session != null && ReferenceEquals(session, HostedBattleCast) &&
             session.HasBaseline && _operation.IsCurrent(session.Scope.Generation) && !_operation.ConnectionRecoveryPending &&
-            !_replication.PendingStateImport && _localConfirmedDamage?.TryConsume(session.AuthorityTick, in damage) == true;
-
-        private void UnbindHostedConfirmedDamage()
-        {
-            _localConfirmedDamage = null;
-            var unbind = _unbindConfirmedDamage;
-            _unbindConfirmedDamage = null;
-            unbind?.Invoke();
-        }
+            !_replication.PendingStateImport && _localBinding.ConfirmedDamage?.TryConsume(session.AuthorityTick, in damage) == true;
 
         /// <summary>
         /// 固定步只推进本地候选，权威世界的时钟仍只由成功提交的快照推进。
@@ -665,16 +695,16 @@ namespace AbilityKit.Game.Flow
         internal void TickHostedBattleCast()
         {
             var session = HostedBattleCast;
-            if (session == null || !session.HasBaseline || _operation.ConnectionRecoveryPending ||
-                _replication.PendingStateImport || _context?.CanSubmitGameplayInput != true ||
+            var binding = _localBinding;
+            if (session == null || binding.Clock != null || PredictionAdmission.State != LocalPredictionAdmissionState.Ready ||
                 session.ClockTick == int.MaxValue) return;
 
             var tick = session.ClockTick + 1;
             try
             {
-                var input = _readHostedInput(tick);
-                if (!ReferenceEquals(session, HostedBattleCast) || _operation.ConnectionRecoveryPending ||
-                    _replication.PendingStateImport || session.ClockTick != tick - 1) return;
+                var input = binding.ReadInput(tick);
+                if (!ReferenceEquals(binding, _localBinding) || PredictionAdmission.State != LocalPredictionAdmissionState.Ready ||
+                    session.ClockTick != tick - 1) return;
                 if (input.Move is { } move
                         ? !input.Press.HasValue && session.AdvanceMovement(tick, move.Sequence, move.Dx, move.Dz)
                         : session.Advance(tick, input.Press)) return;
@@ -689,14 +719,19 @@ namespace AbilityKit.Game.Flow
 
         private void RetireLocalCast()
         {
-            _networkSkillFingerprint = null;
-            _rosterAdmission = null;
-            var session = _localCast;
-            _localCast = null;
-            UnbindHostedInput();
-            UnbindHostedConfirmedDamage();
-            try { session?.Dispose(); }
-            catch (Exception failure) { Log.Exception(failure, "状态同步候选释放失败。"); }
+            var binding = DetachLocalBinding();
+            var failure = binding?.Retire();
+            if (failure != null) Log.Exception(failure, "状态同步候选退役失败。");
+        }
+
+        private LocalPredictionBinding DetachLocalBinding()
+        {
+            var binding = _localBinding;
+            _localBinding = null;
+            if (binding != null)
+                _lastBindingAdmission = new LocalPredictionAdmission(LocalPredictionAdmissionState.Retired,
+                    binding.Scope, "binding-retired");
+            return binding;
         }
 
         /// <summary>
@@ -711,12 +746,13 @@ namespace AbilityKit.Game.Flow
             in LocalStateSyncCastScope scope, Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> create,
             bool movementEnabled = false, int projectileMask = 0)
         {
-            if (!_operation.IsCurrent(scope.Generation) || _localCast != null ||
+            if (_detachingGeneration || !_operation.IsCurrent(scope.Generation) || LocalCast != null ||
                 _replication.Transport?.Options.StateSyncInputGeneration != scope.InputGeneration ||
                 _worldRecovery is not BattleAuthoritativeWorldRecoveryPort)
                 throw new InvalidOperationException("本地施法必须装配到当前独立的状态同步代际。");
             var session = new LocalStateSyncCastSession<TAnchor, TObservation>(in scope, create, movementEnabled, projectileMask);
-            _localCast = session;
+            _localBinding = new LocalPredictionBinding(in scope, session, () => session.HasBaseline,
+                () => session.HasPrediction, projectileMask != 0);
             return session;
         }
 
@@ -736,12 +772,12 @@ namespace AbilityKit.Game.Flow
                     projectileMask, observeActorPose, createEmptyRosterWorld,
                     (_worldRecovery as BattleAuthoritativeWorldRecoveryPort)?.AuthorityWorld),
                 movementEnabled, projectileMask);
-            _rosterAdmission = createEmptyRosterWorld == null ? null : new LocalRosterAdmission();
+            _localBinding.RosterAdmission = createEmptyRosterWorld == null ? null : new LocalRosterAdmission();
             return session;
         }
 
         /// <summary>
-        /// 显式受控宿主将网络 section 绑定到唯一候选；输入仍由原固定步宿主定序并发送一次。
+        /// 显式受控宿主将网络 section 绑定到唯一候选；输入由当前宿主唯一定序并发送一次。
         /// 该绑定不授予其他英雄、移动或派生机制恢复资格。
         /// </summary>
         internal void BindNetworkSkillRecovery(
@@ -752,8 +788,7 @@ namespace AbilityKit.Game.Flow
                 session.MovementEnabled && negotiatedRecoveryVersion != 4 || string.IsNullOrWhiteSpace(fingerprint) || fingerprint.Length > 128 ||
                 firstSlot <= 0 || secondSlot <= 0 || firstSlot == secondSlot)
                 throw new InvalidOperationException("网络技能恢复需要显式绑定当前受限候选。");
-            _networkSkillFingerprint = fingerprint;
-            _networkFirstSlot = firstSlot; _networkSecondSlot = secondSlot;
+            _localBinding.Negotiate(fingerprint, firstSlot, secondSlot);
         }
 
         private void AdoptCommittedNetworkSkill(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
@@ -769,10 +804,14 @@ namespace AbilityKit.Game.Flow
                     AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionCodec.ReadVersion(movementProof.CopySection()) != 4))
                     throw new InvalidOperationException("移动候选需要同次完整 v4 恢复截面。");
                 var value = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in snapshot, in materialized,
-                    in scope, configs, _networkSkillFingerprint, session.ProjectileMask, _networkFirstSlot, _networkSecondSlot);
+                    in scope, configs, _localBinding?.NetworkFingerprint, session.ProjectileMask, _localBinding.FirstSlot, _localBinding.SecondSlot);
                 var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
                     in value.Stamp, value.Cut, value.Cut.Observe());
-                session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: true, withdrawPreviousOnFailure: true);
+                var binding = _localBinding;
+                var allowPrediction = binding.NetworkInputFailure == null &&
+                    (binding.Clock == null || binding.Clock.Evaluate(_timingClock.NowSeconds, session.ClockTick).Available);
+                session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: allowPrediction,
+                    withdrawPreviousOnFailure: true, allowPrediction: allowPrediction);
                 return;
             }
             catch (InvalidOperationException failure)
@@ -814,7 +853,7 @@ namespace AbilityKit.Game.Flow
                 actor.Hp, actor.HpMax, actor.TeamId, actor.Kind, actor.Code, actor.OwnerNetId);
             var delivery = coverage.ResolveDelivery(in stamp, in state, in economy, session.MovementEnabled,
                 session.ProjectileMask, projectile, materialized.Actors);
-            var admission = _rosterAdmission;
+            var admission = _localBinding?.RosterAdmission;
             var baseline = (session.PublishedWorld as LocalStateSyncBattleCastWorld)?.PublishedRoster ?? admission?.LastPublished;
             var changed = admission != null && baseline != null && !baseline.MatchesMembership(materialized.Actors);
             var allowed = delivery.Covered;
@@ -828,7 +867,7 @@ namespace AbilityKit.Game.Flow
                 in stamp, cut, cut.Observe());
             var result = session.Adopt(in anchor, allowed ? terminal : null,
                 changed || delivery.RetainPrevious, allowed && delivery.InputFree, withdrawPreviousOnFailure: changed);
-            if (admission != null && ReferenceEquals(admission, _rosterAdmission) && result == LocalStateSyncCastResult.Published &&
+            if (admission != null && ReferenceEquals(admission, _localBinding?.RosterAdmission) && result == LocalStateSyncCastResult.Published &&
                 ReferenceEquals((session.PublishedWorld as LocalStateSyncBattleCastWorld)?.PublishedRoster, cut.Roster))
                 admission.LastPublished = cut.Roster;
             return result;
@@ -837,7 +876,7 @@ namespace AbilityKit.Game.Flow
         /// <summary>
         /// 本地会话代际内记录已提交名单的退场 ID；候选失败也不能让这些 ID 重新进入。
         /// </summary>
-        private sealed class LocalRosterAdmission
+        internal sealed class LocalRosterAdmission
         {
             private readonly HashSet<int> _retired = new();
             private HashSet<int> _present = new();
@@ -874,7 +913,7 @@ namespace AbilityKit.Game.Flow
             Func<GatewayStateSyncActorSnapshot, GatewayStateSyncSnapshot, LocalStateSyncCastResult> adopt)
         {
             var scope = session.Scope;
-            if (!ReferenceEquals(session, _localCast) || !_operation.IsCurrent(scope.Generation) ||
+            if (!ReferenceEquals(session, LocalCast) || !_operation.IsCurrent(scope.Generation) ||
                 _operation.ConnectionRecoveryPending)
                 return LocalStateSyncCastResult.Ignored;
 
@@ -903,7 +942,7 @@ namespace AbilityKit.Game.Flow
         {
             actor = default;
             var scope = session.Scope;
-            if (!ReferenceEquals(session, _localCast) || !_operation.IsCurrent(scope.Generation) ||
+            if (!ReferenceEquals(session, LocalCast) || !_operation.IsCurrent(scope.Generation) ||
                 _operation.ConnectionRecoveryPending) return false;
 
             if (!snapshot.UsesFixedBaseline || snapshot.WorldId != scope.WorldId || snapshot.StateStreamGeneration != scope.Stream ||
@@ -919,7 +958,7 @@ namespace AbilityKit.Game.Flow
         private bool TryGetCommittedCastOwner(in GatewayStateSyncSnapshot snapshot, in LocalStateSyncCastScope scope,
             out GatewayStateSyncActorSnapshot actor)
         {
-            if (_networkSkillFingerprint == null) return TryGetLocalCastOwner(in snapshot, in scope, out actor);
+            if (_localBinding?.NetworkFingerprint == null) return TryGetLocalCastOwner(in snapshot, in scope, out actor);
             actor = default;
             if (snapshot.PlayerSkillBaseline == null || snapshot.Actors == null) return false;
             try
@@ -967,6 +1006,7 @@ namespace AbilityKit.Game.Flow
 
         private void HandleSnapshotCore(object rawSnapshot, Action<GatewayStateSyncSnapshot> observeCommitted)
         {
+            var receivedSeconds = _timingClock.NowSeconds;
             var snapshotAdmission = _replication.SnapshotAdmission;
             if (rawSnapshot is not GatewayStateSyncSnapshot snapshot ||
                 snapshotAdmission == null)
@@ -976,6 +1016,7 @@ namespace AbilityKit.Game.Flow
 
             var authoritativeState = _replication.AuthoritativeSnapshotState;
             var generation = _operation.Generation;
+            if (_detachingGeneration || !_operation.IsCurrent(generation)) return;
             GatewayStateSyncSnapshot fixedMaterialized = default;
             if (snapshot.UsesFixedBaseline)
             {
@@ -986,7 +1027,7 @@ namespace AbilityKit.Game.Flow
                 {
                     if (status == MobaSnapshotAdmissionStatus.BaselineRequired)
                     {
-                        RequireFullStateBaseline();
+                        if (!RequireFullStateBaseline()) return;
                         ReportAndExecute(NetworkSessionRecoverySignalKind.SnapshotResyncRequired,
                             SyncHealthSeverity.Error, "snapshot-fixed-baseline-mismatch",
                             snapshotAdmission.LastAcceptedFrame);
@@ -1009,7 +1050,7 @@ namespace AbilityKit.Game.Flow
                     $"status={admission.Status} worldId={snapshot.WorldId} frame={snapshot.Frame}");
                 if (admission.ShouldRequestFullResync)
                 {
-                    RequireFullStateBaseline();
+                    if (!RequireFullStateBaseline()) return;
                     ReportAndExecute(
                         NetworkSessionRecoverySignalKind.SnapshotResyncRequired,
                         SyncHealthSeverity.Error,
@@ -1092,6 +1133,9 @@ namespace AbilityKit.Game.Flow
                 authoritativeState?.Apply(in snapshot);
             }
             if (!_operation.IsCurrent(generation)) return;
+            ObserveCommittedTiming(generation, in snapshot, receivedSeconds, pendingStateImport);
+            if (!_operation.IsCurrent(generation)) return;
+            ObservePredictionClockSnapshot(generation, in snapshot, receivedSeconds);
             if (playerBaseline is { } committedPlayers)
                 _context.ApplyStateSyncPlayerBaseline(committedPlayers.Players);
 
@@ -1105,7 +1149,7 @@ namespace AbilityKit.Game.Flow
             if (!_operation.IsCurrent(generation)) return;
 
             if (observeCommitted != null) observeCommitted(materialized);
-            else if (_networkSkillFingerprint != null) AdoptCommittedNetworkSkill(in snapshot, in materialized);
+            else if (_localBinding?.NetworkFingerprint != null) AdoptCommittedNetworkSkill(in snapshot, in materialized);
             else AdoptHostedAuthorityOnly(in snapshot, in materialized);
             if (!_operation.IsCurrent(generation)) return;
 
@@ -1141,6 +1185,36 @@ namespace AbilityKit.Game.Flow
             }
         }
 
+        /// <summary>
+        /// 权威世界和复制游标都已提交后记录；拒绝、导入失败及迟到快照不能改写观测。
+        /// 非有限或倒退的本地时间只撤下诊断，不改变权威提交或预测准入。
+        /// </summary>
+        private void ObserveCommittedTiming(int generation, in GatewayStateSyncSnapshot snapshot,
+            double received, bool recoveredBaseline)
+        {
+            var committed = _timingClock.NowSeconds;
+            if (!_operation.IsCurrent(generation)) return;
+            var previous = CommittedTiming;
+            if (double.IsNaN(received) || double.IsInfinity(received) || received < 0 ||
+                double.IsNaN(committed) || double.IsInfinity(committed) || committed < received ||
+                previous is { } last && received < last.CommittedSeconds)
+            {
+                CommittedTiming = null;
+                return;
+            }
+            int? intervalTicks = null;
+            double? arrivalInterval = null;
+            if (!recoveredBaseline && previous is { } prior && prior.Generation == generation &&
+                prior.WorldId == snapshot.WorldId && prior.Stream == snapshot.StateStreamGeneration &&
+                prior.UsesFixedBaseline == snapshot.UsesFixedBaseline && snapshot.Frame > prior.Tick)
+            {
+                intervalTicks = snapshot.Frame - prior.Tick;
+                arrivalInterval = received - prior.ReceivedSeconds;
+            }
+            CommittedTiming = new StateSyncCommitTiming(generation, in snapshot, received, committed,
+                intervalTicks, arrivalInterval);
+        }
+
         private static void ValidatePlayerActors(in MobaStateSyncPlayerBaselinePayload baseline,
             in GatewayStateSyncSnapshot snapshot)
         {
@@ -1174,18 +1248,22 @@ namespace AbilityKit.Game.Flow
             _sessionRecovery.TryReport(in recovered, out _);
         }
 
-        private void RequireFullStateBaseline()
+        private bool RequireFullStateBaseline()
         {
+            var generation = _operation.Generation;
+            var binding = _localBinding;
+            if (!_operation.IsCurrent(generation)) return false;
             CommittedMovementProof = null;
             _replication.PendingStateImport = true;
             _replication.SnapshotAdmission?.RequireFullBaseline();
-            _localCast?.Suspend();
             _context?.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
+            binding?.Suspend();
+            return _operation.IsCurrent(generation) && ReferenceEquals(binding, _localBinding);
         }
 
         private void FailSnapshotApplication(int frame, string reason)
         {
-            RequireFullStateBaseline();
+            if (!RequireFullStateBaseline()) return;
             ReportAndExecute(NetworkSessionRecoverySignalKind.SnapshotResyncRequired, SyncHealthSeverity.Error,
                 reason, frame);
         }
@@ -1201,9 +1279,13 @@ namespace AbilityKit.Game.Flow
         internal void HandleConnectionClosed()
         {
             if (!_replication.IsBuilt) return;
+            var generation = _operation.Generation;
+            var binding = _localBinding;
+            if (!_operation.IsCurrent(generation)) return;
             CommittedMovementProof = null;
             _operation.ConnectionRecoveryPending = true;
-            _localCast?.Suspend();
+            binding?.Suspend();
+            if (!_operation.IsCurrent(generation) || !ReferenceEquals(binding, _localBinding)) return;
             Log.Warning(
                 "[AuthoritativeStateRecoveryRuntime] Battle connection lost; " +
                 "transport recovery is pending.");
@@ -1217,14 +1299,17 @@ namespace AbilityKit.Game.Flow
         internal void HandleConnectionEstablished()
         {
             if (!_replication.IsBuilt || !_operation.ConnectionRecoveryPending) return;
+            var generation = _operation.Generation;
             _operation.ConnectionRecoveryPending = false;
-            RequireFullStateBaseline();
+            if (!RequireFullStateBaseline()) return;
             ReportAndExecute(
                 NetworkSessionRecoverySignalKind.ConnectionRestored,
                 SyncHealthSeverity.Info,
                 "battle-connection-established",
                 _replication.SnapshotAdmission?.LastAcceptedFrame ?? 0);
+            if (!_operation.IsCurrent(generation)) return;
             _worldRecovery.ResetAfterReconnect();
+            if (!_operation.IsCurrent(generation)) return;
             _replication.LastServerAckFrame = 0;
             ReportAndExecute(
                 NetworkSessionRecoverySignalKind.SnapshotResyncRequired,
@@ -1236,20 +1321,26 @@ namespace AbilityKit.Game.Flow
         internal void HandleAuthenticationFailed(Exception exception)
         {
             if (!_replication.IsBuilt || _transport == null) return;
+            var generation = _operation.Generation;
+            var binding = _localBinding;
+            var transport = _transport;
+            if (!_operation.IsCurrent(generation)) return;
             Log.Warning(
                 $"[AuthoritativeStateRecoveryRuntime] Authentication failed: {exception?.Message}. " +
                 "Disconnecting for transport re-authentication.");
             _operation.ConnectionRecoveryPending = true;
-            _localCast?.Suspend();
+            binding?.Suspend();
+            if (!_operation.IsCurrent(generation) || !ReferenceEquals(binding, _localBinding)) return;
             ReportAndExecute(
                 NetworkSessionRecoverySignalKind.ConnectionError,
                 SyncHealthSeverity.Error,
                 "battle-authentication-failed",
                 _replication.SnapshotAdmission?.LastAcceptedFrame ?? 0,
                 exception);
+            if (!_operation.IsCurrent(generation) || !ReferenceEquals(transport, _transport)) return;
             try
             {
-                _transport.Disconnect();
+                transport.Disconnect();
             }
             catch (Exception disconnectException)
             {
@@ -1271,6 +1362,8 @@ namespace AbilityKit.Game.Flow
 
         internal void HandleReliableTimelineInvalidated(string reason)
         {
+            var generation = _operation.Generation;
+            if (!_operation.IsCurrent(generation)) return;
             var recoveryWindowId = _reliableEvents.RecoveryWindowId;
             if (_replication.PendingStateImport && recoveryWindowId > 0L &&
                 recoveryWindowId == _lastReliableEventResyncWindowId)
@@ -1292,7 +1385,7 @@ namespace AbilityKit.Game.Flow
              * 完整恢复会建立新的等待窗口，去重标记必须跟随实际执行后的窗口；
              * 去重仅在等待导入期间生效，成功采用新基线后允许下一次真实缺口。
              */
-            if (recoveryWindowId > 0L)
+            if (recoveryWindowId > 0L && _operation.IsCurrent(generation))
                 _lastReliableEventResyncWindowId = _reliableEvents.RecoveryWindowId;
         }
 
@@ -1308,7 +1401,7 @@ namespace AbilityKit.Game.Flow
                 return false;
             }
 
-            RequireFullStateBaseline();
+            if (!RequireFullStateBaseline()) return false;
             _replication.AuthoritativeSnapshotState?.ResetForRecovery();
             _replication.InterpolationController?.Reset();
             _reliableEvents.RequireAuthoritativeBaseline();
@@ -1330,6 +1423,7 @@ namespace AbilityKit.Game.Flow
             string reason,
             int lastAuthoritativeFrame)
         {
+            if (!_operation.IsCurrent(generation) || !ReferenceEquals(transport, _transport)) return false;
             bool accepted;
             try
             {
@@ -1443,6 +1537,134 @@ namespace AbilityKit.Game.Flow
             }
         }
 
+        /// <summary>
+        /// 显式宿主的本次推进资格，不是领域恢复证明或输入确认。
+        /// </summary>
+        internal enum LocalPredictionAdmissionState
+        {
+            Unbound, AwaitingFullBaseline, InsufficientCoverage, NotNegotiated, Ready, Retired
+        }
+
+        /// <summary>
+        /// 本次宿主准入的只读观测；标识始终使用原施法 scope。
+        /// </summary>
+        internal readonly struct LocalPredictionAdmission
+        {
+            internal readonly LocalPredictionAdmissionState State;
+            internal readonly LocalStateSyncCastScope Scope;
+            internal readonly string Reason;
+
+            internal LocalPredictionAdmission(LocalPredictionAdmissionState state, LocalStateSyncCastScope scope, string reason)
+            { State = state; Scope = scope; Reason = reason; }
+        }
+
+        /// <summary>
+        /// 唯一持有本代显式预测资源；输入历史、终结前缀和世界时钟仍归原会话。
+        /// 清理先摘除引用，各资源至多处理一次，异常不会跳过其余资源。
+        /// </summary>
+        internal sealed class LocalPredictionBinding
+        {
+            private bool _retired;
+            private Func<bool> _hasBaseline, _hasPrediction;
+            private readonly bool _requiresNegotiation;
+            internal readonly LocalStateSyncCastScope Scope;
+            internal ILocalStateSyncCastSession Session { get; private set; }
+            internal Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> ReadInput { get; private set; }
+            internal Action UnbindInput, UnbindDamage;
+            internal LocalStateSyncConfirmedDamageDelivery ConfirmedDamage;
+            internal LocalRosterAdmission RosterAdmission;
+            internal LocalStateSyncPredictionClock Clock;
+            internal double ClockBoundSeconds;
+            internal Exception NetworkInputFailure;
+            internal Func<int, long, IReadOnlyList<LocalStateSyncTickCommand>> ReadNetworkInput;
+            internal Action<LocalStateSyncTickInputs> SendNetworkInput;
+            internal string NetworkFingerprint { get; private set; }
+            internal int FirstSlot { get; private set; }
+            internal int SecondSlot { get; private set; }
+
+            internal LocalPredictionBinding(in LocalStateSyncCastScope scope, ILocalStateSyncCastSession session,
+                Func<bool> hasBaseline, Func<bool> hasPrediction, bool requiresNegotiation)
+            {
+                Scope = scope;
+                Session = session ?? throw new ArgumentNullException(nameof(session));
+                _hasBaseline = hasBaseline;
+                _hasPrediction = hasPrediction;
+                _requiresNegotiation = requiresNegotiation;
+            }
+
+            internal void BindInput(Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> read)
+            {
+                if (_retired || ReadInput != null) throw new InvalidOperationException("绑定已退役或已有输入源。");
+                ReadInput = read ?? throw new ArgumentNullException(nameof(read));
+            }
+
+            internal void Negotiate(string fingerprint, int firstSlot, int secondSlot)
+            {
+                if (_retired) throw new InvalidOperationException("退役绑定不能重新协商。");
+                NetworkFingerprint = fingerprint;
+                FirstSlot = firstSlot;
+                SecondSlot = secondSlot;
+            }
+
+            internal LocalPredictionAdmission Observe(bool current, bool awaitingFullBaseline, bool inputAllowed)
+            {
+                var state = _retired || !current ? LocalPredictionAdmissionState.Retired :
+                    awaitingFullBaseline || !_hasBaseline() ? LocalPredictionAdmissionState.AwaitingFullBaseline :
+                    _requiresNegotiation && NetworkFingerprint == null ? LocalPredictionAdmissionState.NotNegotiated :
+                    !_hasPrediction() ? LocalPredictionAdmissionState.InsufficientCoverage :
+                    ReadInput == null || !inputAllowed ? LocalPredictionAdmissionState.Unbound : LocalPredictionAdmissionState.Ready;
+                var reason = state switch
+                {
+                    LocalPredictionAdmissionState.Retired => "binding-or-generation-retired",
+                    LocalPredictionAdmissionState.AwaitingFullBaseline => "trusted-full-baseline-required",
+                    LocalPredictionAdmissionState.NotNegotiated => "network-skill-recovery-not-bound",
+                    LocalPredictionAdmissionState.InsufficientCoverage => "prediction-unavailable-check-session-recovery-failure",
+                    LocalPredictionAdmissionState.Ready => "ready",
+                    _ => ReadInput == null ? "input-not-bound" : "gameplay-input-blocked"
+                };
+                return new LocalPredictionAdmission(state, Scope, reason);
+            }
+
+            internal void Suspend()
+            {
+                if (!_retired) Session?.Suspend();
+            }
+
+            internal Exception Retire()
+            {
+                if (_retired) return null;
+                _retired = true;
+                var session = Session;
+                var input = UnbindInput;
+                var damage = UnbindDamage;
+                Session = null;
+                ReadInput = null;
+                UnbindInput = UnbindDamage = null;
+                ConfirmedDamage = null;
+                RosterAdmission = null;
+                Clock = null;
+                NetworkInputFailure = null;
+                ReadNetworkInput = null;
+                SendNetworkInput = null;
+                NetworkFingerprint = null;
+                _hasBaseline = _hasPrediction = null;
+                Exception failure = null;
+                Cleanup(input, ref failure);
+                Cleanup(damage, ref failure);
+                Cleanup(session.Dispose, ref failure);
+                return failure;
+            }
+
+            internal static void Cleanup(Action cleanup, ref Exception failure)
+            {
+                try { cleanup?.Invoke(); }
+                catch (Exception exception) { AddFailure(ref failure, exception); }
+            }
+
+            internal static void AddFailure(ref Exception failure, Exception next) =>
+                failure = failure == null ? next : new AggregateException(failure, next);
+        }
+
         private Task _pendingTeardown = Task.CompletedTask;
 
         private void EndGeneration()
@@ -1462,17 +1684,19 @@ namespace AbilityKit.Game.Flow
 
         private Task EndGenerationAsync()
         {
-            _rosterAdmission = null;
+            /*
+             * 先预留本次等待并摘除宿主引用，再执行任何可重入的清理。
+             * 回调开始新绑定后，本次剩余工作只操作已捕获的旧资源。
+             */
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var teardown = Task.WhenAll(_pendingTeardown, completion.Task);
+            _pendingTeardown = teardown;
+            var binding = DetachLocalBinding();
             CommittedMovementProof = null;
-            var localCast = _localCast;
-            _localCast = null;
-            UnbindHostedInput();
-            UnbindHostedConfirmedDamage();
+            CommittedTiming = null;
             _usesMovementProof = false;
-            var pendingExecution = _operation.EndAsync();
-
             var context = _context;
-            var remoteInterpolationGeneration = _remoteInterpolationGeneration;
+            var interpolationGeneration = _remoteInterpolationGeneration;
             _transport = null;
             _context = null;
             _remoteInterpolationGeneration = 0;
@@ -1480,37 +1704,34 @@ namespace AbilityKit.Game.Flow
             _sessionRecovery.Reset();
 
             Exception cleanupFailure = null;
-            try { localCast?.Dispose(); }
-            catch (Exception exception)
-            {
-                cleanupFailure = cleanupFailure == null ? exception : new AggregateException(cleanupFailure, exception);
-            }
+            Task pendingExecution = Task.CompletedTask;
+            var wasDetaching = _detachingGeneration;
+            _detachingGeneration = true;
             try
             {
-                _reliableEvents.Dispose();
-            }
-            catch (Exception exception)
-            {
-                cleanupFailure = cleanupFailure == null ? exception : new AggregateException(cleanupFailure, exception);
-            }
-
-            try
-            {
-                if (context != null && remoteInterpolationGeneration != 0)
+                LocalPredictionBinding.Cleanup(() => pendingExecution = _operation.EndAsync(), ref cleanupFailure);
+                LocalPredictionBinding.Cleanup(_reliableEvents.Dispose, ref cleanupFailure);
+                LocalPredictionBinding.Cleanup(() =>
                 {
-                    context.EndRemoteInterpolation(remoteInterpolationGeneration);
-                }
+                    if (interpolationGeneration != 0) context?.EndRemoteInterpolation(interpolationGeneration);
+                }, ref cleanupFailure);
             }
-            catch (Exception exception)
-            {
-                cleanupFailure = cleanupFailure == null
-                    ? exception
-                    : new AggregateException(cleanupFailure, exception);
-            }
+            finally { _detachingGeneration = wasDetaching; }
+            var bindingFailure = binding?.Retire();
+            if (bindingFailure != null) LocalPredictionBinding.AddFailure(ref cleanupFailure, bindingFailure);
+            _ = CompleteTeardownAsync(completion, pendingExecution, cleanupFailure);
+            return teardown;
+        }
 
-            return _pendingTeardown = Task.WhenAll(
-                _pendingTeardown,
-                CompleteEndGenerationAsync(pendingExecution, cleanupFailure));
+        private static async Task CompleteTeardownAsync(TaskCompletionSource<bool> completion,
+            Task pendingExecution, Exception cleanupFailure)
+        {
+            try
+            {
+                await CompleteEndGenerationAsync(pendingExecution, cleanupFailure).ConfigureAwait(false);
+                completion.TrySetResult(true);
+            }
+            catch (Exception failure) { completion.TrySetException(failure); }
         }
 
         private static async Task CompleteEndGenerationAsync(
@@ -1603,15 +1824,28 @@ namespace AbilityKit.Game.Flow
                 _connectionRecoveryPending = false;
             }
 
-            if (cancellation != null && !cancellation.IsCancellationRequested)
-                cancellation.Cancel();
-            return CompleteAsync(pending, cancellation);
+            Exception cancellationFailure = null;
+            try
+            {
+                if (cancellation != null && !cancellation.IsCancellationRequested) cancellation.Cancel();
+            }
+            catch (Exception failure) { cancellationFailure = failure; }
+            return CompleteAsync(pending, cancellation, cancellationFailure);
         }
 
         private static async Task CompleteAsync(Task pending,
-            System.Threading.CancellationTokenSource cancellation)
+            System.Threading.CancellationTokenSource cancellation, Exception cancellationFailure)
         {
-            try { await pending.ConfigureAwait(false); }
+            try
+            {
+                Exception pendingFailure = null;
+                try { await pending.ConfigureAwait(false); }
+                catch (Exception failure) { pendingFailure = failure; }
+                if (cancellationFailure != null && pendingFailure != null)
+                    throw new AggregateException(cancellationFailure, pendingFailure);
+                if (cancellationFailure != null) throw cancellationFailure;
+                if (pendingFailure != null) throw pendingFailure;
+            }
             finally { cancellation?.Dispose(); }
         }
     }

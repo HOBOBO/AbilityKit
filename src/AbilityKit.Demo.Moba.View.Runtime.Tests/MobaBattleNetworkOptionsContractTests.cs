@@ -13,7 +13,10 @@ using AbilityKit.Network.Battle;
 using AbilityKit.Network.Battle.Config;
 using AbilityKit.Network.Protocol;
 using AbilityKit.Network.Runtime;
+using AbilityKit.Network.Runtime.Conditioning;
+using MobaOpCodes = AbilityKit.Protocol.Moba.MobaOpCodes;
 using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
+using MobaMoveCodec = AbilityKit.Protocol.Moba.StateSync.MobaMoveCodec;
 using AbilityKit.Protocol.Room;
 using Xunit;
 
@@ -34,7 +37,8 @@ public sealed class MobaBattleNetworkOptionsContractTests
     private const string BattleId = "battle-moba";
     private const string PublicRoomId = "room-moba";
 
-    private static NetworkTransportOptions Build(bool useFrameSyncInput, bool fixedBaseline = false, bool scoped = false, int tickRate = 30) =>
+    private static NetworkTransportOptions Build(bool useFrameSyncInput, bool fixedBaseline = false, bool scoped = false,
+        int tickRate = 30, MobaFrameInputTiming? timing = null) =>
         NetworkTransportOptionsFactory.Create(new NetworkTransportOptionsFactoryOptions
         {
             Host = Host,
@@ -47,6 +51,7 @@ public sealed class MobaBattleNetworkOptionsContractTests
             PublicRoomId = PublicRoomId,
             UseFrameSyncInput = useFrameSyncInput,
             FrameSyncTickRate = tickRate,
+            FrameInputTiming = timing,
             UseFixedBaselineStateSync = fixedBaseline,
             UseScopedStateSyncInput = scoped,
             ScopedInputPlayerId = 123,
@@ -54,6 +59,43 @@ public sealed class MobaBattleNetworkOptionsContractTests
             GetReliableEventEpoch = () => "epoch-1",
             GetReliableEventLastAcknowledgedSequence = () => 42L
         });
+
+    [Fact]
+    public void FrameSync_movement_retry_preserves_order_and_stops_after_direction_changes()
+    {
+        var options = Build(useFrameSyncInput: true);
+        object Prepare(int frame, float direction, string player = "123") => options.PrepareSubmitInput!(
+            new SubmitInputRequest(new WorldId(RoomId.ToString()),
+                new PlayerInputCommand(new FrameIndex(frame), new PlayerId(player), MobaOpCodes.Input.Move,
+                    MobaMoveCodec.Serialize(direction, 0f))));
+
+        var original = Prepare(30, 1f);
+        var heartbeat = Prepare(30, 1f);
+        Prepare(30, 0f, "124");
+        Assert.True(options.CanRetrySubmitInput!(original));
+        var retargeted = options.RewriteSubmitInputFrame!(original, 80);
+        var sent = WireCustomBinary.DeserializeSubmitFrameInputReq(options.SerializeSubmitInput!(original).AsSpan(), out var originalOrder);
+        var retry = WireCustomBinary.DeserializeSubmitFrameInputReq(options.SerializeSubmitInput!(retargeted).AsSpan(), out var retryOrder);
+        Assert.Equal(80, retry.Frame);
+        Assert.Equal(originalOrder, retryOrder);
+        Assert.NotEqual(0UL, originalOrder);
+        Assert.Equal(sent.InputPayload, retry.InputPayload);
+
+        var stop = Prepare(29, 0f);
+        WireCustomBinary.DeserializeSubmitFrameInputReq(options.SerializeSubmitInput!(stop).AsSpan(), out var stopOrder);
+        Assert.True(stopOrder > originalOrder);
+        Assert.False(options.CanRetrySubmitInput!(retargeted));
+        Assert.False(options.CanRetrySubmitInput!(heartbeat));
+        Assert.True(options.CanRetrySubmitInput!(stop));
+        Prepare(31, 1f);
+        Assert.False(options.CanRetrySubmitInput!(original));
+
+        var skill = options.PrepareSubmitInput!(new SubmitInputRequest(new WorldId(RoomId.ToString()),
+            new PlayerInputCommand(new FrameIndex(31), new PlayerId("123"), MobaOpCodes.Input.SkillInput, [1])));
+        WireCustomBinary.DeserializeSubmitFrameInputReq(options.SerializeSubmitInput!(skill).AsSpan(), out var skillOrder);
+        Assert.Equal(0UL, skillOrder);
+        Assert.True(options.CanRetrySubmitInput!(skill));
+    }
 
     [Fact]
     public void ScopedStateSyncUsesOneGenerationAcrossInputsAndRetry()
@@ -274,13 +316,90 @@ public sealed class MobaBattleNetworkOptionsContractTests
         Assert.Null(Build(useFrameSyncInput: false).ResolveSubmitInputRetryFrameLead);
     }
 
+    [Theory]
+    [InlineData(0, 0, 103)]
+    [InlineData(0, 500, 103)]
+    [InlineData(50, 0, 104)]
+    [InlineData(100, 0, 105)]
+    [InlineData(500, 0, 109)]
+    public void FramesyncMode_InitialLead_UsesOutboundAndRemainsBounded(int sendMs, int receiveMs, int expected)
+    {
+        var timing = new MobaFrameInputTiming();
+        Assert.Equal(expected, timing.ResolveTarget(103, 100, 100, 30, Stopwatch.Frequency,
+            Profile(sendMs), Profile(receiveMs)));
+    }
+
+    [Fact]
+    public void FramesyncMode_InitialLead_UsesResponseReadyTimeAndResetsAfterSwitch()
+    {
+        var timing = new MobaFrameInputTiming();
+        var sent = Stopwatch.Frequency;
+        var ready = sent + Stopwatch.Frequency / 10;
+        var now = ready + Stopwatch.Frequency / 5;
+        timing.Observe(103, new NetworkSubmitInputAttempt(0, sent, now,
+            new NetworkSubmitInputResponse(false, 105, 3, true), ready));
+        Assert.Equal(113, timing.ResolveTarget(110, 107, 107, 30, now, default, default));
+        Assert.Equal(200d, timing.GetDiagnostics().First!.Value.ResponseContinuationMs.GetValueOrDefault(), 2);
+        Assert.Equal(111, timing.ResolveTarget(110, 107, 107, 30, now, Profile(50, 10), default));
+        timing.Observe(104, new NetworkSubmitInputAttempt(0, sent + 1, now + 1,
+            new NetworkSubmitInputResponse(true, 118, 0, false)));
+        Assert.Equal(111, timing.ResolveTarget(110, 107, 107, 30, now + 2, Profile(50, 10), default));
+        Assert.Null(Build(useFrameSyncInput: false, timing: timing).ObserveSubmitInputAttempt);
+    }
+
+    [Fact]
+    public void FramesyncMode_InitialLead_UsesSettlementArrivalWithoutAnAckAfterOutboundSwitch()
+    {
+        var timing = new MobaFrameInputTiming();
+        var arrival = Stopwatch.Frequency;
+        timing.ObserveLiveSettlement(419, arrival);
+        timing.ObserveLiveSettlement(419, arrival + Stopwatch.Frequency / 10);
+        var now = arrival + Stopwatch.Frequency * 144 / 1000;
+        Assert.Equal(428, timing.ResolveTarget(423, 420, 419, 30, now, Profile(50), default));
+        Assert.Equal(426, timing.ResolveTarget(423, 420, 419, 30, now, default, default));
+    }
+
+    [Fact]
+    public void FramesyncMode_InitialLead_DoesNotClampCalibratedTargetToStaleLocalFrames()
+    {
+        var timing = new MobaFrameInputTiming();
+        var start = Stopwatch.Frequency;
+        Assert.Equal(520, timing.ResolveTarget(518, 515, 515, 30, start, Profile(100), default));
+        timing.Observe(505, new NetworkSubmitInputAttempt(0, start + 1, start + Stopwatch.Frequency / 10,
+            new NetworkSubmitInputResponse(true, 503, 0, false), start + Stopwatch.Frequency / 10));
+        var now = start + Stopwatch.Frequency * 135 / 100;
+        Assert.Equal(545, timing.ResolveTarget(518, 515, 515, 30, now, Profile(100), default));
+        Assert.Equal(520, timing.ResolveTarget(518, 515, 515, 30, now + Stopwatch.Frequency, Profile(100), default));
+    }
+
+    [Fact]
+    public void FramesyncMode_InitialLead_DoesNotAddOutboundTwiceToAnAlreadyFutureTarget()
+    {
+        var timing = new MobaFrameInputTiming();
+        Assert.Equal(110, timing.ResolveTarget(110, 107, 100, 30, Stopwatch.Frequency, Profile(100), default));
+    }
+
+    [Fact]
+    public void FramesyncMode_InitialLead_DoesNotUseAnExpiredAuthoritySample()
+    {
+        var timing = new MobaFrameInputTiming();
+        var sent = Stopwatch.Frequency;
+        timing.Observe(103, new NetworkSubmitInputAttempt(0, sent, sent + 1,
+            new NetworkSubmitInputResponse(true, 101, 0, false)));
+        Assert.Equal(103, timing.ResolveTarget(103, 100, 100, 30, sent * 4, default, default));
+    }
+
+    private static NetworkConditionProfile Profile(int delayMs, int jitterMs = 0) =>
+        new NetworkConditionProfile(delayMs, jitterMs, 0, 0, 0);
+
     [Fact]
     public async Task FramesyncMode_DelayedTcpInput_RetriesPastTheServerFrame()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var options = Build(useFrameSyncInput: true);
+        var timing = new MobaFrameInputTiming();
+        var options = Build(useFrameSyncInput: true, timing: timing);
         options.Host = IPAddress.Loopback.ToString();
         options.Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         options.OpRenewSession = 0;
@@ -346,5 +465,14 @@ public sealed class MobaBattleNetworkOptionsContractTests
             await Task.Delay(5, timeout.Token);
         }
         Assert.True((await resultTask).Accepted);
+        var diagnostics = timing.GetDiagnostics();
+        Assert.Equal(3, diagnostics.First!.Value.TargetFrame);
+        Assert.Equal(firstServerFrame, diagnostics.First.Value.ServerFrame);
+        Assert.True(diagnostics.First.Value.LateFrames > 0);
+        Assert.NotNull(diagnostics.First.Value.ResponseContinuationMs);
+        Assert.True(diagnostics.First.Value.ResponseContinuationMs >= 0);
+        Assert.True(diagnostics.Retry!.Value.Accepted);
+        Assert.Equal(1, diagnostics.FirstLate);
+        Assert.Equal(1, diagnostics.RetryAccepted);
     }
 }

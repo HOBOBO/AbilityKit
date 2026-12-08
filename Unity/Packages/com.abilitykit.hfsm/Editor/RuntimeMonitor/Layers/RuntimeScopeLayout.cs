@@ -18,25 +18,52 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
 
         internal enum Endpoint { State, Any, Exit }
 
+        /// <summary>
+        /// 合并绘制后的连线标识，不依赖快照中转移的索引或顺序。
+        /// </summary>
+        internal readonly struct EdgeKey : IEquatable<EdgeKey>
+        {
+            internal EdgeKey(Endpoint sourceKind, string source, Endpoint targetKind, string target, string id = null)
+            {
+                SourceKind = sourceKind;
+                Source = source ?? string.Empty;
+                TargetKind = targetKind;
+                Target = target ?? string.Empty;
+                Id = id ?? string.Empty;
+            }
+
+            internal readonly Endpoint SourceKind, TargetKind;
+            internal readonly string Source, Target, Id;
+            internal EdgeKey WithoutId => new(SourceKind, Source, TargetKind, Target);
+
+            public bool Equals(EdgeKey other) => SourceKind == other.SourceKind && TargetKind == other.TargetKind &&
+                Source == other.Source && Target == other.Target && Id == other.Id;
+            public override bool Equals(object obj) => obj is EdgeKey other && Equals(other);
+            public override int GetHashCode() => (SourceKind, Source, TargetKind, Target, Id).GetHashCode();
+        }
+
         internal readonly struct Edge
         {
-            internal Edge(int index, string source, string target, Endpoint sourceKind, Endpoint targetKind)
+            internal Edge(int index, string source, string target, Endpoint sourceKind, Endpoint targetKind, string id)
             {
                 Index = index;
                 Source = source;
                 Target = target;
                 SourceKind = sourceKind;
                 TargetKind = targetKind;
+                Id = id;
             }
 
             internal readonly int Index;
-            internal readonly string Source, Target;
+            internal readonly string Source, Target, Id;
             internal readonly Endpoint SourceKind, TargetKind;
+            internal EdgeKey Key => new(SourceKind, Source, TargetKind, Target, Id);
         }
 
         internal readonly List<string> Paths = new();
         internal readonly Dictionary<string, Rect> Nodes = new(StringComparer.Ordinal);
         internal readonly List<Edge> Edges = new();
+        internal readonly Dictionary<EdgeKey, float> Lanes = new();
         internal Rect? Any;
         internal Rect? Exit;
 
@@ -65,7 +92,8 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             {
                 var before = previousEdges[index];
                 var after = snapshot.transitions[index];
-                if (before.fromPath != after.fromPath || before.toPath != after.toPath || before.isFromAny != after.isFromAny) return false;
+                if (before.fromPath != after.fromPath || before.toPath != after.toPath || before.isFromAny != after.isFromAny ||
+                    before.machineId != after.machineId || before.transitionId != after.transitionId) return false;
             }
             return true;
         }
@@ -81,14 +109,23 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             for (int index = 0; index < snapshot.transitions.Count; index++)
             {
                 var edge = snapshot.transitions[index];
+                if (!string.IsNullOrEmpty(edge.machineId) && edge.machineId != scope) continue;
                 bool fromLocal = local.Contains(edge.fromPath);
                 bool toLocal = local.Contains(edge.toPath);
                 if (edge.isFromAny && toLocal)
-                    layout.Edges.Add(new Edge(index, null, edge.toPath, Endpoint.Any, Endpoint.State));
+                    layout.Edges.Add(new Edge(index, null, edge.toPath, Endpoint.Any, Endpoint.State, edge.transitionId));
                 else if (!edge.isFromAny && fromLocal && toLocal)
-                    layout.Edges.Add(new Edge(index, edge.fromPath, edge.toPath, Endpoint.State, Endpoint.State));
+                    layout.Edges.Add(new Edge(index, edge.fromPath, edge.toPath, Endpoint.State, Endpoint.State, edge.transitionId));
                 else if (string.IsNullOrEmpty(edge.toPath) && !edge.isFromAny && fromLocal)
-                    layout.Edges.Add(new Edge(index, edge.fromPath, null, Endpoint.State, Endpoint.Exit));
+                    layout.Edges.Add(new Edge(index, edge.fromPath, null, Endpoint.State, Endpoint.Exit, edge.transitionId));
+                else if (edge.isFromAny && !string.IsNullOrEmpty(edge.machineId) && edge.machineId == scope && string.IsNullOrEmpty(edge.toPath))
+                    layout.Edges.Add(new Edge(index, null, null, Endpoint.Any, Endpoint.Exit, edge.transitionId));
+            }
+
+            foreach (var group in layout.Edges.Select(edge => edge.Key).Distinct().GroupBy(key => key.WithoutId))
+            {
+                var keys = group.OrderBy(key => key.Id, StringComparer.Ordinal).ToArray();
+                for (int index = 0; index < keys.Length; index++) layout.Lanes[keys[index]] = index - (keys.Length - 1) * 0.5f;
             }
 
             if (mode == GraphLayoutMode.Hierarchy) layout.PlaceByTransitions();
@@ -179,13 +216,15 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             return rect;
         }
 
-        internal Rect GetBounds(IReadOnlyDictionary<string, Vector2> pins)
+        internal Rect GetBounds(IReadOnlyDictionary<string, Vector2> pins, IEnumerable<Vector2> bends = null)
         {
             if (Paths.Count == 0) return new Rect(Vector2.zero, Vector2.one);
             var rect = NodeRect(Paths[0], pins);
             foreach (var path in Paths) rect = Union(rect, NodeRect(path, pins));
             if (Any.HasValue) rect = Union(rect, Any.Value);
             if (Exit.HasValue) rect = Union(rect, Exit.Value);
+            if (bends != null)
+                foreach (var bend in bends) rect = Union(rect, new Rect(bend, Vector2.zero));
             return rect;
         }
 
@@ -194,15 +233,36 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
     }
 
     /// <summary>
-    /// 单层画布镜头和手动节点位置。缩放以鼠标指向为锚点。
+    /// 单层画布镜头、手动节点位置和转移折点。缩放以鼠标指向为锚点。
     /// </summary>
     internal sealed class RuntimeScopeView
     {
         internal readonly Dictionary<string, Vector2> Pins = new(StringComparer.Ordinal);
+        internal readonly Dictionary<RuntimeScopeLayout.EdgeKey, Vector2> Bends = new();
+        internal readonly Dictionary<string, Vector2> BasePins = new(StringComparer.Ordinal);
+        internal readonly Dictionary<RuntimeScopeLayout.EdgeKey, Vector2> BaseBends = new();
+        internal bool HasPublishedLayout => BasePins.Count > 0 || BaseBends.Count > 0;
+        internal bool HasCustomLayout => Pins.Count != 0 || Bends.Count != 0;
+        internal bool LayoutLoaded;
+        internal bool LayoutDirty;
+        internal bool LayoutSaveFailed;
         internal string FocusedPath;
         internal Vector2 Offset = new(44f, 48f);
         internal float Zoom = 1f;
         internal bool NeedsFit = true;
+
+        internal Rect NodeRect(RuntimeScopeLayout layout, string path) => layout.NodeRect(path, Pins.ContainsKey(path) ? Pins : BasePins);
+        internal bool TryGetBend(RuntimeScopeLayout.EdgeKey key, out Vector2 bend) =>
+            Bends.TryGetValue(key, out bend) || (!string.IsNullOrEmpty(key.Id) && Bends.TryGetValue(key.WithoutId, out bend)) ||
+            BaseBends.TryGetValue(key, out bend);
+
+        internal Rect Bounds(RuntimeScopeLayout layout)
+        {
+            if (!HasPublishedLayout) return layout.GetBounds(Pins, Bends.Values);
+            var positions = new Dictionary<string, Vector2>(BasePins, StringComparer.Ordinal);
+            foreach (var pair in Pins) positions[pair.Key] = pair.Value;
+            return layout.GetBounds(positions, BaseBends.Where(pair => !Bends.ContainsKey(pair.Key)).Select(pair => pair.Value).Concat(Bends.Values));
+        }
 
         internal Vector2 ToScreen(Vector2 point) => point * Zoom + Offset;
         internal Vector2 ToCanvas(Vector2 point) => (point - Offset) / Zoom;

@@ -29,7 +29,10 @@ public sealed record FrameSyncInitialCheckpoint([property: Id(0)] System.Guid Ru
 public sealed record FrameInputItem(
     [property: Id(0)] uint PlayerId,
     [property: Id(1)] int OpCode,
-    [property: Id(2)] byte[] Payload);
+    [property: Id(2)] byte[] Payload)
+{
+    [Id(3)] public ulong MoveOrder { get; init; }
+}
 
 [GenerateSerializer]
 public enum FrameInputSubmitReason
@@ -41,7 +44,8 @@ public enum FrameInputSubmitReason
     FrameTooFarAhead = 4,
     RateLimited = 100,
     SettlementModeMismatch = 101,
-    SettlementFaulted = 102
+    SettlementFaulted = 102,
+    SupersededMovement = 103
 }
 
 [GenerateSerializer]

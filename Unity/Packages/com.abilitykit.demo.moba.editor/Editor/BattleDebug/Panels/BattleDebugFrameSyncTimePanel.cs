@@ -102,5 +102,39 @@ namespace AbilityKit.Game.Editor
             EditorGUILayout.LabelField("时钟基础安全余量（帧）", ts.IdealFrameSafetyMarginFrames.ToString());
             EditorGUILayout.LabelField("理想帧上限", ts.IdealFrameLimit.ToString());
         }
+
+        internal static void DrawInputTiming(MobaFrameInputTiming timing, long? outboundScheduleOverrunMs)
+        {
+            var stats = timing.GetDiagnostics();
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("帧同步 · 输入到达与重投", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("首次迟到 / 重投应答 / 重投接纳", $"{stats.FirstLate} / {stats.Retries} / {stats.RetryAccepted}");
+            EditorGUILayout.LabelField("连接最近排队发送 · 到期后等冲刷",
+                outboundScheduleOverrunMs.HasValue ? $"{outboundScheduleOverrunMs} 毫秒" : "未采样");
+            DrawAttempt("最近首次应答", stats.First);
+            DrawAttempt("最近重投应答", stats.Retry);
+        }
+
+        private static void DrawAttempt(string title, FrameInputAttemptSnapshot? attempt)
+        {
+            if (!attempt.HasValue)
+            {
+                EditorGUILayout.LabelField(title, "暂无应答");
+                return;
+            }
+
+            var sample = attempt.Value;
+            var result = sample.Accepted ? "已接纳（未必已结算）" : sample.Reason switch
+            {
+                MobaFrameInputSubmitStatus.FrameAlreadyProcessed => "目标帧已结算",
+                MobaFrameInputSubmitStatus.FrameTooFarAhead => "目标帧过于超前",
+                MobaFrameInputSubmitStatus.SupersededMovement => "旧移动已被更新意图覆盖",
+                _ => $"已拒绝（原因码 {sample.Reason}）"
+            };
+            EditorGUILayout.HelpBox($"{title}：{result}\n目标帧 {sample.TargetFrame} · 服务端接纳判定帧 " +
+                $"{sample.ServerFrame?.ToString() ?? "未知"} · 迟到 {sample.LateFrames?.ToString() ?? "未知"} 帧\n" +
+                $"应答就绪后等输入处理：{(sample.ResponseContinuationMs is { } ms ? $"{ms:F1} 毫秒" : "未采样")}",
+                sample.Accepted ? MessageType.Info : MessageType.Warning);
+        }
     }
 }

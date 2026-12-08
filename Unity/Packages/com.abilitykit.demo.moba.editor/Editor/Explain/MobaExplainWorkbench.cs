@@ -153,6 +153,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 else BuildPassive(row, root, result);
                 if (key.Type != Hero)
                 {
+                    AddOwners(key.Type, id, root, result);
                     if (row != null)
                     {
                         var cases = _previewIndex.Find(id, key.Type == Passive);
@@ -163,9 +164,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         var objectPath = BuildObjectRelations(root, result, id, key.Type == Passive, cases, repository, out var objects);
                         BuildMechanismSummary(root, id, key.Type == Passive, objectPath);
                         BuildGameplayOverview(root, row, key.Type == Passive, cases);
-                        tree.RelationOverview = BuildGameplayRelations(tree, row, key.Type == Passive, objects, repository);
+                        tree.RelationOverview = BuildGameplayRelations(tree, row, key.Type == Passive, objects, repository, cases);
                     }
-                    AddOwners(key.Type, id, root, result);
                 }
             }
             if (timeline.Events.Count > 0) result.Timeline = timeline;

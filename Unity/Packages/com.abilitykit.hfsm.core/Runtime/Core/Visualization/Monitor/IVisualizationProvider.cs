@@ -108,6 +108,11 @@ namespace AbilityKit.HFSM.Visualization
     public struct TransitionInfo
     {
         /// <summary>
+        /// 定义中的所属子机与转移标识；旧观察提供者可不提供。
+        /// </summary>
+        public string machineId, transitionId;
+
+        /// <summary>
         /// 源状态路径
         /// </summary>
         public string fromPath;
@@ -197,6 +202,11 @@ namespace AbilityKit.HFSM.Visualization
     /// </summary>
     public struct StateTransitionRecord
     {
+        /// <summary>
+        /// 已完成转移的定义标识；不从端点推测。
+        /// </summary>
+        public string machineId, transitionId;
+
         /// <summary>
         /// 时间戳
         /// </summary>

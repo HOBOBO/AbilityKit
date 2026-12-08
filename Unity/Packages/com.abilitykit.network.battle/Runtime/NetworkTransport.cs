@@ -279,13 +279,21 @@ namespace AbilityKit.Network.Battle
                 {
                     var payload = _options.SerializeSubmitInput.Invoke(current);
                     var retryLeadResolver = attempt == 0 ? _options.ResolveSubmitInputRetryFrameLead : null;
-                    var sentTimestamp = retryLeadResolver != null ? Stopwatch.GetTimestamp() : 0L;
-                    var responsePayload = await _sdkClient.SendRawRequestAsync(
-                        _options.OpSubmitInput,
-                        payload,
-                        timeout ?? TimeSpan.FromSeconds(5),
-                        effectiveCancellationToken);
+                    var observer = _options.ObserveSubmitInputAttempt;
+                    var sentTimestamp = retryLeadResolver != null || observer != null ? Stopwatch.GetTimestamp() : 0L;
+                    long responseReady = 0;
+                    var requestTimeout = timeout ?? TimeSpan.FromSeconds(5);
+                    var responsePayload = await (observer == null
+                        ? _sdkClient.SendRawRequestAsync(_options.OpSubmitInput, payload, requestTimeout, effectiveCancellationToken)
+                        : _sdkClient.SendRawRequestAsync(_options.OpSubmitInput, payload, requestTimeout, effectiveCancellationToken,
+                            timestamp => responseReady = timestamp));
+                    var receivedTimestamp = sentTimestamp != 0 ? Stopwatch.GetTimestamp() : 0L;
                     response = _options.DeserializeSubmitInputResponse.Invoke(responsePayload);
+                    if (observer != null)
+                    {
+                        try { observer(current, new NetworkSubmitInputAttempt(attempt, sentTimestamp, receivedTimestamp, response, responseReady)); }
+                        catch (Exception exception) { Log.Exception(exception, "[NetworkTransport] 输入提交采样失败。"); }
+                    }
                     if (response.Accepted)
                     {
                         _options.OnSubmitInputAck?.Invoke(response.ServerFrame);
@@ -295,7 +303,8 @@ namespace AbilityKit.Network.Battle
 
                     if (!response.RetryAtAuthoritativeFrame ||
                         attempt > 0 ||
-                        _options.RewriteSubmitInputFrame == null)
+                        _options.RewriteSubmitInputFrame == null ||
+                        _options.CanRetrySubmitInput?.Invoke(current) == false)
                     {
                         Log.Warning(
                             $"[NetworkTransport] Input rejected. serverFrame={response.ServerFrame} " +
@@ -305,7 +314,7 @@ namespace AbilityKit.Network.Battle
                     }
 
                     var retryLead = retryLeadResolver == null ? _options.SubmitInputRetryFrameLead :
-                        retryLeadResolver(response, TimeSpan.FromSeconds((Stopwatch.GetTimestamp() - sentTimestamp) / (double)Stopwatch.Frequency));
+                        retryLeadResolver(response, TimeSpan.FromSeconds((receivedTimestamp - sentTimestamp) / (double)Stopwatch.Frequency));
                     var retryFrame = (int)Math.Min(int.MaxValue, (long)response.ServerFrame + Math.Max(1, retryLead));
                     current = _options.RewriteSubmitInputFrame.Invoke(current, retryFrame);
                     Log.Warning(

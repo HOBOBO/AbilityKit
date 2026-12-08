@@ -116,10 +116,16 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// <summary>
         /// 单份原地恢复始终要求当前与目标 Actor 名单相同，不借用其它恢复调用的验证结果。
         /// </summary>
-        public MobaSkillLifecycleRestorePlan Prepare(FrameIndex frame, byte[] payload) => PrepareCore(frame, payload, null, out _);
-
-        internal MobaSkillLifecycleRestorePlan PrepareAfterActorCommands(FrameIndex frame, byte[] payload) =>
-            PrepareCore(frame, payload, null, out _, allowRetractedLaunchers: true);
+        /// <summary>
+        /// 校验目标并生成独立的字节副本；稍后提交时仍须重新核验当前世界。
+        /// </summary>
+        public MobaSkillLifecycleRestorePlan Prepare(FrameIndex frame, byte[] payload)
+        {
+            var targetState = MobaSkillLifecycleSnapshotIndex.Read(frame, payload);
+            var prepared = PrepareCore(frame, targetState, null);
+            return new MobaSkillLifecycleRestorePlan(payload, frame.Value, targetState.Checkpoint.ActorIds.Length,
+                targetState.Skills.Runtimes?.Length ?? 0, prepared.Metadata.Length, prepared.BuffContinuousCount);
+        }
 
         internal MobaSkillLifecycleSnapshotIndex PrepareSnapshot(RollbackSnapshotPreflightContext context, byte[] payload)
         {
@@ -127,7 +133,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             var targetState = MobaSkillLifecycleSnapshotIndex.Read(context.Frame, checkpoint);
             if (!context.TryGetPayload(MobaEntitasEntityRollbackProvider.DefaultKey, out var entityPayload))
             {
-                PrepareCore(context.Frame, payload, null, out _, targetState);
+                PrepareCore(context.Frame, targetState, null);
                 return targetState;
             }
 
@@ -191,7 +197,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                 sameRoster = live[i] == checkpoint.ActorIds[i];
             if (sameRoster)
             {
-                PrepareCore(context.Frame, payload, null, out _, targetState);
+                PrepareCore(context.Frame, targetState, null);
                 return targetState;
             }
             if (_entities == null || !_entities.TryGetActorRollbackCommands(out var commands))
@@ -207,7 +213,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             var nonProjectiles = new HashSet<int>(summonDiscards);
             nonProjectiles.UnionWith(launcherDiscards);
             ValidateExtraProjectileRelations(live, target, context, nonProjectiles, commands, targetState);
-            PrepareCore(context.Frame, payload, checkpoint.ActorIds, out _, targetState);
+            PrepareCore(context.Frame, targetState, checkpoint.ActorIds);
             return targetState;
         }
 
@@ -330,13 +336,14 @@ namespace AbilityKit.Demo.Moba.Rollback
                 $"requestSource={request?.SourceActorId}/{request?.SourceContextId}, confirmed={_authorityFrames?.ConfirmedFrame.Value}, {journal}";
         }
 
-        private MobaSkillLifecycleRestorePlan PrepareCore(FrameIndex frame, byte[] payload, int[] projectedActors,
-            out SkillCastCoordinator.PreparedRunnerRollback pipelines, MobaSkillLifecycleSnapshotIndex targetState = null,
+        private (TargetState Target, SkillCastCoordinator.PreparedRunnerRollback Runners,
+            MobaAreaRuntimeRollbackCheckpoint Areas, MobaContextEntityRollbackPayload Contexts,
+            MobaBuffLocalRollbackEntry[] Metadata, int BuffContinuousCount) PrepareCore(
+            FrameIndex frame, MobaSkillLifecycleSnapshotIndex targetState, int[] projectedActors,
             bool allowRetractedLaunchers = false)
         {
             ValidateCurrentMotionSourceCoverage();
             _buffs.ValidateLocalLifecycleOwnership();
-            targetState ??= MobaSkillLifecycleSnapshotIndex.Read(frame, payload);
             var checkpoint = targetState.Checkpoint;
             var sections = targetState.Sections;
             var liveActors = projectedActors == null
@@ -377,11 +384,10 @@ namespace AbilityKit.Demo.Moba.Rollback
                     throw new InvalidOperationException("A target context outside Buff lifecycle ownership is missing.");
 
             _modifiers.ValidateImport(frame, sections["trigger-modifiers"]);
-            pipelines = _pipelines.PrepareRunnerRollbackState(sections["pipelines"]);
+            var pipelines = _pipelines.PrepareRunnerRollbackState(sections["pipelines"]);
             ValidateRunners(sections["pipelines"], targetState);
-            PrepareTarget(frame, targetState, staged, checkpoint.ActorIds, allowRetractedLaunchers);
-            return new MobaSkillLifecycleRestorePlan(payload, frame.Value, liveActors.Count,
-                skills.Runtimes?.Length ?? 0, metadata.Length, staged.Count);
+            var target = PrepareTarget(frame, targetState, staged, checkpoint.ActorIds, allowRetractedLaunchers);
+            return (target, pipelines, areas, contexts, metadata, staged.Count);
         }
 
         private static void ValidateAreas(

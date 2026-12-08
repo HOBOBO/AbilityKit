@@ -77,6 +77,40 @@ namespace AbilityKit.Game.Flow
         }
 
         /// <summary>
+        /// 正式网络 HUD 的显式有限配方装配。调用方提供已协商版本、指纹与独立世界工厂；
+        /// 不向普通英雄或 FrameSync 自动开放预测，也不以 GM 开关代替预测准入。
+        /// </summary>
+        internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>
+            AttachHostedNetworkHudBattleCast(in LocalStateSyncCastScope scope, Func<EntitasWorld> createWorld,
+                string fingerprint, int firstSlot, int secondSlot, int negotiatedVersion, int projectileMask,
+                bool movementEnabled, double safetySeconds)
+        {
+            if (!_plan.UsesStateSyncAuthority || !_plan.Gateway.UseScopedStateSyncInput ||
+                !_plan.Gateway.UseStateSyncSkillRecovery || _ctx == null || _session?.NetworkTransport == null ||
+                _plan.RunModeOptions.EnableInputReplay || negotiatedVersion is not (3 or 4))
+                throw new InvalidOperationException("网络预测需要显式的状态同步技能恢复会话与完整协商。");
+            var interval = _plan.TimeSync.IntervalMs > 0 ? _plan.TimeSync.IntervalMs / 1000d : 1d;
+            var options = new LocalStateSyncPredictionClock.Options(GetFixedDeltaSeconds(), safetySeconds, interval);
+            var recovery = _runtime.Recovery;
+            var session = recovery.AttachLocalBattleCast(in scope, GetFixedDeltaSeconds(), createWorld,
+                movementEnabled: movementEnabled, projectileMask: projectileMask, observeActorPose: true);
+            try
+            {
+                recovery.BindHostedBattleCast(session, _ => default);
+                recovery.BindNetworkSkillRecovery(session, fingerprint, firstSlot, secondSlot, negotiatedVersion);
+                recovery.BindNetworkHudBattleInput(session, in options, _session.NetworkTransport,
+                    _plan.Gateway.BattleId, GatewayRoomPreparationHelper.ResolveJoinRoomId(_plan),
+                    negotiatedVersion, _unityDispatcher);
+                return session;
+            }
+            catch
+            {
+                recovery.RetireFailedNetworkBinding(session);
+                throw;
+            }
+        }
+
+        /// <summary>
         /// 离线投递绑定同一权威快照的截面和证明；过期会话不能提交快照。
         /// </summary>
         internal LocalStateSyncCastResult DeliverHostedLocalBattleSnapshot(
@@ -122,6 +156,14 @@ namespace AbilityKit.Game.Flow
 
         void ISessionTickLoopPort.TickPresentation(float deltaTime)
         {
+            if (_plan.UsesStateSyncAuthority)
+            {
+                var sample = _runtime.GatewayRoom.ClockEstimate;
+                if (sample.HasClockSync)
+                    _runtime.Recovery.ObserveNetworkPredictionRoundTrip(sample.Samples, sample.RttSecondsEwma,
+                        sample.SampleReceivedSeconds, sample.SampleStartedSeconds);
+                _runtime.Recovery.TickNetworkBattleCastUpdate();
+            }
             TickRemoteInterpolation(deltaTime);
             _runtime.Presentation.SyncProjectionViews();
         }

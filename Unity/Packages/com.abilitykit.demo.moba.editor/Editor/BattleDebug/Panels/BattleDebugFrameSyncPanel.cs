@@ -51,6 +51,10 @@ namespace AbilityKit.Game.Editor
 
             EditorGUILayout.LabelField("运行时世界ID", flowCtx.HasRuntimeWorldId ? flowCtx.RuntimeWorldId.ToString() : "（无）");
 
+            if (flowCtx.SettledFrames is { } settled)
+                BattleDebugFrameSyncTimePanel.DrawInputTiming(settled.InputTiming,
+                    flowCtx.NetworkCondition?.Middleware?.GetLastOutboundScheduleOverrunMs());
+
             if (flowCtx.PredictionReconcileControl != null)
             {
                 var wid = flowCtx.HasRuntimeWorldId ? flowCtx.RuntimeWorldId : new WorldId(flowCtx.Plan.World.WorldId);

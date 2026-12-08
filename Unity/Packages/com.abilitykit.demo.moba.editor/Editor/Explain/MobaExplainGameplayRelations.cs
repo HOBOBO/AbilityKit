@@ -2,8 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Ability.Explain;
+using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Combat.Projectile;
+using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
+using AbilityKit.Demo.Moba.Share.Config;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaExplainPublishedContent;
 using static AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions;
@@ -13,10 +18,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
     internal sealed partial class MobaExplainWorkbench
     {
         private ExplainNode BuildGameplayRelations(ExplainTreeRoot tree, JObject row, bool passive,
-            Dictionary<(string Table, int Id), ExplainNode> objectCards, Lazy<string> repository)
+            Dictionary<(string Table, int Id), ExplainNode> objectCards, Lazy<string> repository,
+            IReadOnlyList<BattleScenarioCaseEntry> cases)
         {
             var root = tree.Root;
             var overview = Node(root.Title, "gameplay_relation", root.NodeId + "/gameplay");
+            var skillId = row.Value<int>("Id");
+            var revision = passive ? null : PublishedRevision();
+            var acceptance = new MobaExplainStepAcceptance.Scope(skillId, passive, root.Title,
+                root.Children.Where(node => node.Kind == Heroes).Select(node => node.Title).ToArray(), cases, revision);
+            var overviewDetails = MobaExplainSelectionSection.For(overview);
+            overviewDetails.Acceptance = acceptance;
+            overviewDetails.SkillOverview = true;
+            overviewDetails.Location = "技能总览";
+            overviewDetails.RuleSource = root.Source;
             overview.Actions.AddRange(root.Actions);
             overview.SummaryLines.Add("根据已发布配置解释玩法，不是实战回放。");
             if (row.Value<int>("CooldownMs") > 0) overview.SummaryLines.Add("基础冷却：" + Seconds(row.Value<int>("CooldownMs")));
@@ -64,6 +79,19 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 tree.RelationObjects.AddRange(objects.Where(entry => entry.Key.Table == category.Table).Select(entry => entry.Value));
             return overview;
 
+            string PublishedRevision()
+            {
+                try
+                {
+                    return MobaSkillFlowRevision.Compute(skillId, row.Value<int>("PreCastFlowId"), row.Value<int>("CastFlowId"), id =>
+                        _content.Find(Flows, id) is JObject flow ? new SkillFlowMO(flow.ToObject<SkillFlowDTO>()) : null);
+                }
+                catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException)
+                {
+                    return null;
+                }
+            }
+
             void AddPhase(ExplainNode parent, ExplainNode phase)
             {
                 if (!MobaExplainSkillFlowSection.TryGetPhase(phase, out var details)) return;
@@ -96,6 +124,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     var group = Card(parent, label, context);
                     var selection = MobaExplainSelectionSection.For(group);
                     selection.Evidence = $"Trigger #{id}";
+                    selection.RuleSource = rulePath != null ? ExplainSourceRef.File(rulePath) : ExplainSourceRef.TableRow(Triggers, Id(id));
                     if (pointMs.HasValue)
                     {
                         var stage = MobaExplainSelectionSection.For(parent);
@@ -210,6 +239,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             var effect = Card(target, title, context);
                             var effectDetails = MobaExplainSelectionSection.For(effect);
                             effectDetails.Evidence = selection.Evidence;
+                            effectDetails.RuleSource = selection.RuleSource;
                             var references = ReadObjectReferences(action).ToArray();
                             if (!references.Any(reference => reference.Table == table))
                                 Warn(effect, "规则没有可静态定位的对象模板。");
@@ -238,6 +268,21 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                 });
                                 effect.SummaryLines.Add($"{reference.Role}{category}：{related.Details.Title}");
                                 effectDetails.Facts.Add(($"{reference.Role}{category}", related.Details.Title));
+                                (BattleDiagnosticEventKind? Event, string Trace) binding = reference.Action switch
+                                {
+                                    AddBuff => (BattleDiagnosticEventKind.BuffAdded, "BuffApply"),
+                                    RemoveBuff => (null, "BuffRemove"),
+                                    SpawnArea or SpawnAreaBatch or SpawnAreaPattern => (BattleDiagnosticEventKind.AreaSpawned, "AreaSpawn"),
+                                    ShootProjectile when reference.Table == Projectiles => (BattleDiagnosticEventKind.ProjectileSpawned, "ProjectileLaunch"),
+                                    _ => default
+                                };
+                                if (binding.Trace != null)
+                                {
+                                    var check = new MobaExplainStepAcceptance.Binding(DiagnosticDefinition(reference.Table), objectId,
+                                        binding.Trace, binding.Event);
+                                    effectDetails.Binding = check;
+                                    acceptance.Register(check);
+                                }
                                 foreach (var edit in related.Details.Actions)
                                     if (edit.NavigateTo?.Kind != "open_file") effect.Actions.Add(edit);
                                 if (reference.Table == table && events != null) AddCallbacks(config, related);
@@ -263,6 +308,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                             _ => callback.Event.EndsWith("时", StringComparison.Ordinal) ? callback.Event : callback.Event + "时"
                                         }, phase, depth + 1);
                                         if (callbackStep == null) continue;
+                                        var trace = (table, callback.Field) switch
+                                        {
+                                            (Areas, "OnEnterTriggerIds") => "AreaEnter",
+                                            (Projectiles, "OnHitEffectId" or "OnHitTriggerIds") => "ProjectileHit",
+                                            _ => null
+                                        };
+                                        MobaExplainSelectionSection.For(callbackStep).Binding = new MobaExplainStepAcceptance.Binding(
+                                            DiagnosticDefinition(table), config.Value<int>("Id"), trace, null, callback.Event);
                                         related.Uses.Add(new ExplainRelationObjectUse
                                         {
                                             StepNodeId = callbackStep.NodeId,
@@ -284,7 +337,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 if (actions != null) card.Actions.AddRange(actions);
                 parent.Children.Add(card);
                 stepPaths.Add(card, Join(stepPaths[parent], title));
-                MobaExplainSelectionSection.For(card).Location = stepPaths[card];
+                var details = MobaExplainSelectionSection.For(card);
+                var parentDetails = MobaExplainSelectionSection.For(parent);
+                details.Location = stepPaths[card];
+                details.Acceptance = acceptance;
+                details.RuleSource = parentDetails.RuleSource;
+                details.Evidence = parentDetails.Evidence;
                 return card;
             }
 

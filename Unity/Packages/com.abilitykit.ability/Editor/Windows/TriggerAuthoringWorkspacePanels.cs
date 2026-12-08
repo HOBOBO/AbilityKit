@@ -11,6 +11,7 @@ using AbilityKit.Editor.Platform.UI;
 using Sirenix.OdinInspector.Editor;
 using Sirenix.Utilities.Editor;
 using UnityEditor;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace AbilityKit.Ability.Editor.Windows
@@ -71,12 +72,110 @@ namespace AbilityKit.Ability.Editor.Windows
         internal bool HasResolutionError;
     }
 
-    internal sealed class TriggerAuthoringRuleOverviewResult
+    /// <summary>
+    /// 在一份分组索引中定位选中规则，并仅为当前分组已经访问的页面缓存摘要。
+    /// </summary>
+    internal sealed class TriggerAuthoringRuleOverviewPages
     {
-        internal string GroupKey = string.Empty;
-        internal string GroupLabel = string.Empty;
-        internal readonly List<TriggerAuthoringRuleOverviewItem> Rules =
-            new List<TriggerAuthoringRuleOverviewItem>();
+        internal const int PageSize = 25;
+
+        private static readonly ProfilerMarker BuildPageMarker =
+            new ProfilerMarker("AbilityKit.TriggerAuthoring.Overview.BuildPage");
+
+        private readonly IReadOnlyList<TriggerAuthoringTriggerIndex.Group> _groups;
+        private readonly Func<TriggerAuthoringTriggerIndex.Entry, TriggerAuthoringRuleOverviewItem> _buildItem;
+        private readonly List<TriggerAuthoringTriggerIndex.Entry> _entries = new List<TriggerAuthoringTriggerIndex.Entry>();
+        private readonly Dictionary<int, int> _positions = new Dictionary<int, int>();
+        private readonly Dictionary<int, IReadOnlyList<TriggerAuthoringRuleOverviewItem>> _pages =
+            new Dictionary<int, IReadOnlyList<TriggerAuthoringRuleOverviewItem>>();
+        private TriggerAuthoringTriggerIndex.Group _group;
+        private int _selectedIndex = -1;
+
+        internal TriggerAuthoringRuleOverviewPages(
+            IReadOnlyList<TriggerAuthoringTriggerIndex.Group> groups,
+            Func<TriggerAuthoringTriggerIndex.Entry, TriggerAuthoringRuleOverviewItem> buildItem)
+        {
+            _groups = groups;
+            _buildItem = buildItem;
+        }
+
+        internal string GroupKey => _group?.Key;
+        internal string GroupLabel => _group?.Label;
+        internal int RuleCount => _entries.Count;
+        internal int PageCount => Math.Max(1, (RuleCount + PageSize - 1) / PageSize);
+        internal int PageIndex { get; private set; }
+        internal int SelectedPageIndex => _positions.TryGetValue(_selectedIndex, out var position)
+            ? position / PageSize
+            : -1;
+
+        internal void SelectRule(int index, string preferredGroupKey)
+        {
+            var matchesCurrentGroup = string.Equals(GroupKey, preferredGroupKey, StringComparison.Ordinal);
+            if (index == _selectedIndex && matchesCurrentGroup) return;
+
+            if (!matchesCurrentGroup || !_positions.ContainsKey(index))
+            {
+                var group = FindGroup(index, preferredGroupKey);
+                if (!ReferenceEquals(group, _group))
+                {
+                    _group = group;
+                    _entries.Clear();
+                    _positions.Clear();
+                    _pages.Clear();
+                    if (group != null)
+                    {
+                        foreach (var entry in group.Entries)
+                        {
+                            if (entry.Trigger == null) continue;
+                            _positions.Add(entry.Index, _entries.Count);
+                            _entries.Add(entry);
+                        }
+                    }
+                }
+            }
+
+            _selectedIndex = index;
+            ShowPage(SelectedPageIndex);
+        }
+
+        internal void ShowPage(int pageIndex)
+        {
+            PageIndex = Math.Max(0, Math.Min(pageIndex, PageCount - 1));
+        }
+
+        internal IReadOnlyList<TriggerAuthoringRuleOverviewItem> GetPage()
+        {
+            if (RuleCount == 0) return Array.Empty<TriggerAuthoringRuleOverviewItem>();
+            if (_pages.TryGetValue(PageIndex, out var page)) return page;
+
+            using (BuildPageMarker.Auto())
+            {
+                var start = PageIndex * PageSize;
+                var end = Math.Min(start + PageSize, RuleCount);
+                var rules = new List<TriggerAuthoringRuleOverviewItem>(end - start);
+                for (var i = start; i < end; i++) rules.Add(_buildItem(_entries[i]));
+                _pages.Add(PageIndex, rules);
+                return rules;
+            }
+        }
+
+        private TriggerAuthoringTriggerIndex.Group FindGroup(int index, string preferredGroupKey)
+        {
+            TriggerAuthoringTriggerIndex.Group fallback = null;
+            foreach (var group in _groups)
+            {
+                var preferred = string.Equals(group.Key, preferredGroupKey, StringComparison.Ordinal);
+                if (fallback != null && !preferred) continue;
+                foreach (var entry in group.Entries)
+                {
+                    if (entry.Index != index || entry.Trigger == null) continue;
+                    if (preferred || preferredGroupKey == null) return group;
+                    fallback = group;
+                    break;
+                }
+            }
+            return fallback;
+        }
     }
 
     internal static class TriggerAuthoringRuleOverviewBuilder
@@ -101,72 +200,15 @@ namespace AbilityKit.Ability.Editor.Windows
             return result;
         }
 
-        internal static TriggerAuthoringRuleOverviewResult BuildForGroup(
+        internal static TriggerAuthoringRuleOverviewPages CreatePages(
             TriggerAuthoringModuleData module,
-            int selectedTriggerIndex,
-            TriggerAuthoringTriggerGroupMode groupMode,
-            string preferredGroupKey,
-            IReadOnlyList<TriggerAuthoringDiagnostic> diagnostics,
-            TriggerEventDescriptorCatalog events,
+            IReadOnlyList<TriggerAuthoringTriggerIndex.Group> groups,
             TriggerTypeDescriptorCatalog types,
             TriggerTemplateDescriptorCatalog templates,
-            IReadOnlyList<TriggerAuthoringTriggerIndex.Group> indexedGroups = null,
             TriggerAuthoringReferenceCatalog references = null)
         {
-            var result = new TriggerAuthoringRuleOverviewResult();
-            if (module?.Triggers == null ||
-                selectedTriggerIndex < 0 ||
-                selectedTriggerIndex >= module.Triggers.Count)
-                return result;
-
-            var groups = indexedGroups ?? TriggerAuthoringTriggerIndex.Build(
-                module.Triggers,
-                diagnostics,
-                events,
-                groupMode,
-                string.Empty,
-                TriggerAuthoringTriggerQuickFilter.All,
-                templates);
-            TriggerAuthoringTriggerIndex.Group selectedGroup = null;
-            for (var i = 0; i < groups.Count; i++)
-            {
-                var group = groups[i];
-                if (group == null ||
-                    !string.Equals(group.Key, preferredGroupKey, StringComparison.Ordinal) ||
-                    !ContainsTrigger(group, selectedTriggerIndex))
-                    continue;
-                selectedGroup = group;
-                break;
-            }
-            if (selectedGroup == null)
-            {
-                for (var i = 0; i < groups.Count; i++)
-                {
-                    if (!ContainsTrigger(groups[i], selectedTriggerIndex)) continue;
-                    selectedGroup = groups[i];
-                    break;
-                }
-            }
-            if (selectedGroup == null) return result;
-
-            result.GroupKey = selectedGroup.Key;
-            result.GroupLabel = selectedGroup.Label;
-            for (var i = 0; i < selectedGroup.Entries.Count; i++)
-            {
-                var entry = selectedGroup.Entries[i];
-                if (entry.Trigger == null) continue;
-                result.Rules.Add(BuildItem(module, entry.Index, entry.Trigger, types, templates, references));
-            }
-            return result;
-        }
-
-        private static bool ContainsTrigger(TriggerAuthoringTriggerIndex.Group group, int triggerIndex)
-        {
-            if (group == null) return false;
-            for (var i = 0; i < group.Entries.Count; i++)
-                if (group.Entries[i].Index == triggerIndex)
-                    return true;
-            return false;
+            return new TriggerAuthoringRuleOverviewPages(groups,
+                entry => BuildItem(module, entry.Index, entry.Trigger, types, templates, references));
         }
 
         private static TriggerAuthoringRuleOverviewItem BuildItem(

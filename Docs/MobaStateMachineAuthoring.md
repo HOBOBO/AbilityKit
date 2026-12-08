@@ -27,6 +27,7 @@ Modifier 提供阶段参数与技能候选，通用门禁不会更改 HP、推�
 参数 ID 只在对应的 `definitionId` 内有意义。编辑器保存前调用运行时解析器校验。
 
 - **保存源文件**：保存工作台中的编辑；不发布产物。
+- **保存正式布局**：角色 HFSM 按子机显示；拖动节点或连线方块调整路线，单击方块定位对应转移及其编辑字段。同起终点的转换按 ID 独立显示。保存后在源定义旁维护 `.layout.asset`，同版本定义的运行时监视器会读取，个人调试布局可在其上覆盖。布局不参与战斗发布或定义哈希；改动定义后先保存源文件，再保存布局以关联新版本。
 - **校验**：只读取已保存源文件与 Unity、Console 两端产物，按 JSON 内容比较；不会保存窗口中未提交的编辑。
 - **发布**：先保存源文件，再点「发布」查看预检。预检校验磁盘源文件并按目录统计将新建、覆盖和清理的文件；覆盖按实际写入的文本比较，不做字段级差异。确认后才将全部 `character_hfsm*.json`、`character_bindings.json`、`actor_state_machines.json` 和 `actor_state_presentations.json` 同步到 Unity Resources、Console Configs 和 Console Luban Configs，并清理这些目录中的旧 `character_hfsm.json` 及其 `.meta`。取消不写入；发布不是事务，失败后应核对版本控制差异再重跑。
 

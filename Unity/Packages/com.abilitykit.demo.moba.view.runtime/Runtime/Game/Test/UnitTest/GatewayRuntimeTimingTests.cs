@@ -16,6 +16,22 @@ namespace AbilityKit.Game.Test.UnitTest
     public sealed class GatewayRuntimeTimingTests
     {
         [Test]
+        public void GatewayTimeSyncMetadata_PreservesOriginalEstimateAndCarriesOnlyLocalSampleTimes()
+        {
+            var sample = new GatewayTimeSyncSample(.24, 100);
+            var original = GatewayTimeSyncHelper.ApplySample(true, 90, .20, 7, in sample, .25);
+            var observed = GatewayTimeSyncHelper.ApplySample(true, 90, .20, 7, in sample, .25, 10, 10.24);
+            Assert.That(observed.ClockOffsetSecondsEwma, Is.EqualTo(original.ClockOffsetSecondsEwma));
+            Assert.That(observed.RttSecondsEwma, Is.EqualTo(original.RttSecondsEwma));
+            Assert.That(observed.Samples, Is.EqualTo(original.Samples));
+            Assert.That(observed.SampleStartedSeconds, Is.EqualTo(10));
+            Assert.That(observed.SampleReceivedSeconds, Is.EqualTo(10.24));
+            Assert.That(double.IsNaN(original.SampleReceivedSeconds), Is.True);
+            Assert.That(double.IsNaN(default(GatewayTimeSyncEwma).SampleReceivedSeconds), Is.False);
+            Assert.That(default(GatewayTimeSyncEwma).HasClockSync, Is.False);
+        }
+
+        [Test]
         public void GatewayRoomPreparationHelper_DetectsGatewayRoomPreparationRequirement()
         {
             var autoJoinPlan = CreateGatewayPlan(worldId: "1001", numericRoomId: 2002, joinRoomId: string.Empty);

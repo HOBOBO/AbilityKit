@@ -1,8 +1,11 @@
+using System;
+using System.IO;
 using System.Linq;
 using AbilityKit.HFSM.Editor;
 using AbilityKit.HFSM.Graph;
 using AbilityKit.HFSM.Visualization;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 using RuntimeMonitor = AbilityKit.HFSM.Editor.RuntimeMonitor;
@@ -99,6 +102,144 @@ namespace AbilityKit.Tests
             Assert.That(layout.VisibleEdges("action/aim", states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 2, 3 }));
             Assert.That(layout.VisibleEdges("action/idle", states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 4 }));
             Assert.That(layout.VisibleEdges("action/aim", states, true).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
+        }
+
+        [Test]
+        public void SavedLayoutRestoresByDefinitionAndLayerWithoutDependingOnEdgeOrder()
+        {
+            var snapshot = FocusSnapshot();
+            snapshot.definitionHash = 123L;
+            string key = RuntimeMonitor.RuntimeLayoutStore.GraphKey(snapshot);
+            var layout = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
+            var view = new RuntimeMonitor.RuntimeScopeView();
+            var route = layout.Edges.Single(edge => edge.Index == 3).Key;
+            view.Pins["action/idle"] = new Vector2(-320, 85);
+            view.Pins["missing"] = Vector2.one;
+            view.Bends[route] = new Vector2(140, -420);
+            view.Bends[new RuntimeMonitor.RuntimeScopeLayout.EdgeKey(RuntimeMonitor.RuntimeScopeLayout.Endpoint.State, "missing",
+                RuntimeMonitor.RuntimeScopeLayout.Endpoint.Exit, null)] = Vector2.one;
+
+            var directory = Path.Combine(Path.GetTempPath(), "abilitykit-hfsm-layout-" + Guid.NewGuid().ToString("N"));
+            var store = new RuntimeMonitor.RuntimeLayoutStore(directory);
+            var path = store.LayoutPath(key, "action");
+            try
+            {
+                Assert.That(store.SaveDraft(key, "action", view), Is.True);
+                Assert.That(File.Exists(path), Is.False, "A clean view does not write a layout.");
+                view.LayoutDirty = true;
+                Assert.That(store.SaveDraft(key, "action", view), Is.True);
+                Assert.That(view.LayoutDirty, Is.False);
+                view.Bends[route] = new Vector2(140, -500);
+                view.LayoutDirty = true;
+                var savedBeforeCommit = new RuntimeMonitor.RuntimeScopeView();
+                store.Load(key, "action", layout, savedBeforeCommit);
+                Assert.That(savedBeforeCommit.Bends[route], Is.EqualTo(new Vector2(140, -420)));
+                Assert.That(store.SaveDraft(key, "action", view), Is.True);
+                Assert.That(File.Exists(path), Is.True);
+                snapshot.states.Reverse();
+                snapshot.transitions.Reverse();
+                var reordered = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Grid);
+                var restored = new RuntimeMonitor.RuntimeScopeView();
+                var newStore = new RuntimeMonitor.RuntimeLayoutStore(directory);
+                newStore.Load(key, "action", reordered, restored);
+                Assert.That(restored.Pins.Keys, Is.EqualTo(new[] { "action/idle" }));
+                Assert.That(restored.Pins["action/idle"], Is.EqualTo(new Vector2(-320, 85)));
+                Assert.That(restored.Bends.Keys, Is.EqualTo(new[] { route }));
+                Assert.That(restored.Bends[route], Is.EqualTo(new Vector2(140, -500)));
+                Assert.That(reordered.GetBounds(restored.Pins, restored.Bends.Values).yMin, Is.EqualTo(-500));
+
+                var unrelated = new RuntimeMonitor.RuntimeScopeView();
+                newStore.Load(key, "other", reordered, unrelated);
+                snapshot.definitionHash++;
+                newStore.Load(RuntimeMonitor.RuntimeLayoutStore.GraphKey(snapshot), "action", reordered, unrelated);
+                Assert.That(unrelated.HasCustomLayout, Is.False);
+                var reset = new RuntimeMonitor.RuntimeScopeView { LayoutDirty = true };
+                Assert.That(File.Exists(path), Is.True, "An unsaved reset leaves the stored layout intact.");
+                Assert.That(newStore.SaveDraft(key, "action", reset), Is.True);
+                Assert.That(File.Exists(path), Is.False);
+            }
+            finally
+            {
+                var graphDirectory = Path.GetDirectoryName(path);
+                if (Directory.Exists(graphDirectory))
+                {
+                    File.Delete(path);
+                    File.Delete(path + ".tmp");
+                    Directory.Delete(graphDirectory);
+                }
+                if (Directory.Exists(directory)) Directory.Delete(directory);
+            }
+        }
+
+        [Test]
+        public void FormalLayoutPreservesIndependentRoutesWithoutChangingDefinition()
+        {
+            var definition = new AbilityKit.HFSM.Definition.StateMachineDefinition
+            {
+                DefinitionId = "canvas-" + Guid.NewGuid().ToString("N"), RootMachineId = "action",
+                Machines = { new AbilityKit.HFSM.Definition.MachineDefinition
+                {
+                    Id = "action", InitialStateId = "idle",
+                    States = { new AbilityKit.HFSM.Definition.StateDefinition { Id = "idle" }, new AbilityKit.HFSM.Definition.StateDefinition { Id = "aim" } },
+                    Transitions =
+                    {
+                        new AbilityKit.HFSM.Definition.TransitionDefinition { Id = "primary", FromStateId = "idle", ToStateId = "aim" },
+                        new AbilityKit.HFSM.Definition.TransitionDefinition { Id = "secondary", FromStateId = "idle", ToStateId = "aim", Priority = 1 },
+                    },
+                } },
+            };
+            var hash = definition.ComputeDefinitionHash();
+            var runtime = new AbilityKit.HFSM.Runtime.StateMachineRuntime<object>(new object(), definition,
+                new AbilityKit.HFSM.Runtime.RuntimeBindings<object>());
+            var snapshot = ((IVisualizationProvider)runtime).GetSnapshot();
+            var layout = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
+            var primary = layout.Edges.Single(edge => edge.Id == "primary").Key;
+            var secondary = layout.Edges.Single(edge => edge.Id == "secondary").Key;
+            Assert.That(primary, Is.Not.EqualTo(secondary));
+            Assert.That(layout.Lanes[primary], Is.Not.EqualTo(layout.Lanes[secondary]));
+
+            var asset = ScriptableObject.CreateInstance<RuntimeMonitor.HfsmGraphLayoutAsset>();
+            string path = $"Assets/{definition.DefinitionId}.layout.asset";
+            try
+            {
+                var draft = new RuntimeMonitor.RuntimeScopeView();
+                draft.Pins["action/idle"] = new Vector2(100, 320);
+                draft.Bends[primary] = new Vector2(50, 110);
+                draft.Bends[secondary] = new Vector2(60, 220);
+                asset.Write(definition.DefinitionId, hash, "action", layout, draft);
+                AssetDatabase.CreateAsset(asset, path);
+                AssetDatabase.SaveAssetIfDirty(asset);
+                var restored = new RuntimeMonitor.RuntimeScopeView();
+                var shared = RuntimeMonitor.HfsmGraphLayoutAsset.Find(hash);
+                Assert.That(shared, Is.Not.Null);
+                shared.Read("action", layout, restored);
+                Assert.That(restored.NodeRect(layout, "action/idle").position, Is.EqualTo(new Vector2(100, 320)));
+                Assert.That(restored.TryGetBend(primary, out var first) && first == new Vector2(50, 110), Is.True);
+                Assert.That(restored.TryGetBend(secondary, out var second) && second == new Vector2(60, 220), Is.True);
+                restored.Bends[primary] = Vector2.one;
+                Assert.That(restored.TryGetBend(primary, out var local) && local == Vector2.one, Is.True);
+                Assert.That(restored.BaseBends[primary], Is.EqualTo(new Vector2(50, 110)));
+                Assert.That(definition.ComputeDefinitionHash(), Is.EqualTo(hash));
+            }
+            finally
+            {
+                if (!AssetDatabase.DeleteAsset(path) && asset != null) Object.DestroyImmediate(asset);
+            }
+        }
+
+        [Test]
+        public void LegacyLayoutKeyUsesTopologyRatherThanRuntimeIdentityOrOrdering()
+        {
+            var snapshot = FocusSnapshot();
+            snapshot.typeName = "StateMachine";
+            var key = RuntimeMonitor.RuntimeLayoutStore.GraphKey(snapshot);
+            snapshot.states.Reverse();
+            snapshot.transitions.Reverse();
+            snapshot.name = "different live instance";
+            snapshot.states[0] = State("other/idle", "other");
+            Assert.That(RuntimeMonitor.RuntimeLayoutStore.GraphKey(snapshot), Is.EqualTo(key));
+            snapshot.transitions.RemoveAt(0);
+            Assert.That(RuntimeMonitor.RuntimeLayoutStore.GraphKey(snapshot), Is.Not.EqualTo(key));
         }
 
         private static FsmSnapshot FocusSnapshot()
