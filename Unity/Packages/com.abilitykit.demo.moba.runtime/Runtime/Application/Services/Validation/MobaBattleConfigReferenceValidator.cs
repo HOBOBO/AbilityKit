@@ -1478,6 +1478,12 @@ namespace AbilityKit.Demo.Moba.Services
                 var item = events[i];
                 if (item == null) continue;
                 var itemPath = $"{path}.events[{i}]";
+                if (item.RequestCastAction)
+                {
+                    if (i != 0 || item.AtMs < 0 || item.AtMs >= timeline.DurationMs || item.EffectId != 0)
+                        report.Error(Source, itemPath, "Cast action request must be the first and only request, within the timeline duration.", businessId.ToString());
+                    continue;
+                }
                 if (item.AtMs < 0) report.Warning(Source, itemPath + ".atMs", "timeline event time is negative.", businessId.ToString());
                 RequiredTriggerRef(
                     triggers,

@@ -22,6 +22,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public List<TriggerSourceTriggerJson> triggers;
     }
 
+    /// <summary>
+    /// 源文档的说明与识别字段，不直接成为运行时动作。
+    /// </summary>
     internal sealed class TriggerSourceMetadataJson
     {
         public string author;
@@ -30,12 +33,18 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public string description;
     }
 
+    /// <summary>
+    /// 源变量声明及其初始值描述。
+    /// </summary>
     internal sealed class TriggerSourceVariableJson
     {
         public string name;
         public string description;
     }
 
+    /// <summary>
+    /// 供源规则引用的动作定义及参数模板。
+    /// </summary>
     internal sealed class ActionSourceDefJson
     {
         public string type;
@@ -46,6 +55,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public List<ActionSourceParamJson> @params;
     }
 
+    /// <summary>
+    /// 源动作定义中单项参数的声明。
+    /// </summary>
     internal sealed class ActionSourceParamJson
     {
         public string name;
@@ -54,6 +66,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public object defaultValue;
     }
 
+    /// <summary>
+    /// 源条件定义及其可绑定参数。
+    /// </summary>
     internal sealed class ConditionSourceDefJson
     {
         public string type;
@@ -64,6 +79,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public List<ConditionSourceParamJson> @params;
     }
 
+    /// <summary>
+    /// 源条件定义中单项参数的声明。
+    /// </summary>
     internal sealed class ConditionSourceParamJson
     {
         public string name;
@@ -72,6 +90,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         public object defaultValue;
     }
 
+    /// <summary>
+    /// 供源规则展开的行为节点定义。
+    /// </summary>
     internal sealed class BehaviorSourceDefJson
     {
         public string id;
@@ -82,6 +103,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
     }
 #pragma warning restore 0649
 
+    /// <summary>
+    /// 源动作参数的读取或绑定形态，在转换时规范化。
+    /// </summary>
     internal readonly struct ActionArgSource
     {
         public readonly string Name;
@@ -94,6 +118,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         }
     }
 
+    /// <summary>
+    /// 源文档的一条触发规则，包含定序及行为节点配置。
+    /// </summary>
     internal sealed class TriggerSourceTriggerJson
     {
         public int id;

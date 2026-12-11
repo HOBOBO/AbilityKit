@@ -92,13 +92,34 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         public static class Values
         {
+            /// <summary>
+            /// 封装零值常量，不进行变量查找。
+            /// </summary>
             public static NumericValueRef Zero => NumericValueRef.Const(0);
+            /// <summary>
+            /// 封装数值一，用于初始值或单位系数。
+            /// </summary>
             public static NumericValueRef One => NumericValueRef.Const(1);
+            /// <summary>
+            /// 封装数值二作为执行期常量。
+            /// </summary>
             public static NumericValueRef Two => NumericValueRef.Const(2);
+            /// <summary>
+            /// 封装数值十作为执行期常量。
+            /// </summary>
             public static NumericValueRef Ten => NumericValueRef.Const(10);
+            /// <summary>
+            /// 封装数值一百作为执行期常量。
+            /// </summary>
             public static NumericValueRef Hundred => NumericValueRef.Const(100);
 
+            /// <summary>
+            /// 以数值一表示逻辑真，不创建布尔条件。
+            /// </summary>
             public static NumericValueRef True => NumericValueRef.Const(1);
+            /// <summary>
+            /// 以数值零表示逻辑假，不创建布尔条件。
+            /// </summary>
             public static NumericValueRef False => NumericValueRef.Const(0);
         }
     }

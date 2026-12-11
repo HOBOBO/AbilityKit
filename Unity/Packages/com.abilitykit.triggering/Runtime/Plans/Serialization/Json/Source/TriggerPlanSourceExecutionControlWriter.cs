@@ -4,7 +4,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Writes execution-control settings for source-format triggers.
+    /// 将源规则的执行次数和冷却门控设置写为运行时字段。
     /// </summary>
     internal sealed class TriggerPlanSourceExecutionControlWriter
     {

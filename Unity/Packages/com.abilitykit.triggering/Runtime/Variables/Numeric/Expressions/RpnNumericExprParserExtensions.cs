@@ -13,7 +13,9 @@ namespace AbilityKit.Triggering.Runtime.Extensions
         
         static RpnNumericExprParserExtensions()
         {
-            // 初始化时扫描并注册访问器
+            /*
+             * 初始化时扫描并注册访问器
+             */
             _registry.ScanAndRegister();
         }
         
@@ -50,8 +52,10 @@ namespace AbilityKit.Triggering.Runtime.Extensions
         /// <returns>字段 ID</returns>
         private static int ResolvePayloadFieldId(string fieldName)
         {
-            // 这里可以根据实际需求实现字段 ID 解析逻辑
-            // 示例：使用稳定字符串 ID
+            /*
+             * 这里可以根据实际需求实现字段 ID 解析逻辑
+             * 示例：使用稳定字符串 ID
+             */
             return StableStringId.Get($"payload:{fieldName}");
         }
         
@@ -64,8 +68,10 @@ namespace AbilityKit.Triggering.Runtime.Extensions
         /// <exception cref="InvalidOperationException">严格模式下该域没有已注册的解析器。</exception>
         private static int ResolveBlackboardDomainId(string domain, bool strictBlackboardDomain)
         {
-            // 若 Attribute 注册了该域，优先表示为已声明域；当前仍使用稳定字符串 ID。
-            // 这样不会改变现有 ID 编码策略，同时允许通过注册表做域白名单管理。
+            /*
+             * 若 Attribute 注册了该域，优先表示为已声明域；当前仍使用稳定字符串 ID。
+             * 这样不会改变现有 ID 编码策略，同时允许通过注册表做域白名单管理。
+             */
             if (!_registry.HasBlackboardResolver(domain))
             {
                 if (strictBlackboardDomain)
@@ -75,8 +81,10 @@ namespace AbilityKit.Triggering.Runtime.Extensions
                 System.Diagnostics.Debug.WriteLine($"Blackboard domain '{domain}' has no attributed resolver, fallback to stable id.");
             }
 
-            // 这里可以根据实际需求实现域 ID 解析逻辑
-            // 示例：使用稳定字符串 ID
+            /*
+             * 这里可以根据实际需求实现域 ID 解析逻辑
+             * 示例：使用稳定字符串 ID
+             */
             return StableStringId.Get($"bb:{domain}");
         }
         
@@ -92,8 +100,10 @@ namespace AbilityKit.Triggering.Runtime.Extensions
                 throw new ArgumentException("Blackboard key token cannot be empty.", nameof(domainAndKey));
             }
 
-            // Parse 回调约定传入 "domain:key"，
-            // 这里必须保持和 RpnNumericExprParser 默认编码一致：bb:domain:key
+            /*
+             * Parse 回调约定传入 "domain:key"，
+             * 这里必须保持和 RpnNumericExprParser 默认编码一致：bb:domain:key
+             */
             return StableStringId.Get($"bb:{domainAndKey}");
         }
         
@@ -111,7 +121,9 @@ namespace AbilityKit.Triggering.Runtime.Extensions
         /// </summary>
         public static void RescanAccessors()
         {
-            // 重置扫描状态并重新扫描
+            /*
+             * 重置扫描状态并重新扫描
+             */
             _registry.ResetAndRescan();
         }
     }

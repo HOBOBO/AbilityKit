@@ -20,7 +20,7 @@ namespace AbilityKit.Triggering.Runtime.Context
         public int TriggerId { get; set; }
 
         /// <summary>
-        /// Action ID
+        /// 捕获时的动作注册标识，用来识别应恢复的动作。
         /// </summary>
         public int ActionId { get; set; }
 
@@ -74,6 +74,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         /// </summary>
         public int Version { get; set; }
 
+        /// <summary>
+        /// 生成动作快照的可读摘要，不携带可供还原的完整数据。
+        /// </summary>
         public override string ToString()
         {
             return $"ActionSnapshot[Id={InstanceId}, Action={ActionName}, Exec={ExecutionCount}, Elapsed={ElapsedTimeMs:F2}ms]";

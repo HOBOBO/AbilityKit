@@ -9,6 +9,7 @@ namespace AbilityKit.Ability.Explain.Editor
     internal sealed class AbilityExplainWindowView
     {
         private readonly VisualElement _root;
+        private readonly Action _focusWindow;
 
         private TextField _searchField;
         private Toggle _includeDiscoveredToggle;
@@ -32,6 +33,9 @@ namespace AbilityKit.Ability.Explain.Editor
         private ExplainDebugRenderer _debugRenderer;
 
         private ExplainDetailsContext _detailsContext;
+        private ExplainNode _detailsNode;
+        internal Action<PipelineItemKey> RestoreReadingView;
+        internal Action<string> ShowReturnNotice;
 
         public event Action<string> SearchChanged;
         public event Action RefreshClicked;
@@ -47,6 +51,12 @@ namespace AbilityKit.Ability.Explain.Editor
         public event Action<ExplainIssue> IssueInvoked;
 
         public string SearchText => _searchField?.value;
+
+        internal Action CaptureReadingSelection() => _detailsNode?.ReturnAnchor == null ? null : _detailsContext?.CaptureReturn();
+
+        internal bool HasReadingOverview => _relationRenderer?.HasOverview == true;
+
+        internal void RenderReadingOverview(ExplainForest forest) => _relationRenderer?.RenderReadingOverview(forest);
 
         public bool IncludeDiscovered => _includeDiscoveredToggle == null || _includeDiscoveredToggle.value;
         public int MaxDepth => _maxDepthField != null ? _maxDepthField.value : 0;
@@ -69,9 +79,12 @@ namespace AbilityKit.Ability.Explain.Editor
             _maxDepthField.SetValueWithoutNotify(value);
         }
 
-        public AbilityExplainWindowView(VisualElement root)
+        public AbilityExplainWindowView(VisualElement root) : this(root, null) { }
+
+        public AbilityExplainWindowView(VisualElement root, Action focusWindow)
         {
             _root = root;
+            _focusWindow = focusWindow;
             ConstructUI();
         }
 
@@ -221,6 +234,7 @@ namespace AbilityKit.Ability.Explain.Editor
 
         public void RenderNodeDetails(ExplainNode node)
         {
+            _detailsNode = node;
             _detailsRenderer?.Render(node, _detailsContext);
         }
 
@@ -234,6 +248,47 @@ namespace AbilityKit.Ability.Explain.Editor
         public void SetDetailsContext(ExplainDetailsContext context)
         {
             _detailsContext = context;
+            if (context == null) return;
+            context.RelationEvidenceChanged = (node, frame) => _relationRenderer?.SetOverviewEvidence(node, frame);
+            context.ActionRequested = action => ActionInvoked?.Invoke(action);
+            context.ReturnCapture = () =>
+            {
+                var node = _detailsNode;
+                var anchor = node?.ReturnAnchor;
+                var key = context.Request?.Key;
+                var detailOffset = _detailsView.scrollOffset;
+                var relationOffset = _relationView.scrollOffset;
+                var forestOffset = _forestView.scrollOffset;
+                return () =>
+                {
+                    _focusWindow?.Invoke();
+                    if (node == null || _root.panel == null) return;
+                    var destination = _detailsContext == context ? node : null;
+                    if (!string.IsNullOrEmpty(anchor) && key.HasValue && _relationRenderer?.FindReturnAnchor(anchor) != node)
+                    {
+                        RestoreReadingView?.Invoke(key.Value);
+                        destination = _detailsContext?.Request?.Key.Equals(key.Value) == true
+                            ? _relationRenderer?.FindReturnAnchor(anchor) : null;
+                        if (destination == null)
+                        {
+                            _relationRenderer?.SelectOverviewHome();
+                            ShowReturnNotice?.Invoke("原步骤已删除、改动或无法唯一定位，已返回技能说明首页。");
+                            return;
+                        }
+                    }
+                    if (destination == null) return;
+                    var returnedContext = _detailsContext;
+                    if (_detailsNode != destination && !(_relationRenderer?.RestoreOverviewSelection(destination) ?? false))
+                        RenderNodeDetails(destination);
+                    _root.schedule.Execute(() =>
+                    {
+                        if (_detailsContext != returnedContext || _detailsNode != destination) return;
+                        _detailsView.scrollOffset = detailOffset;
+                        _relationView.scrollOffset = relationOffset;
+                        _forestView.scrollOffset = forestOffset;
+                    });
+                };
+            };
         }
 
         public void RenderIssues(List<ExplainIssue> issues)
@@ -276,9 +331,10 @@ namespace AbilityKit.Ability.Explain.Editor
             _relationToggle.RegisterValueChangedCallback(evt => RelationModeChanged?.Invoke(evt.newValue));
             toolbar.Add(_relationToggle);
 
-            // var refreshBtn = new Button(() => RefreshClicked?.Invoke()) { text = "刷新" };
-            // refreshBtn.style.marginLeft = 8;
-            // toolbar.Add(refreshBtn);
+            var refreshButton = new Button(() => RefreshClicked?.Invoke())
+                { name = "explain-refresh", text = "刷新说明", tooltip = "重新读取解释数据，不发布、不刷新战斗预览。" };
+            refreshButton.style.marginLeft = 8;
+            toolbar.Add(refreshButton);
 
             _root.Add(toolbar);
 

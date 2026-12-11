@@ -174,16 +174,24 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
 
         public static bool IsSupportedConditionKey(StateMachineDefinition definition, string key)
         {
-            if (TryParseParameterCondition(key, out var id, out _, out _))
-                return definition?.Parameters.Exists(x => x.Id == id) == true;
+            if (TryParseParameterCondition(key, out var id, out var comparison, out var value))
+            {
+                var parameter = definition?.Parameters.Find(candidate => candidate.Id == id);
+                return parameter != null && StateMachineParameterDefinition.AcceptsComparison(parameter.Type, comparison) &&
+                    (parameter.Type == StateMachineParameterType.Float ||
+                        (double.TryParse(key.Substring(key.LastIndexOf('.') + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact) &&
+                         StateMachineParameterDefinition.AcceptsValue(parameter.Type, exact))) &&
+                    StateMachineParameterDefinition.AcceptsValue(parameter.Type, value);
+            }
             return IsSupportedConditionKey(key) || MobaCharacterBindings.For(definition).Condition(key) != null;
         }
 
         public static RuntimeBindings<MobaCharacterHfsmFacts> CreateBindings(
             StateMachineDefinition definition, MobaCharacterHfsmParameterService parameters = null)
         {
+            if (definition != null) MobaCharacterHfsmParameterService.ValidateParameterDeclarations(definition);
             var result = new RuntimeBindings<MobaCharacterHfsmFacts>();
-            var builtinConditions = new List<string> { "dead", "alive", "controlled", "casting", "active.skill.cast", "auxiliary.skill.cast",
+            var builtinConditions = new List<string> { "dead", "alive", "controlled", "casting", "casting.automatic", "active.skill.cast", "auxiliary.skill.cast",
                 "moving", "idle", "free.cast", "free.move", "free.idle" };
             for (var slot = 1; slot <= 5; slot++)
                 builtinConditions.Add("generic.attack.cast.slot." + slot);
@@ -230,6 +238,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 case "alive": return f.Alive;
                 case "controlled": return IsControlled(f);
                 case "casting": return IsCasting(f);
+                case "casting.automatic": return IsCasting(f) && f.Bindings?.Cast(f.SkillId)?.ActionRequestEvent == null;
                 case "basic.attack.cast": return IsCasting(f) && IsBasicAttackCast(f);
                 case "active.skill.cast": return IsActiveSkillCast(f);
                 case "auxiliary.skill.cast": return IsCasting(f) && f.Bindings?.Cast(f.SkillId)?.CastKind == "Auxiliary";
@@ -327,7 +336,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 return attackSlot >= 1 && attackSlot <= 5;
             switch (key)
             {
-                case "dead": case "alive": case "controlled": case "casting": case "moving": case "idle":
+                case "dead": case "alive": case "controlled": case "casting": case "casting.automatic": case "moving": case "idle":
                 case "active.skill.cast": case "auxiliary.skill.cast": case "free.cast": case "free.move": case "free.idle": return true;
                 default: return TryParseParameterCondition(key, out _, out _, out _);
             }
@@ -626,6 +635,34 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
         }
 
         public MobaCastBinding CastBinding(int skillId) => _bindings.Cast(skillId);
+
+        /// <summary>
+        /// 使用已配置的图转换即时接纳本次施法，不强切、不提交延后请求。
+        /// </summary>
+        internal bool TryRequestTimelineCastAction(int frame, Fixed64 time, long instanceId, int skillId, int slot, int basicSlot,
+            in Vec3 aimPosition, in Vec3 aimDirection)
+        {
+            var binding = _bindings.Cast(skillId);
+            if (instanceId <= 0 || binding?.ActionRequestEvent == null || !_facts.Alive ||
+                MobaCharacterHfsmProfile.EvaluateFact(_facts, "controlled") || _machineTicking || _reevaluatingCurrentFrame)
+                return false;
+
+            SyncCastContext(instanceId, skillId, slot, basicSlot);
+            SyncAim(aimPosition, aimDirection);
+            _machineTicking = true;
+            try
+            {
+                if (!_machine.TryTriggerImmediate(binding.ActionRequestEvent, binding.ActionRequestPath, frame, time)) return false;
+                UpdateAction(frame, instanceId);
+                UpdateAimScope(frame, _facts.AimPos, _facts.AimDir);
+            }
+            finally
+            {
+                _machineTicking = false;
+                if (_reevaluateRequested && frame == _machine.CurrentFrame) ReevaluateCurrentFrame();
+            }
+            return _action.CastInstanceId == instanceId && _action.Path == binding.ActionRequestPath;
+        }
         public void SyncAim(in Vec3 position, in Vec3 direction)
         { _facts.AimPos = position; _facts.AimDir = direction; }
 
@@ -900,7 +937,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             return string.IsNullOrEmpty(machineId) ? string.Join("/", parts) : string.Empty;
         }
 
-        private void UpdateAction(int frame)
+        private void UpdateAction(int frame, long acceptedTimelineCast = 0)
         {
             var path = string.Join("/", _machine.GetActivePath());
             var state = _bindings.State(path);
@@ -910,6 +947,9 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 (state.CastKind == "Active" && MobaCharacterHfsmProfile.EvaluateFact(_facts, "active.skill.cast")) ||
                 (state.CastKind == "Auxiliary" && MobaCharacterHfsmProfile.EvaluateFact(_facts, "auxiliary.skill.cast"));
             var cast = policy != "None" && kindMatches ? _facts.CastInstanceId : 0L;
+            if (cast > 0 && _bindings.Cast(_facts.SkillId)?.ActionRequestEvent != null &&
+                cast != acceptedTimelineCast && cast != _action.CastInstanceId)
+                cast = 0L;
             var skill = cast > 0 ? _facts.SkillId : 0;
             if (policy == "RetainCommitted" && cast <= 0 &&
                 string.Equals(path, _action.Path, StringComparison.Ordinal) && _action.CastInstanceId > 0)

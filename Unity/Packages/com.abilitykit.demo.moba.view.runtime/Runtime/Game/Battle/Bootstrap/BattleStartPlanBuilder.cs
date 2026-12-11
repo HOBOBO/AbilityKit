@@ -161,7 +161,9 @@ namespace AbilityKit.Game.Flow
             uint createRoomOpCode,
             uint joinRoomOpCode,
             int maxPlayers = 2,
-            BattleWireTransport battleTransport = null)
+            BattleWireTransport battleTransport = null,
+            bool useScopedStateSyncInput = false,
+            bool useStateSyncSkillRecovery = false)
         {
             _gateway = new BattleStartPlanGatewayOptions(
                 useGatewayTransport,
@@ -176,7 +178,9 @@ namespace AbilityKit.Game.Flow
                 joinRoomId,
                 createRoomOpCode,
                 joinRoomOpCode,
-                maxPlayers: maxPlayers, battleTransport: battleTransport);
+                maxPlayers: maxPlayers, battleTransport: battleTransport,
+                useScopedStateSyncInput: useScopedStateSyncInput,
+                useStateSyncSkillRecovery: useStateSyncSkillRecovery);
             return this;
         }
 

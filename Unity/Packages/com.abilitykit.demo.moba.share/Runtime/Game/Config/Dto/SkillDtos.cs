@@ -434,6 +434,8 @@ namespace AbilityKit.Demo.Moba.Share.Config
     [Serializable]
     public sealed class SkillTimelineEventDTO
     {
+        public bool RequestCastAction;
+        public bool ShouldSerializeRequestCastAction() => RequestCastAction;
         public int AtMs;
         public int EffectId;
         public int ExecuteMode;

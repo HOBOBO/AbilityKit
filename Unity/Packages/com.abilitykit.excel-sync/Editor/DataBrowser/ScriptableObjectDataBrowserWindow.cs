@@ -32,7 +32,8 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
             RemoteDeleted,
         }
 
-        private ScriptableObject _targetAsset;
+        [SerializeField] private ScriptableObject _targetAsset;
+        [SerializeField] private bool _comparisonOnly;
         private readonly DataBrowserBindingContext _binding = new DataBrowserBindingContext();
         private readonly DefaultListAdapter _adapter = new DefaultListAdapter();
         private readonly DataBrowserPager _pager = new DataBrowserPager();
@@ -82,7 +83,37 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
         [MenuItem("Tools/AbilityKit/框架/Excel/资产数据浏览器")]
         private static void Open()
         {
-            GetWindow<ScriptableObjectDataBrowserWindow>(false, "SO Data Browser", true);
+            foreach (var window in Resources.FindObjectsOfTypeAll<ScriptableObjectDataBrowserWindow>())
+            {
+                if (window._comparisonOnly) continue;
+                window.Show();
+                window.Focus();
+                return;
+            }
+
+            var browser = CreateInstance<ScriptableObjectDataBrowserWindow>();
+            browser.titleContent = new GUIContent("SO Data Browser");
+            browser.Show();
+        }
+
+        internal static void OpenComparison(ScriptableObject asset)
+        {
+            foreach (var window in Resources.FindObjectsOfTypeAll<ScriptableObjectDataBrowserWindow>())
+            {
+                if (!window._comparisonOnly || window._targetAsset != asset) continue;
+                window.BindTarget(asset);
+                window.Show();
+                window.Focus();
+                return;
+            }
+
+            var comparison = CreateInstance<ScriptableObjectDataBrowserWindow>();
+            comparison._comparisonOnly = true;
+            comparison._targetAsset = asset;
+            comparison.titleContent = new GUIContent("Excel 三方差异（只读）");
+            comparison.minSize = new Vector2(740, 420);
+            comparison.BindTarget(asset);
+            comparison.Show();
         }
 
         private void OnEnable()
@@ -100,8 +131,23 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
 
         private void OnGUI()
         {
-            DrawTargetPicker();
-            DrawExcelSyncBar();
+            if (_comparisonOnly)
+            {
+                if (Event.current.type == EventType.Layout && _binding.IsBound && _binding.ListProperty != null)
+                {
+                    _binding.SerializedTarget.Update();
+                    EnsureCompareBuilt();
+                }
+
+                EditorGUILayout.LabelField("三方差异 · 只读", EditorStyles.boldLabel);
+                using (new EditorGUI.DisabledScope(true))
+                    EditorGUILayout.ObjectField("当前表资产", _targetAsset, typeof(ScriptableObject), false);
+            }
+            else
+            {
+                DrawTargetPicker();
+                DrawExcelSyncBar();
+            }
             DrawCompareBar();
 
             if (_targetAsset == null)
@@ -120,7 +166,8 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 return;
             }
 
-            _binding.SerializedTarget.Update();
+            if (_comparisonOnly && (_compareDirty || !string.IsNullOrEmpty(_remoteLoadError))) return;
+            if (!_comparisonOnly) _binding.SerializedTarget.Update();
 
             using (new EditorGUILayout.VerticalScope("box"))
             {
@@ -149,7 +196,21 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                     }
                 }
                 
-                // 批量编辑工具栏
+                if (!_comparisonOnly) DrawBatchEdit();
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var leftWidth = Mathf.Max(280f, position.width * 0.45f);
+                DrawListPanel(leftWidth);
+                DrawDetailPanel();
+            }
+
+            if (!_comparisonOnly) _binding.SerializedTarget.ApplyModifiedProperties();
+        }
+
+        private void DrawBatchEdit()
+        {
                 EditorGUILayout.LabelField("Batch Edit", EditorStyles.boldLabel);
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -189,17 +250,6 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                         }
                     }
                 }
-            }
-
-            EditorGUILayout.BeginHorizontal();
-
-            var leftWidth = Mathf.Max(280f, position.width * 0.45f);
-            DrawListPanel(leftWidth);
-            DrawDetailPanel();
-
-            EditorGUILayout.EndHorizontal();
-
-            _binding.SerializedTarget.ApplyModifiedProperties();
         }
 
         private void DrawTargetPicker()
@@ -318,6 +368,11 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                     if (GUILayout.Button("Refresh Compare", GUILayout.Width(140)))
                     {
                         _compareDirty = true;
+                        if (_comparisonOnly)
+                        {
+                            BindTarget(_targetAsset);
+                            GUIUtility.ExitGUI();
+                        }
                     }
 
                     if (_baselineAsset != null)
@@ -390,7 +445,7 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
 
         private void ExecuteExcelSync(bool export)
         {
-            if (_targetAsset == null)
+            if (_comparisonOnly || _targetAsset == null)
             {
                 return;
             }
@@ -548,6 +603,8 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 }
 
                 DrawDiffPanel(pk);
+
+                if (_comparisonOnly) return;
 
                 if (_selectedLocalIndex < 0)
                 {
@@ -784,7 +841,28 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 return;
             }
 
-            if (TryLoadBaseline(_targetAsset, out var baseline) && baseline != null)
+            var canonicalPath = ScriptableObjectExcelSync.GetBaselineAssetPath(_targetAsset);
+            var baseline = _comparisonOnly
+                ? (string.IsNullOrEmpty(canonicalPath) ? null : AssetDatabase.LoadAssetAtPath<ExcelSoSyncBaselineAsset>(canonicalPath))
+                : (TryLoadBaseline(_targetAsset, out var legacyOrCanonical) ? legacyOrCanonical : null);
+            if (_comparisonOnly)
+            {
+                if (baseline == null || baseline.Headers == null || baseline.Headers.Count == 0 ||
+                    string.IsNullOrWhiteSpace(baseline.PrimaryKeyColumnName) || baseline.HeaderRowIndex <= 0 ||
+                    baseline.DataStartRowIndex <= baseline.HeaderRowIndex)
+                {
+                    _remoteLoadError = "无法比较：缺少有效基线、表头行或主键设置。";
+                    return;
+                }
+
+                _excelAbsolutePath = baseline.ExcelAbsolutePath;
+                _sheetName = baseline.SheetName;
+                _headerRowIndex = baseline.HeaderRowIndex;
+                _dataStartRowIndex = baseline.DataStartRowIndex;
+                _primaryKeyColumnName = baseline.PrimaryKeyColumnName;
+            }
+
+            if (baseline != null)
             {
                 _baselineAsset = baseline;
                 try
@@ -793,6 +871,11 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 }
                 catch
                 {
+                    if (_comparisonOnly)
+                    {
+                        _remoteLoadError = "无法读取同步基线的行数据，未执行比较。";
+                        return;
+                    }
                     _baselineRowMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
                 }
 
@@ -805,8 +888,17 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 _compareHeaders = new List<string>();
             }
 
-            BuildLocalRowMap();
+            try
+            {
+                BuildLocalRowMap();
+            }
+            catch (Exception ex) when (_comparisonOnly)
+            {
+                _remoteLoadError = $"无法读取当前表资产的行数据：{ex.Message}";
+            }
+            if (_comparisonOnly && !string.IsNullOrEmpty(_remoteLoadError)) return;
             BuildRemoteRowMap();
+            if (_comparisonOnly && !string.IsNullOrEmpty(_remoteLoadError)) return;
             BuildStatuses();
             BuildEntries();
         }
@@ -845,11 +937,21 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 var key = GetPrimaryKeyForItem(item, bindings, headers);
                 if (string.IsNullOrWhiteSpace(key))
                 {
+                    if (_comparisonOnly)
+                    {
+                        _remoteLoadError = $"表资产第 {i + 1} 项缺少主键「{_primaryKeyColumnName}」。";
+                        return;
+                    }
                     continue;
                 }
 
                 if (_localRowMap.ContainsKey(key))
                 {
+                    if (_comparisonOnly)
+                    {
+                        _remoteLoadError = $"表资产主键重复：{key}（第 {i + 1} 项）。";
+                        return;
+                    }
                     continue;
                 }
 
@@ -967,7 +1069,7 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                 return;
             }
 
-            if (!File.Exists(_excelAbsolutePath))
+            if (_comparisonOnly ? !ExcelSyncInspectorPanel.HasLocalWorkbook(_excelAbsolutePath) : !File.Exists(_excelAbsolutePath))
             {
                 _remoteLoadError = $"Remote: Excel file not found: {_excelAbsolutePath}";
                 return;
@@ -983,8 +1085,15 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
 
             try
             {
-                using var reader = _backend.CreateReader(_excelAbsolutePath, options);
+                using var reader = _comparisonOnly
+                    ? new EpplusTableReader(_excelAbsolutePath, options, requireNamedSheet: true)
+                    : _backend.CreateReader(_excelAbsolutePath, options);
                 var headers = reader.GetHeaders();
+                if (_comparisonOnly && !headers.SequenceEqual(_compareHeaders, StringComparer.OrdinalIgnoreCase))
+                {
+                    _remoteLoadError = "Excel 表头与基线不同，未进行逐列比较。请核对列名与顺序。";
+                    return;
+                }
                 if (headers != null && headers.Count > 0)
                 {
                     // Prefer baseline headers if present, otherwise use remote headers.
@@ -1002,6 +1111,12 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
                         pkIndex = i;
                         break;
                     }
+                }
+
+                if (_comparisonOnly && pkIndex < 0)
+                {
+                    _remoteLoadError = $"Excel 表头中没有主键列「{_primaryKeyColumnName}」。";
+                    return;
                 }
 
                 var excelRowIndex = options.DataStartRowIndex;
@@ -1031,6 +1146,11 @@ namespace AbilityKit.ExcelSync.Editor.DataBrowser
 
                     if (_remoteRowMap.ContainsKey(key))
                     {
+                        if (_comparisonOnly)
+                        {
+                            _remoteLoadError = $"Excel 主键重复：{key}（第 {excelRowIndex} 行）。";
+                            return;
+                        }
                         excelRowIndex++;
                         continue;
                     }

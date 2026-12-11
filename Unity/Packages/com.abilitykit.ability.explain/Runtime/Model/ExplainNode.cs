@@ -24,6 +24,16 @@ namespace AbilityKit.Ability.Explain
         /// </summary>
         public string TechnicalDetailsLabel;
 
+        /// <summary>
+        /// 关系概览中从父项到本项的可选语义标签，不作为执行或顺序依据。
+        /// </summary>
+        public string RelationEdgeLabel;
+
+        /// <summary>
+        /// 提供方声明的跨重新解析返程标识。缺失或不唯一时不按显示序号猜测目标。
+        /// </summary>
+        public string ReturnAnchor;
+
         public bool HasChildren => Children != null && Children.Count > 0;
 
         public static ExplainNode Create(string title)

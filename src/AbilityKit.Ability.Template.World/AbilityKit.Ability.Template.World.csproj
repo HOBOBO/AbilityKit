@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <LangVersion>9</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Unity/Packages/com.abilitykit.ability.template.world/Runtime/**/*.cs" />
+    <ProjectReference Include="../AbilityKit.Ability.Template/AbilityKit.Ability.Template.csproj" />
+    <ProjectReference Include="../AbilityKit.World.DI/AbilityKit.World.DI.csproj" />
+  </ItemGroup>
+</Project>

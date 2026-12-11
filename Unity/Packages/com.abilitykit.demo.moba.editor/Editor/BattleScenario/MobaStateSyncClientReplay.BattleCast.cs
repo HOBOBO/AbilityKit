@@ -792,7 +792,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 var before = session.Observation;
                 var pose = actor.transform.Value;
                 reference[tick] = new LocalStateSyncBattleCastObservation(tick, ReadEconomy(), pose.Position,
-                    rotation: pose.Rotation);
+                    rotation: pose.Rotation, motionCount: services.Resolve<MobaContinuousManager>().GetAllContinuous()
+                        .Count(instance => instance is AbilityKit.Demo.Moba.Services.Motion.MobaMotionContinuousRuntime));
                 if (tick == anchorTick)
                 {
                     anchorEconomy = CaptureSettled();
@@ -813,7 +814,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     {
                         if (!step.State.Equals(reference[step.Tick]) || step.Rejection != null ||
                             step.Input != (step.Tick == inputTick ? pendingSequence : (long?)null))
-                            throw new InvalidOperationException($"候选 Tick {step.Tick} 的正式技能运动与权威参考不一致。");
+                            throw new InvalidOperationException($"候选 Tick {step.Tick} 的正式技能运动与权威参考不一致：" +
+                                $"输入拒绝={step.Rejection ?? "无"}，位置={step.State.Position}/{reference[step.Tick].Position}，" +
+                                $"位移实例数={step.State.MotionCount}/{reference[step.Tick].MotionCount}。");
                     }
                     firstDelivery = RecordAuthorityDelivery(session, state => ToSkillState(state, true));
                     var corrected = session.Observation.Position;

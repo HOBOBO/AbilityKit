@@ -20,30 +20,54 @@ namespace AbilityKit.Triggering.Runtime.Continuous
     {
         #region IContinuous Members
 
+        /// <summary>
+        /// 当前持续执行实例采用的配置，不包含可变执行进度。
+        /// </summary>
         /// <inheritdoc />
         public IContinuousConfig Config { get; }
 
+        /// <summary>
+        /// 当前生命周期状态，由激活、暂停及终止等路径更新。
+        /// </summary>
         /// <inheritdoc />
         public ContinuousState State { get; private set; } = ContinuousState.Inactive;
 
+        /// <summary>
+        /// 仅在活动状态下为真，不把暂停视为活动。
+        /// </summary>
         /// <inheritdoc />
         public bool IsActive => State == ContinuousState.Active;
 
+        /// <summary>
+        /// 仅在自然到期或已中止的终态为真。
+        /// </summary>
         /// <inheritdoc />
         public bool IsTerminated => State == ContinuousState.Expired || State == ContinuousState.Aborted;
 
+        /// <summary>
+        /// 表示已暂停，等待宿主显式恢复。
+        /// </summary>
         /// <inheritdoc />
         public bool IsPaused => State == ContinuousState.Paused;
 
+        /// <summary>
+        /// 将底层累计推进的毫秒数转换为秒数。
+        /// </summary>
         /// <inheritdoc />
         public float ElapsedSeconds => _elapsedMs / 1000f;
 
+        /// <summary>
+        /// 实例进入终态时带原因通知订阅者；不会因多次终止请求重复通知。
+        /// </summary>
         /// <inheritdoc />
         public event Action<IContinuous, ContinuousEndReason> OnEnded;
 
         private float _elapsedMs;
         private bool _started;
 
+        /// <summary>
+        /// 首次激活时清空已过时间与启动标记；直到宿主推进前不运行子树。
+        /// </summary>
         /// <inheritdoc />
         public void Activate()
         {
@@ -56,6 +80,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             State = ContinuousState.Active;
         }
 
+        /// <summary>
+        /// 只将活动实例切换为暂停状态，不结束实例。
+        /// </summary>
         /// <inheritdoc />
         public void Pause()
         {
@@ -65,6 +92,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             State = ContinuousState.Paused;
         }
 
+        /// <summary>
+        /// 只从暂停状态回到活动状态，不补跑暂停期间的时间。
+        /// </summary>
         /// <inheritdoc />
         public void Resume()
         {
@@ -74,6 +104,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             State = ContinuousState.Active;
         }
 
+        /// <summary>
+        /// 按结束原因通知兼容执行器正常完成或中断，然后派发结束事件。
+        /// </summary>
         /// <inheritdoc />
         public void End(ContinuousEndReason reason)
         {
@@ -105,6 +138,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             RaiseEnded(reason);
         }
 
+        /// <summary>
+        /// 以中止结束实例并报告诊断原因；终态实例不重复处理。
+        /// </summary>
         /// <inheritdoc />
         public void Abort(string reason)
         {
@@ -171,7 +207,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
 
             _elapsedMs += deltaTimeMs;
 
-            // 首次执行时调用 OnStart
+            /*
+             * 首次执行时调用 OnStart
+             */
             if (!_started)
             {
                 _started = true;
@@ -189,7 +227,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
                 Execute(deltaTimeMs, new ContinuousExecuteContextAdapter(_elapsedMs), ctx2);
             }
 
-            // 检查时长（如果实现了 IDurationConfig）
+            /*
+             * 检查时长（如果实现了 IDurationConfig）
+             */
             var durationConfig = Config as IDurationConfig;
             if (durationConfig?.DurationSeconds != null && _elapsedMs >= durationConfig.DurationSeconds.Value * 1000f)
             {
@@ -233,6 +273,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
 
         #region Private Helper
 
+        /// <summary>
+        /// 将外部持续执行的上下文参数适配为 Triggering 子树所需上下文。
+        /// </summary>
         private class ContinuousExecuteContextAdapter : IContinuousTriggerInstance
         {
             public ContinuousExecuteContextAdapter(float elapsedMs)

@@ -29,16 +29,22 @@ namespace AbilityKit.ExcelSync.Editor
         private readonly ExcelWorksheet sheet;
         private readonly ExcelTableOptions options;
 
-        public EpplusTableReader(string filePath, ExcelTableOptions options)
+        public EpplusTableReader(string filePath, ExcelTableOptions options, bool requireNamedSheet = false)
         {
             this.options = options;
             #if EPPLUS_4_5_OR_NEWER
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
             #endif
             package = new ExcelPackage(new FileInfo(filePath));
+            var namedSheet = string.IsNullOrEmpty(options.SheetName) ? null : package.Workbook.Worksheets[options.SheetName];
+            if (requireNamedSheet && !string.IsNullOrEmpty(options.SheetName) && namedSheet == null)
+            {
+                package.Dispose();
+                throw new InvalidDataException($"找不到工作表「{options.SheetName}」。");
+            }
             sheet = string.IsNullOrEmpty(options.SheetName)
                 ? ExcelSheetLookup.FirstSheet(package)
-                : (package.Workbook.Worksheets[options.SheetName] ?? ExcelSheetLookup.FirstSheet(package));
+                : (namedSheet ?? ExcelSheetLookup.FirstSheet(package));
         }
 
         public IReadOnlyList<string> GetHeaders()

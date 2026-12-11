@@ -3,16 +3,28 @@ using AbilityKit.Triggering.Runtime.Plan;
 namespace AbilityKit.Triggering.Validation
 {
     /// <summary>
-    /// Validates optional formal execution roots attached to trigger plan entries.
+    /// 对计划条目携带的可选执行根应用结构校验，不求值节点。
     /// </summary>
     public sealed class ExecutionRootValidator<TCtx> : ITriggerValidator<TCtx>
     {
         private readonly TriggerPlanExecutableValidator _validator = new TriggerPlanExecutableValidator();
 
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "执行树结构校验";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => 2;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => true;
 
+        /// <summary>
+        /// 对条目附带的可选执行根进行结构预检，不执行节点。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var result = ValidationResult.Success;

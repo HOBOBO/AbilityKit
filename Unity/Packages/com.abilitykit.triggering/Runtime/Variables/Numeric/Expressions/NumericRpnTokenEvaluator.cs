@@ -3,10 +3,19 @@ using System.Buffers;
 
 namespace AbilityKit.Triggering.Variables.Numeric.Expression
 {
+    /// <summary>
+    /// 为变量令牌提供域内解析回调；无法读取时返回 false。
+    /// </summary>
     public delegate bool NumericRpnVariableResolver(string domainId, string key, out double value);
 
+    /// <summary>
+    /// 按后缀令牌顺序执行栈运算；变量和扩展函数由传入的解析服务提供。
+    /// </summary>
     public static class NumericRpnTokenEvaluator
     {
+        /// <summary>
+        /// 执行令牌序列；缺少操作数、变量或函数时报告求值失败。
+        /// </summary>
         public static bool TryEvaluate(
             NumericRpnProgram program,
             NumericRpnVariableResolver variableResolver,

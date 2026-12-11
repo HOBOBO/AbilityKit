@@ -8,6 +8,10 @@ namespace AbilityKit.Triggering.Eventing
     /// <summary>
     /// 按事件键和载荷类型维护订阅，并以立即或排队模式派发事件。
     /// </summary>
+    /// <remarks>
+    /// 总线不解释触发器阶段和优先级，也不捕获订阅回调的异常。
+    /// 实例不做并发同步，宿主应串行访问。
+    /// </remarks>
     public sealed class EventBus : IEventBus
     {
         private readonly Dictionary<Type, object> _channelsByArgsType = new Dictionary<Type, object>();
@@ -65,6 +69,9 @@ namespace AbilityKit.Triggering.Eventing
                 return;
             }
 
+            /*
+             * 排队项保留载荷值和控制对象引用；不会对引用型载荷或控制对象制作深拷贝。
+             */
             channel.Enqueue(args, control);
         }
 
@@ -132,6 +139,9 @@ namespace AbilityKit.Triggering.Eventing
                     flushedAny |= channel.FlushOnce();
                 }
 
+                /*
+                 * 只有完整的空扫描才确认推进结束。最后一轮即使恰好清空队列，仍会触发轮数上限异常。
+                 */
                 if (!flushedAny) return;
             }
 

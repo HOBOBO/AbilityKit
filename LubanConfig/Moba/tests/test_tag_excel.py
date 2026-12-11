@@ -9,7 +9,7 @@ from tag_excel import TAG_TABLES, build_tag_usage_report, compile_tag_tables, fi
 
 class TagWorkbookTests(unittest.TestCase):
     def test_tag_hud_presentations_reference_active_gameplay_facts(self):
-        path = Path(__file__).resolve().parents[1] / "Production/Datas/moba-tag-hud.xlsx"
+        path = Path(__file__).resolve().parents[1] / "Production/Datas/J-标签状态表现表.xlsx"
         book = load_workbook(path, read_only=True, data_only=True)
         try:
             sheet = book["TagHudPresentations"]

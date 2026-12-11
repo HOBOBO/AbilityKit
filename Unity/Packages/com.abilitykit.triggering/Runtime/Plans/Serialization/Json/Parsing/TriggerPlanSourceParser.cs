@@ -4,7 +4,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Parses source-format trigger plan JSON and normalizes supported source roots into DTOs.
+    /// 解析源格式 JSON，并将受支持的文档结构规范化为运行时传输对象。
     /// </summary>
     internal sealed class TriggerPlanSourceParser
     {

@@ -133,6 +133,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             return null;
         }
 
+        /// <summary>
+        /// 把自动发现的动作定义适配为注册表使用的参数解析契约。
+        /// </summary>
         private sealed class AutoSchemaImpl : IActionSchema<object, IWorldResolver>
         {
             private readonly AutoPlanAction _action;

@@ -1172,6 +1172,33 @@ namespace AbilityKit.Ability.Editor.Inspectors
             return new GUIContent(text, tooltip);
         }
 
+        internal static int FindUniqueRuleIndex(TriggerAuthoringModuleAsset module, int triggerId)
+        {
+            var triggers = module?.Module?.Triggers;
+            if (triggers == null || triggerId <= 0) return -1;
+            var found = -1;
+            for (var index = 0; index < triggers.Count; index++)
+            {
+                if (triggers[index]?.Id != triggerId) continue;
+                if (found >= 0) return -1;
+                found = index;
+            }
+            return found;
+        }
+
+        internal bool IsRuleSelected(int triggerId) =>
+            _selectedTriggerIndex >= 0 && _selectedTriggerIndex == FindUniqueRuleIndex(_asset, triggerId);
+
+        internal void FocusRule(int index)
+        {
+            SelectTrigger(index);
+            _workspaceMode = TriggerWorkspaceMode.RuleEditor;
+            _selectedEditorTab = TriggerEditorTab.RuleTree;
+            _showModuleSettings = false;
+            _focusedDiagnosticTargetMatches = null;
+            RequestRepaint();
+        }
+
         private void SelectTrigger(int index, string groupKey = null)
         {
             if (_selectedTriggerIndex != index) ResetNodeNavigation();

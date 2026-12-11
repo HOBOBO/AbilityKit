@@ -62,6 +62,29 @@ namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class AuthoritativeStateRecoveryRuntimeTests
     {
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void StateSyncPresentation_OnlyReplacesLocalBuffDomain(bool predicts, bool expired)
+        {
+            var authority = new[] { Cue("local", 7, 3), Cue("remote", 8, 3), Cue("other-domain", 7, 1),
+                new MobaPresentationCueSnapshotEntry { SnapshotKind = 2 } };
+            var predicted = !predicts ? null : expired ? Array.Empty<MobaPresentationCueSnapshotEntry>() :
+                new[] { Cue("local", 7, 3), Cue("predicted-only", 7, 3), Cue("remote-predicted", 8, 3), Cue("unsupported", 7, 1) };
+            var actual = StateSyncPredictionPresentation.Merge(authority, predicted, 7);
+            var keys = actual.Where(item => !string.IsNullOrEmpty(item.InstanceKey)).Select(item => item.InstanceKey).ToArray();
+            Assert.That(keys, Does.Contain("remote"));
+            Assert.That(keys, Does.Contain("other-domain"));
+            Assert.That(keys, Does.Not.Contain("remote-predicted"));
+            Assert.That(keys, Does.Not.Contain("unsupported"));
+            Assert.That(keys.Count(key => key == "local"), Is.EqualTo(predicts && expired ? 0 : 1));
+            Assert.That(keys.Contains("predicted-only"), Is.EqualTo(predicts && !expired));
+            Assert.That(actual.Last().SnapshotKind, Is.EqualTo(2));
+
+            MobaPresentationCueSnapshotEntry Cue(string key, int actor, int domain) =>
+                new MobaPresentationCueSnapshotEntry { InstanceKey = key, TargetActorId = actor, Domain = domain, SnapshotKind = 1 };
+        }
+
         /// <summary>
         /// 只记录已提交权威快照；本地处理耗时、到达间隔和服务器帧差保持不同单位。
         /// </summary>
@@ -179,6 +202,62 @@ namespace AbilityKit.Game.Test.UnitTest
         private sealed class TimingClock : ISessionTickClock
         {
             public double NowSeconds { get; set; }
+        }
+
+        /// <summary>
+        /// 退役先取消独立 RTT 源，等待在途请求结束；迟到响应不能留下新估算或再次采样。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator PredictionBinding_RetirementDrainsRoundTripWithoutReusingRoomPreparation()
+        {
+            var scope = new LocalStateSyncCastScope(1, 1, Guid.NewGuid(), Guid.NewGuid(), 7, 7, 1);
+            var disposed = false;
+            var binding = new AuthoritativeStateRecoveryRuntime.LocalPredictionBinding(in scope,
+                new BindingSession(() => disposed = true), () => true, () => true, true);
+            var client = new PendingPredictionClockClient();
+            var source = new GatewayClockSynchronizer();
+            var options = new BattleStartPlanTimeSyncOptions(50, 60000, .2, 2000, 2, 1, 0, 30);
+            binding.RoundTripSource = source;
+            try
+            {
+                source.Start(client, in options, null, null);
+                yield return new WaitUntil(() => client.Requested.Task.IsCompleted);
+                Assert.That(binding.Retire(), Is.Null);
+                Assert.That(disposed, Is.True);
+                Assert.That(binding.RoundTripSource, Is.Null);
+                Assert.That(client.Token.IsCancellationRequested, Is.True);
+                var drain = binding.PendingRetirement;
+                Assert.That(drain.IsCompleted, Is.False, "请求尚未结束，退役等待不能伪装完成");
+                Assert.That(binding.Retire(), Is.Null);
+                Assert.That(binding.PendingRetirement, Is.SameAs(drain));
+                client.Response.TrySetResult(new GatewayTimeSyncResult(123, 456, 1000));
+                yield return new WaitUntil(() => drain.IsCompleted);
+                drain.GetAwaiter().GetResult();
+                Assert.That(source.Estimate.HasClockSync, Is.False);
+            }
+            finally
+            {
+                client.Response.TrySetCanceled();
+                binding.Retire();
+                source.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// 保留在途请求以验证取消与排空分别发生，不把取消通知当请求完成。
+        /// </summary>
+        private sealed class PendingPredictionClockClient : IGatewayClockCapability
+        {
+            internal readonly TaskCompletionSource<bool> Requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal readonly TaskCompletionSource<GatewayTimeSyncResult> Response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal System.Threading.CancellationToken Token;
+            public Task<GatewayTimeSyncResult> TimeSyncAsync(uint opCode, long sent,
+                TimeSpan? timeout = null, System.Threading.CancellationToken cancellationToken = default)
+            {
+                Token = cancellationToken;
+                Requested.TrySetResult(true);
+                return Response.Task;
+            }
         }
 
         /// <summary>
@@ -639,6 +718,14 @@ namespace AbilityKit.Game.Test.UnitTest
                 Assert.That(session.ClockTick, Is.EqualTo(before + 5));
                 Assert.That(reads, Is.EqualTo(1));
                 Assert.That(sends, Is.EqualTo(1));
+                var consumed = fixture.Runtime.NetworkPredictionInput;
+                Assert.That(consumed.HasValue, Is.True);
+                Assert.That(consumed.Value.Count, Is.EqualTo(1));
+                Assert.That(consumed.Value.Sequence, Is.EqualTo(2));
+                Assert.That(consumed.Value.AuthorityOnly, Is.False);
+                Assert.That(consumed.Value.HadPrediction, Is.True);
+                Assert.That(consumed.Value.CommandBarrier, Is.True);
+                Assert.That(consumed.Value.Clock.Steps, Is.EqualTo(5));
                 Assert.That(session.HasInputBarrier, Is.True);
                 Assert.That(session.HasPrediction, Is.False);
                 Assert.That(session.PendingCount, Is.EqualTo(1));
@@ -674,6 +761,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     Assert.That(sends, Is.EqualTo(1));
                     fixture.Runtime.RetireFailedNetworkBinding(session);
                     Assert.That(fixture.Runtime.HostedBattleCast, Is.Null);
+                    Assert.That(fixture.Runtime.NetworkPredictionInput.HasValue, Is.False);
                 }
             }
 
@@ -716,6 +804,13 @@ namespace AbilityKit.Game.Test.UnitTest
                 connection.Respond = (op, bytes) =>
                 {
                     sent.Add((op, bytes));
+                    if (op == AbilityKit.Protocol.Moba.GatewayTimeSync.OpCodes.TimeSync)
+                    {
+                        var request = AbilityKit.Protocol.Moba.GatewayTimeSync.WireTimeSyncBinary
+                            .DeserializeTimeSyncReq(new ArraySegment<byte>(bytes));
+                        return AbilityKit.Protocol.Moba.GatewayTimeSync.WireTimeSyncBinary.Serialize(
+                            new AbilityKit.Protocol.Moba.GatewayTimeSync.WireTimeSyncRes(request.ClientSendTicks, 456, 1000)).ToArray();
+                    }
                     return op == MobaStateSyncInputBatchCodec.OpCode
                         ? WireRoomGatewayBinary.Serialize(new MobaStateSyncInputBatchResponse { Admitted = true, Status = "admitted" }).ToArray()
                         : WireRoomGatewayBinary.Serialize(new WireSubmitBattleInputRes { Success = true, Status = "admitted" }).ToArray();
@@ -732,11 +827,18 @@ namespace AbilityKit.Game.Test.UnitTest
                     Assert.That(submission(gm, player, world), Is.True, "等待新时钟锚点时 GM 仍走原权威入口");
                     Assert.That(session.HasInputBarrier, Is.True);
                     Assert.That(sent.Count, Is.EqualTo(1));
+                    var clockClient = new AuthoritativeStateRecoveryRuntime.StateSyncBattleClockClient(transport);
+                    var sample = clockClient.TimeSyncAsync(AbilityKit.Protocol.Moba.GatewayTimeSync.OpCodes.TimeSync, 123).GetAwaiter().GetResult();
+                    Assert.That(sample.ClientSendTicks, Is.EqualTo(123));
+                    Assert.That(sample.ServerNowTicks, Is.EqualTo(456));
+                    Assert.That(sample.ServerTickFrequency, Is.EqualTo(1000));
+                    Assert.That(sent.Count, Is.EqualTo(2), "RTT 必须走已有传输，不复用或消费玩法输入序号");
+                    Assert.That(session.LastInputSequence, Is.EqualTo(2));
                     fixture.Runtime.RetireFailedNetworkBinding(session);
                     Assert.That(inputRuntime.StateSyncSubmission, Is.Null);
                     Assert.That(inputRuntime.UsesHostedStateSyncHud, Is.False);
                     Assert.That(submission(gm, player, world), Is.False, "迟到的旧绑定提交不能污染新生命周期");
-                    Assert.That(sent.Count, Is.EqualTo(1));
+                    Assert.That(sent.Count, Is.EqualTo(2));
                     return;
                 }
                 var route = new StateSyncNetworkBattleInput(fixture.Context, transport, session, "battle-1", "room-1",

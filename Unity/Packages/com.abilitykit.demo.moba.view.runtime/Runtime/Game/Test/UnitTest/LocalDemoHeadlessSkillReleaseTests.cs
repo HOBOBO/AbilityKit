@@ -1,32 +1,880 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using AbilityKit.Ability.Host;
+using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.Behavior;
+using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.EntityManager;
+using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Presentation.Features.Loading;
 using AbilityKit.Game.Battle.View.Lib.Skill;
 using AbilityKit.Game.Flow;
+using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Modifiers;
+using AbilityKit.Triggering.Runtime.Plan.Json;
+using Luban;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using BattleEnterGameSnapshotMapper = AbilityKit.Demo.Moba.Share.BattleEnterGameSnapshotMapper;
+using ViewEntityWorld = AbilityKit.World.ECS.EntityWorld;
 
 namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class LocalDemoHeadlessSkillReleaseTests
     {
         private const float FixedDeltaTime = 1f / 30f;
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadVfxPreservesActiveCue()
+        {
+            const int vfxId = 90013001;
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "本地对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            yield return TickUntil(flow, () => IsLocalActorReady(context), 240, DescribeContextWaitFailure(context));
+            Assert.That(context.Session.TryGetWorld(out var world), Is.True);
+
+            var published = MobaLocalBattleReloadBus.PublishedFiles.Read();
+            var rows = JArray.Parse(published.Vfx);
+            var row = rows.Single(item => item.Value<int>("Id") == vfxId);
+            var oldDuration = row.Value<int>("DurationMs");
+            const int newDuration = 800;
+            const float newSpeed = 2f;
+            row["DurationMs"] = newDuration;
+            row["Speed"] = newSpeed;
+            var candidate = published.With(vfx: rows.ToString());
+            var presentation = BattlePresentationSessionContext.CreateDefault();
+            var isolatedPresentation = BattlePresentationSessionContext.CreateDefault(vfxDb: presentation.Resources.GetOrLoadVfxDb());
+            var resources = presentation.CreateViewResources();
+            var timeline = new MobaPresentationTemplateResolver(resources.GetOrLoadVfxDb());
+            var manager = new ViewVfxRuntimeFactory().CreateManager(resources);
+            var view = new ViewEntityWorld();
+            var vfxRoot = view.Create("hot-reload-vfx-fixture");
+            var spawner = new BattlePresentationCueVfxSpawner(view, manager, in vfxRoot);
+            var port = new BattlePresentationCueUnityPort(null, spawner);
+            var oldKey = BattlePresentationCueRequestKey.FromExternal("reload:old");
+            var newKey = BattlePresentationCueRequestKey.FromExternal("reload:new");
+            using var reload = new MobaLocalBattleConfigReload(world.Services, () => candidate, presentation);
+            var configVersion = world.Services.Resolve<MobaConfigDatabase>().Version;
+            try
+            {
+                var original = Cue(oldKey);
+                Assert.That(Resources.Load<GameObject>(row.Value<string>("Resource")), Is.Not.Null);
+                Assert.That(port.TryCreate(oldKey, in original, out var oldHandle), Is.True);
+                Assert.That(spawner.TryGetLifetime(oldHandle, out var oldLife), Is.True);
+                Assert.That(oldLife.Request.DurationMs, Is.EqualTo(oldDuration));
+                var oldPlaybackSpeed = oldLife.Request.Playback.Speed;
+
+                var receipt = Apply(reload, candidate);
+                Assert.That(receipt.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt.Detail);
+                Assert.That(world.Services.Resolve<MobaConfigDatabase>().Version, Is.EqualTo(configVersion));
+                Assert.That(port.IsAlive(oldHandle), Is.True);
+                var updated = Cue(oldKey, 1.25f);
+                port.Update(oldHandle, in updated);
+                Assert.That(oldLife.Request.Scale, Is.EqualTo(1.25f));
+                Assert.That(oldLife.Request.DurationMs, Is.EqualTo(oldDuration));
+                Assert.That(oldLife.Request.Playback.Speed, Is.EqualTo(oldPlaybackSpeed));
+
+                var next = Cue(newKey);
+                Assert.That(port.TryCreate(newKey, in next, out var newHandle), Is.True);
+                Assert.That(spawner.TryGetLifetime(newHandle, out var newLife), Is.True);
+                Assert.That(newLife.Request.DurationMs, Is.EqualTo(newDuration));
+                Assert.That(newLife.Request.Playback.Speed, Is.EqualTo(newSpeed));
+                Assert.That(timeline.TryCreateRequest(vfxId, "reload:timeline", 42, 0, 0f, out var timelineRequest), Is.True);
+                Assert.That(timelineRequest.Playback.Speed, Is.EqualTo(newSpeed));
+                Assert.That(timelineRequest.DurationMs, Is.EqualTo(oldDuration), "模板显式时长仍优先。");
+                Assert.That(isolatedPresentation.GetSessionVfx().TryGet(vfxId, out var isolated), Is.True);
+                Assert.That(isolated.DurationMs, Is.EqualTo(oldDuration));
+
+                Assert.That(Apply(reload, candidate).Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Unchanged));
+                var resource = row.Value<string>("Resource");
+                row["Resource"] = "unsupported-prefab-change";
+                row["DurationMs"] = 900;
+                candidate = published.With(vfx: rows.ToString());
+                Assert.That(Apply(reload, candidate).Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected));
+                row["Resource"] = resource;
+                row["Speed"] = -1;
+                candidate = published.With(vfx: rows.ToString());
+                Assert.That(Apply(reload, candidate).Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected));
+                rows.Add(row.DeepClone());
+                candidate = published.With(vfx: rows.ToString());
+                Assert.That(Apply(reload, candidate).Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected));
+                candidate = published.With(presentationTemplates: "[]");
+                Assert.That(Apply(reload, candidate).Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected));
+                Assert.That(resources.GetOrLoadVfxDb().TryGet(vfxId, out var applied), Is.True);
+                Assert.That(applied.DurationMs, Is.EqualTo(newDuration));
+                Assert.That(applied.Speed, Is.EqualTo(newSpeed));
+            }
+            finally
+            {
+                manager.Clear(in vfxRoot);
+                vfxRoot.Destroy();
+            }
+
+            BattlePresentationCueSpawnRequest Cue(BattlePresentationCueRequestKey key, float scale = 1f) =>
+                new BattlePresentationCueSpawnRequest(key, vfxId, 0, 0, 0, true, default, default, 0, scale, 0f,
+                    templateId: vfxId);
+
+            MobaLocalBattleReloadBus.Receipt Apply(MobaLocalBattleConfigReload owner, MobaLocalBattleReloadBus.PublishedFiles files)
+            {
+                var request = new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), MobaLocalBattleReloadBus.SessionId, files.Revision);
+                MobaLocalBattleReloadBus.Receipt? receipt = null;
+                void Observe(MobaLocalBattleReloadBus.Receipt response)
+                {
+                    if (response.Request.Id == request.Id) receipt = response;
+                }
+
+                MobaLocalBattleReloadBus.Reported += Observe;
+                try
+                {
+                    MobaLocalBattleReloadBus.Send(request);
+                    Assert.That(receipt, Is.Null);
+                    owner.BeforeTick(0);
+                    Assert.That(receipt, Is.Not.Null);
+                    return receipt.Value;
+                }
+                finally { MobaLocalBattleReloadBus.Reported -= Observe; }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadChangesNextCastDamageFrame()
+        {
+            const int heroId = 3004;
+            const int slot = 1;
+            const int delayMs = 200;
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "本地对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            yield return TickUntil(flow, () => IsLocalActorReady(context), 240, DescribeContextWaitFailure(context));
+            Assert.That(context.Session.TryGetWorld(out var world), Is.True);
+            var actors = world.Services.Resolve<MobaActorRegistry>();
+            var debug = new BattleLocalDebugController(() => context, () => BattleFlowDebugProvider.CurrentHud);
+            Assert.That(actors.TryGet(context.LocalActorId, out var actor), Is.True);
+            if (actor.skillLoadout.HeroId != heroId)
+            {
+                Assert.That(debug.TryReplaceHero(heroId, out var replaceMessage), Is.True, replaceMessage);
+                yield return TickUntil(flow, () => actors.TryGet(context.LocalActorId, out var replacement) &&
+                    replacement.hasSkillLoadout && replacement.skillLoadout.HeroId == heroId, 240, "测试英雄未就绪。");
+            }
+
+            var previousActors = actors.Entries.Select(pair => pair.Key).ToArray();
+            Assert.That(debug.TrySpawnDummy(3f, 0f, out var message), Is.True, message);
+            var dummy = actors.Entries.Single(pair => !previousActors.Contains(pair.Key));
+            Assert.That(debug.TrySetTrainingOptions(true, true, out message), Is.True, message);
+            Assert.That(world.Services.Resolve<MobaSkillLoadoutService>().TryGetSkillId(context.LocalActorId, slot, out var skillId), Is.True);
+            var configs = world.Services.Resolve<MobaConfigDatabase>();
+            Assert.That(configs.TryGetSkill(skillId, out var skill), Is.True);
+            var published = MobaLocalBattleReloadBus.PublishedFiles.Read();
+            var flows = JArray.Parse(published.Flows);
+            var selectedFlow = flows.Single(row => row.Value<int>("Id") == skill.CastFlowId);
+            var timeline = selectedFlow["Phases"].Single(phase => phase["Timeline"] != null)["Timeline"];
+            var hit = timeline["Events"].Single();
+            var previousAtMs = hit.Value<int>("AtMs");
+            hit["AtMs"] = previousAtMs + delayMs;
+            Assert.That(hit.Value<int>("AtMs"), Is.LessThan(timeline.Value<int>("RecoveryStartMs")));
+            var candidate = published.With(flows: flows.ToString());
+
+            var coordinator = world.Services.Resolve<SkillCastCoordinator>();
+            var direction = new Vec3(1f, 0f, 0f);
+            var target = dummy.Value.transform.Value.Position;
+            var runtimes = world.Services.Resolve<MobaSkillCastRuntimeService>();
+            var initialHealth = dummy.Value.GetMobaAttrs().Hp;
+            var firstStart = context.LastFrame;
+            var firstCast = coordinator.TryCastBySlot(context.LocalActorId, slot, in target, in direction, dummy.Key);
+            Assert.That(firstCast.Success, Is.True, firstCast.FailReason);
+            Assert.That(runtimes.Count, Is.GreaterThan(0));
+
+            using var reload = new MobaLocalBattleConfigReload(world.Services, () => candidate);
+            var request = new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), MobaLocalBattleReloadBus.SessionId, candidate.Revision);
+            MobaLocalBattleReloadBus.Receipt? receipt = null;
+            void Observe(MobaLocalBattleReloadBus.Receipt response)
+            {
+                if (response.Request.Id == request.Id) receipt = response;
+            }
+
+            MobaLocalBattleReloadBus.Reported += Observe;
+            try
+            {
+                MobaLocalBattleReloadBus.Send(request);
+                TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Waiting), receipt?.Detail);
+                for (var frame = 0; frame < 60 && dummy.Value.GetMobaAttrs().Hp >= initialHealth; frame++) TickOnce();
+                var healthAfterFirst = dummy.Value.GetMobaAttrs().Hp;
+                Assert.That(healthAfterFirst, Is.LessThan(initialHealth), "在途的旧版技能没有结算伤害。");
+                var oldHitFrames = context.LastFrame - firstStart;
+                for (var frame = 0; frame < 120 && receipt?.Status == MobaLocalBattleReloadBus.Status.Waiting; frame++) TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt?.Detail);
+
+                var secondStart = context.LastFrame;
+                var secondCast = coordinator.TryCastBySlot(context.LocalActorId, slot, in target, in direction, dummy.Key);
+                Assert.That(secondCast.Success, Is.True, secondCast.FailReason);
+                for (var frame = 0; frame < 60 && dummy.Value.GetMobaAttrs().Hp >= healthAfterFirst; frame++) TickOnce();
+                Assert.That(dummy.Value.GetMobaAttrs().Hp, Is.LessThan(healthAfterFirst), "新版技能没有结算伤害。");
+                var newHitFrames = context.LastFrame - secondStart;
+                Debug.Log($"Hot reload damage: authored hit {previousAtMs}ms -> {previousAtMs + delayMs}ms; " +
+                    $"actual hit {oldHitFrames} -> {newHitFrames} frames after cast.");
+                Assert.That(newHitFrames - oldHitFrames, Is.InRange(5, 7));
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Observed), receipt?.Detail);
+                Assert.That(context.Session.TryGetWorld(out var currentWorld) && ReferenceEquals(currentWorld, world), Is.True);
+            }
+            finally
+            {
+                MobaLocalBattleReloadBus.Reported -= Observe;
+            }
+
+            void TickOnce()
+            {
+                reload.BeforeTick(Time.realtimeSinceStartupAsDouble);
+                FlowTick(flow, 1);
+                reload.AfterTick();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadCallableTriggerChangesNextCastDamage()
+        {
+            const int heroId = 3004;
+            const int slot = 1;
+            const int hitTriggerId = 30040211;
+            const int candidateRawDamage = 300;
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "本地对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            yield return TickUntil(flow, () => IsLocalActorReady(context), 240, DescribeContextWaitFailure(context));
+            Assert.That(context.Session.TryGetWorld(out var world), Is.True);
+            var actors = world.Services.Resolve<MobaActorRegistry>();
+            var debug = new BattleLocalDebugController(() => context, () => BattleFlowDebugProvider.CurrentHud);
+            Assert.That(actors.TryGet(context.LocalActorId, out var actor), Is.True);
+            if (actor.skillLoadout.HeroId != heroId)
+            {
+                Assert.That(debug.TryReplaceHero(heroId, out var replaceMessage), Is.True, replaceMessage);
+                yield return TickUntil(flow, () => actors.TryGet(context.LocalActorId, out var replacement) &&
+                    replacement.hasSkillLoadout && replacement.skillLoadout.HeroId == heroId, 240, "测试英雄未就绪。");
+            }
+
+            var previousActors = actors.Entries.Select(pair => pair.Key).ToArray();
+            Assert.That(debug.TrySpawnDummy(3f, 0f, out var message), Is.True, message);
+            var dummy = actors.Entries.Single(pair => !previousActors.Contains(pair.Key));
+            Assert.That(debug.TrySetTrainingOptions(true, true, out message), Is.True, message);
+
+            var published = MobaLocalBattleReloadBus.PublishedFiles.Read();
+            var triggers = JObject.Parse(published.Triggers);
+            var hitTrigger = triggers["Triggers"].Single(row => row.Value<int>("TriggerId") == hitTriggerId);
+            var damageArgs = (JObject)hitTrigger["Actions"].Single()["Args"];
+            Assert.That(damageArgs["magnitude_parameter"], Is.Not.Null);
+            foreach (var arg in damageArgs.Properties().Where(arg => arg.Name.StartsWith("magnitude_", System.StringComparison.Ordinal)).ToArray())
+                arg.Remove();
+            damageArgs["damage_value"]["ConstValue"] = candidateRawDamage;
+            var candidate = published.With(triggers: triggers.ToString());
+
+            var coordinator = world.Services.Resolve<SkillCastCoordinator>();
+            var configs = world.Services.Resolve<MobaConfigDatabase>();
+            var configVersion = configs.Version;
+            using var reload = new MobaLocalBattleConfigReload(world.Services, () => candidate);
+            var request = new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), MobaLocalBattleReloadBus.SessionId, candidate.Revision);
+            MobaLocalBattleReloadBus.Receipt? receipt = null;
+            void Observe(MobaLocalBattleReloadBus.Receipt response)
+            {
+                if (response.Request.Id == request.Id) receipt = response;
+            }
+
+            MobaLocalBattleReloadBus.Reported += Observe;
+            try
+            {
+                var oldDamage = CastAndMeasureDamage();
+                MobaLocalBattleReloadBus.Send(request);
+                TickOnce();
+                for (var frame = 0; frame < 120 && receipt?.Status == MobaLocalBattleReloadBus.Status.Waiting; frame++) TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt?.Detail);
+                Assert.That(configs.Version, Is.EqualTo(configVersion), "只刷新 Trigger 不应替换技能管线表。");
+
+                var newDamage = CastAndMeasureDamage();
+                Debug.Log($"Triggering hot reload #{hitTriggerId}: dummy damage {oldDamage:F3} -> {newDamage:F3} (candidate raw damage {candidateRawDamage}).");
+                Assert.That(newDamage, Is.GreaterThan(oldDamage + 10f), "新命中 Trigger 未改变实际伤害。");
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Observed), receipt?.Detail);
+                Assert.That(receipt?.Detail, Does.Contain(hitTriggerId.ToString()));
+                Assert.That(context.Session.TryGetWorld(out var currentWorld) && ReferenceEquals(currentWorld, world), Is.True);
+            }
+            finally
+            {
+                MobaLocalBattleReloadBus.Reported -= Observe;
+            }
+
+            float CastAndMeasureDamage()
+            {
+                var target = dummy.Value.transform.Value.Position;
+                var direction = new Vec3(1f, 0f, 0f);
+                var before = dummy.Value.GetMobaAttrs().Hp;
+                var cast = coordinator.TryCastBySlot(context.LocalActorId, slot, in target, in direction, dummy.Key);
+                Assert.That(cast.Success, Is.True, cast.FailReason);
+                for (var frame = 0; frame < 60 && dummy.Value.GetMobaAttrs().Hp >= before; frame++) TickOnce();
+                var damage = before - dummy.Value.GetMobaAttrs().Hp;
+                Assert.That(damage, Is.GreaterThan(0f), "投射物命中没有造成掉血。");
+                return damage;
+            }
+
+            void TickOnce()
+            {
+                reload.BeforeTick(Time.realtimeSinceStartupAsDouble);
+                FlowTick(flow, 1);
+                reload.AfterTick();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadProjectileSpeedPreservesInFlightShot()
+        {
+            const int heroId = 3004;
+            const int slot = 1;
+            const int projectileId = 32040101;
+            const int shortLifetimeMs = 100;
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "本地对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            yield return TickUntil(flow, () => IsLocalActorReady(context), 240, DescribeContextWaitFailure(context));
+            Assert.That(context.Session.TryGetWorld(out var world), Is.True);
+            var actors = world.Services.Resolve<MobaActorRegistry>();
+            var debug = new BattleLocalDebugController(() => context, () => BattleFlowDebugProvider.CurrentHud);
+            Assert.That(actors.TryGet(context.LocalActorId, out var actor), Is.True);
+            if (actor.skillLoadout.HeroId != heroId)
+            {
+                Assert.That(debug.TryReplaceHero(heroId, out var replaceMessage), Is.True, replaceMessage);
+                yield return TickUntil(flow, () => actors.TryGet(context.LocalActorId, out var replacement) &&
+                    replacement.hasSkillLoadout && replacement.skillLoadout.HeroId == heroId, 240, "测试英雄未就绪。");
+            }
+
+            var previousActors = actors.Entries.Select(pair => pair.Key).ToArray();
+            Assert.That(debug.TrySpawnDummy(5f, 0f, out var message), Is.True, message);
+            var dummy = actors.Entries.Single(pair => !previousActors.Contains(pair.Key));
+            Assert.That(debug.TrySetTrainingOptions(true, true, out message), Is.True, message);
+            var configs = world.Services.Resolve<MobaConfigDatabase>();
+            var projectiles = (ProjectileService)world.Services.Resolve<IProjectileService>();
+            var casts = world.Services.Resolve<MobaSkillCastRuntimeService>();
+            var activeShots = new List<ProjectileStageState>();
+            var activeAreas = new List<AreaStageState>();
+            var coordinator = world.Services.Resolve<SkillCastCoordinator>();
+            var published = MobaLocalBattleReloadBus.PublishedFiles.Read();
+            Assert.That(configs.TryGetProjectile(projectileId, out var oldConfig), Is.True);
+            var nextSpeed = oldConfig.Speed * .5f;
+            var candidate = MakeCandidate(nextSpeed, published.Flows);
+            using var reload = new MobaLocalBattleConfigReload(world.Services, () => candidate);
+            MobaLocalBattleReloadBus.Request request = default;
+            MobaLocalBattleReloadBus.Receipt? receipt = null;
+            void Observe(MobaLocalBattleReloadBus.Receipt response)
+            {
+                if (response.Request.Id == request.Id) receipt = response;
+            }
+
+            MobaLocalBattleReloadBus.Reported += Observe;
+            try
+            {
+                var start = context.LastFrame;
+                var hp = dummy.Value.GetMobaAttrs().Hp;
+                Cast();
+                for (var frame = 0; frame < 30 && !HasActiveShot(); frame++) TickOnce();
+                Assert.That(HasActiveShot(), Is.True, "提交刷新前应有实际在途弹体。");
+                Assert.That(dummy.Value.GetMobaAttrs().Hp, Is.EqualTo(hp));
+                SendCandidate();
+                TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Waiting), receipt?.Detail);
+                Assert.That(configs.GetProjectile(projectileId), Is.SameAs(oldConfig));
+                var oldHitFrames = WaitForDamage(hp) - start;
+                for (var frame = 0; frame < 120 && receipt?.Status == MobaLocalBattleReloadBus.Status.Waiting; frame++) TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt?.Detail);
+                Assert.That(configs.GetProjectile(projectileId).Speed, Is.EqualTo(nextSpeed));
+
+                start = context.LastFrame;
+                hp = dummy.Value.GetMobaAttrs().Hp;
+                Cast();
+                var newHitFrames = WaitForDamage(hp) - start;
+                Assert.That(newHitFrames, Is.GreaterThan(oldHitFrames + 2));
+
+                var flowRows = JArray.Parse(published.Flows);
+                var firstFlow = flowRows.First(row => row["Phases"].Any(phase => phase["Timeline"] != null));
+                var timeline = firstFlow["Phases"].First(phase => phase["Timeline"] != null)["Timeline"];
+                timeline["DurationMs"] = timeline.Value<int>("DurationMs") + 1;
+                var appliedVersion = configs.Version;
+                candidate = MakeCandidate(-1f, flowRows.ToString());
+                SendCandidate();
+                TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected), receipt?.Detail);
+                Assert.That(receipt?.Detail, Does.Contain("速度"));
+                Assert.That(configs.Version, Is.EqualTo(appliedVersion));
+                Assert.That(configs.GetProjectile(projectileId).Speed, Is.EqualTo(nextSpeed));
+                for (var frame = 0; frame < 120 && casts.Count > 0; frame++) TickOnce();
+
+                start = context.LastFrame;
+                hp = dummy.Value.GetMobaAttrs().Hp;
+                Cast();
+                var hitFramesAfterReject = WaitForDamage(hp) - start;
+                Assert.That(hitFramesAfterReject, Is.EqualTo(newHitFrames));
+
+                candidate = MakeCandidate(nextSpeed, published.Flows, shortLifetimeMs);
+                SendCandidate();
+                TickOnce();
+                for (var frame = 0; frame < 120 && receipt?.Status == MobaLocalBattleReloadBus.Status.Waiting; frame++) TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt?.Detail);
+                Assert.That(configs.GetProjectile(projectileId).LifetimeMs, Is.EqualTo(shortLifetimeMs));
+
+                hp = dummy.Value.GetMobaAttrs().Hp;
+                Cast();
+                for (var frame = 0; frame < 30 && !HasActiveShot(); frame++) TickOnce();
+                Assert.That(HasActiveShot(), Is.True, "短寿命投射物应实际生成。");
+                var spawnFrame = context.LastFrame;
+                for (var frame = 0; frame < 10 && HasActiveShot(); frame++) TickOnce();
+                Assert.That(HasActiveShot(), Is.False);
+                var aliveFrames = context.LastFrame - spawnFrame;
+                Assert.That(aliveFrames, Is.InRange(1, 4));
+                Assert.That(dummy.Value.GetMobaAttrs().Hp, Is.EqualTo(hp), "短寿命投射物应在到达固定靶前消失。");
+                Assert.That(context.Session.TryGetWorld(out var currentWorld) && ReferenceEquals(world, currentWorld), Is.True);
+                Debug.Log($"Projectile hot reload #{projectileId}: speed {oldConfig.Speed} -> {nextSpeed}; " +
+                    $"hit frames {oldHitFrames} -> {newHitFrames}; after rejected batch {hitFramesAfterReject}; " +
+                    $"lifetime {oldConfig.LifetimeMs}ms -> {shortLifetimeMs}ms, gone after {aliveFrames} observed frames without hitting.");
+            }
+            finally
+            {
+                MobaLocalBattleReloadBus.Reported -= Observe;
+            }
+
+            bool HasActiveShot()
+            {
+                projectiles.CopyStageStates(activeShots, activeAreas);
+                return activeShots.Any(shot => shot.TemplateId == projectileId && shot.OwnerActorId == context.LocalActorId);
+            }
+
+            void Cast()
+            {
+                var target = dummy.Value.transform.Value.Position;
+                var direction = new Vec3(1f, 0f, 0f);
+                var cast = coordinator.TryCastBySlot(context.LocalActorId, slot, in target, in direction, dummy.Key);
+                Assert.That(cast.Success, Is.True, cast.FailReason);
+            }
+
+            int WaitForDamage(float hp)
+            {
+                for (var frame = 0; frame < 60 && dummy.Value.GetMobaAttrs().Hp >= hp; frame++) TickOnce();
+                Assert.That(dummy.Value.GetMobaAttrs().Hp, Is.LessThan(hp), "投射物未命中固定靶。");
+                return context.LastFrame;
+            }
+
+            MobaLocalBattleReloadBus.PublishedFiles MakeCandidate(float speed, string flowsJson, int? lifetimeMs = null) =>
+                published.With(flows: flowsJson,
+                    projectiles: CopyPublishedProjectileWithTuning(published.Projectiles, projectileId, speed, lifetimeMs));
+
+            void SendCandidate()
+            {
+                request = new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), MobaLocalBattleReloadBus.SessionId, candidate.Revision);
+                receipt = null;
+                MobaLocalBattleReloadBus.Send(request);
+            }
+
+            void TickOnce()
+            {
+                reload.BeforeTick(Time.realtimeSinceStartupAsDouble);
+                FlowTick(flow, 1);
+                reload.AfterTick();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadBuffAndAreaWaitsForOldInstances()
+        {
+            const int heroId = 3004;
+            const int buffId = 1;
+            const int permanentBuffId = 30040000;
+            const int areaId = 42040402;
+            const int newBuffDuration = 300;
+            const int newAreaDuration = 900;
+            const float newRadius = 3.5f;
+
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "本地对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            yield return TickUntil(flow, () => IsLocalActorReady(context), 240, DescribeContextWaitFailure(context));
+            Assert.That(context.Session.TryGetWorld(out var world), Is.True);
+            var actors = world.Services.Resolve<MobaActorRegistry>();
+            var debug = new BattleLocalDebugController(() => context, () => BattleFlowDebugProvider.CurrentHud);
+            Assert.That(actors.TryGet(context.LocalActorId, out var actor), Is.True);
+            if (actor.skillLoadout.HeroId != heroId)
+            {
+                Assert.That(debug.TryReplaceHero(heroId, out var replaceMessage), Is.True, replaceMessage);
+                yield return TickUntil(flow, () => actors.TryGet(context.LocalActorId, out var replacement) &&
+                    replacement.hasSkillLoadout && replacement.skillLoadout.HeroId == heroId, 240, "维迦未就绪。");
+            }
+            Assert.That(actors.TryGet(context.LocalActorId, out var caster), Is.True);
+            Assert.That(debug.TrySetTrainingOptions(true, true, out var message), Is.True, message);
+
+            var buffs = world.Services.Resolve<MobaBuffService>();
+            var areas = world.Services.Resolve<MobaAreaRuntimeService>();
+            var configs = world.Services.Resolve<MobaConfigDatabase>();
+            var coordinator = world.Services.Resolve<SkillCastCoordinator>();
+            var areaBuffer = new List<MobaAreaRuntimeInfo>();
+            var published = MobaLocalBattleReloadBus.PublishedFiles.Read();
+            var candidate = published.With(buffs: CopyPublishedBuffDuration(published.Buffs, buffId, newBuffDuration),
+                areas: CopyPublishedAreaTuning(published.Areas, areaId, newAreaDuration, newRadius));
+            var initialVersion = configs.Version;
+            using var reload = new MobaLocalBattleConfigReload(world.Services, () => candidate);
+            MobaLocalBattleReloadBus.Request request = default;
+            MobaLocalBattleReloadBus.Receipt? receipt = null;
+            void Observe(MobaLocalBattleReloadBus.Receipt response)
+            {
+                if (response.Request.Id == request.Id) receipt = response;
+            }
+
+            MobaLocalBattleReloadBus.Reported += Observe;
+            try
+            {
+                Assert.That(buffs.ApplyBuffImmediate(caster, permanentBuffId, context.LocalActorId, 0), Is.True);
+                Assert.That(float.IsPositiveInfinity(FindBuff(permanentBuffId)?.Continuous?.RemainingSeconds ?? 0f), Is.True);
+                var oldArea = CastAndFindArea();
+                Assert.That(buffs.ApplyBuffImmediate(caster, buffId, context.LocalActorId, 0), Is.True);
+                var oldBuffStart = context.LastFrame;
+                var oldBuff = FindBuff(buffId);
+                Assert.That(oldBuff, Is.Not.Null);
+                var oldBuffSeconds = oldBuff.Continuous.RemainingSeconds;
+                SendCandidate();
+                TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Waiting), receipt?.Detail);
+                Assert.That(receipt?.Detail, Does.Contain($"Buff #{buffId}"));
+                for (var frame = 0; frame < 150 && FindBuff(buffId) != null; frame++) TickOnce();
+                Assert.That(FindBuff(buffId), Is.Null, "旧 Buff 应自然到期。");
+                var oldBuffFrames = context.LastFrame - oldBuffStart;
+                Assert.That(areas.TryGetArea(oldArea.AreaId, out var stillActive), Is.True);
+                Assert.That(stillActive.Radius, Is.EqualTo(oldArea.Radius));
+                Assert.That(configs.Version, Is.EqualTo(initialVersion), "旧 AOE 仍活动时不能提交任何表。");
+                TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Waiting), receipt?.Detail);
+                Assert.That(receipt?.Detail, Does.Contain($"AOE #{areaId}"));
+                for (var frame = 0; frame < 180 && areas.TryGetArea(oldArea.AreaId, out _); frame++) TickOnce();
+                Assert.That(areas.TryGetArea(oldArea.AreaId, out _), Is.False);
+                var oldAreaFrames = context.LastFrame - oldArea.SpawnFrame;
+                for (var frame = 0; frame < 120 && receipt?.Status == MobaLocalBattleReloadBus.Status.Waiting; frame++) TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt?.Detail);
+                Assert.That(FindBuff(permanentBuffId), Is.Not.Null, "无关常驻 Buff 不应阻挡本次刷新。");
+                Assert.That(configs.Version, Is.EqualTo(initialVersion + 1), "两个数值表应联合切换。");
+
+                Assert.That(buffs.ApplyBuffImmediate(caster, buffId, context.LocalActorId, 0), Is.True);
+                var newBuffStart = context.LastFrame;
+                Assert.That(FindBuff(buffId)?.Continuous?.RemainingSeconds, Is.EqualTo(newBuffDuration / 1000f).Within(.001));
+                for (var frame = 0; frame < 30 && FindBuff(buffId) != null; frame++) TickOnce();
+                Assert.That(FindBuff(buffId), Is.Null);
+                var newBuffFrames = context.LastFrame - newBuffStart;
+                Assert.That(newBuffFrames, Is.LessThan(oldBuffFrames));
+                var freshArea = CastAndFindArea();
+                Assert.That(freshArea.Radius, Is.EqualTo(newRadius));
+                Assert.That(freshArea.Radius, Is.Not.EqualTo(oldArea.Radius));
+                for (var frame = 0; frame < 80 && areas.TryGetArea(freshArea.AreaId, out _); frame++) TickOnce();
+                Assert.That(areas.TryGetArea(freshArea.AreaId, out _), Is.False);
+                var newAreaFrames = context.LastFrame - freshArea.SpawnFrame;
+                Assert.That(newAreaFrames, Is.LessThan(oldAreaFrames));
+
+                var appliedVersion = configs.Version;
+                candidate = candidate.With(buffs: CopyPublishedBuffDuration(candidate.Buffs, permanentBuffId, newBuffDuration));
+                SendCandidate();
+                TickOnce();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected));
+                Assert.That(receipt?.Detail, Does.Contain("常驻").And.Contain(permanentBuffId.ToString()));
+                Assert.That(configs.Version, Is.EqualTo(appliedVersion));
+                Assert.That(context.Session.TryGetWorld(out var currentWorld) && ReferenceEquals(world, currentWorld), Is.True);
+                Debug.Log($"Buff/AOE hot reload: Buff #{buffId} {oldBuffSeconds:F3}s -> {newBuffDuration / 1000f:F3}s, " +
+                    $"expiry {oldBuffFrames} -> {newBuffFrames} frames; AOE #{areaId} radius {oldArea.Radius} -> {freshArea.Radius}, " +
+                    $"expiry {oldAreaFrames} -> {newAreaFrames} frames; permanent Buff #{permanentBuffId} rejected.");
+            }
+            finally
+            {
+                MobaLocalBattleReloadBus.Reported -= Observe;
+            }
+
+            BuffRuntime FindBuff(int id) => caster.hasBuffs ? caster.buffs.Active?.FirstOrDefault(buff => buff?.BuffId == id) : null;
+
+            MobaAreaRuntimeInfo CastAndFindArea()
+            {
+                var target = caster.transform.Value.Position + new Vec3(2f, 0f, 0f);
+                var direction = new Vec3(1f, 0f, 0f);
+                var cast = coordinator.TryCastBySlot(context.LocalActorId, 3, in target, in direction, 0);
+                Assert.That(cast.Success, Is.True, cast.FailReason);
+                for (var frame = 0; frame < 60 && !areas.TryGetAreas(areaBuffer, context.LocalActorId, areaId); frame++) TickOnce();
+                Assert.That(areas.TryGetAreas(areaBuffer, context.LocalActorId, areaId), Is.True, "维迦 E 未生成中心区域。");
+                return areaBuffer.Single();
+            }
+
+            void SendCandidate()
+            {
+                request = new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), MobaLocalBattleReloadBus.SessionId, candidate.Revision);
+                receipt = null;
+                MobaLocalBattleReloadBus.Send(request);
+            }
+
+            void TickOnce()
+            {
+                reload.BeforeTick(Time.realtimeSinceStartupAsDouble);
+                FlowTick(flow, 1);
+                reload.AfterTick();
+            }
+        }
+
+        private static byte[] CopyPublishedBuffDuration(byte[] bytes, int id, int duration)
+        {
+            var reader = ByteBuf.Wrap(bytes);
+            var count = reader.ReadSize();
+            for (var index = 0; index < count; index++)
+            {
+                var start = reader.ReaderIndex;
+                var row = new moba_luban.DRBuffs(reader);
+                if (row.Id != id) continue;
+                reader.ReaderIndex = start;
+                reader.ReadInt();
+                reader.ReadInt();
+                var tagCount = reader.ReadSize();
+                for (var tag = 0; tag < tagCount; tag++) reader.ReadInt();
+                reader.ReadInt();
+                reader.ReadInt();
+                return ReplaceLubanInt(bytes, reader, row.DurationMs, duration);
+            }
+            throw new System.InvalidOperationException($"发布表缺少 Buff #{id}。");
+        }
+
+        private static byte[] CopyPublishedAreaTuning(byte[] bytes, int id, int duration, float radius)
+        {
+            var reader = ByteBuf.Wrap(bytes);
+            var count = reader.ReadSize();
+            for (var index = 0; index < count; index++)
+            {
+                var start = reader.ReaderIndex;
+                var row = new moba_luban.DRAoes(reader);
+                if (row.Id != id) continue;
+                var oldRadius = new Luban.Serialization.ByteBuf();
+                oldRadius.WriteFloat(row.Radius);
+                var encoded = oldRadius.CopyData();
+                var offsets = Enumerable.Range(start, reader.ReaderIndex - start - encoded.Length + 1)
+                    .Where(offset => bytes.Skip(offset).Take(encoded.Length).SequenceEqual(encoded)).ToArray();
+                Assert.That(offsets, Has.Length.EqualTo(1), "测试行中的旧半径值应唯一。");
+                var newRadius = new Luban.Serialization.ByteBuf();
+                newRadius.WriteFloat(radius);
+                var copy = (byte[])bytes.Clone();
+                newRadius.CopyData().CopyTo(copy, offsets[0]);
+                reader.ReaderIndex = start;
+                for (var field = 0; field < 4; field++) reader.ReadInt();
+                return ReplaceLubanInt(copy, reader, row.DurationMs, duration);
+            }
+            throw new System.InvalidOperationException($"发布表缺少 AOE #{id}。");
+        }
+
+        private static byte[] ReplaceLubanInt(byte[] bytes, ByteBuf reader, int expected, int value)
+        {
+            var offset = reader.ReaderIndex;
+            Assert.That(reader.ReadInt(), Is.EqualTo(expected));
+            var encoded = new Luban.Serialization.ByteBuf();
+            encoded.WriteInt(value);
+            return bytes.Take(offset).Concat(encoded.CopyData()).Concat(bytes.Skip(reader.ReaderIndex)).ToArray();
+        }
+
+        private static byte[] CopyPublishedProjectileWithTuning(byte[] bytes, int id, float speed, int? lifetimeMs)
+        {
+            var reader = ByteBuf.Wrap(bytes);
+            var count = reader.ReadSize();
+            for (var index = 0; index < count; index++)
+            {
+                var start = reader.ReaderIndex;
+                var row = new moba_luban.DRProjectiles(reader);
+                if (row.Id != id) continue;
+                var original = new Luban.Serialization.ByteBuf();
+                original.WriteFloat(row.Speed);
+                var encoded = original.CopyData();
+                var matches = Enumerable.Range(start, reader.ReaderIndex - start - encoded.Length + 1)
+                    .Where(offset => bytes.Skip(offset).Take(encoded.Length).SequenceEqual(encoded)).ToArray();
+                Assert.That(matches, Has.Length.EqualTo(1), "测试行中原始速度的二进制值应唯一。");
+                var replacement = new Luban.Serialization.ByteBuf();
+                replacement.WriteFloat(speed);
+                var patched = (byte[])bytes.Clone();
+                replacement.CopyData().CopyTo(patched, matches[0]);
+                if (lifetimeMs.HasValue)
+                {
+                    reader.ReaderIndex = start;
+                    reader.ReadInt();
+                    for (var field = 0; field < 3; field++) reader.ReadFloat();
+                    for (var field = 0; field < 3; field++) reader.ReadInt();
+                    var lifetimeOffset = reader.ReaderIndex;
+                    Assert.That(reader.ReadInt(), Is.EqualTo(row.LifetimeMs));
+                    var encodedLifetime = new Luban.Serialization.ByteBuf();
+                    encodedLifetime.WriteInt(lifetimeMs.Value);
+                    patched = patched.Take(lifetimeOffset).Concat(encodedLifetime.CopyData())
+                        .Concat(patched.Skip(reader.ReaderIndex)).ToArray();
+                }
+                var rows = (ProjectileDTO[])MobaLubanBinaryGroupDeserializer.Instance.DeserializeFromBytes(patched, typeof(ProjectileDTO));
+                var updated = rows.Single(item => item.Id == id);
+                Assert.That(updated.Speed, Is.EqualTo(speed));
+                Assert.That(updated.LifetimeMs, Is.EqualTo(lifetimeMs ?? row.LifetimeMs));
+                return patched;
+            }
+            throw new System.InvalidOperationException($"发布表缺少投射物 #{id}。");
+        }
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadAvailableWithDefaultPredictionFlag()
+        {
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            Assert.That(entry, Is.Not.Null);
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "初始对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            Assert.That(context.Plan.Authority.EnableClientPrediction, Is.True, "应使用默认勾选预测的本地预设。");
+            Assert.That(context.Session.RollbackModule, Is.Null);
+            Assert.That(context.Session.TryGetWorld(out var originalWorld), Is.True);
+            yield return TickUntil(flow, () => MobaLocalBattleReloadBus.SessionId != System.Guid.Empty, 30, "正式宿主未开放热重载。");
+
+            var request = new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), MobaLocalBattleReloadBus.SessionId,
+                MobaLocalBattleReloadBus.PublishedFiles.Read().Revision);
+            MobaLocalBattleReloadBus.Receipt? receipt = null;
+            void Observe(MobaLocalBattleReloadBus.Receipt response)
+            {
+                if (response.Request.Id == request.Id) receipt = response;
+            }
+
+            MobaLocalBattleReloadBus.Reported += Observe;
+            try
+            {
+                MobaLocalBattleReloadBus.Send(request);
+                Assert.That(receipt, Is.Null, "发送请求不应立即处理读表。");
+                yield return TickUntil(flow, () => receipt.HasValue, 30, "正式宿主未在逻辑帧处理热重载。");
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Unchanged), receipt?.Detail);
+                Assert.That(context.Session.TryGetWorld(out var currentWorld) && ReferenceEquals(originalWorld, currentWorld), Is.True);
+            }
+            finally
+            {
+                MobaLocalBattleReloadBus.Reported -= Observe;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UnifiedGameplayScene_LocalBattle_HotReloadsPublishedFlowAndCallableTrigger()
+        {
+            DemoGameplayTestLauncher.OpenMobaLocalAndCompose();
+            var entry = Object.FindObjectOfType<GameEntry>();
+            InvokePrivate(entry, "Awake");
+            var flow = entry.Get<GameFlowDomain>();
+            flow.StartWithPersistentSettingsSync();
+            yield return TickUntil(flow, () => flow.CurrentBattlePhase == MobaBattleState.InMatch, 18000, "初始对局未就绪。");
+            Assert.That(entry.TryGet(out BattleContext context), Is.True);
+            Assert.That(context.TryGetRuntimeWorld(out var world), Is.True);
+            var configs = world.Services.Resolve<MobaConfigDatabase>();
+            var library = (TableDrivenMobaSkillPipelineLibrary)world.Services.Resolve<IMobaSkillPipelineLibrary>();
+            var plans = world.Services.Resolve<TriggerPlanJsonDatabase>();
+            var published = MobaLocalBattleReloadBus.PublishedFiles.Read();
+            var flows = JArray.Parse(published.Flows);
+            var skill = configs.GetAllSkills().First(row => row.CastFlowId > 0 &&
+                flows.Any(candidate => candidate.Value<int>("Id") == row.CastFlowId &&
+                    candidate["Phases"].Any(phase => phase["Timeline"] is JObject timeline &&
+                        timeline["Events"] is JArray events && events.Count > 0 && timeline.Value<int>("DurationMs") > 1)));
+            var flowRow = flows.Single(row => row.Value<int>("Id") == skill.CastFlowId);
+            var phaseRow = (JObject)flowRow["Phases"].First(phase => phase["Timeline"] is JObject timeline &&
+                timeline["Events"] is JArray events && events.Count > 0 && timeline.Value<int>("DurationMs") > 1);
+            var timelineRow = (JObject)phaseRow["Timeline"];
+            timelineRow["DurationMs"] = timelineRow.Value<int>("DurationMs") + 1;
+            var nextDuration = timelineRow.Value<int>("DurationMs");
+            var phaseIndex = ((JArray)flowRow["Phases"]).IndexOf(phaseRow);
+            var triggers = JObject.Parse(published.Triggers);
+            var callable = triggers["Triggers"].First(row => plans.TryGetRecordByTriggerId(row.Value<int>("TriggerId"), out var record) &&
+                record.EventId == 0 && string.IsNullOrEmpty(record.EventName) && (int)record.Scope == 0);
+            callable["Priority"] = (callable.Value<int?>("Priority") ?? 0) + 1;
+            var triggerId = callable.Value<int>("TriggerId");
+            var expectedPriority = callable.Value<int>("Priority");
+            var candidate = published.With(flows: flows.ToString(), triggers: triggers.ToString());
+
+            library.Prewarm(new[] { skill.Id });
+            Assert.That(library.IsCached(skill.Id), Is.True);
+            var previousRevision = plans.ContentRevision;
+            using var reload = new MobaLocalBattleConfigReload(world.Services, () => candidate);
+            var session = MobaLocalBattleReloadBus.SessionId;
+            MobaLocalBattleReloadBus.Receipt? receipt = null;
+            void Observe(MobaLocalBattleReloadBus.Receipt response) => receipt = response;
+            MobaLocalBattleReloadBus.Reported += Observe;
+            try
+            {
+                MobaLocalBattleReloadBus.Send(new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), System.Guid.NewGuid(), candidate.Revision));
+                reload.BeforeTick(0);
+                Assert.That(receipt, Is.Null);
+
+                MobaLocalBattleReloadBus.Send(new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), session, candidate.Revision));
+                Assert.That(plans.ContentRevision, Is.EqualTo(previousRevision), "事件回调只能入队。");
+                reload.BeforeTick(0);
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), receipt?.Detail);
+                Assert.That(plans.ContentRevision, Is.Not.EqualTo(previousRevision));
+                Assert.That(plans.TryGetRecordByTriggerId(triggerId, out var updated), Is.True);
+                Assert.That(updated.Plan.Priority, Is.EqualTo(expectedPriority));
+                Assert.That(library.IsCached(skill.Id), Is.False);
+                Assert.That(configs.GetDto<SkillFlowDTO>(skill.CastFlowId).Phases[phaseIndex].Timeline.DurationMs, Is.EqualTo(nextDuration));
+                Assert.That(configs.GetSkillFlow(skill.CastFlowId).Phases[phaseIndex].Timeline.DurationMs, Is.EqualTo(nextDuration));
+                Assert.That(context.TryGetRuntimeWorld(out var after) && ReferenceEquals(world, after), Is.True);
+
+                reload.AfterTick();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), "读表和预热不能作为执行证明。");
+                MobaLocalReloadObservation.CastStarted(library, skill.Id);
+                reload.AfterTick();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Applied), "联合请求仍须等 Trigger 实际消费通知。");
+                MobaLocalReloadObservation.TriggerEvaluated(plans, triggerId);
+                reload.AfterTick();
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Observed));
+
+                var appliedRevision = plans.ContentRevision;
+                timelineRow["DurationMs"] = nextDuration + 1;
+                triggers["Blackboards"] = new JArray();
+                candidate = published.With(flows: flows.ToString(), triggers: triggers.ToString());
+                MobaLocalBattleReloadBus.Send(new MobaLocalBattleReloadBus.Request(System.Guid.NewGuid(), session, candidate.Revision));
+                reload.BeforeTick(1);
+                Assert.That(receipt?.Status, Is.EqualTo(MobaLocalBattleReloadBus.Status.Rejected));
+                Assert.That(plans.ContentRevision, Is.EqualTo(appliedRevision));
+                Assert.That(configs.GetDto<SkillFlowDTO>(skill.CastFlowId).Phases[phaseIndex].Timeline.DurationMs, Is.EqualTo(nextDuration));
+                Assert.That(configs.GetSkillFlow(skill.CastFlowId).Phases[phaseIndex].Timeline.DurationMs, Is.EqualTo(nextDuration));
+            }
+            finally
+            {
+                MobaLocalBattleReloadBus.Reported -= Observe;
+            }
+        }
 
         [UnityTest]
         public IEnumerator UnifiedGameplayScene_LocalBattle_ReopensWithFreshWorldAfterFlowPreflight()

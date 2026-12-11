@@ -14,27 +14,51 @@ namespace AbilityKit.Triggering.Runtime.Continuous
     {
         #region IContinuous Members
 
+        /// <summary>
+        /// 当前持续执行实例采用的配置，不包含可变执行进度。
+        /// </summary>
         /// <inheritdoc />
         public IContinuousConfig Config { get; protected set; }
 
+        /// <summary>
+        /// 当前生命周期状态，由激活、暂停及终止等路径更新。
+        /// </summary>
         /// <inheritdoc />
         public ContinuousState State { get; protected set; } = ContinuousState.Inactive;
 
+        /// <summary>
+        /// 仅在活动状态下为真，不把暂停视为活动。
+        /// </summary>
         /// <inheritdoc />
         public bool IsActive => State == ContinuousState.Active;
 
+        /// <summary>
+        /// 仅在自然到期或已中止的终态为真。
+        /// </summary>
         /// <inheritdoc />
         public bool IsTerminated => State == ContinuousState.Expired || State == ContinuousState.Aborted;
 
+        /// <summary>
+        /// 表示已暂停，等待宿主显式恢复。
+        /// </summary>
         /// <inheritdoc />
         public bool IsPaused => State == ContinuousState.Paused;
 
+        /// <summary>
+        /// 已累计的推进时间，以秒为单位，不读取系统时钟。
+        /// </summary>
         /// <inheritdoc />
         public float ElapsedSeconds { get; protected set; }
 
+        /// <summary>
+        /// 实例进入终态时带原因通知订阅者；不会因多次终止请求重复通知。
+        /// </summary>
         /// <inheritdoc />
         public event Action<IContinuous, ContinuousEndReason> OnEnded;
 
+        /// <summary>
+        /// 只从未激活状态进入运行状态，其余状态保持不变。
+        /// </summary>
         /// <inheritdoc />
         public virtual void Activate()
         {
@@ -46,6 +70,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             State = ContinuousState.Active;
         }
 
+        /// <summary>
+        /// 只将活动实例切换为暂停状态，不结束实例。
+        /// </summary>
         /// <inheritdoc />
         public virtual void Pause()
         {
@@ -56,6 +83,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             OnPaused();
         }
 
+        /// <summary>
+        /// 只从暂停状态回到活动状态，不补跑暂停期间的时间。
+        /// </summary>
         /// <inheritdoc />
         public virtual void Resume()
         {
@@ -66,6 +96,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             OnResumed();
         }
 
+        /// <summary>
+        /// 按给定原因结束实例；已处于终态时不再触发结束流程。
+        /// </summary>
         /// <inheritdoc />
         public virtual void End(ContinuousEndReason reason)
         {
@@ -85,6 +118,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             RaiseEnded(reason);
         }
 
+        /// <summary>
+        /// 以中止结束实例并报告诊断原因；终态实例不重复处理。
+        /// </summary>
         /// <inheritdoc />
         public virtual void Abort(string reason)
         {
@@ -145,7 +181,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             ElapsedSeconds += deltaTimeSeconds;
             OnTick(deltaTimeSeconds);
 
-            // 检查时长（如果实现了 IDurationConfig）
+            /*
+             * 检查时长（如果实现了 IDurationConfig）
+             */
             var durationConfig = Config as IDurationConfig;
             if (durationConfig?.DurationSeconds != null && ElapsedSeconds >= durationConfig.DurationSeconds.Value)
             {

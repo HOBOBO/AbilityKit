@@ -3090,6 +3090,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30030201,
               "ExecuteMode": 0,
@@ -3169,6 +3176,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30030301,
@@ -3250,6 +3264,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30030401,
               "ExecuteMode": 0,
@@ -3304,6 +3325,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30030501,
@@ -3451,6 +3479,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30040201,
               "ExecuteMode": 0,
@@ -3527,6 +3562,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30040301,
@@ -3608,6 +3650,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30040401,
               "ExecuteMode": 0,
@@ -3662,6 +3711,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 292,
               "EffectId": 30040501,
@@ -3816,6 +3872,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30050001,
@@ -3985,6 +4048,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30050001,
               "ExecuteMode": 0,
@@ -4068,6 +4138,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30050001,
@@ -5399,6 +5476,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 250,
               "EffectId": 30070201,
               "ExecuteMode": 0,
@@ -5476,6 +5560,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 250,
               "EffectId": 30070301,
               "ExecuteMode": 0,
@@ -5552,6 +5643,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 250,
               "EffectId": 30070401,
@@ -5706,6 +5804,13 @@
           "CastGateTagTemplateId": 3018,
           "CastGateEndMs": 1000,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30070500,

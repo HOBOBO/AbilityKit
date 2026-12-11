@@ -114,7 +114,7 @@ namespace AbilityKit.Game.Flow
             var finite = execution?.Motion ?? (version == 2 ? MobaSkillRecoveryMotionCodec.Decode(bytes) : (MobaSkillRecoveryPayloadV2?)null);
             var payload = finite?.Baseline ?? MobaSkillRecoveryCodec.Decode(bytes);
             if (payload.Fingerprint != fingerprint || payload.Tick != stamp.Tick)
-                throw new InvalidOperationException("技能恢复配置或权威刻不匹配。");
+                throw new InvalidOperationException($"技能恢复配置或权威刻不匹配：fingerprint={payload.Fingerprint}/{fingerprint}, tick={payload.Tick}/{stamp.Tick}。");
             if (execution.HasValue) ValidateExecutionNetwork(execution.Value, in stamp);
             else ValidateNetworkRelations(in payload, in stamp, finite.HasValue);
             if (finite.HasValue) ValidateFiniteMotion(finite.Value, in stamp);

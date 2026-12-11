@@ -100,7 +100,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             });
         }
 
-        // ========== 调度模式工厂方法 ==========
+        /*
+         * ========== 调度模式工厂方法 ==========
+         */
 
         /// <summary>
         /// 创建立即执行的动作

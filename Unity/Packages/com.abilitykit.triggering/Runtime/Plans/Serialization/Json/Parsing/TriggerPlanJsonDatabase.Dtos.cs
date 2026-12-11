@@ -12,9 +12,15 @@ using Newtonsoft.Json;
 
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
+    /// <summary>
+    /// 定义运行时 JSON 反序列化所需的传输对象，不在模型声明中绑定规则。
+    /// </summary>
     public sealed partial class TriggerPlanJsonDatabase
     {
 #pragma warning disable 0649 // DTO fields are populated by JSON deserialization.
+        /// <summary>
+        /// 运行时 JSON 的数据库根，容纳规则、模块与黑板等数据。
+        /// </summary>
         [Serializable]
         internal sealed class TriggerPlanDatabaseDto
         {
@@ -39,6 +45,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public List<BlackboardInitializationPlan> Blackboards;
         }
 
+        /// <summary>
+        /// 描述单条规则的事件、调度、条件与动作结构。
+        /// </summary>
         [Serializable]
         internal sealed class TriggerPlanDto
         {
@@ -76,6 +85,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public string CuePayload;
         }
 
+        /// <summary>
+        /// 可由实例引用并填入参数的规则模板描述。
+        /// </summary>
         [Serializable]
         internal sealed class TriggerPlanModuleTemplateDto
         {
@@ -91,6 +103,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public Dictionary<string, ExecutionNodeDto> Nodes;
         }
 
+        /// <summary>
+        /// 描述需要实例化的模板及其绑定值。
+        /// </summary>
         [Serializable]
         internal sealed class TriggerPlanModuleInstanceDto
         {
@@ -105,6 +120,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public Dictionary<string, NumericValueRefDto> Bindings;
         }
 
+        /// <summary>
+        /// 保存源模板允许覆盖的参数声明。
+        /// </summary>
         [Serializable]
         internal sealed class TemplateParameterDto
         {
@@ -115,6 +133,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public NumericValueRefDto Default;
         }
 
+        /// <summary>
+        /// 将模板参数值映射到规则配置位置。
+        /// </summary>
         [Serializable]
         internal sealed class TriggerTemplateBindingDto
         {
@@ -122,6 +143,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public Dictionary<string, NumericValueRefDto> Bindings;
         }
 
+        /// <summary>
+        /// 序列化的条件描述，解析后才能转换为可执行条件。
+        /// </summary>
         [Serializable]
         internal sealed class PredicatePlanDto
         {
@@ -129,6 +153,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public List<BoolExprNodeDto> Nodes;
         }
 
+        /// <summary>
+        /// 序列化的布尔表达式单条指令。
+        /// </summary>
         [Serializable]
         internal sealed class BoolExprNodeDto
         {
@@ -141,6 +168,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public int FunctionArity;
         }
 
+        /// <summary>
+        /// 序列化的动作调用、参数和执行选项。
+        /// </summary>
         [Serializable]
         internal sealed class ActionCallPlanDto
         {
@@ -170,6 +200,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public string CuePayload;
         }
 
+        /// <summary>
+        /// 序列化的次数及冷却门控参数。
+        /// </summary>
         [Serializable]
         internal sealed class ExecutionControlPlanDto
         {
@@ -178,6 +211,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public float CooldownMs;
         }
 
+        /// <summary>
+        /// 序列化的执行树节点和子节点描述。
+        /// </summary>
         [Serializable]
         internal sealed class ExecutionNodeDto
         {
@@ -209,6 +245,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             public string SourcePath;
         }
 
+        /// <summary>
+        /// 序列化的数值来源及可选变换描述。
+        /// </summary>
         [Serializable]
         internal sealed class NumericValueRefDto
         {

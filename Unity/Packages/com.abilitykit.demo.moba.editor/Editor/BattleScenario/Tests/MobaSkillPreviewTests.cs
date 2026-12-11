@@ -2,17 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Demo.Moba.Rollback;
+using AbilityKit.Demo.Moba.EnvironmentModel;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Motion;
 using AbilityKit.Demo.Moba.Services.Triggering;
+using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.View.Config;
 using AbilityKit.Protocol.Moba.StateSync;
 using NUnit.Framework;
+using Newtonsoft.Json.Linq;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -26,6 +31,114 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
     /// </summary>
     public sealed class MobaSkillPreviewTests
     {
+        [Test]
+        public void ProjectileDraftTemplate_ProducesOneUnappliedStageAndOppositeCaseAssertions()
+        {
+            var target = new SkillFlowDef { Id = 8 };
+            var phase = MobaProjectileDraft.BuildPhase(77, 800, 250);
+            Assert.That(target.PreviewAppend(phase).Phases.Single(), Is.SameAs(phase));
+            Assert.That(target.Phases, Is.Empty);
+            Assert.That(phase.Timeline.Events.Single().EffectId, Is.EqualTo(77));
+            Assert.That(phase.Timeline.Events.Single().AtMs, Is.EqualTo(250));
+            Assert.Throws<ArgumentException>(() => MobaProjectileDraft.BuildPhase(77, 250, 250));
+            Assert.Throws<ArgumentException>(() => MobaProjectileDraft.BuildCaseDsl(31, "caster", 2, 123, Vector3.right, Vector3.right, true));
+
+            var hit = Parse(expectHit: true);
+            var miss = Parse(expectHit: false);
+            Assert.That(hit.CaseId, Is.Not.EqualTo(miss.CaseId));
+            Assert.That(hit.Sections.Assertions.OfType<AssertTraceBlock>().Select(row => row.ConfigId), Is.EqualTo(new[] { 31, 123 }));
+            Assert.That(miss.Sections.Assertions.OfType<AssertTraceBlock>().Single().ConfigId, Is.EqualTo(31));
+            Assert.That(miss.Sections.Assertions.OfType<AssertNoTraceBlock>().Single().ConfigId, Is.EqualTo(123));
+            var first = hit.Sections.Timeline.OfType<TimelineStepBlock>().Single();
+            var second = miss.Sections.Timeline.OfType<TimelineStepBlock>().Single();
+            Assert.That(first.Slot, Is.EqualTo(2));
+            Assert.That(first.Direction, Is.Not.EqualTo(second.Direction));
+
+            static BattleScenarioDocument Parse(bool expectHit) => MobaBattleScenarioDslParser.ParseDocument("draft",
+                MobaProjectileDraft.BuildCaseDsl(31, "caster", 2, 123, Vector3.forward, Vector3.right, expectHit));
+        }
+
+        [Test]
+        public void FlowDraftPreview_ShiftsProjectileInSameScenarioWithoutPublishing()
+        {
+            const int skillId = 30070201;
+            var assets = new ResourcesTextAssetLoader();
+            var published = AbilityKit.Game.Battle.Moba.Config.MobaConfigLoader.LoadDefault();
+            Assert.That(published.TryGetSkill(skillId, out var skill), Is.True);
+            Assert.That(assets.TryLoadText(MobaFlowDraftPreview.FlowPath, out var json), Is.True);
+            var table = JArray.Parse(json);
+            var ids = new[] { skill.PreCastFlowId, skill.CastFlowId }.Where(id => id > 0).ToHashSet();
+            var drafts = table.Where(row => ids.Contains(row.Value<int>("Id")))
+                .Select(row => SkillFlowDef.FromDto(row.ToObject<SkillFlowDTO>())).ToArray();
+            var cast = drafts.Single(flow => flow.Id == skill.CastFlowId);
+            var timeline = cast.Phases.OfType<SkillTimelinePhaseDef>().Single().Timeline;
+            var eventPoint = timeline.Events.Single();
+            eventPoint.AtMs += 300;
+            var snapshot = MobaFlowDraftPreview.Compile(skillId, skill.PreCastFlowId, skill.CastFlowId, drafts);
+            eventPoint.AtMs += 100;
+            var reloaded = snapshot.Recompile(drafts);
+            var replacement = JArray.Parse(snapshot.ReplaceRows(json));
+            Assert.That(JToken.DeepEquals(new JArray(replacement.Where(row => !ids.Contains(row.Value<int>("Id")))),
+                new JArray(table.Where(row => !ids.Contains(row.Value<int>("Id"))))), Is.True);
+
+            var path = BattleScenarioFiles.FindCase(MobaBattleScenarioRunner.DefaultArchivePresetDirectory(), "lux-q");
+            var compared = new ScenarioPreviewCache<(MobaBattleScenarioCapture.Result Published, MobaBattleScenarioCapture.Result Draft,
+                    MobaBattleScenarioCapture.Result Rerun)>(1)
+                .GetOrCreate(path, (_, scenario) => (MobaBattleScenarioCapture.Capture(scenario, published, skillId),
+                    MobaBattleScenarioCapture.Capture(scenario, snapshot.LoadCandidate(published, assets), skillId),
+                    MobaBattleScenarioCapture.Capture(scenario, reloaded.LoadCandidate(published, assets), skillId)));
+            Assert.That(compared.Draft.FlowRevision, Is.EqualTo(snapshot.Revision).And.Not.EqualTo(compared.Published.FlowRevision));
+            Assert.That(compared.Rerun.FlowRevision, Is.EqualTo(reloaded.Revision).And.Not.EqualTo(compared.Draft.FlowRevision));
+            Assert.That(compared.Published.InputRejections, Is.Empty);
+            Assert.That(compared.Draft.InputRejections, Is.Empty);
+            Assert.That(compared.Rerun.InputRejections, Is.Empty);
+            Assert.That(FirstProjectileFrame(compared.Draft), Is.GreaterThan(FirstProjectileFrame(compared.Published)));
+            Assert.That(FirstProjectileFrame(compared.Rerun), Is.GreaterThan(FirstProjectileFrame(compared.Draft)));
+            Assert.That(MobaSkillFlowRevision.FromLoaded(published, skillId), Is.EqualTo(compared.Published.FlowRevision));
+            Assert.That(new ResourcesTextAssetLoader().TryLoadText(MobaFlowDraftPreview.FlowPath, out var after), Is.True);
+            Assert.That(after, Is.EqualTo(json));
+
+            static int FirstProjectileFrame(MobaBattleScenarioCapture.Result track) => track.Timeline.Frames
+                .Select((frame, index) => (frame, index)).First(sample => sample.frame.Projectiles.Length != 0).index;
+        }
+
+        [Test]
+        public void FlowDraftPreview_RejectsMissingOrDuplicateAuthorRows()
+        {
+            const int flowId = 7;
+            var row = new SkillFlowDef { Id = flowId };
+            Assert.Throws<InvalidDataException>(() => MobaFlowDraftPreview.Compile(1, 0, flowId, Array.Empty<SkillFlowDef>()));
+            Assert.Throws<InvalidDataException>(() => MobaFlowDraftPreview.Compile(1, 0, flowId, new[] { row, row }));
+        }
+
+        [Test]
+        public void BuffPreview_ObservesPublishedStackingAndRemovalWithoutForcingLayers()
+        {
+            var configs = AbilityKit.Game.Battle.Moba.Config.MobaConfigLoader.LoadDefault();
+            var preview = MobaBattleScenarioCapture.CaptureBuff(configs, 10050000, 1001, 1002, 3);
+            Assert.That(preview.Buffs.Count, Is.EqualTo(preview.Playback.Timeline.Frames.Count));
+            Assert.That(preview.Buffs[0].Stacks, Is.Zero);
+            Assert.That(preview.Steps.Select(step => preview.Buffs[step.Frame].Stacks), Is.EqualTo(new[] { 1, 2, 3, 0 }));
+            Assert.That(preview.Steps.All(step => step.Changed), Is.True);
+        }
+
+        [Test]
+        public void BuffPreview_ReusesViewStageForPublishedEffectAndClearsOnSeek()
+        {
+            using var stage = new BattlePreviewStage();
+            var preview = MobaBattleScenarioCapture.CaptureBuff(stage.Configs, 30030402, 1001, 1002, 2);
+            stage.Load(preview.Playback.Timeline);
+            stage.Advance(preview.Steps[0].Frame);
+            Assert.That(stage.ActiveEffects, Is.GreaterThan(0));
+            Assert.That(preview.Steps.Take(2).Select(step => preview.Buffs[step.Frame].Stacks), Is.EqualTo(new[] { 1, 1 }));
+            stage.Advance(preview.Steps.Last().Frame);
+            Assert.That(stage.ActiveEffects, Is.Zero);
+            stage.Advance(preview.Steps[0].Frame);
+            Assert.That(stage.ActiveEffects, Is.GreaterThan(0));
+            stage.Advance(0);
+            Assert.That(stage.ActiveEffects, Is.Zero);
+        }
+
         private static readonly (string CaseId, string Prediction)[] FrameRollbackCases =
         {
             ("lux-q-frame-rollback", "LateRemote"),

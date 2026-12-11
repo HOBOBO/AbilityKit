@@ -122,6 +122,21 @@ namespace AbilityKit.Demo.Moba.Services
                     if (elapsedMs < e.AtMs) break;
                     if (_gateActive && e.AtMs > _gateEndMs) ReleaseGate(restoring: false);
 
+                    if (e.RequestCastAction)
+                    {
+                        if (!context.TryRequestTimelineCastAction())
+                        {
+                            context.FailReason = "Timeline cast action was not entered on the request frame.";
+                            context.IsAborted = true;
+                            ReleaseGate(restoring: false);
+                            return;
+                        }
+                        _nextEventIndex = ++nextIndex;
+                        context.SetTimelineNextEventIndex(nextIndex);
+                        if (context.IsAborted) return;
+                        continue;
+                    }
+
                     var raw = e.ExecuteMode;
                     if (raw != (int)EffectExecuteMode.InternalOnly)
                     {

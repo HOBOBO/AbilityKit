@@ -14,6 +14,54 @@ namespace AbilityKit.Ability.Editor.Tests
     public sealed class TriggerAuthoringMobaMigrationTests
     {
         [Test]
+        public void PublicationPreview_FindsRulesChangedInEitherTarget()
+        {
+            const string candidate = "{\"Triggers\":[{\"TriggerId\":1,\"Priority\":10},{\"TriggerId\":2}]}";
+            const string staleUnity = "{\"Triggers\":[{\"TriggerId\":1,\"Priority\":0},{\"TriggerId\":2}]}";
+            const string staleConsole = "{\"Triggers\":[{\"TriggerId\":1,\"Priority\":10},{\"TriggerId\":3}]}";
+            Assert.That(TriggerAuthoringMobaMigration.FindChangedRules(candidate, new[] { staleUnity, staleConsole }),
+                Is.EqualTo(new[] { 1, 2, 3 }));
+            Assert.That(TriggerAuthoringMobaMigration.FindChangedRules(candidate, new[] { candidate, candidate + "\n" }), Is.Empty);
+        }
+
+        [Test]
+        public void PublishVerified_DoesNotReplayBlockedStaleOrFailedPublications()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "AbilityKitTriggerPublish", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var outputs = new[] { Path.Combine(root, "unity.json"), Path.Combine(root, "console.json") };
+                foreach (var path in outputs) File.WriteAllText(path, "old");
+                var calls = 0;
+                var confirmed = Preview("new");
+                var blocked = Preview("new");
+                blocked.Blocker = "未保存";
+                Assert.Throws<InvalidOperationException>(() => TriggerAuthoringMobaMigration.PublishVerified(confirmed, blocked, () => calls++));
+                Assert.Throws<InvalidOperationException>(() => TriggerAuthoringMobaMigration.PublishVerified(confirmed, Preview("different"), () => calls++));
+                Assert.That(outputs.Select(File.ReadAllText), Is.EqualTo(new[] { "old", "old" }));
+
+                Assert.Throws<InvalidDataException>(() => TriggerAuthoringMobaMigration.PublishVerified(
+                    Preview("new", "new"), Preview("new", "new"), () => calls++));
+                Assert.That(calls, Is.Zero);
+
+                TriggerAuthoringMobaMigration.PublishVerified(confirmed, Preview("new"), () =>
+                {
+                    Assert.That(outputs.Select(File.ReadAllText), Is.EqualTo(new[] { "new", "new" }));
+                    calls++;
+                });
+                Assert.That(calls, Is.EqualTo(1));
+
+                TriggerAuthoringMobaMigration.PublicationPreview Preview(string aggregate, string previous = "old") =>
+                    new TriggerAuthoringMobaMigration.PublicationPreview
+                    {
+                        Aggregate = aggregate, Paths = outputs, Previous = new[] { previous, previous }
+                    };
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Test]
         public void ProductionAuthoringAssets_ResolveFromMobaViewPackage()
         {
             var project = AssetDatabase.LoadAssetAtPath<TriggerAuthoringProjectAsset>(

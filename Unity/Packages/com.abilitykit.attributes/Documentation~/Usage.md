@@ -9,6 +9,7 @@
 
 - 在应用启动期用 `AttrRegistry.Register` 注册属性。冻结前同名注册沿用原 ID 并替换定义。在定义注册完毕后，由应用统一调用 `AttrRegistry.Freeze()` 构建依赖图并检查循环；冻结后禁止注册，但仍可查询已知名称。运行时只查不建用 `AttrRegistry.TryAttr`，不要用会在冻结前创建缺失定义的 `AttrRegistry.Attr`。库或插件不应擅自冻结进程共享的默认注册表。
 - `AttributeContext` 未设置注册表时使用 `AttributeRegistry.DefaultRegistry`。使用自定义 `IAttributeRegistry` 时，在创建组或读写属性前设置 `AttributeContext.Registry`，并由实现负责属性定义和依赖查询；不要在已有属性实例的上下文中切换注册表。
+- 库或模板可以通过 `AttributeRegistry.CreateIsolated()` 创建空的独立注册表，注册自己的定义并冻结后再交给 `AttributeContext.Registry`，不影响进程共享的默认注册表。
 - `AttributeId` 的相等性、哈希和排序只看 `RawId`；`IsValid` 只表示非零，不验证是否已注册。不同目录中同号的 ID 不可混用。对外保存项目约定的稳定键，并在目标注册表重新解析；自定义目录的名称和组信息从该注册表查询，不依赖 `AttributeId.Name` 的默认表回退或 `AttributeId.Group`。
 - 内置 `AttributeExpressionFormula` 解析属性名时查默认注册表；使用隔离目录时，为需要引用该目录的公式提供自己的属性名解析和依赖声明，不要把默认表解析出的 ID 传给自定义 Context。
 

@@ -54,6 +54,92 @@ public sealed class MobaCharacterHfsmTests
     }
 
     [Fact]
+    public void TypedParameterContributionsAndSnapshotValidationPreserveAllowedValues()
+    {
+        var parameters = new MobaCharacterHfsmParameterService();
+        var definition = MobaCharacterHfsmProfile.CreateGenericDefinition();
+        definition.Parameters.Add(new StateMachineParameterDefinition { Id = 98, Name = "Gate", Type = StateMachineParameterType.Bool,
+            DefaultValue = 1, SupportedOperations = new() { (int)ModifierOp.Override } });
+        definition.Parameters.Add(new StateMachineParameterDefinition { Id = 99, Name = "Count", Type = StateMachineParameterType.Int,
+            DefaultValue = 4, SupportedOperations = new() { (int)ModifierOp.Override } });
+        parameters.RegisterActorProfile(17, definition);
+        Assert.True(parameters.ResolveBool(17, 98));
+        Assert.Equal(4f, parameters.Resolve(17, 99));
+        parameters.Set(17, 11, 98, ModifierData.Override(ModifierKey.FromPacked(98), 0));
+        parameters.Set(17, 11, 99, ModifierData.Override(ModifierKey.FromPacked(99), 7));
+        var snapshot = parameters.CaptureSnapshot();
+        var invalid = ModifierData.Override(ModifierKey.FromPacked(99), 7.5f);
+        Assert.Throws<InvalidOperationException>(() => parameters.Set(17, 11, 99, invalid));
+        Assert.Throws<InvalidOperationException>(() => parameters.RestoreSnapshot(new[]
+            { new MobaCharacterHfsmParameterService.SnapshotEntry(17, 11, 99, invalid) }));
+        Assert.Equal(7f, parameters.Resolve(17, 99));
+        parameters.ClearSource(17, 11);
+        Assert.True(parameters.ResolveBool(17, 98));
+        parameters.RestoreSnapshot(snapshot);
+        Assert.False(parameters.ResolveBool(17, 98));
+        Assert.Equal(7f, parameters.Resolve(17, 99));
+        definition.Parameters.Find(parameter => parameter.Id == 98).SupportedOperations.Add((int)ModifierOp.Add);
+        Assert.Throws<InvalidOperationException>(() => parameters.RegisterActorProfile(17, definition));
+        Assert.False(parameters.SupportsOperation(17, 98, (int)ModifierOp.Add));
+    }
+
+    [Fact]
+    public void TypedNamedAndInlineConditionsRejectIncompatibleComparisons()
+    {
+        var definition = MobaCharacterHfsmProfile.CreateGenericDefinition();
+        definition.Parameters.Add(new StateMachineParameterDefinition { Id = 98, Name = "Gate", Type = StateMachineParameterType.Bool });
+        definition.Parameters.Add(new StateMachineParameterDefinition { Id = 99, Name = "Count", Type = StateMachineParameterType.Int });
+        Assert.True(MobaCharacterHfsmProfile.IsSupportedConditionKey(definition, "parameter.98.eq.1"));
+        Assert.False(MobaCharacterHfsmProfile.IsSupportedConditionKey(definition, "parameter.98.ge.1"));
+        Assert.False(MobaCharacterHfsmProfile.IsSupportedConditionKey(definition, "parameter.98.eq.2"));
+        Assert.True(MobaCharacterHfsmProfile.IsSupportedConditionKey(definition, "parameter.99.ge.3"));
+        Assert.False(MobaCharacterHfsmProfile.IsSupportedConditionKey(definition, "parameter.99.eq.16777217"));
+        var expression = new MobaConditionExpression { ParameterId = 98, Comparison = "eq", Value = 1 };
+        var binding = new MobaCharacterBindings { DefinitionId = definition.DefinitionId,
+            Conditions = new() { new() { Key = "typed.condition", Expression = new MobaConditionExpression { Not = expression } } } };
+        binding.Validate(definition);
+        expression.Comparison = "ge";
+        Assert.Throws<InvalidOperationException>(() => binding.Validate(definition));
+        expression.ParameterId = 99;
+        binding.Validate(definition);
+        expression.Value = 1.5f;
+        Assert.Throws<InvalidOperationException>(() => binding.Validate(definition));
+    }
+
+    [Fact]
+    public void TypedBindingLoadsThenDrivesTransitionWithoutRoundingInvalidJson()
+    {
+        var definition = MobaCharacterHfsmProfile.CreateGenericDefinition();
+        definition.Parameters.Add(new StateMachineParameterDefinition { Id = 98, Name = "Gate", Type = StateMachineParameterType.Bool,
+            SupportedOperations = new() { (int)ModifierOp.Override } });
+        definition.Machines.Single(machine => machine.Id == "action").Transitions.Add(new TransitionDefinition
+        {
+            Id = "typed.condition.transition", FromStateId = "idle", ToStateId = "controlled",
+            ConditionKey = "typed.condition", Priority = 99
+        });
+        string Binding(string value) => "[{\"DefinitionId\":\"" + definition.DefinitionId + "\",\"Conditions\":[" +
+            "{\"Key\":\"typed.condition\",\"Expression\":{\"ParameterId\":98,\"Comparison\":\"eq\",\"Value\":" + value + "}}]}]";
+        Assert.Throws<InvalidOperationException>(() => MobaCharacterBindings.Load(definition, new BindingTextLoader(Binding("1.00000001"))));
+        MobaCharacterBindings.Load(definition, new BindingTextLoader(Binding("1")));
+        var service = new MobaCharacterHfsmParameterService();
+        service.RegisterActorProfile(17, definition);
+        using var runtime = new MobaCharacterHfsmRuntime(17, definition, 0, Fixed64.Zero, parameters: service);
+        runtime.Tick(1, Time(1), true, false, false, 0, 0);
+        Assert.Equal("life/alive/action/idle", runtime.Action.Path);
+        service.Set(17, 11, 98, ModifierData.Override(ModifierKey.FromPacked(98), 1));
+        runtime.Tick(2, Time(2), true, false, false, 0, 0);
+        Assert.Equal("life/alive/action/controlled", runtime.Action.Path);
+    }
+
+    private sealed class BindingTextLoader : AbilityKit.Ability.Config.ITextAssetLoader
+    {
+        private readonly string _text;
+        public BindingTextLoader(string text) => _text = text;
+        public bool TryLoadText(string path, out string text) { text = _text; return path == MobaCharacterBindings.ResourcePath; }
+        public bool TryLoadBytes(string path, out byte[] bytes) { bytes = Array.Empty<byte>(); return false; }
+    }
+
+    [Fact]
     public void ParameterContributionsComposeAndClearBySource()
     {
         var parameters = new MobaCharacterHfsmParameterService();

@@ -52,6 +52,17 @@ namespace AbilityKit.Game.Flow
                 ? Object.Instantiate(sourceConfig)
                 : ScriptableObject.CreateInstance<BattleStartConfig>();
 
+            /*
+             * Unity 克隆只复制序列化字段；本次宿主提供的模块和恢复选项须显式保留。
+             * 只隔离模块数组，模块实例仍遵循宿主原有的装配与生命周期契约。
+             */
+            if (sourceConfig != null)
+            {
+                cfg.AdditionalWorldModules = sourceConfig.AdditionalWorldModules == null
+                    ? null : (AbilityKit.Ability.World.DI.IWorldModule[])sourceConfig.AdditionalWorldModules.Clone();
+                cfg.UseStateSyncSkillRecovery = sourceConfig.UseStateSyncSkillRecovery;
+            }
+
             cfg.name = preset != null ? $"BattleStartConfig_Runtime_{preset.name}" : "BattleStartConfig_Runtime";
             if (preset != null)
             {

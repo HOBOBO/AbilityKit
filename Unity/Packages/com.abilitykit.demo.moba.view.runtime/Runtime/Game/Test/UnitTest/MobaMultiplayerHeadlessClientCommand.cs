@@ -224,6 +224,7 @@ namespace AbilityKit.Game.Test.UnitTest
             }
 
             var entry = GameEntry.Instance;
+            if (_options!.RunMode == ClientRunMode.StateSyncPrediction) ConfigureStateSyncPrediction(entry);
             _controller ??= entry.Get<MultiplayerRoomFlowController>();
             _roomStore ??= entry.Get<ClientRoomStore>();
             _pushSynchronizer ??= entry.Get<ClientRoomPushSynchronizer>();
@@ -353,6 +354,8 @@ namespace AbilityKit.Game.Test.UnitTest
                     return;
 
                 case ClientStage.WaitingForBattle:
+                    if (_flow?.IsFaulted == true)
+                        throw new InvalidOperationException("Battle flow faulted during formal room startup.");
                     if (_controller!.CurrentState == MultiplayerRoomFlowState.Failed)
                     {
                         throw new InvalidOperationException("Room flow failed: " + _controller.LastError);
@@ -381,7 +384,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         if (!liveSettled.CanSubmit || liveSettled.Receiver.LastConsumedFrame < liveSettled.Receiver.TargetFrame)
                             return;
                     }
-                    ValidateComparisonViews(context);
+                    if (_options.RunMode != ClientRunMode.StateSyncPrediction) ValidateComparisonViews(context);
                     SetStage(ClientStage.BattleReady, "battle context, both runtime player actors, and live input are ready");
                     return;
 
@@ -391,6 +394,12 @@ namespace AbilityKit.Game.Test.UnitTest
                     if (movementContext.SettledFrames?.Fault is { } settledFault)
                         throw new InvalidOperationException($"Settled frame stream failed: {settledFault}");
                     if (!movementContext.CanSubmitGameplayInput) return;
+                    if (_options.RunMode == ClientRunMode.StateSyncPrediction)
+                    {
+                        _stateSyncPrediction = new StateSyncPredictionProbe(movementContext, _options);
+                        SetStage(ClientStage.ObservingStateSyncPrediction, "formal network HUD prediction and committed snapshot recovery");
+                        return;
+                    }
                     if (_options.RunMode == ClientRunMode.SummonRejection)
                     {
                         _summonRejection = new SummonRejectionProbe(movementContext, _options);
@@ -417,6 +426,10 @@ namespace AbilityKit.Game.Test.UnitTest
                 case ClientStage.ObservingSummonRejection:
                     if (_summonRejection!.Tick())
                         Finish(true, "Verified the settled summon rejection and recorded the entity roster at the rejected frame.");
+                    return;
+
+                case ClientStage.ObservingStateSyncPrediction:
+                    if (_stateSyncPrediction!.Tick()) Finish(true, "StateSync formal network prediction evidence passed.");
                     return;
 
                 case ClientStage.MovingPlayers:
@@ -861,6 +874,7 @@ namespace AbilityKit.Game.Test.UnitTest
             if (_options!.RunMode == ClientRunMode.SummonRejection && _options.Role == ClientRole.Owner)
                 loadout = new MultiplayerLoadoutSpec(3003, loadout.TeamId, loadout.SpawnPointId, 6,
                     3003, 30030101, new[] { 30030201, 30030301, 30030401, 30030501 });
+            if (_options.RunMode == ClientRunMode.StateSyncPrediction) loadout = StateSyncLoadout(_options.Role);
             await _controller.PickHeroAsync(loadout, _lifetime!.Token);
             await _controller.SetReadyAsync(true, _lifetime.Token);
         }
@@ -1764,6 +1778,8 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 _summonRejection?.Dispose();
                 _summonRejection = null;
+                _stateSyncPrediction?.Dispose();
+                _stateSyncPrediction = null;
                 _lifetime?.Cancel();
                 SessionState.EraseBool(RunningKey);
                 SessionState.EraseString(OptionsKey);
@@ -1888,7 +1904,8 @@ namespace AbilityKit.Game.Test.UnitTest
             WaitingForProcessTermination = 25,
             WaitingForColdReconnect = 26,
             WaitingForColdRecovery = 27,
-            ObservingSummonRejection = 28
+            ObservingSummonRejection = 28,
+            ObservingStateSyncPrediction = 29
         }
 
         private enum ClientRunMode
@@ -1896,7 +1913,8 @@ namespace AbilityKit.Game.Test.UnitTest
             HotResume,
             ColdRestartSource,
             ColdReconnect,
-            SummonRejection
+            SummonRejection,
+            StateSyncPrediction
         }
 
         private enum ClientRole
@@ -1917,6 +1935,9 @@ namespace AbilityKit.Game.Test.UnitTest
             public string SyncTemplateId = DemoMultiplayerSyncTemplates.MobaSettledFrameSync;
             public int SyncModel = 1;
             public bool EnableConfirmedAuthorityWorld;
+            public string StateSyncRecipe = "pipeline-buff-motion";
+            public ClientRole StateSyncCaster = ClientRole.Owner;
+            public string NetworkControlPath = string.Empty;
             public string AccountId = string.Empty;
             public string SessionToken = string.Empty;
             public string RoomPath = string.Empty;
@@ -1957,6 +1978,10 @@ namespace AbilityKit.Game.Test.UnitTest
                     SyncTemplateId = Value(args, "-mobaHeadlessSyncTemplate") ?? DemoMultiplayerSyncTemplates.MobaSettledFrameSync,
                     SyncModel = IntValue(args, "-mobaHeadlessSyncModel", 1),
                     EnableConfirmedAuthorityWorld = IntValue(args, "-mobaHeadlessEnableConfirmedAuthorityWorld", 0) != 0,
+                    StateSyncRecipe = Value(args, "-mobaHeadlessStateSyncRecipe") ?? "pipeline-buff-motion",
+                    StateSyncCaster = Enum.TryParse<ClientRole>(Value(args, "-mobaHeadlessStateSyncCaster") ?? "owner", true, out var caster)
+                        ? caster : throw new ArgumentException("-mobaHeadlessStateSyncCaster must be owner or member."),
+                    NetworkControlPath = Value(args, "-mobaHeadlessNetworkControl") ?? string.Empty,
                     AccountId = Required(args, "-mobaHeadlessAccount"),
                     RoomPath = FullPath(Required(args, "-mobaHeadlessRoomPath")),
                     MovementSignalPath = FullPath(Required(args, "-mobaHeadlessMovementSignal")),

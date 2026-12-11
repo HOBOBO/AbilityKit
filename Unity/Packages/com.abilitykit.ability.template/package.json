@@ -1,0 +1,27 @@
+{
+  "name": "com.abilitykit.ability.template",
+  "version": "0.1.0-preview.1",
+  "displayName": "AbilityKit Ability Template",
+  "unity": "2022.3",
+  "description": "Pure C# battle simulation template with a Svelto world and configurable skills.",
+  "author": { "name": "AbilityKit" },
+  "samples": [
+    {
+      "displayName": "Area Buff Quickstart",
+      "description": "Run projectile hits through area pulses, armor changes and Buff expiry.",
+      "path": "Samples~/AreaBuffQuickstart"
+    },
+    {
+      "displayName": "Squad Encounter Quickstart",
+      "description": "Spawn a PvE squad from reusable actor definitions and read fixed-step battle results.",
+      "path": "Samples~/SquadEncounterQuickstart"
+    }
+  ],
+  "dependencies": {
+    "com.abilitykit.attributes": "0.1.0",
+    "com.abilitykit.combat.skilllibrary": "0.1.0",
+    "com.abilitykit.modifiers": "0.1.0",
+    "com.abilitykit.thirdparty.svelto": "0.0.1",
+    "com.abilitykit.world.svelto": "0.1.0"
+  }
+}

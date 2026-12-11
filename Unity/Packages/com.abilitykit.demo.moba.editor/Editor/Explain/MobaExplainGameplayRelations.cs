@@ -23,6 +23,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             var root = tree.Root;
             var overview = Node(root.Title, "gameplay_relation", root.NodeId + "/gameplay");
+            overview.ReturnAnchor = "overview";
+            overview.TechnicalDetailsLabel = "等级与发布配置";
             var skillId = row.Value<int>("Id");
             var revision = passive ? null : PublishedRevision();
             var acceptance = new MobaExplainStepAcceptance.Scope(skillId, passive, root.Title,
@@ -59,7 +61,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 foreach (var id in Ids(row, "ContinuousProcessIds").Where(id => id > 0))
                 {
                     var process = _content.Find(Luban + "continuous_processes", id);
-                    var group = Card(overview, process == null ? "持续过程缺失" : "持续过程运行时");
+                    var group = Card(overview, process == null ? "持续过程缺失" : "持续过程运行时", anchor: "process:" + id);
+                    group.RelationEdgeLabel = "持续";
                     BindRow(group, Luban + "continuous_processes", id);
                     if (process == null) group.Severity = ExplainSeverity.Warning;
                     foreach (var trigger in Ids(process, "TriggerIds")) AddTrigger(group, trigger, "过程绑定的触发规则", null, 0);
@@ -95,8 +98,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             void AddPhase(ExplainNode parent, ExplainNode phase)
             {
                 if (!MobaExplainSkillFlowSection.TryGetPhase(phase, out var details)) return;
-                var stage = Card(parent, MobaExplainSkillFlowSection.PhaseLabel(details.Type), phase.Actions);
+                var flowAction = phase.Actions.FirstOrDefault(action => action.NavigateTo?.EditorId == "moba_workbench/flow");
+                var flowId = flowAction?.NavigateTo?.Extra?["value"];
+                var stage = Card(parent, MobaExplainSkillFlowSection.PhaseLabel(details.Type), phase.Actions,
+                    string.IsNullOrEmpty(details.PhaseId) ? "unidentified-phase" : $"flow:{flowId}:phase:{details.PhaseId}");
+                if (string.IsNullOrEmpty(details.PhaseId)) stage.ReturnAnchor = null;
+                stage.RelationEdgeLabel = PhaseParentLabel(parent);
+                stage.Source = phase.Source;
                 var selection = MobaExplainSelectionSection.For(stage);
+                selection.RuleSource = phase.Source;
+                selection.PrimaryAction = flowAction;
+                selection.TimelineAction = phase.Actions.FirstOrDefault(action => action.NavigateTo?.EditorId == "moba_workbench/timeline");
                 selection.Evidence = $"Flow 阶段 {details.PhaseId}";
                 selection.DurationMs = details.DurationMs;
                 selection.TimelinePoints = details.Points.Select(point => point.AtMs).ToArray();
@@ -107,6 +119,13 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     AddTrigger(stage, point.TriggerId, point.AtMs == 0 ? "阶段开始时" : $"阶段开始 {Seconds(point.AtMs)}后", phase, 0, point.AtMs);
                 foreach (var nested in MobaExplainSkillFlowSection.ChildPhases(phase)) AddPhase(stage, nested);
                 if (!stage.HasChildren) parent.Children.Remove(stage);
+
+                static string PhaseParentLabel(ExplainNode parent) => parent.Title switch
+                {
+                    "并行" => "并行分支",
+                    "竞争" => "竞争分支",
+                    _ => "阶段"
+                };
             }
 
             ExplainNode AddTrigger(ExplainNode parent, int id, string label, ExplainNode phase, int depth, int? pointMs = null)
@@ -121,9 +140,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         routes.Add(id, route = MobaExplainWorkbenchTools.TriggerSourceAction(id, rulePath));
                     var context = (phase?.Actions ?? Enumerable.Empty<ExplainAction>()).Concat(new[] { route }).ToArray();
                     var predicate = trigger?["Predicate"]?.Value<string>("Kind");
-                    var group = Card(parent, label, context);
+                    var group = Card(parent, label, context, $"trigger:{id}:{(pointMs.HasValue ? pointMs.Value + "ms" : label)}");
+                    group.RelationEdgeLabel = pointMs.HasValue ? "打点" : "触发";
                     var selection = MobaExplainSelectionSection.For(group);
                     selection.Evidence = $"Trigger #{id}";
+                    selection.RuleId = id;
+                    selection.IsRuleEntry = true;
+                    selection.PrimaryAction = route;
+                    selection.TimelineAction = null;
                     selection.RuleSource = rulePath != null ? ExplainSourceRef.File(rulePath) : ExplainSourceRef.TableRow(Triggers, Id(id));
                     if (pointMs.HasValue)
                     {
@@ -131,6 +155,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         selection.DurationMs = stage.DurationMs;
                         selection.TimelinePoints = stage.TimelinePoints;
                         selection.PointMs = pointMs;
+                        if (stage.TimelineAction?.NavigateTo?.Extra?["value"] is string source)
+                            selection.TimelineAction = MobaExplainWorkbenchTools.TimelinePointAction(source, id, pointMs.Value);
                     }
                     if (trigger == null)
                     {
@@ -190,6 +216,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         void AddBranch(string field, string title, string condition)
                         {
                             var branch = Card(target, title, context);
+                            branch.RelationEdgeLabel = field == "ElseChildren" ? "否则" : "条件成立";
                             var branchDetails = MobaExplainSelectionSection.For(branch);
                             branchDetails.Evidence = selection.Evidence;
                             branchDetails.Facts.Add(("分支条件", condition));
@@ -212,8 +239,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         else if (IsAction(actionId, SourceBuff) && ReadObjectReferences(action).Any())
                             AddObject("检查来源状态", Buffs, null);
                         else if (IsAction(actionId, GiveDamage)) Card(target, "对符合规则的目标造成伤害", context);
-                        else if (IsAction(actionId, Pull)) Card(target, ConstantId(args?["direction_mode"]) == 3
-                            ? "将符合规则的目标推离作用中心" : "使符合规则的目标发生强制位移", context);
+                        else if (IsAction(actionId, Pull)) AddMotion(ConstantId(args?["direction_mode"]) == 3
+                            ? "将符合规则的目标推离作用中心" : "使符合规则的目标发生强制位移", AbilityKit.Combat.MotionSystem.Core.MotionGroups.Control);
                         else if (IsAction(actionId, Heal)) Card(target, "为符合规则的目标恢复生命", context);
                         else if (IsAction(actionId, AddShield))
                         {
@@ -231,8 +258,22 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         }
                         else if (IsAction(actionId, AdvanceGameplayCounter)) Card(target, "推进玩法计数（按规则累积）", context);
                         else if (IsAction(actionId, ConsumeGameplayCounter)) Card(target, "消耗玩法计数", context);
-                        else if (IsAction(actionId, Dash) || IsAction(actionId, Blink) || IsAction(actionId, Jump))
-                            Card(target, "按规则移动或突进", context);
+                        else if (IsAction(actionId, Dash) || IsAction(actionId, Jump))
+                            AddMotion("按规则移动或突进", AbilityKit.Combat.MotionSystem.Core.MotionGroups.Ability);
+                        else if (IsAction(actionId, Blink)) Card(target, "按规则移动或突进", context);
+
+                        void AddMotion(string title, int defaultGroup)
+                        {
+                            var card = Card(target, title, context);
+                            var configured = ConstantNumber(args, "motion_group_id", "motiongroupid", "motion_group", "motiongroup", "group_id", "groupid");
+                            var group = configured is double number && number >= int.MinValue && number <= int.MaxValue && number == Math.Truncate(number)
+                                ? number > 0 ? (int)number : defaultGroup : (int?)null;
+                            var details = MobaExplainSelectionSection.For(card);
+                            details.Facts.Add(("运动组", group.HasValue ? $"#{group.Value} · 控制叠加和压制" : "由规则动态决定"));
+                            card.Actions.Add(ExplainAction.Navigate("编辑运动组 / 轨迹预览", MobaExplainWorkbenchTools.Route("motion_group",
+                                group?.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+                            card.Actions.Add(MobaExplainWorkbenchTools.TriggerSourceAction(id, rulePath));
+                        }
 
                         void AddObject(string title, string table, (string Field, string Event)[] events)
                         {
@@ -308,6 +349,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                             _ => callback.Event.EndsWith("时", StringComparison.Ordinal) ? callback.Event : callback.Event + "时"
                                         }, phase, depth + 1);
                                         if (callbackStep == null) continue;
+                                        callbackStep.RelationEdgeLabel = "回调";
                                         var trace = (table, callback.Field) switch
                                         {
                                             (Areas, "OnEnterTriggerIds") => "AreaEnter",
@@ -331,9 +373,13 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 finally { active.Remove(id); }
             }
 
-            ExplainNode Card(ExplainNode parent, string title, IEnumerable<ExplainAction> actions = null)
+            ExplainNode Card(ExplainNode parent, string title, IEnumerable<ExplainAction> actions = null, string anchor = null)
             {
                 var card = Node(title, "gameplay_relation", overview.NodeId + "/step/" + ++nextNode);
+                if (parent.ReturnAnchor != null)
+                    card.ReturnAnchor = parent.ReturnAnchor + "/" + Uri.EscapeDataString(anchor ?? ("label:" + title));
+                card.TechnicalDetailsLabel = "完整配置说明";
+                card.RelationEdgeLabel = "结果";
                 if (actions != null) card.Actions.AddRange(actions);
                 parent.Children.Add(card);
                 stepPaths.Add(card, Join(stepPaths[parent], title));
@@ -343,6 +389,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 details.Acceptance = acceptance;
                 details.RuleSource = parentDetails.RuleSource;
                 details.Evidence = parentDetails.Evidence;
+                details.RuleId = parentDetails.RuleId;
+                details.PrimaryAction = parentDetails.PrimaryAction;
+                details.TimelineAction = parentDetails.TimelineAction;
                 return card;
             }
 

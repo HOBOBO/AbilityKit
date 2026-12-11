@@ -20,46 +20,74 @@ namespace AbilityKit.Triggering.Runtime.Context
     {
         private readonly IServiceProvider _serviceProvider;
 
-        /// <summary>黑板解析器</summary>
+        /// <summary>
+        /// 黑板解析器
+        /// </summary>
         public IBlackboardResolver Blackboards { get; }
 
-        /// <summary>事件总线</summary>
+        /// <summary>
+        /// 事件总线
+        /// </summary>
         public IEventBus EventBus { get; }
 
-        /// <summary>帧时钟</summary>
+        /// <summary>
+        /// 帧时钟
+        /// </summary>
         public IFrameClock FrameClock { get; }
 
-        /// <summary>随机数提供者</summary>
+        /// <summary>
+        /// 随机数提供者
+        /// </summary>
         public IRandomProvider Random { get; }
 
-        /// <summary>函数注册表</summary>
+        /// <summary>
+        /// 函数注册表
+        /// </summary>
         public FunctionRegistry Functions { get; }
 
-        /// <summary>动作注册表</summary>
+        /// <summary>
+        /// 动作注册表
+        /// </summary>
         public ActionRegistry Actions { get; }
 
-        /// <summary>载荷访问器注册表</summary>
+        /// <summary>
+        /// 载荷访问器注册表
+        /// </summary>
         public IPayloadAccessorRegistry Payloads { get; }
 
-        /// <summary>强类型载荷访问器注册表</summary>
+        /// <summary>
+        /// 强类型载荷访问器注册表
+        /// </summary>
         public IStronglyTypedPayloadAccessorRegistry StronglyTypedPayloads { get; }
 
-        /// <summary>ID名称映射</summary>
+        /// <summary>
+        /// ID名称映射
+        /// </summary>
         public IIdNameRegistry IdNames { get; }
 
-        /// <summary>数值变量域注册表</summary>
+        /// <summary>
+        /// 数值变量域注册表
+        /// </summary>
         public INumericVarDomainRegistry NumericDomains { get; }
 
-        /// <summary>数值RPN函数注册表</summary>
+        /// <summary>
+        /// 数值RPN函数注册表
+        /// </summary>
         public INumericRpnFunctionRegistry NumericFunctions { get; }
 
-        /// <summary>执行策略</summary>
+        /// <summary>
+        /// 执行策略
+        /// </summary>
         public ExecPolicy Policy { get; }
 
-        /// <summary>执行控制</summary>
+        /// <summary>
+        /// 执行控制
+        /// </summary>
         public ExecutionControl Control { get; }
 
-        /// <summary>服务提供者（用于获取游戏特定上下文）</summary>
+        /// <summary>
+        /// 服务提供者（用于获取游戏特定上下文）
+        /// </summary>
         public IServiceProvider ServiceProvider => _serviceProvider;
 
         /// <summary>

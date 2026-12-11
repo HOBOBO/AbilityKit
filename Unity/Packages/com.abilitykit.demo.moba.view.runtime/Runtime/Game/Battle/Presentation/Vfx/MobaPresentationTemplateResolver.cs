@@ -2,6 +2,7 @@ using System;
 using AbilityKit.ActionSchema;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Game.Battle.Vfx;
 using AbilityKit.Game.Flow.Battle.Presentation.Timeline;
 using UnityEngine;
 
@@ -10,11 +11,13 @@ namespace AbilityKit.Game.Flow
     /// <summary>Resolves an ActionEditor presentation-template ID through the published MOBA tables.</summary>
     public sealed class MobaPresentationTemplateResolver : IMobaPresentationTemplateResolver
     {
+        internal const string TemplateResourcePath = "luban/moba/presentation_templates";
         [Serializable] private sealed class TemplateRoot { public PresentationTemplateDTO[] Items; }
         [Serializable] private sealed class VfxRoot { public VfxDTO[] Items; }
 
         private readonly PresentationTemplateDTO[] _templates;
         private readonly VfxDTO[] _vfx;
+        private readonly VfxDatabase _sessionVfx;
         private long _castInstanceId;
         private CastPresentationFrame _castFrame;
 
@@ -24,10 +27,13 @@ namespace AbilityKit.Game.Flow
             _castFrame = frame;
         }
 
-        public MobaPresentationTemplateResolver()
+        public MobaPresentationTemplateResolver() : this((VfxDatabase)null) { }
+
+        internal MobaPresentationTemplateResolver(VfxDatabase sessionVfx)
         {
-            _templates = LoadArray<TemplateRoot, PresentationTemplateDTO>("luban/moba/presentation_templates", root => root.Items);
-            _vfx = LoadArray<VfxRoot, VfxDTO>("vfx/vfx", root => root.Items);
+            _templates = LoadArray<TemplateRoot, PresentationTemplateDTO>(TemplateResourcePath, root => root.Items);
+            _sessionVfx = sessionVfx;
+            if (sessionVfx == null) _vfx = LoadArray<VfxRoot, VfxDTO>("vfx/vfx", root => root.Items);
         }
 
         public MobaPresentationTemplateResolver(PresentationTemplateDTO[] templates, VfxDTO[] vfx)
@@ -48,7 +54,9 @@ namespace AbilityKit.Game.Flow
             var template = Find(_templates, templateId, item => item.Id);
             if (template == null) return false;
             var assetId = template.AssetId > 0 ? template.AssetId : template.Id;
-            var vfx = Find(_vfx, assetId, item => item.Id);
+            var vfx = _sessionVfx != null
+                ? (_sessionVfx.TryGet(assetId, out var entry) ? entry : null)
+                : Find(_vfx, assetId, item => item.Id);
             if (vfx == null) return false;
 
             var resource = !string.IsNullOrWhiteSpace(template.ResourceKey) ? template.ResourceKey :

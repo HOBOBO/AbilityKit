@@ -12,6 +12,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
     /// </summary>
     public interface IConditionalBehavior
     {
+        /// <summary>
+        /// 以当前上下文求条件值，不运行计划动作。
+        /// </summary>
         bool Evaluate(IBehaviorContext context);
     }
 
@@ -20,8 +23,14 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
     /// </summary>
     public class NullConditionalBehavior : IConditionalBehavior
     {
+        /// <summary>
+        /// 复用无条件限制的行为实例。
+        /// </summary>
         public static readonly NullConditionalBehavior Instance = new NullConditionalBehavior();
         private NullConditionalBehavior() { }
+        /// <summary>
+        /// 忽略上下文并返回真，表示没有条件约束。
+        /// </summary>
         public bool Evaluate(IBehaviorContext context) => true;
     }
 
@@ -34,6 +43,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
         private readonly IValueResolver _valueResolver;
         private readonly IActionRegistry _actionRegistry;
 
+        /// <summary>
+        /// 保存函数条件描述和解析委托、参数需要的服务。
+        /// </summary>
         public FunctionPredicateBehavior(
             FunctionPredicateConfig config,
             IValueResolver valueResolver,
@@ -44,6 +56,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
             _actionRegistry = actionRegistry;
         }
 
+        /// <summary>
+        /// 查找登记的条件委托，解析本次实参后求值。
+        /// </summary>
         public bool Evaluate(IBehaviorContext context)
         {
             if (_config == null || _actionRegistry == null)
@@ -88,6 +103,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
         private readonly ExpressionPredicateConfig _config;
         private readonly IValueResolver _valueResolver;
 
+        /// <summary>
+        /// 保存表达式节点描述及其参数读取器。
+        /// </summary>
         public ExpressionPredicateBehavior(
             ExpressionPredicateConfig config,
             IValueResolver valueResolver)
@@ -96,6 +114,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
             _valueResolver = valueResolver;
         }
 
+        /// <summary>
+        /// 根据表达式节点顺序计算布尔条件。
+        /// </summary>
         public bool Evaluate(IBehaviorContext context)
         {
             if (_config?.Nodes == null || _config.Nodes.Count == 0)
@@ -118,6 +139,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
         private readonly FunctionPredicateConfig _config;
         private readonly IValueResolver _valueResolver;
 
+        /// <summary>
+        /// 装配黑板条件描述及其取值服务。
+        /// </summary>
         public BlackboardPredicateBehavior(
             FunctionPredicateConfig config,
             IValueResolver valueResolver)
@@ -126,6 +150,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
             _valueResolver = valueResolver;
         }
 
+        /// <summary>
+        /// 读取配置引用的黑板数据并判定条件。
+        /// </summary>
         public bool Evaluate(IBehaviorContext context)
         {
             if (_config == null)

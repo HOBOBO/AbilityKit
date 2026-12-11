@@ -8,6 +8,39 @@ namespace AbilityKit.Game.Flow
     public sealed partial class BattleSessionFeature
     {
 #if UNITY_EDITOR
+        private MobaLocalBattleConfigReload _editorConfigReload;
+        private bool _editorConfigReloadAttempted;
+
+        private void TickEditorConfigReload()
+        {
+            var session = _session;
+            if (session == null || !MobaFlowDomainCore.IsEditorRestartable(_plan) || _plan.UsesStateSyncAuthority ||
+                session.RollbackModule != null || _runtime.Simulation.RemoteDriven.World != null || _runtime.Simulation.Confirmed.World != null)
+            {
+                if (_editorConfigReload != null) CloseEditorConfigReload();
+                return;
+            }
+
+            if (!_editorConfigReloadAttempted && session.TryGetWorld(out var world) && world.Services != null)
+            {
+                _editorConfigReloadAttempted = true;
+                try
+                {
+                    _phaseCtx.Features.TryGet(out BattlePresentationSessionContext presentation);
+                    _editorConfigReload = new MobaLocalBattleConfigReload(world.Services, presentation: presentation);
+                }
+                catch (Exception error) { Log.Warning("[战斗配置热重载] " + error.Message); }
+            }
+            _editorConfigReload?.BeforeTick(UnityEngine.Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void CloseEditorConfigReload()
+        {
+            _editorConfigReload?.Dispose();
+            _editorConfigReload = null;
+            _editorConfigReloadAttempted = false;
+        }
+
         internal IBattleBootstrapper EditorBootstrapper => _bootstrapper;
 
         internal bool TryGetEditorBattleServices(out IWorldResolver services)
@@ -40,6 +73,7 @@ namespace AbilityKit.Game.Flow
 
             if (state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
             {
+                CloseEditorConfigReload();
                 try
                 {
                     _ = ObserveEditorStopAsync(Task.WhenAll(

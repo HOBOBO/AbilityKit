@@ -1,3 +1,18 @@
+<#
+.SYNOPSIS
+两个独立 Unity 工程连接同一可控服务器，验证正式房间与战斗入口。
+.DESCRIPTION
+StateSyncPrediction 使用图形 batchmode 和初始化前有限配方，输出结构化恢复与 HUD 证据，
+不保存截图。OwnerProject 与 MemberProject 须使用独立 Library；所有运行报告写入 local/Logs。
+LocalStateSyncServerAssembly 可指定本仓库隔离构建的 MobaSmoke 程序集；脚本只清理自身启动的进程。
+NetworkControlPath 接受 Revision、SendLatencyMs、ReceiveLatencyMs、JitterMs、Seed；
+运行中可用 Server/Orleans/tools/run_moba_multiprocess_smoke.ps1 的 UpdateNetworkOnly 修改。
+两个 Unity 的实际应用回执分别在 owner/member-result.json.network.jsonl；不使用 .applied.json 作为回执。
+四个 StateSyncRecipe 仅装配已有有限资格，不自动授予普通英雄、活动 Trigger 或任意 Buff 预测能力。
+StateSyncCaster 选择本局唯一施法端（默认 owner）；另一端验证权威 HUD，交换角色使用新对局。
+.EXAMPLE
+./tools/run_moba_unity_headless_multiplayer.ps1 -OwnerProject C:/Workspace/gitProject/Unity-HeadlessOwner -MemberProject C:/Workspace/gitProject/Unity-HeadlessMember -StateSyncPrediction -StateSyncRecipe pipeline-buff-motion -GatewayPort 42201 -SiloPort 42211 -OrleansGatewayPort 42212 -LocalStateSyncServerAssembly local/Logs/build/bin/AbilityKit.Orleans.MobaSmoke/release/AbilityKit.Orleans.MobaSmoke.dll -NetworkControlPath local/Logs/network-control.json -OutputRoot local/Logs/moba-dual-unity
+#>
 [CmdletBinding()]
 param(
     [string]$OwnerProject,
@@ -18,12 +33,26 @@ param(
     [switch]$SkipCompileWarmup,
     [switch]$ColdRestart,
     [switch]$SummonRejection,
+    [switch]$StateSyncPrediction,
+    [ValidateSet('pipeline-only', 'buff-only', 'pipeline-buff', 'pipeline-buff-motion')]
+    [string]$StateSyncRecipe = 'pipeline-buff-motion',
+    [ValidateSet('owner', 'member')]
+    [string]$StateSyncCaster = 'owner',
+    [string]$NetworkControlPath,
+    [string]$LocalStateSyncServerAssembly,
+    [int]$SiloPort = 42111,
+    [int]$OrleansGatewayPort = 42112,
     [switch]$EnableConfirmedAuthorityWorld
 )
 
 $ErrorActionPreference = 'Stop'
 if ($ColdRestart -and $SummonRejection) {
     throw 'Use separate runs for cold restart and summon rejection.'
+}
+if ($StateSyncPrediction) {
+    if ($ColdRestart -or $SummonRejection -or $EnableConfirmedAuthorityWorld) { throw 'StateSync prediction is an independent probe mode.' }
+    $SyncTemplateId = 'moba-state-sync-authority'
+    $SyncModel = 2
 }
 if ([string]::IsNullOrWhiteSpace($OwnerProject)) {
     $OwnerProject = Join-Path $PSScriptRoot '..\Unity'
@@ -32,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($MemberProject)) {
     $MemberProject = Join-Path $PSScriptRoot '..\..\Unity-Instance2'
 }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
-    $OutputRoot = Join-Path $PSScriptRoot '..\artifacts\moba-unity-headless'
+    $OutputRoot = Join-Path $PSScriptRoot ('..\local\Logs\moba-unity-headless')
 }
 $OwnerProject = (Resolve-Path $OwnerProject).Path
 $MemberProject = (Resolve-Path $MemberProject).Path
@@ -47,9 +76,9 @@ if (-not (Test-Path (Join-Path $OwnerProject 'Assets') -PathType Container) -or
     throw 'Both Unity project paths must contain an Assets directory.'
 }
 
-$listener = Get-NetTCPConnection -State Listen -LocalPort $GatewayPort -ErrorAction SilentlyContinue
-if (-not $listener) {
-    throw "No Gateway listener was found on port $GatewayPort. Start the Orleans development services first."
+if ($LocalStateSyncServerAssembly) {
+    if (-not $StateSyncPrediction -or $GatewayHost -notin @('127.0.0.1', 'localhost')) { throw 'Local scenario hosting requires StateSync prediction on loopback.' }
+    $LocalStateSyncServerAssembly = (Resolve-Path $LocalStateSyncServerAssembly).Path
 }
 
 $runId = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff')
@@ -92,9 +121,9 @@ function New-ClientArguments {
         [string]$RunMode = 'hotResume'
     )
 
-    return @(
+    $arguments = @(
         '-batchmode',
-        '-nographics',
+        $(if (-not $StateSyncPrediction) { '-nographics' }),
         '-projectPath', $ProjectPath,
         '-executeMethod', $executeMethod,
         '-mobaHeadlessRole', $Role,
@@ -112,6 +141,8 @@ function New-ClientArguments {
         '-mobaHeadlessTimeoutSeconds', $TimeoutSeconds,
         '-mobaHeadlessSyncTemplate', $SyncTemplateId,
         '-mobaHeadlessSyncModel', $SyncModel,
+        '-mobaHeadlessStateSyncRecipe', $StateSyncRecipe,
+        '-mobaHeadlessStateSyncCaster', $StateSyncCaster,
         '-mobaHeadlessEnableConfirmedAuthorityWorld', $(if ($EnableConfirmedAuthorityWorld) { '1' } else { '0' }),
         '-gatewayHost', $GatewayHost,
         '-gatewayPort', $GatewayPort,
@@ -119,6 +150,8 @@ function New-ClientArguments {
         '-gatewayServerId', $GatewayServerId,
         '-logFile', $LogPath
     )
+    if ($NetworkControlPath) { $arguments += @('-mobaHeadlessNetworkControl', [System.IO.Path]::GetFullPath($NetworkControlPath)) }
+    return $arguments | Where-Object { $null -ne $_ }
 }
 
 function Read-ClientState {
@@ -215,7 +248,6 @@ function Invoke-CompileWarmup {
             Join-Path $directory "$name-attempt$attempt$extension"
         }
 
-        Stop-OrphanedUnityCompilerServers
         Write-Host "Warming Unity script compilation for $Label (attempt $attempt/$CompileWarmupAttempts). Project=$ProjectPath" -ForegroundColor DarkCyan
         $process = Start-Process -FilePath $UnityExe -ArgumentList @(
             '-batchmode',
@@ -226,7 +258,6 @@ function Invoke-CompileWarmup {
         ) -PassThru -WindowStyle Hidden
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-            Stop-OrphanedUnityCompilerServers
             throw "Unity compile warmup timed out for $Label after $TimeoutSeconds seconds."
         }
         $process.Refresh()
@@ -265,23 +296,41 @@ function Read-WarmupLog {
     throw "Unity warmup log was not readable after 10 seconds. log=$Path"
 }
 
-function Stop-OrphanedUnityCompilerServers {
-    $servers = @(Get-CimInstance Win32_Process -Filter "Name = 'dotnet.exe'" -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.CommandLine -and
-            $_.CommandLine -like '*Unity*VBCSCompiler.dll*' -and
-            -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue)
-        })
-    foreach ($server in $servers) {
-        Stop-Process -Id $server.ProcessId -Force -ErrorAction SilentlyContinue
-        Write-Host "Stopped orphaned Unity compiler server. pid=$($server.ProcessId)" -ForegroundColor DarkGray
-    }
-}
-
 $ownerProcess = $null
 $memberProcess = $null
 $ownerRestartProcess = $null
+$localServerProcess = $null
 try {
+    Wait-UnityProjectAvailable -ProjectPath $OwnerProject -Label 'owner'
+    Wait-UnityProjectAvailable -ProjectPath $MemberProject -Label 'member'
+    if ($LocalStateSyncServerAssembly) {
+        if (@($GatewayPort, $SiloPort, $OrleansGatewayPort | Select-Object -Unique).Count -ne 3) { throw 'Local server ports must be distinct.' }
+        foreach ($port in @($GatewayPort, $SiloPort, $OrleansGatewayPort)) {
+            $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+            try { $probe.Start() } finally { $probe.Stop() }
+        }
+        $scenario = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/Smoke/skill-execution-$StateSyncRecipe-network.battlescenario"))
+        $serverLog = Join-Path $runDirectory 'server-out.log'
+        $localServerProcess = Start-Process -FilePath dotnet -ArgumentList @(
+            ('"' + $LocalStateSyncServerAssembly + '"'), '--host-only', '--tcp-port', $GatewayPort,
+            '--host-timeout-seconds', ([Math]::Min(3600, $TimeoutSeconds * 4)),
+            '--sync-template', $SyncTemplateId, '--AbilityKit:Orleans:SiloPort', $SiloPort,
+            '--AbilityKit:Orleans:GatewayPort', $OrleansGatewayPort,
+            '--prediction-evidence-root', ('"' + (Join-Path $runDirectory 'server') + '"'),
+            '--prediction-scenario', ('"' + $scenario + '"'), '--prediction-mode', 'Match'
+        ) -WorkingDirectory (Join-Path $PSScriptRoot '../Server/Orleans/src/AbilityKit.Orleans.MobaSmoke') `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput $serverLog -RedirectStandardError (Join-Path $runDirectory 'server-err.log')
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $localServerProcess.Refresh()
+            if ($localServerProcess.HasExited) { throw "Local server failed. See $serverLog" }
+            if ((Test-Path $serverLog) -and (Select-String -Path $serverLog -Pattern 'MOBA_SMOKE_HOST_READY' -Quiet)) { break }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not (Get-NetTCPConnection -State Listen -LocalPort $GatewayPort -ErrorAction SilentlyContinue)) {
+        throw "No Gateway listener on port $GatewayPort. Supply a local scenario host or start the development services."
+    }
     if (-not $SkipCompileWarmup) {
         Wait-UnityProjectAvailable -ProjectPath $OwnerProject -Label 'owner warmup'
         Invoke-CompileWarmup -ProjectPath $OwnerProject -LogPath $ownerCompileLogPath -Label 'owner'
@@ -292,7 +341,7 @@ try {
     Wait-UnityProjectAvailable -ProjectPath $OwnerProject -Label 'owner client'
     Wait-UnityProjectAvailable -ProjectPath $MemberProject -Label 'member client'
 
-    $initialRunMode = if ($SummonRejection) { 'summonRejection' } elseif ($ColdRestart) { 'coldRestartSource' } else { 'hotResume' }
+    $initialRunMode = if ($StateSyncPrediction) { 'stateSyncPrediction' } elseif ($SummonRejection) { 'summonRejection' } elseif ($ColdRestart) { 'coldRestartSource' } else { 'hotResume' }
     Write-Host "Starting Unity owner client. Project=$OwnerProject, mode=$initialRunMode" -ForegroundColor Cyan
     $ownerProcess = Start-Process -FilePath $UnityExe -ArgumentList (New-ClientArguments `
         -ProjectPath $OwnerProject -Role 'owner' -Account $ownerAccount `
@@ -445,8 +494,21 @@ try {
     if (-not [bool]$initialOwnerState.soloLobbyVerified) {
         throw 'Owner did not verify that the room stayed in Lobby before the second client joined.'
     }
-    if ($ownerState.syncMode -ne 'Lockstep' -or $memberState.syncMode -ne 'Lockstep') {
+    if (-not $StateSyncPrediction -and ($ownerState.syncMode -ne 'Lockstep' -or $memberState.syncMode -ne 'Lockstep')) {
         throw "FrameSync probe ran with an unexpected mode. owner=$($ownerState.syncMode), member=$($memberState.syncMode)"
+    }
+    if ($StateSyncPrediction) {
+        $ownerEvidence = Get-Content ($ownerResultPath + '.state-sync.json') -Raw | ConvertFrom-Json
+        $memberEvidence = Get-Content ($memberResultPath + '.state-sync.json') -Raw | ConvertFrom-Json
+        if (-not $ownerEvidence.success -or -not $memberEvidence.success -or
+            $ownerState.syncMode -ne 'SnapshotAuthority' -or $memberState.syncMode -ne 'SnapshotAuthority' -or
+            $ownerEvidence.inputGeneration -eq $memberEvidence.inputGeneration) {
+            throw 'StateSync evidence, mode or independent input generations failed.'
+        }
+        @{ success = $true; mode = 'StateSyncPrediction'; recipe = $StateSyncRecipe; owner = $ownerEvidence; member = $memberEvidence } |
+            ConvertTo-Json -Depth 12 | Set-Content (Join-Path $runDirectory 'summary.json') -Encoding UTF8
+        Write-Host "StateSync dual Unity prediction passed. Evidence=$runDirectory" -ForegroundColor Green
+        return
     }
     if ($SummonRejection) {
         $ownerEvidence = Get-Content -LiteralPath "$ownerResultPath.summon.json" -Raw | ConvertFrom-Json
@@ -564,6 +626,7 @@ try {
     Write-Host "Artifacts: $runDirectory"
 }
 finally {
+    if ($localServerProcess -and -not $localServerProcess.HasExited) { Stop-Process -Id $localServerProcess.Id -Force -ErrorAction SilentlyContinue }
     foreach ($process in @($ownerProcess, $ownerRestartProcess, $memberProcess)) {
         if ($process -and -not $process.HasExited) {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue

@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using AbilityKit.Ability.Config.Authoring;
+using AbilityKit.Ability.Editor.Inspectors;
 using AbilityKit.Ability.Editor.Utilities;
 using AbilityKit.Ability.Editor.Windows;
 using NUnit.Framework;
@@ -61,6 +62,42 @@ namespace AbilityKit.Ability.Editor.Tests
 
     public sealed class TriggerAuthoringWorkspaceLayoutTests
     {
+        [Test]
+        public void RuleLink_ResolvesByCurrentIdAndSelectsThatRule()
+        {
+            var module = ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                module.Module.Triggers.Add(new TriggerDefinitionData { Id = 4 });
+                module.Module.Triggers.Add(new TriggerDefinitionData { Id = 8 });
+                using var drawer = new TriggerAuthoringModuleDrawer(module);
+                drawer.FocusRule(TriggerAuthoringModuleDrawer.FindUniqueRuleIndex(module, 8));
+                Assert.That(drawer.IsRuleSelected(8), Is.True);
+                Assert.That(drawer.IsRuleSelected(4), Is.False);
+
+                module.Module.Triggers.Reverse();
+                drawer.FocusRule(TriggerAuthoringModuleDrawer.FindUniqueRuleIndex(module, 8));
+                Assert.That(drawer.IsRuleSelected(8), Is.True);
+            }
+            finally { Object.DestroyImmediate(module); }
+        }
+
+        [Test]
+        public void RuleLink_RejectsMissingAndDuplicateIds()
+        {
+            var module = ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                module.Module.Triggers.Add(new TriggerDefinitionData { Id = 8 });
+                module.Module.Triggers.Add(null);
+                module.Module.Triggers.Add(new TriggerDefinitionData { Id = 8 });
+                Assert.That(TriggerAuthoringWorkspaceWindow.TryOpenRule(module, 8), Is.False);
+                Assert.That(TriggerAuthoringWorkspaceWindow.TryOpenRule(module, 9), Is.False);
+                Assert.That(TriggerAuthoringWorkspaceWindow.TryOpenRule(module, 0), Is.False);
+            }
+            finally { Object.DestroyImmediate(module); }
+        }
+
         [Test]
         public void ResourceNavigationWidth_IsClampedAgainstWindowSize()
         {

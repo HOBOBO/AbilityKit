@@ -1,56 +1,77 @@
 {
-  "groups": [
-    {
-      "name": "JhinDancingGrenade",
-      "ActorId": 0,
-      "active": true,
-      "tracks": [
+    "exportMobaRuntime": true,
+    "groups": [
         {
-          "name": "CastPresentation",
-          "active": true,
-          "actionClips": [
-            {
-              "resourceKey": "ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_Q",
-              "resPath": "Packages/com.abilitykit.demo.moba.view.runtime/Resources/ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_Q.prefab",
-              "startTime": 0.0,
-              "length": 0.7,
-              "name": "PlayParticle",
-              "presentationTemplateId": 90013001,
-              "$type": "AbilityKit.ActionEditorImpl.PlayParticle"
-            }
-          ],
-          "$type": "AbilityKit.ActionEditorImpl.EffectTrack"
-        }
-      ]
-    },
-    {
-      "name": "Logic_30010101",
-      "ActorId": 0,
-      "active": true,
-      "tracks": [
+            "name": "JhinDancingGrenade",
+            "tracks": [
+                {
+                    "Layer": 0,
+                    "actionClips": [
+                        {
+                            "resourceKey": "ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_Q",
+                            "presentationTemplateId": 90013001,
+                            "resPath": "Packages/com.abilitykit.demo.moba.view.runtime/Resources/ChampionVfx/13.Jhin_Battlecast/Jhin_Battlecast_Q.prefab",
+                            "scale": false,
+                            "startTime": 0.0,
+                            "length": 0.7,
+                            "name": "PlayParticle",
+                            "$type": "AbilityKit.ActionEditorImpl.PlayParticle"
+                        }
+                    ],
+                    "name": "CastPresentation",
+                    "active": true,
+                    "isLocked": false,
+                    "color": {
+                        "r": 1.0,
+                        "g": 1.0,
+                        "b": 1.0,
+                        "a": 1.0
+                    },
+                    "$type": "AbilityKit.ActionEditorImpl.EffectTrack"
+                }
+            ],
+            "isCollapsed": false,
+            "active": true,
+            "isLocked": false,
+            "ActorId": 0
+        },
         {
-          "name": "ExistingSkillEffects",
-          "active": true,
-          "actionClips": [
-            {
-              "effectId": 30010101,
-              "eventTag": "jhin_q_cast",
-              "abortOnFailure": false,
-              "startTime": 0.0,
-              "name": "ExecuteEffect",
-              "$type": "AbilityKit.ActionEditorImpl.ExecuteEffect"
-            }
-          ],
-          "$type": "AbilityKit.ActionEditorImpl.SignalTrack"
+            "name": "Logic_30010101",
+            "tracks": [
+                {
+                    "actionClips": [
+                        {
+                            "effectId": 30010101,
+                            "eventTag": "jhin_q_cast",
+                            "abortOnFailure": false,
+                            "startTime": 0.0,
+                            "length": 1.0,
+                            "name": "ExecuteEffect",
+                            "$type": "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                        }
+                    ],
+                    "name": "ExistingSkillEffects",
+                    "active": true,
+                    "isLocked": false,
+                    "color": {
+                        "r": 1.0,
+                        "g": 1.0,
+                        "b": 1.0,
+                        "a": 1.0
+                    },
+                    "$type": "AbilityKit.ActionEditorImpl.SignalTrack"
+                }
+            ],
+            "isCollapsed": false,
+            "active": true,
+            "isLocked": false,
+            "ActorId": 0
         }
-      ]
-    }
-  ],
-  "exportMobaRuntime": true,
-  "length": 0.7,
-  "viewTimeMin": 0.0,
-  "viewTimeMax": 0.75,
-  "rangeMin": 0.0,
-  "rangeMax": 0.75,
-  "$type": "AbilityKit.ActionEditorImpl.SkillAsset"
+    ],
+    "length": 0.7,
+    "viewTimeMin": 0.0,
+    "viewTimeMax": 0.75,
+    "rangeMin": 0.0,
+    "rangeMax": 0.75,
+    "$type": "AbilityKit.ActionEditorImpl.SkillAsset"
 }

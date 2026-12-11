@@ -11,6 +11,9 @@ using AbilityKit.Triggering.Eventing;
 using AbilityKit.Pipeline;
 using AbilityKit.Demo.Moba.Services.StateMachine;
 using AbilityKit.Modifiers;
+using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.World.Services;
+using AbilityKit.Deterministic;
 
 namespace AbilityKit.Demo.Moba.Services
 {
@@ -329,6 +332,26 @@ namespace AbilityKit.Demo.Moba.Services
 
         private long ResolveCharacterModeOwnerId() =>
             SourceContextId > 0 ? SourceContextId : RuntimeHandle.IsValid ? RuntimeHandle.RuntimeId : 0L;
+
+        internal bool TryRequestTimelineCastAction()
+        {
+            if (IsAborted || !TryGetCharacterHfsm(out var hfsm)) return false;
+            if (WorldServices.TryResolve<MobaCombatRulesService>(out var rules) && rules != null &&
+                (!rules.IsAlive(CasterActorId) || rules.IsStunned(CasterActorId))) return false;
+            if (WorldServices.TryResolve<SkillCastCoordinator>(out var coordinator) &&
+                coordinator.TryGetLatestRunning(CasterActorId, out var current) && current.InstanceId != SourceContextId)
+                return false;
+            var basicSlot = 0;
+            if (WorldServices.TryResolve<MobaActorLookupService>(out var actors) &&
+                actors.TryGetActorEntity(CasterActorId, out var actor) && actor.hasSkillLoadout)
+                basicSlot = AbilityKit.Demo.Moba.Components.SkillRuntimeSlots.ResolveBasicAttackSlot(actor.skillLoadout.ActiveSkills);
+            var frame = WorldServices.TryResolve<IFrameTime>(out var frameTime) && frameTime != null
+                ? frameTime.Frame.Value : hfsm.Frame;
+            var time = hfsm.Time;
+            if (frame > hfsm.Frame && WorldServices.TryResolve<IWorldClock>(out var clock) && clock != null)
+                time = Fixed64.FromRaw(checked(time.RawValue + Fixed64.FromSingle(clock.DeltaTime).RawValue * (frame - hfsm.Frame)));
+            return hfsm.TryRequestTimelineCastAction(frame, time, SourceContextId, SkillId, SkillSlot, basicSlot, AimPos, AimDir);
+        }
 
         private bool TryGetCharacterHfsm(out MobaCharacterHfsmRuntime hfsm)
         {

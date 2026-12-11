@@ -49,9 +49,13 @@ namespace AbilityKit.ActionEditorImpl
 
         public override bool IsValid => presentationTemplateId > 0 || !string.IsNullOrEmpty(resourceKey) || audioClip != null;
 
-        public override string Info => audioClip != null ? audioClip.name :
-            presentationTemplateId > 0 ? "Presentation " + presentationTemplateId :
-            !string.IsNullOrEmpty(resourceKey) ? resourceKey : base.Info;
+        /// <summary>
+        /// 对编号片段优先展示表现模板，而不是历史预制体字段。
+        /// </summary>
+        public override string TimelineLabel => presentationTemplateId > 0 ? $"特效模板 #{presentationTemplateId}" : null;
+
+        public override string Info => TimelineLabel ?? (audioClip != null ? audioClip.name :
+            !string.IsNullOrEmpty(resourceKey) ? resourceKey : base.Info);
 
         public EffectTrack Track => (EffectTrack)Parent;
 

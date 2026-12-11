@@ -109,12 +109,18 @@ namespace AbilityKit.HFSM.Definition
             {
                 var path = $"$.parameters[{index}]";
                 var item = RequireObject(array[index], path, "Parameter must be an object.");
-                EnsureProperties(item, path, "id", "name", "defaultValue", "supportedOperations");
+                EnsureProperties(item, path, new[] { "id", "name", "defaultValue", "supportedOperations" }, new[] { "type" });
+                var type = ReadParameterType(item, path);
+                var defaultValue = ReadSingle(item, "defaultValue", path);
+                if (type != StateMachineParameterType.Float &&
+                    !StateMachineParameterDefinition.AcceptsValue(type, item["defaultValue"]!.Value<double>()))
+                    throw new DefinitionJsonException($"{path}.defaultValue", $"Value is not representable as {type}.");
                 var parameter = new StateMachineParameterDefinition
                 {
                     Id = ReadInt32(item, "id", path),
                     Name = ReadString(item, "name", path),
-                    DefaultValue = ReadSingle(item, "defaultValue", path),
+                    Type = type,
+                    DefaultValue = defaultValue,
                 };
                 var operations = ReadArray(item, "supportedOperations", path);
                 for (var operationIndex = 0; operationIndex < operations.Count; operationIndex++)
@@ -128,6 +134,22 @@ namespace AbilityKit.HFSM.Definition
             return parameters;
         }
 
+        private static StateMachineParameterType ReadParameterType(JObject item, string path)
+        {
+            var token = item["type"];
+            if (token == null) return StateMachineParameterType.Float;
+            if (token.Type == JTokenType.String)
+            {
+                switch (token.Value<string>())
+                {
+                    case "Float": return StateMachineParameterType.Float;
+                    case "Bool": return StateMachineParameterType.Bool;
+                    case "Int": return StateMachineParameterType.Int;
+                }
+            }
+            throw new DefinitionJsonException($"{path}.type", "Expected Float, Bool or Int.");
+        }
+
         private static void WriteParameters(JsonWriter writer, List<StateMachineParameterDefinition> parameters)
         {
             writer.WritePropertyName("parameters");
@@ -137,6 +159,8 @@ namespace AbilityKit.HFSM.Definition
                 writer.WriteStartObject();
                 WriteValue(writer, "id", parameter.Id);
                 WriteValue(writer, "name", parameter.Name);
+                if (parameter.Type != StateMachineParameterType.Float)
+                    WriteValue(writer, "type", parameter.Type.ToString());
                 writer.WritePropertyName("defaultValue");
                 writer.WriteValue(parameter.DefaultValue);
                 writer.WritePropertyName("supportedOperations");

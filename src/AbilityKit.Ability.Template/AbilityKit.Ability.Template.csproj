@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <LangVersion>9</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AbilityKit.Ability.Template.Tests" />
+    <Compile Include="../../Unity/Packages/com.abilitykit.ability.template/Runtime/**/*.cs" />
+    <ProjectReference Include="../AbilityKit.Attributes/AbilityKit.Attributes.csproj" />
+    <ProjectReference Include="../AbilityKit.Combat.SkillLibrary/AbilityKit.Combat.SkillLibrary.csproj" />
+    <ProjectReference Include="../AbilityKit.Modifiers/AbilityKit.Modifiers.csproj" />
+    <ProjectReference Include="../AbilityKit.ThirdParty.Svelto/AbilityKit.ThirdParty.Svelto.csproj" />
+    <ProjectReference Include="../AbilityKit.World.Svelto/AbilityKit.World.Svelto.csproj" />
+  </ItemGroup>
+</Project>

@@ -3,6 +3,10 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Triggering.Registry
 {
+    /// <summary>
+    /// 每个函数 ID 只保存一份委托及其类型；与按签名区分的动作注册表不同。
+    /// 注册与读取不做并发同步。
+    /// </summary>
     public sealed class FunctionRegistry
     {
         private readonly Dictionary<int, Entry> _functions = new Dictionary<int, Entry>();
@@ -12,6 +16,9 @@ namespace AbilityKit.Triggering.Registry
         /// </summary>
         public long RegistrationVersion { get; private set; }
 
+        /// <summary>
+        /// 保存函数委托、准确委托类型与确定性声明。
+        /// </summary>
         private readonly struct Entry
         {
             public readonly Delegate Delegate;
@@ -26,6 +33,9 @@ namespace AbilityKit.Triggering.Registry
             }
         }
 
+        /// <summary>
+        /// 覆盖同一 ID 的函数，包括原有委托类型；确定性标志由注册方声明。
+        /// </summary>
         public void Register<TDelegate>(FunctionId id, TDelegate function, bool isDeterministic)
             where TDelegate : Delegate
         {
@@ -34,6 +44,9 @@ namespace AbilityKit.Triggering.Registry
             RegistrationVersion++;
         }
 
+        /// <summary>
+        /// 只有 ID 命中且登记类型与请求类型完全相同时才返回委托和确定性声明。
+        /// </summary>
         public bool TryGet<TDelegate>(FunctionId id, out TDelegate function, out bool isDeterministic)
             where TDelegate : Delegate
         {

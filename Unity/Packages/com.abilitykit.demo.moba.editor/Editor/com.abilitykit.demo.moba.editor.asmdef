@@ -43,6 +43,7 @@
     "AbilityKit.Diagnostics.Editor",
     "AbilityKit.Continuous",
     "AbilityKit.Combat.Collision.Abstractions",
+    "AbilityKit.Combat.Targeting",
     "AbilityKit.Combat.Motion",
     "AbilityKit.Combat.Navigation",
     "AbilityKit.Combat.Projectile",

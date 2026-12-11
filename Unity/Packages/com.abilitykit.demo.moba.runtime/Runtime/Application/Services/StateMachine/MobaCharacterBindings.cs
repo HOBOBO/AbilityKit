@@ -9,6 +9,7 @@ using AbilityKit.Core.Mathematics;
 using AbilityKit.Deterministic;
 using AbilityKit.HFSM.Definition;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AbilityKit.Demo.Moba.Services.StateMachine
 {
@@ -47,6 +48,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
 
         public static StateMachineDefinition Load(StateMachineDefinition definition, ITextAssetLoader loader)
         {
+            MobaCharacterHfsmParameterService.ValidateParameterDeclarations(definition);
             if (loader != null && loader.TryLoadText(ResourcePath, out var json) && !string.IsNullOrWhiteSpace(json))
             {
                 var all = JsonConvert.DeserializeObject<MobaCharacterBindings[]>(json) ?? Array.Empty<MobaCharacterBindings>();
@@ -54,10 +56,46 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 foreach (var item in all)
                     if (item == null || string.IsNullOrWhiteSpace(item.DefinitionId) || !seen.Add(item.DefinitionId))
                         throw new InvalidOperationException("Character binding definition ids must be unique.");
-                var binding = all.SingleOrDefault(x => x.DefinitionId == definition.DefinitionId);
-                if (binding != null) Attach(definition, binding);
+                var index = Array.FindIndex(all, item => item.DefinitionId == definition.DefinitionId);
+                if (index >= 0)
+                {
+                    var binding = all[index];
+                    if (definition.Parameters.Any(parameter => parameter.Type != StateMachineParameterType.Float))
+                        ValidateDiscreteJsonValues(definition, (JObject)JArray.Parse(json)[index]);
+                    Attach(definition, binding);
+                }
             }
             return definition;
+        }
+
+        private static void ValidateDiscreteJsonValues(StateMachineDefinition definition, JObject document)
+        {
+            var types = definition.Parameters.Where(parameter => parameter.Type != StateMachineParameterType.Float)
+                .ToDictionary(parameter => parameter.Id, parameter => parameter.Type);
+            var conditions = document.GetValue("Conditions", StringComparison.OrdinalIgnoreCase) as JArray;
+            var casts = document.GetValue("Casts", StringComparison.OrdinalIgnoreCase) as JArray;
+            var expressions = conditions?.OfType<JObject>()
+                .Select(condition => condition.GetValue("Expression", StringComparison.OrdinalIgnoreCase))
+                .OfType<JObject>().SelectMany(expression => expression.DescendantsAndSelf().OfType<JObject>())
+                ?? Enumerable.Empty<JObject>();
+            foreach (var expression in expressions)
+                ValidateDiscreteJsonValue(types, expression.GetValue("ParameterId", StringComparison.OrdinalIgnoreCase), expression);
+            foreach (var cast in casts?.OfType<JObject>() ?? Enumerable.Empty<JObject>())
+            {
+                var samples = cast.GetValue("ParameterSnapshots", StringComparison.OrdinalIgnoreCase) as JArray;
+                foreach (var sample in samples?.OfType<JObject>() ?? Enumerable.Empty<JObject>())
+                    if ((sample.GetValue("SourceParameterId", StringComparison.OrdinalIgnoreCase)?.Value<int>() ?? 0) == 0)
+                        ValidateDiscreteJsonValue(types, sample.GetValue("TargetParameterId", StringComparison.OrdinalIgnoreCase), sample);
+            }
+        }
+
+        private static void ValidateDiscreteJsonValue(Dictionary<int, StateMachineParameterType> types, JToken id, JObject owner)
+        {
+            if (id == null || !types.TryGetValue(id.Value<int>(), out var type)) return;
+            var token = owner.GetValue("Value", StringComparison.OrdinalIgnoreCase);
+            if (token != null && ((token.Type != JTokenType.Integer && token.Type != JTokenType.Float) ||
+                !StateMachineParameterDefinition.AcceptsValue(type, token.Value<double>())))
+                throw new InvalidOperationException($"Invalid {type} value for character parameter {id} at {token.Path}.");
         }
 
         public MobaStateBinding State(string path) => States.Find(x => x.Path == path);
@@ -69,7 +107,8 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             if (definition == null || Conditions == null || States == null || Casts == null ||
                 DefinitionId != definition.DefinitionId)
                 throw new InvalidOperationException("Character binding definition mismatch.");
-            var ids = new HashSet<int>(definition.Parameters.Select(x => x.Id));
+            MobaCharacterHfsmParameterService.ValidateParameterDeclarations(definition);
+            var parameters = definition.Parameters.ToDictionary(parameter => parameter.Id);
             DeathCasting?.Validate();
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var condition in Conditions)
@@ -78,7 +117,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                     MobaCharacterHfsmProfile.IsSupportedConditionKey(condition.Key))
                     throw new InvalidOperationException("Invalid or duplicate character condition binding.");
                 var count = 0;
-                condition.Expression?.Validate(ids, 0, ref count);
+                condition.Expression?.Validate(parameters, 0, ref count);
                 if (condition.Expression == null) throw new InvalidOperationException("Missing character condition expression.");
             }
             var paths = new HashSet<string>(StringComparer.Ordinal);
@@ -105,12 +144,19 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                     (cast.AimSource == "InputWithinStateCone" ?
                         cast.AimConeHalfAngleDegrees <= 0 || cast.AimConeHalfAngleDegrees > 90 : cast.AimConeHalfAngleDegrees != 0))
                     throw new InvalidOperationException("Invalid character cast binding.");
+                if ((cast.ActionRequestEvent != null || cast.ActionRequestPath != null) &&
+                    (string.IsNullOrWhiteSpace(cast.ActionRequestEvent) || string.IsNullOrWhiteSpace(cast.ActionRequestPath) ||
+                     !States.Exists(state => state.Path == cast.ActionRequestPath && state.CastContext != "None")))
+                    throw new InvalidOperationException("Timeline cast action requires an event and a cast state binding.");
                 var targets = new HashSet<int>();
                 foreach (var sample in cast.ParameterSnapshots)
-                    if (sample == null || (sample.SourceParameterId != 0 && !ids.Contains(sample.SourceParameterId)) ||
-                        float.IsNaN(sample.Value) || float.IsInfinity(sample.Value) || !ids.Contains(sample.TargetParameterId) ||
-                        !targets.Add(sample.TargetParameterId) ||
-                        !definition.Parameters.Exists(x => x.Id == sample.TargetParameterId && x.SupportedOperations.Contains((int)AbilityKit.Modifiers.ModifierOp.Override)))
+                    if (sample == null || !parameters.TryGetValue(sample.TargetParameterId, out var target) ||
+                        !targets.Add(sample.TargetParameterId) || !target.SupportedOperations.Contains((int)AbilityKit.Modifiers.ModifierOp.Override) ||
+                        float.IsNaN(sample.Value) || float.IsInfinity(sample.Value) ||
+                        (sample.SourceParameterId == 0
+                            ? !StateMachineParameterDefinition.AcceptsValue(target.Type, sample.Value)
+                            : !parameters.TryGetValue(sample.SourceParameterId, out var source) ||
+                                (target.Type != StateMachineParameterType.Float && target.Type != source.Type)))
                         throw new InvalidOperationException("Invalid cast parameter snapshot binding.");
             }
         }
@@ -148,7 +194,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
         public List<MobaConditionExpression> Any { get; set; }
         public MobaConditionExpression Not { get; set; }
 
-        internal void Validate(HashSet<int> parameters, int depth, ref int count)
+        internal void Validate(IReadOnlyDictionary<int, StateMachineParameterDefinition> parameters, int depth, ref int count)
         {
             if (depth > 8 || ++count > 64) throw new InvalidOperationException("Character condition exceeds bounds.");
             var kinds = (Fact != null ? 1 : 0) + (ParameterId != 0 ? 1 : 0) + (All != null ? 1 : 0) +
@@ -158,9 +204,10 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             if (Fact != null && Fact != "alive" && Fact != "dead" && Fact != "controlled" && Fact != "casting" &&
                 Fact != "basic.attack.cast" && Fact != "active.skill.cast" && Fact != "auxiliary.skill.cast" && Fact != "moving" && Fact != "idle")
                 throw new InvalidOperationException("Unknown character fact: " + Fact);
-            if (ParameterId != 0 && (!parameters.Contains(ParameterId) ||
-                (Comparison != "eq" && Comparison != "ne" && Comparison != "lt" && Comparison != "le" && Comparison != "gt" && Comparison != "ge")))
-                throw new InvalidOperationException("Invalid character parameter condition.");
+            if (ParameterId != 0 && (!parameters.TryGetValue(ParameterId, out var parameter) ||
+                !StateMachineParameterDefinition.AcceptsComparison(parameter.Type, Comparison) ||
+                !StateMachineParameterDefinition.AcceptsValue(parameter.Type, Value)))
+                throw new InvalidOperationException($"Invalid comparison or value for character parameter {ParameterId}.");
             if (All != null || Any != null)
             {
                 var children = All ?? Any;
@@ -223,6 +270,13 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int LevelSourceBuffId { get; set; }
         public string CastKind { get; set; } = "LoadoutSlot";
+        /// <summary>
+        /// 由时间轴发起的转换事件和必须当帧进入的状态路径；未配置时沿用隐式施法入口。
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string ActionRequestEvent { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string ActionRequestPath { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool RespectActionControl { get; set; }
         public string AimSource { get; set; } = "Input";

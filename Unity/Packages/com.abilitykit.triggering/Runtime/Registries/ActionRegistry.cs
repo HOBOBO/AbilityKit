@@ -3,6 +3,10 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Triggering.Registry
 {
+    /// <summary>
+    /// 按动作 ID 与准确的委托类型共同定位动作；同一 ID 可绑定多个签名。
+    /// 注册与读取不做并发同步，宿主负责装配时机。
+    /// </summary>
     public sealed class ActionRegistry
     {
         private readonly Dictionary<Key, Entry> _actions = new Dictionary<Key, Entry>();
@@ -12,6 +16,9 @@ namespace AbilityKit.Triggering.Registry
         /// </summary>
         public long RegistrationVersion { get; private set; }
 
+        /// <summary>
+        /// 组合动作 ID 与委托类型，避免不同签名覆盖彼此。
+        /// </summary>
         private readonly struct Key : IEquatable<Key>
         {
             public readonly int Id;
@@ -42,6 +49,9 @@ namespace AbilityKit.Triggering.Registry
             }
         }
 
+        /// <summary>
+        /// 保存一个动作委托与注册方声明的确定性。
+        /// </summary>
         private readonly struct Entry
         {
             public readonly Delegate Delegate;
@@ -54,6 +64,10 @@ namespace AbilityKit.Triggering.Registry
             }
         }
 
+        /// <summary>
+        /// 登记或覆盖指定 ID 和委托类型的绑定；不影响同 ID 的其他签名。
+        /// 确定性标志由注册方声明，本入口不验证委托行为。
+        /// </summary>
         public void Register<TDelegate>(ActionId id, TDelegate action, bool isDeterministic)
             where TDelegate : Delegate
         {
@@ -62,6 +76,9 @@ namespace AbilityKit.Triggering.Registry
             RegistrationVersion++;
         }
 
+        /// <summary>
+        /// 按精确的委托类型读取动作及其确定性声明；不进行委托类型转换。
+        /// </summary>
         public bool TryGet<TDelegate>(ActionId id, out TDelegate action, out bool isDeterministic)
             where TDelegate : Delegate
         {

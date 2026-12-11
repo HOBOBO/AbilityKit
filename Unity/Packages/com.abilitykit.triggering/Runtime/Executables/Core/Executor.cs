@@ -9,6 +9,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
     /// </summary>
     public static class ExecutableExecutor
     {
+        /// <summary>
+        /// 运行给定兼容节点并返回执行结果，使用调用方提供的动作上下文。
+        /// </summary>
         public static ExecutionResult Execute(ISimpleExecutable executable, ActionContext ctx)
         {
             if (executable == null)
@@ -57,6 +60,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             return ExecutionResult.Skipped("No matching branch");
         }
 
+        /// <summary>
+        /// 按输入顺序执行兼容节点并汇总结果。
+        /// </summary>
         public static ExecutionResult ExecuteAll(
             IEnumerable<ISimpleExecutable> executables,
             ActionContext ctx)

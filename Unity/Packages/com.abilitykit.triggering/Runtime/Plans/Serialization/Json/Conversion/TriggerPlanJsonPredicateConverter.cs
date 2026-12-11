@@ -6,7 +6,7 @@ using AbilityKit.Triggering.Runtime.Config;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// ? JSON ???????????????????????????
+    /// 将运行时 JSON 中的函数或布尔表达式条件转换为计划数据。
     /// </summary>
     internal static class TriggerPlanJsonPredicateConverter
     {

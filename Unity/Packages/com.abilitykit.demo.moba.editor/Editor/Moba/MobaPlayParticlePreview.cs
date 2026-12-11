@@ -1,4 +1,5 @@
 using AbilityKit.ActionEditorImpl;
+using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Flow;
 using AbilityKit.Game.Platform.Unity.Presentation;
 using ActionEditorExample;
@@ -34,9 +35,14 @@ namespace AbilityKit.Demo.Moba.Editor
         {
             _hasTemplate = false;
             if (clip.presentationTemplateId <= 0) return base.LoadPrefab();
-            // A positive editor-local identity represents the sampled model. Zero
-            // means no actor under the runtime attachment contract.
-            if (!CreateTemplateResolver().TryCreateRequest(clip.presentationTemplateId, "actioneditor.preview",
+            var resolver = CreateTemplateResolver();
+            var source = SourceTransform;
+            var origin = source != null ? source.position : Vector3.zero;
+            var forward = source != null ? Vector3.ProjectOnPlane(source.forward, Vector3.up).normalized : Vector3.forward;
+            if (forward == Vector3.zero) forward = Vector3.forward;
+            /* 预览模型的原点和朝向仅供本次采样使用，不读取或构造战斗实例。 */
+            resolver.SetCastFrame(1, new CastPresentationFrame(origin.x, origin.y, origin.z, forward.x, 0, forward.z));
+            if (!resolver.TryCreateRequest(clip.presentationTemplateId, "timeline:1:actioneditor.preview",
                     1, Mathf.RoundToInt(clip.GetLength() * 1000f), 0f, out _request))
             {
                 Debug.LogWarning($"ActionEditor: presentation template {clip.presentationTemplateId} could not be resolved.");
@@ -59,7 +65,9 @@ namespace AbilityKit.Demo.Moba.Editor
             _target = _request.Attachment.IsAttached
                 ? UnityPresentationTransformUtility.ResolveSocket(SourceTransform, _request.Attachment) : null;
             var position = _request.Position;
-            EffectObject.transform.SetPositionAndRotation(new Vector3(position.X, position.Y, position.Z), Quaternion.identity);
+            var rotation = _request.Rotation;
+            EffectObject.transform.SetPositionAndRotation(new Vector3(position.X, position.Y, position.Z),
+                new Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W));
             ApplyPlacement();
         }
 

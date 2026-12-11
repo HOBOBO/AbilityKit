@@ -1,0 +1,5 @@
+{
+  "name": "AbilityKit.Ability.Template.World.Samples",
+  "rootNamespace": "AbilityKit.Samples.Template.World",
+  "references": ["AbilityKit.Ability.Template", "AbilityKit.Ability.Template.World", "AbilityKit.World.DI"]
+}

@@ -4,8 +4,14 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Triggering.Blackboard
 {
+    /// <summary>
+    /// 按目标类型和权限校验动作输出，再访问底层黑板；不同于直接写入字典槽。
+    /// </summary>
     public static class BlackboardMutation
     {
+        /// <summary>
+        /// 按动作实参值类型分派写入，拒绝不能作为输出值的引用种类。
+        /// </summary>
         public static bool TrySetValue(
             IBlackboardResolver resolver,
             in BlackboardWriteTarget target,
@@ -31,6 +37,9 @@ namespace AbilityKit.Triggering.Blackboard
             }
         }
 
+        /// <summary>
+        /// 校验可写的布尔目标后写入，不把数值目标隐式转换为布尔目标。
+        /// </summary>
         public static bool TrySetBool(
             IBlackboardResolver resolver,
             in BlackboardWriteTarget target,
@@ -44,6 +53,9 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 校验可写的字符串目标后写入，不将非字符串格式化为文本。
+        /// </summary>
         public static bool TrySetString(
             IBlackboardResolver resolver,
             in BlackboardWriteTarget target,
@@ -57,6 +69,9 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 校验可写数值目标，将输入转换到目标声明类型；失败时返回诊断。
+        /// </summary>
         public static bool TrySetNumeric(
             IBlackboardResolver resolver,
             in BlackboardWriteTarget target,
@@ -108,6 +123,9 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 按目标读取当前数值并尝试写回加法结果；底层不提供并发原子性。
+        /// </summary>
         public static bool TryAddNumeric(
             IBlackboardResolver resolver,
             in BlackboardWriteTarget target,
@@ -181,10 +199,13 @@ namespace AbilityKit.Triggering.Blackboard
     }
 
     /// <summary>
-    /// Shared write-back entry point for action output parameters.
+    /// 为动作输出参数提供统一的黑板写回入口，复用声明、类型及权限检查。
     /// </summary>
     public static class TriggerActionOutput
     {
+        /// <summary>
+        /// 通过当前执行上下文的黑板解析器写入动作输出；不直接修改参数描述。
+        /// </summary>
         public static bool TryWrite<TCtx>(
             in ExecCtx<TCtx> ctx,
             in BlackboardWriteTarget target,
@@ -194,6 +215,9 @@ namespace AbilityKit.Triggering.Blackboard
             return BlackboardMutation.TrySetNumeric(ctx.Blackboards, in target, value, out error);
         }
 
+        /// <summary>
+        /// 通过当前执行上下文的黑板解析器写入动作输出；不直接修改参数描述。
+        /// </summary>
         public static bool TryWrite<TCtx>(
             in ExecCtx<TCtx> ctx,
             in BlackboardWriteTarget target,
@@ -203,6 +227,9 @@ namespace AbilityKit.Triggering.Blackboard
             return BlackboardMutation.TrySetBool(ctx.Blackboards, in target, value, out error);
         }
 
+        /// <summary>
+        /// 通过当前执行上下文的黑板解析器写入动作输出；不直接修改参数描述。
+        /// </summary>
         public static bool TryWrite<TCtx>(
             in ExecCtx<TCtx> ctx,
             in BlackboardWriteTarget target,

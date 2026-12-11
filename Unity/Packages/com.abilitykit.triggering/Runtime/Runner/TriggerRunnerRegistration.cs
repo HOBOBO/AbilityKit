@@ -3,6 +3,9 @@ using AbilityKit.Core.Eventing;
 
 namespace AbilityKit.Triggering.Runtime
 {
+    /// <summary>
+    /// 管理运行器注册句柄释放与条目状态的局部实现。
+    /// </summary>
     public sealed partial class TriggerRunner<TCtx>
     {
         /// <summary>

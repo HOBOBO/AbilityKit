@@ -4,6 +4,9 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Triggering.Blackboard
 {
+    /// <summary>
+    /// 捕获初始化模板的可比较副本，用于拒绝应用已过期的成员恢复方案。
+    /// </summary>
     internal sealed class BlackboardInitializationTemplateSnapshot
     {
         private readonly PlanSnapshot[] _plans;
@@ -23,6 +26,9 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 保存一个板模板的比较字段及键的有序快照。
+        /// </summary>
         private readonly struct PlanSnapshot
         {
             private readonly (int BoardId, string Name, string Scope, string OwnerId) _fields;
@@ -48,6 +54,9 @@ namespace AbilityKit.Triggering.Blackboard
             }
         }
 
+        /// <summary>
+        /// 保存一个键的比较字段，避免只检查模板对象身份。
+        /// </summary>
         private readonly struct KeySnapshot
         {
             private readonly bool _present;

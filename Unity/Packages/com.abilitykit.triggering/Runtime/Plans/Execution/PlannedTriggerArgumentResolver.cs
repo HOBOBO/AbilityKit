@@ -12,6 +12,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     internal static class PlannedTriggerArgumentResolver<TArgs, TCtx>
     {
+        /// <summary>
+        /// 执行时求值具名参数，再交给动作 Schema 解析；不把黑板写入目标误当成待读取的值。
+        /// </summary>
         public static NamedArgsDict ResolveNamedArgs(in TArgs args, in ActionCallPlan call, in ExecCtx<TCtx> ctx)
         {
             var arguments = call.Arguments;
@@ -24,6 +27,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             foreach (var pair in arguments.NamedArgs)
             {
                 var argument = pair.Value;
+                /*
+                 * 目标参数保留位置与类型供动作写入；只有值引用在调用前解析为快照式参数值。
+                 */
                 if (argument.Kind == ActionArgKind.BlackboardTarget)
                 {
                     resolvedArgs[pair.Key] = argument;
@@ -90,6 +96,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
                 $"Blackboard value was not found. boardId={valueRef.BoardId} keyId={valueRef.KeyId} argument='{argument.Name}'.");
         }
 
+        /// <summary>
+        /// 将单个位置参数封装为键为零的参数字典，供统一的动作委托使用。
+        /// </summary>
         public static NamedArgsDict CreatePositionalArgs(double v0)
         {
             return new NamedArgsDict(new Dictionary<string, ActionArgValue>
@@ -98,6 +107,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             });
         }
 
+        /// <summary>
+        /// 以键零和键一保留两个位置参数的原顺序。
+        /// </summary>
         public static NamedArgsDict CreatePositionalArgs(double v0, double v1)
         {
             return new NamedArgsDict(new Dictionary<string, ActionArgValue>
@@ -107,6 +119,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             });
         }
 
+        /// <summary>
+        /// 按当前载荷和上下文求值数值引用；无法解析时附带引用诊断抛出异常，不替换为零。
+        /// </summary>
         public static double ResolveNumeric(in TArgs args, in NumericValueRef valueRef, in ExecCtx<TCtx> ctx)
         {
             if (ActionSchemaRegistry.TryResolveNumericRef(in valueRef, in args, in ctx, out var value))
@@ -117,6 +132,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             throw new InvalidOperationException(FormatNumericResolveError(in valueRef, in ctx));
         }
 
+        /// <summary>
+        /// 仅为诊断补充函数名称；名称缺失时保留数字 ID。
+        /// </summary>
         public static string FormatFunctionId(in ExecCtx<TCtx> ctx, FunctionId id)
         {
             var names = ctx.IdNames;
@@ -128,6 +146,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             return id.Value.ToString();
         }
 
+        /// <summary>
+        /// 仅为诊断补充动作名称；不以该名称查找动作委托。
+        /// </summary>
         public static string FormatActionId(in ExecCtx<TCtx> ctx, ActionId id)
         {
             var names = ctx.IdNames;

@@ -11,6 +11,10 @@ namespace AbilityKit.Triggering.Runtime
     {
         private void Dispatch<TArgs>(EventKey<TArgs> key, in TArgs args, ExecutionControl control, TriggerRunnerEntryList<TArgs, TCtx> registrations)
         {
+            /*
+             * 进入运行器时冻结本轮候选顺序；回调新增的注册只能被后续派发看到。
+             * 释放会立即改变条目的活动状态，因此尚未进入的候选仍可跳过。
+             */
             var candidates = registrations.Capture();
             if (candidates.Length == 0) return;
 
@@ -30,6 +34,9 @@ namespace AbilityKit.Triggering.Runtime
                     var entry = candidates[index];
                     if (!entry.IsActive) continue;
 
+                    /*
+                     * 动作拒绝只属于上一个候选；清除它不能重置本轮已有的传播控制。
+                     */
                     control.ClearActionRejection();
 
                     if (TryHandlePriorityBlock(key, in args, entry, control, in execCtx, in traceScope))

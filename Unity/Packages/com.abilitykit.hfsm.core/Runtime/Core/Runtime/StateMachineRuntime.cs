@@ -194,6 +194,48 @@ namespace AbilityKit.HFSM.Runtime
             }
         }
 
+        /// <summary>
+        /// 仅在当前活动路径有符合条件且可立即进入指定叶状态的转换时执行，不创建延后请求。
+        /// </summary>
+        public bool TryTriggerImmediate(string triggerId, string targetPath, int frame, Fixed64 time)
+        {
+            EnsureOperational();
+            if (string.IsNullOrWhiteSpace(triggerId) || string.IsNullOrWhiteSpace(targetPath) ||
+                frame < _currentFrame || time.RawValue < _currentTimeRaw) return false;
+            var context = new TickContext(frame, time, Fixed64.Zero);
+            try
+            {
+                var machine = _root;
+                var parentPath = string.Empty;
+                while (machine != null)
+                {
+                    if (!string.IsNullOrEmpty(machine.PendingTransitionId)) return false;
+                    var state = machine.StatesById[machine.ActiveStateId];
+                    var transition = SelectTransition(machine, state, triggerId, false, in context);
+                    if (transition != null)
+                    {
+                        var target = transition.Definition.ToStateId;
+                        if (transition.Definition.ExitMachine || parentPath + machine.Id + "/" + target != targetPath ||
+                            !machine.StatesById.TryGetValue(target, out var destination) ||
+                            destination.ChildMachine != null || destination.Definition.IsGhostState ||
+                            state.ChildMachine != null || (state.Definition.RequiresExitApproval &&
+                                !state.Behavior.CanExit(_owner, in context))) return false;
+                        PerformTransition(machine, state, transition, triggerId, in context);
+                        return true;
+                    }
+
+                    parentPath += machine.Id + "/" + state.Id + "/";
+                    machine = state.ChildMachine;
+                }
+                return false;
+            }
+            catch
+            {
+                Fault(in context);
+                throw;
+            }
+        }
+
         public void Shutdown()
         {
             EnsureOperational();

@@ -9,6 +9,15 @@ using AbilityKit.Protocol.Moba;
 namespace AbilityKit.Game.Flow
 {
     /// <summary>
+    /// 候选可选的恢复阶段诊断；只统计本线程，不参与恢复资格、快照或重演。
+    /// </summary>
+    internal interface ILocalStateSyncRestoreDiagnostics
+    {
+        bool MeasureRestore { get; set; }
+        (long WorldCreate, long Assemble, long Import, long AllocatedBytes)? RestoreTiming { get; }
+    }
+
+    /// <summary>
     /// 离线施法的会话与角色生命周期；不从移动证明、事件水位或帧同步标识推导。
     /// </summary>
     internal readonly struct LocalStateSyncCastScope
@@ -267,6 +276,7 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal bool MeasureRecovery { get; set; }
         internal (long Restore, long Replay, int ReplayTicks, long Publish, long Create, long Release)? LastRecoveryTiming { get; private set; }
+        internal (long WorldCreate, long Assemble, long Import, long AllocatedBytes)? LastRestoreTiming { get; private set; }
         /// <summary>
         /// 每个重演 Tick 的完整命令和观测；Input 保留该 Tick 首条序号的旧诊断投影，数量以 Commands 为准。
         /// </summary>
@@ -442,6 +452,7 @@ namespace AbilityKit.Game.Flow
             LastCandidateFailure = null;
             LastRecoveryFailure = LocalStateSyncCastRecoveryFailure.None;
             LastRecoveryTiming = null;
+            LastRestoreTiming = null;
             LastInputRejection = null;
             LastReplay = Array.Empty<(int, long?, TObservation, string, IReadOnlyList<LocalStateSyncTickCommand>)>();
             var retired = keepPrevious || Suspend();
@@ -484,6 +495,7 @@ namespace AbilityKit.Game.Flow
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                 var createEnd = measure ? Stopwatch.GetTimestamp() : 0;
                 phase = LocalStateSyncCastRecoveryFailure.CandidateRestore;
+                if (candidate is ILocalStateSyncRestoreDiagnostics diagnostics) diagnostics.MeasureRestore = measure;
                 candidate.Restore(anchor.State);
                 var replayStart = measure ? Stopwatch.GetTimestamp() : 0;
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
@@ -527,6 +539,7 @@ namespace AbilityKit.Game.Flow
                 _hasPublishedRemoteDirection = remoteCovered;
                 LastReplay = steps;
                 var releaseStart = measure ? Stopwatch.GetTimestamp() : 0;
+                if (measure && next is ILocalStateSyncRestoreDiagnostics restored) LastRestoreTiming = restored.RestoreTiming;
                 if (measure) LastRecoveryTiming = (replayStart - restoreStart, publishStart - replayStart, replayTicks,
                     releaseStart - publishStart, createEnd - restoreStart, 0);
                 var released = TryRelease(previous);

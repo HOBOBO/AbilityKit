@@ -6,6 +6,26 @@
       "active": true,
       "tracks": [
         {
+          "actionClips": [
+            {
+              "startTime": 0.0,
+              "length": 1.0,
+              "name": "\u8bf7\u6c42\u65bd\u6cd5\u52a8\u4f5c",
+              "$type": "AbilityKit.ActionEditorImpl.RequestCastAction"
+            }
+          ],
+          "name": "HFSM \u00b7 \u8bf7\u6c42\u65bd\u6cd5\u52a8\u4f5c",
+          "active": true,
+          "isLocked": false,
+          "color": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          },
+          "$type": "AbilityKit.ActionEditorImpl.SignalTrack"
+        },
+        {
           "name": "ExistingSkillEffects",
           "active": true,
           "actionClips": [

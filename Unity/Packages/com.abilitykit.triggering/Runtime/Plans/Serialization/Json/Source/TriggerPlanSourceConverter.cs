@@ -24,6 +24,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         private readonly TriggerPlanSourceParser _sourceParser = new TriggerPlanSourceParser();
         private readonly TriggerPlanSourceTriggerShape _triggerShape = new TriggerPlanSourceTriggerShape();
 
+        /// <summary>
+        /// 初始化源文档转换所需的解析状态与配置映射。
+        /// </summary>
         public TriggerPlanSourceConverter()
         {
             _actionWriter = new TriggerPlanSourceActionWriter(_strings);
@@ -31,7 +34,8 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             _executionNodeWriter = new TriggerPlanSourceExecutionNodeWriter(_conditionWriter, _actionWriter, _behaviorResolver, _executionNodeOptionWriter, _executionNodeShape);
         }
         /// <summary>
-        /// 灏嗘簮鏍煎紡 JSON 瀛楃涓茶浆鎹负杩愯鏃舵牸寮?JSON 瀛楃涓?        /// </summary>
+        /// 将源格式规则文本转换为运行时 JSON；没有输入时返回空规则文档。
+        /// </summary>
         public string ConvertSourceToRuntimeJson(string sourceJson)
         {
             if (string.IsNullOrEmpty(sourceJson))

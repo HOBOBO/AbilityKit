@@ -38,12 +38,27 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public sealed class NullValidator<TCtx> : ITriggerValidator<TCtx>
     {
+        /// <summary>
+        /// 复用不产生诊断的空校验器。
+        /// </summary>
         public static readonly NullValidator<TCtx> Instance = new NullValidator<TCtx>();
 
+        /// <summary>
+        /// 标明该校验器是空实现，用于校验链的诊断显示。
+        /// </summary>
         public string Name => "空校验器";
+        /// <summary>
+        /// 空校验器参与组合排序时使用的顺序键。
+        /// </summary>
         public int Priority => int.MaxValue;
+        /// <summary>
+        /// 空校验器不构成需要停止后续校验的关键检查。
+        /// </summary>
         public bool IsCritical => false;
 
+        /// <summary>
+        /// 忽略输入并返回无诊断的成功结果。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
             => ValidationResult.Success;
 

@@ -165,8 +165,11 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             Slot(FirstSlot), Slot(SecondSlot));
         using var candidate = new LocalStateSyncBattleCastWorld(in scope, Delta,
             () => BattleWorld.Build("network-value-candidate", includeOpponent: true,
-                networkRecipeSpeed: speed, networkRecipeLifetime: lifetime), projectileMask: settings.Mask);
+                networkRecipeSpeed: speed, networkRecipeLifetime: lifetime), projectileMask: settings.Mask) { MeasureRestore = true };
         candidate.Restore(new LocalStateSyncBattleCastCut(anchorTick, import, economy, projectile: decoded.Flight, roster: decoded));
+        var phases = candidate.RestoreTiming!.Value;
+        Assert.True(phases.WorldCreate > 0 && phases.Assemble >= 0 && phases.Import > 0);
+        Assert.True(phases.AllocatedBytes > 0);
         var replica = Assert.IsType<EntitasWorld>(candidate.ProjectionWorld);
         for (var tick = anchorTick + 1; tick <= anchorTick + 32; tick++)
         {

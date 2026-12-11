@@ -25,7 +25,13 @@ namespace AbilityKit.Triggering.Runtime.Context
     /// </summary>
     public interface ITriggerActionExecutionScopeObserver
     {
+        /// <summary>
+        /// 报告已经开始动作作用域，并标记动作在计划中的索引和身份。
+        /// </summary>
         void EnterActionExecution(int actionIndex, long actionId);
+        /// <summary>
+        /// 在离开动作作用域时报告是否正常完成，用于成对关闭观察状态。
+        /// </summary>
         void ExitActionExecution(int actionIndex, long actionId, bool succeeded);
     }
 
@@ -36,22 +42,34 @@ namespace AbilityKit.Triggering.Runtime.Context
     {
         private readonly Dictionary<Type, object> _services = new();
 
+        /// <summary>
+        /// 按服务类型登记或覆盖实例，保存引用而不是创建副本。
+        /// </summary>
         protected void Register<TService>(TService instance) where TService : class
         {
             _services[typeof(TService)] = instance;
         }
 
+        /// <summary>
+        /// 按服务类型登记或覆盖实例，保存引用而不是创建副本。
+        /// </summary>
         protected void Register(Type serviceType, object instance)
         {
             _services[serviceType] = instance;
         }
 
+        /// <summary>
+        /// 按请求类型查找已登记服务；无对应登记时返回空引用。
+        /// </summary>
         public virtual object GetService(Type serviceType)
         {
             if (serviceType == null) throw new ArgumentNullException(nameof(serviceType));
             return _services.TryGetValue(serviceType, out var service) ? service : null;
         }
 
+        /// <summary>
+        /// 按请求类型查找已登记服务；无对应登记时返回空引用。
+        /// </summary>
         public T GetService<T>() where T : class
         {
             return (T)GetService(typeof(T));

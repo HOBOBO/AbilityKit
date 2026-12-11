@@ -9,10 +9,22 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     public interface ITriggerPlanExecutable
     {
+        /// <summary>
+        /// 节点的可读名称，用于诊断，不作为持久化标识。
+        /// </summary>
         string Name { get; }
+        /// <summary>
+        /// 节点类别，供识别执行结构和静态校验。
+        /// </summary>
         ETriggerPlanExecutableKind Kind { get; }
+        /// <summary>
+        /// 被随机父节点选择时使用的相对权重。
+        /// </summary>
         float Weight { get; }
 
+        /// <summary>
+        /// 执行节点并返回成功、跳过或失败；节点失败不撤销已经发生的副作用。
+        /// </summary>
         TriggerPlanExecutionResult Execute<TCtx>(object args, in ExecCtx<TCtx> ctx)
             where TCtx : class;
     }

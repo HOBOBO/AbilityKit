@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
 using Newtonsoft.Json.Linq;
 using Sirenix.Utilities.Editor;
@@ -23,21 +24,37 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private bool _showTimelineFields;
         private bool _showTriggerFields;
         private Dictionary<int, (string Name, string Path)> _stageTriggerSources;
+        [NonSerialized] private string _inspectedLogicJson;
+        [NonSerialized] private SkillTimelinePhaseDTO _inspectedLogicTimeline;
+
+        private void ReadInspectedLogic(TextAsset logic)
+        {
+            var json = logic.text;
+            if (string.Equals(_inspectedLogicJson, json, StringComparison.Ordinal)) return;
+            _inspectedLogicJson = json;
+            try { _inspectedLogicTimeline = MobaActionTimelineCompiler.CompileLogicPhase(json); }
+            catch (Exception) { _inspectedLogicTimeline = null; }
+        }
 
         private void DrawInspector()
         {
             if (_inspector == null) return;
+            SelectedStagePreview.Suspend();
             _inspector.Clear();
+            _stageDetailSummary = null;
             _stageTriggerSources = null;
             var stage = _selected;
             if (stage == null)
             {
-                _inspector.Add(LabelText("选择一个阶段查看参数。"));
+                _inspector.Add(Heading("阶段检视", 14));
+                _inspector.Add(new HelpBox("从中栏选择一个阶段，查看配置与编辑入口。", HelpBoxMessageType.Info));
                 return;
             }
 
-            _inspector.Add(LabelText(MobaExplainSkillFlowSection.PhaseLabel(stage.Phase.PhaseType), bold: true));
-            _inspector.Add(LabelText(string.IsNullOrWhiteSpace(stage.Phase.PhaseId) ? "无稳定阶段 ID（旧配置）" : stage.Phase.PhaseId));
+            _inspector.scrollOffset = Vector2.zero;
+            _inspector.Add(Heading($"{_selectedStageNumber}  {MobaExplainSkillFlowSection.PhaseLabel(stage.Phase.PhaseType)}", 14));
+            _stageDetailSummary = LabelText(ReadStageSummary(stage));
+            _inspector.Add(_stageDetailSummary);
             var controls = Row();
             AddStageButton(controls, "前移", stage.CanMove(-1), () => { if (stage.Move(_asset, -1)) Rebuild(); });
             AddStageButton(controls, "后移", stage.CanMove(1), () => { if (stage.Move(_asset, 1)) Rebuild(); });
@@ -48,7 +65,22 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     stage.Remove(_asset)) SelectNewPhase(null);
             });
             _inspector.Add(controls);
+            var externalTimeline = stage.Phase is SkillTimelinePhaseDef && TimelineIsExternal(StageBinding(stage));
+            if (externalTimeline)
+            {
+                var preview = Panel(inset: true);
+                preview.name = "skillflow-actioneditor-preview";
+                _inspector.Add(preview);
+                DrawBoundStageTimeline(preview, stage);
+            }
             _inspector.Add(new IMGUIContainer(DrawStageFields));
+            if (!externalTimeline && stage.Phase is SkillTimelinePhaseDef timeline)
+                _inspector.Add(new IMGUIContainer(() => DrawTimelineHfsmRequests(timeline.Timeline, "当前内联打点")));
+            var identity = new Foldout { text = "诊断标识", value = false };
+            identity.Add(new TextField { isReadOnly = true, value = stage.Phase.PhaseId ?? string.Empty,
+                label = "阶段 ID", tooltip = "供诊断、回放与深链定位。" });
+            if (string.IsNullOrWhiteSpace(stage.Phase.PhaseId)) identity.Add(LabelText("旧配置没有稳定阶段 ID。"));
+            _inspector.Add(identity);
         }
 
         private void AddStageButton(VisualElement controls, string label, bool available, Action action)
@@ -137,7 +169,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private static bool TimelineIsExternal(SerializedProperty binding) => binding != null &&
             (binding.objectReferenceValue != null || binding.objectReferenceInstanceIDValue != 0);
 
-        internal static string TimelineMode(SerializedProperty binding) => !TimelineIsExternal(binding) ? "内联编辑" :
+        internal static string TimelineMode(SerializedProperty binding) => !TimelineIsExternal(binding) ? "旧版内联" :
             binding.objectReferenceValue == null ? "逻辑导出丢失" : "ActionEditor 绑定";
 
         private void DrawLogicBinding(SkillTimelinePhaseDef timeline, SerializedProperty binding)
@@ -153,20 +185,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     SirenixEditorGUI.MessageBox("当前绑定不是逻辑导出。", MessageType.Warning);
                 else
                 {
-                    var source = MobaSkillFlowTimelineBinding.PairedPath(path, ".json");
-                    if (!File.Exists(Absolute(source))) EditorGUILayout.HelpBox("已绑定逻辑导出，但找不到 ActionEditor 源。", MessageType.Warning);
-                    else if (GUILayout.Button("在 ActionEditor 编辑时长和打点")) OpenTimelineSource(source);
+                    var source = MobaSkillFlowTimelineBinding.SourcePathForLogic(path);
+                    if (source == null || !File.Exists(Absolute(source))) EditorGUILayout.HelpBox("已绑定逻辑导出，但找不到 ActionEditor 源。", MessageType.Warning);
+                    else if (GUILayout.Button("在 ActionEditor 编辑时长和打点")) OpenBoundTimeline(_selected, source, full: true);
                 }
-                if (GUILayout.Button("解除绑定…") && EditorUtility.DisplayDialog("解除时间轴绑定",
-                        "该阶段将恢复使用内联时长和打点。不会删除文件或发布。", "解除绑定", "取消"))
-                    binding.objectReferenceValue = null;
             }
-            else SirenixEditorGUI.MessageBox("时长和打点在此面板编辑。确认绑定后才改用 ActionEditor 的逻辑导出。", MessageType.Info);
+            else SirenixEditorGUI.MessageBox("旧版内联时间轴。推荐保留原打点迁移到 ActionEditor，再从那里编辑。", MessageType.Info);
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button("选择已有时间轴…")) Run(() => ChooseTimeline(timeline, GUILayoutUtility.GetLastRect()));
-                if (GUILayout.Button("新建时间轴…")) Run(() => CreateTimeline(timeline));
+                if (!TimelineIsExternal(binding) && GUILayout.Button("迁移到 ActionEditor…")) Run(() => ConvertInlineTimeline(_selected));
             }
             if (!_timelineCandidates.TryGetValue(timeline, out var candidate)) return;
             EditorGUILayout.HelpBox("待绑定：" + candidate.Substring(MobaSkillFlowTimelineBinding.Folder.Length + 1) +
@@ -193,12 +222,23 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             })).Show(anchor);
         }
 
-        private void CreateTimeline(SkillTimelinePhaseDef timeline)
+        private void ConvertInlineTimeline(MobaSkillFlowStructure stage)
         {
-            if (!EditorUtility.DisplayDialog("新建时间轴", "创建没有打点的 ActionEditor 草稿；不会复制内联事件或绑定本阶段。",
-                    "创建并打开", "取消")) return;
-            var source = MobaSkillFlowTimelineBinding.CreateDraft(_flowId, timeline.Timeline?.DurationMs ?? 0);
-            _timelineCandidates[timeline] = source;
+            RequireEdit();
+            if (!(stage?.Phase is SkillTimelinePhaseDef timeline) || !ReferenceEquals(stage, _selected) &&
+                !ReferenceEquals(stage, _mainTimelineStage)) return;
+            _serialized.UpdateIfRequiredOrScript();
+            var phase = _serialized.FindProperty(stage.Path);
+            if (InlineTimelineProperty(phase) == null || !ReferenceEquals(phase.managedReferenceValue, timeline)) return;
+            if (!EditorUtility.DisplayDialog("迁移到 ActionEditor", "复制现有时长和打点，校验双通道导出后绑定本阶段。" +
+                    "前摇、恢复段等阶段策略保留在 SkillFlow；不会自动保存或发布 Flow。",
+                    "迁移并打开", "取消")) return;
+            var (source, logic) = MobaSkillFlowTimelineBinding.CreateBoundTimeline(_flowId, timeline.Timeline);
+            if (!MobaSkillFlowTimelineBinding.ApplyBinding(_serialized, stage.Path, timeline, logic))
+                throw new InvalidOperationException("阶段位置已改变；已生成时间轴，请重新选择阶段绑定。");
+            _timelineCandidates.Remove(timeline);
+            Rebuild();
+            SetMessage("已等价迁移并绑定 ActionEditor 时间轴；Flow 尚未保存或发布。");
             OpenTimelineSource(source);
         }
 
@@ -223,6 +263,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (MobaSkillFlowTimelineBinding.ApplyBinding(_serialized, stagePath, timeline, logic) || timeline.MobaLogicTimeline == logic)
             {
                 _timelineCandidates.Remove(timeline);
+                rootVisualElement.schedule.Execute(Rebuild);
                 SetMessage("逻辑导出已绑定到当前阶段；请保存并发布 Flow。");
             }
             else throw new InvalidOperationException("阶段位置已变更，请重新选择阶段并确认。");
@@ -283,8 +324,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Label(row.Title, EditorStyles.wordWrappedMiniLabel);
-                    if (row.Source != null && GUILayout.Button("打开源", GUILayout.ExpandWidth(false)))
-                        MobaExplainWorkbenchTools.Navigate(MobaExplainWorkbenchTools.Route("asset", row.Source));
+                    if (row.Source != null && GUILayout.Button("编辑规则", GUILayout.ExpandWidth(false)))
+                        MobaExplainWorkbenchTools.EditTrigger(id);
                     else if (row.Source == null && row.Rule != null && GUILayout.Button("查看规则", GUILayout.ExpandWidth(false)))
                         MobaExplainWorkbenchTools.Navigate(NavigationTarget.OpenFile(row.Rule));
                 }
@@ -324,27 +365,33 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             {
                 var owner = _selected;
                 var path = field.propertyPath;
-                var sources = StageTriggerSources();
-                var entries = _content.Rows(Triggers)
-                    .Select(row => (Id: PublishedTriggerId(row), Row: row)).Where(entry => entry.Id > 0).OrderBy(entry => entry.Id)
-                    .Select(entry => new MobaBattleScenarioConfigEntry(entry.Id,
-                        sources.TryGetValue(entry.Id, out var source) && !string.IsNullOrWhiteSpace(source.Name)
-                            ? source.Name : entry.Row.Value<string>("Name") ?? entry.Row.Value<string>("name"),
-                        MobaBattleScenarioConfigKind.Effect, "已发布 Trigger")).ToArray();
-                new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择 Trigger", entries, entry => Run(() =>
+                ShowPublishedTriggerPicker(GUILayoutUtility.GetLastRect(), id =>
                 {
                     if (!CanEdit || owner != _selected || _serialized == null) return;
                     _serialized.UpdateIfRequiredOrScript();
                     var list = _serialized.FindProperty(path);
                     if (list == null || !ReferenceEquals(_serialized.FindProperty(owner.Path)?.managedReferenceValue, owner.Phase)) return;
                     for (var index = 0; index < list.arraySize; index++)
-                        if (list.GetArrayElementAtIndex(index).intValue == entry.Id) return;
+                        if (list.GetArrayElementAtIndex(index).intValue == id) return;
                     var size = list.arraySize++;
-                    list.GetArrayElementAtIndex(size).intValue = entry.Id;
+                    list.GetArrayElementAtIndex(size).intValue = id;
                     _serialized.ApplyModifiedProperties();
                     UpdateStatus();
-                })).Show(GUILayoutUtility.GetLastRect());
+                });
             }
+        }
+
+        private void ShowPublishedTriggerPicker(Rect anchor, Action<int> select, Func<JObject, bool> include = null)
+        {
+            var sources = StageTriggerSources();
+            var entries = _content.Rows(Triggers).Where(row => include == null || include(row))
+                .Select(row => (Id: PublishedTriggerId(row), Row: row)).Where(entry => entry.Id > 0).OrderBy(entry => entry.Id)
+                .Select(entry => new MobaBattleScenarioConfigEntry(entry.Id,
+                    sources.TryGetValue(entry.Id, out var source) && !string.IsNullOrWhiteSpace(source.Name)
+                        ? source.Name : entry.Row.Value<string>("Name") ?? entry.Row.Value<string>("name"),
+                    MobaBattleScenarioConfigKind.Effect, "已发布 Trigger")).ToArray();
+            new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择 Trigger", entries,
+                entry => Run(() => select(entry.Id))).Show(anchor);
         }
     }
 }

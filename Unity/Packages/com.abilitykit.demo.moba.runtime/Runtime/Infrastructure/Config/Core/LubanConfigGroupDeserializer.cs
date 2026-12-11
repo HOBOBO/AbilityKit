@@ -1094,6 +1094,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 {
                     result.Add(new SkillTimelineEventDTO
                     {
+                        RequestCastAction = obj["RequestCastAction"]?.Value<bool>() ?? false,
                         AtMs = obj["AtMs"]?.Value<int>() ?? 0,
                         EffectId = obj["EffectId"]?.Value<int>() ?? 0,
                         ExecuteMode = obj["ExecuteMode"]?.Value<int>() ?? 0,

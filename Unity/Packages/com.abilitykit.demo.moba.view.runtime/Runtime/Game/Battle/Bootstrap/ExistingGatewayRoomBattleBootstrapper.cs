@@ -132,7 +132,9 @@ namespace AbilityKit.Game.Flow
                 true, _gatewayHost, _gatewayPort, _numericRoomId, _sessionToken,
                 _gatewayRegion, _gatewayServerId, false, false, _roomId,
                 gateway.CreateRoomOpCode, gateway.JoinRoomOpCode, _battleId, gateway.MaxPlayers,
-                battleTransport: gateway.BattleTransport);
+                battleTransport: gateway.BattleTransport,
+                useScopedStateSyncInput: gateway.UseScopedStateSyncInput,
+                useStateSyncSkillRecovery: gateway.UseStateSyncSkillRecovery);
             var syncOptions = new BattleStartPlanSyncOptions(
                 plan.Sync.SyncMode, plan.Sync.ViewEventSourceMode, plan.Sync.EnabledSnapshotRegistryIds);
             var createWorldOptions = new BattleStartPlanCreateWorldOptions(

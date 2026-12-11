@@ -23,11 +23,29 @@ namespace AbilityKit.Triggering.Runtime.Factory
     /// </summary>
     public interface IBehaviorFactory
     {
+        /// <summary>
+        /// 根据计划调度配置选择即时或可推进的行为实例。
+        /// </summary>
         ITriggerBehavior Create(ITriggerPlanConfig planConfig);
+        /// <summary>
+        /// 按兼容调度配置创建可推进实例；不启动计时。
+        /// </summary>
         ISchedulableBehavior CreateScheduled(ITriggerPlanConfig planConfig);
+        /// <summary>
+        /// 创建立即执行的计划行为，不创建调度条目。
+        /// </summary>
         ISimpleTriggerBehavior CreateSimple(ITriggerPlanConfig planConfig);
+        /// <summary>
+        /// 按条件配置类别构造条件行为，无条件时使用空实现。
+        /// </summary>
         IConditionalBehavior CreatePredicate(IPredicateConfig predicateConfig);
+        /// <summary>
+        /// 为单个调用配置构造动作行为，不调用委托。
+        /// </summary>
         IActionBehavior CreateAction(IActionCallConfig actionConfig);
+        /// <summary>
+        /// 将动作配置按原顺序转换为可执行行为列表。
+        /// </summary>
         List<ITriggerBehavior> CreateActions(IReadOnlyList<IActionCallConfig> actions);
     }
 
@@ -41,6 +59,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
         private readonly IConditionalBehaviorResolver _predicateResolver;
         private readonly ITriggerCueFactory _cueFactory;
 
+        /// <summary>
+        /// 装配兼容行为的值解析、委托登记及可选 Cue 构造服务。
+        /// </summary>
         public BehaviorFactory(
             IValueResolver valueResolver,
             IActionRegistry actionRegistry,
@@ -53,6 +74,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
             _cueFactory = cueFactory;
         }
 
+        /// <summary>
+        /// 根据调度是否为空选择即时或调度行为；不启动行为。
+        /// </summary>
         public ITriggerBehavior Create(ITriggerPlanConfig planConfig)
         {
             if (planConfig == null)
@@ -67,6 +91,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
             return CreateScheduled(planConfig);
         }
 
+        /// <summary>
+        /// 按兼容调度配置创建可推进实例；不启动计时。
+        /// </summary>
         public ISchedulableBehavior CreateScheduled(ITriggerPlanConfig planConfig)
         {
             var schedule = planConfig.Schedule;
@@ -78,11 +105,17 @@ namespace AbilityKit.Triggering.Runtime.Factory
             };
         }
 
+        /// <summary>
+        /// 创建立即执行的计划行为，不创建调度条目。
+        /// </summary>
         public ISimpleTriggerBehavior CreateSimple(ITriggerPlanConfig planConfig)
         {
             return new SimpleTriggerBehavior(planConfig, this, _valueResolver, _actionRegistry, _cueFactory);
         }
 
+        /// <summary>
+        /// 按条件配置类别构造条件行为，无条件时使用空实现。
+        /// </summary>
         public IConditionalBehavior CreatePredicate(IPredicateConfig predicateConfig)
         {
             if (predicateConfig == null || predicateConfig.IsEmpty)
@@ -97,6 +130,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
             };
         }
 
+        /// <summary>
+        /// 为单个调用配置构造动作行为，不调用委托。
+        /// </summary>
         public IActionBehavior CreateAction(IActionCallConfig actionConfig)
         {
             return new ActionBehavior(actionConfig, _valueResolver, _actionRegistry);
@@ -117,6 +153,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
             return new BlackboardPredicateBehavior(config, _valueResolver);
         }
 
+        /// <summary>
+        /// 将动作配置按原顺序转换为可执行行为列表。
+        /// </summary>
         public List<ITriggerBehavior> CreateActions(IReadOnlyList<IActionCallConfig> actions)
         {
             var behaviors = new List<ITriggerBehavior>(actions.Count);
@@ -133,6 +172,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
     /// </summary>
     public class ValueResolver : IValueResolver
     {
+        /// <summary>
+        /// 按来源类别读取常量、黑板、载荷或变量；不可解析的来源会报告异常。
+        /// </summary>
         public double Resolve(IValueRefConfig valueRef, IBehaviorContext context)
         {
             if (valueRef == null) throw new ArgumentNullException(nameof(valueRef));
@@ -218,6 +260,9 @@ namespace AbilityKit.Triggering.Runtime.Factory
     /// </summary>
     public interface IConditionalBehaviorResolver
     {
+        /// <summary>
+        /// 依据当前行为上下文解析配置引用，并返回给调用方。
+        /// </summary>
         IConditionalBehavior Resolve(IPredicateConfig config);
     }
 
@@ -226,8 +271,14 @@ namespace AbilityKit.Triggering.Runtime.Factory
     /// </summary>
     public interface ITriggerCueFactory
     {
+        /// <summary>
+        /// 将配置或规范化描述交给表现层构造 Cue，不执行动作。
+        /// </summary>
         ITriggerCue Create(in TriggerCueDescriptor descriptor);
 
+        /// <summary>
+        /// 将配置或规范化描述交给表现层构造 Cue，不执行动作。
+        /// </summary>
         ITriggerCue Create(ICueConfig cueConfig)
         {
             var descriptor = TriggerCueDescriptor.FromConfig(cueConfig);

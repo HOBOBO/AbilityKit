@@ -23,6 +23,7 @@
         "AbilityKit.Demo.Moba.Diagnostics.Core",
         "AbilityKit.Demo.Moba.Trace.Adapter",
         "AbilityKit.Demo.Moba.Share",
+        "AbilityKit.ThirdParty.Luban.Runtime",
         "AbilityKit.Attributes",
         "AbilityKit.Core",
         "AbilityKit.Continuous",

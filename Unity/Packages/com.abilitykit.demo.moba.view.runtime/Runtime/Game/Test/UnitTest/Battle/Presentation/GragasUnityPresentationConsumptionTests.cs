@@ -270,6 +270,40 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void E_timeline_requests_action_before_dash_and_cancel_stops_later_points(bool interrupt)
+        {
+            const int skill = 30050401;
+            using var harness = MobaSkillConfigTestHarness.CreateForSinglePlayer(new[] { skill },
+                worldId: "gragas_e_timeline_request", heroId: 3005, attributeTemplateId: 3005);
+            Assert.IsTrue(harness.Config.TryGetSkillFlow(skill, out var flow));
+            var timeline = flow.Phases.Single(phase => phase.Timeline != null).Timeline;
+            timeline.Events.Single(point => point.RequestCastAction).AtMs = 200;
+            timeline.Events.Single(point => point.EffectId == skill).AtMs = 600;
+            timeline.Events.Single(point => point.EffectId == 30050001).AtMs = 700;
+            harness.EnterGameAndWarmup();
+            var actor = harness.AssertPlayerActorBound();
+            harness.MoveScenarioActor(actor, new MobaAcceptanceVector3Expectation { x = 100, z = 100 });
+            harness.Tick(2);
+            var origin = harness.AssertActorEntity(actor).transform.Value.Position;
+            var hfsm = harness.AssertActorEntity(actor).characterHfsm.Runtime;
+            var coordinator = harness.World.Services.Resolve<SkillCastCoordinator>();
+            var cast = coordinator.TryCastBySlot(actor, 3, Vec3.Zero, Vec3.Right, 0);
+            Assert.IsTrue(cast.Success, cast.FailReason);
+            harness.Tick(2);
+            Assert.AreNotEqual(skill, hfsm.Action.SkillId, "不能从默认入口抢先播放动作。");
+            var untilAction = 25;
+            while (hfsm.Action.SkillId != skill && untilAction-- > 0) harness.Tick(1);
+            Assert.AreEqual(skill, hfsm.Action.SkillId);
+            Assert.AreEqual(origin, harness.AssertActorEntity(actor).transform.Value.Position,
+                "确认动作请求不应提前消费位移打点。");
+            if (interrupt) coordinator.CancelBySkillId(actor, skill);
+            harness.Tick(75);
+            var end = harness.AssertActorEntity(actor).transform.Value.Position;
+            Assert.AreEqual(interrupt ? origin.X : origin.X + 6f, end.X, .05f);
+        }
+
         [UnityTest]
         public IEnumerator W_real_cast_plays_full_drink_clip_at_authored_speed_and_restores_idle()
         {

@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using AbilityKit.HFSM.Graph;
 using AbilityKit.HFSM.Graph.Conditions;
+using AbilityKit.HFSM.Definition;
 
 namespace AbilityKit.HFSM.Editor
 {
@@ -136,9 +137,9 @@ namespace AbilityKit.HFSM.Editor
             EditorGUI.BeginChangeCheck();
             switch (parameter.ParameterType)
             {
-                case ParameterValueType.Bool: boolValue = EditorGUILayout.Toggle("默认值", boolValue); break;
-                case ParameterValueType.Float: floatValue = EditorGUILayout.FloatField("默认值", floatValue); break;
-                case ParameterValueType.Int: intValue = EditorGUILayout.IntField("默认值", intValue); break;
+                case ParameterValueType.Bool: boolValue = DrawValueField("默认值", StateMachineParameterType.Bool, boolValue ? 1 : 0) == 1; break;
+                case ParameterValueType.Float: floatValue = (float)DrawValueField("默认值", StateMachineParameterType.Float, floatValue); break;
+                case ParameterValueType.Int: intValue = (int)DrawValueField("默认值", StateMachineParameterType.Int, intValue); break;
             }
             if (!EditorGUI.EndChangeCheck()) return;
             Undo.RecordObject(graph, "修改 HFSM 参数默认值");
@@ -146,6 +147,19 @@ namespace AbilityKit.HFSM.Editor
             parameter.DefaultFloatValue = floatValue;
             parameter.DefaultIntValue = intValue;
             EditorUtility.SetDirty(graph);
+        }
+
+        /// <summary>
+        /// 按参数值类型绘制共用字段；调用方负责验证赋值范围并保存到各自的资产。
+        /// </summary>
+        public static double DrawValueField(string label, StateMachineParameterType type, double value)
+        {
+            switch (type)
+            {
+                case StateMachineParameterType.Bool: return EditorGUILayout.Toggle(label, value == 1) ? 1 : 0;
+                case StateMachineParameterType.Int: return EditorGUILayout.IntField(label, (int)value);
+                default: return EditorGUILayout.FloatField(label, (float)value);
+            }
         }
 
         internal static string TypeLabel(ParameterValueType type) => (int)type >= 0 && (int)type < TypeLabels.Length

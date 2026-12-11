@@ -5,6 +5,9 @@ using Newtonsoft.Json.Linq;
 
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
+    /// <summary>
+    /// 识别和解析运行时或源格式文档，返回数据与诊断，不替换数据库。
+    /// </summary>
     internal sealed class TriggerPlanJsonParser
     {
         private readonly TriggerPlanSourceConverter _sourceConverter;

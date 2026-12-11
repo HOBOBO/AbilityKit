@@ -37,6 +37,7 @@ namespace AbilityKit.Game.Flow
     public sealed class BattlePresentationSessionContext
     {
         private int _retainCount;
+        private VfxDatabase _sessionVfx;
 
         public BattlePresentationSessionContext(BattleViewResourceProvider resources)
         {
@@ -46,8 +47,11 @@ namespace AbilityKit.Game.Flow
         public BattleViewResourceProvider Resources { get; }
 
         internal BattleViewResourceProvider CreateViewResources() =>
-            new BattleViewResourceProvider(Resources.Configs, Resources.VfxDb,
-                Resources.AssetLookup, Resources.ModelResolvers, Resources.DataSource);
+            new BattleViewResourceProvider(Resources.Configs, null,
+                Resources.AssetLookup, Resources.ModelResolvers, Resources.DataSource)
+            { LoadSessionVfx = GetSessionVfx };
+
+        internal VfxDatabase GetSessionVfx() => _sessionVfx ??= Resources.GetOrLoadVfxDb().CreateSessionCopy();
 
         internal void Retain()
         {

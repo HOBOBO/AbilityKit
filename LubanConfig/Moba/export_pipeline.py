@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from tag_excel import REFERENCE_TABLES as TAG_REFERENCE_TABLES
 from pipeline_rules import ExportContext, RulePipeline
-from publication import PublicationPlan, write_publication_preview
+from publication import PublicationPlan, workbook_impact, workbook_impact_inputs, write_publication_preview
 from relations import RelationGraph, relation_report
 from business.actors import ATTRIBUTE_KEYS, validate_attribute_types
 from business.skills import validate_skill_level_tables
@@ -403,6 +403,7 @@ def main():
 
 
 def run_pipeline(args, preview_path=None):
+    impact_inputs = workbook_impact_inputs(ROOT, PRODUCTION, RESOURCES, UNITY / "moba") if preview_path is not None else None
     rules = RulePipeline(PRODUCTION / "export_rules.json")
     tables = json.loads((PRODUCTION / "complex_columns.json").read_text(encoding="utf-8"))
     roots = json.loads(TABLE_ROOTS.read_text(encoding="utf-8")) if TABLE_ROOTS.exists() else {}
@@ -475,6 +476,13 @@ def run_pipeline(args, preview_path=None):
             except (OSError, ValueError) as error:
                 blockers.append(str(error))
         references = json.loads((STAGE / "reference-report.json").read_text(encoding="utf-8"))
+        triggers = json.loads((RESOURCES / AGGREGATE).read_text(encoding="utf-8-sig"))["Triggers"]
+        impact = workbook_impact(normalized_tables, references["edges"], triggers, UNITY / "moba", stable_action_id)
+        if workbook_impact_inputs(ROOT, PRODUCTION, RESOURCES, UNITY / "moba") == impact_inputs:
+            impact["inputs"] = impact_inputs
+            (preview_path.parent / "workbook-impact.json").write_text(json.dumps(impact, ensure_ascii=False), encoding="utf-8")
+        else:
+            blockers.append("生成报告期间输入发生变化，请重新运行只读预检。")
         plan.preview(preview_path, ROOT, normalized_tables, references["edges"], blockers)
         if blockers:
             raise ValueError("publication preview has blocking checks; see the preview page")

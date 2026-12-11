@@ -137,7 +137,11 @@ namespace AbilityKit.Demo.Moba.Services
             {
                 var execCtx = _contextFactory.Create(ctrl, collections);
                 var executionRoot = record.ExecutionRoot;
-                return _runner.Execute(record.Plan, executionRoot, executionRoot != null, args, in execCtx, ctrl, predicateMissIsSuccess);
+                var result = _runner.Execute(record.Plan, executionRoot, executionRoot != null, args, in execCtx, ctrl, predicateMissIsSuccess);
+#if UNITY_EDITOR
+                MobaLocalReloadObservation.TriggerEvaluated(_planDb, triggerId);
+#endif
+                return result;
             }
             catch (Exception ex)
             {

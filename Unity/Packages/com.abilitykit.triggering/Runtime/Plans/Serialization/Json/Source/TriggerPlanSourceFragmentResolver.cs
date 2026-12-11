@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Resolves source-format condition/action fragments and reference groups into normalized inline nodes.
+    /// 将源规则的条件、动作片段及引用组解析成内联节点描述。
     /// </summary>
     internal static class TriggerPlanSourceFragmentResolver
     {

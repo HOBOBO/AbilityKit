@@ -17,6 +17,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         /// <returns>合并后的触发器数据库</returns>
         TriggerPlanJsonDatabase LoadDirectory(string directory, string pattern = "*.json");
 
+        /// <summary>
+        /// 读取目录中匹配的文件并装配计划数据库；不替调用方注册触发器。
+        /// </summary>
         TriggerPlanJsonDatabase LoadDirectory(string directory, string pattern, TriggerPlanDirectoryLoadOptions options);
 
         /// <summary>
@@ -24,6 +27,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         /// </summary>
         TriggerPlanJsonDatabase LoadDirectories(IEnumerable<string> directories, string pattern = "*.json");
 
+        /// <summary>
+        /// 按调用方指定目录顺序读取并合并计划数据库。
+        /// </summary>
         TriggerPlanJsonDatabase LoadDirectories(IEnumerable<string> directories, string pattern, TriggerPlanDirectoryLoadOptions options);
 
         /// <summary>
@@ -35,6 +41,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         /// <returns>合并后的触发器数据库</returns>
         TriggerPlanJsonDatabase LoadWithManifest(string manifestPath, string moduleDirectory);
 
+        /// <summary>
+        /// 按清单选择模块文件与顺序，返回合并后的数据库。
+        /// </summary>
         TriggerPlanJsonDatabase LoadWithManifest(string manifestPath, string moduleDirectory, TriggerPlanDirectoryLoadOptions options);
     }
 

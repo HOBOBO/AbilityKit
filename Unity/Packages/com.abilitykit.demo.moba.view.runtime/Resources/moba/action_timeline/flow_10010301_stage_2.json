@@ -1,0 +1,32 @@
+{
+    "exportMobaRuntime":  true,
+    "groups":  [
+                   {
+                       "name":  "天崩地裂 · 第 2 段",
+                       "active":  true,
+                       "tracks":  [
+                                      {
+                                          "name":  "逻辑打点",
+                                          "active":  true,
+                                          "actionClips":  [
+                                                              {
+                                                                  "effectId":  10010311,
+                                                                  "eventTag":  "lp_skill_3_second",
+                                                                  "abortOnFailure":  false,
+                                                                  "startTime":  0,
+                                                                  "name":  "第 2 段打点",
+                                                                  "$type":  "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                                                              }
+                                                          ],
+                                          "$type":  "AbilityKit.ActionEditorImpl.SignalTrack"
+                                      }
+                                  ]
+                   }
+               ],
+    "length":  0.65,
+    "viewTimeMin":  0,
+    "viewTimeMax":  1,
+    "rangeMin":  0,
+    "rangeMax":  1,
+    "$type":  "AbilityKit.ActionEditorImpl.SkillAsset"
+}

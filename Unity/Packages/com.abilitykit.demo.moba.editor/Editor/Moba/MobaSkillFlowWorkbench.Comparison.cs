@@ -29,13 +29,23 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void ApplyComparisonVisibility()
         {
             if (_comparison == null) return;
+            var showMain = !_showComparison && !_preferFullPipeline && _mainTimelineStage != null;
             _comparison.style.display = _showComparison ? DisplayStyle.Flex : DisplayStyle.None;
-            _diagram.style.display = _inspector.style.display = _showComparison ? DisplayStyle.None : DisplayStyle.Flex;
+            _stageSplit.style.display = _showComparison || showMain ? DisplayStyle.None : DisplayStyle.Flex;
+            _mainTimeline.style.display = showMain ? DisplayStyle.Flex : DisplayStyle.None;
+            _mainTimelineTab.style.display = _mainTimelineStage == null ? DisplayStyle.None : DisplayStyle.Flex;
+            MobaExplainSkillFlowSection.SetSelected(_mainTimelineTab, showMain);
+            MobaExplainSkillFlowSection.SetSelected(_editTab, !_showComparison && !showMain);
+            MobaExplainSkillFlowSection.SetSelected(_comparisonTab, _showComparison);
+            UpdateStageNavigation();
+            if (showMain) DrawMainTimeline();
+            else if (_mainTimelineStage != null) _compositePreview.Suspend();
+            else _compositePreview.Dispose();
         }
 
         private void UpdateFlowProgress()
         {
-            if (_flowProgress == null) return;
+            if (_flowProgress == null || !_showComparison) return;
             var skill = Skill;
             var preCastId = skill?.Value<int>("PreCastFlowId") ?? 0;
             var castId = skill?.Value<int>("CastFlowId") ?? 0;
@@ -69,7 +79,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (validate) RequireEdit();
             _comparison.Clear();
             var actions = Row();
-            actions.Add(new Button(() => ShowComparison(false)) { text = "返回阶段编辑" });
             actions.Add(new Button(() => Run(() => { _content.Refresh(); DrawComparison(false); QueueFlowProgress(); })) { text = "刷新对比" });
             var validateButton = new Button(() => Run(() => DrawComparison(true))) { text = "校验当前技能的 Flow" };
             validateButton.SetEnabled(CanEdit && Skill != null);
@@ -86,10 +95,11 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 return;
             }
 
-            _comparison.Add(LabelText($"#{_skillId} {skill["Name"]} · 当前作者数据 ↔ 已发布 Unity Flow", bold: true));
-            _comparison.Add(LabelText(_asset == null ? "找不到 SkillFlowCO 编辑源。" : EditorUtility.IsDirty(_asset)
-                ? "SkillFlowCO 有未保存修改（可能包含其他技能）。"
-                : "SkillFlowCO 无未保存修改。"));
+            _comparison.Add(Heading("当前作者数据 ↔ 已发布 Unity Flow", 14));
+            var progress = Panel(inset: true);
+            progress.Add(_flowProgress);
+            if (DefaultFlow(skill) > 0) _comparison.Add(progress);
+            UpdateFlowProgress();
             _comparison.Add(new HelpBox("实演预览使用已发布 Flow 与配置，以及当前磁盘上的资源；不读取 Flow 草稿。发布仍需手动确认。",
                 HelpBoxMessageType.Info));
             if (validate) _comparison.Add(LabelText("定向校验使用当前 Flow 与已发布依赖，不替代发布前的全量源校验和运行时引用检查。"));
@@ -222,7 +232,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void JumpToDiagnostic(int flowId, string stagePath)
         {
-            ShowComparison(false);
+            _showComparison = false;
             _diagnosticStagePath = stagePath;
             SelectFlow(flowId);
         }

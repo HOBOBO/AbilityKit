@@ -12,7 +12,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     public static class ActionCallPlanFactory
     {
-        // ========== 基础创建方法 ==========
+        /*
+         * ========== 基础创建方法 ==========
+         */
 
         /// <summary>
         /// 创建无参数的动作调用（默认 Immediate）
@@ -46,7 +48,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             return ActionCallPlan.WithArgs(id, args);
         }
 
-        // ========== 扩展方法版本（更流畅的 API）==========
+        /*
+         * ========== 扩展方法版本（更流畅的 API）==========
+         */
 
         /// <summary>
         /// 创建无参数的动作调用
@@ -105,7 +109,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             });
         }
 
-        // ========== 调度模式工厂方法 ==========
+        /*
+         * ========== 调度模式工厂方法 ==========
+         */
 
         /// <summary>
         /// 创建立即执行的动作
@@ -164,7 +170,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
                 EActionExecutionPolicy.Immediate);
         }
 
-        // ========== 修改器工厂方法 ==========
+        /*
+         * ========== 修改器工厂方法 ==========
+         */
 
         /// <summary>
         /// 创建带执行策略的动作

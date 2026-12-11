@@ -100,6 +100,8 @@ namespace AbilityKit.Game.Flow
                     createRoomOpCode: RoomGatewayOpCodes.CreateRoom,
                     joinRoomOpCode: RoomGatewayOpCodes.JoinRoom,
                     maxPlayers: gateway != null ? gateway.MaxPlayers : 2,
+                    useScopedStateSyncInput: syncMode == BattleSyncMode.SnapshotAuthority && config.UseStateSyncSkillRecovery,
+                    useStateSyncSkillRecovery: syncMode == BattleSyncMode.SnapshotAuthority && config.UseStateSyncSkillRecovery,
                     battleTransport: gateway != null && hostMode == BattleHostMode.GatewayRemote && syncMode == BattleSyncMode.Lockstep
                         ? gateway.ResolveFrameTransport() : null)
                 .WithAutoFlow(autoConnect, autoCreateWorld, autoJoin, autoReady)

@@ -6,7 +6,7 @@ using AbilityKit.Triggering.Runtime.Config;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// ? JSON ??????????????????????????? Cue ???
+    /// 将运行时 JSON 的动作描述转换为动作调用计划，装配参数、调度与可选 Cue 描述。
     /// </summary>
     internal static class TriggerPlanJsonActionConverter
     {

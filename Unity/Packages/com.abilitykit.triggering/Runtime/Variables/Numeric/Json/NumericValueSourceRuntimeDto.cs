@@ -2,18 +2,42 @@ using System;
 
 namespace AbilityKit.Triggering.Variables.Numeric.Json
 {
+    /// <summary>
+    /// 数值来源的可序列化描述，不携带已绑定解析器。
+    /// </summary>
     [Serializable]
     public sealed class NumericValueSourceRuntimeDto
     {
+        /// <summary>
+        /// 读取时用于解释其他字段的来源类别文本。
+        /// </summary>
         public string Kind;
+        /// <summary>
+        /// 常量类别使用的数值字段。
+        /// </summary>
         public double ConstValue;
+        /// <summary>
+        /// 变量类别指定的数值域。
+        /// </summary>
         public string DomainId;
+        /// <summary>
+        /// 变量类别指定的域内键。
+        /// </summary>
         public string Key;
+        /// <summary>
+        /// 表达式类别携带的待求值原文。
+        /// </summary>
         public string Expr;
     }
 
+    /// <summary>
+    /// 在序列化描述和运行时值来源之间转换，不求值。
+    /// </summary>
     public static class NumericValueSourceRuntimeDtoBuilder
     {
+        /// <summary>
+        /// 按描述类别构造常量、变量或表达式来源；无法识别时返回 false。
+        /// </summary>
         public static bool TryBuild(NumericValueSourceRuntimeDto dto, out NumericValueSourceRuntime value)
         {
             value = default;
@@ -45,6 +69,9 @@ namespace AbilityKit.Triggering.Variables.Numeric.Json
             }
         }
 
+        /// <summary>
+        /// 将来源类别和相应数据写入新描述对象。
+        /// </summary>
         public static NumericValueSourceRuntimeDto ToDto(in NumericValueSourceRuntime value)
         {
             var dto = new NumericValueSourceRuntimeDto();

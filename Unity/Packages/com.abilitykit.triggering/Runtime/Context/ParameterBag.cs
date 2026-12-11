@@ -69,7 +69,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         /// </summary>
         public void Clear() => _values.Clear();
 
-        // ========== 类型专用方法（性能优化）==========
+        /*
+         * ========== 类型专用方法（性能优化）==========
+         */
 
         /// <summary>
         /// 设置数值参数（double 专用，避免装箱）

@@ -1,0 +1,19 @@
+{
+  "name": "com.abilitykit.ability.template.world",
+  "version": "0.1.0-preview.1",
+  "displayName": "AbilityKit Battle Template World Adapter",
+  "unity": "2022.3",
+  "description": "Optional World DI integration for the pure C# battle template.",
+  "author": { "name": "AbilityKit" },
+  "samples": [
+    {
+      "displayName": "Managed Battle Quickstart",
+      "description": "Create and advance two isolated battles under one world manager.",
+      "path": "Samples~/ManagedBattleQuickstart"
+    }
+  ],
+  "dependencies": {
+    "com.abilitykit.ability.template": "0.1.0-preview.1",
+    "com.abilitykit.world.di": "0.1.0"
+  }
+}

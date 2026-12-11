@@ -3,6 +3,10 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Triggering.Blackboard
 {
+    /// <summary>
+    /// 按类型分别存储黑板值，键声明与数据独立。直接读写不检查声明或权限；
+    /// 需要强制写入契约的调用方应走 BlackboardMutation 等校验入口。
+    /// </summary>
     public sealed class DictionaryBlackboard : IBlackboard, IBlackboardSchema, IBlackboardSnapshotParticipant
     {
         private readonly Dictionary<int, BlackboardKeySchema> _schema;
@@ -13,6 +17,9 @@ namespace AbilityKit.Triggering.Blackboard
         private readonly Dictionary<int, double> _doubles;
         private readonly Dictionary<int, string> _strings;
 
+        /// <summary>
+        /// 创建空黑板；容量用于预分配，不限制键数，负数无效。
+        /// </summary>
         public DictionaryBlackboard(int capacity = 16)
         {
             if (capacity < 0) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -24,6 +31,9 @@ namespace AbilityKit.Triggering.Blackboard
             _strings = new Dictionary<int, string>(capacity);
         }
 
+        /// <summary>
+        /// 新增或覆盖键声明，不会转换或清除已有值；零键和未知类型无效。
+        /// </summary>
         public void DefineKey(int keyId, BlackboardKeyType type, bool canRead = true, bool canWrite = true)
         {
             if (keyId == 0) throw new ArgumentOutOfRangeException(nameof(keyId));
@@ -31,41 +41,66 @@ namespace AbilityKit.Triggering.Blackboard
             _schema[keyId] = new BlackboardKeySchema(type, canRead, canWrite);
         }
 
+        /// <summary>
+        /// 查询独立的键声明；有存储值不意味着已经声明。
+        /// </summary>
         public bool TryGetKeySchema(int keyId, out BlackboardKeySchema schema)
         {
             return _schema.TryGetValue(keyId, out schema);
         }
 
+        /// <summary>
+        /// 只读取整数槽，不做跨类型转换。
+        /// </summary>
         public bool TryGetInt(int keyId, out int value)
         {
             return _ints.TryGetValue(keyId, out value);
         }
 
+        /// <summary>
+        /// 写入或覆盖整数槽，不改变键声明或其他类型槽。
+        /// </summary>
         public void SetInt(int keyId, int value)
         {
             _ints[keyId] = value;
         }
 
+        /// <summary>
+        /// 只读取布尔槽，不把数值解释为布尔值。
+        /// </summary>
         public bool TryGetBool(int keyId, out bool value)
         {
             return _bools.TryGetValue(keyId, out value);
         }
 
+        /// <summary>
+        /// 写入或覆盖布尔槽，不改变键声明或其他类型槽。
+        /// </summary>
         public void SetBool(int keyId, bool value)
         {
             _bools[keyId] = value;
         }
 
+        /// <summary>
+        /// 只读取单精度槽，不将其他槽中的数值缩窄。
+        /// </summary>
         public bool TryGetFloat(int keyId, out float value)
         {
             return _floats.TryGetValue(keyId, out value);
         }
 
+        /// <summary>
+        /// 写入或覆盖单精度槽，不改变键声明或其他类型槽。
+        /// </summary>
         public void SetFloat(int keyId, float value)
         {
             _floats[keyId] = value;
         }
 
+        /// <summary>
+        /// 依次查找双精度、单精度、整数和布尔槽；布尔值转换为一或零。
+        /// 所有槽均未命中时返回 false 并输出零。
+        /// </summary>
         public bool TryGetDouble(int keyId, out double value)
         {
             if (_doubles.TryGetValue(keyId, out value)) return true;
@@ -92,21 +127,33 @@ namespace AbilityKit.Triggering.Blackboard
             return false;
         }
 
+        /// <summary>
+        /// 写入或覆盖双精度槽，不清除低精度槽中的同键值。
+        /// </summary>
         public void SetDouble(int keyId, double value)
         {
             _doubles[keyId] = value;
         }
 
+        /// <summary>
+        /// 只读取字符串槽；存入的空引用也算命中。
+        /// </summary>
         public bool TryGetString(int keyId, out string value)
         {
             return _strings.TryGetValue(keyId, out value);
         }
 
+        /// <summary>
+        /// 写入或覆盖字符串槽；写入空引用不是移除键。
+        /// </summary>
         public void SetString(int keyId, string value)
         {
             _strings[keyId] = value;
         }
 
+        /// <summary>
+        /// 清空目标列表后复制整数槽，不保证排序；空目标不执行操作。
+        /// </summary>
         public void CopyIntsTo(List<KeyValuePair<int, int>> list)
         {
             if (list == null) return;
@@ -117,6 +164,9 @@ namespace AbilityKit.Triggering.Blackboard
             }
         }
 
+        /// <summary>
+        /// 清除各类型的值，但保留键声明与读写标志。
+        /// </summary>
         public void Clear()
         {
             _ints.Clear();
@@ -126,6 +176,10 @@ namespace AbilityKit.Triggering.Blackboard
             _strings.Clear();
         }
 
+        /// <summary>
+        /// 按键 ID 升序捕获声明中的键，未赋值键也保留条目。
+        /// 不读取未声明值，不使用数值读取的跨类型回退。
+        /// </summary>
         public bool TryCaptureSnapshot(int boardId, out BlackboardSnapshotBoard snapshot, out string error)
         {
             snapshot = new BlackboardSnapshotBoard { BoardId = boardId };
@@ -186,6 +240,9 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 只校验，不改写当前值；要求快照键与全部声明一一对应，且声明类型和值类型一致。
+        /// </summary>
         public bool ValidateSnapshot(BlackboardSnapshotBoard snapshot, out string error)
         {
             if (snapshot == null)
@@ -233,6 +290,10 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 先校验，再以快照替换所有值，保留已有声明。
+        /// 未赋值条目不会写入默认值；此前未声明的存储值也会被清除。
+        /// </summary>
         public bool TryRestoreSnapshot(BlackboardSnapshotBoard snapshot, out string error)
         {
             if (!ValidateSnapshot(snapshot, out error)) return false;

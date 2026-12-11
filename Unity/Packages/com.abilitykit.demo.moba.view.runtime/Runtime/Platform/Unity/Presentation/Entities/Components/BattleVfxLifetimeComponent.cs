@@ -1,3 +1,7 @@
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("AbilityKit.Demo.Moba.View.Runtime")]
+
 namespace AbilityKit.Game.Battle.Component
 {
     public sealed class BattleVfxLifetimeComponent
@@ -9,6 +13,7 @@ namespace AbilityKit.Game.Battle.Component
     public sealed class BattlePresentationLifetimeComponent
     {
         public AbilityKit.Game.Flow.PresentationRequest Request;
+        internal (int DurationMs, AbilityKit.Game.Flow.PresentationPlaybackSpec Playback)? CuePlaybackDefaults;
         public AbilityKit.Game.Flow.PresentationLifetimeState State = new AbilityKit.Game.Flow.PresentationLifetimeState();
 
         /// <summary>

@@ -72,10 +72,19 @@ namespace AbilityKit.Triggering.Payload
     /// <typeparam name="TField">字段类型</typeparam>
     public readonly struct PayloadField<TArgs, TField> where TArgs : struct
     {
+        /// <summary>
+        /// 用于选择访问器字段的数字标识。
+        /// </summary>
         public readonly int FieldId;
+        /// <summary>
+        /// 便于工具和诊断识别的字段名称。
+        /// </summary>
         public readonly string FieldName;
         private readonly Func<TArgs, TField> _getter;
 
+        /// <summary>
+        /// 把字段标识、名称和读取委托装配为描述。
+        /// </summary>
         public PayloadField(int fieldId, string fieldName, Func<TArgs, TField> getter)
         {
             FieldId = fieldId;
@@ -99,6 +108,9 @@ namespace AbilityKit.Triggering.Payload
             return new PayloadField<TArgs, TField>(-1, null, getter);
         }
 
+        /// <summary>
+        /// 使用绑定的读取委托提取该载荷中的字段值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public TField GetValue(TArgs args)
         {
@@ -139,8 +151,17 @@ namespace AbilityKit.Triggering.Payload
     /// <typeparam name="TArgs">Payload 类型</typeparam>
     public interface IPayloadAccessor<TArgs> where TArgs : struct
     {
+        /// <summary>
+        /// 尝试从载荷按字段标识读出整数。
+        /// </summary>
         bool TryGetInt(in TArgs args, int fieldId, out int value);
+        /// <summary>
+        /// 尝试从载荷按字段标识读出双精度数值。
+        /// </summary>
         bool TryGetDouble(in TArgs args, int fieldId, out double value);
+        /// <summary>
+        /// 尝试从载荷按字段标识读出布尔值。
+        /// </summary>
         bool TryGetBool(in TArgs args, int fieldId, out bool value);
     }
 
@@ -153,6 +174,9 @@ namespace AbilityKit.Triggering.Payload
         private readonly Func<TArgs, int, double> _doubleGetter;
         private readonly Func<TArgs, int, bool> _boolGetter;
 
+        /// <summary>
+        /// 用调用方提供的委托装配字段访问器。
+        /// </summary>
         public DelegatePayloadAccessor(
             Func<TArgs, int, int> intGetter = null,
             Func<TArgs, int, double> doubleGetter = null,
@@ -163,6 +187,9 @@ namespace AbilityKit.Triggering.Payload
             _boolGetter = boolGetter;
         }
 
+        /// <summary>
+        /// 尝试从载荷按字段标识读出整数。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetInt(in TArgs args, int fieldId, out int value)
         {
@@ -179,6 +206,9 @@ namespace AbilityKit.Triggering.Payload
             return false;
         }
 
+        /// <summary>
+        /// 尝试从载荷按字段标识读出双精度数值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetDouble(in TArgs args, int fieldId, out double value)
         {
@@ -195,6 +225,9 @@ namespace AbilityKit.Triggering.Payload
             return false;
         }
 
+        /// <summary>
+        /// 尝试从载荷按字段标识读出布尔值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetBool(in TArgs args, int fieldId, out bool value)
         {

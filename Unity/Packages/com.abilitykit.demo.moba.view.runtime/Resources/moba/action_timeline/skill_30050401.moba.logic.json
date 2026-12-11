@@ -12,7 +12,26 @@
             "tracks": [
                 {
                     "type": "AbilityKit.ActionEditorImpl.SignalTrack",
-                    "name": "CommitEffects",
+                    "name": "HFSM \u00b7 \u8bf7\u6c42\u65bd\u6cd5\u52a8\u4f5c",
+                    "active": true,
+                    "locked": false,
+                    "clips": [
+                        {
+                            "type": "AbilityKit.ActionEditorImpl.RequestCastAction",
+                            "runtimeType": "logic",
+                            "start": 0.0,
+                            "length": 0.0,
+                            "blendIn": 0.0,
+                            "blendOut": 0.0,
+                            "args": {
+
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "AbilityKit.ActionEditorImpl.SignalTrack",
+                    "name": "\u6548\u679c \u00b7 \u56de\u8840",
                     "active": true,
                     "locked": false,
                     "clips": [
@@ -28,11 +47,19 @@
                                 "eventTag": "gragas_30050401_30050001",
                                 "abortOnFailure": "false"
                             }
-                        },
+                        }
+                    ]
+                },
+                {
+                    "type": "AbilityKit.ActionEditorImpl.SignalTrack",
+                    "name": "\u6548\u679c \u00b7 \u51b2\u523a",
+                    "active": true,
+                    "locked": false,
+                    "clips": [
                         {
                             "type": "AbilityKit.ActionEditorImpl.ExecuteEffect",
                             "runtimeType": "logic",
-                            "start": 0.0,
+                            "start": 0.3,
                             "length": 0.0,
                             "blendIn": 0.0,
                             "blendOut": 0.0,

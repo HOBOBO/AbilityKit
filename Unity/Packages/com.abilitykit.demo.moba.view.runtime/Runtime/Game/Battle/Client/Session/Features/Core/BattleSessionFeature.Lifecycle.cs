@@ -79,6 +79,9 @@ namespace AbilityKit.Game.Flow
         {
             return new[]
             {
+#if UNITY_EDITOR
+                new AsyncSessionTeardownStep("editor config reload", CloseEditorConfigReload),
+#endif
                 new AsyncSessionTeardownStep("session startup", _startupTasks.BeginDetachAsync),
                 new AsyncSessionTeardownStep("replay control", WithdrawReplayControl),
                 new AsyncSessionTeardownStep(
@@ -120,6 +123,7 @@ namespace AbilityKit.Game.Flow
 
         private void ClearFeatureReferences()
         {
+            _stateSyncPredictionPresentation = null;
             _ctx = null;
             _flow = null;
             _phaseCtx = default;

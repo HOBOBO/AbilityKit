@@ -18,6 +18,7 @@ using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.EnvironmentModel;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.View.Config;
@@ -28,6 +29,8 @@ using AbilityKit.Network.Battle.Projection;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Scenario;
+using AbilityKit.Triggering.Runtime.Plan;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 
 namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 {
@@ -45,11 +48,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             internal readonly IReadOnlyList<(BattleDiagnosticDefinitionKind Kind, int Id)> CaseObjects;
             internal readonly string FlowRevision;
             internal readonly TestScenario Scenario;
+            internal readonly IReadOnlyCollection<int> HfsmRequestRules;
 
             internal Result(PreviewTimeline<BattlePresentationFrame> timeline, IReadOnlyList<string> inputRejections,
                 RollbackPreview rollback = null, BattleDiagnosticEventTrackSnapshot observations = null,
                 IReadOnlyList<(BattleDiagnosticDefinitionKind Kind, int Id)> caseObjects = null, string flowRevision = null,
-                TestScenario scenario = null)
+                TestScenario scenario = null, IReadOnlyCollection<int> hfsmRequestRules = null)
             {
                 Timeline = timeline;
                 InputRejections = inputRejections;
@@ -58,15 +62,21 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 CaseObjects = caseObjects ?? Array.Empty<(BattleDiagnosticDefinitionKind, int)>();
                 FlowRevision = flowRevision;
                 Scenario = scenario;
+                HfsmRequestRules = hfsmRequestRules ?? Array.Empty<int>();
             }
         }
 
-        internal static Result Capture(TestScenario scenario, MobaConfigDatabase configs, int focusedActiveSkillId = 0)
+        internal static Result Capture(TestScenario scenario, MobaConfigDatabase configs, int focusedActiveSkillId = 0,
+            ITextAssetLoader resourceLoader = null)
+            => CaptureLocal(scenario, configs, focusedActiveSkillId, resourceLoader: resourceLoader);
+
+        private static Result CaptureLocal(TestScenario scenario, MobaConfigDatabase configs, int focusedActiveSkillId,
+            BuffPreviewProbe buffPreview = null, ITextAssetLoader resourceLoader = null)
         {
             MobaBattleScenarioPlayback.Validate(scenario);
             var execution = scenario.ResolveExecution();
             var players = MobaBattleScenarioPlayback.BuildPlayerIds(scenario);
-            using var world = CreateWorld(scenario, configs, players, execution.TickRate);
+            using var world = CreateWorld(scenario, configs, players, execution.TickRate, resourceLoader);
             var flowRevision = focusedActiveSkillId > 0
                 ? MobaSkillFlowRevision.FromLoaded(world.Services.Resolve<MobaConfigDatabase>(), focusedActiveSkillId)
                 : null;
@@ -83,6 +93,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             var delta = 1f / execution.TickRate;
             var frame = 0;
             var budget = ToFrames(execution.MaxDurationMs) + 1;
+            buffPreview?.Bind(world.Services.Resolve<MobaBuffService>(), registry, actorIds);
             CaptureFrame();
             var schedule = MobaBattleScenarioFrameInputs.CompileTimeline(scenario, out var scheduled);
             foreach (var pair in schedule)
@@ -111,7 +122,26 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 ? diagnostics.Store.CaptureEventSnapshot() : null;
             return new Result(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, frames), inputRejections.AsReadOnly(),
                 observations: observations, caseObjects: DescribeCaseObjects(scenario.Expectations as MobaBattleScenarioAssertions),
-                flowRevision: flowRevision, scenario: scenario);
+                flowRevision: flowRevision, scenario: scenario, hfsmRequestRules: ReadHfsmRequestRules());
+
+            IReadOnlyCollection<int> ReadHfsmRequestRules()
+            {
+                if (focusedActiveSkillId <= 0 || observations == null ||
+                    !world.Services.TryResolve<TriggerPlanJsonDatabase>(out var rules)) return Array.Empty<int>();
+                var actionId = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter);
+                return observations.Events.Where(item => item.Kind == BattleDiagnosticEventKind.TriggerAnalysis)
+                    .Select(item => item.Payload.TryGetTriggerAnalysis(out var trigger) ? trigger.TriggerId : 0)
+                    .Where(id => id > 0).Distinct()
+                    .Where(id => rules.TryGetRecordByTriggerId(id, out var rule) && (rule.ExecutionRoot switch
+                    {
+                        null => rule.Plan.Actions?.Any(action => action.Id.Value == actionId.Value) == true,
+                        ActionCallTriggerPlanExecutable call => IsHfsmAction(call),
+                        SequenceTriggerPlanExecutable sequence => sequence.Children.OfType<ActionCallTriggerPlanExecutable>().Any(IsHfsmAction),
+                        _ => false
+                    })).ToArray();
+
+                bool IsHfsmAction(ActionCallTriggerPlanExecutable call) => call.Action.Id.Value == actionId.Value;
+            }
 
             int ToFrames(int milliseconds) => (int)Math.Ceiling(milliseconds * (double)execution.TickRate / 1000);
 
@@ -128,12 +158,17 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             void Tick()
             {
                 if (frame == budget) throw new InvalidOperationException("预览时间线超过用例运行上限。");
+                buffPreview?.Step(frame + 1);
                 world.Tick(delta);
                 frame++;
                 CaptureFrame();
             }
 
-            void CaptureFrame() => frames.Add(sample(new FrameIndex(frame)));
+            void CaptureFrame()
+            {
+                frames.Add(sample(new FrameIndex(frame)));
+                buffPreview?.Observe();
+            }
         }
 
         private static (BattleDiagnosticDefinitionKind Kind, int Id)[] DescribeCaseObjects(MobaBattleScenarioAssertions assertions) =>
@@ -209,10 +244,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         }
 
         private static EntitasWorld CreateWorld(TestScenario scenario, MobaConfigDatabase configs,
-            IReadOnlyDictionary<string, PlayerId> players, int tickRate)
+            IReadOnlyDictionary<string, PlayerId> players, int tickRate, ITextAssetLoader resourceLoader)
         {
             var world = new EntitasWorld(CreateWorldOptions(scenario, configs, players, tickRate,
-                MobaBattleLaunchSyncMode.StateSync, MobaBattleLaunchAuthorityMode.LocalAuthority));
+                MobaBattleLaunchSyncMode.StateSync, MobaBattleLaunchAuthorityMode.LocalAuthority, resourceLoader: resourceLoader));
             try
             {
                 world.Initialize();
@@ -227,7 +262,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         private static WorldCreateOptions CreateWorldOptions(TestScenario scenario, MobaConfigDatabase configs,
             IReadOnlyDictionary<string, PlayerId> players, int tickRate, MobaBattleLaunchSyncMode syncMode,
-            MobaBattleLaunchAuthorityMode authorityMode, IWorldAuthorityFramesSource authorityFrames = null)
+            MobaBattleLaunchAuthorityMode authorityMode, IWorldAuthorityFramesSource authorityFrames = null,
+            ITextAssetLoader resourceLoader = null)
         {
             var id = "battle-preview-" + Guid.NewGuid().ToString("N");
             var roster = scenario.Actors.Select(actor =>
@@ -249,9 +285,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 players: roster);
             var builder = WorldServiceContainerFactory.CreateWithAttributes(WorldServiceProfile.All,
                 new[] { typeof(WorldServiceContainerFactory).Assembly, typeof(MobaWorldBootstrapModule).Assembly }, new[] { "AbilityKit" });
-            var loader = new ResourcesTextAssetLoader();
+            var loader = resourceLoader ?? new ResourcesTextAssetLoader();
             builder.RegisterInstance<ITextAssetLoader>(loader);
-            builder.RegisterInstance<ITextAssetDirectoryLoader>(loader);
+            if (loader is ITextAssetDirectoryLoader directories) builder.RegisterInstance<ITextAssetDirectoryLoader>(directories);
             builder.RegisterExternalInstance(configs);
             if (authorityFrames != null) builder.RegisterInstance<IWorldAuthorityFramesSource>(authorityFrames);
             builder.AddModule(new MobaConfigWorldModule());

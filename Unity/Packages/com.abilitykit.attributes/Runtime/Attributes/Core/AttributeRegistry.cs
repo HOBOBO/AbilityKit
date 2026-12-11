@@ -34,7 +34,12 @@ namespace AbilityKit.Attributes.Core
         /// </summary>
         public static AttributeRegistry DefaultRegistry { get; } = new AttributeRegistry();
 
-        AttributeRegistry()  // 私有构造函数，使用 DefaultRegistry
+        /// <summary>
+        /// 创建与默认注册表隔离的空注册表，由调用方独立注册和冻结定义。
+        /// </summary>
+        public static AttributeRegistry CreateIsolated() => new AttributeRegistry();
+
+        private AttributeRegistry()
         {
             _nodes.Add(new Node { Name = string.Empty, Def = null });
             _byName[string.Empty] = 0;

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.ExcelSync.Editor;
 using AbilityKit.Game.Battle.Moba.Config;
 using AbilityKit.Game.Flow;
 using UnityEditor;
@@ -10,11 +11,21 @@ using UnityEngine;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
+    /// <summary>
+    /// 保留表资产的 Odin 字段，并提供旧版 Excel 同步来源的只读入口。
+    /// </summary>
     [CustomEditor(typeof(MobaConfigTableAssetSO), true)]
     public sealed class MobaConfigTableAssetSOEditor : EditorBase
     {
+        private readonly ExcelSyncInspectorPanel _excelSync = new ExcelSyncInspectorPanel();
+
+        /// <summary>
+        /// 先显示同步来源，再绘制原有配置字段，不执行导入、导出或生产发布。
+        /// </summary>
         public override void OnInspectorGUI()
         {
+            _excelSync.Draw((MobaConfigTableAssetSO)target,
+                "此处只查看已有同步记录，不是 MOBA 生产配表入口。正式表数据由 Production/Datas 经 Luban 发布。");
             DrawInspectorBody();
         }
     }

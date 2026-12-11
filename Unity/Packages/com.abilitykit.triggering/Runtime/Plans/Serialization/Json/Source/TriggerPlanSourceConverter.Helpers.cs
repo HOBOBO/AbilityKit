@@ -5,6 +5,9 @@ using Newtonsoft.Json.Linq;
 
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
+    /// <summary>
+    /// 为源 JSON 转换提供查询、别名和属性读取辅助。
+    /// </summary>
     internal static class TriggerPlanSourceJsonUtility
     {
         public static string ReadString(JObject obj, params string[] aliases)
@@ -109,6 +112,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         }
     }
 
+    /// <summary>
+    /// 将源数值及参数引用规范化成运行时值描述。
+    /// </summary>
     internal static class TriggerPlanSourceValueWriter
     {
         public static void WriteConstValue(JsonTextWriter writer, double value)

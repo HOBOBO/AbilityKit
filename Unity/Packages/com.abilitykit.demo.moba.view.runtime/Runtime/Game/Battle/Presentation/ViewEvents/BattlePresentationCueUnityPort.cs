@@ -50,13 +50,14 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             handle = default;
             if (!_backend.CanPlay) return false;
 
-            if (!TryCreateRequest(key, in payload, out var request) ||
+            if (!TryCreateRequest(key, in payload, null, out var request, out var defaults) ||
                 !_backend.TryPlay(in request, out var createdHandle))
             {
                 return false;
             }
 
             handle = createdHandle;
+            if (_spawner.TryGetLifetime(handle, out var lifetime)) lifetime.CuePlaybackDefaults = defaults;
             if (payload.UsesProjectileFlight) _spawner.PlayProjectileSpawn(handle);
             return true;
         }
@@ -65,7 +66,9 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             EC.IEntityId handle,
             in BattlePresentationCueSpawnRequest payload)
         {
-            if (TryCreateRequest(default, in payload, out var request)) _backend.Update(handle, in request);
+            if (!_spawner.TryGetLifetime(handle, out var lifetime)) return;
+            if (TryCreateRequest(default, in payload, lifetime.CuePlaybackDefaults, out var request, out _))
+                _backend.Update(handle, in request);
         }
 
         public void Destroy(EC.IEntityId handle)
@@ -78,9 +81,12 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         private bool TryCreateRequest(
             BattlePresentationCueRequestKey key,
             in BattlePresentationCueSpawnRequest payload,
-            out PresentationRequest request)
+            (int DurationMs, PresentationPlaybackSpec Playback)? pinned,
+            out PresentationRequest request,
+            out (int DurationMs, PresentationPlaybackSpec Playback) defaults)
         {
             request = default;
+            defaults = default;
             if (payload.IsEmpty) return false;
             var position = BattlePresentationCuePlacementResolver.ResolvePosition(in payload, this);
             var followActorId = payload.UsesProjectileFlight ? payload.TargetActorId :
@@ -119,6 +125,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                     attachment,
                     rotation,
                     payload.Scale)) return false;
+            defaults = pinned ?? (configured.DurationMs, configured.Playback);
             _templates.TryResolveTemplate(payload.TemplateId, configured.AssetId, out var template);
             var resolvedAttachment = configured.Attachment;
             if (!payload.UsesProjectileFlight && followActorId > 0 && template != null &&
@@ -137,13 +144,13 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                 configured.Position,
                 configured.Rotation,
                 resolvedAttachment,
-                payload.DurationMsOverride > 0 ? payload.DurationMsOverride : configured.DurationMs,
+                payload.DurationMsOverride > 0 ? payload.DurationMsOverride : defaults.DurationMs,
                 payload.Scale,
                 payload.Radius,
                 parameters,
                 configured.ResourceKey,
                 configured.AssetKind,
-                configured.Playback,
+                defaults.Playback,
                 configured.Policy,
                 payload.UsesProjectileFlight || (template != null ? template.Follow : configured.FollowAttachment),
                 template != null ? (PresentationParentScaleMode)template.ParentScaleMode : configured.ParentScaleMode,
@@ -250,6 +257,12 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         public bool IsAlive(EC.IEntityId id)
         {
             return id.IsValid && _world != null && _world.IsAlive(id);
+        }
+
+        internal bool TryGetLifetime(EC.IEntityId id, out BattlePresentationLifetimeComponent lifetime)
+        {
+            lifetime = null;
+            return IsAlive(id) && _world.Wrap(id).TryGetRef(out lifetime) && lifetime != null;
         }
 
         internal void PlayProjectileSpawn(EC.IEntityId id)

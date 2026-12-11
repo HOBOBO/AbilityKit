@@ -108,6 +108,9 @@ namespace AbilityKit.Triggering.Runtime
         /// </summary>
         public bool HasPriorityInterrupt => InterruptMode == EInterruptMode.BelowPriority || InterruptMode == EInterruptMode.BelowOrEqualPriority;
 
+        /// <summary>
+        /// 清除本轮派发的停止、短路来源和动作拒绝状态，供下一轮复用。
+        /// </summary>
         public void Reset()
         {
             InterruptMode = EInterruptMode.None;
@@ -132,6 +135,9 @@ namespace AbilityKit.Triggering.Runtime
             ActionRejectReason = reason;
         }
 
+        /// <summary>
+        /// 只清除当前动作的拒绝结果，不解除传播控制或取消状态。
+        /// </summary>
         public void ClearActionRejection()
         {
             IsActionRejected = false;

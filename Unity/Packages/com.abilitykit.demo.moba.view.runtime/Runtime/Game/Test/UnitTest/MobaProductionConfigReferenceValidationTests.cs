@@ -127,7 +127,81 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
-        public void LocalCandidateConfigReuse_ResourceChangeInvalidatesReuseAndBadDescriptionFallsBack()
+        public void LocalCandidateConfigReuse_AllTablesMatchOriginalDecoder()
+        {
+            var assets = new ResourcesTextAssetLoader();
+            var original = MobaLubanConfigGroups.Create(assets,
+                MobaRuntimeConfigTableRegistry.Tables.Select(table => table.FilePath).ToArray());
+            var expected = new Dictionary<Type, string>();
+            foreach (var group in original)
+                foreach (var table in group.Tables)
+                {
+                    Assert.That(group.Loader.TryLoad(table.FilePath, out var bytes, out var text), Is.True);
+                    expected.Add(table.DtoType, JsonConvert.SerializeObject(bytes != null
+                        ? group.Deserializer.DeserializeFromBytes(bytes, table.DtoType)
+                        : group.Deserializer.DeserializeFromText(text, table.DtoType)));
+                }
+            using var trial = new LocalCandidateConfigDescriptionReuse();
+            for (var attempt = 0; attempt < 2; attempt++)
+                trial.Load(assets, groups =>
+                {
+                    foreach (var group in groups)
+                        foreach (var table in group.Tables)
+                        {
+                            Assert.That(group.Loader.TryLoad(table.FilePath, out var bytes, out var text), Is.True);
+                            var rows = bytes != null ? group.Deserializer.DeserializeFromBytes(bytes, table.DtoType)
+                                : group.Deserializer.DeserializeFromText(text, table.DtoType);
+                            Assert.That(JsonConvert.SerializeObject(rows), Is.EqualTo(expected[table.DtoType]),
+                                table.FilePath + " attempt=" + attempt);
+                        }
+                });
+            Assert.That(trial.Hits, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void LocalCandidateConfigReuse_RecipeOverlayDoesNotContaminateNextWorld()
+        {
+            var assets = new ResourcesTextAssetLoader();
+            using var trial = new LocalCandidateConfigDescriptionReuse();
+            var baseline = new MobaConfigDatabase(textAssetLoader: assets);
+            new LubanGroupsMobaConfigLoadProfile(assets).Load(baseline);
+            var expected = baseline.GetCharacter(1001).SkillIds.ToArray();
+            Assert.That(expected, Is.Not.Empty);
+            var overlaid = new MobaConfigDatabase(textAssetLoader: assets);
+            trial.Load(assets, groups => overlaid.LoadFromGroups(groups.Select(group =>
+                (IConfigGroup)new ConfigGroup(group.Name, group.Loader,
+                    new ConfigOverlayDeserializer(group.Deserializer), group.Tables.ToArray())).ToArray()));
+            Assert.That(overlaid.GetCharacter(1001).SkillIds, Is.Empty);
+
+            var fresh = new MobaConfigDatabase(textAssetLoader: assets);
+            trial.CreateProfile(assets).Load(fresh);
+            Assert.That(trial.Hits, Is.GreaterThan(0));
+            Assert.That(fresh.GetCharacter(1001).SkillIds, Is.EqualTo(expected));
+            Assert.That(overlaid.GetCharacter(1001).SkillIds, Is.Empty);
+            Assert.That(fresh.Version, Is.EqualTo(overlaid.Version));
+        }
+
+        /// <summary>
+        /// 模拟配方在解码之后覆盖独立 DTO，验证复用描述不会保存世界私有内容。
+        /// </summary>
+        private sealed class ConfigOverlayDeserializer : ConfigGroupDeserializerBase
+        {
+            private readonly IConfigGroupDeserializer _source;
+            internal ConfigOverlayDeserializer(IConfigGroupDeserializer source) => _source = source;
+            public override bool CanHandle(Type type) => _source.CanHandle(type);
+            public override Array DeserializeFromBytes(byte[] bytes, Type type) => Overlay(_source.DeserializeFromBytes(bytes, type));
+            public override Array DeserializeFromText(string text, Type type) => Overlay(_source.DeserializeFromText(text, type));
+            private static Array Overlay(Array rows)
+            {
+                if (rows is CharacterDTO[] characters)
+                    foreach (var row in characters) if (row.Id == 1001) row.SkillIds = Array.Empty<int>();
+                return rows;
+            }
+        }
+
+        [TestCase(typeof(CharacterDTO))]
+        [TestCase(typeof(BuffDTO))]
+        public void LocalCandidateConfigReuse_ResourceChangeInvalidatesReuseAndBadDescriptionFallsBack(Type damagedType)
         {
             var assets = new SkillFlowTextOverlay(new ResourcesTextAssetLoader());
             using var trial = new LocalCandidateConfigDescriptionReuse();
@@ -155,7 +229,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 .GetValue(trial);
             var descriptions = (Dictionary<Type, string>)version.GetType().GetProperty("Descriptions",
                 BindingFlags.Instance | BindingFlags.NonPublic).GetValue(version);
-            descriptions[typeof(CharacterDTO)] = "{";
+            descriptions[damagedType] = "{";
             var fallback = Load();
             Assert.That(trial.Fallbacks, Is.EqualTo(1));
             Assert.That(trial.Hits, Is.EqualTo(expectedHits - 1));

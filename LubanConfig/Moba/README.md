@@ -10,6 +10,44 @@
 
 `Production/` 保存权威 Excel、Luban 定义和导出规则清单；顶层 `export_pipeline.py` 与 `export_moba_configs.ps1` 是生产入口，其他顶层 Python 模块由导出器调用。`business/` 按业务领域放投影与校验规则，`tests/` 放管线测试，`tools/` 放可重复使用的工作簿维护与影响分析工具。`migrations/` 只归档一次性改表脚本；它们会修改工作簿，不属于日常导出流程。`MiniTemplate/` 是历史模板。
 
+### 在 Unity 查看和编辑生产表
+
+从技能解释器工作台首页的「打开 MOBA 生产配置表」，或 `Tools > AbilityKit > Demos > Moba > 生产配置表` 进入。当前可切换 Buff 状态栏、标签状态表现、技能目标查询和运动组。左侧可按 ID、名称或字段值搜索，多个搜索词用空格分隔；窗口记住本次 Unity 会话中各表最后选中的记录。主键、行数、未映射字段和只读字段不在编辑范围内；新增行和修改结构仍使用 Excel。
+
+[`EditorWorkbookMappings.json`](Production/EditorWorkbookMappings.json) 只登记表的稳定 `output`、中文标题、显示字段和可编辑权限。编辑器通过 `__tables__.xlsx` 的 `output` → `input`、`index` 找到真实文件、工作表和主键；中文文件改名时更新 Luban `input`，不用再同步一份编辑器文件路径。通用表单只编辑授权的标量字段，复合规则由领域编辑页处理。
+
+修改后可展开「查看草稿差异」，对照源值和待写入值；目标查询的形状修改会按规则编号列在同一处。底栏提供「还原草稿」「比较磁盘版本…」和「保存到 Excel」，也可按 `Ctrl/Cmd+S` 保存。切换记录、切表、从技能解释器跳转或重新读取时，可选择「保存并继续」「留在当前行」或「放弃草稿」。
+
+工作簿被其他工具修改后，单行保存进入三方比较，按工作表和主键对照「打开时 / 我的草稿 / 当前磁盘」。不同字段的修改会合并；同一字段改成不同值时逐项选择后再点「确认合并」。确认时再次核对文件，若磁盘又变化，选择「重新比较磁盘」即可用原草稿重试。主键消失、映射变化或目标查询规则无法可靠对齐时拒绝合并。批量开关仍需重新读取并预览整批，不自动合并。草稿和打开时版本都仅保留在窗口中；「当前磁盘」不是 Git 远端版本。
+
+保存直接回写所选工作簿，不创建第二份 SO 生产数据，也不运行导表或热刷新。查看产物影响与正式发布继续使用本页的 Luban 流程。
+
+#### Buff 徽章和标签通道
+
+选中「Buff 状态栏」的一行，顶部对照源表与草稿的徽章，用同一个剩余时间、层数样例看图标、倒计时和实际使用的标签。选中「标签状态表现」的一行，按状态栏、头顶文字、特效查看是否生效、文案的回退来源和特效配置 ID；仅展示配置，不播放特效。关闭标签的「显示」只关闭表现，不移除玩法标签。可确定的配置错误会标在字段旁；已有缺失图标键只提示，不因编辑其他字段被清空。
+
+在「Buff 状态栏」选中一行后，「图标资源」支持选择或拖入 `Resources` 下可独立加载的 Sprite，查看缩略图、定位 Project 资源或清除引用。保存只写相对于 `Resources` 的无扩展名键（如 `ui/battle/buff_speed`）。资源缺失时保留原键并提示；仅修改其他字段不会清空这列。
+
+同类字符串列可在 `EditorWorkbookMappings.json` 声明 `"presentation": "resourcesSprite"`，用 `editable` 决定是否能替换，而不需要新增行类或 SO。仅当该字段的运行时契约使用 Sprite 的 `Resources` 键时才启用；选择后用相同加载方式验证能读回该对象，保存时重新检查变更的键。
+
+#### 批量开关
+
+「批量开关」目前只支持 Buff 倒计时、标签表现可见性。先保存或还原单行草稿，再逐条勾选并选择「预览开启」或「预览关闭」。搜索不会自动勾选，筛选隐藏的已勾选行仍在批量范围内，会显示数量并列在确认清单中。「整批保存到 Excel」只写入不同值；有阻断行或工作簿被外部修改时整批不写。可在预览里跳回问题行，修正后重新勾选和预览。
+
+#### 技能目标查询
+
+在技能解释器选中「目标查询」引用，点击「编辑目标查询 / 范围预览」按 ID 跳到源表；也可以在生产配置表切换到「技能目标查询」。可改名称、最多选中数量及现有形状的中心、朝向、尺寸与偏移；候选来源、显式目标策略、规则类型与顺序、排序和选取方式目前只读，改变这些结构请用 Excel。
+
+「同场景对照」用现有目标查询引擎分别运行源表和未保存草稿。两张 XZ 图共用比例尺、瞄准角度、距离和显式目标；可以直接比较选中顺序。点选样例单位，可查看它是没进入候选、被哪条规则排除、符合规则但未入选，还是已选中以及名次。字段格式错误会定位到数量或具体规则参数；样例没有选中对象不等于配置错误。样例不读取真实战斗，不模拟战斗上下文的存活、免选或调用方数量覆盖；投射物命中点使用瞄准点代入。保存只修改源工作簿，不发布，解释器继续显示已发布结果。
+
+目标查询和运动组的「已知使用方与发布状态」复用现有只读发布预检。保存到 Excel 后可从这里运行预检，查看磁盘上的 Excel 与 Unity 发布 JSON 是否一致，以及已声明的技能、召唤动作模板、压制组或已发布 Trigger 动作引用。运动动作未指定显式组或参数无法静态确认时单独列出，不归给任何具体组。证据缺失、输入发生变化或窗口仍显示旧快照时不判断影响。预检不读取未保存草稿；发布 JSON 一致也不代表运行中实例已刷新。
+
+#### 移动配置与轨迹对照
+
+在生产配置表选择「移动配置 · 运动组」，或从技能解释器的冲刺、跳跃和强制位移动作进入「编辑运动组 / 轨迹预览」。静态运动组按 ID 定位；动态组打开表列表供检查。可编辑名称、默认优先级、组合方式及压制组列表；主键和程序键只读。压制组按名称和 ID 勾选，无需手输 ID，不能选当前组；已有无效引用会保留原值供修复。运动组是共享配置，修改会影响所有引用它的动作。技能实际的距离、时长和方向仍由 Trigger 定义，可从同一动作跳转查看。
+
+「配置压制关系」分别列出当前组压制谁、谁配置了压制当前组，并区分默认方式启用、已配置但默认方式不启用和未配置三种状态。可在关系旁点「试跑」，也可直接切换只跑当前组、同组并行或指定组并行。预览用实际运动管线，在无场景的 XZ 平面对比源表和草稿轨迹，逐帧查看推进、暂停或结束。关系只说明组配置，不代表实战一定发生压制；样例参数不会写表，不模拟场景碰撞、寻路、跳跃高度或实战触发条件。保存不触发发布或热刷新。
+
 从仓库根目录运行只读核对，先显式创建本次日志目录：
 
 ```powershell
@@ -25,7 +63,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 `tools/annotate_workbooks.py` 会维护工作簿注释，不属于只读预检；影响分析工具先看 `tools/modifier_impact_report.py --help`，按实际输出参数把运行报告放在 `local/Logs/`。不要把写入型维护工具与测试一起无差别执行。
 
-技能按钮旁的本地角色 Buff 状态由 `Production/Datas/moba-buff-hud.xlsx` 配置。`IconResource` 填 Unity `Resources` 下的 Sprite 路径（不含扩展名）；留空时沿用 `ShortName`/`Name` 文字样式。`ShowCountdown` 在图标样式下显示剩余时长环，在文字样式下显示秒数。显示依赖 Buff 生命周期 Cue，因此 Buff 行应绑定已有的表现模板；只需 HUD 时可用 `Buff HUD status (no world VFX)` 模板，无需接入 3D 特效。技能按钮的冷却和禁用不影响这条状态栏。
+技能按钮旁的本地角色 Buff 状态由 `Production/Datas/J-Buff状态栏表.xlsx` 配置。`IconResource` 填 Unity `Resources` 下的 Sprite 路径（不含扩展名）；留空时沿用 `ShortName`/`Name` 文字样式。`ShowCountdown` 在图标样式下显示剩余时长环，在文字样式下显示秒数。显示依赖 Buff 生命周期 Cue，因此 Buff 行应绑定已有的表现模板；只需 HUD 时可用 `Buff HUD status (no world VFX)` 模板，无需接入 3D 特效。技能按钮的冷却和禁用不影响这条状态栏。
 
 ## 导出规则扩展
 
@@ -43,7 +81,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 `Production/Datas/*.xlsx` 是 MOBA 数值、资源和 ID 映射表的主数据源，包括模型、技能按钮表现、特效资源及特效表现模板。技能编排由 `SkillFlowCO.asset` 和 ActionEditor 创作；触发器效果由 Trigger Authoring 模块创作；角色 HFSM 与投射物状态机由 MOBA 状态机编辑器创作。各自使用专用导出器发布，详见 [MobaSkillPipeline](../../Docs/MobaSkillPipeline.md)、[MobaTriggerAuthoring](../../Docs/MobaTriggerAuthoring.md) 和 [MobaStateMachineAuthoring](../../Docs/MobaStateMachineAuthoring.md)。Unity package 下的 `Resources/moba`、`Resources/vfx`、`Resources/ability`、`Resources/luban`，以及 Console 配置都由对应导出管线发布，不应直接编辑。
 
-`moba-tag-hud.xlsx` 中的 `TagHudPresentations` 是标签表现的唯一生产源。`ChannelMask` 使用 `1=HudStatus`、`2=HeadText`、`4=Vfx`；一个 Tag 可同时开启多个通道。它以游戏性状态事实 Tag 为键，不为单个英雄重复配置；启用 VFX 通道时必须填写已发布的 `VfxId`。
+`J-标签状态表现表.xlsx` 中的 `TagHudPresentations` 是标签表现的唯一生产源。`ChannelMask` 使用 `1=HudStatus`、`2=HeadText`、`4=Vfx`；一个 Tag 可同时开启多个通道。它以游戏性状态事实 Tag 为键，不为单个英雄重复配置；启用 VFX 通道时必须填写已发布的 `VfxId`。
 
 `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/Moba/Excel/` 中的旧 Excel 副本不参与当前 Luban 导表；正式主源仍是本目录下的 `Production/Datas/`。Unity `Assets` 下没有 Luban 生产表副本。
 

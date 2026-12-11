@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.ActionEditorImpl;
 using AbilityKit.Demo.Moba.Editor;
 using AbilityKit.Demo.Moba.Share.Config;
@@ -87,6 +88,40 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
 
         private static void Equal(Vector3 expected, Vector3 actual) =>
             Assert.That(Vector3.Distance(expected, actual), Is.LessThan(0.001f));
+
+        [Test]
+        public void TemplateBindingReplacesDirectResourceAndExportsOnlyTemplateId()
+        {
+            var clip = new PlayParticle { resourceKey = "old-key", resPath = "old-path", scale = true };
+            Assert.That(MobaTimelineVfxInspector.UsesTemplateInspector(new SkillAsset(), clip), Is.False);
+            Assert.That(MobaTimelineVfxInspector.UsesTemplateInspector(new SkillAsset { exportMobaRuntime = true }, clip), Is.True);
+
+            MobaTimelineVfxInspector.BindTemplate(clip, 123);
+            Assert.That(clip.TimelineLabel, Does.EndWith("#123"));
+            Assert.That(clip.resourceKey, Is.Empty);
+            Assert.That(clip.resPath, Is.Empty);
+            Assert.That(clip.scale, Is.False);
+            var args = new Dictionary<string, string>();
+            clip.FillLogicArgs(args);
+            Assert.That(args, Is.EqualTo(new Dictionary<string, string> { ["presentationTemplateId"] = "123" }));
+        }
+
+        [Test]
+        public void CastSpacePreviewSamplesWorldPositionAndDoesNotFollowTheModel()
+        {
+            var template = Template();
+            template.PlacementSpace = 1;
+            var preview = CreatePreview(template);
+            var rotation = Quaternion.LookRotation(Vector3.right);
+            var expected = preview.Source.position + rotation * new Vector3(1, 2, 3);
+            preview.Enter();
+            Assert.That(preview.LoadedKey, Is.EqualTo("template-override"));
+            Equal(expected, preview.Visual.transform.position);
+            Assert.That(Quaternion.Angle(rotation, preview.Visual.transform.rotation), Is.LessThan(0.01f));
+            preview.Source.position += Vector3.up;
+            preview.Update(0.5f, 0.25f);
+            Equal(expected, preview.Visual.transform.position);
+        }
 
         [TestCase(0, 0)]
         [TestCase(0, 1)]
@@ -240,6 +275,52 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             preview.Dispose();
             preview.Dispose();
             Assert.That(visual == null, Is.True);
+        }
+
+        [Test]
+        public void TemplateTimelineSeeksPausesAndClearsAtClipBoundaries()
+        {
+            const string visualName = "Jhin_Battlecast_W_Cast (ActionEditor Preview)";
+            var asset = new SkillAsset { Length = 2f, exportMobaRuntime = true };
+            var track = asset.AddGroup<Group>().AddTrack<EffectTrack>();
+            var clip = track.AddClip<PlayParticle>(0.2f);
+            clip.Length = 0.7f;
+            clip.presentationTemplateId = 90013002;
+            var text = new TextAsset(Json.Serialize(asset));
+            _assets.Add(text);
+            App.TextAsset = text;
+
+            App.Seek(0f);
+            Assert.That(Resources.FindObjectsOfTypeAll<GameObject>().Any(obj => obj.name == visualName), Is.False);
+            App.Seek(0.4f);
+            var visual = Resources.FindObjectsOfTypeAll<GameObject>().Single(obj => obj.name == visualName);
+            var particles = visual.GetComponentsInChildren<ParticleSystem>();
+            Assert.That(particles.Length, Is.GreaterThan(0));
+            float SampledTime() => particles.Max(system => system.time);
+            var firstFrame = SampledTime();
+            Assert.That(firstFrame, Is.EqualTo(0.2f).Within(0.025f));
+            Assert.That(particles.Sum(system => system.particleCount), Is.GreaterThan(0));
+            Assert.That(App.IsPause, Is.True);
+            AssetPlayer.Inst.Sample();
+            Assert.That(SampledTime(), Is.EqualTo(firstFrame));
+
+            App.Seek(0.7f);
+            Assert.That(SampledTime(), Is.GreaterThan(firstFrame));
+            App.Seek(0.4f);
+            Assert.That(SampledTime(), Is.EqualTo(firstFrame));
+            App.Seek(1.2f);
+            Assert.That(visual.activeSelf, Is.False);
+            App.Seek(0.4f);
+            Assert.That(visual.activeSelf, Is.True);
+            Assert.That(SampledTime(), Is.EqualTo(firstFrame));
+            App.Seek(0.2f);
+            Assert.That(visual.activeSelf, Is.True);
+            Assert.That(SampledTime(), Is.Zero);
+            App.Seek(0f);
+            Assert.That(visual.activeSelf, Is.False);
+            App.Stop();
+            Assert.That(visual == null, Is.True);
+            Assert.That(Resources.FindObjectsOfTypeAll<GameObject>().Any(obj => obj.name == visualName), Is.False);
         }
 
         [Test]

@@ -4,11 +4,17 @@ using System.Globalization;
 
 namespace AbilityKit.Triggering.Variables.Numeric.Expression
 {
+    /// <summary>
+    /// 把中缀数值表达式转换为逆波兰程序，不读取运行时变量。
+    /// </summary>
     public static class NumericExpressionCompiler
     {
         private static readonly Dictionary<string, NumericRpnProgram> Cache = new Dictionary<string, NumericRpnProgram>(StringComparer.Ordinal);
         private static readonly object CacheLock = new object();
 
+        /// <summary>
+        /// 编译时操作符栈使用的内部操作类别。
+        /// </summary>
         private enum Op
         {
             Add,
@@ -18,6 +24,9 @@ namespace AbilityKit.Triggering.Variables.Numeric.Expression
             LParen
         }
 
+        /// <summary>
+        /// 按源表达式复用成功编译的程序；不缓存某次求值得到的数值。
+        /// </summary>
         public static bool TryCompileCached(string expr, out NumericRpnProgram program)
         {
             program = null;
@@ -38,6 +47,9 @@ namespace AbilityKit.Triggering.Variables.Numeric.Expression
             return true;
         }
 
+        /// <summary>
+        /// 尝试解析和编译表达式；语法不受支持时返回 false。
+        /// </summary>
         public static bool TryCompile(string expr, out NumericRpnProgram program)
         {
             program = null;

@@ -14,10 +14,16 @@ namespace NBC.ActionEditor
     public static class App
     {
         private static TextAsset _textAsset;
+        private static string _savedSourceSnapshot;
 
         public static CallbackFunction OnInitialize;
         public static CallbackFunction OnDisable;
         public static OpenAssetFunction OnOpenAsset;
+
+        /// <summary>
+        /// 源文件及运行导出均写入成功后通知订阅者，参数为 Unity 资产路径。
+        /// </summary>
+        public static event Action<string> SourceExported;
         
         public static Asset AssetData { get; private set; } = null;
 
@@ -28,12 +34,10 @@ namespace NBC.ActionEditor
             {
                 Stop();
                 _textAsset = value;
+                _savedSourceSnapshot = null;
+                AssetData = null;
 
-                if (_textAsset == null)
-                {
-                    AssetData = null;
-                }
-                else
+                if (_textAsset != null)
                 {
                     var obj = Json.Deserialize(typeof(Asset), _textAsset.text);
                     if (obj is Asset asset)
@@ -41,6 +45,7 @@ namespace NBC.ActionEditor
                         AssetData = asset;
                         asset.Init();
                         OnOpenAsset?.Invoke(AssetData);
+                        _savedSourceSnapshot = Json.Serialize(asset);
                         App.Refresh();
                     }
                 }
@@ -68,9 +73,18 @@ namespace NBC.ActionEditor
             var path = AssetDatabase.GetAssetPath(TextAsset);
             var json = Json.Serialize(AssetData);
             System.IO.File.WriteAllText(path, json);
+            _savedSourceSnapshot = json;
 
             LogicJsonExporter.ExportLogicJson(AssetData, path);
+            SourceExported?.Invoke(path);
         }
+
+        /// <summary>
+        /// 比较当前编辑内容与本次打开或最近成功写入的源文档。
+        /// 不写盘，也不表示派生导出有效；没有打开文档时返回未知。
+        /// </summary>
+        public static bool? CurrentSourceHasChanges() => AssetData == null || _savedSourceSnapshot == null
+            ? null : !string.Equals(_savedSourceSnapshot, Json.Serialize(AssetData), StringComparison.Ordinal);
 
         public static void OnGUIEnd()
         {
@@ -105,9 +119,10 @@ namespace NBC.ActionEditor
         public static void TryAutoSave()
         {
             var timespan = DateTime.Now - _lastSaveTime;
-            if (timespan.Seconds > Prefs.autoSaveSeconds)
+            if (AssetData != null && timespan.TotalSeconds > Prefs.autoSaveSeconds)
             {
-                AutoSave();
+                if (CurrentSourceHasChanges() == true) AutoSave();
+                else _lastSaveTime = DateTime.Now;
             }
         }
 
@@ -242,22 +257,37 @@ namespace NBC.ActionEditor
 
         public static bool IsRange { get; set; }
 
-        private static float _editorPreviousTime;
+        private static double _editorPreviousTime;
 
         public static void Play(Action callback = null)
         {
-            if (Application.isPlaying)
+            if (Application.isPlaying || AssetData == null)
             {
                 return;
             }
 
             OnPlay?.Invoke();
             IsPlay = true;
+            IsPause = false;
+            _editorPreviousTime = EditorApplication.timeSinceStartup;
         }
 
         public static void Pause(bool pause = true)
         {
             IsPause = pause;
+            _editorPreviousTime = EditorApplication.timeSinceStartup;
+        }
+
+        /// <summary>
+        /// 暂停时间轴并立刻预览指定时间，不等待下一次编辑器更新。
+        /// </summary>
+        public static void Seek(float time)
+        {
+            if (AssetData == null || Application.isPlaying) return;
+            IsPlay = true;
+            Pause();
+            _player.Sample(time);
+            Repaint();
         }
 
         public static void Stop()
@@ -275,46 +305,47 @@ namespace NBC.ActionEditor
         {
             if (Math.Abs(_player.CurrentTime - _player.Length) < 0.00001f)
             {
-                _player.CurrentTime = 0;
+                Seek(0);
                 return;
             }
 
-            _player.CurrentTime += Prefs.SnapInterval;
+            Seek(_player.CurrentTime + StepInterval);
         }
 
         public static void StepBackward()
         {
             if (_player.CurrentTime == 0)
             {
-                _player.CurrentTime = _player.Length;
+                Seek(_player.Length);
                 return;
             }
 
-            _player.CurrentTime -= Prefs.SnapInterval;
+            Seek(_player.CurrentTime - StepInterval);
         }
+
+        private static float StepInterval => Prefs.timeStepMode == Prefs.TimeStepMode.Frames
+            ? 1f / Prefs.FrameRate : Prefs.SnapInterval;
 
 
         private static void PlayerUpdate()
         {
-            if (_player == null) return;
-            var delta = (Time.realtimeSinceStartup - _editorPreviousTime) * Time.timeScale;
-
-            _editorPreviousTime = Time.realtimeSinceStartup;
-
-            _player.Sample();
-
-            if (!IsPlay) return;
-            
-            if(IsPause) return;
-
-            if (_player.CurrentTime >= App.AssetData.Length)
+            var now = EditorApplication.timeSinceStartup;
+            var delta = (float)(now - _editorPreviousTime);
+            _editorPreviousTime = now;
+            if (!IsPlay || AssetData == null) return;
+            if (IsPause || _player.Length <= 0)
             {
-                _player.Sample(0);
-                _player.Sample(delta);
+                _player.Sample();
                 return;
             }
 
-            _player.CurrentTime += delta; 
+            var nextTime = _player.CurrentTime + delta;
+            if (nextTime >= _player.Length)
+            {
+                _player.Sample(0);
+                nextTime = Mathf.Repeat(nextTime, _player.Length);
+            }
+            _player.Sample(nextTime);
             Repaint();
         }
 

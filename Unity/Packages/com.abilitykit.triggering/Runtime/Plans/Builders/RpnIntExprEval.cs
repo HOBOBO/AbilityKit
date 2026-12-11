@@ -6,8 +6,14 @@ using AbilityKit.Triggering.Variables.Numeric.Expression;
 
 namespace AbilityKit.Triggering.Runtime.Plan
 {
+    /// <summary>
+    /// 执行计划中的数值后缀节点，并按调用方提供的策略解析操作数。
+    /// </summary>
     public static class RpnNumericExprEval
     {
+        /// <summary>
+        /// 按后缀顺序执行数值栈运算，返回求值后的数字。
+        /// </summary>
         public static double Eval<TArgs, TCtx>(RpnNumericNode[] nodes, in TArgs args, in ExecCtx<TCtx> ctx)
         {
             if (nodes == null || nodes.Length == 0) return 0d;

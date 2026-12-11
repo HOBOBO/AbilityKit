@@ -1,0 +1,52 @@
+{
+    "exportMobaRuntime": true,
+    "groups": [
+        {
+            "name": "\u6362\u5f39\u903b\u8f91",
+            "tracks": [
+                {
+                    "actionClips": [
+                        {
+                            "effectId": 30010014,
+                            "eventTag": "jhin_reload_start",
+                            "abortOnFailure": false,
+                            "startTime": 0.0,
+                            "length": 1.0,
+                            "name": "\u5f00\u59cb\u6362\u5f39",
+                            "$type": "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                        },
+                        {
+                            "effectId": 30010007,
+                            "eventTag": "jhin_reload_complete",
+                            "abortOnFailure": true,
+                            "startTime": 2.5,
+                            "length": 1.0,
+                            "name": "\u6362\u5f39\u5b8c\u6210",
+                            "$type": "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                        }
+                    ],
+                    "name": "\u6362\u5f39\u6253\u70b9",
+                    "active": true,
+                    "isLocked": false,
+                    "color": {
+                        "r": 1.0,
+                        "g": 1.0,
+                        "b": 1.0,
+                        "a": 1.0
+                    },
+                    "$type": "AbilityKit.ActionEditorImpl.SignalTrack"
+                }
+            ],
+            "isCollapsed": false,
+            "active": true,
+            "isLocked": false,
+            "ActorId": 0
+        }
+    ],
+    "length": 2.5,
+    "viewTimeMin": 0.0,
+    "viewTimeMax": 2.75,
+    "rangeMin": 0.0,
+    "rangeMax": 2.75,
+    "$type": "AbilityKit.ActionEditorImpl.SkillAsset"
+}

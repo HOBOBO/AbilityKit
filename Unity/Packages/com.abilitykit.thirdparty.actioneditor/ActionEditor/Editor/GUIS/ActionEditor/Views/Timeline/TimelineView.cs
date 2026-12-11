@@ -32,13 +32,20 @@ namespace NBC.ActionEditor
         {
             asset.UpdateMaxTime();
 
+            var leftOffset = Styles.TimelineLeftWidth + Styles.SplitterWidth + Styles.RightGapWidth;
+            Styles.TimelineRightWidth = Position.width - leftOffset;
+            App.Width = Styles.TimelineRightWidth;
+            _pointerRect = new Rect(leftOffset, Styles.HeaderHeight, Styles.TimelineRightWidth,
+                Position.height - Styles.BottomHeight - Styles.HeaderHeight);
+            _pointerView.HandleScrub(new Rect(_pointerRect.x, _pointerRect.y, _pointerRect.width,
+                Styles.PlayControlHeight - Styles.HeaderHeight));
+
             var headRect = new Rect(0, 0, Position.width, Styles.PlayControlHeight);
             GUILayout.BeginArea(headRect, EditorStyles.helpBox);
             _headerView.OnGUI(new Rect(0, 0, headRect.width, headRect.height));
             GUILayout.EndArea();
 
 
-            App.Width = Styles.TimelineRightWidth;
             DoZoomAndPan();
             ItemDragger.OnCheck();
 
@@ -68,13 +75,8 @@ namespace NBC.ActionEditor
             // _pointerView.OnGUI(new Rect(0, 0, pointerRect.width, pointerRect.height));
             // GUILayout.EndArea();
 
-            var leftOffset = Styles.TimelineLeftWidth + Styles.SplitterWidth + Styles.RightGapWidth;
-            Styles.TimelineRightWidth = Position.width - leftOffset;
-            var pointerRect = new Rect(leftOffset, Styles.HeaderHeight, Styles.TimelineRightWidth,
-                Position.height - Styles.BottomHeight - Styles.HeaderHeight);
-            _pointerRect = pointerRect;
-            GUILayout.BeginArea(pointerRect);
-            _pointerView.OnGUI(new Rect(0, 0, pointerRect.width, pointerRect.height));
+            GUILayout.BeginArea(_pointerRect);
+            _pointerView.OnGUI(new Rect(0, 0, _pointerRect.width, _pointerRect.height));
             GUILayout.EndArea();
 
             var leftWidth = Styles.TimelineLeftWidth;

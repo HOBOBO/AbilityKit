@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using AbilityKit.Ability.FrameSync;
@@ -246,7 +247,8 @@ namespace AbilityKit.Game.Flow
     /// </summary>
     internal sealed class LocalStateSyncBattleCastWorld :
         ILocalStateSyncCastWorld<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>, ILocalStateSyncMovementWorld,
-        ILocalStateSyncRemoteDirectionWorld, ILocalStateSyncPostReplayValidation, ILocalStateSyncBatchWorld
+        ILocalStateSyncRemoteDirectionWorld, ILocalStateSyncPostReplayValidation, ILocalStateSyncBatchWorld,
+        ILocalStateSyncRestoreDiagnostics
     {
         private static readonly ConditionalWeakTable<EntitasWorld, object> ClaimedWorlds = new();
         private readonly IWorld _authorityWorld;
@@ -265,6 +267,15 @@ namespace AbilityKit.Game.Flow
         private LocalStateSyncFlightObservation? _flight;
         private LocalStateSyncBattleRosterCut _roster;
         private int _firstSlot, _secondSlot;
+
+        /// <summary>
+        /// 显式开启本次候选的恢复耗时和分配诊断，默认关闭。
+        /// </summary>
+        public bool MeasureRestore { get; set; }
+        /// <summary>
+        /// 成功导入后的阶段耗时使用 Stopwatch Tick，分配量仅统计当前线程。
+        /// </summary>
+        public (long WorldCreate, long Assemble, long Import, long AllocatedBytes)? RestoreTiming { get; private set; }
 
         internal IWorld ProjectionWorld => _world;
 
@@ -311,7 +322,12 @@ namespace AbilityKit.Game.Flow
 
             var assembly = cut.Roster is { HasAssembly: true } roster ? roster : null;
             var create = assembly == null ? _create : _createEmptyRosterWorld;
+            var measure = MeasureRestore;
+            RestoreTiming = null;
+            var allocated = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
+            var createStart = measure ? Stopwatch.GetTimestamp() : 0;
             var created = create?.Invoke() ?? throw new InvalidOperationException("未装配离线战斗世界。");
+            var createEnd = measure ? Stopwatch.GetTimestamp() : 0;
             /*
              * 包装实例不同不代表底层执行域独立。先拒绝权威世界和已被候选领取的世界，
              * 再接管释放责任；拒绝项不能被本候选恢复、装配或释放。弱键不延长世界寿命，
@@ -336,12 +352,15 @@ namespace AbilityKit.Game.Flow
                 _cast.TryGetLatestRunning(_scope.ActorId, out _) || economy.PendingTransactionCount != 0)
                 throw new InvalidOperationException("候选不是匹配的空闲战斗世界。");
 
+            var importStart = measure ? Stopwatch.GetTimestamp() : 0;
             plan.Restore(new RecoveryContext(this, in cut, frame, clock));
             _roster = cut.Roster;
             _flight = cut.Projectile?.Observation;
             _frame = frame;
             _firstSlot = cut.Economy.First.Slot;
             _secondSlot = cut.Economy.Second.Slot;
+            if (measure) RestoreTiming = (createEnd - createStart, importStart - createEnd,
+                Stopwatch.GetTimestamp() - importStart, GC.GetAllocatedBytesForCurrentThread() - allocated);
         }
 
         /// <summary>

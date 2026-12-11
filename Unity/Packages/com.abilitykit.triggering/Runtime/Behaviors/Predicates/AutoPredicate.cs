@@ -75,6 +75,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Predicates
     /// </summary>
     public interface IAutoPredicateRegistration
     {
+        /// <summary>
+        /// 登记自动发现的条件实现，以便兼容条件工厂解析。
+        /// </summary>
         void Register();
     }
 

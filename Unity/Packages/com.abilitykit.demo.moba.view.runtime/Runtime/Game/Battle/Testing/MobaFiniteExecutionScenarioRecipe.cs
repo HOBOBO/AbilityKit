@@ -6,6 +6,7 @@ using AbilityKit.Ability.World.Services;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Systems;
 
@@ -23,6 +24,16 @@ namespace AbilityKit.Game.Battle.Testing
         public const int Mask = 1 << 24, FlowId = 982301, TriggerId = 982302, BuffId = 982303, IdleFlowId = 982305;
         private readonly bool _pipeline, _buff, _motion;
         private readonly int _pipelineMs, _buffMs, _motionMs, _recoveryVersion;
+
+        /// <summary>
+        /// 仅显式本地状态同步试点提供；描述在配方覆盖前复用，运行数据仍归各世界。
+        /// </summary>
+        internal LocalCandidateConfigDescriptionReuse ConfigDescriptions { get; set; }
+
+        /// <summary>
+        /// 显式状态同步候选的会话私有计划文档；默认两条同步链均不启用。
+        /// </summary>
+        internal AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages.LocalCandidateTriggerDocumentReuse TriggerDocuments { get; set; }
 
         /// <summary>
         /// 选择同一正式机制的组合及独立寿命，供两条同步链共用。
@@ -71,7 +82,7 @@ namespace AbilityKit.Game.Battle.Testing
                 ",\"actions\":[" + string.Join(",", actions) + "]}]}";
             new MobaSkillScenarioOverlay(Mask, _recoveryVersion, FlowId, IdleFlowId, TriggerId,
                 new object[] { "moba-finite-execution-n3-v3", _pipeline, _buff, _motion, _pipelineMs, _buffMs, _motionMs, _recoveryVersion },
-                json, ConfigureContent).Configure(builder);
+                json, ConfigureContent).Configure(builder, ConfigDescriptions, TriggerDocuments);
         }
 
         private Array ConfigureContent(Array rows, Type type)

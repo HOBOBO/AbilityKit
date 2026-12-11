@@ -8,8 +8,14 @@ using static AbilityKit.Triggering.Runtime.Plan.Json.TriggerPlanSourceValueWrite
 
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
+    /// <summary>
+    /// 将编写格式中的条件节点转换为运行时 JSON 描述。
+    /// </summary>
     internal sealed class TriggerPlanSourceConditionWriter
     {
+        /// <summary>
+        /// 把条件的参数值交给当前源文档转换器规范化。
+        /// </summary>
         public delegate void ParamValueWriter(JsonTextWriter writer, JToken value);
 
         public void WritePredicate(JsonTextWriter writer, List<JObject> conditions, ParamValueWriter writeParamValue)

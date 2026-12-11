@@ -474,6 +474,18 @@ using MotionGroupMO = AbilityKit.Demo.Moba.Config.BattleDemo.MO.MotionGroupMO;
         public IEnumerable<SkillMO> GetAllSkills() => GetTable<SkillMO>().All();
         public bool TryGetPassiveSkill(int id, out PassiveSkillMO mo) => GetTable<PassiveSkillMO>().TryGet(id, out mo);
         public bool TryGetSkillFlow(int id, out SkillFlowMO mo) => GetTable<SkillFlowMO>().TryGet(id, out mo);
+#if UNITY_EDITOR
+        internal void ReplacePublishedLocalBattleTables(string flowsJson, string projectilesJson, string buffsJson, string areasJson)
+        {
+            var changes = new List<ConfigDatabase.IncrementalChange>(4);
+            if (flowsJson != null) changes.Add(new ConfigDatabase.IncrementalChange(MobaConfigPaths.SkillFlowsFile, flowsJson));
+            if (projectilesJson != null) changes.Add(new ConfigDatabase.IncrementalChange(MobaConfigPaths.ProjectilesFile, projectilesJson));
+            if (buffsJson != null) changes.Add(new ConfigDatabase.IncrementalChange(MobaConfigPaths.BuffsFile, buffsJson));
+            if (areasJson != null) changes.Add(new ConfigDatabase.IncrementalChange(MobaConfigPaths.AoesFile, areasJson));
+            var result = _innerDb.ReloadIncremental(changes, publishResult: false);
+            if (!result.Succeeded) throw new InvalidOperationException(result.Error);
+        }
+#endif
         public bool TryGetSkillLevelTable(int id, out SkillLevelTableMO mo) => GetTable<SkillLevelTableMO>().TryGet(id, out mo);
         public bool TryGetHeroLevelSkillGrowthParameter(int skillId, int championLevel, string column, out float value)
         {

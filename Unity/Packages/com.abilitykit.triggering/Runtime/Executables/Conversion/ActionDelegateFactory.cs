@@ -19,7 +19,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
         {
             if (actions == null) throw new ArgumentNullException(nameof(actions));
 
-            // 根据 arity 创建适配器
+            /*
+             * 根据 arity 创建适配器
+             */
             if (!actions.TryGet<Action<object>>(actionId, out _, out _) &&
                 !actions.TryGet<Action<object, double>>(actionId, out _, out _) &&
                 !actions.TryGet<Action<object, double, double>>(actionId, out _, out _))
@@ -27,7 +29,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
                 throw new InvalidOperationException($"Action with id {actionId} not found in registry or signature mismatch");
             }
 
-            // 判断 arity
+            /*
+             * 判断 arity
+             */
             byte arity = 0;
             if (actions.TryGet<Action<object, double>>(actionId, out _, out _)) arity = 1;
             else if (actions.TryGet<Action<object, double, double>>(actionId, out _, out _)) arity = 2;

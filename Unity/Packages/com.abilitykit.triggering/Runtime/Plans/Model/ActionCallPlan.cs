@@ -7,15 +7,36 @@ using AbilityKit.Triggering.Variables.Numeric;
 
 namespace AbilityKit.Triggering.Runtime.Plan
 {
+    /// <summary>
+    /// 保存动作参数元数和表达式引用，保持执行期求值与绑定分离。
+    /// </summary>
     public readonly struct ActionArgumentsPlan
     {
+        /// <summary>
+        /// 动作的位置参数元数，也是选择委托类型的输入。
+        /// </summary>
         public readonly byte Arity;
+        /// <summary>
+        /// 位置参数的第一项引用，在动作调用前求值。
+        /// </summary>
         public readonly NumericValueRef Arg0;
+        /// <summary>
+        /// 位置参数的第二项引用，仅在签名需要时读取。
+        /// </summary>
         public readonly NumericValueRef Arg1;
+        /// <summary>
+        /// 配置的具名参数引用；参数解析可以保留写入目标而非把它解引用。
+        /// </summary>
         public readonly Dictionary<string, ActionArgValue> NamedArgs;
 
+        /// <summary>
+        /// 判断动作是否携带具名参数映射。
+        /// </summary>
         public bool HasNamedArgs => NamedArgs != null && NamedArgs.Count > 0;
 
+        /// <summary>
+        /// 保存元数和参数引用；构造不解析实参。
+        /// </summary>
         public ActionArgumentsPlan(byte arity, NumericValueRef arg0, NumericValueRef arg1, Dictionary<string, ActionArgValue> namedArgs)
         {
             Arity = arity;
@@ -25,13 +46,31 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
     }
 
+    /// <summary>
+    /// 描述扁平动作的调度模式及参数；不持有调度条目或进度。
+    /// </summary>
     public readonly struct ActionSchedulePlan
     {
+        /// <summary>
+        /// 决定动作即时运行还是委托宿主登记。
+        /// </summary>
         public readonly Config.EActionScheduleMode Mode;
+        /// <summary>
+        /// 由所选调度模式解释的时间参数。
+        /// </summary>
         public readonly float Param;
+        /// <summary>
+        /// 传给调度实现的次数上限。
+        /// </summary>
         public readonly int MaxExecutions;
+        /// <summary>
+        /// 传给调度实现的常规中断许可。
+        /// </summary>
         public readonly bool CanBeInterrupted;
 
+        /// <summary>
+        /// 保存动作的调度参数，不登记条目。
+        /// </summary>
         public ActionSchedulePlan(Config.EActionScheduleMode mode, float param, int maxExecutions, bool canBeInterrupted)
         {
             Mode = mode;
@@ -41,12 +80,27 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
     }
 
+    /// <summary>
+    /// 保存动作执行策略及重试参数；实际处理由执行或调度实现负责。
+    /// </summary>
     public readonly struct ActionExecutionPlan
     {
+        /// <summary>
+        /// 配置动作的执行处理策略。
+        /// </summary>
         public readonly Config.EActionExecutionPolicy Policy;
+        /// <summary>
+        /// 重试策略允许的额外重试次数。
+        /// </summary>
         public readonly int RetryMaxRetries;
+        /// <summary>
+        /// 重试间隔，单位为毫秒。
+        /// </summary>
         public readonly float RetryDelayMs;
 
+        /// <summary>
+        /// 保存策略与可选重试参数，不启动动作。
+        /// </summary>
         public ActionExecutionPlan(Config.EActionExecutionPolicy policy, int retryMaxRetries = 3, float retryDelayMs = 0f)
         {
             Policy = policy;
@@ -60,9 +114,21 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     public readonly struct ActionCallPlan
     {
+        /// <summary>
+        /// 查找动作委托使用的动作标识。
+        /// </summary>
         public readonly ActionId Id;
+        /// <summary>
+        /// 动作的位置参数元数，也是选择委托类型的输入。
+        /// </summary>
         public readonly byte Arity;
+        /// <summary>
+        /// 位置参数的第一项引用，在动作调用前求值。
+        /// </summary>
         public readonly NumericValueRef Arg0;
+        /// <summary>
+        /// 位置参数的第二项引用，仅在签名需要时读取。
+        /// </summary>
         public readonly NumericValueRef Arg1;
 
         /// <summary>
@@ -258,10 +324,19 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         public bool HasNamedArgs => Arguments.HasNamedArgs;
 
+        /// <summary>
+        /// 描述动作元数、位置参数和具名参数的值。
+        /// </summary>
         public ActionArgumentsPlan Arguments => new ActionArgumentsPlan(Arity, Arg0, Arg1, Args);
 
+        /// <summary>
+        /// 动作执行时间与登记方式的配置，不是调度状态。
+        /// </summary>
         public ActionSchedulePlan Schedule => new ActionSchedulePlan(ScheduleMode, ScheduleParam, MaxExecutions, CanBeInterrupted);
 
+        /// <summary>
+        /// 描述动作失败或重试策略的配置，不是执行结果。
+        /// </summary>
         public ActionExecutionPlan Execution => new ActionExecutionPlan(ExecutionPolicy, RetryMaxRetries, RetryDelayMs);
 
         /// <summary>

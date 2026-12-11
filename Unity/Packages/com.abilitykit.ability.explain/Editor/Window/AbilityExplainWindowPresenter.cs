@@ -17,6 +17,7 @@ namespace AbilityKit.Ability.Explain.Editor
         private ExplainResolveResult _lastResolveResult;
         private ExplainForest _lastForest;
         private bool _relationMode;
+        private bool _chooseReadingView;
 
         private readonly Dictionary<string, ExplainTreeRoot> _relationExpandedRoots = new Dictionary<string, ExplainTreeRoot>();
 
@@ -140,8 +141,10 @@ namespace AbilityKit.Ability.Explain.Editor
 
         private void OnRefreshClicked()
         {
+            var restore = _view.CaptureReadingSelection();
             RefreshEntities();
             RefreshForest();
+            restore?.Invoke();
         }
 
         private void OnOptionsChanged()
@@ -177,10 +180,32 @@ namespace AbilityKit.Ability.Explain.Editor
 
         private void OnEntitySelected(PipelineItemKey key)
         {
+            _chooseReadingView = true;
             _state.SelectedEntity = key;
             _state.ResolveContext = ExplainResolveContext.For(key);
             RefreshEntities();
             RefreshForest();
+        }
+
+        internal void SelectEntity(PipelineItemKey key)
+        {
+            _relationMode = false;
+            _view.SetRelationModeWithoutNotify(false);
+            OnEntitySelected(key);
+        }
+
+        internal void RestoreReadingView(PipelineItemKey key)
+        {
+            if (!_state.SelectedEntity.HasValue || !_state.SelectedEntity.Value.Equals(key))
+            {
+                SelectEntity(key);
+                return;
+            }
+            if (_relationMode && _view.HasReadingOverview) return;
+            _view.SetRelationModeWithoutNotify(true);
+            _relationMode = true;
+            _view.ClearForest();
+            _view.RenderReadingOverview(_lastForest);
         }
 
         private void OnNodeInvoked(ExplainNode node, bool isDoubleClick)
@@ -559,6 +584,15 @@ namespace AbilityKit.Ability.Explain.Editor
             _lastForest = result.Forest;
 
             _view.SetDetailsContext(new ExplainDetailsContext(request, result));
+
+            if (_chooseReadingView)
+            {
+                _chooseReadingView = false;
+                _relationMode = result.Forest.Roots is { Count: 1 } && result.Forest.Roots[0]?.RelationHighlights?.Count > 0;
+                _view.SetRelationModeWithoutNotify(_relationMode);
+                if (_relationMode) _view.ClearForest();
+                else _view.ClearRelation();
+            }
 
             if (_relationMode)
             {

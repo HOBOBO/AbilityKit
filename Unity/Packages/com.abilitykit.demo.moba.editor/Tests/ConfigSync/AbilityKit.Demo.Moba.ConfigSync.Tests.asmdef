@@ -3,7 +3,11 @@
     "rootNamespace": "AbilityKit.Demo.Moba.ConfigSync.Tests",
     "references": [
         "AbilityKit.Demo.Moba.Editor",
+        "AbilityKit.Demo.Moba.Runtime",
         "AbilityKit.Demo.Moba.Share",
+        "AbilityKit.Combat.Targeting",
+        "AbilityKit.Combat.Motion",
+        "AbilityKit.Core",
         "AbilityKit.ExcelSync.Editor",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
@@ -15,7 +19,8 @@
     "allowUnsafeCode": false,
     "overrideReferences": true,
     "precompiledReferences": [
-        "nunit.framework.dll"
+        "nunit.framework.dll",
+        "EPPlus.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

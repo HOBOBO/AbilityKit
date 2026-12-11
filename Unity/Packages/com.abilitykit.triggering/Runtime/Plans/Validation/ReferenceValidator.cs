@@ -11,10 +11,22 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public sealed class ReferenceValidator<TCtx> : ITriggerValidator<TCtx>
     {
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "引用校验";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => 1;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => true;
 
+        /// <summary>
+        /// 按已提供的校验目录核对规则依赖的引用。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var result = new ValidationResult();
@@ -32,7 +44,9 @@ namespace AbilityKit.Triggering.Validation
             var path = entry.GetPath();
             var plan = entry.Plan;
 
-            // 校验 Predicate 引用的 FunctionId
+            /*
+             * 校验 Predicate 引用的 FunctionId
+             */
             if (plan.HasPredicate && plan.PredicateKind == EPredicateKind.Function)
             {
                 var funcIdStr = plan.PredicateId.Value.ToString();
@@ -47,7 +61,9 @@ namespace AbilityKit.Triggering.Validation
                 }
             }
 
-            // 校验 Action 引用的 ActionId
+            /*
+             * 校验 Action 引用的 ActionId
+             */
             if (plan.Actions != null)
             {
                 for (int i = 0; i < plan.Actions.Length; i++)
@@ -65,19 +81,25 @@ namespace AbilityKit.Triggering.Validation
                             $"{path}.actions[{i}]");
                     }
 
-                    // 校验 Action 参数中的引用
+                    /*
+                     * 校验 Action 参数中的引用
+                     */
                     ValidateNumericValueRef(action.Arg0, path, $"actions[{i}].arg0", ref result);
                     ValidateNumericValueRef(action.Arg1, path, $"actions[{i}].arg1", ref result);
                 }
             }
 
-            // 校验 Predicate 参数中的引用
+            /*
+             * 校验 Predicate 参数中的引用
+             */
             if (plan.HasPredicate)
             {
                 ValidateNumericValueRef(plan.PredicateArg0, path, "predicate.arg0", ref result);
                 ValidateNumericValueRef(plan.PredicateArg1, path, "predicate.arg1", ref result);
 
-                // 校验 PredicateExpr 中的引用
+                /*
+                 * 校验 PredicateExpr 中的引用
+                 */
                 if (plan.PredicateKind == EPredicateKind.Expr)
                 {
                     ValidatePredicateExpr(plan.PredicateExpr, path, context, ref result);

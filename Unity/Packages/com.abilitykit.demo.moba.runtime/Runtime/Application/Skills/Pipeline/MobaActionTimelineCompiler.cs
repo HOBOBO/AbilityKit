@@ -10,6 +10,7 @@ namespace AbilityKit.Demo.Moba.Services
     public static class MobaActionTimelineCompiler
     {
         private const string ExecuteEffectType = "AbilityKit.ActionEditorImpl.ExecuteEffect";
+        private const string RequestCastActionType = "AbilityKit.ActionEditorImpl.RequestCastAction";
         private const string TriggerLogType = "AbilityKit.ActionEditorImpl.TriggerLog";
 
         public static SkillTimelinePhaseDTO CompileLogicPhase(string json)
@@ -36,6 +37,11 @@ namespace AbilityKit.Demo.Moba.Services
                     {
                         if (clip == null) continue;
                         if (clip.type == TriggerLogType) continue; // Debug-only; no authoritative effect.
+                        if (clip.type == RequestCastActionType)
+                        {
+                            events.Add(new SkillTimelineEventDTO { RequestCastAction = true, AtMs = ToMilliseconds(clip.start) });
+                            continue;
+                        }
                         if (clip.type != ExecuteEffectType || clip.args == null ||
                             !clip.args.TryGetValue("effectId", out var raw) ||
                             !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var effectId) || effectId <= 0)
@@ -64,13 +70,19 @@ namespace AbilityKit.Demo.Moba.Services
             ordered.Sort((a, b) =>
             {
                 var time = a.Event.AtMs.CompareTo(b.Event.AtMs);
-                return time != 0 ? time : a.Index.CompareTo(b.Index);
+                if (time != 0) return time;
+                var kind = b.Event.RequestCastAction.CompareTo(a.Event.RequestCastAction);
+                return kind != 0 ? kind : a.Index.CompareTo(b.Index);
             });
             for (var i = 0; i < ordered.Count; i++) events[i] = ordered[i].Event;
+            var durationMs = ToMilliseconds(asset.length);
+            var request = events.FindIndex(point => point.RequestCastAction);
+            if (request > 0 || (request == 0 && (events[0].AtMs >= durationMs || events.FindLastIndex(point => point.RequestCastAction) != 0)))
+                throw new InvalidDataException("施法动作请求须位于阶段内，且只能有一个，不能晚于效果打点。");
 
             return new SkillTimelinePhaseDTO
             {
-                DurationMs = ToMilliseconds(asset.length),
+                DurationMs = durationMs,
                 Events = events.ToArray()
             };
         }

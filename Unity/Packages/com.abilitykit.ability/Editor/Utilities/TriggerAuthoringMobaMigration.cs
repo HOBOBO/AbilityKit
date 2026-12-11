@@ -116,8 +116,11 @@ namespace AbilityKit.Ability.Editor.Utilities
         [MenuItem("Tools/AbilityKit/示例/MOBA/发布触发器执行计划")]
         public static void PublishRuntimeBatch()
         {
-            var aggregate = BuildProductionRuntimeAggregate();
-            var outputs = RuntimeOutputPaths();
+            WriteRuntimeAggregate(BuildProductionRuntimeAggregate(), RuntimeOutputPaths());
+        }
+
+        private static void WriteRuntimeAggregate(string aggregate, string[] outputs)
+        {
             foreach (var output in outputs)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
@@ -129,8 +132,12 @@ namespace AbilityKit.Ability.Editor.Utilities
 
         public static void CheckRuntimeBatch()
         {
-            var aggregate = BuildProductionRuntimeAggregate();
-            foreach (var output in RuntimeOutputPaths())
+            CheckRuntimeAggregate(BuildProductionRuntimeAggregate(), RuntimeOutputPaths());
+        }
+
+        private static void CheckRuntimeAggregate(string aggregate, string[] outputs)
+        {
+            foreach (var output in outputs)
             {
                 if (!File.Exists(output) || !string.Equals(File.ReadAllText(output), aggregate, StringComparison.Ordinal))
                     throw new InvalidDataException("MOBA Trigger Authoring runtime artifact is out of date: " + output);
@@ -198,9 +205,9 @@ namespace AbilityKit.Ability.Editor.Utilities
             CheckRuntimeBatch();
         }
 
-        private static string[] RuntimeOutputPaths()
+        private static string[] RuntimeOutputPaths(string repositoryRoot = null)
         {
-            var repositoryRoot = RepositoryRoot();
+            repositoryRoot ??= RepositoryRoot();
             return new[]
             {
                 Path.Combine(repositoryRoot, "Unity", "Packages", "com.abilitykit.demo.moba.view.runtime", "Resources", "ability", "ability_trigger_plans.json"),
@@ -211,6 +218,104 @@ namespace AbilityKit.Ability.Editor.Utilities
         private static string RepositoryRoot()
         {
             return Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+        }
+
+        private static string ModulePath(PackageDefinition definition) =>
+            PackageRoot + "/" + definition.ModuleId.Replace('.', '_') + ".Module.asset";
+
+        private static string ProductionSourcePath(PackageDefinition definition) =>
+            ResolveProjectPath(SourceRoot + "/moba-" + definition.LegacyDirectory + ".trigger.json");
+
+        internal static bool IsProductionModule(TriggerAuthoringModuleAsset module) => module != null &&
+            PackageDefinitions.Any(definition => ModulePath(definition) == AssetDatabase.GetAssetPath(module));
+
+        internal static void SaveProductionModuleSource(TriggerAuthoringModuleAsset module)
+        {
+            if (!IsProductionModule(module)) throw new InvalidOperationException("所选模块不属于 MOBA 生产发布范围。");
+            var definition = PackageDefinitions.Single(item => ModulePath(item) == AssetDatabase.GetAssetPath(module));
+            var result = TriggerAuthoringSourceSync.Export(module, ProductionSourcePath(definition));
+            if (!result.Success) throw new InvalidOperationException(result.Message);
+            AssetDatabase.SaveAssetIfDirty(module);
+        }
+
+        /// <summary>
+        /// 全量编译的只读预检结果。就绪与规则变化分别判断：规则一致不代表整个发布批次一致。
+        /// </summary>
+        internal sealed class PublicationPreview
+        {
+            internal string Aggregate;
+            internal string[] Paths;
+            internal string[] Previous;
+            internal int[] ChangedRules;
+            internal string Blocker;
+            internal bool HasChanges => Previous.Any(text => text != Aggregate);
+        }
+
+        internal static PublicationPreview PreviewRuntimePublication(string repositoryRoot, int ruleId)
+        {
+            var paths = RuntimeOutputPaths(repositoryRoot);
+            var previous = paths.Select(File.ReadAllText).ToArray();
+            var aggregate = BuildProductionRuntimeAggregate();
+            var changed = FindChangedRules(aggregate, previous);
+            var blockers = new List<string>();
+            foreach (var definition in PackageDefinitions)
+            {
+                var module = AssetDatabase.LoadAssetAtPath<TriggerAuthoringModuleAsset>(ModulePath(definition));
+                if (EditorUtility.IsDirty(module)) blockers.Add($"{module.Module.DisplayName} 有未保存修改。");
+                var source = TriggerAuthoringSourceSync.Inspect(module, ProductionSourcePath(definition));
+                if (source.State != TriggerAuthoringSyncState.InSync)
+                    blockers.Add($"{module.Module.DisplayName} 的生产 Source 未同步（{module.name}）；请先在对应模块核对并同步。");
+            }
+            var covered = paths.SelectMany(path => ReadDirectoryRuleIds(Path.Combine(Path.GetDirectoryName(path), "rules")))
+                .Distinct().Intersect(changed.Append(ruleId)).OrderBy(id => id).ToArray();
+            if (covered.Length > 0)
+                blockers.Add($"规则 {string.Join(", ", covered)} 存在独立目录覆盖，不能通过此入口验证聚合规则改动。");
+            return new PublicationPreview { Aggregate = aggregate, Paths = paths, Previous = previous,
+                ChangedRules = changed, Blocker = string.Join("\n", blockers) };
+        }
+
+        internal static int[] FindChangedRules(string aggregate, IEnumerable<string> published)
+        {
+            var candidate = Rows(aggregate);
+            var changed = new HashSet<int>();
+            foreach (var text in published.Distinct(StringComparer.Ordinal))
+            {
+                if (text == aggregate) continue;
+                var previous = Rows(text);
+                foreach (var id in candidate.Keys.Union(previous.Keys))
+                {
+                    candidate.TryGetValue(id, out var next);
+                    previous.TryGetValue(id, out var current);
+                    if (!JToken.DeepEquals(next, current)) changed.Add(id);
+                }
+            }
+            return changed.OrderBy(id => id).ToArray();
+
+            static Dictionary<int, JToken> Rows(string text) => JObject.Parse(text)["Triggers"] is JArray rules
+                ? rules.ToDictionary(rule => rule.Value<int>("TriggerId"))
+                : throw new InvalidDataException("执行计划缺少 Triggers 数组。");
+        }
+
+        private static IEnumerable<int> ReadDirectoryRuleIds(string directory)
+        {
+            if (!Directory.Exists(directory)) yield break;
+            foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories))
+            {
+                var id = JObject.Parse(File.ReadAllText(path)).Value<int>("id");
+                if (id <= 0) throw new InvalidDataException("独立运行时规则缺少有效 ID：" + path);
+                yield return id;
+            }
+        }
+
+        internal static void PublishVerified(PublicationPreview confirmed, PublicationPreview current, Action continuation)
+        {
+            if (!string.IsNullOrEmpty(current.Blocker)) throw new InvalidOperationException(current.Blocker);
+            if (confirmed.Aggregate != current.Aggregate || !confirmed.Paths.SequenceEqual(current.Paths) ||
+                !confirmed.Previous.SequenceEqual(current.Previous))
+                throw new InvalidOperationException("预检后配置或发布产物已变化，请重新确认发布范围。");
+            if (current.HasChanges) WriteRuntimeAggregate(current.Aggregate, current.Paths);
+            CheckRuntimeAggregate(current.Aggregate, current.Paths);
+            continuation();
         }
 
         private static string BuildProductionRuntimeAggregate()

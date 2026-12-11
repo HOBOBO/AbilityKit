@@ -10,6 +10,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
     /// </summary>
     public sealed class ExecutableConverterStrategyRegistry
     {
+        /// <summary>
+        /// 提供共享的默认兼容转换策略注册表。
+        /// </summary>
         public static ExecutableConverterStrategyRegistry Default { get; } = new ExecutableConverterStrategyRegistry();
 
         private readonly Dictionary<int, IExecutableConverterStrategy> _byTypeId = new Dictionary<int, IExecutableConverterStrategy>();
@@ -18,7 +21,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
 
         private ExecutableConverterStrategyRegistry()
         {
-            // 注册内置策略
+            /*
+             * 注册内置策略
+             */
             Register(new SequenceExecutableStrategy());
             Register(new SelectorExecutableStrategy());
             Register(new ParallelExecutableStrategy());
@@ -31,7 +36,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             Register(new DelayExecutableStrategy());
             Register(new ScheduleExecutableStrategy());
 
-            // 推断型策略放在最后
+            /*
+             * 推断型策略放在最后
+             */
             Register(new InferenceExecutableStrategy());
         }
 
@@ -80,21 +87,27 @@ namespace AbilityKit.Triggering.Runtime.Executable
         /// </summary>
         public IExecutableConverterStrategy FindStrategy(ExecutableConfig config)
         {
-            // 1. 优先通过 TypeId 查找
+            /*
+             * 1. 优先通过 TypeId 查找
+             */
             if (config.TypeId > 0)
             {
                 if (TryGetByTypeId(config.TypeId, out var strategy))
                     return strategy;
             }
 
-            // 2. 通过 TypeName 查找
+            /*
+             * 2. 通过 TypeName 查找
+             */
             if (!string.IsNullOrEmpty(config.TypeName))
             {
                 if (TryGetByTypeName(config.TypeName, out var strategy))
                     return strategy;
             }
 
-            // 3. 使用推断策略
+            /*
+             * 3. 使用推断策略
+             */
             foreach (var strategy in _inferenceStrategies)
             {
                 if (strategy.CanHandle(config))

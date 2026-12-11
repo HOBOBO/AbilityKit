@@ -1,4 +1,5 @@
 using AbilityKit.Game.Battle.Component;
+using AbilityKit.Game.Battle.Vfx;
 using UnityEngine;
 using System;
 using System.Collections.Generic;
@@ -27,6 +28,7 @@ namespace AbilityKit.Game.Flow
         private PresentationSession<PresentationUnityHandle> _presentationSession;
         private Task _presentationClearTask = Task.CompletedTask;
         private MobaPresentationTemplateResolver _presentationTemplateResolver;
+        private Func<VfxDatabase> _loadSessionVfx;
         private readonly PresentationRateResolver _presentationRateResolver = new PresentationRateResolver();
         private readonly Dictionary<long, HashSet<PresentationHandle<PresentationUnityHandle>>> _timelineHandles =
             new Dictionary<long, HashSet<PresentationHandle<PresentationUnityHandle>>>();
@@ -51,6 +53,14 @@ namespace AbilityKit.Game.Flow
             if (removed && _animator != null)
                 _animator.speed = _presentationRateResolver.ResolveRate(PresentationRateChannel.Action);
             return removed;
+        }
+
+        internal void SetSessionVfxSource(Func<VfxDatabase> source)
+        {
+            if (_loadSessionVfx == source) return;
+            if (_presentation != null) StopPresentation();
+            _loadSessionVfx = source;
+            _presentationTemplateResolver = null;
         }
 
         public void Bind(BattleCharacterHfsmComponent state, int tickRate)
@@ -160,7 +170,7 @@ namespace AbilityKit.Game.Flow
                         Debug.LogError("Missing MOBA presentation timeline: " + resource);
                     return;
                 }
-                _presentationTemplateResolver ??= new MobaPresentationTemplateResolver();
+                _presentationTemplateResolver ??= new MobaPresentationTemplateResolver(_loadSessionVfx?.Invoke());
                 _presentation = new MobaSkillPresentationCastDriver(
                     asset.text, this, _presentationTemplateResolver, _presentationRateResolver);
             }

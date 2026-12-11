@@ -429,6 +429,26 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal GatewayStateSyncMovementProof? CommittedMovementProof { get; private set; }
 
+        /// <summary>
+        /// 最近成功提交的有限技能证明；宿主须同时核对当前提交代际，不能将其用作输入确认。
+        /// </summary>
+        internal GatewayStateSyncSkillRecovery? CommittedSkillRecovery { get; private set; }
+        internal byte[] CommittedCueBaseline { get; private set; }
+
+        internal bool TryGetNetworkCastScope(out LocalStateSyncCastScope scope)
+        {
+            scope = default;
+            if (CommittedTiming is not { } timing || !_operation.IsCurrent(timing.Generation) ||
+                _operation.ConnectionRecoveryPending || _replication.PendingStateImport ||
+                CommittedSkillRecovery is not { } proof || proof.Tick != timing.Tick ||
+                proof.SnapshotId != timing.SnapshotId || proof.StreamGeneration != timing.Stream ||
+                _replication.Transport?.Options.StateSyncInputGeneration != proof.InputGeneration ||
+                _context?.LocalActorId != proof.ActorId) return false;
+            scope = new LocalStateSyncCastScope(timing.Generation, proof.WorldId, proof.StreamGeneration,
+                proof.InputGeneration, proof.PlayerId, proof.ActorId, proof.EntityVersion);
+            return true;
+        }
+
         private readonly ISessionTickClock _timingClock;
 
         /// <summary>
@@ -721,6 +741,11 @@ namespace AbilityKit.Game.Flow
         {
             var binding = DetachLocalBinding();
             var failure = binding?.Retire();
+            if (binding != null)
+            {
+                _pendingTeardown = CompleteEndGenerationAsync(Task.WhenAll(_pendingTeardown, binding.PendingRetirement), failure);
+                _ = ObserveEndGenerationAsync(_pendingTeardown);
+            }
             if (failure != null) Log.Exception(failure, "状态同步候选退役失败。");
         }
 
@@ -1134,6 +1159,9 @@ namespace AbilityKit.Game.Flow
             }
             if (!_operation.IsCurrent(generation)) return;
             ObserveCommittedTiming(generation, in snapshot, receivedSeconds, pendingStateImport);
+            CommittedSkillRecovery = snapshot.SkillRecovery is { } skillProof && skillProof.Matches(in snapshot)
+                ? skillProof : null;
+            CommittedCueBaseline = snapshot.PresentationCueBaseline == null ? null : (byte[])snapshot.PresentationCueBaseline.Clone();
             if (!_operation.IsCurrent(generation)) return;
             ObservePredictionClockSnapshot(generation, in snapshot, receivedSeconds);
             if (playerBaseline is { } committedPlayers)
@@ -1254,6 +1282,8 @@ namespace AbilityKit.Game.Flow
             var binding = _localBinding;
             if (!_operation.IsCurrent(generation)) return false;
             CommittedMovementProof = null;
+            CommittedSkillRecovery = null;
+            CommittedCueBaseline = null;
             _replication.PendingStateImport = true;
             _replication.SnapshotAdmission?.RequireFullBaseline();
             _context?.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
@@ -1283,6 +1313,8 @@ namespace AbilityKit.Game.Flow
             var binding = _localBinding;
             if (!_operation.IsCurrent(generation)) return;
             CommittedMovementProof = null;
+            CommittedSkillRecovery = null;
+            CommittedCueBaseline = null;
             _operation.ConnectionRecoveryPending = true;
             binding?.Suspend();
             if (!_operation.IsCurrent(generation) || !ReferenceEquals(binding, _localBinding)) return;
@@ -1574,10 +1606,15 @@ namespace AbilityKit.Game.Flow
             internal LocalStateSyncConfirmedDamageDelivery ConfirmedDamage;
             internal LocalRosterAdmission RosterAdmission;
             internal LocalStateSyncPredictionClock Clock;
+            internal GatewayClockSynchronizer RoundTripSource;
+            internal Task PendingRetirement { get; private set; } = Task.CompletedTask;
             internal double ClockBoundSeconds;
             internal Exception NetworkInputFailure;
             internal Func<int, long, IReadOnlyList<LocalStateSyncTickCommand>> ReadNetworkInput;
             internal Action<LocalStateSyncTickInputs> SendNetworkInput;
+            /* 仅保存最近一次非空批次的消费点事实，不保留命令或参与准入。 */
+            internal (int Tick, long Sequence, int Count, bool AuthorityOnly, bool HadPrediction,
+                bool CommandBarrier, LocalStateSyncPredictionClock.Decision Clock)? LastNetworkInput;
             internal string NetworkFingerprint { get; private set; }
             internal int FirstSlot { get; private set; }
             internal int SecondSlot { get; private set; }
@@ -1637,6 +1674,8 @@ namespace AbilityKit.Game.Flow
                 var session = Session;
                 var input = UnbindInput;
                 var damage = UnbindDamage;
+                var roundTrip = RoundTripSource;
+                RoundTripSource = null;
                 Session = null;
                 ReadInput = null;
                 UnbindInput = UnbindDamage = null;
@@ -1646,9 +1685,16 @@ namespace AbilityKit.Game.Flow
                 NetworkInputFailure = null;
                 ReadNetworkInput = null;
                 SendNetworkInput = null;
+                LastNetworkInput = null;
                 NetworkFingerprint = null;
                 _hasBaseline = _hasPrediction = null;
                 Exception failure = null;
+                Cleanup(() =>
+                {
+                    if (roundTrip == null) return;
+                    PendingRetirement = roundTrip.StopWorkAsync();
+                    roundTrip.ClearEstimate();
+                }, ref failure);
                 Cleanup(input, ref failure);
                 Cleanup(damage, ref failure);
                 Cleanup(session.Dispose, ref failure);
@@ -1693,6 +1739,8 @@ namespace AbilityKit.Game.Flow
             _pendingTeardown = teardown;
             var binding = DetachLocalBinding();
             CommittedMovementProof = null;
+            CommittedSkillRecovery = null;
+            CommittedCueBaseline = null;
             CommittedTiming = null;
             _usesMovementProof = false;
             var context = _context;
@@ -1719,6 +1767,7 @@ namespace AbilityKit.Game.Flow
             finally { _detachingGeneration = wasDetaching; }
             var bindingFailure = binding?.Retire();
             if (bindingFailure != null) LocalPredictionBinding.AddFailure(ref cleanupFailure, bindingFailure);
+            if (binding != null) pendingExecution = Task.WhenAll(pendingExecution, binding.PendingRetirement);
             _ = CompleteTeardownAsync(completion, pendingExecution, cleanupFailure);
             return teardown;
         }

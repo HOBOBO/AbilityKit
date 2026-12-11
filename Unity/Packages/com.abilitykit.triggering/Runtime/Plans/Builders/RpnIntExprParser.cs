@@ -4,10 +4,19 @@ using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Triggering.Runtime.Plan
 {
+    /// <summary>
+    /// 把受支持的计划表达式文本拆为数值后缀节点。
+    /// </summary>
     public static class RpnNumericExprParser
     {
+        /// <summary>
+        /// 供配置区分当前后缀表达式语言的固定标识。
+        /// </summary>
         public const string LangRpnV1 = "rpn_v1";
 
+        /// <summary>
+        /// 解析给定表达式中的指令和操作数引用，构造后缀节点计划。
+        /// </summary>
         public static RpnNumericNode[] Parse(
             string exprText,
             Func<string, int> payloadFieldIdResolver = null,

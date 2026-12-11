@@ -3048,7 +3048,7 @@ MonoBehaviour:
             ExecuteMode: 0
             AbortOnFailure: 0
             EventTag: lp_skill_3_start
-        MobaLogicTimeline: {fileID: 0}
+        MobaLogicTimeline: {fileID: 4900000, guid: cb2f02683e770f744bcffa548ece1ffc, type: 3}
     - rid: 277261807049244802
       type: {class: SkillWaitUntilPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
@@ -3075,7 +3075,7 @@ MonoBehaviour:
             ExecuteMode: 0
             AbortOnFailure: 0
             EventTag: lp_skill_3_second
-        MobaLogicTimeline: {fileID: 0}
+        MobaLogicTimeline: {fileID: 4900000, guid: 1109a36caa0be954ab62b14ac034f57e, type: 3}
     - rid: 277261807049244804
       type: {class: SkillWaitUntilPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
@@ -3102,7 +3102,7 @@ MonoBehaviour:
             ExecuteMode: 0
             AbortOnFailure: 0
             EventTag: lp_skill_3_third
-        MobaLogicTimeline: {fileID: 0}
+        MobaLogicTimeline: {fileID: 4900000, guid: cbde8a0dcc86bde4abc37be328b37796, type: 3}
     - rid: 277261807049246005
       type: {class: SkillTimelinePhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
@@ -3125,7 +3125,7 @@ MonoBehaviour:
             ExecuteMode: 0
             AbortOnFailure: 1
             EventTag: jhin_reload_complete
-        MobaLogicTimeline: {fileID: 0}
+        MobaLogicTimeline: {fileID: 4900000, guid: 7d860617fb38aad4b9bd33feabd8346d, type: 3}
     - rid: 277261807169044483
       type: {class: SkillEconomyPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:

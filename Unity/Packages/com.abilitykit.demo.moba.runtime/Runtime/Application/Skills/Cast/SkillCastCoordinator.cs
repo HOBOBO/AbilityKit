@@ -650,6 +650,9 @@ namespace AbilityKit.Demo.Moba.Services
                 failure = SkillResultFactory.PipelineStartFailure(in startResult);
                 prepared.Runtimes.ForceTerminate(in ctx.RuntimeHandle, MobaSkillRuntimeEndReason.RollbackCleanup);
             }
+#if UNITY_EDITOR
+            else MobaLocalReloadObservation.CastStarted(_library, skillId);
+#endif
 
             return MobaSkillCastResult.From(startResult.Success, startResult.FailReason, in ctx.RuntimeHandle, in failure);
         }

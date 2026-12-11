@@ -3,20 +3,38 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Triggering.Blackboard
 {
-    /// <summary>Explicit opt-in; the ordinary snapshot API still requires identical membership.</summary>
+    /// <summary>
+    /// 显式选择允许恢复指定所有者的成员关系；普通快照恢复仍要求所有者集合一致。
+    /// </summary>
     public interface IOwnerBlackboardMembershipSnapshotStore
     {
+        /// <summary>
+        /// 用调用方明确允许变更成员关系的所有者键准备恢复；准备阶段不替换现有黑板。
+        /// </summary>
         bool TryPrepareMembershipRestore(BlackboardSnapshotSet snapshot, IReadOnlyCollection<long> mutableOwnerKeys,
             out IOwnerBlackboardMembershipRestorePlan plan, out string error);
     }
 
+    /// <summary>
+    /// 由同一存储准备并应用的恢复方案；不能视作可跨存储重放的快照。
+    /// </summary>
     public interface IOwnerBlackboardMembershipRestorePlan
     {
+        /// <summary>
+        /// 尝试应用准备好的恢复方案；存储成员或初始化模板变化后需重新准备。
+        /// </summary>
         bool TryApply(out string error);
     }
 
+    /// <remarks>
+    /// 此部分负责允许变更成员关系的恢复入口，不改变普通快照恢复的约束。
+    /// </remarks>
     public sealed partial class OwnerBlackboardStore
     {
+        /// <summary>
+        /// 复制目标快照并预校验目标模板。许可集合只控制所有者的创建和移除，
+        /// 不限制保留所有者的黑板值更新。
+        /// </summary>
         public bool TryPrepareMembershipRestore(BlackboardSnapshotSet snapshot, IReadOnlyCollection<long> mutableOwnerKeys,
             out IOwnerBlackboardMembershipRestorePlan plan, out string error)
         {
@@ -48,7 +66,9 @@ namespace AbilityKit.Triggering.Blackboard
                     return false;
                 }
 
-                // Validate all target boards against the configured template, even for surviving owners.
+                /*
+                 * 即使所有者保留，也用当前模板在独立存储中校验目标值，避免预检改动现有黑板。
+                 */
                 staged.GetOrCreate(owner.OwnerKey);
                 if (!staged.TryRestoreSnapshot(owner.OwnerKey, owner, out error)) return false;
                 if (_owners.ContainsKey(owner.OwnerKey) && !ValidateSnapshotForOwner(owner.OwnerKey, owner, out error))
@@ -65,6 +85,9 @@ namespace AbilityKit.Triggering.Blackboard
             return true;
         }
 
+        /// <summary>
+        /// 保存预检所需的成员、模板和暂存板；应用时再次检查存储没有过期。
+        /// </summary>
         private sealed class MembershipRestorePlan : IOwnerBlackboardMembershipRestorePlan
         {
             private readonly OwnerBlackboardStore _store;
@@ -103,7 +126,9 @@ namespace AbilityKit.Triggering.Blackboard
                         return false;
                     }
 
-                // Capture immediately before mutation, allowing value changes between prepare and apply.
+                /*
+                 * 在实际写入前才记录回退基线，使准备与应用之间的正常值变化不会被错当成旧基线。
+                 */
                 if (!_store.TryCaptureSnapshotSet(out var backup, out error)) return false;
                 try
                 {
@@ -113,7 +138,9 @@ namespace AbilityKit.Triggering.Blackboard
                             !_store.TryRestoreSnapshot(owner.OwnerKey, owner, out error))
                             throw new InvalidOperationException(error);
                     }
-                    // Keep surviving resolvers and boards: live subscriptions may hold their references.
+                    /*
+                     * 保留现存解析器和黑板的对象身份，避免仍持有这些引用的订阅与存储脱节。
+                     */
                     foreach (var key in _originalOwners.Keys)
                         if (!_staged._owners.ContainsKey(key)) _store._owners.Remove(key);
                     foreach (var pair in _staged._owners)

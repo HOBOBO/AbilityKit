@@ -66,7 +66,9 @@ namespace AbilityKit.Triggering.Runtime
             }
             catch
             {
-                // 忽略异常
+                /*
+                 * 忽略异常
+                 */
             }
         }
     }

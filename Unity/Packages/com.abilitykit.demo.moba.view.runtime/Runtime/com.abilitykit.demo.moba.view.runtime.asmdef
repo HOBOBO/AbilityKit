@@ -9,6 +9,7 @@
         "AbilityKit.Trace",
         "AbilityKit.ActionSchema",
         "AbilityKit.Attributes",
+        "AbilityKit.Modifiers",
         "AbilityKit.Core",
         "AbilityKit.Deterministic",
         "AbilityKit.Flow",

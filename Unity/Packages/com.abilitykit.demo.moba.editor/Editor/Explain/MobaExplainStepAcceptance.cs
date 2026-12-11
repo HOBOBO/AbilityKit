@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Ability.Explain;
+using AbilityKit.Ability.Explain.Editor;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
@@ -71,49 +72,80 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 current != null && current.SkillId == SkillId && current.Passive == Passive;
         }
 
-        internal static void Build(VisualElement panel, ExplainNode node, MobaExplainSelectionSection.Details details)
+        internal static void Build(VisualElement panel, ExplainNode node, MobaExplainSelectionSection.Details details, ExplainDetailsContext context)
         {
             var scope = details.Acceptance;
             var body = new VisualElement { name = "moba-step-acceptance", style = { marginTop = 6 } };
-            panel.Add(body);
+            if (details.SkillOverview)
+            {
+                var summary = new Foldout { name = "moba-skill-case-results", text = "技能级用例结果", value = false };
+                summary.Add(body);
+                panel.Add(summary);
+            }
+            else panel.Add(body);
 
             void Render()
             {
+                context?.SetRelationEvidenceFrame(node, null);
                 body.Clear();
                 var current = MobaSkillPreviewWindow.CurrentObservation;
                 if (!scope.Matches(current)) current = null;
                 var choices = scope.Cases.ToList();
+                if (!details.SkillOverview && details.Binding != null)
+                    choices = choices.OrderByDescending(candidate => HasStepExpectation(details.Binding, candidate)).ToList();
                 var entry = choices.FirstOrDefault(item => item.Path == (scope.SelectedPath ?? current?.Case.Path)) ?? choices.FirstOrDefault();
                 if (current?.Case.Path != entry?.Path) current = null;
                 var report = Assess(details, entry, current);
-                body.Add(Text("2 · 用例预期", bold: true));
+                var verify = MobaExplainSelectionSection.Group("moba-step-verify", details.SkillOverview ? "已发布配置" : "怎么验证？ · 已发布配置");
+                body.Add(verify);
                 if (entry != null)
                 {
                     var selector = new PopupField<BattleScenarioCaseEntry>(null, choices, choices.IndexOf(entry), FormatCase, FormatCase)
                         { name = "moba-step-case" };
                     selector.RegisterValueChangedCallback(change => { scope.SelectedPath = change.newValue.Path; Render(); });
-                    body.Add(selector);
-                    body.Add(new Button(() => MobaSkillPreviewWindow.OpenSkill(scope.SkillId, scope.Passive, scope.Title, casePath: entry.Path))
-                        { name = "moba-step-open-case", text = current == null ? "运行已保存用例" : "打开本次预览" });
+                    selector.style.minWidth = 0;
+                    verify.Add(selector);
+                    if (!details.SkillOverview || current != null)
+                        verify.Add(CaseButton(current == null ? "运行已发布用例" : "打开本次预览", refresh: false));
+                    if (current != null) verify.Add(CaseButton("刷新已发布配置并重跑", refresh: true));
                 }
-                body.Add(Text(report.ExpectationNote));
-                AddLines(body, report.Expectations);
-                body.Add(Text("3 · 本次观测", bold: true));
-                body.Add(Text(report.ObservationNote));
-                if (report.Version != null) body.Add(Text(report.Version));
+                if (!scope.Passive && !details.SkillOverview && context != null)
+                    verify.Add(new Button(() => MobaSkillFlowWorkbench.OpenComparison(scope.SkillId, context.CaptureReturn(), entry?.Path))
+                    { name = "moba-step-draft-route", text = "试跑未发布 Flow → 技能管线",
+                        tooltip = "在变更与校验中试跑；只读取 Flow 草稿与已导出的时间轴。", style = { whiteSpace = WhiteSpace.Normal } });
+                var expected = new Foldout { name = "moba-step-expectations", text = "用例预期", value = false };
+                var observed = new VisualElement { name = "moba-step-observations" };
+                verify.Add(expected);
+                verify.Add(observed);
+                expected.Add(Text(report.ExpectationNote));
+                AddLines(expected, report.Expectations);
+                observed.Add(Text(report.State));
+                observed.Add(Text(report.ObservationNote));
+                if (report.Version != null) observed.Add(Text(report.Version));
                 foreach (var evidence in report.Evidence.Take(RowLimit))
                 {
                     if (evidence.Jump && current != null)
-                        body.Add(new Button(() => current.OpenFrame(evidence.Frame))
+                        observed.Add(new Button(() =>
+                        {
+                            if (current.OpenFrame(evidence.Frame, context?.CaptureReturn()) && !details.SkillOverview)
+                                context?.SetRelationEvidenceFrame(node, evidence.Frame);
+                        })
                         {
                             name = "moba-step-evidence-frame", text = EvidenceText(evidence), style = { whiteSpace = WhiteSpace.Normal }
                         });
-                    else body.Add(Text(EvidenceText(evidence)));
+                    else observed.Add(Text(EvidenceText(evidence)));
                 }
-                if (report.Evidence.Count > RowLimit) body.Add(Text($"另有 {report.Evidence.Count - RowLimit} 组观测，见战斗预览。"));
+                if (report.Evidence.Count > RowLimit) observed.Add(Text($"另有 {report.Evidence.Count - RowLimit} 组观测，见战斗预览。"));
                 var copy = new Button { name = "moba-step-copy", text = "复制问题摘要" };
                 copy.clicked += () => { EditorGUIUtility.systemCopyBuffer = FormatSummary(node, details, entry, report); copy.text = "已复制问题摘要"; };
                 body.Add(copy);
+
+                Button CaseButton(string text, bool refresh) => new Button(() =>
+                    {
+                        scope.SelectedPath = entry.Path;
+                        MobaSkillPreviewWindow.OpenSkill(scope.SkillId, scope.Passive, scope.Title, casePath: entry.Path,
+                            refresh: refresh, returnToExplanation: context?.CaptureReturn());
+                    }) { name = refresh ? "moba-step-refresh-case" : "moba-step-open-case", text = text, style = { whiteSpace = WhiteSpace.Normal } };
             }
 
             body.RegisterCallback<AttachToPanelEvent>(_ => { MobaSkillPreviewWindow.ObservationChanged += Render; Render(); });
@@ -125,6 +157,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             internal string ExpectationNote;
             internal string ObservationNote;
+            internal string State;
             internal string Version;
             internal IReadOnlyList<string> Expectations = Array.Empty<string>();
             internal readonly List<(int Frame, string Caption, bool Jump)> Evidence = new();
@@ -160,6 +193,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
 
             report.Version = VersionText(scope.FlowRevision, current?.Capture.FlowRevision);
+            report.State = ObservationState(entry != null, current != null, scope.FlowRevision, current?.Capture.FlowRevision);
             if (current == null) { report.ObservationNote = "所选用例未运行，或其观测已清空。"; return report; }
             var capture = current.Capture;
             var tail = $" · 独立用例校验：{current.Acceptance.Status}（不等同于预览观测）";
@@ -232,8 +266,29 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             bool Matches(MobaTraceAssertion item) => item.ConfigId == check.Object.Id && item.Kind == check.Trace;
         }
 
+        private static bool HasStepExpectation(Binding? binding, BattleScenarioCaseEntry entry)
+        {
+            try
+            {
+                var assertions = Assertions.GetOrCreate(entry.Path, scenario => scenario.Expectations as MobaBattleScenarioAssertions);
+                return StepExpectations(assertions, binding).Any();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static string VersionText(string explanation, string observed) => explanation == null && observed == null ? null :
             $"Flow 修订：解释 {MobaSkillFlowRevision.Short(explanation) ?? "未记录"} / 预览 {MobaSkillFlowRevision.Short(observed) ?? "未记录"}（只对照预施法与施法 Flow，不代表整体配置一致）";
+
+        internal static string ObservationState(bool hasCase, bool hasObservation, string explanation, string observed)
+        {
+            if (!hasCase) return "没有关联用例";
+            if (!hasObservation) return "所选用例暂无观测";
+            if (explanation == null || observed == null) return "已有观测 · 无法核对 Flow 修订";
+            return explanation == observed ? "已有观测 · Flow 修订一致（非整体配置版本）" : "已有观测 · Flow 修订不一致";
+        }
 
         internal static string FormatSummary(ExplainNode node, MobaExplainSelectionSection.Details details,
             BattleScenarioCaseEntry entry, Report report)

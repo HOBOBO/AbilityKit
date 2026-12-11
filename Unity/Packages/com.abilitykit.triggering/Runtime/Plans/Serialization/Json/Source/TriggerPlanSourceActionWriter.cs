@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Writes source-format action definitions and action argument value tokens into runtime JSON.
+    /// 将源格式动作定义及其实参引用转换为运行时 JSON。
     /// </summary>
     internal sealed class TriggerPlanSourceActionWriter
     {

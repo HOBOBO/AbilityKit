@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AbilityKit.Ability.Editor;
+using AbilityKit.Ability.Editor.Utilities;
+using AbilityKit.Ability.Editor.Windows;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Ability.World.DI;
+using AbilityKit.ActionEditorImpl;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
@@ -23,6 +26,23 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
     /// </summary>
     internal static class MobaExplainWorkbenchTools
     {
+        private static (TextAsset Source, Action Return) _timelineReturn;
+
+        [InitializeOnLoadMethod]
+        private static void RegisterTimelineExplanationReturn() => NBC.ActionEditor.HeaderGUI.DrawSourceNavigation += DrawTimelineExplanationReturn;
+
+        private static void DrawTimelineExplanationReturn()
+        {
+            var session = _timelineReturn;
+            if (session.Return == null || session.Source != NBC.ActionEditor.App.TextAsset) return;
+            if (!GUILayout.Button("返回技能说明", EditorStyles.toolbarButton, GUILayout.ExpandWidth(false))) return;
+            EditorApplication.delayCall += () =>
+            {
+                if (_timelineReturn.Return != session.Return || session.Source != NBC.ActionEditor.App.TextAsset) return;
+                if (NBC.ActionEditor.App.IsPlay) NBC.ActionEditor.App.Pause(true);
+                session.Return();
+            };
+        }
         private const string Prefix = "moba_workbench/";
         private const string Authoring = Package + "Configs/MobaTriggerAuthoring/";
         private const string WorkbookRoot = "LubanConfig/Moba/Production/Datas/";
@@ -57,6 +77,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             node.Actions.Add(ExplainAction.Navigate("编辑 MOBA 状态机", Route("hfsm")));
             node.Actions.Add(ExplainAction.Navigate("打开 Trigger 工程", Route("asset", Authoring + "MobaTriggerAuthoringProject.asset")));
             node.Actions.Add(ExplainAction.Navigate("打开 Luban 源表目录", Route("workbook", WorkbookRoot)));
+            node.Actions.Add(ExplainAction.Navigate("打开 MOBA 生产配置表", Route("mapped_workbooks")));
+            node.Actions.Add(ExplainAction.Navigate("打开移动配置 / 轨迹预览", Route("motion_group")));
         }
 
         internal static NavigationTarget Route(string action, string value = null, string phase = null) =>
@@ -66,6 +88,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             ExplainAction.Navigate(phaseId == null ? "编辑技能管线" : "编辑所选阶段", NavigationTarget.OpenEditor(Prefix + "flow",
                 new Dictionary<string, string> { ["skill"] = skillId.ToString(), ["value"] = flowId.ToString(), ["phase"] = phaseId }));
 
+        internal static ExplainAction TimelinePointAction(string source, int triggerId, int atMs) =>
+            ExplainAction.Navigate($"调整触发时点 · ActionEditor（{atMs} ms）", NavigationTarget.OpenEditor(Prefix + "timeline",
+                new Dictionary<string, string> { ["value"] = source, ["trigger"] = triggerId.ToString(), ["atMs"] = atMs.ToString() }));
+
         internal static NavigationTarget SkillPreviewRoute(int id, bool passive, string title) =>
             NavigationTarget.OpenEditor(Prefix + "skill_preview", new Dictionary<string, string>
             {
@@ -74,8 +100,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         internal static void AddEditAction(ExplainNode node, string table, int id, string phaseId)
         {
+            if (table == Buffs)
+                node.Actions.Add(ExplainAction.Navigate("预览 Buff 表现", Route("buff_preview", id.ToString())));
             if (Workbooks.TryGetValue(table, out var workbook))
             {
+                if (table == Luban + MobaTargetQueryWorkbook.TableId)
+                    node.Actions.Add(ExplainAction.Navigate("编辑目标查询 / 范围预览", Route("target_query", id.ToString())));
                 var key = table == Luban + "model_animations" ? "ModelId" : "Id";
                 node.Actions.Add(ExplainAction.Navigate($"编辑 {workbook.Sheet} · {key}={id}", Route("workbook", WorkbookRoot + workbook.File)));
                 if (table == Luban + "skill_level_tables")
@@ -84,7 +114,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             else if (table == Flows)
                 node.Actions.Add(ExplainAction.Navigate("编辑 SkillFlowCO", Route("flow", id.ToString(), phaseId)));
             else if (table == Triggers)
-                node.Actions.Add(ExplainAction.Navigate("定位 Trigger 编辑模块", Route("trigger", id.ToString())));
+                node.Actions.Add(ExplainAction.Navigate("编辑 Trigger 规则", Route("trigger", id.ToString())));
         }
 
         internal static bool HasWorkbookSource(string table, Lazy<string> repository) =>
@@ -130,7 +160,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             (target.Kind == "open_editor" && target.EditorId?.StartsWith(Prefix, StringComparison.Ordinal) == true ||
              target.Kind == "open_file" && target.FilePath?.StartsWith(Package, StringComparison.Ordinal) == true);
 
-        internal static void Navigate(NavigationTarget target)
+        internal static void Navigate(NavigationTarget target) => NavigateFromExplanation(target, null);
+
+        internal static void NavigateFromExplanation(NavigationTarget target, Action returnToExplanation)
         {
             try
             {
@@ -146,21 +178,22 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 switch (target.EditorId.Substring(Prefix.Length))
                 {
                     case "workbook": OpenWorkbook(value); break;
+                    case "mapped_workbooks": MobaMappedWorkbookWindow.Open(); break;
+                    case "target_query": MobaMappedWorkbookWindow.OpenTable(MobaTargetQueryWorkbook.TableId, value); break;
+                    case "motion_group": MobaMappedWorkbookWindow.OpenTable(MobaMotionGroupPreview.TableId, value); break;
                     case "flow":
                         MobaSkillFlowWorkbench.Open(extra.TryGetValue("skill", out var skill) ? int.Parse(skill) : 0,
-                            int.Parse(value), extra["phase"]);
+                            int.Parse(value), extra.TryGetValue("phase", out var phase) ? phase : null, returnToExplanation: returnToExplanation);
                         break;
-                    case "trigger": OpenTrigger(int.Parse(value)); break;
+                    case "trigger": OpenTrigger(int.Parse(value), returnToExplanation: returnToExplanation); break;
                     case "asset": SelectAsset(value); break;
                     case "timeline":
-                        var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(value);
-                        if (asset == null) throw new FileNotFoundException("Timeline 编辑源不存在", value);
-                        NBC.ActionEditor.ActionEditorWindow.OpenDirectorWindow();
-                        NBC.ActionEditor.App.TextAsset = asset;
+                        OpenTimeline(value, extra, returnToExplanation);
                         break;
                     case "hfsm": MobaStateMachineAuthoringWindow.Open(); break;
                     case "animation_export": MobaCharacterAnimationSyncWindow.OpenForModel(int.Parse(value)); break;
                     case "preview": MobaSkillPreviewWindow.OpenCase(null); break;
+                    case "buff_preview": MobaBuffPreviewWindow.Open(int.Parse(value)); break;
                     case "skill_preview": MobaSkillPreviewWindow.OpenSkill(int.Parse(value), extra["kind"] == "passive", extra["title"]); break;
                     case "validate": ShowValidation(); break;
                     case "publication_preview": MobaPublicationPreviewMenu.Preview(); break;
@@ -172,7 +205,48 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
         }
 
+        private static void OpenTimeline(string source, IReadOnlyDictionary<string, string> parameters, Action returnToExplanation)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(source);
+            if (asset == null) throw new FileNotFoundException("Timeline 编辑源不存在", source);
+            var current = NBC.ActionEditor.App.TextAsset;
+            if (current != null && current != asset && NBC.ActionEditor.App.CurrentSourceHasChanges() == true)
+            {
+                EditorUtility.DisplayDialog("ActionEditor", "当前时间轴有未保存修改，请先在 ActionEditor 中处理，再打开其他时间轴。", "关闭");
+                return;
+            }
+            NBC.ActionEditor.ActionEditorWindow.OpenDirectorWindow();
+            if (current != asset || NBC.ActionEditor.App.AssetData == null) NBC.ActionEditor.App.TextAsset = asset;
+            if (NBC.ActionEditor.App.AssetData == null) throw new InvalidDataException("无法读取 Timeline 编辑源：" + source);
+            _timelineReturn = (asset, returnToExplanation);
+            if (returnToExplanation != null) MobaSkillFlowWorkbench.ClearTimelineReturn();
+            var window = NBC.ActionEditor.App.Window;
+            window?.Focus();
+            if (parameters.TryGetValue("trigger", out var triggerText) && int.TryParse(triggerText, out var triggerId) &&
+                parameters.TryGetValue("atMs", out var timeText) && int.TryParse(timeText, out var atMs))
+            {
+                var clip = FindTimelinePoint(NBC.ActionEditor.App.AssetData, triggerId, atMs);
+                NBC.ActionEditor.App.Select(clip == null ? null : new NBC.ActionEditor.IDirectable[] { clip });
+                if (clip != null) NBC.ActionEditor.App.Seek(clip.StartTime);
+                else window?.ShowNotification(new GUIContent("未能唯一定位已发布打点；仅打开时间轴，不选择其他片段。"));
+            }
+            window?.Repaint();
+        }
+
+        internal static ExecuteEffect FindTimelinePoint(NBC.ActionEditor.Asset asset, int triggerId, int atMs)
+        {
+            if (asset == null || triggerId <= 0 || atMs < 0) return null;
+            var matches = asset.groups.Where(group => group != null && group.IsActive)
+                .SelectMany(group => group.Tracks).Where(track => track != null && track.IsActive)
+                .SelectMany(track => track.Clips).OfType<ExecuteEffect>()
+                .Where(clip => clip.effectId == triggerId && Math.Round((double)clip.StartTime * 1000, MidpointRounding.AwayFromZero) == atMs)
+                .Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
+
         internal static string FindRepository() => MobaEditorRepository.FindContaining(WorkbookRoot + "__tables__.xlsx");
+
+        internal static void OpenPresentationWorkbook() => OpenWorkbook(WorkbookRoot + Workbooks[Presentation].File);
 
         private static void OpenWorkbook(string relativePath)
         {
@@ -185,10 +259,16 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         internal static string FindTriggerModule(int id)
         {
-            var matches = ReadTriggerModules()
-                .Where(item => item.Asset?.Module?.Triggers?.Any(trigger => trigger != null && trigger.Id == id) == true)
-                .Select(item => item.Path).ToArray();
-            return matches.Length == 1 ? matches[0] : null;
+            if (id <= 0) return null;
+            string match = null;
+            foreach (var item in ReadTriggerModules())
+            {
+                var count = item.Asset?.Module?.Triggers?.Count(trigger => trigger != null && trigger.Id == id) ?? 0;
+                if (count == 0) continue;
+                if (count > 1 || match != null) return null;
+                match = item.Path;
+            }
+            return match;
         }
 
         internal static IEnumerable<(string Path, TriggerAuthoringModuleAsset Asset)> ReadTriggerModules() =>
@@ -196,11 +276,128 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .Select(path => (Path: path, Asset: AssetDatabase.LoadAssetAtPath<TriggerAuthoringModuleAsset>(path)));
 
-        private static void OpenTrigger(int id)
+        private static void OpenTrigger(int id, Action replayPublishedCase = null, Action returnToExplanation = null)
         {
-            var module = FindTriggerModule(id);
-            if (module == null) throw new InvalidOperationException($"Trigger #{id} 未在当前编辑源中唯一定位。请从 Trigger 工程检查模块或未发布变更。");
-            SelectAsset(module);
+            var path = FindTriggerModule(id);
+            var module = path == null ? null : AssetDatabase.LoadAssetAtPath<TriggerAuthoringModuleAsset>(path);
+            var release = replayPublishedCase != null && TriggerAuthoringMobaMigration.IsProductionModule(module)
+                ? new TriggerReleasePanel(module, id, replayPublishedCase) : null;
+            var actionLabel = release != null || replayPublishedCase == null ? null : new GUIContent("重跑原用例（已发布）",
+                "仅读取已发布配置，不读取规则草稿。");
+            Action draw = null;
+            if (release != null) draw += release.Draw;
+            if (returnToExplanation != null) draw += () =>
+            {
+                if (GUILayout.Button("返回技能说明", EditorStyles.toolbarButton)) EditorApplication.delayCall += returnToExplanation.Invoke;
+            };
+            if (!TriggerAuthoringWorkspaceWindow.TryOpenRule(module, id, replayPublishedCase, actionLabel, draw))
+                throw new InvalidOperationException($"Trigger #{id} 未在当前编辑源中唯一定位。请从 Trigger 工程检查模块或未发布变更。");
+            release?.Refresh();
+        }
+
+        private sealed class TriggerReleasePanel
+        {
+            private readonly TriggerAuthoringModuleAsset _module;
+            private readonly int _ruleId;
+            private readonly Action _replay;
+            private TriggerAuthoringMobaMigration.PublicationPreview _preview;
+            private string _error;
+            private int _dirtyCount;
+
+            internal TriggerReleasePanel(TriggerAuthoringModuleAsset module, int ruleId, Action replay)
+            {
+                _module = module;
+                _ruleId = ruleId;
+                _replay = replay;
+            }
+
+            private TriggerAuthoringMobaMigration.PublicationPreview Inspect() =>
+                TriggerAuthoringMobaMigration.PreviewRuntimePublication(MobaSkillPipelineExporter.RepositoryRoot(), _ruleId);
+
+            internal void Refresh() => Run(() =>
+            {
+                _preview = null;
+                _preview = Inspect();
+                _dirtyCount = EditorUtility.GetDirtyCount(_module);
+            });
+
+            internal void Draw()
+            {
+                var unsaved = EditorUtility.IsDirty(_module);
+                var current = _preview != null && !unsaved && _dirtyCount == EditorUtility.GetDirtyCount(_module);
+                using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+                var status = unsaved ? "有未保存修改" : !current ? (_error == null ? "待预检" : "无法校验")
+                    : _preview.ChangedRules.Contains(_ruleId) ? "已保存，待发布" : "与已发布执行计划一致";
+                EditorGUILayout.LabelField($"MOBA 发布与验证 · 规则 #{_ruleId} · {status}", EditorStyles.boldLabel);
+                if (current)
+                {
+                    var other = _preview.ChangedRules.Count(id => id != _ruleId);
+                    var scope = $"上次预检：同批另有 {other} 条规则变更。";
+                    if (_preview.HasChanges && _preview.ChangedRules.Length == 0) scope += " 聚合产物内容不一致。";
+                    EditorGUILayout.LabelField(scope, EditorStyles.wordWrappedMiniLabel);
+                    if (!string.IsNullOrEmpty(_preview.Blocker) && string.IsNullOrEmpty(_error))
+                        EditorGUILayout.HelpBox(_preview.Blocker, MessageType.Warning);
+                }
+                if (_error != null) EditorGUILayout.HelpBox(_error, MessageType.Error);
+                using var disabled = new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("保存并导出当前模块", EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        EditorApplication.delayCall += Save;
+                    if (GUILayout.Button("重新预检", EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        EditorApplication.delayCall += Refresh;
+                    if (GUILayout.Button(new GUIContent("预检发布并重跑原用例", "全量发布四个生产模块到 Unity 和 Console；校验成功才重跑。"),
+                            EditorStyles.miniButton, GUILayout.ExpandWidth(false))) EditorApplication.delayCall += PublishAndReplay;
+                    if (GUILayout.Button(new GUIContent("只重跑已发布", "不保存、不发布，也不验证未发布的修改。"),
+                            EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        EditorApplication.delayCall += () => Run(_replay);
+                }
+            }
+
+            private void Save() => Run(() =>
+            {
+                TriggerAuthoringMobaMigration.SaveProductionModuleSource(_module);
+                _preview = null;
+                _preview = Inspect();
+                _dirtyCount = EditorUtility.GetDirtyCount(_module);
+            });
+
+            private void PublishAndReplay() => Run(() =>
+            {
+                _preview = null;
+                var confirmed = _preview = Inspect();
+                _dirtyCount = EditorUtility.GetDirtyCount(_module);
+                if (!string.IsNullOrEmpty(confirmed.Blocker)) throw new InvalidOperationException(confirmed.Blocker);
+                if (confirmed.HasChanges)
+                {
+                    var ids = string.Join("、", confirmed.ChangedRules.Take(12));
+                    var changes = confirmed.ChangedRules.Length == 0 ? "未检出规则内容差异，执行计划文件不同。"
+                        : $"有 {confirmed.ChangedRules.Length} 条规则变化：{ids}{(confirmed.ChangedRules.Length > 12 ? " 等" : "")}。";
+                    if (!EditorUtility.DisplayDialog("确认 MOBA Trigger 全量发布",
+                            $"将发布四个生产模块到 Unity 和 Console，不是单条规则。\n{changes}\n\n写入并核对成功后重跑原用例；不会刷新正在运行的战斗。",
+                            "发布并重跑", "取消")) return;
+                }
+                TriggerAuthoringMobaMigration.PublishVerified(confirmed, confirmed.HasChanges ? Inspect() : confirmed, () =>
+                {
+                    if (confirmed.HasChanges) _preview = null;
+                    _replay();
+                });
+            });
+
+            private void Run(Action action)
+            {
+                if (_module == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                _error = null;
+                try { action(); }
+                catch (Exception error) { _error = error.Message; }
+                EditorWindow.focusedWindow?.Repaint();
+            }
+        }
+
+        internal static void EditTrigger(int id, Action replayPublishedCase = null, Action returnToExplanation = null)
+        {
+            try { OpenTrigger(id, replayPublishedCase, returnToExplanation); }
+            catch (Exception error) { EditorUtility.DisplayDialog("编辑 Trigger 规则", error.Message, "关闭"); }
         }
 
         internal static NavigationTarget TriggerEditorRoute(int id) => FindTriggerModule(id) != null
@@ -209,7 +406,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal static ExplainAction TriggerSourceAction(int id, string rulePath) => rulePath != null
             ? ExplainAction.Navigate("打开规则源", NavigationTarget.OpenFile(rulePath))
             : FindTriggerModule(id) != null
-                ? ExplainAction.Navigate("定位 Trigger 编辑模块", Route("trigger", id.ToString()))
+                ? ExplainAction.Navigate("编辑 Trigger 规则", Route("trigger", id.ToString()))
                 : ExplainAction.Navigate("查看 Trigger 发布 JSON", NavigationTarget.OpenFile(PublishedPath(Triggers)));
 
         private static void SelectAsset(string path)

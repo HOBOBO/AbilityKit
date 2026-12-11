@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using AbilityKit.Ability.Config;
 using AbilityKit.Ability.Explain;
+using AbilityKit.Ability.Explain.Editor;
 using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
@@ -12,6 +13,10 @@ using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.View.Config;
+using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Scenario;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -29,6 +34,157 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
     /// </summary>
     public sealed class MobaExplainWorkbenchTests
     {
+        [Test]
+        public void PreviewExecutionEvidence_SourceRequiresMatchingVersionsAndOneStableReference()
+        {
+            var point = new SkillPhaseDTO
+            {
+                Type = (int)SkillPhaseType.Timeline, PhaseId = "strike",
+                Timeline = new SkillTimelinePhaseDTO { DurationMs = 650, Events = new[] { new SkillTimelineEventDTO { EffectId = 7 } } }
+            };
+            var sequence = new SkillPhaseDTO { Type = (int)SkillPhaseType.Sequence, PhaseId = "sequence", Children = new[] { point } };
+            var cast = Flow(20, sequence);
+            var other = Flow(21, new SkillPhaseDTO
+            {
+                Type = (int)SkillPhaseType.RulePlan, PhaseId = "repeat-rule",
+                RulePlan = new SkillRulePlanPhaseDTO { TriggerIds = new[] { 7 } }
+            });
+            var row = new MobaSkillPreviewEvidence.Row(4, 41, "Rule", MobaSkillPreviewEvidence.Route.Trigger, 7, observedRule: true);
+            var source = MobaSkillPreviewEvidence.FindFlowSource(row, "A", "A", "A", null, cast);
+            Assert.That((source.FlowId, source.PhaseId), Is.EqualTo((20, "strike")));
+            Assert.That(source.Note, Does.Contain("不是本次执行阶段的证明"));
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(row, "A", "A", "A", cast, cast).PhaseId, Is.EqualTo("strike"));
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(row, "A", "A", "A", other, cast).FlowId, Is.Zero);
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(row, "A", "B", "B", null, cast).FlowId, Is.Zero);
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(row, "A", "A", "B", null, cast).FlowId, Is.Zero);
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(row, null, "A", "A", null, cast).FlowId, Is.Zero);
+            var cue = new MobaSkillPreviewEvidence.Row(4, 41, "Cue", MobaSkillPreviewEvidence.Route.Trigger, 7);
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(cue, "A", "A", "A", null, cast).FlowId, Is.Zero);
+            var unowned = new MobaSkillPreviewEvidence.Row(4, 0, "Rule", MobaSkillPreviewEvidence.Route.Trigger, 7, observedRule: true);
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(unowned, "A", "A", "A", null, cast).FlowId, Is.Zero);
+            point.PhaseId = null;
+            Assert.That(MobaSkillPreviewEvidence.FindFlowSource(row, "A", "A", "A", null, cast).FlowId, Is.Zero);
+
+            static SkillFlowMO Flow(int id, SkillPhaseDTO phase) => new(new SkillFlowDTO { Id = id, Phases = new[] { phase } });
+        }
+
+        [Test]
+        public void PreviewExecutionEvidence_MatchesScopedActorsRootsAndCommandsRatherThanFrames()
+        {
+            var scope = new BattleDiagnosticSessionScope("case", "world", 1);
+            var other = new BattleDiagnosticSessionScope("case", "other", 1);
+            var cast = new BattleDiagnosticSkillExecutionPayload(27, BattleDiagnosticSkillExecutionStage.CastStarted, 1, 1, 1);
+            var query = new BattleDiagnosticTargetSearchPayload(27, 7, 3, 1, 1, "7", "保留候选与排除记录");
+            var unassigned = new BattleDiagnosticTargetSearchPayload(0, 7, 3, 0, 0, "", "未标记命令");
+            var damage = new BattleDiagnosticDamageCalculationPayload(BattleDiagnosticDamageStage.Completed, 0, 0, 0, 0, 0, 4294967296L);
+            var events = new[]
+            {
+                new BattleDiagnosticEvent(scope, 2, 1, 0, EventKind.TargetSearch, BattleDiagnosticEventChannel.Targeting,
+                    BattleDiagnosticEventOutcome.Succeeded, sourceActorId: 5, configId: 71,
+                    payload: BattleDiagnosticEventPayload.FromTargetSearch(in query)),
+                new BattleDiagnosticEvent(scope, 3, 2, 0, EventKind.SkillRuntimeStarted, BattleDiagnosticEventChannel.Skill,
+                    BattleDiagnosticEventOutcome.None, sourceActorId: 5, configId: 31, rootContextId: 41,
+                    payload: BattleDiagnosticEventPayload.FromSkillExecution(in cast)),
+                Damage(scope, 3, 5, 41),
+                Damage(scope, 4, 6, 41),
+                Damage(other, 5, 5, 41),
+                Damage(scope, 6, 5, 42),
+                new BattleDiagnosticEvent(scope, 4, 7, 0, EventKind.TargetSearch, BattleDiagnosticEventChannel.Targeting,
+                    BattleDiagnosticEventOutcome.Failed, sourceActorId: 5, configId: 72,
+                    payload: BattleDiagnosticEventPayload.FromTargetSearch(in unassigned))
+            };
+            var cue = new MobaPresentationCueSnapshotEntry { SourceActorId = 5, RootContextId = 41, TriggerId = 95 };
+            var unrelatedCue = new MobaPresentationCueSnapshotEntry { SourceActorId = 5, RootContextId = 42, TriggerId = 96 };
+            var rows = MobaSkillPreviewEvidence.Read(31, events, new[] { (4, cue), (4, unrelatedCue) }, 5).ToArray();
+            Assert.That(rows, Has.Length.EqualTo(5));
+            Assert.That(rows.Single(row => row.ConfigId == 71).Root, Is.EqualTo(41));
+            Assert.That(rows.Single(row => row.ConfigId == 72).Root, Is.Zero);
+            Assert.That(rows.Single(row => row.Text.Contains("扣除 HP")).Root, Is.EqualTo(41));
+            Assert.That(rows.Single(row => row.ConfigId == 95).Editor, Is.EqualTo(MobaSkillPreviewEvidence.Route.Trigger));
+
+            var ambiguous = events.Append(new BattleDiagnosticEvent(scope, 5, 8, 0, EventKind.SkillRuntimeStarted,
+                BattleDiagnosticEventChannel.Skill, BattleDiagnosticEventOutcome.None, sourceActorId: 5, configId: 32,
+                rootContextId: 42, payload: BattleDiagnosticEventPayload.FromSkillExecution(in cast)));
+            var ambiguousRows = MobaSkillPreviewEvidence.Read(31, ambiguous, Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), 5);
+            Assert.That(ambiguousRows.Any(row => row.ConfigId == 71 && row.Root > 0), Is.False);
+
+            BattleDiagnosticEvent Damage(BattleDiagnosticSessionScope eventScope, long sequence, int source, long root) =>
+                new(eventScope, 4, sequence, 0, EventKind.Damage, BattleDiagnosticEventChannel.DamageAndHeal,
+                    BattleDiagnosticEventOutcome.Succeeded, sourceActorId: source, targetActorId: 7, rootContextId: root,
+                    payload: BattleDiagnosticEventPayload.FromDamageCalculation(in damage));
+        }
+
+        [Test]
+        public void PreviewRuleRerun_MatchesNewFrameAndRootButRejectsAmbiguousCasts()
+        {
+            var initial = Read(41, 8).Single(row => row.ObservedRule);
+            var nextRows = Read(73, 12).Where(row => MobaSkillPreviewEvidence.SameRuleObservation(initial, row)).ToArray();
+            var match = MobaSkillPreviewEvidence.FindUniqueRerunMatch(initial, true, nextRows);
+            Assert.That((match?.Frame, match?.Root), Is.EqualTo(((int?)12, (long?)73)));
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(initial, false, nextRows), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(initial, true, Array.Empty<MobaSkillPreviewEvidence.Row>()), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(initial, true, nextRows.Concat(nextRows).ToArray()), Is.Null);
+
+            var sameTimeOtherStage = Read(73, 12, stage: BattleDiagnosticTriggerAnalysisStage.Plan).Single(row => row.ObservedRule);
+            Assert.That(MobaSkillPreviewEvidence.SameRuleObservation(initial, sameTimeOtherStage), Is.False);
+            var sameTimeOtherActor = Read(73, 12, actor: 6).Single(row => row.ObservedRule);
+            Assert.That(MobaSkillPreviewEvidence.SameRuleObservation(initial, sameTimeOtherActor), Is.False);
+            var twoCasts = Read(73, 12, extraCast: true).Where(row => row.ObservedRule).ToArray();
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(initial, true, twoCasts), Is.Null,
+                "两次施法但只采到一条规则，也不能确认是同一次施法。");
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(twoCasts.Single(), true, nextRows), Is.Null);
+
+            static IEnumerable<MobaSkillPreviewEvidence.Row> Read(long root, int frame, long actor = 5, bool extraCast = false,
+                BattleDiagnosticTriggerAnalysisStage stage = BattleDiagnosticTriggerAnalysisStage.Execution)
+            {
+                var scope = new BattleDiagnosticSessionScope("case", "world", 1);
+                var rule = new BattleDiagnosticTriggerAnalysisPayload(95, 0, 0, stage, BattleDiagnosticTriggerAnalysisResult.Passed);
+                var events = new List<BattleDiagnosticEvent>
+                {
+                    Cast(frame - 1, root),
+                    new(scope, frame, 2, 0, EventKind.TriggerAnalysis, BattleDiagnosticEventChannel.Trigger,
+                        BattleDiagnosticEventOutcome.Succeeded, sourceActorId: actor, configId: 95, rootContextId: root,
+                        payload: BattleDiagnosticEventPayload.FromTriggerAnalysis(in rule))
+                };
+                if (extraCast) events.Add(Cast(frame + 1, root + 1));
+                return MobaSkillPreviewEvidence.Read(31, events, Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), frame + 1);
+
+                BattleDiagnosticEvent Cast(int start, long castRoot) => new(scope, start, start, 0, EventKind.SkillRuntimeStarted,
+                    BattleDiagnosticEventChannel.Skill, BattleDiagnosticEventOutcome.None, sourceActorId: actor,
+                    configId: 31, rootContextId: castRoot);
+            }
+        }
+
+        [Test]
+        public void PreviewRuleRerun_JhinTrapResamplesExactCaseAndSeeksRuleFrame()
+        {
+            var window = ScriptableObject.CreateInstance<MobaSkillPreviewWindow>();
+            try
+            {
+                const string caseId = "jhin-e-delayed-detonation";
+                window.FocusSkill(30010301, false, "烬 E");
+                window.RefreshLibrary();
+                var entry = window.FocusedCases.Single(item => item.CaseId == caseId);
+                window.OpenFocusedCase(entry.Path);
+                Assert.That(window.LoadPendingPreview(), Is.True);
+                var before = MobaSkillPreviewWindow.CurrentObservation.Capture;
+                var rows = MobaSkillPreviewEvidence.Read(30010301, before.Observations.Events,
+                    Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), before.Timeline.Frames.Count - 1).ToArray();
+                var rule = rows.First(row => row.ConfigId == 30010301 && row.RuleContext.UniqueCast &&
+                    rows.Count(candidate => MobaSkillPreviewEvidence.SameRuleObservation(row, candidate)) == 1);
+                Assert.That(rule.Frame, Is.GreaterThan(0));
+
+                window.RequestPublishedRuleRerun(new MobaSkillPreviewWindow.RuleRerun(entry, rule, true), importBeforeRefresh: false);
+                window.RefreshLibrary();
+                Assert.That(window.LoadPendingPreview(), Is.True);
+                var after = MobaSkillPreviewWindow.CurrentObservation;
+                Assert.That(window.SelectedPreviewPath, Is.EqualTo(entry.Path));
+                Assert.That(after.Capture, Is.Not.SameAs(before));
+                Assert.That(window.PlaybackCursor, Is.EqualTo(rule.Frame));
+            }
+            finally { Object.DestroyImmediate(window); }
+        }
+
         [Test]
         public void PreviewObservation_SameFrameAndTemplateAreNotAttribution()
         {
@@ -86,6 +242,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 var capture = before.Capture;
                 Assert.That(capture.FlowRevision, Is.Not.Null);
                 Assert.That(capture.Observations, Is.Not.Null);
+                var ruleRows = MobaSkillPreviewEvidence.Read(30010301, capture.Observations.Events,
+                    Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), capture.Timeline.Frames.Count - 1).ToArray();
+                var castRule = ruleRows.First(row => row.ObservedRule && row.ConfigId == 30010301);
+                var castSource = window.ResolveEvidenceFlow(castRule);
+                Assert.That((castSource.FlowId, castSource.PhaseId), Is.EqualTo((30010301, "skill_30010301_action")), castSource.Note);
+                var callbackRule = ruleRows.First(row => row.ObservedRule && row.ConfigId == 30010311);
+                Assert.That(window.ResolveEvidenceFlow(callbackRule).FlowId, Is.Zero);
                 var trap = MobaSkillPreviewWindow.DescribeEvidence(before).Single(row => row.Caption.StartsWith("创建区域 #42010301 "));
                 Assert.That(trap.Frame, Is.EqualTo(capture.Observations.Events.First(item =>
                     item.Kind == EventKind.AreaSpawned && item.ConfigId == 42010301).Frame));
@@ -261,6 +424,241 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void HfsmTimelineRequest_RecognizesCompiledAndNamedActionsWithoutInferringFromTags()
+        {
+            var name = TriggeringConstants.Actions.SetHfsmParameter;
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(HfsmRequestResource.Rule(1)), Is.True);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(JObject.Parse(
+                "{\"actions\":[{\"type\":\"" + name + "\"}]}")), Is.True);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(JObject.Parse(
+                "{\"eventTag\":\"" + name + "\",\"Actions\":[{\"ActionId\":0}]}")), Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HfsmTimelineRequest_BattlePreviewSeparatesRequestAndStateAndSkipsCancelledMarker(bool cancelBeforeMarker)
+        {
+            const int skillId = 30020201;
+            const int requestId = 99919001;
+            var content = new MobaExplainPublishedContent();
+            content.Refresh();
+            var castId = content.Find(Skills, skillId).Value<int>("CastFlowId");
+            var changedRow = (JObject)content.Find(Flows, castId).DeepClone();
+            var logic = JObject.FromObject(new
+            {
+                schemaVersion = 1, runtimeType = "logic", length = 1.2,
+                groups = new[] { new { active = true, tracks = new[] { new { type = "AbilityKit.ActionEditorImpl.SignalTrack",
+                    active = true, clips = new[] { new { type = "AbilityKit.ActionEditorImpl.ExecuteEffect",
+                        runtimeType = "logic", start = 0.3, args = new { effectId = requestId.ToString() } } } } } } }
+            });
+            var timeline = MobaActionTimelineCompiler.CompileLogicPhase(logic.ToString());
+            Assert.That(timeline.Events.Single().AtMs, Is.EqualTo(300));
+            changedRow["Phases"].Single(phase => phase["Timeline"] != null)["Timeline"] = JObject.FromObject(timeline);
+            var (configs, _) = MobaExplainWorkbenchTools.ReadPublishedValidationInputs();
+            ((IntKeyConfigTable<SkillFlowMO>)configs.GetTable<SkillFlowMO>()).Add(castId, new SkillFlowMO(changedRow.ToObject<SkillFlowDTO>()));
+
+            var cast = new TestTimelineStep { AtMs = 100, Action = "cast_skill", ActorAlias = "caster", Slot = 2,
+                Position = new TestVector3(5, 0, 0), Direction = new TestVector3(1, 0, 0) };
+            var cancel = new TestTimelineStep { AtMs = 200, Action = "cancel", ActorAlias = "caster", Slot = cast.Slot };
+            var scenario = new TestScenario
+            {
+                CaseId = "hfsm-timeline-request", Seed = 17, Actors = new[] { new TestActor { Alias = "caster", PlayerId = "player_1", TeamId = 1,
+                    HeroId = 3002, Position = new TestVector3(0, 0, 0) } },
+                Timeline = cancelBeforeMarker ? new[] { cast, cancel } : new[] { cast },
+                Execution = new TestExecutionSpec { EndCondition = new TestEndCondition { Kind = TestEndConditionKinds.Duration, DurationMs = 850 } }
+            };
+            var fixtureRule = HfsmRequestResource.Rule(requestId);
+            var capture = MobaBattleScenarioCapture.Capture(scenario, configs, skillId, new HfsmRequestResource(fixtureRule));
+            Assert.That(capture.InputRejections, Is.Empty);
+            var rows = MobaSkillPreviewEvidence.Read(skillId, capture.Observations.Events,
+                Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), capture.Timeline.Frames.Count - 1,
+                capture.HfsmRequestRules.Contains).ToArray();
+            var transitions = MobaSkillPreviewEvidence.ReadHfsmTransitions(skillId, capture.Timeline.Frames).ToArray();
+            var start = transitions.Single(row => row.Detail.Contains("→ life/alive/action/casting.powpow"));
+            var requests = rows.Where(row => row.ConfigId == requestId && row.Category == MobaSkillPreviewEvidence.Kind.Hfsm).ToArray();
+            var switches = transitions.Where(row => row.Detail.Contains("→ life/alive/action/casting.fishbones")).ToArray();
+            if (cancelBeforeMarker)
+            {
+                Assert.That(rows.Any(row => row.Text.Contains("施放中断") || row.Text.Contains("施放失败")), Is.True);
+                Assert.That(requests, Is.Empty);
+                Assert.That(switches, Is.Empty);
+            }
+            else
+            {
+                Assert.That(requests.Length, Is.EqualTo(1), string.Join("\n", rows.Select(row => $"F{row.Frame} R{row.Root}: {row.Text} {row.Detail}")));
+                Assert.That(switches.Length, Is.EqualTo(1), string.Join("\n", transitions.Select(row => $"F{row.Frame} R{row.Root}: {row.Detail}")));
+                var request = requests.Single();
+                var transition = switches.Single();
+                Assert.That(request.Text, Does.Contain("Plan / Passed"));
+                Assert.That(request.Frame, Is.GreaterThan(start.Frame));
+                Assert.That(transition.Frame, Is.EqualTo(request.Frame));
+                Assert.That(transition.Root, Is.EqualTo(request.Root));
+            }
+        }
+
+        [Test]
+        public void FlowWorkbench_FullPipelineShowsBoundActionEditorPointsAndSource()
+        {
+            const int skillId = 30010605;
+            var window = ScriptableObject.CreateInstance<MobaSkillFlowWorkbench>();
+            try
+            {
+                window.SelectTarget(skillId, skillId, "skill_30010605_reload");
+                window.CreateGUI();
+                var preview = window.rootVisualElement.Q<VisualElement>("skillflow-actioneditor-preview");
+                Assert.That(preview, Is.Not.Null);
+                Assert.That(preview.Q<IMGUIContainer>("skillflow-stage-track-preview"), Is.Not.Null);
+                var labels = preview.Query<Label>().ToList();
+                Assert.That(labels.Any(label => label.text == "2500 ms · 2 个逻辑打点"), Is.True);
+                Assert.That(labels.Any(label => label.text.StartsWith("0 ms · ", StringComparison.Ordinal) &&
+                    label.tooltip == "Trigger #30010014"), Is.True);
+                Assert.That(labels.Any(label => label.text.StartsWith("2500 ms · ", StringComparison.Ordinal) &&
+                    label.text.Contains("HFSM 请求") && label.tooltip == "Trigger #30010007"), Is.True);
+                var open = preview.Q<Button>("skillflow-open-actioneditor");
+                Assert.That(open, Is.Not.Null);
+                Assert.That(open.tooltip, Is.EqualTo(MobaSkillFlowTimelineBinding.Folder + "/flow_30010605_reload.json"));
+                Assert.That(AssetDatabase.LoadAssetAtPath<TextAsset>(open.tooltip), Is.Not.Null);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void FlowWorkbench_ComplexFlowDrawsOrderedStagesAndKeepsPublishedLianPoContract()
+        {
+            const int skillId = 10010301;
+            var authored = AssetDatabase.LoadAssetAtPath<SkillFlowSO>(MobaSkillPipelineExporter.FlowAsset)
+                .dataList.Single(row => row.Id == skillId);
+            var content = new MobaExplainPublishedContent();
+            content.Refresh();
+            Assert.That(JToken.DeepEquals(JToken.FromObject(authored.ToDto()),
+                JToken.FromObject(content.Find(Flows, skillId).ToObject<SkillFlowDTO>())), Is.True);
+            var window = ScriptableObject.CreateInstance<MobaSkillFlowWorkbench>();
+            try
+            {
+                window.SelectTarget(skillId, 0, null);
+                window.CreateGUI();
+                var canvas = window.rootVisualElement.Q<ScrollView>("skillflow-canvas");
+                var nodes = canvas.Query<Button>("skillflow-stage-node").ToList();
+                const string sequence = "lp_skill_3_";
+                Assert.That(nodes.Skip(2).Select(node => node.userData), Is.EqualTo(new[] { sequence + "stages",
+                    sequence + "stage_1", sequence + "wait_after_stage_1", sequence + "stage_2",
+                    sequence + "wait_after_stage_2", sequence + "stage_3" }));
+                Assert.That(nodes.Where(node => node.userData is string id && id.Contains("wait_after_stage"))
+                    .All(node => node.Query<Label>().ToList().Any(label => label.text.Contains("等槽位 1、2 空闲"))), Is.True);
+                var timelines = nodes.Where(node => node.tooltip.StartsWith("双击打开 ActionEditor", StringComparison.Ordinal)).ToArray();
+                Assert.That(timelines.Length, Is.EqualTo(3));
+                for (var index = 0; index < timelines.Length; index++)
+                    Assert.That(timelines[index].tooltip, Does.Contain($"/flow_{skillId}_stage_{index + 1}.json"));
+            }
+            finally { Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void FlowWorkbench_StageTracksReloadAtTheSameFrameButDoNotShareTimeAcrossStages()
+        {
+            const int skillId = 10010301;
+            var window = ScriptableObject.CreateInstance<MobaSkillFlowWorkbench>();
+            try
+            {
+                window.SelectTarget(skillId, skillId, "lp_skill_3_stage_2");
+                window.CreateGUI();
+                var selection = StageCard();
+                Assert.That(selection.Q<Button>("skillflow-open-actioneditor").tooltip, Does.EndWith("/flow_10010301_stage_2.json"));
+                Assert.That(selection.Query<Label>().ToList().Any(label => label.text.Contains("650 ms · 非战斗实演")), Is.True);
+                Assert.That(selection.Q<IMGUIContainer>("skillflow-stage-track-preview"), Is.Not.Null);
+                window.SelectedStagePreview.SeekFrame(9);
+                Click(selection.Q<Button>("skillflow-stage-reload-export"));
+                Assert.That(window.SelectedStagePreview.CurrentFrame, Is.EqualTo(9));
+                Assert.That(window.SelectedStagePreview.CurrentTimeMs, Is.EqualTo(300));
+                Assert.That(StageCard().Q<Button>("skillflow-open-actioneditor").tooltip, Does.EndWith("/flow_10010301_stage_2.json"));
+
+                var nodes = window.rootVisualElement.Q<ScrollView>("skillflow-canvas").Query<Button>("skillflow-stage-node").ToList();
+                Click(nodes.Single(node => Equals(node.userData, "lp_skill_3_stage_3")));
+                Assert.That(StageCard().Q<Button>("skillflow-open-actioneditor").tooltip, Does.EndWith("/flow_10010301_stage_3.json"));
+                Assert.That(StageCard().Query<Label>().ToList().Any(label => label.text.Contains("300 ms · 非战斗实演")), Is.True);
+                Assert.That(window.SelectedStagePreview.CurrentFrame, Is.Zero);
+                Assert.That(window.SelectedStagePreview.CurrentTimeMs, Is.Zero);
+
+                Click(nodes.Single(node => Equals(node.userData, "lp_skill_3_wait_after_stage_2")));
+                Assert.That(StageCard(), Is.Null);
+
+                VisualElement StageCard() => window.rootVisualElement.Q<VisualElement>("skillflow-actioneditor-preview");
+                static void Click(Button button) => typeof(Clickable)
+                    .GetMethod("Invoke", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(button.clickable, new object[] { null });
+            }
+            finally { Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void HfsmTimelineRequest_PublishedJhinReloadShowsCompletionMarkerAndBattleEvidence()
+        {
+            const int skillId = 30010605;
+            const int completionRule = 30010007;
+            var authored = AssetDatabase.LoadAssetAtPath<SkillFlowSO>(MobaSkillPipelineExporter.FlowAsset)
+                .dataList.Single(row => row.Id == skillId);
+            var authoredPhase = (SkillTimelinePhaseDef)authored.Phases.Single();
+            Assert.That(AssetDatabase.GetAssetPath(authoredPhase.MobaLogicTimeline),
+                Does.EndWith("/flow_30010605_reload.moba.logic.json"));
+            var content = new MobaExplainPublishedContent();
+            content.Refresh();
+            var flow = content.Find(Flows, content.Find(Skills, skillId).Value<int>("CastFlowId"));
+            var timeline = flow["Phases"].Single(phase => phase.Value<string>("PhaseId") == "skill_30010605_reload")
+                ["Timeline"].ToObject<SkillTimelinePhaseDTO>();
+            Assert.That(JToken.DeepEquals(JToken.FromObject(authoredPhase.ToDto().Timeline), JToken.FromObject(timeline)), Is.True);
+            var point = MobaSkillFlowWorkbench.FindTimelineHfsmRequests(timeline, content).Single();
+            Assert.That(point.AtMs, Is.EqualTo(2500));
+            Assert.That(point.EffectId, Is.EqualTo(completionRule));
+
+            var scenario = BattleScenarioCompiler.CompileFile(BattleScenarioFiles.FindCase(
+                MobaBattleScenarioRunner.DefaultArchivePresetDirectory(), "jhin-passive-magazine"));
+            var (configs, _) = MobaExplainWorkbenchTools.ReadPublishedValidationInputs();
+            var capture = MobaBattleScenarioCapture.Capture(scenario, configs, skillId);
+            Assert.That(capture.InputRejections, Is.Empty);
+            var request = MobaSkillPreviewEvidence.Read(skillId, capture.Observations.Events,
+                    Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), capture.Timeline.Frames.Count - 1,
+                    capture.HfsmRequestRules.Contains)
+                .Single(row => row.Category == MobaSkillPreviewEvidence.Kind.Hfsm && row.ConfigId == completionRule);
+            Assert.That(request.Text, Does.Contain("Plan / Passed"));
+            var actions = MobaSkillPreviewEvidence.ReadHfsmTransitions(skillId, capture.Timeline.Frames).ToArray();
+            Assert.That(actions.Any(row => row.Frame < request.Frame && row.Root == request.Root), Is.True,
+                string.Join("\n", actions.Select(row => $"F{row.Frame} R{row.Root}: {row.Text} {row.Detail}")));
+        }
+
+        private sealed class HfsmRequestResource : ITextAssetLoader, ITextAssetDirectoryLoader
+        {
+            private readonly ResourcesTextAssetLoader _resources = new ResourcesTextAssetLoader();
+            private readonly JObject _rule;
+
+            internal HfsmRequestResource(JObject rule) => _rule = rule;
+
+            internal static JObject Rule(int id) => JObject.FromObject(new
+            {
+                TriggerId = id, Priority = 50, Predicate = new { Kind = "none" },
+                Actions = new[] { new { ActionId = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter).Value,
+                    Arity = 2, Args = new { parameter_id = new { Kind = "Const", ConstValue = 4, Scale = 1 },
+                        value = new { Kind = "Const", ConstValue = 1, Scale = 1 } }, MaxExecutions = -1, CanBeInterrupted = true } }
+            });
+
+            public bool TryLoadText(string path, out string text)
+            {
+                if (!_resources.TryLoadText(path, out text)) return false;
+                if (path == Triggers || path == Triggers + ".json")
+                {
+                    var aggregate = JObject.Parse(text);
+                    ((JArray)aggregate["Triggers"]).Add(_rule.DeepClone());
+                    text = aggregate.ToString();
+                }
+                return true;
+            }
+
+            public bool TryLoadBytes(string path, out byte[] bytes) => _resources.TryLoadBytes(path, out bytes);
+
+            public IEnumerable<string> GetTextAssetPaths(string directory, string pattern) =>
+                ((ITextAssetDirectoryLoader)_resources).GetTextAssetPaths(directory, pattern);
+        }
+
+        [Test]
         public void FlowProgress_PreviewChangesOnlyWhenTheEditedFlowIsLoaded()
         {
             const int skillId = 30010301;
@@ -390,6 +788,104 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(branch.Actions.Any(action => action.Name.Contains("Trigger") || action.Name == "打开规则源"), Is.True);
             Assert.That(projectile.Actions.Any(action => action.Name.Contains("投射物") && action.Name.Contains("32050501") &&
                 action.NavigateTo.Extra["value"].EndsWith("J-投射物表.xlsx", StringComparison.Ordinal)), Is.True);
+        }
+
+        [TestCase(false, false, null, null, "没有关联用例")]
+        [TestCase(true, false, "a", null, "暂无观测")]
+        [TestCase(true, true, null, null, "无法核对")]
+        [TestCase(true, true, "a", "b", "修订不一致")]
+        [TestCase(true, true, "a", "a", "非整体配置版本")]
+        public void StepVerification_DistinguishesMissingAndPartialVersionEvidence(bool hasCase, bool hasObservation, string explanation, string observed, string label)
+        {
+            Assert.That(MobaExplainStepAcceptance.ObservationState(hasCase, hasObservation, explanation, observed), Does.Contain(label));
+        }
+
+        [Test]
+        public void TimelineRoute_FindsOnlyUniqueActiveTriggerAtPublishedPoint()
+        {
+            var asset = new AbilityKit.ActionEditorImpl.SkillAsset { Length = 2 };
+            var group = new NBC.ActionEditor.Group();
+            var track = new AbilityKit.ActionEditorImpl.SignalTrack();
+            var first = new AbilityKit.ActionEditorImpl.ExecuteEffect { effectId = 71, StartTime = 0.5f };
+            var unrelated = new AbilityKit.ActionEditorImpl.ExecuteEffect { effectId = 72, StartTime = 0.5f };
+            asset.groups.Add(group);
+            group.Tracks.Add(track);
+            track.Clips.Add(first);
+            track.Clips.Add(unrelated);
+            asset.Init();
+
+            Assert.That(MobaExplainWorkbenchTools.FindTimelinePoint(asset, 71, 500), Is.SameAs(first));
+            Assert.That(MobaExplainWorkbenchTools.FindTimelinePoint(asset, 71, 501), Is.Null);
+            unrelated.effectId = 71;
+            Assert.That(MobaExplainWorkbenchTools.FindTimelinePoint(asset, 71, 500), Is.Null);
+        }
+
+        [Test]
+        public void GameplayMap_JhinTrapDisclosesBranchesAndMarksOnlySelectedEvidence()
+        {
+            var result = Resolve(new MobaExplainWorkbench(), new PipelineItemKey("skill", "30010301"));
+            var tree = result.Forest.Roots.Single();
+            var related = tree.RelationObjects.Single(item => item.Details.Title.StartsWith("#42010301 "));
+            var steps = Flatten(tree.RelationOverview).ToDictionary(node => node.NodeId);
+            var create = steps[related.Uses.Single(use => !use.IsCallback).StepNodeId];
+            var enter = steps[related.Uses.Single(use => use.IsCallback && steps[use.StepNodeId].Title.Contains("进入区域")).StepNodeId];
+            var root = new VisualElement();
+            var viewType = typeof(AbilityExplainWindow).Assembly.GetType("AbilityKit.Ability.Explain.Editor.AbilityExplainWindowView", true);
+            var view = Activator.CreateInstance(viewType, root);
+            var context = new ExplainDetailsContext(null, result);
+            viewType.GetMethod("SetDetailsContext").Invoke(view, new object[] { context });
+            viewType.GetMethod("RenderRelation", new[] { typeof(ExplainForest) }).Invoke(view, new object[] { result.Forest });
+
+            var map = root.Q<VisualElement>("explain-gameplay-map");
+            var reading = root.Q<VisualElement>("explain-gameplay-highlights");
+            var technical = root.Q<Foldout>("explain-gameplay-technical");
+            Assert.That(technical.value, Is.False);
+            var description = string.Join("\n", reading.Query<Label>().ToList().Select(label => label.text));
+            Assert.That(description, Does.Contain("布置一个触发区域")
+                .And.Contain("第一个符合条件的单位").And.Contain("2 秒后").And.Contain("造成伤害"));
+            Assert.That(reading.Q<Button>("explain-highlight-evidence"), Is.Not.Null);
+            Click(reading.Q<Button>("explain-highlight-evidence"));
+            Assert.That(technical.value, Is.True);
+            Assert.That(root.Q<Button>("moba-step-primary-action").text, Does.Contain("编辑此步骤规则"));
+            Assert.That(root.Q<Foldout>("moba-skill-case-results"), Is.Null);
+            var createCard = Card(create);
+            var enterCard = Card(enter);
+            Assert.That(createCard.Q<Label>("explain-flow-role").text, Is.EqualTo("结果"));
+            Assert.That(enterCard.Q<Label>("explain-flow-role").text, Is.EqualTo("回调"));
+            var enterFolds = new List<Foldout>();
+            for (var parent = enterCard.parent; parent != null; parent = parent.parent)
+                if (parent is Foldout fold) enterFolds.Add(fold);
+            Assert.That(enterFolds.Any(fold => !fold.value), Is.True);
+
+            Click(createCard.Q<Button>("explain-flow-step"));
+            var sidebar = root.Q<VisualElement>("moba-selection-details");
+            Assert.That(sidebar.Q<VisualElement>("moba-selection-rules").Q<VisualElement>("explain-node-actions"), Is.Not.Null);
+            Assert.That(sidebar.Q<VisualElement>("moba-step-expectations"), Is.Not.Null);
+            Assert.That(sidebar.Q<Foldout>("moba-step-expectations").value, Is.False);
+            Assert.That(sidebar.Q<VisualElement>("moba-step-observations"), Is.Not.Null);
+            context.SetRelationEvidenceFrame(enter, 42);
+            Assert.That(enterCard.Q<Label>("explain-flow-evidence").style.display.value, Is.EqualTo(DisplayStyle.None));
+            context.SetRelationEvidenceFrame(create, 42);
+            var evidence = createCard.Q<Label>("explain-flow-evidence");
+            Assert.That(evidence.text, Does.Contain("第 42 帧"));
+            Assert.That(evidence.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            context.SetRelationEvidenceFrame(create, null);
+            Assert.That(evidence.style.display.value, Is.EqualTo(DisplayStyle.None));
+            context.SetRelationEvidenceFrame(create, 42);
+
+            var source = root.Query<Button>().ToList().Single(button => button.text == "↑  " + related.Uses.Single(use => use.StepNodeId == enter.NodeId).Label);
+            Click(source);
+            Assert.That(enterFolds.All(fold => fold.value), Is.True);
+            Assert.That(evidence.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(root.Q<Button>("moba-step-timeline-action"), Is.Null);
+            Assert.That(root.Q<Button>("moba-step-evidence-frame"), Is.Null);
+
+            VisualElement Card(ExplainNode node) => map.Query<VisualElement>("explain-flow-card").ToList()
+                .Single(card => ReferenceEquals(card.userData, node));
+
+            static void Click(Button button) => typeof(Clickable)
+                .GetMethod("Invoke", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(button.clickable, new object[] { null });
         }
 
         [Test]
@@ -548,6 +1044,18 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Is.EquivalentTo(new[] { "lux-passive-illumination", "lux-passive-illumination-expiry" }));
             Assert.That(index.Find(30070000, passive: false), Is.Empty);
             Assert.That(index.Find(10010000, passive: true), Is.Empty);
+        }
+
+        [Test]
+        public void PassiveReadingOverview_KeepsConsumeAndExpiryAsSeparateCaseGoals()
+        {
+            var tree = Resolve(new MobaExplainWorkbench(), new PipelineItemKey("moba_passive", "30070000")).Forest.Roots.Single();
+            Assert.That(tree.RelationHighlights, Is.Not.Empty);
+            Assert.That(tree.RelationSynopsis, Does.Contain("用例目标不等于被动规则"));
+            var panel = new VisualElement();
+            new MobaExplainGameplaySection().Build(panel, tree.RelationOverview, null);
+            Assert.That(panel.Q<Button>("moba-overview-case-lux-passive-illumination").text, Does.Contain("普攻消耗"));
+            Assert.That(panel.Q<Button>("moba-overview-case-lux-passive-illumination-expiry").text, Does.Contain("自然到期"));
         }
 
         [Test]
@@ -861,15 +1369,117 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void FlowWorkbench_StageOutlineHonorsNestedDiagnosticsAndStableId()
+        {
+            var first = new SkillDelayPhaseDef { PhaseId = "intro" };
+            var child = new SkillTimelinePhaseDef { PhaseId = " hit " };
+            var flow = new SkillFlowDef
+            {
+                Phases = new List<SkillPhaseDef> { first, new SkillParallelPhaseDef { Children = new List<SkillPhaseDef> { child } } }
+            };
+            var stages = MobaSkillFlowStructure.Read(flow, 0).SelectMany(stage => stage.Flatten()).ToArray();
+            var diagnosticPath = "dataList.Array.data[0].Phases.Array.data[1].Children.Array.data[0]";
+            Assert.That(MobaSkillFlowWorkbench.FindStage(stages, first, diagnosticPath, "intro")?.Phase, Is.SameAs(child));
+            Assert.That(MobaSkillFlowWorkbench.FindStage(stages, null, null, "hit")?.Phase, Is.SameAs(child));
+            Assert.That(MobaSkillFlowWorkbench.FindStage(stages, child, null, null)?.Phase, Is.SameAs(child));
+            Assert.That(MobaSkillFlowWorkbench.FindStage(stages, null, null, "removed"), Is.Null);
+            Assert.That(MobaSkillFlowWorkbench.FindStage(stages, null, "removed", null), Is.Null);
+            Assert.That(MobaSkillFlowWorkbench.FindStage(stages, null, null, null)?.Phase, Is.SameAs(first));
+        }
+
+        [Test]
+        public void FlowWorkbench_StageSummaryDistinguishesInlineAndExternalTimeline()
+        {
+            var phase = new SkillTimelinePhaseDef
+            {
+                Timeline = new SkillTimelinePhaseDTO { DurationMs = 900, Events = new[] { new SkillTimelineEventDTO() } }
+            };
+            Assert.That(MobaSkillFlowWorkbench.DescribeStage(phase, 0), Does.Contain("900 ms · 1 个打点"));
+            var external = MobaSkillFlowWorkbench.DescribeStage(phase, 0, "ActionEditor 绑定");
+            Assert.That(external, Does.Contain("ActionEditor"));
+            Assert.That(external, Does.Not.Contain("900 ms"));
+            Assert.That(MobaSkillFlowWorkbench.DescribeStage(new SkillParallelPhaseDef(), 2), Does.Contain("并行执行 · 2 个分支"));
+            Assert.That(MobaSkillFlowWorkbench.DescribeStage(new SkillRepeatPhaseDef(), 0), Does.Contain("缺少子阶段"));
+        }
+
+        [Test]
+        public void FlowWorkbench_MainTimelineAcceptsAnExplicitCastWithOrdinaryPrelude()
+        {
+            var skill = JObject.Parse("{\"Id\":1,\"CastFlowId\":7}");
+            var flow = new SkillFlowDef { Id = 7, Phases = new List<SkillPhaseDef> { new SkillTimelinePhaseDef() } };
+            Assert.That(MobaSkillFlowWorkbench.CanSummarizeMainTimeline(skill, flow), Is.True);
+            flow.Phases.InsertRange(0, new SkillPhaseDef[] { new SkillChecksPhaseDef(), new SkillEconomyPhaseDef(),
+                new SkillRulePlanPhaseDef(), new SkillCommitPointPhaseDef() });
+            Assert.That(MobaSkillFlowWorkbench.CanSummarizeMainTimeline(skill, flow), Is.True);
+            Assert.That(flow.Phases, Has.Count.EqualTo(5));
+
+            skill["PreCastFlowId"] = 8;
+            Assert.That(MobaSkillFlowWorkbench.CanSummarizeMainTimeline(skill, flow), Is.False);
+            skill["PreCastFlowId"] = 0;
+            skill["CastFlowId"] = 9;
+            Assert.That(MobaSkillFlowWorkbench.CanSummarizeMainTimeline(skill, flow), Is.False);
+        }
+
+        [TestCase(SkillPhaseType.Timeline, true)]
+        [TestCase(SkillPhaseType.Parallel, true)]
+        [TestCase(SkillPhaseType.Delay, true)]
+        [TestCase(SkillPhaseType.RulePlan, false)]
+        public void FlowWorkbench_MainTimelineDoesNotHideComplexOrFollowingStages(SkillPhaseType additionalType, bool before)
+        {
+            var skill = JObject.Parse("{\"Id\":1,\"CastFlowId\":7}");
+            var timeline = new SkillTimelinePhaseDef();
+            var flow = new SkillFlowDef { Id = 7, Phases = new List<SkillPhaseDef> { timeline } };
+            var extra = SkillPhaseDef.FromDto(new SkillPhaseDTO { Type = (int)additionalType });
+            flow.Phases.Insert(before ? 0 : 1, extra);
+
+            Assert.That(MobaSkillFlowWorkbench.CanSummarizeMainTimeline(skill, flow), Is.False);
+        }
+
+        [Test]
+        public void FlowWorkbench_EditedActionEditorPointMovesDashInReopenedPreview()
+        {
+            const int dashTrigger = 30050401;
+            const int passiveTrigger = 30050001;
+            var source = Path.Combine(CreateTimelineTestDirectory(), "timing.json");
+            MobaSkillFlowTimelineBinding.WriteTimelineSource(source, new SkillTimelinePhaseDTO
+            {
+                DurationMs = 1000,
+                Events = new[]
+                {
+                    new SkillTimelineEventDTO { AtMs = 0, EffectId = dashTrigger },
+                    new SkillTimelineEventDTO { AtMs = 200, EffectId = passiveTrigger },
+                },
+            });
+            var draft = (NBC.ActionEditor.Asset)NBC.ActionEditor.Json.Deserialize(typeof(NBC.ActionEditor.Asset), File.ReadAllText(source));
+            draft.Init();
+            var dash = MobaExplainWorkbenchTools.FindTimelinePoint(draft, dashTrigger, 0);
+            Assert.That(dash, Is.Not.Null);
+            dash.StartTime = 0.35f;
+            draft.OnBeforeSerialize();
+            File.WriteAllText(source, NBC.ActionEditor.Json.Serialize(draft));
+            NBC.ActionEditor.LogicJsonExporter.ExportLogicJson(draft, source);
+
+            var reloaded = MobaSkillFlowTimelineBinding.ReadExport(source);
+            Assert.That(reloaded.Events.Select(point => (point.EffectId, point.AtMs)),
+                Is.EqualTo(new[] { (passiveTrigger, 200), (dashTrigger, 350) }));
+            var content = new MobaExplainPublishedContent();
+            content.Refresh();
+            var preview = MobaSkillFlowCompositePreview.Build(reloaded, id => content.Find(Triggers, id));
+            Assert.That(preview.Motions.Single().StartMs, Is.EqualTo(350));
+            Assert.That(MobaSkillFlowCompositePreview.DistanceAt(preview, 349), Is.Zero);
+            Assert.That(MobaSkillFlowCompositePreview.DistanceAt(preview, 450), Is.GreaterThan(0f));
+        }
+
+        [Test]
         public void FlowWorkbench_DraftOnlyCreatesSourceAndRejectsMissingOrStaleExports()
         {
             var source = Path.Combine(CreateTimelineTestDirectory(), "draft.json");
-            MobaSkillFlowTimelineBinding.WriteDraft(source, 250);
+            MobaSkillFlowTimelineBinding.WriteTimelineSource(source, new SkillTimelinePhaseDTO { DurationMs = 250 });
             MobaSkillFlowTimelineBinding.ValidateSource(source);
             var parsed = JObject.Parse(File.ReadAllText(source));
             Assert.That(parsed.Value<float>("length"), Is.EqualTo(0.25f));
             Assert.That(parsed.Value<bool>("exportMobaRuntime"), Is.True);
-            Assert.Throws<IOException>(() => MobaSkillFlowTimelineBinding.WriteDraft(source, 10));
+            Assert.Throws<IOException>(() => MobaSkillFlowTimelineBinding.WriteTimelineSource(source, new SkillTimelinePhaseDTO { DurationMs = 250 }));
             Assert.Throws<InvalidDataException>(() => MobaSkillFlowTimelineBinding.ReadExport(source));
 
             var logic = MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.LogicSuffix);
@@ -885,6 +1495,223 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void FlowWorkbench_ActionEditorMigrationPreservesOrderedMarkersAndPhasePolicy()
+        {
+            var original = new SkillTimelinePhaseDTO
+            {
+                DurationMs = 500, RecoveryStartMs = 400, CastGateTagTemplateId = 20, CastGateEndMs = 300,
+                Events = new[]
+                {
+                    new SkillTimelineEventDTO { AtMs = 125, EffectId = 33 },
+                    new SkillTimelineEventDTO { AtMs = 125, EffectId = 22, EventTag = "hfsmpoint", AbortOnFailure = true },
+                    new SkillTimelineEventDTO { AtMs = 400, EffectId = 44, EventTag = "recovery" }
+                }
+            };
+            var (source, logic) = MobaSkillFlowTimelineBinding.CreateBoundTimeline(99919001, original);
+            try
+            {
+                var phase = new SkillTimelinePhaseDef { Timeline = original, MobaLogicTimeline = logic };
+                var exported = phase.ToDto().Timeline;
+                Assert.That(exported.DurationMs, Is.EqualTo(500));
+                Assert.That(exported.RecoveryStartMs, Is.EqualTo(400));
+                Assert.That(exported.CastGateTagTemplateId, Is.EqualTo(20));
+                Assert.That(exported.CastGateEndMs, Is.EqualTo(300));
+                Assert.That(MobaSkillFlowTimelineBinding.SamePoints(original.Events, exported.Events), Is.True);
+                Assert.That(exported.Events.Select(point => point.EffectId), Is.EqualTo(new[] { 33, 22, 44 }));
+                var presentationPath = MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.PresentationSuffix);
+                Assert.That(JObject.Parse(AssetDatabase.LoadAssetAtPath<TextAsset>(presentationPath).text)["groups"].HasValues, Is.False);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(source);
+                AssetDatabase.DeleteAsset(MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.LogicSuffix));
+                AssetDatabase.DeleteAsset(MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.PresentationSuffix));
+            }
+        }
+
+        [Test]
+        public void FlowWorkbench_ActionEditorMigrationRejectsUnsupportedDurationAndUnsortedMarkers()
+        {
+            var path = Path.Combine(CreateTimelineTestDirectory(), "unsupported.json");
+            var timeline = new SkillTimelinePhaseDTO { DurationMs = 90 };
+            Assert.Throws<InvalidDataException>(() => MobaSkillFlowTimelineBinding.WriteTimelineSource(path, timeline));
+            timeline.DurationMs = 400;
+            timeline.Events = new[] { new SkillTimelineEventDTO { AtMs = 200, EffectId = 1 },
+                new SkillTimelineEventDTO { AtMs = 100, EffectId = 2 } };
+            Assert.Throws<InvalidDataException>(() => MobaSkillFlowTimelineBinding.WriteTimelineSource(path, timeline));
+            Assert.That(File.Exists(path), Is.False);
+        }
+
+        [Test]
+        public void FlowWorkbench_InlineQuickEditPreservesSameTimeOrderAndSupportsUndo()
+        {
+            var asset = ScriptableObject.CreateInstance<SkillFlowSO>();
+            try
+            {
+                var phase = new SkillTimelinePhaseDef
+                {
+                    Timeline = new SkillTimelinePhaseDTO
+                    {
+                        DurationMs = 300,
+                        RecoveryStartMs = 250,
+                        Events = new[]
+                        {
+                            new SkillTimelineEventDTO { AtMs = 100, EffectId = 11, AbortOnFailure = true, EventTag = "hit" },
+                            new SkillTimelineEventDTO { AtMs = 100, EffectId = 12 },
+                            new SkillTimelineEventDTO { AtMs = 200, EffectId = 13 },
+                        }
+                    }
+                };
+                var flow = new SkillFlowDef { Id = 731, Phases = { phase } };
+                asset.dataList = new[] { flow };
+                var path = MobaSkillFlowStructure.Read(flow, 0).Single().Path;
+                using var serialized = new SerializedObject(asset);
+                var timeline = MobaSkillFlowWorkbench.InlineTimelineProperty(serialized.FindProperty(path));
+                var points = timeline.FindPropertyRelative(nameof(SkillTimelinePhaseDTO.Events));
+                Assert.That(MobaSkillFlowWorkbench.SetInlinePointTime(points, 0, 251, 250), Is.False);
+                Assert.That(serialized.hasModifiedProperties, Is.False);
+
+                Undo.IncrementCurrentGroup();
+                MobaSkillFlowWorkbench.CopyInlinePoint(points, 0);
+                Assert.That(MobaSkillFlowWorkbench.SetInlinePointTime(points, 3, 100, 250), Is.True);
+                MobaSkillFlowWorkbench.AddInlinePoint(points, 14, 250);
+                Assert.That(serialized.ApplyModifiedProperties(), Is.True);
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var events = ReadTimeline().Events;
+                Assert.That(events.Select(point => point.EffectId), Is.EqualTo(new[] { 11, 11, 12, 13, 14 }));
+                Assert.That(events.Select(point => point.AtMs), Is.All.EqualTo(100));
+                Assert.That(events[1].AbortOnFailure, Is.True);
+                Assert.That(events[1].EventTag, Is.EqualTo("hit"));
+                Assert.That(events[4].AbortOnFailure, Is.False);
+                Assert.That(events[4].EventTag, Is.Null.Or.Empty);
+                Assert.That(ReadTimeline().RecoveryStartMs, Is.EqualTo(250));
+
+                Undo.PerformUndo();
+                Assert.That(ReadTimeline().Events.Select(point => point.EffectId), Is.EqualTo(new[] { 11, 12, 13 }));
+                Assert.That(ReadTimeline().Events.Select(point => point.AtMs), Is.EqualTo(new[] { 100, 100, 200 }));
+            }
+            finally
+            {
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
+            }
+
+            SkillTimelinePhaseDTO ReadTimeline() => ((SkillTimelinePhaseDef)asset.dataList[0].Phases.Single()).Timeline;
+        }
+
+        [TestCase("{}", true)]
+        [TestCase("{\"Scope\":0}", true)]
+        [TestCase("{\"Scope\":\"Global\"}", true)]
+        [TestCase("{\"Scope\":1}", false)]
+        [TestCase("{\"scope\":\"OwnerBound\"}", false)]
+        public void FlowWorkbench_InlineTriggerPickerFollowsGlobalScope(string json, bool expected) =>
+            Assert.That(MobaSkillFlowWorkbench.IsInlineTriggerChoice(JObject.Parse(json)), Is.EqualTo(expected));
+
+        [Test]
+        public void FlowWorkbench_RulerDragPreviewsThenCommitsWithOneUndo()
+        {
+            var asset = ScriptableObject.CreateInstance<SkillFlowSO>();
+            try
+            {
+                var phase = new SkillTimelinePhaseDef
+                {
+                    Timeline = new SkillTimelinePhaseDTO
+                    {
+                        DurationMs = 400,
+                        RecoveryStartMs = 300,
+                        Events = new[]
+                        {
+                            new SkillTimelineEventDTO { AtMs = 100, EffectId = 11 },
+                            new SkillTimelineEventDTO { AtMs = 100, EffectId = 12 },
+                            new SkillTimelineEventDTO { AtMs = 200, EffectId = 13, AbortOnFailure = true, EventTag = "hit" },
+                        }
+                    }
+                };
+                var flow = new SkillFlowDef { Id = 731, Phases = { phase } };
+                asset.dataList = new[] { flow };
+                using var serialized = new SerializedObject(asset);
+                var path = MobaSkillFlowStructure.Read(flow, 0).Single().Path;
+                var timeline = MobaSkillFlowWorkbench.InlineTimelineProperty(serialized.FindProperty(path));
+                var drag = MobaSkillFlowWorkbench.InlineRulerDrag.Begin(timeline, 2, 120f, 200f);
+                Assert.That(drag, Is.Not.Null);
+                drag.Move(121f);
+                Assert.That(drag.Commit(timeline), Is.False, "轻微抖动不产生编辑。");
+                drag.Move(-200f);
+                Assert.That(drag.PreviewTime, Is.Zero);
+                drag.Move(300f);
+                Assert.That(drag.PreviewTime, Is.EqualTo(300), "不能拖过恢复段起点。");
+                drag.Move(70f);
+                Assert.That(drag.PreviewTime, Is.EqualTo(100));
+                Assert.That(ReadPoints()[2].AtMs, Is.EqualTo(200));
+                Assert.That(serialized.hasModifiedProperties, Is.False);
+
+                Assert.That(drag.Commit(timeline), Is.True);
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                Assert.That(ReadPoints().Select(point => point.EffectId), Is.EqualTo(new[] { 11, 12, 13 }));
+                Assert.That(ReadPoints().Select(point => point.AtMs), Is.All.EqualTo(100));
+                Assert.That(ReadPoints()[2].EventTag, Is.EqualTo("hit"));
+                Assert.That(ReadPoints()[2].AbortOnFailure, Is.True);
+                Undo.PerformUndo();
+                Assert.That(ReadPoints().Select(point => point.AtMs), Is.EqualTo(new[] { 100, 100, 200 }));
+            }
+            finally
+            {
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
+            }
+
+            SkillTimelineEventDTO[] ReadPoints() => ((SkillTimelinePhaseDef)asset.dataList[0].Phases.Single()).Timeline.Events;
+        }
+
+        [Test]
+        public void FlowWorkbench_RulerDragRejectsStaleTimelineAndReordersAcrossPoints()
+        {
+            var asset = ScriptableObject.CreateInstance<SkillFlowSO>();
+            try
+            {
+                var phase = new SkillTimelinePhaseDef
+                {
+                    Timeline = new SkillTimelinePhaseDTO
+                    {
+                        DurationMs = 400,
+                        Events = new[]
+                        {
+                            new SkillTimelineEventDTO { AtMs = 100, EffectId = 11 },
+                            new SkillTimelineEventDTO { AtMs = 200, EffectId = 12 },
+                        }
+                    }
+                };
+                var flow = new SkillFlowDef { Id = 731, Phases = { phase } };
+                asset.dataList = new[] { flow };
+                using var serialized = new SerializedObject(asset);
+                var path = MobaSkillFlowStructure.Read(flow, 0).Single().Path;
+                var timeline = MobaSkillFlowWorkbench.InlineTimelineProperty(serialized.FindProperty(path));
+                Assert.That(MobaSkillFlowWorkbench.InlineRulerDrag.Begin(timeline, 0, 100f, 0f), Is.Null);
+                var drag = MobaSkillFlowWorkbench.InlineRulerDrag.Begin(timeline, 0, 100f, 200f);
+                drag.Move(200f);
+                var points = timeline.FindPropertyRelative(nameof(SkillTimelinePhaseDTO.Events));
+                points.GetArrayElementAtIndex(1).FindPropertyRelative(nameof(SkillTimelineEventDTO.EffectId)).intValue = 18;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(drag.Commit(timeline), Is.False);
+                Assert.That(serialized.hasModifiedProperties, Is.False);
+
+                var retry = MobaSkillFlowWorkbench.InlineRulerDrag.Begin(timeline, 0, 100f, 200f);
+                retry.Move(200f);
+                Assert.That(retry.Commit(timeline), Is.True);
+                var updated = ((SkillTimelinePhaseDef)asset.dataList[0].Phases.Single()).Timeline.Events;
+                Assert.That(updated.Select(point => point.EffectId), Is.EqualTo(new[] { 18, 11 }));
+                Assert.That(updated.Select(point => point.AtMs), Is.EqualTo(new[] { 200, 300 }));
+            }
+            finally
+            {
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
+            }
+        }
+
+        [Test]
         public void FlowWorkbench_StageInspectorKeepsBoundJhinTimingInActionEditor()
         {
             var asset = AssetDatabase.LoadAssetAtPath<SkillFlowSO>(MobaSkillPipelineExporter.FlowAsset);
@@ -895,13 +1722,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var binding = phase.FindPropertyRelative(nameof(SkillTimelinePhaseDef.MobaLogicTimeline));
             var timeline = phase.FindPropertyRelative(nameof(SkillTimelinePhaseDef.Timeline));
             Assert.That(MobaSkillFlowWorkbench.TimelineMode(binding), Is.EqualTo("ActionEditor 绑定"));
+            Assert.That(MobaSkillFlowWorkbench.InlineTimelineProperty(phase), Is.Null);
 
             var bound = MobaSkillFlowWorkbench.TimelineFields(timeline, external: true).Select(field => field.name).ToArray();
             Assert.That(bound, Does.Contain(nameof(SkillTimelinePhaseDTO.RecoveryStartMs)).And.Contain(nameof(SkillTimelinePhaseDTO.Windup)));
             Assert.That(bound, Does.Not.Contain(nameof(SkillTimelinePhaseDTO.DurationMs)).And.Not.Contain(nameof(SkillTimelinePhaseDTO.Events)));
             var inline = MobaSkillFlowWorkbench.TimelineFields(timeline, external: false).Select(field => field.name).ToArray();
             Assert.That(inline, Does.Contain(nameof(SkillTimelinePhaseDTO.DurationMs)).And.Contain(nameof(SkillTimelinePhaseDTO.Events)));
-            Assert.That(MobaSkillFlowWorkbench.TimelineMode(null), Is.EqualTo("内联编辑"));
+            Assert.That(MobaSkillFlowWorkbench.TimelineMode(null), Is.EqualTo("旧版内联"));
             Assert.That(serialized.hasModifiedProperties, Is.False);
         }
 

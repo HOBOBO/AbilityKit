@@ -597,13 +597,24 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         private static void SampleAnimatorState(Animator animator, string state, int layer, float normalizedTime)
         {
-            if (animator == null || string.IsNullOrEmpty(state) || layer < 0 || layer >= animator.layerCount) return;
+            if (FindAnimatorState(animator, state, layer) is int hash)
+                SampleAnimatorState(animator, hash, layer, normalizedTime);
+        }
+
+        internal static int? FindAnimatorState(Animator animator, string state, int layer)
+        {
+            if (animator == null || string.IsNullOrEmpty(state) || layer < 0 || layer >= animator.layerCount) return null;
             var stateHash = Animator.StringToHash(state);
             if (!animator.HasState(layer, stateHash))
             {
                 stateHash = Animator.StringToHash(animator.GetLayerName(layer) + "." + state);
-                if (!animator.HasState(layer, stateHash)) return;
+                if (!animator.HasState(layer, stateHash)) return null;
             }
+            return stateHash;
+        }
+
+        internal static void SampleAnimatorState(Animator animator, int stateHash, int layer, float normalizedTime)
+        {
             animator.applyRootMotion = false;
             animator.fireEvents = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -836,7 +847,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             SampleParticles(effect.Particles, time * effect.Speed);
         }
 
-        private static ParticleSystem[] PrepareParticles(GameObject instance)
+        internal static ParticleSystem[] PrepareParticles(GameObject instance)
         {
             var particles = instance.GetComponentsInChildren<ParticleSystem>(true);
             foreach (var particle in particles)
@@ -847,7 +858,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             return particles;
         }
 
-        private static void SampleParticles(ParticleSystem[] particles, float time)
+        internal static void SampleParticles(ParticleSystem[] particles, float time)
         {
             foreach (var particle in particles)
                 if (particle.gameObject.activeInHierarchy)
@@ -936,9 +947,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             return false;
         }
 
-        private GameObject Instantiate(GameObject prefab, bool disableAnimators = true)
+        private GameObject Instantiate(GameObject prefab, bool disableAnimators = true) =>
+            InstantiatePreviewPrefab(_renderer, prefab, disableAnimators);
+
+        internal static GameObject InstantiatePreviewPrefab(PreviewRenderUtility scene, GameObject prefab, bool disableAnimators = true)
         {
-            var instance = _renderer.InstantiatePrefabInScene(prefab);
+            var instance = scene.InstantiatePrefabInScene(prefab);
             foreach (var component in instance.GetComponentsInChildren<MonoBehaviour>(true))
                 if (component != null) component.enabled = false;
             if (disableAnimators)

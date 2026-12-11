@@ -13,6 +13,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         private readonly object _value;
         private readonly TypeCode _typeCode;
 
+        /// <summary>
+        /// 用于判断当前封装值实际类别的内部类型码。
+        /// </summary>
         internal enum TypeCodeValue
         {
             Empty = 0,
@@ -55,7 +58,9 @@ namespace AbilityKit.Triggering.Runtime.Context
 
             var type = typeof(T);
 
-            // 值类型
+            /*
+             * 值类型
+             */
             if (type.IsEnum)
                 return new TypedValue(value, TypeCode.Int32);
 
@@ -82,7 +87,9 @@ namespace AbilityKit.Triggering.Runtime.Context
 
             var targetType = typeof(T);
 
-            // 处理装箱值类型
+            /*
+             * 处理装箱值类型
+             */
             try
             {
                 if (targetType.IsEnum && _value is int intValue)
@@ -120,13 +127,17 @@ namespace AbilityKit.Triggering.Runtime.Context
                     if (_value is Abstractions.Vector3 v) return (T)(object)v;
                 }
 
-                // 引用类型直接转换
+                /*
+                 * 引用类型直接转换
+                 */
                 if (!targetType.IsValueType && _value is T result)
                     return result;
             }
             catch
             {
-                // 转换失败返回默认值
+                /*
+                 * 转换失败返回默认值
+                 */
             }
 
             return default;
@@ -184,7 +195,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         /// </summary>
         public bool IsEmpty => _value == null;
 
-        // ========== 类型转换辅助方法 ==========
+        /*
+         * ========== 类型转换辅助方法 ==========
+         */
 
         private static double ConvertToDouble(object value, TypeCode typeCode)
         {
@@ -219,17 +232,42 @@ namespace AbilityKit.Triggering.Runtime.Context
             };
         }
 
-        // ========== 运算符重载 ==========
+        /*
+         * ========== 运算符重载 ==========
+         */
 
+        /// <summary>
+        /// 通过重载所示的值类型创建封装，不进行字符串解析。
+        /// </summary>
         public static implicit operator TypedValue(double value) => From(value);
+        /// <summary>
+        /// 通过重载所示的值类型创建封装，不进行字符串解析。
+        /// </summary>
         public static implicit operator TypedValue(int value) => From(value);
+        /// <summary>
+        /// 通过重载所示的值类型创建封装，不进行字符串解析。
+        /// </summary>
         public static implicit operator TypedValue(float value) => From(value);
+        /// <summary>
+        /// 通过重载所示的值类型创建封装，不进行字符串解析。
+        /// </summary>
         public static implicit operator TypedValue(bool value) => From(value);
+        /// <summary>
+        /// 通过重载所示的值类型创建封装，不进行字符串解析。
+        /// </summary>
         public static implicit operator TypedValue(string value) => From(value);
+        /// <summary>
+        /// 通过重载所示的值类型创建封装，不进行字符串解析。
+        /// </summary>
         public static implicit operator TypedValue(Abstractions.Vector3 value) => From(value);
 
-        // ========== 相等性比较 ==========
+        /*
+         * ========== 相等性比较 ==========
+         */
 
+        /// <summary>
+        /// 比较当前封装值的类别与内容，不比较变量来源。
+        /// </summary>
         public bool Equals(TypedValue other)
         {
             if (_typeCode != other._typeCode) return false;
@@ -239,13 +277,28 @@ namespace AbilityKit.Triggering.Runtime.Context
             return _value.Equals(other._value);
         }
 
+        /// <summary>
+        /// 比较当前封装值的类别与内容，不比较变量来源。
+        /// </summary>
         public override bool Equals(object obj) => obj is TypedValue other && Equals(other);
 
+        /// <summary>
+        /// 使用封装值的比较字段生成哈希。
+        /// </summary>
         public override int GetHashCode() => _value?.GetHashCode() ?? 0;
 
+        /// <summary>
+        /// 使用值相等规则判断两个封装是否相同。
+        /// </summary>
         public static bool operator ==(TypedValue left, TypedValue right) => left.Equals(right);
+        /// <summary>
+        /// 返回值相等判断的反结果。
+        /// </summary>
         public static bool operator !=(TypedValue left, TypedValue right) => !left.Equals(right);
 
+        /// <summary>
+        /// 返回当前值的文本表示，不作为保持类型信息的序列化格式。
+        /// </summary>
         public override string ToString()
         {
             if (_value == null) return "null";

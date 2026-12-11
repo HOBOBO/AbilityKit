@@ -26,7 +26,7 @@ namespace AbilityKit.Ability.Explain.Editor
             _detailsView.Add(title);
 
             VisualElement technical = _detailsView;
-            if (!string.IsNullOrEmpty(node.TechnicalDetailsLabel))
+            if (!string.IsNullOrEmpty(node.TechnicalDetailsLabel) && (node.SummaryLines?.Count > 0 || node.Source != null))
                 technical = new Foldout { text = node.TechnicalDetailsLabel, value = false };
 
             if (node.SummaryLines != null)
@@ -41,7 +41,7 @@ namespace AbilityKit.Ability.Explain.Editor
 
             if (node.Actions != null && node.Actions.Count > 0)
             {
-                var actionsRow = new VisualElement();
+                var actionsRow = new VisualElement { name = "explain-node-actions" };
                 AbilityExplainStyles.ApplyActionsRow(actionsRow);
 
                 foreach (var a in node.Actions)
@@ -62,6 +62,8 @@ namespace AbilityKit.Ability.Explain.Editor
             }
 
             if (technical != _detailsView) _detailsView.Add(technical);
+
+            _detailsView.scrollOffset = UnityEngine.Vector2.zero;
 
             var providers = AbilityExplainRegistry.GetDetailsSectionProviders(node, context);
             if (providers == null || providers.Count <= 0) return;

@@ -43,7 +43,7 @@ namespace NBC.ActionEditor
 
             if (DrawButton(Styles.FirstFrameIcon, Lan.FirstFrame))
             {
-                AssetPlayer.Inst.CurrentTime = 0;
+                App.Seek(0);
             }
 
             if (DrawButton(Styles.PrevFrameIcon, Lan.StepBackwardTips))
@@ -80,7 +80,7 @@ namespace NBC.ActionEditor
 
             if (DrawButton(Styles.LastFrameIcon, Lan.PlayForwardTips))
             {
-                AssetPlayer.Inst.CurrentTime = AssetPlayer.Inst.Length;
+                App.Seek(AssetPlayer.Inst.Length);
             }
 
             App.IsRange = DrawToggle(App.IsRange, Styles.RangeIcon, Lan.StepBackwardTips);

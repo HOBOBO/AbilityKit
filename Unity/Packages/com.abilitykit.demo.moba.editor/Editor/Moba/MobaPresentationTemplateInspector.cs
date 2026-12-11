@@ -1,12 +1,16 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.ActionEditorImpl;
+using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.Game.Platform.Unity.Presentation;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Game.Flow;
+using NBC.ActionEditor;
 using UnityEditor;
+using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using UnityEngine.Playables;
 
@@ -21,6 +25,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private VfxDTO[] _assets = Array.Empty<VfxDTO>();
         private string[] _labels = Array.Empty<string>();
         private int _selected;
+        private int _requestedTemplate;
         private GameObject _actor;
         private float _cueScale = 1f;
         private Vector3 _sourceScale = Vector3.one;
@@ -33,6 +38,16 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         [MenuItem("Tools/AbilityKit/示例/MOBA/特效/检查已发布特效模板")]
         public static void Open() => GetWindow<MobaPresentationTemplateInspector>("VFX Templates");
+
+        internal static void OpenForTemplate(int templateId)
+        {
+            var window = GetWindow<MobaPresentationTemplateInspector>("VFX Templates");
+            window._mode = 0;
+            window._followTimeline = false;
+            window._requestedTemplate = templateId;
+            window.Reload();
+            window.Focus();
+        }
 
         private void OnEnable() => Reload();
 
@@ -67,19 +82,31 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 return;
             }
             _selected = index;
+            _requestedTemplate = 0;
             _selectionMessage = "ActionEditor 选中模板：" + clip.presentationTemplateId + "；来源对象与倍率使用下方预览输入。";
+        }
+
+        internal static void LoadPublished(out PresentationTemplateDTO[] templates, out VfxDTO[] assets)
+        {
+            var templateFile = Resources.Load<TextAsset>(MobaExplainPublishedContent.Presentation);
+            var assetFile = Resources.Load<TextAsset>(MobaExplainPublishedContent.Vfx);
+            templates = (templateFile != null ? JsonUtility.FromJson<Templates>("{\"Items\":" + templateFile.text + "}")?.Items : null)
+                ?? Array.Empty<PresentationTemplateDTO>();
+            assets = (assetFile != null ? JsonUtility.FromJson<Assets>("{\"Items\":" + assetFile.text + "}")?.Items : null)
+                ?? Array.Empty<VfxDTO>();
         }
 
         private void Reload()
         {
-            var templates = Resources.Load<TextAsset>("luban/moba/presentation_templates");
-            var assets = Resources.Load<TextAsset>("vfx/vfx");
-            _templates = templates != null ? JsonUtility.FromJson<Templates>("{\"Items\":" + templates.text + "}").Items : Array.Empty<PresentationTemplateDTO>();
-            _assets = assets != null ? JsonUtility.FromJson<Assets>("{\"Items\":" + assets.text + "}").Items : Array.Empty<VfxDTO>();
-            _templates = _templates ?? Array.Empty<PresentationTemplateDTO>();
-            _assets = _assets ?? Array.Empty<VfxDTO>();
+            LoadPublished(out _templates, out _assets);
             _labels = Array.ConvertAll(_templates, template => template.Id + "  " + template.Name);
-            _selected = Mathf.Clamp(_selected, 0, Math.Max(0, _templates.Length - 1));
+            if (_requestedTemplate > 0)
+            {
+                _selected = Array.FindIndex(_templates, template => template.Id == _requestedTemplate);
+                _selectionMessage = _selected >= 0 ? $"技能管线选中模板：#{_requestedTemplate}（已发布）"
+                    : $"特效模板 #{_requestedTemplate} 未发布或不存在。";
+            }
+            else _selected = Mathf.Clamp(_selected, 0, Math.Max(0, _templates.Length - 1));
         }
 
         private void OnGUI()
@@ -92,7 +119,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (GUILayout.Button("读取 ActionEditor 选中片段")) ReadTimelineSelection();
             if (!string.IsNullOrEmpty(_selectionMessage)) EditorGUILayout.HelpBox(_selectionMessage, MessageType.Info);
             if (_templates.Length == 0) return;
-            _selected = EditorGUILayout.Popup("模板", _selected, _labels);
+            var selected = EditorGUILayout.Popup("模板", _selected, _labels);
+            if (selected != _selected)
+            {
+                _selected = selected;
+                _requestedTemplate = 0;
+                _selectionMessage = null;
+            }
+            if (_selected < 0) return;
             _actor = (GameObject)EditorGUILayout.ObjectField("预览来源对象", _actor, typeof(GameObject), true);
             _cueScale = EditorGUILayout.FloatField("本次播放倍率", _cueScale);
             _sourceScale = EditorGUILayout.Vector3Field("来源倍率合成值", _sourceScale);
@@ -222,6 +256,138 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
             if (policy.Completion != PresentationCompletionPolicy.Manual && duration <= 0)
                 EditorGUILayout.HelpBox("无正时长兜底；若资源无法完成，需要显式停止。", MessageType.Warning);
+        }
+    }
+
+    /// <summary>
+    /// 在 MOBA 时间轴编辑已发布模板的引用，不编辑模板或预制体本身。
+    /// </summary>
+    [CustomInspectors(typeof(PlayParticle))]
+    public sealed class MobaTimelineVfxInspector : ActionClipInspector<PlayParticle>
+    {
+        private PresentationTemplateDTO[] _templates;
+        private MobaPresentationTemplateResolver _resolver;
+        private readonly AdvancedDropdownState _pickerState = new AdvancedDropdownState();
+
+        /// <summary>
+        /// MOBA 导出时间轴与已有模板引用使用编号界面，通用粒子保持原有编辑方式。
+        /// </summary>
+        public override void OnInspectorGUI()
+        {
+            if (!UsesTemplateInspector(App.AssetData, action))
+            {
+                base.OnInspectorGUI();
+                return;
+            }
+
+            ShowCommonInspector(showBaseInspector: false);
+            if (_templates == null) Reload();
+            EditorGUILayout.LabelField("表现层 · 到点播放特效", EditorStyles.boldLabel);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var id = EditorGUILayout.DelayedIntField("特效模板编号", action.presentationTemplateId);
+                if (id != action.presentationTemplateId) SetTemplate(Mathf.Max(0, id));
+                var button = GUILayoutUtility.GetRect(62, EditorGUIUtility.singleLineHeight, GUILayout.Width(62));
+                if (GUI.Button(button, "搜索…")) ShowPicker(button);
+            }
+
+            DrawBinding();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("打开特效配置表")) MobaExplainWorkbenchTools.OpenPresentationWorkbook();
+                if (GUILayout.Button("刷新已发布配置和预览"))
+                {
+                    AssetDatabase.ImportAsset(MobaExplainPublishedContent.PublishedPath(MobaExplainPublishedContent.Presentation),
+                        ImportAssetOptions.ForceSynchronousImport);
+                    AssetDatabase.ImportAsset(MobaExplainPublishedContent.PublishedPath(MobaExplainPublishedContent.Vfx),
+                        ImportAssetOptions.ForceSynchronousImport);
+                    Reload();
+                    Resample();
+                }
+            }
+            EditorGUILayout.HelpBox("时间轴决定何时播放；模板及资源表决定播放什么。拖动时间轴只预览特效，不执行战斗逻辑。",
+                MessageType.Info);
+        }
+
+        internal static bool UsesTemplateInspector(Asset asset, PlayParticle clip) =>
+            clip.presentationTemplateId > 0 || asset is SkillAsset { exportMobaRuntime: true };
+
+        internal static void BindTemplate(PlayParticle clip, int id)
+        {
+            clip.presentationTemplateId = id;
+            clip.resourceKey = string.Empty;
+            clip.resPath = string.Empty;
+            clip.scale = false;
+        }
+
+        private void SetTemplate(int id)
+        {
+            BindTemplate(action, id);
+            Resample();
+        }
+
+        private static void Resample()
+        {
+            var player = AssetPlayer.Inst;
+            player.InitializePreviewPointers();
+            player.Sample();
+            App.Repaint();
+            SceneView.RepaintAll();
+        }
+
+        private void Reload()
+        {
+            MobaPresentationTemplateInspector.LoadPublished(out _templates, out var assets);
+            _resolver = new MobaPresentationTemplateResolver(_templates, assets);
+        }
+
+        private void ShowPicker(Rect anchor)
+        {
+            var entries = _templates.Where(template => template != null && template.Id > 0)
+                .OrderBy(template => template.Id)
+                .Select(template => new MobaBattleScenarioConfigEntry(template.Id, template.Name,
+                    MobaBattleScenarioConfigKind.PresentationTemplate, "已发布特效模板"))
+                .ToArray();
+            var clip = action;
+            var asset = App.AssetData;
+            new MobaBattleScenarioConfigDropdown(_pickerState, "选择特效模板", entries, entry =>
+            {
+                if (App.AssetData == asset && App.FistSelect == clip) SetTemplate(entry.Id);
+            }).Show(anchor);
+        }
+
+        private void DrawBinding()
+        {
+            var id = action.presentationTemplateId;
+            if (id <= 0)
+            {
+                var hasLegacy = !string.IsNullOrWhiteSpace(action.resourceKey) || !string.IsNullOrWhiteSpace(action.resPath);
+                EditorGUILayout.HelpBox(hasLegacy ? "此片段仍在使用旧资源路径。请选择模板编号迁移；旧路径仅保留兼容。" :
+                    "请选择特效模板编号；特效预制体在特效表中维护。", hasLegacy ? MessageType.Warning : MessageType.Error);
+                return;
+            }
+
+            var template = Array.Find(_templates, item => item != null && item.Id == id);
+            if (template == null)
+            {
+                EditorGUILayout.HelpBox($"找不到已发布的特效模板 #{id}。请检查编号，或发布特效表后刷新。", MessageType.Error);
+                return;
+            }
+
+            var assetId = template.AssetId > 0 ? template.AssetId : template.Id;
+            EditorGUILayout.LabelField("模板名称", string.IsNullOrWhiteSpace(template.Name) ? "—" : template.Name);
+            EditorGUILayout.LabelField("VFX 资源编号", assetId.ToString());
+            if (!_resolver.TryCreateRequest(id, "timeline:1:actioneditor.inspector", 1,
+                    Mathf.RoundToInt(action.Length * 1000f), 0f, out var request))
+            {
+                EditorGUILayout.HelpBox($"VFX 资源 #{assetId} 未发布或未配置有效资源路径。", MessageType.Error);
+                return;
+            }
+
+            EditorGUILayout.SelectableLabel(request.ResourceKey, EditorStyles.textField, GUILayout.Height(EditorGUIUtility.singleLineHeight));
+            var prefab = Resources.Load<GameObject>(request.ResourceKey);
+            if (prefab == null) EditorGUILayout.HelpBox("已发布资源路径下找不到可预览的 Prefab。", MessageType.Error);
+            else if (GUILayout.Button("定位资源 Prefab（只读引用）")) EditorGUIUtility.PingObject(prefab);
         }
     }
 }

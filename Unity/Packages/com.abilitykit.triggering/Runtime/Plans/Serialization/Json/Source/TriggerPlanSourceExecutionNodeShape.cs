@@ -6,7 +6,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Reads source-format execution-node shape metadata such as kind, children and source trace fields.
+    /// 读取源执行节点的类别、子节点结构与来源定位信息。
     /// </summary>
     internal sealed class TriggerPlanSourceExecutionNodeShape
     {

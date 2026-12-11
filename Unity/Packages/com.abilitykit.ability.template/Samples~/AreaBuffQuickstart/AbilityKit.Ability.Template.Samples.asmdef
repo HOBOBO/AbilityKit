@@ -1,0 +1,4 @@
+{
+  "name": "AbilityKit.Ability.Template.Samples",
+  "references": ["AbilityKit.Ability.Template"]
+}

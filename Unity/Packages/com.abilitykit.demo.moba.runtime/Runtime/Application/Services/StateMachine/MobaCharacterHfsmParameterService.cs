@@ -30,7 +30,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
         {
             if (!IsValidOperation(parameterId, operation)) return false;
             return _profileParameters.TryGetValue(actorId, out var declared) &&
-                   declared.TryGetValue(parameterId, out var operations) && operations.Contains(operation);
+                   declared.TryGetValue(parameterId, out var parameter) && parameter.Operations.Contains(operation);
         }
 
         public bool UsesProfile(int actorId, string definitionId) =>
@@ -40,10 +40,29 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
 
         private readonly Dictionary<int, Dictionary<int, List<Contribution>>> _byActor =
             new Dictionary<int, Dictionary<int, List<Contribution>>>();
-        private readonly Dictionary<int, Dictionary<int, HashSet<int>>> _profileParameters =
-            new Dictionary<int, Dictionary<int, HashSet<int>>>();
+        private readonly Dictionary<int, Dictionary<int, ParameterDeclaration>> _profileParameters =
+            new Dictionary<int, Dictionary<int, ParameterDeclaration>>();
         private readonly Dictionary<int, string> _profileIds = new Dictionary<int, string>();
         private readonly ModifierCalculator _calculator = new ModifierCalculator { EnableCache = false };
+
+        private sealed class ParameterDeclaration
+        {
+            public readonly StateMachineParameterType Type;
+            public readonly float DefaultValue;
+            public readonly HashSet<int> Operations;
+
+            public ParameterDeclaration(StateMachineParameterDefinition definition)
+            {
+                Type = definition.Type;
+                DefaultValue = definition.DefaultValue;
+                Operations = new HashSet<int>(definition.SupportedOperations ?? new List<int>());
+            }
+
+            public bool Accepts(in ModifierData modifier) => Operations.Contains((int)modifier.Op) &&
+                (Type == StateMachineParameterType.Float || (modifier.Op == ModifierOp.Override &&
+                    modifier.Magnitude.Type == MagnitudeSourceType.Fixed &&
+                    StateMachineParameterDefinition.AcceptsValue(Type, modifier.Magnitude.Data0)));
+        }
 
         private readonly struct Contribution
         {
@@ -76,11 +95,11 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 throw new ArgumentOutOfRangeException("HFSM parameter owner, source and target ids must be positive.");
             if (!_profileParameters.TryGetValue(actorId, out var declared))
                 throw new InvalidOperationException($"Actor {actorId} has no registered HFSM parameter profile.");
-            if (!declared.TryGetValue(parameterId, out var operations))
+            if (!declared.TryGetValue(parameterId, out var parameter))
                 throw new InvalidOperationException($"HFSM parameter {parameterId} is not declared by actor {actorId}'s profile.");
-            if (!IsValidOperation(parameterId, (int)modifier.Op) || !operations.Contains((int)modifier.Op))
+            if (!IsValidOperation(parameterId, (int)modifier.Op) || !parameter.Accepts(in modifier))
                 throw new InvalidOperationException(
-                    $"HFSM parameter {parameterId} does not allow modifier operation {(int)modifier.Op} for actor {actorId}.");
+                    $"HFSM parameter {parameterId} does not allow this {modifier.Op} contribution for actor {actorId} (type {parameter.Type}).");
         }
 
         /// <summary>
@@ -102,6 +121,10 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 !SupportsOperation(actorId, parameterId, (int)ModifierOp.Override) ||
                 firstValue == secondValue)
                 return false;
+
+            var type = _profileParameters[actorId][parameterId].Type;
+            if (type != StateMachineParameterType.Float && (!StateMachineParameterDefinition.AcceptsValue(type, firstValue) ||
+                !StateMachineParameterDefinition.AcceptsValue(type, secondValue))) return false;
 
             var effectiveValue = Resolve(actorId, parameterId);
             float nextValue;
@@ -134,6 +157,9 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
 
         public float Resolve(int actorId, int parameterId, float baseValue = 0f)
         {
+            if (_profileParameters.TryGetValue(actorId, out var declared) &&
+                declared.TryGetValue(parameterId, out var parameter) && parameter.Type != StateMachineParameterType.Float)
+                baseValue = parameter.DefaultValue;
             if (!_byActor.TryGetValue(actorId, out var byParameter) ||
                 !byParameter.TryGetValue(parameterId, out var modifiers) || modifiers.Count == 0)
                 return baseValue;
@@ -200,10 +226,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             var copy = new MobaCharacterHfsmParameterService();
             foreach (var actor in _profileParameters)
             {
-                var parameters = new Dictionary<int, HashSet<int>>();
-                foreach (var parameter in actor.Value)
-                    parameters.Add(parameter.Key, new HashSet<int>(parameter.Value));
-                copy._profileParameters.Add(actor.Key, parameters);
+                copy._profileParameters.Add(actor.Key, new Dictionary<int, ParameterDeclaration>(actor.Value));
             }
             foreach (var profile in _profileIds) copy._profileIds.Add(profile.Key, profile.Value);
             return copy;
@@ -239,13 +262,28 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             BuildValidatedActorProfile(actorId, definition);
         }
 
-        private Dictionary<int, HashSet<int>> BuildValidatedActorProfile(int actorId, StateMachineDefinition definition)
+        /// <summary>
+        /// 校验 MOBA 离散参数声明可以由现有贡献和快照精确表达。
+        /// </summary>
+        public static void ValidateParameterDeclarations(StateMachineDefinition definition)
+        {
+            foreach (var parameter in definition.Parameters ?? new List<StateMachineParameterDefinition>())
+            {
+                if (parameter == null || parameter.Type == StateMachineParameterType.Float) continue;
+                if (!StateMachineParameterDefinition.AcceptsValue(parameter.Type, parameter.DefaultValue) ||
+                    (parameter.SupportedOperations?.Exists(operation => operation != (int)ModifierOp.Override) ?? false))
+                    throw new InvalidOperationException($"HFSM parameter {parameter.Id} ({parameter.Type}) requires a valid default and only supports Override contributions.");
+            }
+        }
+
+        private Dictionary<int, ParameterDeclaration> BuildValidatedActorProfile(int actorId, StateMachineDefinition definition)
         {
             if (definition == null) throw new ArgumentNullException(nameof(definition));
-            var parameters = new Dictionary<int, HashSet<int>>();
-            foreach (var parameter in definition?.Parameters ?? new List<StateMachineParameterDefinition>())
+            ValidateParameterDeclarations(definition);
+            var parameters = new Dictionary<int, ParameterDeclaration>();
+            foreach (var parameter in definition.Parameters ?? new List<StateMachineParameterDefinition>())
                 if (parameter != null && parameter.Id > 0)
-                    parameters[parameter.Id] = new HashSet<int>(parameter.SupportedOperations ?? new List<int>());
+                    parameters[parameter.Id] = new ParameterDeclaration(parameter);
 
             if ((!_profileIds.TryGetValue(actorId, out var currentProfileId) ||
                  string.Equals(currentProfileId, definition.DefinitionId, StringComparison.Ordinal)) &&
@@ -253,13 +291,13 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             {
                 foreach (var parameter in currentValues)
                 {
-                    if (!parameters.TryGetValue(parameter.Key, out var operations))
+                    if (!parameters.TryGetValue(parameter.Key, out var declaration))
                         throw new InvalidOperationException(
                             $"Actor {actorId} already has a contribution for undeclared HFSM parameter {parameter.Key}.");
                     foreach (var contribution in parameter.Value)
-                        if (!operations.Contains((int)contribution.Modifier.Op))
+                        if (!declaration.Accepts(contribution.Modifier))
                             throw new InvalidOperationException(
-                                $"Actor {actorId} already has a contribution using unsupported operation {(int)contribution.Modifier.Op} for HFSM parameter {parameter.Key}.");
+                                $"Actor {actorId} already has an incompatible contribution for HFSM parameter {parameter.Key}.");
                 }
             }
 

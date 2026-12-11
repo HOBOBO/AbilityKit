@@ -9,15 +9,25 @@ namespace AbilityKit.Triggering.Runtime.Continuous
     /// </summary>
     public enum EContinuousState
     {
-        /// <summary>等待条件满足</summary>
+        /// <summary>
+        /// 等待条件满足
+        /// </summary>
         Waiting,
-        /// <summary>执行中</summary>
+        /// <summary>
+        /// 执行中
+        /// </summary>
         Running,
-        /// <summary>已暂停</summary>
+        /// <summary>
+        /// 已暂停
+        /// </summary>
         Paused,
-        /// <summary>已中断</summary>
+        /// <summary>
+        /// 已中断
+        /// </summary>
         Interrupted,
-        /// <summary>已完成</summary>
+        /// <summary>
+        /// 已完成
+        /// </summary>
         Completed,
     }
 
@@ -77,7 +87,7 @@ namespace AbilityKit.Triggering.Runtime.Continuous
         bool IsCompleted { get; }
 
         /// <summary>
-        /// 是否已终止（中断或完成）
+        /// 仅在自然到期或已中止的终态为真。
         /// </summary>
         bool IsTerminated { get; }
     }
@@ -176,6 +186,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
         private static readonly Dictionary<int, ContinuousExecutorEntry> _executors = new Dictionary<int, ContinuousExecutorEntry>();
         private static int _nextTriggerId = 1000;
 
+        /// <summary>
+        /// 保存持续执行器的登记信息，供注册表解析与选择。
+        /// </summary>
         private abstract class ContinuousExecutorEntry
         {
             public abstract float IntervalMs { get; }
@@ -185,6 +198,9 @@ namespace AbilityKit.Triggering.Runtime.Continuous
             public abstract void Terminate(EContinuousState reason, object ctx);
         }
 
+        /// <summary>
+        /// 保存持续执行器的登记信息，供注册表解析与选择。
+        /// </summary>
         private class ContinuousExecutorEntry<TCtx> : ContinuousExecutorEntry where TCtx : class
         {
             public ContinuousExecutorBase<TCtx> Executor { get; }

@@ -178,11 +178,18 @@ namespace AbilityKit.Game.Test.UnitTest
                 gateway.UseGatewayTransport = true;
                 gateway.BattleTransport = BattleConnectionTransport.KCP;
                 gateway.KcpConversationId = expectsKcp ? 3u : 0u;
+                config.UseStateSyncSkillRecovery = true;
                 var request = new EnterMobaGameReq(new PlayerId("1"), "10", 1, 42, 30, 0);
                 var options = BattleStartPlanAssembler.BuildPlanOptions(config, in request, null, 0);
 
                 Assert.That(options.Gateway.BattleTransport?.Name, Is.EqualTo(expectsKcp ? "KCP" : null));
                 Assert.That(options.Gateway.Port, Is.EqualTo(4000));
+                Assert.That(options.Gateway.UseScopedStateSyncInput, Is.EqualTo(syncMode == BattleSyncMode.SnapshotAuthority));
+                Assert.That(options.Gateway.UseStateSyncSkillRecovery, Is.EqualTo(syncMode == BattleSyncMode.SnapshotAuthority));
+                config.UseStateSyncSkillRecovery = false;
+                options = BattleStartPlanAssembler.BuildPlanOptions(config, in request, null, 0);
+                Assert.That(options.Gateway.UseScopedStateSyncInput, Is.False);
+                Assert.That(options.Gateway.UseStateSyncSkillRecovery, Is.False);
             }
             finally
             {
@@ -190,6 +197,67 @@ namespace AbilityKit.Game.Test.UnitTest
                 UnityEngine.Object.DestroyImmediate(preset);
                 UnityEngine.Object.DestroyImmediate(config);
             }
+        }
+
+        [TestCase(BattleSyncMode.SnapshotAuthority, true)]
+        [TestCase(BattleSyncMode.SnapshotAuthority, false)]
+        [TestCase(BattleSyncMode.Lockstep, true)]
+        public void FormalRoomBootstrap_PreservesHostOptionsAcrossRuntimeCloneAndRoomBinding(
+            BattleSyncMode syncMode, bool enableRecovery)
+        {
+            var config = ScriptableObject.CreateInstance<BattleStartConfig>();
+            var players = ScriptableObject.CreateInstance<BattlePlayersConfigSO>();
+            var enter = ScriptableObject.CreateInstance<BattleEnterGameConfigSO>();
+            var bootstrapper = new ConfiguredBattleBootstrapper(config);
+            try
+            {
+                config.PlayersSO = players;
+                config.EnterGameSO = enter;
+                config.SyncMode = syncMode;
+                config.UseStateSyncSkillRecovery = enableRecovery;
+                var module = new HostOptionTestModule();
+                config.AdditionalWorldModules = new AbilityKit.Ability.World.DI.IWorldModule[] { module };
+                var source = bootstrapper.Build();
+                var clone = bootstrapper.Config;
+                Assert.That(clone, Is.Not.SameAs(config));
+                Assert.That(clone.UseStateSyncSkillRecovery, Is.EqualTo(enableRecovery));
+                Assert.That(clone.AdditionalWorldModules, Is.Not.SameAs(config.AdditionalWorldModules));
+                Assert.That(clone.AdditionalWorldModules[0], Is.SameAs(module));
+                config.AdditionalWorldModules[0] = new HostOptionTestModule();
+                Assert.That(clone.AdditionalWorldModules[0], Is.SameAs(module));
+
+                var room = new ExistingGatewayRoomBattleBootstrapper(source, null, "test-token", "room",
+                    "battle", 9001UL, 7001UL, 42u).Build();
+                var expectedRecovery = syncMode == BattleSyncMode.SnapshotAuthority && enableRecovery;
+                Assert.That(room.Gateway.UseScopedStateSyncInput, Is.EqualTo(expectedRecovery));
+                Assert.That(room.Gateway.UseStateSyncSkillRecovery, Is.EqualTo(expectedRecovery));
+                Assert.That(room.World.AdditionalWorldModules[0], Is.SameAs(module));
+                Assert.That(room.Sync.SyncMode, Is.EqualTo(syncMode));
+            }
+            finally
+            {
+                if (bootstrapper.Config != null) UnityEngine.Object.DestroyImmediate(bootstrapper.Config);
+                UnityEngine.Object.DestroyImmediate(enter);
+                UnityEngine.Object.DestroyImmediate(players);
+                UnityEngine.Object.DestroyImmediate(config);
+            }
+        }
+
+        private sealed class HostOptionTestModule : AbilityKit.Ability.World.DI.IWorldModule
+        {
+            public void Configure(AbilityKit.Ability.World.DI.WorldContainerBuilder builder) { }
+        }
+
+        [Test]
+        public void ResourceRulesEnumeration_DoesNotCreateFlattenedAliasesForNestedAssets()
+        {
+            var loader = new AbilityKit.Demo.Moba.View.Config.ResourcesTextAssetLoader();
+            var paths = new List<string>(loader.GetTextAssetPaths("ability/rules", "**/*.json"));
+            Assert.That(paths, Does.Contain("ability/rules/commit/skill_commit_default"));
+            Assert.That(paths, Does.Contain("ability/rules/release/skill_release_default"));
+            Assert.That(paths, Does.Not.Contain("ability/rules/skill_commit_default"));
+            Assert.That(paths, Does.Not.Contain("ability/rules/skill_release_default"));
+            foreach (var path in paths) Assert.That(loader.TryLoadText(path, out _), Is.True, path);
         }
 
         private static void AssertBattleTransport(BattleStartPlan plan, int expectedPort, string expectedType, string expectedName)

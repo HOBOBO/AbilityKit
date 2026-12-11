@@ -25,6 +25,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         SearchQuery,
         TagRuleGroup,
         GameplayTag,
+        PresentationTemplate,
     }
 
     internal sealed class MobaBattleScenarioConfigEntry

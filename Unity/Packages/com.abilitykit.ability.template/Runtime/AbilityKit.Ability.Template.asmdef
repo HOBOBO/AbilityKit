@@ -1,0 +1,6 @@
+{
+  "name": "AbilityKit.Ability.Template",
+  "rootNamespace": "AbilityKit.Ability.Template",
+  "references": ["AbilityKit.Attributes", "AbilityKit.Combat.SkillLibrary", "AbilityKit.Modifiers", "AbilityKit.World.Svelto", "Svelto.Common", "Svelto.ECS"],
+  "noEngineReferences": true
+}

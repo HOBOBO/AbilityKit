@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using AbilityKit.Ability.Explain;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Share.Config;
 using Newtonsoft.Json.Linq;
@@ -25,15 +24,26 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private SerializedObject _serialized;
         private SkillFlowDef _flow;
         private MobaSkillFlowStructure _selected;
-        private Button _selectedCard;
         private ScrollView _skillList;
         private ScrollView _diagram;
+        private VisualElement _skillNavigation;
+        private VisualElement _outlineNavigation;
+        private Button _navigationToggle;
+        private bool _showSkillPicker;
         private ScrollView _inspector;
+        private TwoPaneSplitView _stageSplit;
+        private VisualElement _flowHeader;
+        private Label _skillTitle;
+        private Label _sourceState;
+        private Button _editTab;
+        private Button _comparisonTab;
+        private Button _saveButton;
+        private Button _draftButton;
+        private Button _previewButton;
         private TextField _search;
         private Label _status;
         private Label _flowProgress;
         private IVisualElementScheduledItem _refreshFlowProgress;
-        private Button _applyToLocalBattle;
         private Label _applicationStatus;
         private string _message;
         private bool _lastDirty;
@@ -41,32 +51,55 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private JObject Skill => _content.Find(Skills, _skillId);
         private bool CanEdit => _asset != null && !EditorApplication.isPlayingOrWillChangePlaymode;
 
-        internal static void OpenComparison(int skillId) => Open(skillId, 0, null, showComparison: true);
+        internal static void OpenComparison(int skillId, Action returnToExplanation = null, string casePath = null) =>
+            Open(skillId, 0, null, showComparison: true, returnToExplanation: returnToExplanation, draftCasePath: casePath);
 
-        internal static void Open(int skillId, int flowId, string phaseId, bool showComparison = false)
+        private Action _returnToExplanation;
+        private string _explanationDraftCase;
+        private Button _returnToExplanationButton;
+
+        private void UpdateExplanationReturnButton()
+        {
+            if (_returnToExplanationButton != null)
+                _returnToExplanationButton.style.display = _returnToExplanation == null ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        internal static void Open(int skillId, int flowId, string phaseId, bool showComparison = false,
+            Action returnToExplanation = null, string draftCasePath = null)
         {
             var window = GetWindow<MobaSkillFlowWorkbench>();
             window.titleContent = new GUIContent("技能管线");
             window.minSize = new Vector2(950, 450);
-            if (!showComparison || window._skillId != skillId)
-            {
-                window._skillId = skillId;
-                window._flowId = flowId;
-                window._phaseId = phaseId;
-                window._discardSelectedReference = true;
-                window._message = null;
-            }
-            window._showComparison = showComparison;
-            window.ApplyComparisonVisibility();
-            window.Load();
+            window._returnToExplanation = returnToExplanation;
+            window._explanationDraftCase = draftCasePath;
+            window.UpdateExplanationReturnButton();
+            window.SelectTarget(skillId, flowId, phaseId, showComparison);
             window.Show();
             window.Focus();
+        }
+
+        internal void SelectTarget(int skillId, int flowId, string phaseId, bool showComparison = false)
+        {
+            if (!showComparison || _skillId != skillId)
+            {
+                _skillId = skillId;
+                _flowId = flowId;
+                _phaseId = phaseId;
+                _preferFullPipeline = !string.IsNullOrWhiteSpace(phaseId);
+                _showSkillPicker = false;
+                _discardSelectedReference = true;
+                _message = null;
+            }
+            _showComparison = showComparison;
+            Load();
         }
 
         private void OnEnable()
         {
             Undo.undoRedoPerformed += Rebuild;
             EditorApplication.projectChanged += Load;
+            NBC.ActionEditor.App.SourceExported += OnTimelineSourceExported;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
             MobaSkillPreviewWindow.ObservationChanged += QueueFlowProgress;
         }
 
@@ -74,7 +107,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             Undo.undoRedoPerformed -= Rebuild;
             EditorApplication.projectChanged -= Load;
+            NBC.ActionEditor.App.SourceExported -= OnTimelineSourceExported;
+            CancelTimelineExportRefresh();
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
             MobaSkillPreviewWindow.ObservationChanged -= QueueFlowProgress;
+            _compositePreview.Dispose();
+            SelectedStagePreview.Dispose();
             _refreshFlowProgress?.Pause();
             _serialized?.Dispose();
             _serialized = null;
@@ -86,28 +124,47 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             UpdateLocalBattleApplication();
         }
 
+        private void OnPlayModeChanged(PlayModeStateChange change) => Rebuild();
+        private void OnLostFocus() => _compositePreview.Pause();
+
         public void CreateGUI()
         {
             rootVisualElement.Clear();
+            var header = Panel(inset: true);
             var toolbar = Row();
-            toolbar.Add(new Button(() => Run(SaveSource)) { text = "保存编辑源" });
-            toolbar.Add(new Button(() => Run(() => SetMessage($"源校验通过：{WithSavedSource(MobaSkillPipelineExporter.ValidateSavedSource)} 条 Flow。")))
-                { text = "校验编辑源" });
-            toolbar.Add(new Button(() => Run(Publish)) { text = "预检并发布 Flow" });
-            toolbar.Add(new Button(() => Run(RefreshPreview)) { text = "刷新战斗预览（已发布 Flow）" });
-            _applyToLocalBattle = new Button(MobaLocalBattleFlowApplication.Apply) { text = "应用已发布 Flow 到本地战斗" };
-            toolbar.Add(_applyToLocalBattle);
-            toolbar.Add(new Button(() => Run(() => ShowComparison(!_showComparison))) { text = "变更与校验" });
-            toolbar.Add(new Button(() => { if (_asset != null) Selection.activeObject = _asset; }) { text = "定位源资产" });
-            rootVisualElement.Add(toolbar);
-            _status = new Label { style = { whiteSpace = WhiteSpace.Normal, marginLeft = 6, marginBottom = 4 } };
-            rootVisualElement.Add(_status);
+            _skillTitle = Heading("技能管线", 17);
+            _skillTitle.style.flexGrow = 1;
+            toolbar.Add(_skillTitle);
+            _sourceState = LabelText(string.Empty, bold: true);
+            toolbar.Add(_sourceState);
+            header.Add(toolbar);
+
+            var actions = Row();
+            _returnToExplanationButton = new Button(() => _returnToExplanation?.Invoke())
+                { name = "moba-flow-return-explanation", text = "返回技能说明" };
+            UpdateExplanationReturnButton();
+            actions.Add(_returnToExplanationButton);
+            _mainTimelineTab = new Button(() => Run(() => ShowPipeline(full: false))) { text = "主时间轴" };
+            _editTab = new Button(() => ShowPipeline(full: true)) { text = "完整管线" };
+            _comparisonTab = new Button(() => Run(() => ShowComparison(true))) { text = "变更与校验" };
+            actions.Add(_mainTimelineTab);
+            actions.Add(_editTab);
+            actions.Add(_comparisonTab);
+            actions.Add(new VisualElement { style = { flexGrow = 1 } });
+            _saveButton = new Button(() => Run(SaveSource)) { text = "保存编辑源", tooltip = "保存 SkillFlowCO，不发布。" };
+            _draftButton = new Button(() => Run(CompareDraft)) { text = "试跑当前 Flow", tooltip = "用同一用例对照当前 Flow 草稿（含未保存修改）和已发布版；不读 ActionEditor 未导出的内容，不写文件。" };
+            _previewButton = new Button(() => Run(RefreshPreview)) { text = "刷新已发布预览", tooltip = "仅用已发布配置重跑战斗预览，不读取 Flow 草稿。" };
+            actions.Add(_saveButton);
+            actions.Add(_draftButton);
+            actions.Add(_previewButton);
+            actions.Add(new Button(ShowPipelineMenu) { text = "发布与本地对局 ▾" });
+            header.Add(actions);
+            rootVisualElement.Add(header);
+
             _refreshFlowProgress?.Pause();
             _flowProgress = LabelText(string.Empty);
-            rootVisualElement.Add(_flowProgress);
-            _refreshFlowProgress = _flowProgress.schedule.Execute(UpdateFlowProgress);
+            _refreshFlowProgress = rootVisualElement.schedule.Execute(UpdateFlowProgress);
             _applicationStatus = LabelText(string.Empty);
-            rootVisualElement.Add(_applicationStatus);
             UpdateLocalBattleApplication();
 
             var body = Row();
@@ -115,23 +172,77 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             body.style.minHeight = 0;
             body.style.flexWrap = Wrap.NoWrap;
             body.style.alignItems = Align.Stretch;
-            var navigation = new VisualElement { style = { width = 215, flexShrink = 0 } };
-            navigation.Add(new Label("技能 · 已发布绑定"));
+            var navigation = Panel(inset: true);
+            navigation.style.width = 190;
+            navigation.style.flexShrink = 0;
+            _navigationToggle = new Button(() => { _showSkillPicker = !_showSkillPicker; UpdateStageNavigation(); });
+            navigation.Add(_navigationToggle);
+            _skillNavigation = new VisualElement { style = { flexGrow = 1, minHeight = 0 } };
+            _skillNavigation.Add(Heading("技能", 13));
             _search = new TextField { tooltip = "按技能 ID 或名称搜索" };
             _search.RegisterValueChangedCallback(_ => DrawSkills());
-            navigation.Add(_search);
+            _skillNavigation.Add(_search);
             _skillList = new ScrollView { style = { flexGrow = 1 } };
-            navigation.Add(_skillList);
+            _skillNavigation.Add(_skillList);
+            navigation.Add(_skillNavigation);
+            _outlineNavigation = new VisualElement { style = { flexGrow = 1, minHeight = 0 } };
+            _outlineNavigation.Add(Heading("阶段大纲", 13));
+            _diagram = new ScrollView { style = { flexGrow = 1, minHeight = 0 } };
+            _outlineNavigation.Add(_diagram);
+            navigation.Add(_outlineNavigation);
             body.Add(navigation);
-            _diagram = new ScrollView { style = { flexGrow = 1, minWidth = 260, paddingLeft = 8, paddingRight = 8 } };
-            body.Add(_diagram);
-            _comparison = new ScrollView { style = { flexGrow = 1, minWidth = 260, paddingLeft = 8, paddingRight = 8 } };
+
+            _mainTimeline = WorkbenchScroll();
+            body.Add(_mainTimeline);
+
+            _stageSplit = new TwoPaneSplitView(1, 350, TwoPaneSplitViewOrientation.Horizontal);
+            _stageSplit.style.flexGrow = 1;
+            _stageSplit.style.minWidth = 0;
+            var stagePane = new VisualElement { style = { minWidth = 280 } };
+            _flowHeader = Panel(inset: false);
+            stagePane.Add(_flowHeader);
+            _canvasScroll = new ScrollView(ScrollViewMode.VerticalAndHorizontal) { name = "skillflow-canvas", style =
+                { flexGrow = 1, minHeight = 0, backgroundColor = new Color(.12f, .14f, .17f) } };
+            stagePane.Add(_canvasScroll);
+            _inspector = WorkbenchScroll();
+            _inspector.style.minWidth = 300;
+            _inspector.style.backgroundColor = InsetColor;
+            _stageSplit.Add(stagePane);
+            _stageSplit.Add(_inspector);
+            body.Add(_stageSplit);
+            _comparison = WorkbenchScroll();
             body.Add(_comparison);
-            _inspector = new ScrollView { style = { width = 355, flexShrink = 0, paddingLeft = 8 } };
-            body.Add(_inspector);
             rootVisualElement.Add(body);
+
+            var footer = Panel(inset: true);
+            _status = LabelText(string.Empty);
+            footer.Add(_status);
+            footer.Add(_applicationStatus);
+            rootVisualElement.Add(footer);
             ApplyComparisonVisibility();
             Load();
+        }
+
+        private void ShowPipelineMenu()
+        {
+            var menu = new GenericMenu();
+            Add("校验已保存的编辑源", CanEdit, () =>
+                SetMessage($"源校验通过：{WithSavedSource(MobaSkillPipelineExporter.ValidateSavedSource)} 条 Flow。"));
+            Add("预检并发布全部 Flow…", CanEdit, Publish);
+            menu.AddSeparator(string.Empty);
+            var canReload = MobaLocalBattleHotReload.CanSend(out var reason);
+            Add("热重载已发布战斗配置（不重开）", canReload, MobaLocalBattleHotReload.Apply);
+            if (!canReload) Add("查看热重载不可用原因", true, () => SetMessage(reason));
+            Add("重开本地对局并读取已发布 Flow…", MobaLocalBattleFlowApplication.CanApply(out _), MobaLocalBattleFlowApplication.Apply);
+            Add("在项目中定位 SkillFlowCO", _asset != null, () => { Selection.activeObject = _asset; EditorGUIUtility.PingObject(_asset); });
+            menu.ShowAsContext();
+
+            void Add(string label, bool enabled, Action action)
+            {
+                var item = new GUIContent(label);
+                if (enabled) menu.AddItem(item, false, () => Run(action));
+                else menu.AddDisabledItem(item);
+            }
         }
 
         private void Load()
@@ -164,88 +275,71 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void Rebuild()
         {
             if (_diagram == null) return;
+            var skill = Skill;
+            _skillTitle.text = skill == null ? "技能管线" : $"技能管线 / {SkillName(skill)}";
+            _skillTitle.tooltip = skill == null ? null : $"技能 #{_skillId}";
             var diagnosticPath = _diagnosticStagePath;
             _diagnosticStagePath = null;
             if (_showComparison) DrawComparison(validate: false);
             var previous = _discardSelectedReference ? null : _selected?.Phase;
+            var reveal = _discardSelectedReference || diagnosticPath != null;
             _discardSelectedReference = false;
             _selected = null;
             _selectedCard = null;
+            _refreshSelectedSummary = null;
+            _serialized?.UpdateIfRequiredOrScript();
             _diagram.Clear();
+            _canvasScroll.Clear();
+            _stageSelections.Clear();
+            _canvasNodes.Clear();
+            _flowHeader.Clear();
             DrawSkills();
             DrawBindingTabs();
             var index = Array.FindIndex(_asset?.dataList ?? Array.Empty<SkillFlowDef>(), flow => flow != null && flow.Id == _flowId);
             _flow = index < 0 ? null : _asset.dataList[index];
+            _mainTimelineStage = null;
             if (_flow == null)
             {
-                _diagram.Add(LabelText(_flowId > 0 ? $"作者资产里未找到 Flow #{_flowId}。" : "请选择一个有 Flow 引用的技能。"));
+                _diagram.Add(new HelpBox(_flowId > 0 ? $"作者资产里未找到 Flow #{_flowId}。" : "请选择一个有 Flow 绑定的技能。", HelpBoxMessageType.Info));
+                _canvasScroll.Add(new HelpBox("请从左侧选择一个有 Flow 绑定的技能。", HelpBoxMessageType.Info));
                 DrawInspector();
+                ApplyComparisonVisibility();
                 UpdateStatus();
                 return;
             }
 
-            _diagram.Add(LabelText($"作者 Flow #{_flow.Id} · {_flow.Name}", bold: true));
-            var owners = Consumers(_content.Rows(Skills), _flow.Id).OrderBy(skill => skill.Value<int>("Id")).ToArray();
+            var stages = MobaSkillFlowStructure.Read(_flow, index);
+            if (CanSummarizeMainTimeline(skill, _flow))
+                _mainTimelineStage = stages.FirstOrDefault(stage => ReferenceEquals(stage.Phase, _flow.Phases[_flow.Phases.Count - 1]));
+            var all = stages.SelectMany(stage => stage.Flatten()).ToArray();
+            var title = Row();
+            var name = Heading(string.IsNullOrWhiteSpace(_flow.Name) ? "未命名流程" : _flow.Name, 14);
+            name.tooltip = $"SkillFlowCO / Flow #{_flow.Id}";
+            name.style.flexGrow = 1;
+            name.style.flexShrink = 1;
+            title.Add(name);
+            var add = new Button(() => ChoosePhase(null)) { text = "+ 顶层阶段" };
+            add.SetEnabled(CanEdit);
+            title.Add(add);
+            if (skill?.Value<int>("CastFlowId") == _flow.Id)
+            {
+                var template = new Button(() => Run(OpenProjectileTemplate)) { text = "定向投射物模板…" };
+                template.SetEnabled(CanEdit);
+                title.Add(template);
+            }
+            _flowHeader.Add(title);
+            _flowHeader.Add(LabelText($"{stages.Count} 个顶层阶段 · 共 {all.Length} 个阶段 · 编号为配置位置，不是战斗时间"));
+            var owners = Consumers(_content.Rows(Skills), _flow.Id).OrderBy(owner => owner.Value<int>("Id")).ToArray();
             if (owners.Length > 1)
             {
-                var shared = LabelText($"共享流程：修改会影响以下 {owners.Length} 个技能", bold: true);
-                var names = string.Join("、", owners.Select(skill => $"#{skill["Id"]} {skill["Name"]}"));
-                shared.tooltip = names;
+                var shared = new Foldout { text = $"共享流程：修改会影响 {owners.Length} 个技能", value = false };
+                shared.Add(LabelText(string.Join("、", owners.Select(owner => $"{SkillName(owner)} (#{owner["Id"]})"))));
                 _diagram.Add(shared);
-                _diagram.Add(LabelText(names));
             }
-
-            var root = ExplainNode.Create(_flow.Name);
-            var stages = new Dictionary<ExplainNode, MobaSkillFlowStructure>();
-            foreach (var stage in MobaSkillFlowStructure.Read(_flow, index)) root.Children.Add(Project(stage, stages));
-            var cards = new Dictionary<ExplainNode, Button>();
-            var order = new List<ExplainNode>();
-            void Select(ExplainNode node)
-            {
-                MobaExplainSkillFlowSection.SetSelected(_selectedCard, false);
-                _selected = stages[node];
-                _phaseId = _selected.Phase.PhaseId;
-                _selectedCard = cards[node];
-                MobaExplainSkillFlowSection.SetSelected(_selectedCard, true);
-                DrawInspector();
-            }
-            MobaExplainSkillFlowSection.DrawStages(_diagram, root.Children, SkillPhaseType.Sequence, Select, cards, order, collapsible: true);
-            var match = diagnosticPath == null
-                ? order.FirstOrDefault(node => ReferenceEquals(stages[node].Phase, previous))
-                : order.FirstOrDefault(node => stages[node].Path == diagnosticPath);
-            if (match == null && !string.IsNullOrEmpty(_phaseId))
-            {
-                match = order.FirstOrDefault(node => string.Equals(stages[node].Phase.PhaseId?.Trim(), _phaseId.Trim(), StringComparison.Ordinal));
-                if (match == null) _diagram.Add(LabelText($"未找到指定阶段：{_phaseId}。请手动选择。"));
-            }
-            else if (match == null) match = order.FirstOrDefault();
-            if (match != null)
-            {
-                Select(match);
-                if (diagnosticPath != null)
-                {
-                    var card = cards[match];
-                    _diagram.schedule.Execute(() => { if (card.panel != null) _diagram.ScrollTo(card); });
-                }
-            }
-            else DrawInspector();
-
-            var add = new Button(() => ChoosePhase(null)) { text = "+ 添加顶层阶段" };
-            add.SetEnabled(CanEdit);
-            _diagram.Add(add);
+            DrawStageOutline(stages, all, previous, diagnosticPath, reveal);
+            DrawFlowCanvas(stages, reveal);
+            ApplyComparisonVisibility();
             UpdateStatus();
-        }
-
-        private static ExplainNode Project(MobaSkillFlowStructure stage, Dictionary<ExplainNode, MobaSkillFlowStructure> stages)
-        {
-            var phase = stage.Phase;
-            var node = ExplainNode.Create(phase.DisplayTitle);
-            int? duration = phase is SkillTimelinePhaseDef timeline && timeline.MobaLogicTimeline == null
-                ? timeline.Timeline?.DurationMs : null;
-            MobaExplainSkillFlowSection.Attach(node, new MobaExplainPhaseDetails(phase.PhaseType, phase.PhaseId, duration));
-            stages.Add(node, stage);
-            foreach (var child in stage.Children) node.Children.Add(Project(child, stages));
-            return node;
         }
 
         private void DrawSkills()
@@ -256,18 +350,26 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             foreach (var row in _content.Rows(Skills).OrderBy(row => row.Value<int>("Id")))
             {
                 var id = row.Value<int>("Id");
-                var title = $"#{id} {row["Name"]}";
-                if (title.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var title = SkillName(row);
+                var keywords = $"#{id} {title}";
+                if (keywords.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 var button = new Button(() =>
                 {
                     _skillId = id;
-                    SelectFlow(DefaultFlow(row));
-                }) { text = title, tooltip = title };
+                    _showSkillPicker = false;
+                    SelectFlow(DefaultFlow(row), preferFullPipeline: false);
+                }) { text = title, tooltip = keywords };
                 button.style.unityTextAlign = TextAnchor.MiddleLeft;
+                button.style.whiteSpace = WhiteSpace.Normal;
+                button.style.minHeight = 24;
                 MobaExplainSkillFlowSection.SetSelected(button, id == _skillId);
                 _skillList.Add(button);
             }
+            if (_skillList.childCount == 0) _skillList.Add(LabelText("无匹配技能"));
         }
+
+        private static string SkillName(JObject skill) => string.IsNullOrWhiteSpace(skill.Value<string>("Name"))
+            ? $"技能 #{skill["Id"]}" : skill.Value<string>("Name");
 
         private void DrawBindingTabs()
         {
@@ -275,23 +377,24 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var skill = Skill;
             if (skill == null)
             {
-                _diagram.Add(LabelText("未选中技能，或找不到已发布的技能记录。"));
+                _flowHeader.Add(LabelText("未选中技能，或找不到已发布的技能记录。"));
                 return;
             }
             foreach (var entry in new[] { ("预施法", skill.Value<int>("PreCastFlowId")), ("施法", skill.Value<int>("CastFlowId")) })
             {
                 var button = new Button(() => SelectFlow(entry.Item2))
-                { text = entry.Item2 > 0 ? $"{entry.Item1} #{entry.Item2}" : $"{entry.Item1} · 未绑定" };
+                { text = entry.Item2 > 0 ? entry.Item1 : $"{entry.Item1} · 未绑定", tooltip = entry.Item2 > 0 ? $"已发布绑定：Flow #{entry.Item2}" : null };
                 button.SetEnabled(entry.Item2 > 0);
                 MobaExplainSkillFlowSection.SetSelected(button, entry.Item2 > 0 && entry.Item2 == _flowId);
                 row.Add(button);
             }
-            _diagram.Add(row);
+            _flowHeader.Add(row);
         }
 
-        private void SelectFlow(int id)
+        private void SelectFlow(int id, bool preferFullPipeline = true)
         {
             _flowId = id;
+            _preferFullPipeline = preferFullPipeline;
             _phaseId = null;
             _discardSelectedReference = true;
             _message = null;
@@ -305,8 +408,29 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             SkillPhaseDefMenu.ShowPicker(phase =>
             {
                 if (!ReferenceEquals(flow, _flow) || parent != null && parent != _selected) return;
-                if (MobaSkillFlowStructure.Add(_asset, flow, parent, phase)) SelectNewPhase(phase);
+                Run(() => AddWorkbenchPhase(flow, parent, phase));
             });
+        }
+
+        private bool AddWorkbenchPhase(SkillFlowDef flow, MobaSkillFlowStructure parent, SkillPhaseDef phase)
+        {
+            RequireEdit();
+            if (!ReferenceEquals(flow, _flow) || parent != null && !parent.CanAddChild) return false;
+            string source = null;
+            if (phase is SkillTimelinePhaseDef timeline && timeline.MobaLogicTimeline == null)
+            {
+                if (timeline.Timeline.DurationMs == 0 && (timeline.Timeline.Events?.Length ?? 0) == 0)
+                    timeline.Timeline.DurationMs = 1000;
+                (source, timeline.MobaLogicTimeline) = MobaSkillFlowTimelineBinding.CreateBoundTimeline(flow.Id, timeline.Timeline);
+            }
+            if (!MobaSkillFlowStructure.Add(_asset, flow, parent, phase)) return false;
+            SelectNewPhase(phase);
+            if (source != null)
+            {
+                SetMessage("已创建并绑定 ActionEditor 时间轴；Flow 尚未保存或发布。撤销阶段不会删除时间轴文件。");
+                OpenTimelineSource(source);
+            }
+            return true;
         }
 
         private void SelectNewPhase(SkillPhaseDef phase)
@@ -344,6 +468,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             SetMessage("预览读取已发布 Flow 与配置，重新导入当前磁盘资源；不读取 Flow 草稿或自动发布。");
         }
 
+        private void CompareDraft()
+        {
+            RequireEdit();
+            var skill = Skill ?? throw new InvalidOperationException("请先选择有已保存用例的主动技能。");
+            var source = MobaFlowDraftPreview.ImportAuthorSource();
+            var draft = MobaFlowDraftPreview.Compile(_skillId, skill.Value<int>("PreCastFlowId"),
+                skill.Value<int>("CastFlowId"), source.dataList);
+            MobaSkillPreviewWindow.OpenDraftComparison(draft, $"#{_skillId} {skill["Name"]}", _explanationDraftCase, _returnToExplanation);
+            SetMessage("已请求同用例对照当前 Flow 与已发布版。改动后可在预览窗口重跑草稿；不会保存或发布。");
+        }
+
         private T WithSavedSource<T>(Func<T> callback)
         {
             RequireEdit();
@@ -371,8 +506,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void UpdateStatus()
         {
             _lastDirty = _asset != null && EditorUtility.IsDirty(_asset);
-            if (_status != null) _status.text = (_lastDirty ? "有未保存修改 · " : "") +
-                (_message ?? "只编辑 SkillFlowCO；Excel 绑定仅供查看，预览读取已发布配置。");
+            if (_sourceState != null) _sourceState.text = _asset == null ? "编辑源缺失" : !CanEdit ? "播放模式 · 只读"
+                : _lastDirty ? "编辑源有未保存修改" : "编辑源无未保存修改";
+            _saveButton?.SetEnabled(CanEdit);
+            var skill = Skill;
+            _draftButton?.SetEnabled(CanEdit && DefaultFlow(skill) > 0);
+            _previewButton?.SetEnabled(skill != null);
+            if (_status != null) _status.text = _message ?? "管线编辑写入 SkillFlowCO；技能绑定来自只读的发布配置。";
+            _refreshSelectedSummary?.Invoke();
             QueueFlowProgress();
         }
 
@@ -380,14 +521,32 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void UpdateLocalBattleApplication()
         {
-            if (_applyToLocalBattle == null || _applicationStatus == null) return;
-            var available = MobaLocalBattleFlowApplication.CanApply(out var reason);
-            _applyToLocalBattle.SetEnabled(available);
-            _applyToLocalBattle.tooltip = reason ?? "重开本地战斗并确认新对局实际加载的 Flow；不写配置。";
-            var status = MobaLocalBattleFlowApplication.Status;
+            if (_applicationStatus == null) return;
+            var status = MobaLocalBattleHotReload.Message ?? MobaLocalBattleFlowApplication.Status;
             _applicationStatus.style.display = string.IsNullOrEmpty(status) ? DisplayStyle.None : DisplayStyle.Flex;
             var label = string.IsNullOrEmpty(status) ? string.Empty : "本地对局 · " + status;
             if (_applicationStatus.text != label) _applicationStatus.text = label;
+        }
+
+        private static Color InsetColor => EditorGUIUtility.isProSkin ? new Color(0, 0, 0, .15f) : new Color(1, 1, 1, .28f);
+
+        private static VisualElement Panel(bool inset) => new VisualElement
+        {
+            style = { paddingLeft = 10, paddingRight = 10, paddingTop = 6, paddingBottom = 6,
+                backgroundColor = inset ? InsetColor : Color.clear, flexShrink = 0 }
+        };
+
+        private static ScrollView WorkbenchScroll() => new ScrollView
+        {
+            style = { flexGrow = 1, minHeight = 0, minWidth = 0, paddingLeft = 8, paddingRight = 8, paddingTop = 5 }
+        };
+
+        private static Label Heading(string text, int size)
+        {
+            var label = LabelText(text, bold: true);
+            label.style.fontSize = size;
+            label.style.marginBottom = 4;
+            return label;
         }
 
         private static VisualElement Row() => new VisualElement

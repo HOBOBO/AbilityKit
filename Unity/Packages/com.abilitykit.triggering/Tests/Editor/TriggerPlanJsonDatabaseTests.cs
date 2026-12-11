@@ -22,6 +22,64 @@ namespace AbilityKit.Triggering.Tests
         private const string RuntimeRevisionSource = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":4100,\"EventName\":\"test:revision\"}]}";
 
         [Test]
+        public void RuntimeDocument_ReusesOnlyStaticTextAndPreservesRecordOrderAndIsolation()
+        {
+            var json = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":1,\"Priority\":2,\"ExecutionRoot\":{\"Kind\":\"Sequence\",\"Children\":[]}}," +
+                "{\"TriggerId\":1,\"Priority\":7}],\"Blackboards\":[{\"BoardId\":1,\"Scope\":\"global\",\"Keys\":[{\"KeyId\":2,\"Type\":\"Int\",\"IntValue\":4}]}]}";
+            var first = new TriggerPlanJsonDatabase { CueFactory = new RevisionCueFactory() };
+            var second = new TriggerPlanJsonDatabase { CueFactory = new RevisionCueFactory() };
+            var reference = new TriggerPlanJsonDatabase();
+            reference.LoadFromJson(json);
+            first.LoadFromJson(json, "first", null, out var document);
+            second.LoadFromJson(new string(json.ToCharArray()), "second", document, out var reused);
+            Assert.That(reused, Is.SameAs(document));
+            Assert.That(second.ContentRevision, Is.EqualTo(reference.ContentRevision));
+            Assert.That(second.Records.Select(row => (row.TriggerId, row.Plan.Priority)),
+                Is.EqualTo(reference.Records.Select(row => (row.TriggerId, row.Plan.Priority))));
+            Assert.That(second.Records[0].ExecutionRoot, Is.Not.SameAs(first.Records[0].ExecutionRoot));
+            Assert.That(second.Records[0].Plan.Cue, Is.Not.SameAs(first.Records[0].Plan.Cue));
+            first.Blackboards[0].Keys[0].IntValue = 99;
+            Assert.That(second.Blackboards[0].Keys[0].IntValue, Is.EqualTo(4));
+            Assert.That(second.TryGetRecordByTriggerId(1, out var effective), Is.True);
+            Assert.That(effective.Plan.Priority, Is.EqualTo(7));
+        }
+
+        [Test]
+        public void RuntimeDocument_FailureDoesNotPublishAndSourceSettingsAndSizeBypass()
+        {
+            var factory = new RevisionCueFactory();
+            var database = new TriggerPlanJsonDatabase { CueFactory = factory };
+            database.LoadFromJson(RuntimeRevisionSource, "first", null, out var document);
+            var version = database.MutationVersion;
+            factory.Fail = true;
+            Assert.Throws<InvalidOperationException>(() => database.LoadFromJson(RuntimeRevisionSource, "cue-failure", document, out _));
+            Assert.Throws<InvalidOperationException>(() => database.LoadFromJson("{bad", "bad", document, out _));
+            Assert.That(database.MutationVersion, Is.EqualTo(version));
+            Assert.That(database.ContentRevision, Is.EqualTo(document.ContentRevision));
+            factory.Fail = false;
+            foreach (var json in new[] { "{\"format\":\"source\",\"triggers\":[]}",
+                new string(' ', 2 * 1024 * 1024) + RuntimeRevisionSource })
+            {
+                database.LoadFromJson(json, "bypass", document, out var bypass);
+                Assert.That(bypass, Is.Null);
+                var original = new TriggerPlanJsonDatabase(); original.LoadFromJson(json);
+                Assert.That(database.ContentRevision, Is.EqualTo(original.ContentRevision));
+            }
+            var settings = JsonConvert.DefaultSettings;
+            try
+            {
+                JsonConvert.DefaultSettings = () => new JsonSerializerSettings();
+                database.LoadFromJson(RuntimeRevisionSource, "settings", document, out var bypass);
+                Assert.That(bypass, Is.Null);
+            }
+            finally { JsonConvert.DefaultSettings = settings; }
+            var changed = RuntimeRevisionSource.Replace("4100", "4200");
+            database.LoadFromJson(changed, "changed", document, out var next);
+            Assert.That(next, Is.Not.SameAs(document));
+            Assert.That(next.ContentRevision, Is.Not.EqualTo(document.ContentRevision));
+        }
+
+        [Test]
         public void RuntimeRevisionCache_ReusesDigestButReadsLatestTextAndBuildsIndependentCues()
         {
             var cache = new TriggerPlanJsonDatabase.RuntimeContentRevisionCache();

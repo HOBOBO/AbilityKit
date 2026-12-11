@@ -1,9 +1,13 @@
 {
     "name": "AbilityKit.Demo.Moba.BattleScenario.Editor.Tests",
     "references": [
+        "ActionEditorImpl",
+        "NBC.ActionEditor",
+        "NBC.ActionEditor.Editor",
         "AbilityKit.Ability",
         "AbilityKit.Ability.Explain",
         "AbilityKit.Ability.Explain.Editor",
+        "AbilityKit.ActionSchema",
         "AbilityKit.Demo.Moba.Editor",
         "AbilityKit.Demo.Moba.Environment",
         "AbilityKit.Demo.Moba.Diagnostics.Core",

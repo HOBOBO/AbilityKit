@@ -6,7 +6,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Writes source-format execution-node options and extracts node-local predicates.
+    /// 写入源执行节点的配置选项，并提取节点自己的进入条件。
     /// </summary>
     internal sealed class TriggerPlanSourceExecutionNodeOptionWriter
     {

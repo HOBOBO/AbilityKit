@@ -64,6 +64,13 @@
         "RecoveryStartMs": 250,
         "Events": [
           {
+            "RequestCastAction": true,
+            "AtMs": 0,
+            "EffectId": 0,
+            "ExecuteMode": 0,
+            "AbortOnFailure": false
+          },
+          {
             "AtMs": 0,
             "EffectId": 30040401,
             "ExecuteMode": 0,

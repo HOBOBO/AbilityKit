@@ -8,6 +8,44 @@ namespace AbilityKit.HFSM.Core.Tests;
 public sealed class DefinitionJsonTests
 {
     [Fact]
+    public void TypedParametersRoundTripAndOnlyNonFloatChangesTheLegacyHash()
+    {
+        var definition = Fixtures.Flat(Fixtures.State("a"));
+        var parameter = new StateMachineParameterDefinition { Id = 1, Name = "Mode", DefaultValue = 1 };
+        definition.Parameters.Add(parameter);
+        var legacy = DefinitionJson.Save(definition);
+        var legacyHash = definition.ComputeDefinitionHash();
+        Assert.DoesNotContain("\"type\"", legacy);
+        var explicitFloat = legacy.Replace("\"defaultValue\"", "\"type\": \"Float\", \"defaultValue\"");
+        Assert.Equal(legacyHash, DefinitionJson.Load(explicitFloat).ComputeDefinitionHash());
+        Assert.Equal(legacy, DefinitionJson.Save(DefinitionJson.Load(explicitFloat)));
+
+        parameter.Type = StateMachineParameterType.Bool;
+        var boolHash = definition.ComputeDefinitionHash();
+        Assert.NotEqual(legacyHash, boolHash);
+        parameter.Type = StateMachineParameterType.Int;
+        var restored = DefinitionJson.Load(DefinitionJson.Save(definition));
+        Assert.Equal(StateMachineParameterType.Int, Assert.Single(restored.Parameters).Type);
+        Assert.Equal(definition.ComputeDefinitionHash(), restored.ComputeDefinitionHash());
+        Assert.NotEqual(boolHash, definition.ComputeDefinitionHash());
+    }
+
+    [Theory]
+    [InlineData("Bool", "0.5", "defaultValue")]
+    [InlineData("Bool", "1.00000001", "defaultValue")]
+    [InlineData("Int", "16777217", "defaultValue")]
+    [InlineData("Int", "3.5", "defaultValue")]
+    [InlineData("Trigger", "0", "type")]
+    public void JsonRejectsInvalidTypedDefaultsBeforeNarrowing(string type, string value, string field)
+    {
+        var definition = Fixtures.Flat(Fixtures.State("a"));
+        definition.Parameters.Add(new StateMachineParameterDefinition { Id = 1, Name = "Mode" });
+        var json = DefinitionJson.Save(definition).Replace("\"defaultValue\": 0.0", $"\"type\": \"{type}\", \"defaultValue\": {value}");
+        var exception = Assert.Throws<DefinitionJsonException>(() => DefinitionJson.Load(json));
+        Assert.Contains("$.parameters[0]." + field, exception.Message);
+    }
+
+    [Fact]
     public void SaveUsesCanonicalOrderAndRawIntegerValues()
     {
         var definition = Fixtures.Flat(

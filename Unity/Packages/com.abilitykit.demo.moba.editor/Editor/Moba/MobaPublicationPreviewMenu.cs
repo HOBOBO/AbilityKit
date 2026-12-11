@@ -19,7 +19,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private static bool _running;
 
         [MenuItem(Menu, true)]
-        private static bool CanPreview() => !_running && !EditorApplication.isPlayingOrWillChangePlaymode;
+        internal static bool CanPreview() => !_running && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         [MenuItem(Menu)]
         internal static async void Preview()

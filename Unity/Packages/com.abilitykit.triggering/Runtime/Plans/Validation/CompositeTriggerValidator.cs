@@ -13,8 +13,17 @@ namespace AbilityKit.Triggering.Validation
         private readonly List<ITriggerValidator<TCtx>> _validators;
         private readonly bool _stopOnFirstCriticalError;
 
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "组合校验";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => int.MaxValue;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => false;
 
         /// <summary>
@@ -27,6 +36,9 @@ namespace AbilityKit.Triggering.Validation
         /// </summary>
         public bool StopOnFirstCriticalError => _stopOnFirstCriticalError;
 
+        /// <summary>
+        /// 用给定的验证器集合装配一条校验流水线。
+        /// </summary>
         public CompositeTriggerValidator(
             IEnumerable<ITriggerValidator<TCtx>> validators = null,
             bool stopOnFirstCriticalError = true)
@@ -66,6 +78,9 @@ namespace AbilityKit.Triggering.Validation
             return this;
         }
 
+        /// <summary>
+        /// 按校验器顺序合并诊断，必要时在关键校验失败后短路。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var combinedResult = new ValidationResult();
@@ -225,14 +240,23 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public class TriggerValidationException : Exception
     {
+        /// <summary>
+        /// 为调用方保留抛出时的完整校验诊断。
+        /// </summary>
         public ValidationResult ValidationResult { get; }
 
+        /// <summary>
+        /// 用既有校验结果构造异常，无需再次执行校验。
+        /// </summary>
         public TriggerValidationException(string message, ValidationResult result)
             : base(message)
         {
             ValidationResult = result;
         }
 
+        /// <summary>
+        /// 用既有校验结果构造异常，无需再次执行校验。
+        /// </summary>
         public TriggerValidationException(string message, ValidationResult result, Exception innerException)
             : base(message, innerException)
         {

@@ -131,6 +131,10 @@ namespace AbilityKit.Triggering.Runtime
             _tickDepth++;
             try
             {
+                /*
+                 * 读取实时的队列长度，而不是冻结本帧任务列表。子树登记的新条目追加后，
+                 * 可能在当前推进中收到同一时间增量。
+                 */
                 for (var index = 0; index < _ordered.Count; index++)
                 {
                     var entry = _ordered[index];
@@ -148,6 +152,9 @@ namespace AbilityKit.Triggering.Runtime
                             continue;
                         }
 
+                        /*
+                         * 跳过与成功都消耗一次调度次数。该计数不是子树结果里的动作成功数。
+                         */
                         entry.Progress.ExecutionCount++;
                         entry.Progress.LastExecutionMs = entry.Progress.ElapsedMs;
                         if (ShouldComplete(entry)) Complete(entry, TriggerScheduledExecutionState.Completed, null);

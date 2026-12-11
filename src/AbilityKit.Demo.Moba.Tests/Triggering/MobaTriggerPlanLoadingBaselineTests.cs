@@ -20,6 +20,58 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
     private const string RulePath = RuleDirectory + "/nested/override.json";
 
     [Fact]
+    public void Candidate_documents_keep_factory_equivalence_and_invalidate_resource_directory_and_session_changes()
+    {
+        using var input = new FixtureDirectory();
+        using var documents = new LocalCandidateTriggerDocumentReuse();
+        input.Write(AggregatePath, Plan(1));
+        input.Write(RulePath, Plan(7));
+        var loader = new ResourceTreeInput(input.Root);
+        Check(0);
+        Check(1);
+        input.Write(RulePath, Plan(8)); Check(0); Check(1);
+        input.Write(RuleDirectory + "/new.json", Plan(9)); Check(0); Check(1);
+        File.Delete(Path.Combine(input.Root, RulePath)); Check(0); Check(1);
+        input.Write(AggregatePath, "{invalid");
+        Assert.Throws<InvalidOperationException>(() => LoadMobaFactory(loader, documents));
+        Assert.False(documents.HasRetainedVersion);
+        input.Write(AggregatePath, Plan(2)); Check(0); Check(1);
+        File.Delete(Path.Combine(input.Root, AggregatePath));
+        Assert.Throws<InvalidOperationException>(() => LoadMobaFactory(loader, documents));
+        Assert.False(documents.HasRetainedVersion);
+        input.Write(AggregatePath, Plan(3)); Check(0);
+        documents.Dispose();
+        Assert.False(documents.HasRetainedVersion);
+        Check(0);
+
+        void Check(int hits)
+        {
+            var expected = LoadMobaFactory(loader);
+            var actual = LoadMobaFactory(loader, documents);
+            Assert.Equal(expected.ContentRevision, actual.ContentRevision);
+            Assert.Equal(expected.Records.Select(Describe), actual.Records.Select(Describe));
+            Assert.Equal(hits, documents.Hits);
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 8388608)]
+    [InlineData(256, 1)]
+    public void Candidate_documents_release_version_when_capacity_is_exceeded(int entries, int bytes)
+    {
+        using var input = new FixtureDirectory();
+        input.Write(AggregatePath, Plan(1));
+        using var documents = new LocalCandidateTriggerDocumentReuse(entries, bytes);
+        var loader = new ResourceTreeInput(input.Root);
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(LoadMobaFactory(loader).ContentRevision, LoadMobaFactory(loader, documents).ContentRevision);
+            Assert.False(documents.HasRetainedVersion);
+            Assert.Equal(0, documents.Hits);
+        }
+    }
+
+    [Fact]
     public void Required_aggregate_is_missing_even_when_rules_exist()
     {
         using var input = new FixtureDirectory();
@@ -173,7 +225,7 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
         return report;
     }
 
-    private static TriggerPlanJsonDatabase LoadMobaFactory(ITextAssetLoader loader)
+    private static TriggerPlanJsonDatabase LoadMobaFactory(ITextAssetLoader loader, LocalCandidateTriggerDocumentReuse? documents = null)
     {
         var builder = new WorldContainerBuilder();
         var blackboards = new DictionaryBlackboardResolver();
@@ -183,7 +235,7 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
         builder.RegisterInstance<IOwnerBlackboardStore>(new OwnerBlackboardStore(blackboards));
         RegisterCueService(builder);
         using var scope = builder.Build().CreateScope();
-        return new MobaTriggerPlanDatabaseFactory().Create(scope);
+        return (documents == null ? new MobaTriggerPlanDatabaseFactory() : new MobaTriggerPlanDatabaseFactory(documents)).Create(scope);
     }
 
     private static TriggerPlanJsonDatabase LoadConsole(string root, string aggregatePath = "luban/" + AggregatePath)

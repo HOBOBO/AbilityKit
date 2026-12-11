@@ -11,6 +11,64 @@ from pathlib import Path
 
 
 _MISSING = object()
+WORKBOOK_IMPACT_TABLES = ("search_query_templates", "motion_groups")
+
+
+def workbook_impact_inputs(root, production, resources, published):
+    """Capture the files used for workbook impact evidence, not the running game."""
+    paths = {path for path in production.rglob("*") if path.is_file() and
+             path.suffix in (".xlsx", ".xml", ".json", ".conf") and not path.name.startswith("~$")}
+    paths.update((resources / "moba/skill_flows.json", resources / "ability/ability_trigger_plans.json"))
+    paths.update((resources / "ability/rules").rglob("*.json"))
+    paths.update(published / f"{table}.json" for table in WORKBOOK_IMPACT_TABLES)
+    return [{"path": path.relative_to(root).as_posix(),
+             "sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None}
+            for path in sorted(paths)]
+
+
+def workbook_impact(tables, edges, triggers, published, stable_action_id):
+    """Project a bounded index of declared uses and explicit published motion arguments."""
+    owner_tables = {"skills", "spawn_summon_action_templates", "motion_groups"}
+    names = {(table, row["Id"]): row.get("Name", "") for table in owner_tables for row in tables.get(table, ())}
+    uses = []
+    for edge in edges:
+        if edge["target"] not in WORKBOOK_IMPACT_TABLES:
+            continue
+        owner, _, identity = edge["source"].partition("/")
+        if owner not in owner_tables or not identity.isdigit():
+            continue
+        uses.append({"table": edge["target"], "id": edge["targetId"], "owner": owner, "ownerId": int(identity),
+                     "name": names.get((owner, int(identity)), ""), "field": edge["field"]})
+
+    actions = {stable_action_id(name): name for name in ("dash", "jump", "pull")}
+    aliases = ("motion_group_id", "motiongroupid", "motion_group", "motiongroup", "group_id", "groupid")
+    unresolved = []
+    for trigger in triggers:
+        for index, action in enumerate(trigger.get("Actions", ()), start=1):
+            name = actions.get(action.get("ActionId"))
+            if name is None:
+                continue
+            args = {key.lower(): value for key, value in (action.get("Args") or {}).items()}
+            param = next((args[key] for key in aliases if key in args), None)
+            usage = {"table": "motion_groups", "owner": "triggers", "ownerId": trigger["TriggerId"],
+                     "name": name, "field": f"动作 {index} · 运动组"}
+            constant = isinstance(param, dict) and param.get("Kind") == "Const" and param.get("Scale", 1) == 1
+            value = param.get("ConstValue", 0) if constant else None
+            if type(value) in (int, float) and 0 < value <= 2147483647 and int(value) == value:
+                uses.append(dict(usage, id=int(value)))
+            else:
+                reason = "未指定显式组" if param is None or value == 0 else "参数无法静态确认"
+                unresolved.append(dict(usage, reason=reason))
+
+    versions = {}
+    for table in WORKBOOK_IMPACT_TABLES:
+        path = published / f"{table}.json"
+        baseline = _indexed(json.loads(path.read_text(encoding="utf-8-sig"))) if path.is_file() else None
+        source = {row["Id"]: row for row in tables[table]}
+        versions[table] = {"publishedIds": sorted(baseline) if baseline is not None else None,
+                           "changedIds": sorted(identity for identity, row in source.items()
+                                                if baseline is not None and row != baseline.get(identity))}
+    return {"schema": 1, "uses": uses, "unresolvedMotion": unresolved, "versions": versions}
 
 
 def _indexed(rows):

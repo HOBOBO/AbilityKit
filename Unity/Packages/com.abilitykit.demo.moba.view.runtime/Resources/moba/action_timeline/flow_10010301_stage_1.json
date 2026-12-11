@@ -1,0 +1,52 @@
+{
+    "exportMobaRuntime": true,
+    "groups": [
+        {
+            "name": "\u5929\u5d29\u5730\u88c2 \u00b7 \u7b2c 1 \u6bb5",
+            "tracks": [
+                {
+                    "actionClips": [
+                        {
+                            "effectId": 10010901,
+                            "eventTag": "lp_passive_armor_start",
+                            "abortOnFailure": false,
+                            "startTime": 0.0,
+                            "length": 1.0,
+                            "name": "\u65bd\u6cd5\u9738\u4f53",
+                            "$type": "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                        },
+                        {
+                            "effectId": 10010301,
+                            "eventTag": "lp_skill_3_start",
+                            "abortOnFailure": false,
+                            "startTime": 0.0,
+                            "length": 1.0,
+                            "name": "\u7b2c 1 \u6bb5\u6253\u70b9",
+                            "$type": "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                        }
+                    ],
+                    "name": "\u903b\u8f91\u6253\u70b9",
+                    "active": true,
+                    "isLocked": false,
+                    "color": {
+                        "r": 1.0,
+                        "g": 1.0,
+                        "b": 1.0,
+                        "a": 1.0
+                    },
+                    "$type": "AbilityKit.ActionEditorImpl.SignalTrack"
+                }
+            ],
+            "isCollapsed": false,
+            "active": true,
+            "isLocked": false,
+            "ActorId": 0
+        }
+    ],
+    "length": 0.65,
+    "viewTimeMin": 0.0,
+    "viewTimeMax": 0.6909847,
+    "rangeMin": 0.0,
+    "rangeMax": 1.0,
+    "$type": "AbilityKit.ActionEditorImpl.SkillAsset"
+}

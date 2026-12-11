@@ -42,6 +42,13 @@ namespace AbilityKit.Game.Flow
         [System.NonSerialized]
         public AbilityKit.Ability.World.DI.IWorldModule[] AdditionalWorldModules;
 
+        /// <summary>
+        /// 宿主显式请求状态同步输入代际及有限技能恢复数据；不自动装配预测或授权 GM。
+        /// 只作用于状态同步启动，不写入场景资产。
+        /// </summary>
+        [NonSerialized]
+        public bool UseStateSyncSkillRecovery;
+
         [Header("Formal Start Profile")]
         [LabelText("WorldId(涓栫晫ID/鎴块棿ID)")]
         public string WorldId = "room_1";

@@ -35,7 +35,13 @@ namespace AbilityKit.Triggering.Runtime.Behavior
     /// </summary>
     public interface IBlackboardResolver
     {
+        /// <summary>
+        /// 按板和键尝试读取当前黑板的数值。
+        /// </summary>
         bool TryGetValue<T>(int boardId, string key, out T value);
+        /// <summary>
+        /// 向板和键写入数值，具体存储由行为上下文装配。
+        /// </summary>
         void SetValue<T>(int boardId, string key, T value);
     }
 
@@ -44,7 +50,13 @@ namespace AbilityKit.Triggering.Runtime.Behavior
     /// </summary>
     public interface IActionRegistry
     {
+        /// <summary>
+        /// 按名称或标识查询已登记委托；未找到时返回 false。
+        /// </summary>
         bool TryGet<T>(object actionId, out T action, out string error);
+        /// <summary>
+        /// 按名称或标识查询已登记委托；未找到时返回 false。
+        /// </summary>
         bool TryGet(object actionId, System.Type type, out object action, out string error);
     }
 
@@ -54,6 +66,9 @@ namespace AbilityKit.Triggering.Runtime.Behavior
     /// </summary>
     public interface IValueResolver
     {
+        /// <summary>
+        /// 依据当前行为上下文解析配置引用，并返回给调用方。
+        /// </summary>
         double Resolve(IValueRefConfig valueRef, IBehaviorContext context);
     }
 }

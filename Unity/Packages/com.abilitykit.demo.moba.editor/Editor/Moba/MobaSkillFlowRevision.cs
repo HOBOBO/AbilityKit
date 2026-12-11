@@ -48,7 +48,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var preview = published == null ? "预览版本暂不可核对。"
                 : sampled == published ? $"预览已重跑：Flow {Short(published)}。"
                 : $"已发布 / 预览未重跑：Flow {Short(published)}；可刷新战斗预览。";
-            return current + "\n" + preview;
+            var fingerprints = $"当前编译 {Short(authored) ?? "未知"} · 已发布 {Short(published) ?? "未知"} · 用例加载 {Short(sampled) ?? "暂无"}";
+            return current + "\n" + preview + "\n" + fingerprints;
         }
     }
 }

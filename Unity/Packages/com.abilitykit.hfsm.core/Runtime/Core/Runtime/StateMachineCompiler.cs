@@ -138,6 +138,7 @@ namespace AbilityKit.HFSM.Runtime
                     {
                         Id = parameter.Id,
                         Name = parameter.Name ?? string.Empty,
+                        Type = parameter.Type,
                         DefaultValue = parameter.DefaultValue,
                         SupportedOperations = new List<int>(parameter.SupportedOperations ?? new List<int>()),
                     }).ToList(),

@@ -8,9 +8,9 @@ namespace AbilityKit.Triggering.Runtime
     /// </summary>
     public interface ITriggerObserver<TCtx>
     {
-        // ========================================================================
-        // 触发器级 Hook（原有）
-        // ========================================================================
+        /*
+         * 触发器级 Hook（原有）
+         */
 
         /// <summary>
         /// 条件评估完成时调用
@@ -27,9 +27,9 @@ namespace AbilityKit.Triggering.Runtime
         /// </summary>
         void OnShortCircuit<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, ETriggerShortCircuitReason reason, in ExecCtx<TCtx> ctx);
 
-        // ========================================================================
-        // 条件节点级 Hook（细粒度）
-        // ========================================================================
+        /*
+         * 条件节点级 Hook（细粒度）
+         */
 
         /// <summary>
         /// 条件节点评估成功时调用
@@ -41,9 +41,9 @@ namespace AbilityKit.Triggering.Runtime
         /// </summary>
         void OnConditionFailed<TArgs>(EventKey<TArgs> key, in TArgs args, int phase, int priority, long order, int conditionId, string conditionName, in ExecCtx<TCtx> ctx);
 
-        // ========================================================================
-        // 行为节点级 Hook（细粒度）
-        // ========================================================================
+        /*
+         * 行为节点级 Hook（细粒度）
+         */
 
         /// <summary>
         /// 单个行为执行前调用

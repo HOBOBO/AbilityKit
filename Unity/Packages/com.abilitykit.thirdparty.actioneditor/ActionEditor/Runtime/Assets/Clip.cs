@@ -36,6 +36,11 @@ namespace NBC.ActionEditor
 
         public virtual bool IsValid => false;
 
+        /// <summary>
+        /// 返回当前片段的可选配置标签；为空时显示片段类型名称。
+        /// </summary>
+        public virtual string TimelineLabel => null;
+
         [fsIgnore] public IDirector Root => Parent?.Root;
 
         [fsIgnore] public IDirectable Parent { get; private set; }

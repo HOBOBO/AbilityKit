@@ -471,6 +471,10 @@ namespace AbilityKit.Demo.Moba.Services
             return arr;
         }
 
+#if UNITY_EDITOR
+        internal void InvalidatePublishedSkill(int skillId) => _skillCache.Remove(skillId);
+#endif
+
         public void Dispose()
         {
             _skillCache.Clear();

@@ -163,8 +163,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         var repository = new Lazy<string>(MobaExplainWorkbenchTools.FindRepository);
                         var objectPath = BuildObjectRelations(root, result, id, key.Type == Passive, cases, repository, out var objects);
                         BuildMechanismSummary(root, id, key.Type == Passive, objectPath);
-                        BuildGameplayOverview(root, row, key.Type == Passive, cases);
                         tree.RelationOverview = BuildGameplayRelations(tree, row, key.Type == Passive, objects, repository, cases);
+                        BuildGameplayOverview(tree, row, key.Type == Passive, cases);
                     }
                 }
             }

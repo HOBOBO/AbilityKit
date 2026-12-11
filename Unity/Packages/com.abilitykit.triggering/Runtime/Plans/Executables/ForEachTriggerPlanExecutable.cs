@@ -5,8 +5,8 @@ using AbilityKit.Triggering.Variables.Numeric;
 namespace AbilityKit.Triggering.Runtime.Plan
 {
     /// <summary>
-    /// Iterates an execution-scoped collection with an explicit hard limit and writes
-    /// the current element to a Blackboard target before executing the child branch.
+    /// 在一次执行内按集合索引逐项遍历，最多处理配置的项数。
+    /// 每项先写入黑板再执行子节点；写入或子节点失败时结束，不撤销已处理项的副作用。
     /// </summary>
     public sealed class ForEachTriggerPlanExecutable : TriggerPlanExecutableBase
     {
@@ -15,13 +15,34 @@ namespace AbilityKit.Triggering.Runtime.Plan
         private readonly BlackboardWriteTarget _itemTarget;
         private readonly int _maxIterations;
 
+        /// <summary>
+        /// 集合遍历节点的诊断名称。
+        /// </summary>
         public override string Name => "ForEach";
+        /// <summary>
+        /// 标识为集合遍历节点。
+        /// </summary>
         public override ETriggerPlanExecutableKind Kind => ETriggerPlanExecutableKind.ForEach;
+        /// <summary>
+        /// 写入当前元素后执行的子节点；为空时跳过遍历。
+        /// </summary>
         public ITriggerPlanExecutable Child => _child;
+        /// <summary>
+        /// 执行时求值为集合句柄的数值引用，不是集合本身。
+        /// </summary>
         public NumericValueRef Collection => _collection;
+        /// <summary>
+        /// 每轮用于写入元素的黑板目标；子节点通过该目标读取本轮元素。
+        /// </summary>
         public BlackboardWriteTarget ItemTarget => _itemTarget;
+        /// <summary>
+        /// 最大遍历项数；非正值在执行时报告失败。
+        /// </summary>
         public int MaxIterations => _maxIterations;
 
+        /// <summary>
+        /// 保存集合引用、写入目标和子节点；构造时不解析集合或写入黑板。
+        /// </summary>
         public ForEachTriggerPlanExecutable(
             NumericValueRef collection,
             in BlackboardWriteTarget itemTarget,
@@ -37,6 +58,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             _maxIterations = maxIterations;
         }
 
+        /// <summary>
+        /// 解析集合句柄并逐项写入当前值，再执行子节点。
+        /// </summary>
         protected override TriggerPlanExecutionResult ExecuteCore<TCtx>(object args, in ExecCtx<TCtx> ctx)
         {
             if (_child == null)

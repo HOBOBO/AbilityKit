@@ -23,12 +23,18 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             _textLoader = textLoader ?? throw new ArgumentNullException(nameof(textLoader));
         }
 
+        /// <summary>
+        /// 读取单个目录下的匹配文件，按读取选项装配数据库，不注册事件。
+        /// </summary>
         /// <inheritdoc />
         public TriggerPlanJsonDatabase LoadDirectory(string directory, string pattern = "*.json")
         {
             return LoadDirectory(directory, pattern, null);
         }
 
+        /// <summary>
+        /// 读取单个目录下的匹配文件，按读取选项装配数据库，不注册事件。
+        /// </summary>
         /// <inheritdoc />
         public TriggerPlanJsonDatabase LoadDirectory(string directory, string pattern, TriggerPlanDirectoryLoadOptions options)
         {
@@ -39,12 +45,18 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             return LoadFiles(files, options);
         }
 
+        /// <summary>
+        /// 按调用方提供的目录顺序分批读取并合并数据库。
+        /// </summary>
         /// <inheritdoc />
         public TriggerPlanJsonDatabase LoadDirectories(IEnumerable<string> directories, string pattern = "*.json")
         {
             return LoadDirectories(directories, pattern, null);
         }
 
+        /// <summary>
+        /// 按调用方提供的目录顺序分批读取并合并数据库。
+        /// </summary>
         /// <inheritdoc />
         public TriggerPlanJsonDatabase LoadDirectories(IEnumerable<string> directories, string pattern, TriggerPlanDirectoryLoadOptions options)
         {
@@ -61,12 +73,18 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             return LoadFiles(allFiles, options);
         }
 
+        /// <summary>
+        /// 读取清单指定的模块文件，按装配次序合并计划。
+        /// </summary>
         /// <inheritdoc />
         public TriggerPlanJsonDatabase LoadWithManifest(string manifestPath, string moduleDirectory)
         {
             return LoadWithManifest(manifestPath, moduleDirectory, null);
         }
 
+        /// <summary>
+        /// 读取清单指定的模块文件，按装配次序合并计划。
+        /// </summary>
         /// <inheritdoc />
         public TriggerPlanJsonDatabase LoadWithManifest(string manifestPath, string moduleDirectory, TriggerPlanDirectoryLoadOptions options)
         {
@@ -97,6 +115,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             return LoadFiles(allFiles, options);
         }
 
+        /// <summary>
+        /// 列出目录中符合模式的候选路径，供加载器后续读取文件。
+        /// </summary>
         /// <inheritdoc />
         public IEnumerable<string> GetFiles(string directory, string pattern)
         {
@@ -125,6 +146,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             return Enumerable.Empty<string>();
         }
 
+        /// <summary>
+        /// 尝试取得文件文本，以返回值报告读取是否成功。
+        /// </summary>
         /// <inheritdoc />
         public bool TryReadFile(string path, out string content)
         {
@@ -240,12 +264,18 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         #region JSON DTOs
 
 #pragma warning disable 0649 // DTO fields are populated by JSON deserialization.
+        /// <summary>
+        /// 描述目录加载器按序读取的模块列表。
+        /// </summary>
         private class TriggerPlanManifest
         {
             [JsonProperty("entries")]
             public List<ManifestEntry> Entries;
         }
 
+        /// <summary>
+        /// 保存清单中单个模块的装配信息。
+        /// </summary>
         private class ManifestEntry
         {
             [JsonProperty("trigger_id")]
@@ -265,7 +295,7 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
     public interface IFileSystemTextLoader : TriggerPlanJsonDatabase.ITextLoader
     {
         /// <summary>
-        /// 获取目录下匹配的文件
+        /// 列出目录中符合模式的候选路径，供加载器后续读取文件。
         /// </summary>
         IEnumerable<string> GetFiles(string directory, string pattern);
     }

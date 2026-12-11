@@ -9,6 +9,7 @@ using AbilityKit.HFSM.Editor.RuntimeMonitor;
 using AbilityKit.HFSM.Visualization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Sirenix.Utilities.Editor;
 using UnityEditor;
 using UnityEngine;
 
@@ -222,7 +223,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         }
     }
 
-    public sealed class MobaStateMachineAuthoringWindow : EditorWindow
+    public sealed partial class MobaStateMachineAuthoringWindow : EditorWindow
     {
         private string[] _characterNames = Array.Empty<string>();
         private string _activeCharacterName = "character_hfsm_default";
@@ -241,7 +242,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private bool _dirty;
         private HfsmDefinitionCanvas _characterCanvas = new HfsmDefinitionCanvas();
         private HfsmGraphLayoutAsset _characterLayout;
-        private bool _focusGraph = true;
         private bool _showAnimationDuration;
         private JObject _animationTransition;
         private ILookup<int, JObject> _animationsByModel;
@@ -256,6 +256,44 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             window.titleContent = new GUIContent("MOBA 状态机");
             window.minSize = new Vector2(780, 550);
             window.Show();
+        }
+
+        internal static void OpenCharacterState(string profile, string statePath)
+        {
+            Open();
+            var window = GetWindow<MobaStateMachineAuthoringWindow>();
+            if (!window._characterNames.Contains(profile, StringComparer.Ordinal))
+            {
+                window.ShowNotification(new GUIContent("找不到该已发布 HFSM 对应的编辑源。"));
+                return;
+            }
+            if (window._activeCharacterName != profile)
+            {
+                if (window._dirty)
+                {
+                    window.ShowNotification(new GUIContent("请先处理当前 HFSM 的未保存修改，再跳转。"));
+                    return;
+                }
+                window._activeCharacterName = profile;
+                window.Reload();
+            }
+            window._kind = 0;
+            window._characterTab = 0;
+            window._nested.Clear();
+            window.SelectCharacterItem();
+            if (!string.IsNullOrEmpty(statePath))
+            {
+                var definition = DefinitionJson.Load(window._character.ToString());
+                if (MobaTimelineCastBindings.TryFindState(definition, statePath, out var machine, out var state))
+                {
+                    window._profile = definition.Machines.IndexOf(machine);
+                    window.SelectCharacterItem(state: machine.States.IndexOf(state));
+                    window._characterCanvas.Fit();
+                }
+                else window.ShowNotification(new GUIContent("当前 HFSM 编辑源没有该发布状态。"));
+            }
+            window.Focus();
+            window.Repaint();
         }
 
         private void OnEnable() => Reload();
@@ -284,6 +322,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             _selectedState = -1;
             _selectedTransition = -1;
             _nested.Clear();
+            ResetCharacterWorkspace();
         }
 
         private void OnGUI()
@@ -298,6 +337,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     _profile = 0;
                     _selectedState = _selectedTransition = -1;
                     _nested.Clear();
+                    ResetCharacterWorkspace();
                 }
                 if (_kind == 0 && _characterNames.Length > 0)
                 {
@@ -306,7 +346,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         _characterNames, EditorStyles.toolbarPopup, GUILayout.Width(210));
                     if (selectedCharacter != activeIndex)
                     {
-                        Save();
+                        if (_dirty) Save();
                         _activeCharacterName = _characterNames[selectedCharacter];
                         _character = JObject.Parse(File.ReadAllText(
                             MobaStateMachinePublisher.SourcePath(_activeCharacterName)));
@@ -315,6 +355,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         _profile = 0;
                         _selectedState = _selectedTransition = -1;
                         _nested.Clear();
+                        ResetCharacterWorkspace();
                     }
                 }
                 GUILayout.FlexibleSpace();
@@ -340,34 +381,19 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
 
             if (_character == null || _actors == null) return;
+            if (_kind == 0) DrawCharacterWorkspace();
+            else DrawActorWorkspace();
+            if (_dirty) EditorGUILayout.HelpBox("源文件有未保存的修改。校验只读取已保存的文件；请先保存再发布。", MessageType.Info);
+        }
+
+        private void DrawActorWorkspace()
+        {
             EditorGUILayout.Space(6);
-            if (_kind == 0)
+            var containers = _actors;
+            if (GUILayout.Button("新增投射物配置"))
             {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    _newHeroId = EditorGUILayout.IntField("新英雄 ID", _newHeroId, GUILayout.Width(260));
-                    if (GUILayout.Button("创建角色 HFSM", GUILayout.Width(130))) CreateCharacterProfile();
-                }
-                StringField(_character, "definitionId", "Definition ID");
-                DrawParameters();
-                _showBindings = EditorGUILayout.Foldout(_showBindings, "条件、Cast 与瞄准作用域声明", true);
-                if (_showBindings)
-                {
-                    EditorGUILayout.HelpBox("声明条件组合、完整状态路径及 Cast 快照。保存与发布会同时校验状态图和声明。", MessageType.Info);
-                    EditorGUI.BeginChangeCheck();
-                    _bindingJson = EditorGUILayout.TextArea(_bindingJson, GUILayout.Height(190));
-                    if (EditorGUI.EndChangeCheck()) _dirty = true;
-                }
-            }
-            var containers = _kind == 0 ? (JArray)_character["machines"] : _actors;
-            if (GUILayout.Button(_kind == 0 ? "新增角色状态机" : "新增投射物配置"))
-            {
-                var id = (_kind == 0 ? "new_machine_" : "new_profile_") + containers.Count;
-                containers.Add(_kind == 0
-                    ? new JObject { ["id"] = id, ["initialStateId"] = "",
-                        ["states"] = new JArray(), ["transitions"] = new JArray() }
-                    : new JObject { ["id"] = id, ["startState"] = "",
-                        ["states"] = new JArray(), ["transitions"] = new JArray() });
+                containers.Add(new JObject { ["id"] = "new_profile_" + containers.Count, ["startState"] = "",
+                    ["states"] = new JArray(), ["transitions"] = new JArray() });
                 _profile = containers.Count - 1;
                 _nested.Clear();
                 _selectedState = _selectedTransition = -1;
@@ -376,30 +402,28 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (containers.Count == 0) return;
             _profile = Mathf.Clamp(_profile, 0, containers.Count - 1);
             var names = containers.Select(item => (string)item["id"]).ToArray();
-            var selected = EditorGUILayout.Popup(_kind == 0 ? "状态机" : "配置", _profile, names);
+            var selected = EditorGUILayout.Popup("配置", _profile, names);
             if (selected != _profile)
             {
                 _profile = selected;
                 _nested.Clear();
                 _selectedState = _selectedTransition = -1;
             }
-            var container = _kind == 1 && _nested.Count > 0
+            var container = _nested.Count > 0
                 ? _nested[_nested.Count - 1]
                 : (JObject)containers[_profile];
-            if (_kind == 1 && _nested.Count > 0 && GUILayout.Button("返回上级状态机"))
+            if (_nested.Count > 0 && GUILayout.Button("返回上级状态机"))
             {
                 _nested.RemoveAt(_nested.Count - 1);
                 _selectedState = _selectedTransition = -1;
                 container = _nested.Count > 0 ? _nested[_nested.Count - 1] : (JObject)containers[_profile];
             }
-            if (_kind == 1 && _nested.Count == 0)
-                StringField(container, "id", "配置 ID");
-            StringField(container, _kind == 0 ? "initialStateId" : "startState", "初始状态");
+            if (_nested.Count == 0) StringField(container, "id", "配置 ID");
+            StringField(container, "startState", "初始状态");
 
             var states = (JArray)container["states"];
             var transitions = (JArray)container["transitions"];
-            if (_kind == 0) DrawCharacterGraph((string)container["id"], states, transitions);
-            else DrawGraph(states, transitions);
+            DrawGraph(states, transitions);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -407,7 +431,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 DrawTransitionList(transitions);
             }
             EditorGUILayout.EndScrollView();
-            if (_dirty) EditorGUILayout.HelpBox("源文件有未保存的修改。校验只读取已保存的文件；请先保存再发布。", MessageType.Info);
         }
 
         private void CreateCharacterProfile()
@@ -437,79 +460,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             Reload();
         }
 
-        private void DrawParameters()
-        {
-            var parameters = _character["parameters"] as JArray;
-            if (parameters == null)
-            {
-                parameters = new JArray();
-                _character["parameters"] = parameters;
-                _dirty = true;
-            }
-
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    EditorGUILayout.LabelField("HFSM Parameters", EditorStyles.boldLabel);
-                    if (GUILayout.Button("+", GUILayout.Width(28)))
-                    {
-                        var nextId = parameters.OfType<JObject>()
-                            .Select(parameter => (int?)parameter["id"] ?? 0)
-                            .DefaultIfEmpty(0).Max() + 1;
-                        parameters.Add(new JObject
-                        {
-                            ["id"] = nextId,
-                            ["name"] = "Parameter" + nextId,
-                            ["defaultValue"] = 0f,
-                            ["supportedOperations"] = new JArray()
-                        });
-                        _dirty = true;
-                    }
-                }
-
-                for (var i = 0; i < parameters.Count; i++)
-                {
-                    var parameter = parameters[i] as JObject;
-                    if (parameter == null) continue;
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        IntField(parameter, "id", "ID");
-                        StringField(parameter, "name", "Name");
-                        FloatField(parameter, "defaultValue", "Default");
-                        IntegerListField(parameter, "supportedOperations", "Operations");
-                        if (GUILayout.Button("-", GUILayout.Width(24)))
-                        {
-                            parameters.RemoveAt(i--);
-                            _dirty = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        private void IntegerListField(JObject obj, string key, string label)
-        {
-            var values = obj[key] as JArray ?? new JArray();
-            var before = string.Join(",", values.Select(value => (int)value));
-            var after = EditorGUILayout.TextField(label, before);
-            if (after == before) return;
-            var parsed = new List<int>();
-            foreach (var part in after.Split(','))
-            {
-                var value = part.Trim();
-                if (value.Length == 0) continue;
-                if (!int.TryParse(value, out var operation))
-                {
-                    ShowNotification(new GUIContent("Operations must be integer ModifierOp values."));
-                    return;
-                }
-                parsed.Add(operation);
-            }
-            obj[key] = new JArray(parsed);
-            _dirty = true;
-        }
-
         private string CharacterLayoutPath => MobaStateMachinePublisher.SourceFolder + "/" + _activeCharacterName + ".layout.asset";
 
         private void ReloadCharacterLayout()
@@ -518,18 +468,26 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             _characterLayout = AssetDatabase.LoadAssetAtPath<HfsmGraphLayoutAsset>(CharacterLayoutPath);
         }
 
-        private void DrawCharacterGraph(string scope, JArray states, JArray transitions)
+        private void DrawCharacterGraph(string scope, string initialState, JArray states, JArray transitions)
         {
             if (string.IsNullOrEmpty(scope)) return;
-            bool save;
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            bool save = false;
+            SirenixEditorGUI.BeginHorizontalToolbar(26f, 0);
+            try
             {
-                if (GUILayout.Button("适配本层", EditorStyles.toolbarButton)) _characterCanvas.Fit();
-                _focusGraph = GUILayout.Toggle(_focusGraph, "聚焦所选状态", EditorStyles.toolbarButton);
+                GUILayout.Space(5f);
+                GUILayout.Label(new GUIContent(scope, $"{states.Count} 个状态  ·  {transitions.Count} 条转换"),
+                    EditorStyles.boldLabel, GUILayout.MaxWidth(160f));
                 GUILayout.FlexibleSpace();
+                if (SirenixEditorGUI.ToolbarButton("适配本层", false))
+                {
+                    _characterCanvas.Fit();
+                    Repaint();
+                }
                 using (new EditorGUI.DisabledScope(_dirty))
-                    save = GUILayout.Button(new GUIContent("保存正式布局", "保存本层节点与连线。若定义有修改，请先保存源文件。"), EditorStyles.toolbarButton);
+                    save = SirenixEditorGUI.ToolbarButton(new GUIContent("保存正式布局", "保存本层节点与连线。若定义有修改，请先保存源文件。"), false);
             }
+            finally { SirenixEditorGUI.EndHorizontalToolbar(); }
 
             var snapshot = new FsmSnapshot();
             string StatePath(string stateId) => string.IsNullOrEmpty(stateId) ? null : scope + "/" + stateId;
@@ -558,14 +516,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
 
             string selected = _selectedState >= 0 && _selectedState < states.Count ? StatePath((string)states[_selectedState]["id"]) : null;
-            var bounds = GUILayoutUtility.GetRect(100f, 300f, GUILayout.ExpandWidth(true));
-            _characterCanvas.Draw(bounds, snapshot, scope, _characterLayout, selected, _selectedTransition, _focusGraph,
-                path =>
-                {
-                    _selectedState = path == null ? -1 : states.ToList().FindIndex(state => StatePath((string)state["id"]) == path);
-                    _selectedTransition = -1;
-                },
-                index => { _selectedTransition = index; _selectedState = -1; }, Repaint);
+            var bounds = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            _characterCanvas.Draw(bounds, snapshot, scope, _characterLayout, selected, _selectedTransition, true,
+                path => SelectCharacterItem(state: path == null ? -1 : states.ToList().FindIndex(state => StatePath((string)state["id"]) == path)),
+                index => SelectCharacterItem(transition: index), Repaint, StatePath(initialState));
 
             if (!save) return;
             var definition = DefinitionJson.Load(File.ReadAllText(MobaStateMachinePublisher.SourcePath(_activeCharacterName)));
@@ -624,9 +578,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     if (GUILayout.Button("+", GUILayout.Width(28)))
                     {
                         var id = "new_state_" + states.Count;
-                        states.Add(_kind == 0
-                            ? JObject.Parse("{\"id\":\"" + id + "\",\"behaviorKey\":\"\",\"childMachineId\":\"\",\"requiresExitApproval\":false,\"logicEntryActionKeys\":[],\"logicExitActionKeys\":[]}")
-                            : JObject.Parse("{\"id\":\"" + id + "\",\"kind\":\"actionState\",\"completionPolicy\":\"hold\",\"behaviorRoot\":{\"kind\":\"action\",\"type\":\"projectile.resume\"}}"));
+                        states.Add(JObject.Parse("{\"id\":\"" + id + "\",\"kind\":\"actionState\",\"completionPolicy\":\"hold\",\"behaviorRoot\":{\"kind\":\"action\",\"type\":\"projectile.resume\"}}"));
                         _selectedState = states.Count - 1;
                         _dirty = true;
                     }
@@ -639,55 +591,44 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 if (_selectedState < 0 || _selectedState >= states.Count) return;
                 var state = (JObject)states[_selectedState];
                 StringField(state, "id", "状态 ID");
-                if (_kind == 0)
+                var isMachine = (string)state["kind"] == "stateMachine";
+                var nextKind = EditorGUILayout.Popup("节点类型", isMachine ? 1 : 0,
+                    new[] { "动作状态", "子状态机" });
+                if ((nextKind == 1) != isMachine)
                 {
-                    StringField(state, "behaviorKey", "行为绑定");
-                    StringField(state, "childMachineId", "子状态机");
-                    BoolField(state, "requiresExitApproval", "需要退出批准");
-                    StringListField(state, "logicEntryActionKeys", "逻辑进入动作", "trigger.enter.<id>");
-                    StringListField(state, "logicExitActionKeys", "逻辑退出动作", "trigger.exit.<id>");
-                }
-                else
-                {
-                    var isMachine = (string)state["kind"] == "stateMachine";
-                    var nextKind = EditorGUILayout.Popup("节点类型", isMachine ? 1 : 0,
-                        new[] { "动作状态", "子状态机" });
-                    if ((nextKind == 1) != isMachine)
+                    state["kind"] = nextKind == 1 ? "stateMachine" : "actionState";
+                    if (nextKind == 1)
                     {
-                        state["kind"] = nextKind == 1 ? "stateMachine" : "actionState";
-                        if (nextKind == 1)
-                        {
-                            state.Remove("behaviorRoot");
-                            state.Remove("completionPolicy");
-                            state["startState"] = "";
-                            state["states"] = new JArray();
-                            state["transitions"] = new JArray();
-                        }
-                        else
-                        {
-                            state.Remove("states");
-                            state.Remove("transitions");
-                            state.Remove("startState");
-                            state["completionPolicy"] = "hold";
-                            state["behaviorRoot"] = NewBehavior("action");
-                        }
-                        _dirty = true;
-                    }
-                    BoolField(state, "needsExitTime", "等待退出");
-                    if ((string)state["kind"] == "actionState")
-                    {
-                        StringField(state, "completionPolicy", "完成策略");
-                        DrawBehavior((JObject)state["behaviorRoot"]);
+                        state.Remove("behaviorRoot");
+                        state.Remove("completionPolicy");
+                        state["startState"] = "";
+                        state["states"] = new JArray();
+                        state["transitions"] = new JArray();
                     }
                     else
                     {
-                        StringField(state, "startState", "子状态初始项");
-                        BoolField(state, "rememberLastState", "记住上次状态");
-                        if (GUILayout.Button("进入子状态机"))
-                        {
-                            _nested.Add(state);
-                            _selectedState = _selectedTransition = -1;
-                        }
+                        state.Remove("states");
+                        state.Remove("transitions");
+                        state.Remove("startState");
+                        state["completionPolicy"] = "hold";
+                        state["behaviorRoot"] = NewBehavior("action");
+                    }
+                    _dirty = true;
+                }
+                BoolField(state, "needsExitTime", "等待退出");
+                if ((string)state["kind"] == "actionState")
+                {
+                    StringField(state, "completionPolicy", "完成策略");
+                    DrawBehavior((JObject)state["behaviorRoot"]);
+                }
+                else
+                {
+                    StringField(state, "startState", "子状态初始项");
+                    BoolField(state, "rememberLastState", "记住上次状态");
+                    if (GUILayout.Button("进入子状态机"))
+                    {
+                        _nested.Add(state);
+                        _selectedState = _selectedTransition = -1;
                     }
                 }
                 if (GUILayout.Button("删除所选状态"))
@@ -798,9 +739,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     EditorGUILayout.LabelField("转换", EditorStyles.boldLabel);
                     if (GUILayout.Button("+", GUILayout.Width(28)))
                     {
-                        transitions.Add(_kind == 0
-                            ? JObject.Parse("{\"id\":\"new_transition\",\"fromStateId\":\"\",\"toStateId\":\"\",\"conditionKey\":\"\",\"priority\":0}")
-                            : JObject.Parse("{\"from\":\"\",\"to\":\"\",\"mode\":\"onSucceeded\"}"));
+                        transitions.Add(JObject.Parse("{\"from\":\"\",\"to\":\"\",\"mode\":\"onSucceeded\"}"));
                         _selectedTransition = transitions.Count - 1;
                         _dirty = true;
                     }
@@ -808,31 +747,18 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 for (var i = 0; i < transitions.Count; i++)
                 {
                     var t = transitions[i];
-                    var label = ((string)t["fromStateId"] ?? (string)t["from"]) + " -> " +
-                                ((string)t["toStateId"] ?? (string)t["to"]);
-                    if (_kind == 0) label = (string)t["id"] + " · " + label;
+                    var label = (string)t["from"] + " -> " +
+                                (string)t["to"];
                     if (GUILayout.Button(label, i == _selectedTransition ? EditorStyles.miniButtonMid : EditorStyles.miniButton))
                         _selectedTransition = i;
                 }
                 if (_selectedTransition < 0 || _selectedTransition >= transitions.Count) return;
                 var transition = (JObject)transitions[_selectedTransition];
-                if (_kind == 0)
-                {
-                    StringField(transition, "id", "转换 ID");
-                    StringField(transition, "fromStateId", "源状态");
-                    StringField(transition, "toStateId", "目标状态");
-                    StringField(transition, "conditionKey", "条件绑定");
-                    IntField(transition, "priority", "优先级");
-                    DrawAnimationDuration(transition);
-                }
-                else
-                {
-                    StringField(transition, "from", "源状态");
-                    StringField(transition, "to", "目标状态");
-                    StringField(transition, "mode", "触发模式");
-                    StringField(transition, "condition", "条件");
-                    IntField(transition, "priority", "优先级");
-                }
+                StringField(transition, "from", "源状态");
+                StringField(transition, "to", "目标状态");
+                StringField(transition, "mode", "触发模式");
+                StringField(transition, "condition", "条件");
+                IntField(transition, "priority", "优先级");
                 if (GUILayout.Button("删除所选转换"))
                 {
                     transitions.RemoveAt(_selectedTransition);

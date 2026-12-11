@@ -15,11 +15,17 @@ namespace AbilityKit.Triggering.Runtime
         private readonly Dictionary<Type, IEventSlots> _eventSlotsByArgsType = new Dictionary<Type, IEventSlots>();
         private long _registrationOrder;
 
+        /// <summary>
+        /// 对运行器保存的不同载荷类型事件槽做非泛型擦除。
+        /// </summary>
         private interface IEventSlots
         {
             void CopyRegistrations(List<ActiveRegistration> destination);
         }
 
+        /// <summary>
+        /// 保存某一载荷类型的槽字典，按事件键区分订阅。
+        /// </summary>
         private sealed class EventSlots<TArgs> : Dictionary<EventKey<TArgs>, EventSlot<TArgs>>, IEventSlots
         {
             public void CopyRegistrations(List<ActiveRegistration> destination)
@@ -53,6 +59,9 @@ namespace AbilityKit.Triggering.Runtime
             return false;
         }
 
+        /// <summary>
+        /// 为运行器注册诊断暴露条目快照所需身份和排序字段。
+        /// </summary>
         private interface IRegistrationInfo
         {
             bool TryGetOrder(out long order);
@@ -76,6 +85,9 @@ namespace AbilityKit.Triggering.Runtime
                 Order = order;
             }
 
+            /// <summary>
+            /// 本次绑定对应的事件标识。
+            /// </summary>
             public int EventId { get; }
 
             /// <summary>
@@ -88,11 +100,29 @@ namespace AbilityKit.Triggering.Runtime
             /// </summary>
             public string StringEventId { get; }
 
+            /// <summary>
+            /// 当前绑定要求的载荷类型。
+            /// </summary>
             public Type ArgsType { get; }
+            /// <summary>
+            /// 触发器报告的计划标识。
+            /// </summary>
             public int TriggerId { get; }
+            /// <summary>
+            /// 被绑定触发器的具体实现类型。
+            /// </summary>
             public Type TriggerType { get; }
+            /// <summary>
+            /// 当前条目的阶段排序键。
+            /// </summary>
             public int Phase { get; }
+            /// <summary>
+            /// 当前条目在阶段内的优先级键。
+            /// </summary>
             public int Priority { get; }
+            /// <summary>
+            /// 同阶段同优先级时用于决胜的注册序号。
+            /// </summary>
             public long Order { get; }
         }
 

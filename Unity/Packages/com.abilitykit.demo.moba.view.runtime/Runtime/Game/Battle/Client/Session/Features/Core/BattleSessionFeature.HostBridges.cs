@@ -10,6 +10,7 @@ namespace AbilityKit.Game.Flow
 {
     public sealed partial class BattleSessionFeature
     {
+        internal AuthoritativeStateRecoveryRuntime HostedStateSyncRecovery => _runtime.Recovery;
         void ISessionPlanHost.ValidateModulesForPlan(BattleStartPlan plan) =>
             SessionSubFeaturePipeline.ValidateCapabilitiesForPlan(
                 _sessionModuleIds, plan, _sessionModuleCapabilities);
@@ -37,7 +38,13 @@ namespace AbilityKit.Game.Flow
         void ISessionTickLoopPort.TickSimulationFrame(
             float fixedDeltaSeconds)
         {
+#if UNITY_EDITOR
+            TickEditorConfigReload();
+#endif
             _session.Tick(fixedDeltaSeconds);
+#if UNITY_EDITOR
+            _editorConfigReload?.AfterTick();
+#endif
             if (_plan.UsesStateSyncAuthority) _runtime.Recovery.TickHostedBattleCast();
         }
 
@@ -101,6 +108,9 @@ namespace AbilityKit.Game.Flow
                 recovery.BindNetworkHudBattleInput(session, in options, _session.NetworkTransport,
                     _plan.Gateway.BattleId, GatewayRoomPreparationHelper.ResolveJoinRoomId(_plan),
                     negotiatedVersion, _unityDispatcher);
+                recovery.BindNetworkPredictionRoundTripSource(session,
+                    new AuthoritativeStateRecoveryRuntime.StateSyncBattleClockClient(_session.NetworkTransport), _plan.TimeSync);
+                _stateSyncPredictionPresentation = new StateSyncPredictionPresentation(_ctx, session);
                 return session;
             }
             catch
@@ -158,13 +168,11 @@ namespace AbilityKit.Game.Flow
         {
             if (_plan.UsesStateSyncAuthority)
             {
-                var sample = _runtime.GatewayRoom.ClockEstimate;
-                if (sample.HasClockSync)
-                    _runtime.Recovery.ObserveNetworkPredictionRoundTrip(sample.Samples, sample.RttSecondsEwma,
-                        sample.SampleReceivedSeconds, sample.SampleStartedSeconds);
                 _runtime.Recovery.TickNetworkBattleCastUpdate();
             }
             TickRemoteInterpolation(deltaTime);
+            if (_plan.UsesStateSyncAuthority)
+                _stateSyncPredictionPresentation?.Present(_runtime.Recovery);
             _runtime.Presentation.SyncProjectionViews();
         }
     }

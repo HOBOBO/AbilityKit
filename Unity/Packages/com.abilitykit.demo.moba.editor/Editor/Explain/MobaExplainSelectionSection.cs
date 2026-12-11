@@ -25,6 +25,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal MobaExplainStepAcceptance.Binding? Binding;
             internal ExplainSourceRef RuleSource;
             internal bool SkillOverview;
+            internal int RuleId;
+            internal bool IsRuleEntry;
+            internal ExplainAction PrimaryAction;
+            internal ExplainAction TimelineAction;
             internal readonly List<(string Label, string Value)> Facts = new();
         }
 
@@ -39,21 +43,32 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         public void Build(VisualElement container, ExplainNode node, ExplainDetailsContext context)
         {
             if (!Selections.TryGetValue(node, out var details)) return;
-            var panel = new VisualElement { name = "moba-selection-details", style = { marginBottom = 10,
-                paddingLeft = 10, paddingRight = 10, paddingTop = 8, paddingBottom = 8,
-                backgroundColor = new Color(0.19f, 0.49f, 0.67f, 0.14f) } };
-            panel.Add(Text(details.Acceptance == null ? "已发布配置 · 非实战结果" : "1 · 已发布规则", bold: true));
-            if (!string.IsNullOrEmpty(details.Location)) panel.Add(Text(details.Location));
-            if (details.DurationMs is int duration && duration > 0) DrawTimeline(panel, details, duration);
+            var panel = new VisualElement { name = "moba-selection-details", style = { marginBottom = 10 } };
+            var rules = Group("moba-selection-rules", details.SkillOverview ? "配置从哪里改？" : "这一步按什么规则生效？");
+            panel.Add(rules);
+            if (!string.IsNullOrEmpty(details.Location) && !details.SkillOverview)
+            {
+                var path = details.Location.Split(new[] { " → " }, StringSplitOptions.None);
+                if (path.Length > 1)
+                {
+                    var breadcrumb = (path.Length > 3 ? "… → " : "") + string.Join(" → ", path.Skip(Math.Max(0, path.Length - 3)).Take(Math.Min(2, path.Length - 1)));
+                    rules.Add(new Label("上游：" + breadcrumb) { tooltip = details.Location, style = { whiteSpace = WhiteSpace.Normal, fontSize = 11 } });
+                }
+            }
+            if (!string.IsNullOrEmpty(details.Evidence)) rules.Add(Text("依据：" + details.Evidence));
+            if (!details.SkillOverview && node.SummaryLines != null)
+                foreach (var line in node.SummaryLines.Take(2)) rules.Add(Text(line));
+            if (details.DurationMs is int duration && duration > 0) DrawTimeline(rules, details, duration);
 
             if (details.Facts.Count > 0)
             {
                 var facts = new VisualElement { name = "moba-selection-facts", style = { marginTop = 4 } };
+                facts.Add(Text("关键参数", bold: true));
                 foreach (var (label, value) in details.Facts)
                 {
                     var row = new VisualElement { style = { flexDirection = FlexDirection.Row, marginBottom = 3 } };
                     var caption = Text(label, bold: true);
-                    caption.style.width = 64;
+                    caption.style.width = Length.Percent(32);
                     caption.style.flexShrink = 0;
                     var answer = Text(value);
                     answer.style.flexShrink = 1;
@@ -62,20 +77,45 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     row.Add(answer);
                     facts.Add(row);
                 }
-                panel.Add(facts);
+                rules.Add(facts);
             }
 
-            if (node.HasChildren && !details.SkillOverview && !string.IsNullOrEmpty(details.Location))
+            var actions = container.Q<VisualElement>("explain-node-actions");
+            if (!details.SkillOverview && (details.PrimaryAction != null || details.TimelineAction != null))
             {
-                var next = new VisualElement { name = "moba-selection-children" };
-                next.Add(Text("此项下的步骤", bold: true));
-                foreach (var child in node.Children.Take(4)) next.Add(Text("• " + child.Title));
-                if (node.Children.Count > 4) next.Add(Text($"另有 {node.Children.Count - 4} 项，见玩法流程。"));
-                panel.Add(next);
+                rules.Add(Text("去哪里改？", bold: true));
+                AddRoute(details.PrimaryAction, "moba-step-primary-action");
+                AddRoute(details.TimelineAction, "moba-step-timeline-action");
             }
-            if (!string.IsNullOrEmpty(details.Evidence)) panel.Add(Text("依据：" + details.Evidence));
-            if (details.Acceptance != null) MobaExplainStepAcceptance.Build(panel, node, details);
+            if (actions != null)
+            {
+                var more = new Foldout { text = "其他来源与工具", value = false };
+                more.Add(actions);
+                rules.Add(more);
+            }
+            if (details.Acceptance != null) MobaExplainStepAcceptance.Build(panel, node, details, context);
             container.Insert(Math.Min(1, container.childCount), panel);
+
+            void AddRoute(ExplainAction action, string name)
+            {
+                if (action?.NavigateTo == null) return;
+                var triggerEditor = action.NavigateTo.EditorId == "moba_workbench/trigger";
+                var button = new Button(() => MobaExplainWorkbenchTools.NavigateFromExplanation(action.NavigateTo, context?.CaptureReturn()))
+                {
+                    name = name, text = triggerEditor ? "编辑此步骤规则 · Triggering" : action.Name,
+                    style = { whiteSpace = WhiteSpace.Normal, unityTextAlign = TextAnchor.MiddleLeft }
+                };
+                button.SetEnabled(context != null);
+                rules.Add(button);
+            }
+        }
+
+        internal static VisualElement Group(string name, string heading)
+        {
+            var group = new VisualElement { name = name, style = { marginBottom = 6, paddingLeft = 9, paddingRight = 9,
+                paddingTop = 6, paddingBottom = 6, backgroundColor = new Color(0.31f, 0.46f, 0.59f, 0.15f) } };
+            group.Add(Text(heading, bold: true));
+            return group;
         }
 
         private static void DrawTimeline(VisualElement panel, Details details, int duration)

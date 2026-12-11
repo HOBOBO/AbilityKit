@@ -11,7 +11,7 @@ namespace AbilityKit.Triggering.Payload
     public interface IStronglyTypedPayloadAccessorRegistry
     {
         /// <summary>
-        /// 获取指定 Payload 类型的访问器
+        /// 取得指定结构体载荷类型的强类型访问器；未登记时抛出异常。
         /// </summary>
         IPayloadAccessor<TArgs> GetAccessor<TArgs>() where TArgs : struct;
 
@@ -21,7 +21,7 @@ namespace AbilityKit.Triggering.Payload
         bool TryGetAccessor<TArgs>(out IPayloadAccessor<TArgs> accessor) where TArgs : struct;
 
         /// <summary>
-        /// 检查是否存在指定 Payload 类型的访问器
+        /// 检查结构体载荷类型是否已登记强类型访问器，不校验具体字段。
         /// </summary>
         bool HasAccessor<TArgs>() where TArgs : struct;
     }
@@ -64,6 +64,9 @@ namespace AbilityKit.Triggering.Payload
             return false;
         }
 
+        /// <summary>
+        /// 取得指定结构体载荷类型的强类型访问器；未登记时抛出异常。
+        /// </summary>
         /// <inheritdoc />
         public IPayloadAccessor<TArgs> GetAccessor<TArgs>() where TArgs : struct
         {
@@ -74,6 +77,9 @@ namespace AbilityKit.Triggering.Payload
             throw new KeyNotFoundException($"Payload accessor not found for type: {typeof(TArgs).Name}");
         }
 
+        /// <summary>
+        /// 检查结构体载荷类型是否已登记强类型访问器，不校验具体字段。
+        /// </summary>
         /// <inheritdoc />
         public bool HasAccessor<TArgs>() where TArgs : struct
         {

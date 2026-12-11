@@ -30,6 +30,27 @@
         "com.abilitykit.core": "0.1.0"
       }
     },
+    "com.abilitykit.ability.template": {
+      "version": "file:com.abilitykit.ability.template",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {
+        "com.abilitykit.attributes": "0.1.0",
+        "com.abilitykit.combat.skilllibrary": "0.1.0",
+        "com.abilitykit.modifiers": "0.1.0",
+        "com.abilitykit.thirdparty.svelto": "0.0.1",
+        "com.abilitykit.world.svelto": "0.1.0"
+      }
+    },
+    "com.abilitykit.ability.template.world": {
+      "version": "file:com.abilitykit.ability.template.world",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {
+        "com.abilitykit.ability.template": "0.1.0-preview.1",
+        "com.abilitykit.world.di": "0.1.0"
+      }
+    },
     "com.abilitykit.actioneditor.impl": {
       "version": "file:com.abilitykit.actioneditor.impl",
       "depth": 0,
@@ -285,6 +306,7 @@
         "com.abilitykit.diagnostics": "0.1.0",
         "com.abilitykit.combat.motion": "0.1.0",
         "com.abilitykit.combat.navigation": "0.1.0",
+        "com.abilitykit.combat.targeting": "0.1.0",
         "com.abilitykit.continuous": "0.1.0",
         "com.abilitykit.demo.moba.host": "0.0.1",
         "com.abilitykit.demo.moba.runtime": "0.0.1",
@@ -1413,6 +1435,17 @@
         "com.unity.modules.jsonserialize": "1.0.0"
       },
       "url": "https://packages.unity.com"
+    },
+    "io.github.hatayama.uloopmcp": {
+      "version": "https://github.com/hatayama/unity-cli-loop.git?path=/Packages/src#da86c17ccdb2b5c2a1b01c1c9a5399f3c26c33dd",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {
+        "com.unity.modules.physics": "1.0.0",
+        "com.unity.ugui": "1.0.0",
+        "com.unity.nuget.newtonsoft-json": "3.2.1"
+      },
+      "hash": "da86c17ccdb2b5c2a1b01c1c9a5399f3c26c33dd"
     },
     "org.nuget.system.runtime.compilerservices.unsafe": {
       "version": "5.0.0",

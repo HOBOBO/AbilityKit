@@ -70,6 +70,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         public IEventBus EventBus => _eventBus;
     }
 
+    /// <summary>
+    /// 桥接动作上下文的数值黑板契约与执行上下文中的黑板解析服务。
+    /// </summary>
     internal sealed class BlackboardResolverAdapter : BlackboardResolver
     {
         private readonly BlackboardResolver _inner;
@@ -94,6 +97,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         }
     }
 
+    /// <summary>
+    /// 将动作载荷字段读取转发给当前执行使用的访问器。
+    /// </summary>
     internal sealed class PayloadAccessorAdapter : IPayloadAccessor
     {
         private readonly IPayloadAccessorRegistry _registry;
@@ -124,6 +130,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         }
     }
 
+    /// <summary>
+    /// 将动作变量读写路由到执行上下文变量域。
+    /// </summary>
     internal sealed class NumericVariableRepositoryAdapter : IVariableRepository
     {
         private readonly INumericVarDomainRegistry _domainRegistry;
@@ -149,6 +158,9 @@ namespace AbilityKit.Triggering.Runtime.Context
         }
     }
 
+    /// <summary>
+    /// 为兼容动作接口暴露由执行上下文提供的毫秒时间。
+    /// </summary>
     internal sealed class TimeServiceAdapter : ITimeService
     {
         private readonly ExecPolicy _policy;
@@ -160,4 +172,3 @@ namespace AbilityKit.Triggering.Runtime.Context
         public long CurrentTimestampMs => DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
     }
 }
-

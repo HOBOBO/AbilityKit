@@ -18,6 +18,7 @@ namespace NBC.ActionEditor
         protected GUIStyle NameStyle;
         protected EditorWindow Window;
         private Clip _clip;
+        protected Clip DrawnClip => _clip;
         private float _overlapIn;
         private float _overlapOut;
 
@@ -127,7 +128,7 @@ namespace NBC.ActionEditor
         protected virtual void DrawName()
         {
             GUI.color = Color.white;
-            var text = _clip.GetName();
+            var text = _clip.TimelineLabel ?? _clip.GetName();
             var size = GUI.skin.label.CalcSize(new GUIContent(text));
             if (ClipRect.width > size.x)
             {

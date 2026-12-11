@@ -24,9 +24,30 @@ namespace AbilityKit.Ability.Explain
         public ExplainNode RelationOverview;
 
         /// <summary>
+        /// 可选的玩法概览正文，仅描述配置支持解释的主要过程。
+        /// </summary>
+        public string RelationSynopsis;
+
+        /// <summary>
+        /// 可选的首屏阅读步骤。步骤可以定位到关系概览中的配置依据，不表示运行轨迹。
+        /// </summary>
+        public List<ExplainRelationHighlight> RelationHighlights = new();
+
+        /// <summary>
         /// 关系概览下方的可选对象清单；完整依赖图不使用该清单。
         /// </summary>
         public List<ExplainRelationObject> RelationObjects = new List<ExplainRelationObject>();
+    }
+
+    /// <summary>
+    /// 一条可独立阅读的玩法说明及其可选定位目标。
+    /// </summary>
+    [Serializable]
+    public sealed class ExplainRelationHighlight
+    {
+        public string Heading;
+        public string Description;
+        public string StepNodeId;
     }
 
     /// <summary>

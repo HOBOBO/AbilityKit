@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Sirenix.OdinInspector;
+using UnityEditor;
 using UnityEngine;
 
 namespace AbilityKit.ExcelSync.Editor
@@ -98,11 +99,33 @@ namespace AbilityKit.ExcelSync.Editor
         [ListDrawerSettings(ShowIndexLabels = true, DraggableItems = true, Expanded = true)]
         public List<ExcelSyncTableTemplate> TableTemplates = new List<ExcelSyncTableTemplate>();
 
-        [ShowInInspector]
-        [ReadOnly]
-        [HideLabel]
-        [InfoBox("暂无配置表，点击『扫描 Excel』自动添加，或点击『创建模板』手动添加", InfoMessageType.Info)]
-        private bool HasNoTemplates => TableTemplates == null || TableTemplates.Count == 0;
+        [OnInspectorGUI, PropertyOrder(-100)]
+        private void DrawInspectorSummary()
+        {
+            var total = 0;
+            var enabled = 0;
+            var bound = 0;
+            if (TableTemplates != null)
+            {
+                foreach (var template in TableTemplates)
+                {
+                    if (template == null) continue;
+                    total++;
+                    if (template.Enabled) enabled++;
+                    if (template.TableAsset != null) bound++;
+                }
+            }
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("Excel Sync · 项目配置", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField($"模板 {total} · 启用 {enabled} · 已绑定 {bound}");
+                if (total == 0)
+                    EditorGUILayout.HelpBox("尚未登记同步模板，可到模板管理器扫描 Excel 或手动添加。", MessageType.Info);
+                if (GUILayout.Button("打开模板管理器"))
+                    ExcelSyncTemplateManagerWindow.OpenWithConfig(this);
+            }
+        }
 
         /// <summary>
         /// 获取启用的模板列表

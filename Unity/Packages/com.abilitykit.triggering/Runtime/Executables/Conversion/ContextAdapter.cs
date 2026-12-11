@@ -28,11 +28,15 @@ namespace AbilityKit.Triggering.Runtime.Executable
             if (oldCtx is ActionContext ctx)
                 return ctx;
 
-            // 尝试从 ExecCtx 提取服务并创建 ActionContext
+            /*
+             * 尝试从 ExecCtx 提取服务并创建 ActionContext
+             */
             if (TryCreateFromExecCtx(oldCtx, out var actionCtx))
                 return actionCtx;
 
-            // 兜底：创建最小上下文
+            /*
+             * 兜底：创建最小上下文
+             */
             return new ActionContext
             {
                 InstanceId = GenerateId()
@@ -50,7 +54,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             if (!type.IsGenericType || type.GetGenericTypeDefinition()?.Name != "ExecCtx`1")
                 return false;
 
-            // 反射提取 ExecCtx 字段
+            /*
+             * 反射提取 ExecCtx 字段
+             */
             var actions = type.GetField("Actions")?.GetValue(execCtxObj) as ActionRegistry;
             var blackboards = type.GetField("Blackboards")?.GetValue(execCtxObj) as BlackboardResolver;
             var payloadRegistry = type.GetField("Payloads")?.GetValue(execCtxObj) as IPayloadAccessorRegistry;
@@ -60,7 +66,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             var policyValue = policyField?.GetValue(execCtxObj);
             var policy = policyValue is Runtime.ExecPolicy p ? p : default;
 
-            // 创建适配器
+            /*
+             * 创建适配器
+             */
             var adapter = new ExecCtxAdapter(
                 actions: actions,
                 blackboards: blackboards,

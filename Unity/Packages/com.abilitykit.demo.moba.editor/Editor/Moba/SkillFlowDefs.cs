@@ -38,6 +38,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             CustomAddFunction = nameof(AddPhase))]
         public List<SkillPhaseDef> Phases = new List<SkillPhaseDef>();
 
+        internal SkillFlowDef PreviewAppend(SkillPhaseDef phase)
+        {
+            var preview = (SkillFlowDef)MemberwiseClone();
+            preview.Phases = Phases == null ? new List<SkillPhaseDef>() : new List<SkillPhaseDef>(Phases);
+            preview.Phases.Add(phase);
+            return preview;
+        }
+
         private void AddPhase()
         {
             Phases ??= new List<SkillPhaseDef>();

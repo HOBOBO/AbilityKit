@@ -9,10 +9,22 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public sealed class ActionCallPlanValidator<TCtx> : ITriggerValidator<TCtx>
     {
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "Action 调用计划校验";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => 2;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => true;
 
+        /// <summary>
+        /// 检查扁平动作调用的参数结构、调度与执行策略，不调用动作。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var result = new ValidationResult();

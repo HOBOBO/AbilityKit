@@ -55,6 +55,18 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
 
     public sealed class MobaTriggerPlanDatabaseFactory : IMobaTriggerPlanDatabaseFactory
     {
+        private readonly LocalCandidateTriggerDocumentReuse _documents;
+
+        /// <summary>
+        /// 默认装配保留原加载入口。
+        /// </summary>
+        public MobaTriggerPlanDatabaseFactory() { }
+
+        /// <summary>
+        /// 显式候选使用会话文档，工厂不拥有其生命周期。
+        /// </summary>
+        internal MobaTriggerPlanDatabaseFactory(LocalCandidateTriggerDocumentReuse documents) => _documents = documents;
+
         public TriggerPlanJsonDatabase Create(IWorldResolver resolver)
         {
             if (resolver == null) throw new ArgumentNullException(nameof(resolver));
@@ -73,7 +85,9 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             var textAssetLoader = resolver.Resolve<ITextAssetLoader>();
             var profile = resolver.Resolve<MobaTriggerPlanLoadProfile>() ?? MobaTriggerPlanLoadProfile.Default;
 
-            var db = MobaTriggerPlanLoader.Load(new EtFileSystemAdapter(textAssetLoader), profile, cueFactory);
+            var source = new EtFileSystemAdapter(textAssetLoader);
+            var db = _documents == null ? MobaTriggerPlanLoader.Load(source, profile, cueFactory)
+                : _documents.Load(source, profile, cueFactory);
             db.InitializeBlackboards(resolver.Resolve<IBlackboardResolver>(), replaceExisting: true);
             db.ConfigureOwnerBlackboards(resolver.Resolve<IOwnerBlackboardStore>(), releaseExisting: true);
             return db;

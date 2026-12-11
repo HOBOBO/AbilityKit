@@ -22,6 +22,7 @@ using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using Newtonsoft.Json;
+using AbilityKit.Modifiers;
 
 namespace AbilityKit.Game.Battle.Testing
 {
@@ -43,30 +44,50 @@ namespace AbilityKit.Game.Battle.Testing
             _identity = identity; _triggerJson = triggerJson; _content = content;
         }
 
-        internal void Configure(WorldContainerBuilder builder)
+        internal void Configure(WorldContainerBuilder builder, LocalCandidateConfigDescriptionReuse descriptions = null,
+            AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages.LocalCandidateTriggerDocumentReuse documents = null)
         {
             using var metadata = builder.Build();
             var plans = metadata.GetDescriptor(typeof(TriggerPlanJsonDatabase)) ??
                 throw new InvalidOperationException("直线配方需要先安装正式计划模块。");
+            if (documents != null)
+                builder.Register<AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages.IMobaTriggerPlanDatabaseFactory>(
+                    WorldLifetime.Singleton, _ => new AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages.MobaTriggerPlanDatabaseFactory(documents));
             builder.Register<MobaConfigDatabase>(WorldLifetime.Singleton, services =>
             {
                 var assets = services.Resolve<ITextAssetLoader>();
                 var registry = services.Resolve<IMobaConfigTableRegistry>();
                 var players = ReadPlayers(services);
                 var database = new MobaConfigDatabase(registry, services.Resolve<IMobaConfigDtoDeserializer>());
-                var groups = MobaLubanConfigGroups.Create(assets, registry.Tables
-                    .Where(table => table.FilePath != MobaConfigPaths.SkillFlowsFile).Select(table => table.FilePath).ToArray());
-                database.LoadFromGroups(groups);
-                var activeSkills = players.Select(player =>
-                {
-                    if (!database.TryGetAttributeTemplate(player.AttributeTemplateId, out var template) ||
-                        template.ActiveSkills.Count < 3)
-                        throw new InvalidOperationException("直线配方需要正式属性模板中的两个技能槽。");
-                    return template.ActiveSkills.ToArray();
-                }).ToArray();
-                database.LoadFromGroups(groups.Select(group => (IConfigGroup)new ConfigGroup(group.Name, group.Loader,
-                    new RecipeDeserializer(group.Deserializer, (rows, type) => ConfigureRows(rows, type, players, activeSkills)), group.Tables.ToArray())).ToArray());
+                if (descriptions != null) descriptions.Load(assets, Load);
+                else Load(MobaLubanConfigGroups.Create(assets, registry.Tables
+                    .Where(table => table.FilePath != MobaConfigPaths.SkillFlowsFile).Select(table => table.FilePath).ToArray()));
                 return database;
+
+                void Load(IReadOnlyList<IConfigGroup> groups)
+                {
+                    /*
+                     * 覆盖技能只需要属性模板的原始槽位。按正式配置组读取这一张表，
+                     * 避免为查询槽位先构造一份随后立刻被覆盖的完整运行数据库。
+                     * 后续全表仍经原配置组提交，每个世界持有独立 DTO 和运行表。
+                     */
+                    var templateGroup = groups.Single(group => group.Tables.Any(table => table.DtoType == typeof(BattleAttributeTemplateDTO)));
+                    var templateTable = templateGroup.Tables.Single(table => table.DtoType == typeof(BattleAttributeTemplateDTO));
+                    if (!templateGroup.Loader.TryLoad(templateTable.FilePath, out var templateBytes, out var templateText))
+                        throw new InvalidOperationException("直线配方缺少正式属性模板表。");
+                    var templates = (BattleAttributeTemplateDTO[])(templateBytes != null
+                        ? templateGroup.Deserializer.DeserializeFromBytes(templateBytes, typeof(BattleAttributeTemplateDTO))
+                        : templateGroup.Deserializer.DeserializeFromText(templateText, typeof(BattleAttributeTemplateDTO)));
+                    var activeSkills = players.Select(player =>
+                    {
+                        var template = templates.SingleOrDefault(row => row.Id == player.AttributeTemplateId);
+                        if (template?.ActiveSkills == null || template.ActiveSkills.Length < 3)
+                            throw new InvalidOperationException("直线配方需要正式属性模板中的两个技能槽。");
+                        return template.ActiveSkills.ToArray();
+                    }).ToArray();
+                    database.LoadFromGroups(groups.Select(group => (IConfigGroup)new ConfigGroup(group.Name, group.Loader,
+                        new RecipeDeserializer(group.Deserializer, (rows, type) => ConfigureRows(rows, type, players, activeSkills)), group.Tables.ToArray())).ToArray());
+                }
             });
             builder.Register<TriggerPlanJsonDatabase>(WorldLifetime.Scoped, services =>
             {
@@ -102,7 +123,8 @@ namespace AbilityKit.Game.Battle.Testing
                             shape.Radius, shape.Height, shape.CollisionLayer, shape.BlocksMovement, shape.ProjectileResponse, shape.GenerateView }).ToArray()
                     }).ToArray() }).ToArray();
                 using var hash = SHA256.Create();
-                var fingerprint = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(inputs))))
+                var fingerprint = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(
+                    JsonConvert.SerializeObject(inputs, new MagnitudeFingerprintConverter()))))
                     .Replace("-", string.Empty);
                 return new LocalStateSyncSkillRecoverySettings(_mask, fingerprint, _version);
             });
@@ -117,6 +139,24 @@ namespace AbilityKit.Game.Battle.Testing
         }
 
         private static float[] Vector(AbilityKit.Core.Mathematics.Vec3 value) => new[] { value.X, value.Y, value.Z };
+
+        /// <summary>
+        /// 配方摘要只记录数值来源的有效值与稳定上下文键，不读取其他联合类型的派生属性。
+        /// 负系数转无符号键及进程内上下文编号不能作为跨 Mono/.NET 的配置身份。
+        /// </summary>
+        private sealed class MagnitudeFingerprintConverter : JsonConverter<MagnitudeSource>
+        {
+            public override bool CanRead => false;
+            public override MagnitudeSource ReadJson(JsonReader reader, Type objectType, MagnitudeSource existingValue,
+                bool hasExistingValue, JsonSerializer serializer) => throw new NotSupportedException();
+            public override void WriteJson(JsonWriter writer, MagnitudeSource value, JsonSerializer serializer)
+            {
+                serializer.Serialize(writer, new { value.Type, value.Data0, value.Data1,
+                    Data2 = value.Type == MagnitudeSourceType.ContextFloat ? 0 : value.Data2,
+                    ContextKey = value.Type == MagnitudeSourceType.ContextFloat ? value.ContextFloatKey : null,
+                    value.ArrayData, value.PipelineData });
+            }
+        }
 
         private Array ConfigureRows(Array original, Type type, MobaPlayerLoadout[] players, int[][] activeSkills)
         {

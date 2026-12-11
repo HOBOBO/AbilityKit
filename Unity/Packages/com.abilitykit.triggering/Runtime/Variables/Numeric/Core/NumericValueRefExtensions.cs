@@ -11,6 +11,9 @@ namespace AbilityKit.Triggering.Variables.Numeric
     /// </summary>
     public static class NumericValueRefExtensions
     {
+        /// <summary>
+        /// 从动作上下文解析数值引用；不能解析时报告失败，而不是创建来源。
+        /// </summary>
         public static double Resolve(this in NumericValueRef ref_, ActionContext context)
         {
             if (TryResolve(in ref_, context, out var value))
@@ -19,6 +22,9 @@ namespace AbilityKit.Triggering.Variables.Numeric
             throw new InvalidOperationException("Failed to resolve numeric value reference: " + Describe(in ref_));
         }
 
+        /// <summary>
+        /// 尝试在动作上下文读取引用值；以返回值区分不可解析与零值。
+        /// </summary>
         public static bool TryResolve(this in NumericValueRef ref_, ActionContext context, out double value)
         {
             if (!TryResolveSource(in ref_, context, out value))

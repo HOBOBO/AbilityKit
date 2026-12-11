@@ -4,10 +4,13 @@ using AbilityKit.Triggering.Runtime.Plan;
 namespace AbilityKit.Triggering.Validation
 {
     /// <summary>
-    /// Validates formal TriggerPlan executable trees before runtime execution.
+    /// 遍历正式计划执行树，检查节点能否进入当前运行时边界，不执行动作。
     /// </summary>
     public sealed class TriggerPlanExecutableValidator
     {
+        /// <summary>
+        /// 遍历执行树并返回节点准入错误，不调用执行委托。
+        /// </summary>
         public ValidationResult Validate(ITriggerPlanExecutable root, string path = "$.executionRoot")
         {
             var result = ValidationResult.Success;

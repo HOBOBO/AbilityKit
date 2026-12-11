@@ -19,7 +19,7 @@ namespace AbilityKit.Ability.Editor.Windows
     /// 触发器编辑工作台：资源管理、规则编辑和检查发布分别占用独立页面。
     /// 默认进入规则编辑，避免项目资源树长期挤占核心编辑画布。
     /// </summary>
-    internal sealed class TriggerAuthoringWorkspaceWindow : EditorWindow
+    public sealed class TriggerAuthoringWorkspaceWindow : EditorWindow
     {
         private const float DefaultNavigationWidth = 270f;
         private const string LastSelectedModulePreferencePrefix =
@@ -60,6 +60,10 @@ namespace AbilityKit.Ability.Editor.Windows
         private TriggerAuthoringModuleAsset _selectedModule;
         private TriggerAuthoringTemplateAsset _selectedTemplate;
         private TriggerAuthoringModuleDrawer _moduleDrawer;
+        private int _linkedRuleId;
+        private Action _linkedRuleContinuation;
+        private GUIContent _linkedRuleContinuationLabel;
+        private Action _drawLinkedRulePanel;
         private Vector2 _rightScroll;
         private string _projectCheckSummary;
         private TriggerAuthoringProjectAsset _validationProject;
@@ -87,6 +91,34 @@ namespace AbilityKit.Ability.Editor.Windows
             window.titleContent = new GUIContent("触发器编辑器");
             window.minSize = new Vector2(720f, 480f);
             return window;
+        }
+
+        /// <summary>
+        /// 进入指定模块中唯一匹配的规则。可选回调仅在用户点击该规则上的后续操作时执行。
+        /// 找不到唯一规则时不切换当前工作区。
+        /// </summary>
+        public static bool TryOpenRule(TriggerAuthoringModuleAsset module, int triggerId,
+            Action continuation = null, GUIContent continuationLabel = null) =>
+            TryOpenRule(module, triggerId, continuation, continuationLabel, null);
+
+        internal static bool TryOpenRule(TriggerAuthoringModuleAsset module, int triggerId,
+            Action continuation, GUIContent continuationLabel, Action drawLinkedRulePanel)
+        {
+            var index = TriggerAuthoringModuleDrawer.FindUniqueRuleIndex(module, triggerId);
+            if (index < 0) return false;
+            var window = GetWorkspaceWindow();
+            window.SelectModule(module, false);
+            window._moduleDrawer.FocusRule(index);
+            window._focusedCatalogDiagnostic = null;
+            window._workspacePage = WorkspacePage.Editor;
+            window._linkedRuleId = triggerId;
+            window._linkedRuleContinuation = continuationLabel == null ? null : continuation;
+            window._linkedRuleContinuationLabel = continuationLabel;
+            window._drawLinkedRulePanel = drawLinkedRulePanel;
+            window.Show();
+            window.Focus();
+            window.Repaint();
+            return true;
         }
 
         /// <summary>
@@ -449,6 +481,16 @@ namespace AbilityKit.Ability.Editor.Windows
                 _templateContentPanel.Draw(_selectedTemplate);
                 return;
             }
+            if (_workspacePage == WorkspacePage.Editor && _moduleDrawer?.IsRuleSelected(_linkedRuleId) == true)
+            {
+                _drawLinkedRulePanel?.Invoke();
+                if (_linkedRuleContinuation != null && GUILayout.Button(_linkedRuleContinuationLabel,
+                        EditorStyles.toolbarButton, GUILayout.ExpandWidth(false)))
+                {
+                    var continuation = _linkedRuleContinuation;
+                    EditorApplication.delayCall += () => continuation();
+                }
+            }
             _moduleContentPanel.Draw(_selectedModule, _moduleDrawer, width, showEmbeddedDiagnostics);
         }
 
@@ -776,6 +818,9 @@ namespace AbilityKit.Ability.Editor.Windows
             }
 
             _selectedModule = module;
+            _linkedRuleContinuation = null;
+            _linkedRuleContinuationLabel = null;
+            _drawLinkedRulePanel = null;
             SaveSelectedModulePreference(module, BuildSelectedModulePreferenceKey());
             if (_moduleDrawer == null)
             {

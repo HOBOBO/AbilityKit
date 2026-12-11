@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Resolves source-format behavior catalogs and references while writing runtime execution nodes.
+    /// 在写入运行时执行树时解析源行为目录和引用。
     /// </summary>
     internal sealed class TriggerPlanSourceBehaviorResolver
     {

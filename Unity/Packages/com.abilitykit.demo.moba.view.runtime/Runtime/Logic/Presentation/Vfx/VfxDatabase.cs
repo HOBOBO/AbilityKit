@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Game.Flow;
+
+[assembly: InternalsVisibleTo("AbilityKit.Demo.Moba.View.Runtime")]
 
 namespace AbilityKit.Game.Battle.Vfx
 {
     public sealed class VfxDatabase
     {
-        private readonly Dictionary<int, VfxDTO> _byId;
+        private Dictionary<int, VfxDTO> _byId;
 
         public VfxDatabase(Dictionary<int, VfxDTO> byId)
         {
@@ -18,6 +21,14 @@ namespace AbilityKit.Game.Battle.Vfx
         {
             return _byId.TryGetValue(id, out dto);
         }
+
+        internal VfxDatabase CreateSessionCopy() => new VfxDatabase(_byId);
+
+#if UNITY_EDITOR
+        internal IEnumerable<int> Ids => _byId.Keys;
+
+        internal void AdoptValidatedPlayback(VfxDatabase candidate) => _byId = candidate._byId;
+#endif
 
         public bool TryGetPolicy(int id, out PresentationEffectPolicy policy)
         {

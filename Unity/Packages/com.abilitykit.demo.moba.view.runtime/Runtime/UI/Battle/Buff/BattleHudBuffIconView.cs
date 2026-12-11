@@ -31,6 +31,7 @@ namespace AbilityKit.Game.Flow.Battle.Hud
 
         public int TemplateId => _templateId;
         public string InstanceKey { get; private set; }
+        internal int TargetActorId { get; private set; }
         public int BuffId { get; private set; }
         public bool IsActive => !string.IsNullOrEmpty(InstanceKey);
 
@@ -73,6 +74,7 @@ namespace AbilityKit.Game.Flow.Battle.Hud
             BuffId = 0;
             _templateId = 0;
             InstanceKey = null;
+            TargetActorId = 0;
             _stackCount = 0;
             _maxStackCount = 0;
             _totalSeconds = 0f;
@@ -89,6 +91,7 @@ namespace AbilityKit.Game.Flow.Battle.Hud
         public void Apply(in PresentationCueData entry, float totalSecondsHint)
         {
             InstanceKey = entry.InstanceKey;
+            TargetActorId = entry.TargetActorId;
             _templateId = entry.TemplateId;
             BuffId = ResolveBuffIdFromCueKind(entry.CueKind);
             _isTag = BattleHudStatusCueFilter.IsTagCue(in entry);

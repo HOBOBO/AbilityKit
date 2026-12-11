@@ -24,17 +24,29 @@ namespace AbilityKit.Triggering.Runtime.Plan
         private readonly PlannedTriggerActionExecutor<TArgs, TCtx> _actionExecutor;
         private object _scheduleOwner;
 
+        /// <summary>
+        /// 返回计划的可选触发器级表现通知对象。
+        /// </summary>
         /// <inheritdoc />
         public ITriggerCue Cue => _plan.Cue;
 
+        /// <summary>
+        /// 返回用于注册诊断、执行控制和调度分组的计划标识。
+        /// </summary>
         /// <inheritdoc />
         public int TriggerId => _plan.TriggerId;
 
+        /// <summary>
+        /// 创建执行扁平动作列表的触发器；不在构造时执行计划或注册事件。
+        /// </summary>
         public PlannedTrigger(in TriggerPlan<TArgs> plan)
             : this(in plan, null)
         {
         }
 
+        /// <summary>
+        /// 可选地指定执行根；非空时执行根取代扁平列表，不是在列表前后追加动作。
+        /// </summary>
         public PlannedTrigger(in TriggerPlan<TArgs> plan, ExecutionRootDelegate executionRoot)
         {
             _plan = plan;
@@ -50,6 +62,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
         private float _lastExecutionTimeMs;
         private bool _hasLastExecutionTime;
 
+        /// <summary>
+        /// 只评估计划条件；冷却、执行次数和动作分支由执行入口处理。
+        /// </summary>
         public bool Evaluate(in TArgs args, in ExecCtx<TCtx> ctx)
         {
             return PlannedTriggerPredicateEvaluator<TArgs, TCtx>.Evaluate(in _plan, in args, in ctx);
@@ -92,6 +107,10 @@ namespace AbilityKit.Triggering.Runtime.Plan
 
         private void ExecuteRoot(in TArgs args, in ExecCtx<TCtx> ctx)
         {
+            /*
+             * 执行根一旦进入，即使抛出异常也消耗一次执行资格；
+             * 仅正常返回才应用自动中断，并且不以根返回的状态对此分流。
+             */
             var control = ctx.Control ?? new ExecutionControl();
             try
             {
@@ -137,6 +156,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
 
         private void ExecuteMixedActions(in TArgs args, in ExecCtx<TCtx> ctx, ActionCallPlan[] actions)
         {
+            /*
+             * 使用触发器实例的稳定令牌区分同一计划 ID 的多次注册；分组不可用时，在执行任何动作前失败。
+             */
             var group = ctx.FlatActionScheduler.BindPlan(_plan.TriggerId, _scheduleOwner ??= new object(), actions);
             if (group == null)
                 throw new InvalidOperationException($"TriggerId={_plan.TriggerId} 的扁平动作调度实现没有返回登记分组。");

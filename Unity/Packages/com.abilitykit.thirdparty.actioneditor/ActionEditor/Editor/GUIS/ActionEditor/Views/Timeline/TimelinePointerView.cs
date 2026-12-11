@@ -1,31 +1,13 @@
-﻿using NBC.ActionEditor.Events;
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEngine;
 
 namespace NBC.ActionEditor
 {
-    enum PointerDragType
-    {
-        None,
-        Play,
-        StartRange,
-        EndRange
-    }
-
-    public class TimelinePointerView : ViewBase, IPointerClickHandler,
-        IPointerDragHandler, IDragBeginHandler, IDragEndHandler
+    public class TimelinePointerView : ViewBase
     {
         public Asset asset => App.AssetData;
 
-        private Rect _playPointerHandler;
-        private Rect _pointerTextRect;
-
-        private PointerDragType _dragType = PointerDragType.None;
-
-        protected override void OnInit()
-        {
-            base.OnInit();
-        }
+        private static readonly int ScrubControlHint = "ActionEditor.TimelineScrub".GetHashCode();
 
 
         public override void OnDraw()
@@ -34,7 +16,6 @@ namespace NBC.ActionEditor
 
             DrawTimeStep();
             DrawPointer();
-            CheckDrag();
         }
 
         #region Time Step
@@ -113,10 +94,9 @@ namespace NBC.ActionEditor
             if (App.IsPlay)
             {
                 var playX = asset.TimeToPos(AssetPlayer.Inst.CurrentTime, width);
-                _playPointerHandler = new Rect(playX - 5, Position.y, 11, height);
-                _pointerTextRect = new Rect(Position.x, Position.y, width, height);
+                var handle = new Rect(playX - 5, Position.y, 11, height);
 
-                GUI.DrawTexture(_playPointerHandler, Styles.TimelineTimeCursorIcon);
+                GUI.DrawTexture(handle, Styles.TimelineTimeCursorIcon);
                 GUI.DrawTexture(new Rect(playX, Position.y, 1, Position.height), Styles.WhiteTexture);
             }
             
@@ -212,54 +192,32 @@ namespace NBC.ActionEditor
 
         #region Drag
 
-        private void CheckDrag()
+        internal void HandleScrub(Rect ruler)
         {
-            asset.PosToTime(0, App.Width);
-        }
-
-        public void OnPointerClick(PointerEventData eventData)
-        {
-            if (_pointerTextRect.Contains(eventData.MousePosition))
+            var control = GUIUtility.GetControlID(ScrubControlHint, FocusType.Passive, ruler);
+            var input = Event.current;
+            switch (input.GetTypeForControl(control))
             {
-                ChangeCurrentTime(eventData.MousePosition);
+                case EventType.MouseDown when input.button == 0 && GUIUtility.hotControl == 0 && ruler.Contains(input.mousePosition):
+                    GUIUtility.hotControl = control;
+                    break;
+                case EventType.MouseDrag when GUIUtility.hotControl == control:
+                    break;
+                case EventType.MouseUp when input.button == 0 && GUIUtility.hotControl == control:
+                    GUIUtility.hotControl = 0;
+                    break;
+                default:
+                    return;
             }
-        }
 
-        public void OnDragBegin(PointerEventData eventData)
-        {
-            if (_playPointerHandler.Contains(eventData.MousePosition))
+            if (ruler.width > 0)
             {
-                Debug.Log("拖动当前播放指针");
-                _dragType = PointerDragType.Play;
+                var time = asset.PosToTime(input.mousePosition.x - ruler.x, ruler.width);
+                if (Prefs.timeStepMode == Prefs.TimeStepMode.Frames)
+                    time = Mathf.Round(time * Prefs.FrameRate) / Prefs.FrameRate;
+                App.Seek(time);
             }
-            else
-            {
-                _dragType = PointerDragType.None;
-            }
-        }
-
-        public void OnDragEnd(PointerEventData eventData)
-        {
-            _dragType = PointerDragType.None;
-        }
-
-        public void OnPointerDrag(PointerEventData eventData)
-        {
-            if (_dragType == PointerDragType.Play)
-            {
-                ChangeCurrentTime(eventData.MousePosition);
-            }
-        }
-
-        private void ChangeCurrentTime(Vector2 mousePosition)
-        {
-            var time = asset.PosToTime(mousePosition.x, App.Width);
-            AssetPlayer.Inst.CurrentTime = asset.SnapTime(time);
-            AssetPlayer.Inst.CurrentTime =
-                Mathf.Clamp(AssetPlayer.Inst.CurrentTime, 0 + float.Epsilon, asset.Length - float.Epsilon);
-            App.Play();
-            App.Pause();
-            Window.Repaint();
+            input.Use();
         }
 
         #endregion

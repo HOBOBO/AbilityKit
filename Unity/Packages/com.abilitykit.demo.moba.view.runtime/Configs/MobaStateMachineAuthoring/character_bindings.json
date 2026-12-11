@@ -387,6 +387,48 @@
         "Path": "life/alive/action/casting",
         "CastContext": "Current"
       }
+    ],
+    "Casts": [
+      {
+        "SkillId": 30030201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30030301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30030401,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30030501,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30040201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30040301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30040401,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30040501,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      }
     ]
   },
   {
@@ -467,6 +509,23 @@
       {
         "Path": "life/alive/action/casting",
         "CastContext": "Current"
+      }
+    ],
+    "Casts": [
+      {
+        "SkillId": 30050401,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30050201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30050501,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
       }
     ]
   },
@@ -603,6 +662,28 @@
       {
         "Path": "life/alive/action/casting",
         "CastContext": "Current"
+      }
+    ],
+    "Casts": [
+      {
+        "SkillId": 30070201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30070301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30070401,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30070501,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
       }
     ]
   }

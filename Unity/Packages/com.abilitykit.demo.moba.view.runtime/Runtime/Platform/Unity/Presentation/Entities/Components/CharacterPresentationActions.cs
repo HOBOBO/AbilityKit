@@ -300,7 +300,10 @@ namespace AbilityKit.Game.Battle.Component
             return false;
         }
 
-        internal bool TryGet(string path, int skillId, out CharacterPresentationAction action)
+        /// <summary>
+        /// 按状态及技能解析当前角色的动作映射，并返回独立的动作副本，不开始播放。
+        /// </summary>
+        public bool TryGet(string path, int skillId, out CharacterPresentationAction action)
         {
             if (!_states.TryGetValue(path ?? string.Empty, out var root))
             {

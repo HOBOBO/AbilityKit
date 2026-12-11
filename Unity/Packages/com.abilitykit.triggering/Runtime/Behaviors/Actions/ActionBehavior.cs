@@ -23,8 +23,14 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Actions
         private readonly IValueResolver _valueResolver;
         private readonly IActionRegistry _actionRegistry;
 
+        /// <summary>
+        /// 单动作行为没有独立的触发计划配置，返回空引用。
+        /// </summary>
         public ITriggerPlanConfig Config => null;
 
+        /// <summary>
+        /// 保存单个动作的调用配置及查找、求值依赖。
+        /// </summary>
         public ActionBehavior(
             IActionCallConfig actionConfig,
             IValueResolver valueResolver,
@@ -35,8 +41,14 @@ namespace AbilityKit.Triggering.Runtime.Behavior.Actions
             _actionRegistry = actionRegistry;
         }
 
+        /// <summary>
+        /// 按当前行为上下文判断是否满足执行条件，不运行计划动作。
+        /// </summary>
         public bool Evaluate(IBehaviorContext context) => true;
 
+        /// <summary>
+        /// 使用当前上下文执行行为，并以返回值报告结果。
+        /// </summary>
         public BehaviorExecutionResult Execute(IBehaviorContext context)
         {
             if (_actionConfig == null || _actionRegistry == null)

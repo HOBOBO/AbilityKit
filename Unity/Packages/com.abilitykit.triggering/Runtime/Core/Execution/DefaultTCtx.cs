@@ -19,10 +19,16 @@ namespace AbilityKit.Triggering.Runtime
     /// </summary>
     public sealed class DefaultContextSource : ITriggerContextSource<DefaultTCtx>
     {
+        /// <summary>
+        /// 复用无外部依赖的默认上下文来源。
+        /// </summary>
         public static DefaultContextSource Instance { get; } = new DefaultContextSource();
 
         private DefaultContextSource() { }
 
+        /// <summary>
+        /// 返回默认占位上下文，不进行业务实体查找。
+        /// </summary>
         public DefaultTCtx GetContext() => default;
     }
 }

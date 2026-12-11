@@ -27,6 +27,21 @@ namespace AbilityKit.Ability.Explain.Editor
 
         private Button _selectedNodeButton;
         private Label _selectedEntityLabel;
+        private readonly Dictionary<ExplainNode, OverviewCard> _overviewCards = new();
+        private OverviewCard _overviewSelection;
+        private Foldout _overviewTechnical;
+        private static readonly Color FlowRail = new(0.53f, 0.61f, 0.68f, 0.46f);
+        private static readonly Color FlowActive = new(0.23f, 0.58f, 0.92f, 0.9f);
+
+        private sealed class OverviewCard
+        {
+            internal OverviewCard Parent;
+            internal VisualElement Connector;
+            internal VisualElement Body;
+            internal Button Button;
+            internal Foldout Branches;
+            internal Label Evidence;
+        }
 
         public ExplainRelationRenderer(ScrollView view, Action<ExplainNode> onDetailsSelected, Action<PipelineItemKey> onEntityInvoked)
         {
@@ -39,6 +54,7 @@ namespace AbilityKit.Ability.Explain.Editor
 
         public void Clear()
         {
+            ResetOverview();
             _graph = null;
             _overlay = null;
             _forest = null;
@@ -64,6 +80,7 @@ namespace AbilityKit.Ability.Explain.Editor
 
             if (_forest != forest) _showAllDependencies = false;
             _forest = forest;
+            ResetOverview();
             _view.Clear();
             _graph = null;
             _overlay = null;
@@ -84,7 +101,7 @@ namespace AbilityKit.Ability.Explain.Editor
                 _view.Add(tabs);
                 if (!_showAllDependencies)
                 {
-                    RenderOverview(tree.RelationOverview, tree.RelationObjects);
+                    RenderOverview(tree.RelationOverview, tree.RelationObjects, tree.RelationSynopsis, tree.RelationHighlights);
                     return;
                 }
 
@@ -151,54 +168,132 @@ namespace AbilityKit.Ability.Explain.Editor
             root.RegisterCallback<GeometryChangedEvent>(_ => _overlay?.MarkDirtyRepaint());
         }
 
-        private void RenderOverview(ExplainNode overview, IReadOnlyList<ExplainRelationObject> objects)
+        private void RenderOverview(ExplainNode overview, IReadOnlyList<ExplainRelationObject> objects, string synopsis,
+            IReadOnlyList<ExplainRelationHighlight> highlights)
         {
-            var stepButtons = new Dictionary<string, (ExplainNode Node, Button Button)>();
+            var stepsById = new Dictionary<string, ExplainNode>();
             var objectButtons = new Dictionary<ExplainRelationObject, Button>();
             var displayedObjects = objects?.Where(item => item?.Details != null).ToArray() ?? Array.Empty<ExplainRelationObject>();
             var objectsByStep = displayedObjects.SelectMany(item => (item.Uses ?? Enumerable.Empty<ExplainRelationObjectUse>())
                     .Where(use => !string.IsNullOrEmpty(use?.StepNodeId) && !use.IsCallback).Select(use => (use.StepNodeId, Object: item)))
                 .ToLookup(link => link.StepNodeId, link => link.Object);
 
-            var hint = new Label("从上往下读；缩进表示条件或回调归属。选中卡片可查看说明和编辑入口。");
+            var readable = highlights?.Count > 0;
+            Foldout technical = null;
+            var hint = new Label(readable ? "先看技能怎样生效，再点「查看依据」排查。以下来自已发布配置，不是实战观测。"
+                : "连线表示配置归属，不代表执行顺序。点选步骤，可展开其分支并在右侧对照规则和观测。");
             AbilityExplainStyles.ApplyDetailsSummary(hint);
             _view.Add(hint);
-            RenderCard(overview, 0);
-            _onDetailsSelected?.Invoke(overview);
+            var map = new VisualElement { name = "explain-gameplay-map", style = { marginLeft = 8, marginRight = 8 } };
+            if (readable)
+            {
+                var title = new Label(overview.Title);
+                AbilityExplainStyles.ApplyDetailsTitle(title);
+                _view.Add(title);
+                if (!string.IsNullOrEmpty(synopsis))
+                {
+                    var summary = new Label(synopsis) { name = "explain-flow-synopsis" };
+                    AbilityExplainStyles.ApplyDetailsSummary(summary);
+                    _view.Add(summary);
+                }
+                var list = new VisualElement { name = "explain-gameplay-highlights", style = { marginLeft = 8, marginRight = 8 } };
+                _view.Add(list);
+                foreach (var item in highlights)
+                {
+                    var row = new VisualElement { style = { marginBottom = 6, paddingLeft = 8, paddingRight = 8, paddingTop = 5,
+                        backgroundColor = new Color(0.39f, 0.52f, 0.66f, 0.16f) } };
+                    var heading = new Label(item.Heading);
+                    AbilityExplainStyles.ApplyTreeHeader(heading);
+                    row.Add(heading);
+                    var description = new Label(item.Description);
+                    AbilityExplainStyles.ApplyDetailsSummary(description);
+                    row.Add(description);
+                    if (!string.IsNullOrEmpty(item.StepNodeId))
+                        row.Add(new Button(() => { if (stepsById.TryGetValue(item.StepNodeId, out var target)) RevealStep(target); })
+                            { name = "explain-highlight-evidence", text = "查看依据", tooltip = "展开此步骤，在右栏查看规则和用例证据" });
+                    list.Add(row);
+                }
+                technical = new Foldout { name = "explain-gameplay-technical", text = "完整配置路径与分支", value = false };
+                _overviewTechnical = technical;
+                technical.Add(map);
+                _view.Add(technical);
+            }
+            else _view.Add(map);
+            RenderCard(overview, map, null, 0);
+            SelectStep(overview);
             RenderObjects();
+
+            void RevealStep(ExplainNode step)
+            {
+                if (technical != null) technical.value = true;
+                SelectStep(step, scroll: true);
+            }
 
             void Select(ExplainNode node, Button button, bool scroll = false)
             {
+                ClearOverviewSelection();
                 SetSelectedNodeButton(button);
                 _onDetailsSelected?.Invoke(node);
                 if (scroll) _view.ScrollTo(button);
             }
 
-            void RenderCard(ExplainNode node, int depth)
+            void RenderCard(ExplainNode node, VisualElement parent, OverviewCard parentCard, int depth)
             {
-                var card = new Button { text = (depth > 1 ? "↳  " : "") + node.Title };
-                card.clicked += () => Select(node, card);
-                card.style.marginLeft = 8 + Mathf.Min(depth, 5) * 16;
-                card.style.marginRight = 8;
-                card.style.marginBottom = 4;
-                card.style.minHeight = 28;
-                card.style.whiteSpace = WhiteSpace.Normal;
-                card.style.unityTextAlign = TextAnchor.MiddleLeft;
-                if (node.HasChildren) card.style.unityFontStyleAndWeight = FontStyle.Bold;
-                _view.Add(card);
-                if (!string.IsNullOrEmpty(node.NodeId)) stepButtons[node.NodeId] = (node, card);
-                if (depth == 0) SetSelectedNodeButton(card);
+                var entry = new OverviewCard { Parent = parentCard };
+                _overviewCards[node] = entry;
+                if (!string.IsNullOrEmpty(node.NodeId)) stepsById[node.NodeId] = node;
+                var row = new VisualElement { style = { flexDirection = FlexDirection.Row, marginBottom = 4 } };
+                parent.Add(row);
+                if (parentCard != null)
+                {
+                    entry.Connector = new VisualElement { name = "explain-flow-connector", pickingMode = PickingMode.Ignore,
+                        style = { width = depth <= 5 ? 13 : 6, height = 2, marginTop = 20, backgroundColor = FlowRail } };
+                    row.Add(entry.Connector);
+                }
+                var body = entry.Body = new VisualElement { name = "explain-flow-card", userData = node, style =
+                    { flexGrow = 1, flexShrink = 1, minWidth = 0, paddingLeft = 4, paddingRight = 4, paddingBottom = 3,
+                        borderLeftWidth = 2, borderLeftColor = Color.clear, backgroundColor = new Color(0.39f, 0.52f, 0.66f, 0.12f) } };
+                row.Add(body);
+                var role = depth == 0 ? "玩法总览" : node.RelationEdgeLabel;
+                if (!string.IsNullOrEmpty(role))
+                    body.Add(new Label(role) { name = "explain-flow-role", style = { marginLeft = 5, marginTop = 3,
+                        fontSize = 11, unityFontStyleAndWeight = FontStyle.Bold } });
+                entry.Button = new Button(() => SelectStep(node)) { text = node.Title, name = "explain-flow-step", style =
+                    { minHeight = 24, marginTop = 0, whiteSpace = WhiteSpace.Normal, unityTextAlign = TextAnchor.MiddleLeft,
+                        unityFontStyleAndWeight = node.HasChildren ? FontStyle.Bold : FontStyle.Normal } };
+                body.Add(entry.Button);
+                if (depth == 0 && !readable && !string.IsNullOrEmpty(synopsis))
+                {
+                    var summary = new Label(synopsis) { name = "explain-flow-synopsis" };
+                    AbilityExplainStyles.ApplyDetailsSummary(summary);
+                    body.Add(summary);
+                }
+                entry.Evidence = new Label { name = "explain-flow-evidence", tooltip = "这是已定位的观测帧，不表示规则通过或回调已执行。", style =
+                    { display = DisplayStyle.None, marginLeft = 5, marginBottom = 3, whiteSpace = WhiteSpace.Normal,
+                        unityFontStyleAndWeight = FontStyle.Bold } };
+                body.Add(entry.Evidence);
                 foreach (var related in objectsByStep[node.NodeId].Distinct())
                 {
                     var link = new Button(() =>
                     {
                         if (objectButtons.TryGetValue(related, out var button)) Select(related.Details, button, true);
                     }) { text = $"↓  {related.Category} · {related.Details.Title}", tooltip = "定位下方对象及其编辑入口" };
-                    StyleLink(link, 18 + Mathf.Min(depth, 5) * 16);
-                    _view.Add(link);
+                    StyleLink(link, 4);
+                    body.Add(link);
                 }
-                if (node.Children == null) return;
-                foreach (var child in node.Children) RenderCard(child, depth + 1);
+                if (!node.HasChildren) return;
+                var children = new VisualElement { name = "explain-flow-branches", style = { marginLeft = depth <= 4 ? 6 : 2,
+                    marginBottom = 4, borderLeftWidth = 1, borderLeftColor = FlowRail } };
+                if (depth == 0) parent.Add(children);
+                else
+                {
+                    var fold = entry.Branches = new Foldout { name = "explain-flow-fold", text = $"后续步骤（{node.Children.Count}）", value = depth < 4 };
+                    fold.style.marginLeft = depth <= 4 ? 8 : 2;
+                    fold.contentContainer.style.marginLeft = 0;
+                    fold.Add(children);
+                    parent.Add(fold);
+                }
+                foreach (var child in node.Children) RenderCard(child, children, entry, depth + 1);
             }
 
             void RenderObjects()
@@ -221,7 +316,7 @@ namespace AbilityKit.Ability.Explain.Editor
                     foreach (var related in group)
                     {
                         var uses = (related.Uses ?? Enumerable.Empty<ExplainRelationObjectUse>())
-                            .Where(use => use?.StepNodeId != null && stepButtons.ContainsKey(use.StepNodeId)).ToArray();
+                            .Where(use => use?.StepNodeId != null && stepsById.ContainsKey(use.StepNodeId)).ToArray();
                         var card = new Button { text = related.Details.Title };
                         card.clicked += () => Select(related.Details, card);
                         card.style.minHeight = 26;
@@ -230,7 +325,7 @@ namespace AbilityKit.Ability.Explain.Editor
                         _view.Add(card);
 
                         if (uses.Length == 0) continue;
-                        var purposes = uses.Where(use => !use.IsCallback).Select(use => stepButtons[use.StepNodeId].Node.Title).Distinct().ToArray();
+                        var purposes = uses.Where(use => !use.IsCallback).Select(use => stepsById[use.StepNodeId].Title).Distinct().ToArray();
                         if (purposes.Length > 0)
                         {
                             var purpose = new Label("用途：" + string.Join("、", purposes));
@@ -243,8 +338,8 @@ namespace AbilityKit.Ability.Explain.Editor
                         sources.style.marginBottom = 4;
                         foreach (var use in uses)
                         {
-                            var step = stepButtons[use.StepNodeId];
-                            var link = new Button(() => Select(step.Node, step.Button, true)) { text = "↑  " + use.Label };
+                            var step = stepsById[use.StepNodeId];
+                            var link = new Button(() => RevealStep(step)) { text = "↑  " + use.Label };
                             StyleLink(link, 0);
                             sources.Add(link);
                         }
@@ -263,6 +358,83 @@ namespace AbilityKit.Ability.Explain.Editor
                 button.style.whiteSpace = WhiteSpace.Normal;
                 button.style.unityTextAlign = TextAnchor.MiddleLeft;
             }
+        }
+
+        private void ResetOverview()
+        {
+            _overviewTechnical = null;
+            _overviewSelection = null;
+            _overviewCards.Clear();
+        }
+
+        private void SelectStep(ExplainNode node, bool scroll = false)
+        {
+            if (!_overviewCards.TryGetValue(node, out var entry)) return;
+            ClearOverviewSelection();
+            _overviewSelection = entry;
+            for (var ancestor = entry; ancestor != null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.Branches != null) ancestor.Branches.value = true;
+                if (ancestor.Connector != null) ancestor.Connector.style.backgroundColor = FlowActive;
+            }
+            entry.Body.style.borderLeftColor = FlowActive;
+            SetSelectedNodeButton(entry.Button);
+            _onDetailsSelected?.Invoke(node);
+            if (scroll) _view.schedule.Execute(() => { if (_overviewSelection == entry) _view.ScrollTo(entry.Button); });
+        }
+
+        private void ClearOverviewSelection()
+        {
+            if (_overviewSelection == null) return;
+            _overviewSelection.Evidence.style.display = DisplayStyle.None;
+            _overviewSelection.Body.style.borderLeftColor = Color.clear;
+            for (var ancestor = _overviewSelection; ancestor != null; ancestor = ancestor.Parent)
+                if (ancestor.Connector != null) ancestor.Connector.style.backgroundColor = FlowRail;
+            _overviewSelection = null;
+        }
+
+        internal bool RestoreOverviewSelection(ExplainNode node)
+        {
+            if (!_overviewCards.ContainsKey(node)) return false;
+            if (_overviewCards[node].Parent != null && _overviewTechnical != null) _overviewTechnical.value = true;
+            SelectStep(node);
+            return true;
+        }
+
+        internal ExplainNode FindReturnAnchor(string anchor)
+        {
+            if (string.IsNullOrEmpty(anchor)) return null;
+            var matches = _overviewCards.Keys.Where(node => node.ReturnAnchor == anchor).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
+
+        internal bool HasOverview => _overviewCards.Count > 0;
+
+        internal void SelectOverviewHome()
+        {
+            var home = _overviewCards.FirstOrDefault(card => card.Value.Parent == null).Key;
+            if (home != null) SelectStep(home);
+        }
+
+        internal void RenderReadingOverview(ExplainForest forest)
+        {
+            _showAllDependencies = false;
+            Render(forest);
+        }
+
+        internal void SetOverviewEvidence(ExplainNode node, int? frame)
+        {
+            if (node == null || !_overviewCards.TryGetValue(node, out var entry) || entry != _overviewSelection || entry.Parent == null) return;
+            entry.Evidence.text = frame.HasValue ? $"已定位观测 · 第 {frame} 帧" : string.Empty;
+            entry.Evidence.style.display = frame.HasValue ? DisplayStyle.Flex : DisplayStyle.None;
+            entry.Body.style.borderLeftColor = frame.HasValue ? new Color(0.93f, 0.66f, 0.26f) : FlowActive;
+            if (!frame.HasValue) return;
+            for (var ancestor = entry.Parent; ancestor != null; ancestor = ancestor.Parent)
+                if (ancestor.Branches != null) ancestor.Branches.value = true;
+            _view.schedule.Execute(() =>
+            {
+                if (_overviewSelection == entry && entry.Evidence.style.display.value == DisplayStyle.Flex) _view.ScrollTo(entry.Button);
+            });
         }
 
         private void RenderNodes(VisualElement parent, ExplainRelationGraph graph)

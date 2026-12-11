@@ -5,6 +5,7 @@
 - 查门禁：`./tools/run_test_gate.ps1 -List`。职责、步骤和策略以 [test-gates.json](test-gates.json) 为准；正式验收通过 runner 执行，[局部调试或直接运行步骤不等于门禁通过](../Docs/AbilityKit测试门禁与批量回归规范.md#门禁与手工入口)。
 - 查产物：见 [测试门禁与批量回归规范](../Docs/AbilityKit测试门禁与批量回归规范.md)。本地测试报告统一放 `local/Logs/`。
 - 查 Unity 编辑器工具：全局导航从 `Window/AbilityKit/工具中心` 进入；新增和整理菜单、上下文操作、批处理前先读[编辑器工具准入规范](../Docs/design/13-FrameworkCore/09-EditorPlatformConvergence.md#52-编辑器工具准入规范)。
+- 验证已打开的 Unity 编辑器窗口：使用项目自带的 Unity CLI Loop。打开目标实例后，用 `npx --yes --package=uloop-cli@2.2.0 -- uloop list --project-path <Unity 工程路径>` 检查连接；多实例时始终传入目标工程路径。仅用于本地编辑器操作，不替代测试门禁。
 - 查框架设计：从 [设计文档总索引](../Docs/design/00-index.md) 进入，不在工具索引维护架构副本。
 - 查仓库结构：`python -X utf8 tools/check_repo_structure.py --strict`，检查共享文档与计划、包总索引及包维护指引的 UTF-8、本地链接，并报告散落产物（Python 3.10+、Git，不运行测试、不移动文件）。文档分工与模板见[文档体系与维护规范](../Docs/design/10-EngineeringQuality/20-DocumentationSystemStandard.md)。
 - 提交前查本地文件：`python -X utf8 tools/check_repo_structure.py --strict --staged-outputs`，检查新增或修改的暂存运行产物，以及误暂存的 `local/tools/` 文件。运行结果不入库；有消费者的基线放在对应的 `Fixtures/` 或 `TestData/`，保留更新方式。此命令不安装 hook 或接入 CI。
@@ -66,7 +67,7 @@
 | [`run_moba_multiprocess_smoke.ps1`](../Server/Orleans/tools/run_moba_multiprocess_smoke.ps1) | 独立 Orleans 服务器与真实 TCP 客户端预测回滚验收，支持运行中双向延迟/抖动调参；参数与覆盖边界见 [Orleans 使用说明](../Server/Orleans/README.md#MOBA-真实连接预测回滚与网络调参) |
 | [`run_moba_training_rollout.py`](run_moba_training_rollout.py) | 纯 .NET MOBA 1v1 的 Python 采样，见下方训练管道 |
 | [`train_moba_policy.py`](train_moba_policy.py) | 训练轻量策略选择器，并在留出对局对照随机和脚本策略 |
-| [`run_moba_unity_headless_multiplayer.ps1`](run_moba_unity_headless_multiplayer.ps1) | MOBA Unity 无头双实例冒烟，不替代 `moba-smoke` / `moba-multiprocess` 的服务端验证 |
+| [`run_moba_unity_headless_multiplayer.ps1`](run_moba_unity_headless_multiplayer.ps1) | MOBA 独立 Unity 双实例；`-StateSyncPrediction` 接本地服务器、有限配方及网络热调文件，图形 batchmode 验证主视图/HUD；不替代完整门禁，参数见脚本帮助 |
 | [`run_moba_skill_analysis.ps1`](run_moba_skill_analysis.ps1) | MOBA 技能分析报告 |
 | [`validate_moba_codegen_ownership.ps1`](validate_moba_codegen_ownership.ps1) | MOBA 代码生成归属校验 |
 | [`validate_moba_hero_manifest.ps1`](validate_moba_hero_manifest.ps1) | MOBA 英雄清单校验 |

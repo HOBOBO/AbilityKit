@@ -23,24 +23,41 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public sealed class CycleDetectorValidator<TCtx> : ITriggerValidator<TCtx>
     {
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "循环依赖检测";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => 0;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => true;
 
         private readonly int _maxRecursionDepth;
         private readonly IActionEventMapper _eventMapper;
 
+        /// <summary>
+        /// 按构造选项设置触发依赖环的检查规则。
+        /// </summary>
         public CycleDetectorValidator(int maxRecursionDepth = 5, IActionEventMapper eventMapper = null)
         {
             _maxRecursionDepth = maxRecursionDepth;
             _eventMapper = eventMapper;
         }
 
+        /// <summary>
+        /// 检查计划之间可见的触发依赖路径是否形成环。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var result = new ValidationResult();
 
-            // 构建事件到计划的映射
+            /*
+             * 构建事件到计划的映射
+             */
             var eventToPlans = new Dictionary<string, List<TriggerPlanEntry<TCtx>>>();
             foreach (var entry in database.Plans)
             {
@@ -53,7 +70,9 @@ namespace AbilityKit.Triggering.Validation
                 list.Add(entry);
             }
 
-            // 使用 DFS 检测循环
+            /*
+             * 使用 DFS 检测循环
+             */
             var visited = new HashSet<string>();
             var recursionStack = new Stack<string>();
             var recursionPath = new List<string>();
@@ -143,17 +162,32 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public sealed class SelfTriggerValidator<TCtx> : ITriggerValidator<TCtx>
     {
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "自触发检测";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => 0;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => true;
 
         private readonly IActionEventMapper _eventMapper;
 
+        /// <summary>
+        /// 保存用于识别规则直接触发自身的校验选项。
+        /// </summary>
         public SelfTriggerValidator(IActionEventMapper eventMapper = null)
         {
             _eventMapper = eventMapper;
         }
 
+        /// <summary>
+        /// 检测可从提供的计划依赖判断的直接自触发。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var result = new ValidationResult();
@@ -205,15 +239,29 @@ namespace AbilityKit.Triggering.Validation
     /// </summary>
     public sealed class CrossScopeCycleValidator<TCtx> : ITriggerValidator<TCtx>
     {
+        /// <summary>
+        /// 该校验器在汇总诊断中的名称。
+        /// </summary>
         public string Name => "跨作用域循环检测";
+        /// <summary>
+        /// 校验组合器的排序键，不影响规则的运行时调度优先级。
+        /// </summary>
         public int Priority => 0;
+        /// <summary>
+        /// 由校验组合器用于决定能否在该校验失败后继续校验。
+        /// </summary>
         public bool IsCritical => true;
 
+        /// <summary>
+        /// 检查触发依赖关系中跨作用域的循环。
+        /// </summary>
         public ValidationResult Validate(in TriggerPlanDatabase<TCtx> database, in ValidationContext<TCtx> context)
         {
             var result = new ValidationResult();
 
-            // 按作用域分组
+            /*
+             * 按作用域分组
+             */
             var scopeToPlans = new Dictionary<string, List<TriggerPlanEntry<TCtx>>>();
             foreach (var entry in database.Plans)
             {
@@ -226,7 +274,9 @@ namespace AbilityKit.Triggering.Validation
                 list.Add(entry);
             }
 
-            // 检测作用域间的循环
+            /*
+             * 检测作用域间的循环
+             */
             var visited = new HashSet<string>();
 
             foreach (var scope in scopeToPlans.Keys)
@@ -249,14 +299,18 @@ namespace AbilityKit.Triggering.Validation
 
             visited.Add(currentScope);
 
-            // 检查当前作用域内的触发器是否会触发其他作用域的事件
+            /*
+             * 检查当前作用域内的触发器是否会触发其他作用域的事件
+             */
             if (scopeToPlans.TryGetValue(currentScope, out var plans))
             {
                 foreach (var plan in plans)
                 {
                     var eventKey = plan.EventKey.StringId ?? plan.EventKey.IntId.ToString();
 
-                    // 检查是否有其他作用域的触发器响应这个事件
+                    /*
+                     * 检查是否有其他作用域的触发器响应这个事件
+                     */
                     foreach (var otherScope in scopeToPlans.Keys)
                     {
                         if (otherScope == currentScope)

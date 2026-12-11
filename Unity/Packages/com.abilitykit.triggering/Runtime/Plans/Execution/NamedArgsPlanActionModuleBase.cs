@@ -7,10 +7,10 @@ using AbilityKit.Triggering.Runtime;
 
 namespace AbilityKit.Triggering.Runtime.Plan
 {
-    // ================================================================
-    // 具名参数 Action 执行使用的共享委托类型
-    // 同时供触发器运行时（PlannedTrigger）与业务包（PlanActionModule 实现）使用
-    // ================================================================
+    /*
+     * 具名参数 Action 执行使用的共享委托类型
+     * 同时供触发器运行时（PlannedTrigger）与业务包（PlanActionModule 实现）使用
+     */
 
     /// <summary>
     /// 无参数的具名 Action 委托
@@ -32,24 +32,41 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     public sealed class NamedArgsDict
     {
+        /// <summary>
+        /// 供无具名参数调用复用的空参数映射。
+        /// </summary>
         public static readonly NamedArgsDict Empty = new NamedArgsDict(new Dictionary<string, ActionArgValue>());
 
+        /// <summary>
+        /// 封装使用的原始字典引用，不是拷贝。
+        /// </summary>
         public readonly Dictionary<string, ActionArgValue> InnerDict;
 
+        /// <summary>
+        /// 包装已准备好的参数映射供委托读取。
+        /// </summary>
         public NamedArgsDict(Dictionary<string, ActionArgValue> inner)
         {
             InnerDict = inner ?? new Dictionary<string, ActionArgValue>();
         }
 
+        /// <summary>
+        /// 当前具名参数的数量，不等同于位置参数元数。
+        /// </summary>
         public int Count => InnerDict.Count;
+        /// <summary>
+        /// 遍历内部具名映射，不承诺排序。
+        /// </summary>
         public Dictionary<string, ActionArgValue>.Enumerator GetEnumerator() => InnerDict.GetEnumerator();
+        /// <summary>
+        /// 按名称获取实参，缺失时返回 false。
+        /// </summary>
         public bool TryGetValue(string key, out ActionArgValue value) => InnerDict.TryGetValue(key, out value);
     }
 
-    // ================================================================
-    // 业务包实现使用的基础类
-    // 注意：IPlanActionModule 定义在业务包中，而不是 Triggering 包中
-    // ================================================================
+    /*
+     * 业务包实现动作模块，Triggering 定义 IPlanActionModule 契约并负责执行时的参数解析。
+     */
 
     /// <summary>
     /// 基于具名参数 Schema 的 PlanAction Module 基类
@@ -80,20 +97,27 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// <param name="ctx">执行上下文</param>
         protected abstract void Execute(object triggerArgs, TActionArgs actionArgs, ExecCtx<TCtx> ctx);
 
+        /// <summary>
+        /// 把该模块声明的动作和参数解析器装配到指定注册入口。
+        /// </summary>
         public void Register(ActionRegistry actions, IWorldResolver services)
         {
             if (actions == null || ActionId.Value == 0)
                 return;
 
-            // 注册具名参数 Action 委托
-            // 同时注册 Arity=0/1/2 版本，PlannedTrigger 根据 ActionCallPlan.Arity 选择
-            // 注意：TTriggerArgs=object（来自 PlannedTrigger<object>），TActionArgs=object（Schema 在运行时解析）
-            // 因为 PlannedTrigger<object, TCtx> 中的 NamedAction 数组类型是 NamedAction2<object, object, TCtx>
+            /*
+             * 注册具名参数 Action 委托
+             * 同时注册 Arity=0/1/2 版本，PlannedTrigger 根据 ActionCallPlan.Arity 选择
+             * 注意：TTriggerArgs=object（来自 PlannedTrigger<object>），TActionArgs=object（Schema 在运行时解析）
+             * 因为 PlannedTrigger<object, TCtx> 中的 NamedAction 数组类型是 NamedAction2<object, object, TCtx>
+             */
             actions.Register<NamedAction0<object, object, TCtx>>(ActionId, CreateHandler0(), isDeterministic: true);
             actions.Register<NamedAction1<object, object, TCtx>>(ActionId, CreateHandler1(), isDeterministic: true);
             actions.Register<NamedAction2<object, object, TCtx>>(ActionId, CreateHandler2(), isDeterministic: true);
 
-            // 注册 Schema（供 PlannedTrigger 解析时使用）
+            /*
+             * 注册 Schema（供 PlannedTrigger 解析时使用）
+             */
             ActionSchemaRegistry.Register<TActionArgs, TCtx>(Schema);
         }
 

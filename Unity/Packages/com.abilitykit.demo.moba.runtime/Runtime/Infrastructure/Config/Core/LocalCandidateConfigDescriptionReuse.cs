@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using AbilityKit.Ability.Config;
 using AbilityKit.Demo.Moba.Config.BattleDemo;
+using AbilityKit.Demo.Moba.Share.Config;
 using Newtonsoft.Json;
 
 namespace AbilityKit.Demo.Moba.Config.Core
@@ -35,6 +36,8 @@ namespace AbilityKit.Demo.Moba.Config.Core
         internal int Hits { get; private set; }
         internal int Fallbacks { get; private set; }
         internal long LastVerificationTicks { get; private set; }
+        internal long LastDecodeTicks { get; private set; }
+        internal long LastLoadTicks { get; private set; }
         internal bool HasRetainedVersion => _version != null;
 
         /// <summary>
@@ -51,18 +54,25 @@ namespace AbilityKit.Demo.Moba.Config.Core
             _version = null;
         }
 
-        private void Load(MobaConfigDatabase database, ITextAssetLoader assets, IMobaConfigLoadProfile original)
+        /// <summary>
+        /// 将独立配置组交给当前装配者覆盖并提交。描述在业务覆盖前封存，
+        /// 不保留回调、配方 DTO 或数据库；资源变化和容量超限沿原路径处理。
+        /// </summary>
+        internal void Load(ITextAssetLoader assets, Action<IReadOnlyList<IConfigGroup>> load)
         {
+            if (assets == null) throw new ArgumentNullException(nameof(assets));
+            if (load == null) throw new ArgumentNullException(nameof(load));
             if (_loading)
             {
-                original.Load(database);
+                load(MobaLubanConfigGroups.Create(assets, Tables));
                 return;
             }
             Hits = Fallbacks = 0;
             LastVerificationTicks = 0;
+            LastDecodeTicks = LastLoadTicks = 0;
             if (_disposed)
             {
-                original.Load(database);
+                load(MobaLubanConfigGroups.Create(assets, Tables));
                 return;
             }
 
@@ -79,7 +89,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
                     catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException)
                     {
                         LastVerificationTicks = Stopwatch.GetTimestamp() - started;
-                        original.Load(database);
+                        load(MobaLubanConfigGroups.Create(assets, Tables));
                         return;
                     }
                     LastVerificationTicks = Stopwatch.GetTimestamp() - started;
@@ -93,7 +103,9 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 groups[index] = new ConfigGroup(group.Name, group.Loader,
                     new DescriptionDeserializer((MobaLubanBinaryGroupDeserializer)group.Deserializer, resources, this),
                     group.Tables.ToArray());
-                database.LoadFromGroups(groups);
+                var loadStarted = Stopwatch.GetTimestamp();
+                try { load(groups); }
+                finally { LastLoadTicks = Stopwatch.GetTimestamp() - loadStarted; }
                 if (!_disposed && resources.Retainable) _version = resources;
             }
             finally
@@ -107,17 +119,15 @@ namespace AbilityKit.Demo.Moba.Config.Core
         {
             private readonly LocalCandidateConfigDescriptionReuse _owner;
             private readonly ITextAssetLoader _assets;
-            private readonly LubanGroupsMobaConfigLoadProfile _original;
 
             internal CandidateProfile(LocalCandidateConfigDescriptionReuse owner, ITextAssetLoader assets)
             {
                 _owner = owner;
                 _assets = assets;
-                _original = new LubanGroupsMobaConfigLoadProfile(assets);
             }
 
-            public string Name => _original.Name;
-            public void Load(MobaConfigDatabase database) => _owner.Load(database, _assets, _original);
+            public string Name => "LubanGroups";
+            public void Load(MobaConfigDatabase database) => _owner.Load(_assets, database.LoadFromGroups);
             public void Load(MobaConfigDatabase database, IMobaConfigLoadPipeline pipeline) => Load(database);
         }
 
@@ -227,15 +237,23 @@ namespace AbilityKit.Demo.Moba.Config.Core
 
             public override Array DeserializeFromBytes(byte[] bytes, Type dtoType)
             {
+                var started = Stopwatch.GetTimestamp();
+                try { return ReadBytes(bytes, dtoType); }
+                finally { _owner.LastDecodeTicks += Stopwatch.GetTimestamp() - started; }
+            }
+
+            private Array ReadBytes(byte[] bytes, Type dtoType)
+            {
                 if (_resources.Retainable && _resources.Descriptions.TryGetValue(dtoType, out var description))
                 {
                     try
                     {
-                        var rows = _inner.CreateRows(description, dtoType);
+                        var rows = CreateRows(description, dtoType);
                         _owner.Hits++;
                         return rows;
                     }
-                    catch (JsonException)
+                    catch (Exception error) when (error is JsonException ||
+                        error is InvalidOperationException { InnerException: JsonException })
                     {
                         _resources.EvictDescription(dtoType, description);
                         _owner.Fallbacks++;
@@ -244,9 +262,31 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 }
                 if (!_resources.Retainable) return _inner.DeserializeFromBytes(bytes, dtoType);
                 description = _inner.DescribeTable(bytes, dtoType);
-                var freshRows = _inner.CreateRows(description, dtoType);
+                var freshRows = CreateRows(description, dtoType);
                 _resources.SaveDescription(dtoType, description);
                 return freshRows;
+            }
+
+            /// <summary>
+            /// 普通 DTO 直接从归一化文本读取独立数组，避免先建立整张 JToken 树
+            /// 再逐行重复创建序列化器。特殊字段仍走原 DTO 转换器；描述已展开
+            /// Modifier 引用，不再重复加载引用表。存在全局设置时完整保留原路径。
+            /// </summary>
+            private Array CreateRows(string description, Type type)
+            {
+                if (JsonConvert.DefaultSettings != null)
+                    return _inner.CreateRows(description, type);
+                if (type == typeof(BuffDTO) || type == typeof(ContinuousTagTemplateDTO) || type == typeof(SkillFlowDTO))
+                    return JsonNetMobaConfigDtoDeserializer.Instance.DeserializeDtoArray(description, type);
+                var rows = (Array)JsonConvert.DeserializeObject(description, type.MakeArrayType());
+                if (rows == null) return Array.CreateInstance(type, 0);
+                var count = 0;
+                foreach (var row in rows) if (row != null) count++;
+                if (count == rows.Length) return rows;
+                var filtered = Array.CreateInstance(type, count);
+                var index = 0;
+                foreach (var row in rows) if (row != null) filtered.SetValue(row, index++);
+                return filtered;
             }
 
             public override Array DeserializeFromText(string text, Type dtoType) => _inner.DeserializeFromText(text, dtoType);

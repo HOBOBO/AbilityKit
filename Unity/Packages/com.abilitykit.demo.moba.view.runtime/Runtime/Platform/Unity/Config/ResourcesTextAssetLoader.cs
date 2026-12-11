@@ -81,6 +81,16 @@ namespace AbilityKit.Demo.Moba.View.Config
                     if (asset == null || !MatchesPattern(asset.name, pattern)) continue;
 
                     var path = normalizedDirectory + "/" + asset.name;
+#if UNITY_EDITOR
+                    /*
+                     * LoadAll 包含子目录资源，不能再以文件名构造第二个扁平别名。
+                     * 使用同一资产的完整 Resources 路径，与编辑器目录枚举保持唯一身份。
+                     */
+                    var assetPath = AssetDatabase.GetAssetPath(asset).Replace('\\', '/');
+                    var resourcesIndex = assetPath.LastIndexOf("/Resources/", StringComparison.OrdinalIgnoreCase);
+                    if (resourcesIndex >= 0)
+                        path = NormalizeResourcePath(assetPath.Substring(resourcesIndex + "/Resources/".Length));
+#endif
                     _enumeratedAssets[path] = asset;
                     paths.Add(path);
                 }

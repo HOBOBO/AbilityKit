@@ -1,0 +1,626 @@
+{
+  "version": "2.2.0",
+  "serverVersion": "2.2.0",
+  "updatedAt": "2026-12-10T13:07:12.264Z",
+  "tools": [
+    {
+      "name": "clear-console",
+      "description": "Clear Unity console logs",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AddConfirmationMessage": {
+            "type": "boolean",
+            "description": "Whether to add a confirmation log message after clearing",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "compile",
+      "description": "Execute Unity project compilation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ForceRecompile": {
+            "type": "boolean",
+            "description": "Whether to perform forced recompilation. Note: Force compilation results do not include error/warning messages in the response. Use get-logs tool after execution to retrieve compilation messages.",
+            "default": false
+          },
+          "WaitForDomainReload": {
+            "type": "boolean",
+            "description": "Whether to wait for domain reload completion before returning.",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "control-play-mode",
+      "description": "Control Unity Editor play mode (play/stop/pause)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Action": {
+            "type": "string",
+            "description": "Action to perform: Play(0) - Start play mode, Stop(1) - Stop play mode, Pause(2) - Pause play mode",
+            "default": 0,
+            "enum": [
+              "Play",
+              "Stop",
+              "Pause"
+            ]
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "execute-dynamic-code",
+      "description": "Execute C# code dynamically in Unity Editor for editor automation.\r\n\r\nUse find-game-objects first for basic selected GameObject discovery or property inspection. Use this after built-in inspection tools are not enough or when you need to modify Unity state.\r\n\r\nDirect statements only (no classes/namespaces/methods); return is optional (auto 'return null;' if omitted).\r\n\r\nYou may include using directives at the top; they are hoisted above the wrapper.\r\nExample:\r\n  using UnityEngine;\r\n  var x = Mathf.PI;\r\n  return x;\r\n\r\nDo:\r\n- Prefab/material wiring (PrefabUtility)\r\n- AddComponent + reference wiring (SerializedObject)\r\n- Scene/hierarchy edits\r\n\r\nDon't:\r\n- System.IO.* (File/Directory/Path)\r\n- AssetDatabase.CreateFolder / file writes\r\n- Create/edit .cs/.asmdef (use Terminal/IDE instead)\r\n\r\nNeed files/dirs? Run terminal commands.\r\n\r\nSee examples at {project_root}/.claude/skills/unity-cli-loop/uloop-execute-dynamic-code/examples/",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Code": {
+            "type": "string",
+            "description": "Editor automation only — no file I/O, no script authoring.\r\n\r\nDirect statements only (no classes/namespaces/methods); return is optional (auto 'return null;' if omitted).\r\n\r\nYou may include using directives at the top; they are hoisted above the wrapper.\r\nExample:\r\n  using UnityEngine;\r\n  var x = Mathf.PI;\r\n  return x;\r\n\r\nDo:\r\n- Prefab/material wiring (PrefabUtility)\r\n- AddComponent + reference wiring (SerializedObject)\r\n- Scene/hierarchy edits\r\n\r\nDon’t:\r\n- System.IO.* (File/Directory/Path)\r\n- AssetDatabase.CreateFolder / file writes\r\n- Create/edit .cs/.asmdef (use Terminal/IDE instead)\r\n\r\nNeed files/dirs? Run terminal commands.",
+            "default": ""
+          },
+          "Parameters": {
+            "type": "object",
+            "description": "Advanced, optional parameters passed to the snippet.\r\n\r\n- For throwaway snippets, prefer defining locals directly in code\r\n- Keys are not preserved; values map to parameters[\"param0\"], parameters[\"param1\"], ...\r\n- Use when injecting UnityEngine.Object or sensitive values, or reusing a snippet with varying data\r\n- Use object values supported by the Editor; prefer fully-qualified type names for ambiguous refs (e.g., UnityEngine.Object)\r\n\r\n- Input type must be an OBJECT. Strings like \"{}\" are invalid.\r\n- Do: omit 'Parameters' entirely, or use {}\r\n- Don't: \"{}\" (string), \"{\"a\":1}\" (string)\r\n\r\nExamples:\r\nOK:   \"Parameters\": {}\r\nOK:   (omit the 'Parameters' property)\r\nNG:   \"Parameters\": \"{}\"",
+            "default": {}
+          },
+          "CompileOnly": {
+            "type": "boolean",
+            "description": "Compile only (no execution).\r\n\r\n- Uses Roslyn validation to surface diagnostics\r\n- For new MonoBehaviours: create .cs → compile (mcp__uLoopMCP__compile with ForceRecompile=false) → ensure ErrorCount=0 → AddComponent",
+            "default": false
+          },
+          "YieldToForegroundRequests": {
+            "type": "boolean",
+            "description": "Parameter: YieldToForegroundRequests",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "find-game-objects",
+      "description": "Use first when the user asks about the currently selected GameObject in the Unity Hierarchy. Inspect selected object details and component properties with SearchMode.Selected before using execute-dynamic-code. Also search by name, path, regex, tag, layer, or required components. Use get-hierarchy when the child tree under the selection is needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "NamePattern": {
+            "type": "string",
+            "description": "Parameter: NamePattern",
+            "default": ""
+          },
+          "SearchMode": {
+            "type": "string",
+            "description": "Search mode. Use Selected(4) to inspect the GameObject(s) currently selected in the Unity Hierarchy. Other modes are Exact(0), Path(1), Regex(2), Contains(3).",
+            "default": 0,
+            "enum": [
+              "Exact",
+              "Path",
+              "Regex",
+              "Contains",
+              "Selected"
+            ]
+          },
+          "RequiredComponents": {
+            "type": "array",
+            "description": "Parameter: RequiredComponents",
+            "default": []
+          },
+          "Tag": {
+            "type": "string",
+            "description": "Parameter: Tag",
+            "default": ""
+          },
+          "Layer": {
+            "type": "number",
+            "description": "Parameter: Layer",
+            "default": null
+          },
+          "IncludeInactive": {
+            "type": "boolean",
+            "description": "Parameter: IncludeInactive",
+            "default": false
+          },
+          "MaxResults": {
+            "type": "number",
+            "description": "Parameter: MaxResults",
+            "default": 20
+          },
+          "IncludeInheritedProperties": {
+            "type": "boolean",
+            "description": "Parameter: IncludeInheritedProperties",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "focus-window",
+      "description": "Bring Unity Editor window to front using OS-level commands. Works even when Unity is busy (compiling, domain reload).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "get-hierarchy",
+      "description": "Get Unity Hierarchy structure for the whole scene, a root path, or selected GameObject descendants using UseSelection. Use this when the child tree, parent-child structure, or descendants under the selection are needed. Use find-game-objects for selected object details and component properties.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "IncludeInactive": {
+            "type": "boolean",
+            "description": "Whether to include inactive GameObjects in the hierarchy result",
+            "default": true
+          },
+          "MaxDepth": {
+            "type": "number",
+            "description": "Maximum depth to traverse the hierarchy (-1 for unlimited depth)",
+            "default": -1
+          },
+          "RootPath": {
+            "type": "string",
+            "description": "Root GameObject path to start hierarchy traversal from (empty/null for all root objects)",
+            "default": null
+          },
+          "IncludeComponents": {
+            "type": "boolean",
+            "description": "Whether to include component information for each GameObject in the hierarchy",
+            "default": true
+          },
+          "IncludePaths": {
+            "type": "boolean",
+            "description": "Whether to include path information for nodes (default: false)",
+            "default": false
+          },
+          "UseComponentsLut": {
+            "type": "string",
+            "description": "Use LUT for components (auto|true|false)",
+            "default": "auto"
+          },
+          "UseSelection": {
+            "type": "boolean",
+            "description": "Whether to use GameObject(s) currently selected in the Unity Hierarchy as root(s) for hierarchy traversal. When true, RootPath is ignored.",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get-logs",
+      "description": "Retrieve logs from Unity Console",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "LogType": {
+            "type": "string",
+            "description": "Log type to filter (Error, Warning, Log, All)",
+            "default": "All"
+          },
+          "MaxCount": {
+            "type": "number",
+            "description": "Maximum number of logs to retrieve",
+            "default": 100
+          },
+          "SearchText": {
+            "type": "string",
+            "description": "Text to search within log messages (retrieve all if empty)",
+            "default": ""
+          },
+          "UseRegex": {
+            "type": "boolean",
+            "description": "Whether to use regular expression for search",
+            "default": false
+          },
+          "SearchInStackTrace": {
+            "type": "boolean",
+            "description": "Whether to search within stack trace as well",
+            "default": false
+          },
+          "IncludeStackTrace": {
+            "type": "boolean",
+            "description": "Whether to display stack trace",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "raycast",
+      "description": "Raycast from Camera.main through a top-left Game View coordinate. Use annotated SimX/SimY, raycast-grid InputX/InputY, or raw screenshot image pixels converted with ScreenshotToInputFormula.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "X": {
+            "type": "number",
+            "description": "Target X position in Game View pixels (origin: top-left). Use AnnotatedElements[].SimX, RaycastGridPoints[].InputX, or raw screenshot image pixels converted with ScreenshotToInputFormula.",
+            "default": 0
+          },
+          "Y": {
+            "type": "number",
+            "description": "Target Y position in Game View pixels (origin: top-left). Use AnnotatedElements[].SimY, RaycastGridPoints[].InputY, or raw screenshot image pixels converted with ScreenshotToInputFormula.",
+            "default": 0
+          },
+          "LayerMask": {
+            "type": "number",
+            "description": "Physics layer mask used by the raycast.",
+            "default": -5
+          },
+          "MaxDistance": {
+            "type": "number",
+            "description": "Maximum raycast distance in world units.",
+            "default": 1000
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "record-input",
+      "description": "Record keyboard and mouse input during PlayMode. Captures key presses, mouse movement, clicks, and scroll events frame-by-frame into a JSON file for later replay.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Action": {
+            "type": "string",
+            "description": "Recording action: Start(0) - begin recording input, Stop(1) - stop recording and save to file",
+            "default": 0,
+            "enum": [
+              "Start",
+              "Stop"
+            ]
+          },
+          "OutputPath": {
+            "type": "string",
+            "description": "Output file path for the recording JSON. If empty, auto-generates under .uloop/outputs/InputRecordings/",
+            "default": ""
+          },
+          "Keys": {
+            "type": "string",
+            "description": "Comma-separated key filter. Only record specified keys (e.g. 'W,A,S,D,Space'). Empty means record all common game keys.",
+            "default": ""
+          },
+          "DelaySeconds": {
+            "type": "number",
+            "description": "Countdown delay in seconds before recording starts (0-10). Gives time to switch focus to Game View.",
+            "default": 3
+          },
+          "ShowOverlay": {
+            "type": "boolean",
+            "description": "Show recording overlay (countdown + REC indicator)",
+            "default": true
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "replay-input",
+      "description": "Replay recorded input during PlayMode. Loads a JSON recording and injects keyboard/mouse input frame-by-frame with zero CLI overhead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Action": {
+            "type": "string",
+            "description": "Replay action: Start(0) - begin replaying, Stop(1) - stop mid-way, Status(2) - check progress",
+            "default": 0,
+            "enum": [
+              "Start",
+              "Stop",
+              "Status"
+            ]
+          },
+          "InputPath": {
+            "type": "string",
+            "description": "Path to recording JSON file. If empty, auto-detects the latest recording in .uloop/outputs/InputRecordings/",
+            "default": ""
+          },
+          "ShowOverlay": {
+            "type": "boolean",
+            "description": "Show visualization overlay during replay",
+            "default": true
+          },
+          "Loop": {
+            "type": "boolean",
+            "description": "Loop replay continuously",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "run-tests",
+      "description": "Execute Unity Test Runner with advanced filtering options - exact test methods, regex patterns for classes/namespaces, assembly filtering",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TestMode": {
+            "type": "string",
+            "description": "Test mode - EditMode(1), PlayMode(2)",
+            "default": 1,
+            "enum": [
+              "EditMode",
+              "PlayMode"
+            ]
+          },
+          "FilterType": {
+            "type": "string",
+            "description": "Type of test filter - all(0), exact(1), regex(2), assembly(3)",
+            "default": 0,
+            "enum": [
+              "all",
+              "exact",
+              "regex",
+              "assembly"
+            ]
+          },
+          "FilterValue": {
+            "type": "string",
+            "description": "Filter value (specify when filterType is not all)\n• exact: Individual test method name (e.g.: io.github.hatayama.uLoopMCP.ConsoleLogRetrieverTests.GetAllLogs_WithMaskAllOff_StillReturnsAllLogs)\n• regex: Class name or namespace (e.g.: io.github.hatayama.uLoopMCP.ConsoleLogRetrieverTests, io.github.hatayama.uLoopMCP)\n• assembly: Assembly name (e.g.: uLoopMCP.Tests.Editor)",
+            "default": ""
+          },
+          "SaveBeforeRun": {
+            "type": "boolean",
+            "description": "Save unsaved loaded Scene changes and current Prefab Stage changes before running tests",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "screenshot",
+      "description": "Take a screenshot of Unity EditorWindow and save as PNG",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "WindowName": {
+            "type": "string",
+            "description": "Window name to capture (e.g., 'Game', 'Scene', 'Console', 'Inspector', 'Project', 'Hierarchy', or any EditorWindow title). Ignored when CaptureMode is rendering.",
+            "default": "Game"
+          },
+          "ResolutionScale": {
+            "type": "number",
+            "description": "Resolution scale multiplier (0.1 to 1.0, where 1.0 is original size)",
+            "default": 1
+          },
+          "MatchMode": {
+            "type": "string",
+            "description": "Window name matching mode: exact(0)=exact match, prefix(1)=starts with, contains(2)=partial match. All modes are case-insensitive. Ignored when CaptureMode is rendering.",
+            "default": 0,
+            "enum": [
+              "exact",
+              "prefix",
+              "contains"
+            ]
+          },
+          "OutputDirectory": {
+            "type": "string",
+            "description": "Output directory path for saving screenshots. When empty, uses default path (.uloop/outputs/Screenshots/). Accepts absolute paths.",
+            "default": ""
+          },
+          "CaptureMode": {
+            "type": "string",
+            "description": "Capture mode: window(0)=capture EditorWindow including toolbar, rendering(1)=capture game rendering only (PlayMode required, returns ScreenshotToInputFormula for raw image pixels)",
+            "default": 0,
+            "enum": [
+              "window",
+              "rendering"
+            ]
+          },
+          "AnnotateElements": {
+            "type": "boolean",
+            "description": "Annotate interactive UI elements with names and simulate-mouse coordinates on the screenshot. Only works with CaptureMode=rendering in PlayMode.",
+            "default": false
+          },
+          "ElementsOnly": {
+            "type": "boolean",
+            "description": "Return only annotation JSON without capturing a screenshot image. Requires AnnotateElements=true or AnnotateRaycastGrid=true, and CaptureMode=rendering in PlayMode.",
+            "default": false
+          },
+          "AnnotateRaycastGrid": {
+            "type": "boolean",
+            "description": "Annotate 3D physics raycast candidate points on rendering screenshots. Uses Camera.main, Camera.main.cullingMask visibility, and the same top-left Game View coordinates as simulate-mouse-input.",
+            "default": false
+          },
+          "RaycastLayerMask": {
+            "type": "string",
+            "description": "Comma-separated physics layer names used by AnnotateRaycastGrid. Hits are limited to layers also visible to Camera.main.cullingMask. When set, returns clustered PhysicsCollider entries in AnnotatedElements instead of the coarse grid points.",
+            "default": ""
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "simulate-keyboard",
+      "description": "Simulate keyboard key input in PlayMode via Input System. Supports one-shot press, key-down hold, and key-up release for game controls (WASD, Space, etc.). Requires the Input System package (com.unity.inputsystem).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Action": {
+            "type": "string",
+            "description": "Keyboard action: Press(0) - one-shot key tap (Down then Up), KeyDown(1) - hold key down, KeyUp(2) - release held key",
+            "default": 0,
+            "enum": [
+              "Press",
+              "KeyDown",
+              "KeyUp"
+            ]
+          },
+          "Key": {
+            "type": "string",
+            "description": "Key name matching the Input System Key enum (e.g. \"W\", \"Space\", \"LeftShift\", \"A\", \"Enter\"). Case-insensitive.",
+            "default": ""
+          },
+          "Duration": {
+            "type": "number",
+            "description": "Hold duration in seconds for Press action (default: 0 = one-shot tap). Ignored by KeyDown/KeyUp.",
+            "default": 0
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "simulate-mouse-input",
+      "description": "Simulate mouse input in PlayMode via Input System. Injects button clicks, mouse delta, and scroll wheel directly into Mouse.current for game logic that reads Input System (e.g. WasPressedThisFrame). Requires the Input System package.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Action": {
+            "type": "string",
+            "description": "Mouse input action: Click(0) - inject left/right/middle button press+release, LongPress(1) - inject button hold for Duration seconds, MoveDelta(2) - inject mouse delta for camera/look (one-shot), Scroll(3) - inject scroll wheel, SmoothDelta(4) - inject mouse delta smoothly over Duration seconds",
+            "default": 0,
+            "enum": [
+              "Click",
+              "LongPress",
+              "MoveDelta",
+              "Scroll",
+              "SmoothDelta"
+            ]
+          },
+          "X": {
+            "type": "number",
+            "description": "Target X position in Game View pixels (origin: top-left). Used by Click and LongPress. Use AnnotatedElements[].SimX, RaycastGridPoints[].InputX, or raw screenshot image pixels converted with ScreenshotToInputFormula.",
+            "default": 0
+          },
+          "Y": {
+            "type": "number",
+            "description": "Target Y position in Game View pixels (origin: top-left). Used by Click and LongPress. Use AnnotatedElements[].SimY, RaycastGridPoints[].InputY, or raw screenshot image pixels converted with ScreenshotToInputFormula.",
+            "default": 0
+          },
+          "Button": {
+            "type": "string",
+            "description": "Mouse button: Left(0, default), Right(1), Middle(2). Used by Click and LongPress.",
+            "default": 0,
+            "enum": [
+              "Left",
+              "Right",
+              "Middle"
+            ]
+          },
+          "Duration": {
+            "type": "number",
+            "description": "Hold duration in seconds for LongPress, or minimum hold time for Click (0 = one-shot tap). Also used as total duration for SmoothDelta.",
+            "default": 0
+          },
+          "DeltaX": {
+            "type": "number",
+            "description": "Delta X in pixels for MoveDelta/SmoothDelta action. Positive = right.",
+            "default": 0
+          },
+          "DeltaY": {
+            "type": "number",
+            "description": "Delta Y in pixels for MoveDelta/SmoothDelta action. Positive = up (Unity screen space).",
+            "default": 0
+          },
+          "ScrollX": {
+            "type": "number",
+            "description": "Horizontal scroll delta for Scroll action (default: 0).",
+            "default": 0
+          },
+          "ScrollY": {
+            "type": "number",
+            "description": "Vertical scroll delta for Scroll action. Positive = up, negative = down. Typically 120 per notch.",
+            "default": 0
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "simulate-mouse-ui",
+      "description": "Simulate mouse click, long-press, and drag on PlayMode UI elements via EventSystem using top-left Game View coordinates",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Action": {
+            "type": "string",
+            "description": "Mouse action: Click(0) - click with selected Button, Drag(1) - one-shot drag, DragStart(2) - begin drag and hold, DragMove(3) - move while holding drag, DragEnd(4) - release drag, LongPress(5) - press and hold for Duration seconds",
+            "default": 0,
+            "enum": [
+              "Click",
+              "Drag",
+              "DragStart",
+              "DragMove",
+              "DragEnd",
+              "LongPress"
+            ]
+          },
+          "X": {
+            "type": "number",
+            "description": "Target X position in Game View pixels (origin: top-left). Used by Click, LongPress, DragStart, DragMove, and DragEnd; for Drag, this is the destination.",
+            "default": 0
+          },
+          "Y": {
+            "type": "number",
+            "description": "Target Y position in Game View pixels (origin: top-left). Used by Click, LongPress, DragStart, DragMove, and DragEnd; for Drag, this is the destination.",
+            "default": 0
+          },
+          "FromX": {
+            "type": "number",
+            "description": "Start X position in Game View pixels for Drag action (origin: top-left). Drag starts here and moves to X,Y.",
+            "default": 0
+          },
+          "FromY": {
+            "type": "number",
+            "description": "Start Y position in Game View pixels for Drag action (origin: top-left). Drag starts here and moves to X,Y.",
+            "default": 0
+          },
+          "DragSpeed": {
+            "type": "number",
+            "description": "Drag speed in pixels per second (0 for instant). Applies to Drag, DragMove, and DragEnd actions.",
+            "default": 2000
+          },
+          "Duration": {
+            "type": "number",
+            "description": "Hold duration in seconds for LongPress action (default: 0.5).",
+            "default": 0.5
+          },
+          "Button": {
+            "type": "string",
+            "description": "Mouse button: Left(0, default), Right(1), Middle(2).",
+            "default": 0,
+            "enum": [
+              "Left",
+              "Right",
+              "Middle"
+            ]
+          },
+          "BypassRaycast": {
+            "type": "boolean",
+            "description": "Bypass EventSystem raycast and send click, long-press, or drag events directly to TargetPath, or DropTargetPath for DragEnd. Useful for interacting with UI behind a raycast-blocking overlay.",
+            "default": false
+          },
+          "TargetPath": {
+            "type": "string",
+            "description": "Hierarchy path of the target GameObject used by Click, LongPress, Drag, and DragStart when BypassRaycast is true, for example Canvas/Panel/Button.",
+            "default": ""
+          },
+          "DropTargetPath": {
+            "type": "string",
+            "description": "Optional hierarchy path of the drop target used by Drag and DragEnd, for example Canvas/DropZone.",
+            "default": ""
+          }
+        },
+        "required": []
+      }
+    }
+  ]
+}

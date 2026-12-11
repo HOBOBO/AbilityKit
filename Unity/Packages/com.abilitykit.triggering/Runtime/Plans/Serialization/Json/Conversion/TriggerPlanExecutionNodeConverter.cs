@@ -201,6 +201,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 为具体 JSON 节点种类提供统一转换骨架，将子节点转换委托给当前转换上下文。
+        /// </summary>
         private abstract class ExecutionNodeConverterBase
         {
             public abstract ITriggerPlanExecutable Convert(
@@ -227,6 +230,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 把动作节点描述转换为执行树动作叶子。
+        /// </summary>
         private sealed class ActionExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -246,6 +252,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 把有序子列表转换为顺序执行节点。
+        /// </summary>
         private sealed class SequenceExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -256,6 +265,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 将候选子列表转换为按顺序尝试的选择节点。
+        /// </summary>
         private sealed class SelectorExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -266,6 +278,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 将子列表与权重转换为随机选择节点。
+        /// </summary>
         private sealed class RandomExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -276,6 +291,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 将描述转换为在同一调用内遍历的并列节点。
+        /// </summary>
         private sealed class ParallelExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -286,6 +304,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 将条件、通过分支与备选分支装配为判断节点。
+        /// </summary>
         private sealed class IfExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -301,6 +322,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 解析固定轮数和子节点并装配循环。
+        /// </summary>
         private sealed class RepeatExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -311,6 +335,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 解析终止条件、轮数上限及循环体。
+        /// </summary>
         private sealed class UntilExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -326,6 +353,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 解析集合引用、黑板写入目标及每项执行的子节点。
+        /// </summary>
         private sealed class ForEachExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -343,6 +373,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 装配反转子节点结果的包装节点。
+        /// </summary>
         private sealed class InvertExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -353,6 +386,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 装配显式成功的结果包装节点。
+        /// </summary>
         private sealed class SucceedExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -363,6 +399,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 装配显式失败的结果包装节点及诊断原因。
+        /// </summary>
         private sealed class FailExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -373,6 +412,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 将描述的元数据作为子节点的包装信息，不解释业务机制。
+        /// </summary>
         private sealed class MetadataExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(
@@ -422,6 +464,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             }
         }
 
+        /// <summary>
+        /// 从配置装配调度包装节点；不在转换时登记运行任务。
+        /// </summary>
         private sealed class ScheduledExecutionNodeConverter : ExecutionNodeConverterBase
         {
             public override ITriggerPlanExecutable Convert(

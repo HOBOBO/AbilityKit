@@ -8,37 +8,78 @@ using UnityEngine;
 namespace ActionEditorExample
 {
     [NBC.ActionEditor.CustomPreview(typeof(PlayParticle))]
-    public class PlayParticlePreview : PreviewBase<PlayParticle>
+    public class PlayParticlePreview : PreviewBase<PlayParticle>, ITimelineSampledPreview
     {
         protected GameObject EffectObject { get; private set; }
         protected Vector3 BaseScale { get; private set; }
         protected virtual float SimulationSpeed => 1f;
         private ParticleSystem[] _roots = Array.Empty<ParticleSystem>();
+        private float _sampledTime = float.NaN;
+        private float _activeStart = float.NaN;
+        private bool _attempted;
+
+        /// <summary>
+        /// 按片段局部时间复现粒子画面，区间外隐藏预览。
+        /// </summary>
+        public bool SampleAtTimelineTime(float time)
+        {
+            if (!clip.IsActive || time < clip.StartTime || time >= clip.EndTime)
+            {
+                var visible = EffectObject != null && EffectObject.activeSelf;
+                Exit();
+                _activeStart = float.NaN;
+                return visible;
+            }
+
+            var entering = _activeStart != clip.StartTime;
+            if (entering)
+            {
+                _activeStart = clip.StartTime;
+                Enter();
+            }
+            return SampleFrame(time - clip.StartTime) || (entering && EffectObject != null);
+        }
 
         public override void Enter()
         {
-            if (EffectObject == null) CreateEffect();
+            if (EffectObject == null && !_attempted)
+            {
+                _attempted = true;
+                CreateEffect();
+            }
             if (EffectObject == null) return;
+            _sampledTime = float.NaN;
             PlaceEffect();
             EffectObject.SetActive(true);
             foreach (var root in _roots)
                 root.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
 
-        public override void Update(float time, float previousTime)
+        public override void Update(float time, float previousTime) => SampleFrame(time);
+
+        private bool SampleFrame(float time)
         {
-            if (EffectObject == null) return;
+            if (EffectObject == null) return false;
+            var effectTransform = EffectObject.transform;
+            var position = effectTransform.position;
+            var rotation = effectTransform.rotation;
+            var scale = effectTransform.localScale;
             UpdatePlacement();
-            EffectObject.SetActive(true);
-            // Restart deterministically for forward and backward scrubbing.
-            // Simulate independent roots once; Unity includes their child systems.
+            var targetTime = Mathf.Max(0f, time) * SimulationSpeed;
+            var wasHidden = !EffectObject.activeSelf;
+            if (!wasHidden && targetTime == _sampledTime && position == effectTransform.position &&
+                rotation == effectTransform.rotation && scale == effectTransform.localScale) return false;
+
+            if (wasHidden) EffectObject.SetActive(true);
             foreach (var root in _roots)
-                root.Simulate(Mathf.Max(0f, time) * SimulationSpeed, true, true, true);
+                if (root.gameObject.activeInHierarchy) root.Simulate(targetTime, true, true, true);
+            _sampledTime = targetTime;
+            return true;
         }
 
         public override void Exit()
         {
-            if (EffectObject != null) EffectObject.SetActive(false);
+            if (EffectObject != null && EffectObject.activeSelf) EffectObject.SetActive(false);
         }
 
         public override void Reverse() => Exit();
@@ -52,6 +93,8 @@ namespace ActionEditorExample
             if (EffectObject != null) UnityEngine.Object.DestroyImmediate(EffectObject);
             EffectObject = null;
             _roots = Array.Empty<ParticleSystem>();
+            _sampledTime = _activeStart = float.NaN;
+            _attempted = false;
         }
 
         protected virtual GameObject LoadPrefab()
@@ -83,6 +126,9 @@ namespace ActionEditorExample
             {
                 var system = systems[i];
                 ConfigureParticle(system);
+                var main = system.main;
+                main.playOnAwake = false;
+                main.stopAction = ParticleSystemStopAction.None;
                 if (system.useAutoRandomSeed)
                 {
                     system.useAutoRandomSeed = false;

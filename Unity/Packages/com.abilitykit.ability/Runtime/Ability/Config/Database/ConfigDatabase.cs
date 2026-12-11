@@ -135,7 +135,13 @@ namespace AbilityKit.Ability.Config
         /// <summary>
         /// 增量重载配置 - 只更新指定表
         /// </summary>
-        public ConfigReloadResult ReloadIncremental(IReadOnlyList<IncrementalChange> changes)
+        public ConfigReloadResult ReloadIncremental(IReadOnlyList<IncrementalChange> changes) =>
+            ReloadIncremental(changes, publishResult: true);
+
+        /// <summary>
+        /// 增量更新指定表。跨配置源协调方可禁止单表通知，避免观察到尚未完成的联合切换。
+        /// </summary>
+        public ConfigReloadResult ReloadIncremental(IReadOnlyList<IncrementalChange> changes, bool publishResult)
         {
             if (changes == null || changes.Count == 0)
             {
@@ -168,7 +174,7 @@ namespace AbilityKit.Ability.Config
                 {
                     var fail = ConfigReloadResult.Fail(DefaultKey, _version,
                         $"Table not found for incremental change: {change.TableName}");
-                    ConfigReloadBus.Publish(fail);
+                    if (publishResult) ConfigReloadBus.Publish(fail);
                     return fail;
                 }
 
@@ -182,7 +188,7 @@ namespace AbilityKit.Ability.Config
                         {
                             var fail = ConfigReloadResult.Fail(DefaultKey, _version,
                                 $"Table deletion requires full reload: {change.TableName}");
-                            ConfigReloadBus.Publish(fail);
+                            if (publishResult) ConfigReloadBus.Publish(fail);
                             return fail;
                         }
 
@@ -231,7 +237,7 @@ namespace AbilityKit.Ability.Config
                 {
                     var fail = ConfigReloadResult.Fail(DefaultKey, _version,
                         $"Failed to reload incrementally: {change.TableName}. {ex.Message}");
-                    ConfigReloadBus.Publish(fail);
+                    if (publishResult) ConfigReloadBus.Publish(fail);
                     return fail;
                 }
             }
@@ -247,7 +253,7 @@ namespace AbilityKit.Ability.Config
             {
                 var fail = ConfigReloadResult.Fail(DefaultKey, _version,
                     $"Failed to prepare incremental commit. {ex.Message}");
-                ConfigReloadBus.Publish(fail);
+                if (publishResult) ConfigReloadBus.Publish(fail);
                 return fail;
             }
 
@@ -260,7 +266,7 @@ namespace AbilityKit.Ability.Config
             var changedIdsList = allChangedIds.Count > 0 ? new List<int>(allChangedIds) : null;
             var success = ConfigReloadResult.Success(DefaultKey, _version, fullReload: false,
                 changedIds: changedIdsList);
-            ConfigReloadBus.Publish(success);
+            if (publishResult) ConfigReloadBus.Publish(success);
             return success;
         }
 

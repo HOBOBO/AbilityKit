@@ -13,6 +13,7 @@
     "com.abilitykit.diagnostics": "0.1.0",
     "com.abilitykit.combat.motion": "0.1.0",
     "com.abilitykit.combat.navigation": "0.1.0",
+    "com.abilitykit.combat.targeting": "0.1.0",
     "com.abilitykit.continuous": "0.1.0",
     "com.abilitykit.demo.moba.host": "0.0.1",
     "com.abilitykit.demo.moba.runtime": "0.0.1",

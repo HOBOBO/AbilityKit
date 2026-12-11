@@ -28,31 +28,43 @@ namespace AbilityKit.Triggering.Runtime.Extensions
             
             try
             {
-                // 扫描所有程序集
+                /*
+                 * 扫描所有程序集
+                 */
                 var assemblies = AppDomain.CurrentDomain.GetAssemblies();
                 foreach (var assembly in assemblies)
                 {
                     try
                     {
-                        // 扫描类型
+                        /*
+                         * 扫描类型
+                         */
                         var types = GetLoadableTypes(assembly);
                         foreach (var type in types)
                         {
                             if (type == null || !type.IsClass || type.IsAbstract) continue;
 
-                            // 注册 Payload 访问器
+                            /*
+                             * 注册 Payload 访问器
+                             */
                             RegisterPayloadAccessor(type);
                             
-                            // 注册 Blackboard 解析器
+                            /*
+                             * 注册 Blackboard 解析器
+                             */
                             RegisterBlackboardResolver(type);
                             
-                            // 注册 变量域 解析器
+                            /*
+                             * 注册 变量域 解析器
+                             */
                             RegisterVarDomainResolver(type);
                         }
                     }
                     catch (Exception ex)
                     {
-                        // 忽略无法加载的程序集
+                        /*
+                         * 忽略无法加载的程序集
+                         */
                         System.Diagnostics.Debug.WriteLine($"Error scanning assembly {assembly.FullName}: {ex.Message}");
                     }
                 }
@@ -92,14 +104,18 @@ namespace AbilityKit.Triggering.Runtime.Extensions
             
             try
             {
-                // 检查是否实现了 IPayloadAccessor<TPayload> 接口
+                /*
+                 * 检查是否实现了 IPayloadAccessor<TPayload> 接口
+                 */
                 if (!ImplementsGenericPayloadAccessor(type, attr.PayloadType))
                 {
                     System.Diagnostics.Debug.WriteLine($"Type {type.Name} has PayloadFieldAccessorAttribute but does not implement IPayloadAccessor<{attr.PayloadType.Name}>");
                     return;
                 }
                 
-                // 创建实例并注册
+                /*
+                 * 创建实例并注册
+                 */
                 var accessor = Activator.CreateInstance(type);
                 if (accessor != null)
                 {
@@ -125,7 +141,9 @@ namespace AbilityKit.Triggering.Runtime.Extensions
             
             try
             {
-                // 检查是否实现了 IBlackboard 接口
+                /*
+                 * 检查是否实现了 IBlackboard 接口
+                 */
                 var resolverType = typeof(IBlackboard);
                 if (!resolverType.IsAssignableFrom(type))
                 {
@@ -133,7 +151,9 @@ namespace AbilityKit.Triggering.Runtime.Extensions
                     return;
                 }
                 
-                // 创建实例并注册
+                /*
+                 * 创建实例并注册
+                 */
                 var resolver = Activator.CreateInstance(type) as IBlackboard;
                 if (resolver != null)
                 {
@@ -159,7 +179,9 @@ namespace AbilityKit.Triggering.Runtime.Extensions
             
             try
             {
-                // 检查是否实现了 INumericVarDomain 接口
+                /*
+                 * 检查是否实现了 INumericVarDomain 接口
+                 */
                 var resolverType = typeof(INumericVarDomain);
                 if (!resolverType.IsAssignableFrom(type))
                 {
@@ -167,7 +189,9 @@ namespace AbilityKit.Triggering.Runtime.Extensions
                     return;
                 }
                 
-                // 创建实例并注册
+                /*
+                 * 创建实例并注册
+                 */
                 var resolver = Activator.CreateInstance(type) as INumericVarDomain;
                 if (resolver != null)
                 {

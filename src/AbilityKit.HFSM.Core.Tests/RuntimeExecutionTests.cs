@@ -38,6 +38,31 @@ public sealed class RuntimeExecutionTests
     }
 
     [Fact]
+    public void ImmediateTriggerHonorsGuardAndExitApprovalWithoutQueueing()
+    {
+        var owner = new TestOwner();
+        var definition = Fixtures.Flat(Fixtures.State("idle", "idle", requiresExitApproval: true), Fixtures.State("cast"));
+        var edge = Fixtures.Transition("request", "idle", "cast", trigger: "cast");
+        edge.ConditionKey = "allowed";
+        definition.Machines[0].Transitions.Add(edge);
+        var bindings = new RuntimeBindings<TestOwner>().RegisterState("idle", () => new TraceState("idle"))
+            .RegisterCondition("allowed", () => new OwnerFlagCondition(value => value.Finish));
+        var runtime = new StateMachineRuntime<TestOwner>(owner, definition, bindings);
+        runtime.Initialize(0, Fixed64.Zero);
+        Assert.False(runtime.TryTriggerImmediate("cast", "root/cast", 1, Fixtures.Time(1)));
+        owner.Finish = true;
+        Assert.False(runtime.TryTriggerImmediate("cast", "root/cast", 1, Fixtures.Time(1)));
+        Assert.Empty(runtime.CaptureSnapshot().Machines.Single().PendingTransitionId);
+        owner.AllowExit = true;
+        runtime.Tick(1, Fixtures.Time(1));
+        Assert.Equal(new[] { "root/idle" }, runtime.GetActivePath());
+        Assert.False(runtime.TryTriggerImmediate("cast", "root/wrong", 2, Fixtures.Time(2)));
+        Assert.True(runtime.TryTriggerImmediate("cast", "root/cast", 2, Fixtures.Time(2)));
+        runtime.Tick(2, Fixtures.Time(2));
+        Assert.Equal(new[] { "root/cast" }, runtime.GetActivePath());
+    }
+
+    [Fact]
     public void EqualPriorityTransitionsUseStableOrdinalIdOrder()
     {
         var owner = new TestOwner();

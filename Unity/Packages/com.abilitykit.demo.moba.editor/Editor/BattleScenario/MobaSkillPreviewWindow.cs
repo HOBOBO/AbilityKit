@@ -45,6 +45,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         private bool _importBeforeRefresh;
         private bool _focusedResourcesDirty;
         private bool _autoplayFocusedCapture;
+        private Action _returnToExplanation;
         private Vector2 _scroll;
         private string _pending;
         private bool _pendingAutoplay;
@@ -86,15 +87,17 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 Capture = window._preview;
             }
 
-            internal void OpenFrame(int frame)
+            internal bool OpenFrame(int frame, Action returnToExplanation = null)
             {
                 if (CurrentObservation != this || Window == null ||
-                    EditorApplication.isPlayingOrWillChangePlaymode || frame < 0 || frame >= Capture.Timeline.Frames.Count) return;
+                    EditorApplication.isPlayingOrWillChangePlaymode || frame < 0 || frame >= Capture.Timeline.Frames.Count) return false;
                 Window.SetPlaying(false);
+                if (returnToExplanation != null) Window._returnToExplanation = returnToExplanation;
                 Window.Seek(frame);
                 Window.Show();
                 Window.Focus();
                 Window.Repaint();
+                return true;
             }
         }
 
@@ -118,7 +121,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         /// <summary>
         /// 在可停靠的技能预览窗口中集中显示指定技能，不打开战斗场景或进入 Play Mode。
         /// </summary>
-        internal static void OpenSkill(int skillId, bool passive, string title, bool refresh = false, string casePath = null)
+        internal static void OpenSkill(int skillId, bool passive, string title, bool refresh = false, string casePath = null,
+            bool showHfsmEvidence = false, int focusTriggerId = 0, RuleRerun ruleRerun = null, Action returnToExplanation = null)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
@@ -127,8 +131,20 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             }
             var window = GetWindow<MobaSkillPreviewWindow>();
             window.FocusSkill(skillId, passive, title);
-            if (casePath != null) window.OpenFocusedCase(casePath);
-            if (refresh) window.RequestFocusedRefresh();
+            window._returnToExplanation = returnToExplanation;
+            window._evidenceFocusTriggerId = showHfsmEvidence ? focusTriggerId : 0;
+            if (ruleRerun != null) window.RequestPublishedRuleRerun(ruleRerun);
+            else
+            {
+                if (refresh || window._flowDraft != null) window.RequestFocusedRefresh();
+                if (casePath != null) window.OpenFocusedCase(casePath);
+            }
+            if (showHfsmEvidence)
+            {
+                window._showExecutionEvidence = true;
+                window._evidenceCategory = (int)MobaSkillPreviewEvidence.Kind.Hfsm + 1;
+                window._selectedEvidenceDetail = null;
+            }
             window.Show();
         }
 
@@ -169,6 +185,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         private void Release()
         {
             ClearObservation();
+            ResetRuleRerun();
+            _executionEvidence = default;
+            _flowDraft = null;
+            ClearDraftResults();
             _playing = false;
             _preview = null;
             _playbackSteps = null;
@@ -206,9 +226,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         private void ShowLibrary()
         {
+            if (_flowDraft != null) RequestFocusedRefresh();
             ClearObservation();
             _requestedCasePath = null;
             _focusedSkillId = 0;
+            ResetRuleRerun();
             _focusedCases = Array.Empty<BattleScenarioCaseEntry>();
             UpdateWindowMode();
             Repaint();
@@ -221,6 +243,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         {
             _focusedSkillTitle = title;
             if (_focusedSkillId == skillId && _focusedPassive == passive) return;
+            _returnToExplanation = null;
+            ResetRuleRerun();
+            _flowDraft = null;
+            ClearDraftResults();
             _focusedSkillId = skillId;
             _focusedPassive = passive;
             _focusedCases = Array.Empty<BattleScenarioCaseEntry>();
@@ -252,9 +278,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         /// <summary>
         /// 在下一次编辑器更新同步导入磁盘资源并重新采样，保留仍可用的同一用例。
         /// </summary>
-        internal void RequestFocusedRefresh()
+        internal void RequestFocusedRefresh(bool importBeforeRefresh = true)
         {
-            _importBeforeRefresh = true;
+            ResetRuleRerun();
+            if (_flowDraft != null) _preview = null;
+            _flowDraft = null;
+            ClearDraftResults();
+            _importBeforeRefresh = importBeforeRefresh;
             _autoplayFocusedCapture = false;
             _playing = false;
             MarkRefresh();
@@ -300,6 +330,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 _requestedCasePath = null;
                 var chosen = requested != null ? _focusedCases.FirstOrDefault(entry => entry.Path == requested)
                     : _focusedCases.FirstOrDefault(entry => entry.Path == _selection) ?? _focusedCases.FirstOrDefault();
+                if (_pendingRuleRerun != null && chosen?.CaseId != _pendingRuleRerun.CaseId) chosen = null;
                 if (chosen != null) QueuePreview(chosen.Path, false, PredictionInput.LateRemote, _autoplayFocusedCapture);
                 else
                 {
@@ -307,6 +338,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     _pending = null;
                     _playing = false;
                     if (requested != null) _error = "所选用例已不存在或不再匹配此技能，请重新选择。";
+                    ResetRuleRerun();
                 }
                 _autoplayFocusedCapture = false;
                 return;
@@ -341,6 +373,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         private void QueuePreview(string path, bool frameRollback, PredictionInput input, bool autoplay)
         {
             ClearObservation();
+            ClearDraftResults();
+            if (_pendingRuleRerun?.Path != path || _flowDraft != null || frameRollback) ResetRuleRerun();
             _frameRollback = frameRollback;
             _predictionInput = input;
             _selection = Path.GetFullPath(path);
@@ -384,10 +418,17 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 _stage?.RefreshResources();
                 _focusedResourcesDirty = false;
             }
+            if (_flowDraft != null)
+            {
+                LoadDraftComparison(path);
+                SetPlaying(false);
+                return true;
+            }
             LoadPlayback(GetPreview(path, _frameRollback, _predictionInput));
             SetPlaying(_pendingAutoplay && _preview.Rollback == null);
             var entry = _focusedSkillId > 0 && !_frameRollback
                 ? _focusedCases.FirstOrDefault(candidate => candidate.Path == path) : null;
+            CompleteRuleRerun(entry);
             if (entry != null)
             {
                 CurrentObservation = new FocusedObservation(this, entry);
@@ -451,6 +492,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             catch (Exception error)
             {
                 ClearObservation();
+                ResetRuleRerun();
+                ClearDraftResults();
                 _playing = false;
                 _preview = null;
                 _stage?.Reset();
@@ -721,7 +764,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             {
                 GUILayout.Label(_focusedSkillTitle ?? $"技能 #{_focusedSkillId}", EditorStyles.miniBoldLabel, GUILayout.MinWidth(0));
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(new GUIContent("刷新并重跑", "重新导入已保存资源，读取已发布配置，从第 0 帧重新采样；不会发布编辑源。"),
+                if (_returnToExplanation != null && GUILayout.Button("返回技能说明", EditorStyles.toolbarButton))
+                {
+                    SetPlaying(false);
+                    EditorApplication.delayCall += _returnToExplanation.Invoke;
+                }
+                if (GUILayout.Button(new GUIContent(_flowDraft != null ? "退出试跑" : "刷新并重跑", "重新导入已保存资源，读取已发布配置，从第 0 帧重新采样；不会发布编辑源。"),
                         EditorStyles.toolbarButton)) RequestFocusedRefresh();
                 if (GUILayout.Button("完整视图", EditorStyles.toolbarButton))
                 {
@@ -749,10 +797,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 GUILayout.FlexibleSpace();
                 var observation = CurrentObservation;
                 var revision = observation?.Window == this ? observation.Capture.FlowRevision : null;
-                GUILayout.Label(revision == null ? "已发布配置" : $"本次 Flow {MobaSkillFlowRevision.Short(revision)}", EditorStyles.miniLabel);
+                GUILayout.Label(_flowDraft != null ? "Flow 草稿对照" : revision == null ? "已发布配置" :
+                    $"本次 Flow {MobaSkillFlowRevision.Short(revision)}", EditorStyles.miniLabel);
             }
+            if (_flowDraft != null) DrawDraftComparison();
             DrawPlayback(compact: true);
-            DrawCaseAcceptance();
+            DrawExecutionEvidence();
+            if (_flowDraft == null) DrawCaseAcceptance();
         }
 
         private void DrawShowcaseMenu()

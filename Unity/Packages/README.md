@@ -8,6 +8,7 @@
 | --- | --- |
 | 选择整个仓库的阅读路径 | [文档门户](../../Docs/README.md) |
 | 查某个包如何使用 | 本页模块列表 → 包根 README → 包内文档索引；缺包根入口的包见[结构盘点](../../plans/2026-11-24-DocumentationSystemInventory.md) |
+| 在项目中接入纯逻辑战斗模板 | [单场战斗](com.abilitykit.ability.template/README.md)；需要多世界管理时使用[可选世界适配器](com.abilitykit.ability.template.world/README.md) |
 | 查包之间的职责、依赖和设计取舍 | [框架能力地图](../../Docs/design/01-OverviewAndGettingStarted/00-AbilityKitCapabilityMap.md)、[设计索引](../../Docs/design/00-index.md) |
 | 新增或整理文档 | [文档体系与维护规范](../../Docs/design/10-EngineeringQuality/20-DocumentationSystemStandard.md) |
 

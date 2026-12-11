@@ -76,8 +76,10 @@ namespace AbilityKit.HFSM.Definition
                     Add(issues, "HFSM082", path + ".id", $"Duplicate parameter id '{parameter.Id}'.");
                 if (string.IsNullOrWhiteSpace(parameter.Name))
                     Add(issues, "HFSM083", path + ".name", "Parameter name is required.");
-                if (float.IsNaN(parameter.DefaultValue) || float.IsInfinity(parameter.DefaultValue))
-                    Add(issues, "HFSM084", path + ".defaultValue", "Parameter default value must be finite.");
+                if (!Enum.IsDefined(typeof(StateMachineParameterType), parameter.Type))
+                    Add(issues, "HFSM086", path + ".type", "Unsupported parameter type.");
+                else if (!StateMachineParameterDefinition.AcceptsValue(parameter.Type, parameter.DefaultValue))
+                    Add(issues, "HFSM084", path + ".defaultValue", $"Parameter default value is not representable as {parameter.Type}.");
                 var operations = parameter.SupportedOperations ?? new List<int>();
                 var seenOperations = new HashSet<int>();
                 for (var operationIndex = 0; operationIndex < operations.Count; operationIndex++)

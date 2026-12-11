@@ -15,13 +15,22 @@ namespace AbilityKit.Triggering.Runtime.Executable
         private readonly ExecutableConverterStrategyRegistry _strategyRegistry;
         private readonly IExecutableConverterStrategy _defaultStrategy;
 
+        /// <summary>
+        /// 转换动作节点时查找执行委托使用的动作注册表。
+        /// </summary>
         public ActionRegistry Actions { get; }
 
+        /// <summary>
+        /// 装配兼容配置转换所需的动作注册表及转换策略。
+        /// </summary>
         public ConfigToExecutableConverter()
             : this(ExecutableConverterStrategyRegistry.Default, null, null)
         {
         }
 
+        /// <summary>
+        /// 装配兼容配置转换所需的动作注册表及转换策略。
+        /// </summary>
         public ConfigToExecutableConverter(ExecutableConverterStrategyRegistry strategyRegistry = null, IExecutableConverterStrategy defaultStrategy = null, ActionRegistry actions = null)
         {
             _strategyRegistry = strategyRegistry ?? ExecutableConverterStrategyRegistry.Default;
@@ -29,6 +38,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             Actions = actions;
         }
 
+        /// <summary>
+        /// 根据兼容配置选择策略并构造执行节点，不运行节点。
+        /// </summary>
         public ISimpleExecutable Convert(ExecutableConfig config)
         {
             if (config == null)
@@ -43,6 +55,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             throw new InvalidOperationException("Executable config must specify a formal executable TypeName.");
         }
 
+        /// <summary>
+        /// 按配置顺序转换各个节点并组合为顺序执行器。
+        /// </summary>
         public ISimpleExecutable ConvertToSequence(List<ExecutableConfig> children)
         {
             var sequence = new SequenceExecutable();
@@ -59,6 +74,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             return sequence;
         }
 
+        /// <summary>
+        /// 把旧式条件描述转换为动作上下文可执行的条件。
+        /// </summary>
         public ICondition ConvertCondition(ConditionConfig condition)
         {
             if (condition == null)
@@ -84,6 +102,9 @@ namespace AbilityKit.Triggering.Runtime.Executable
             }
         }
 
+        /// <summary>
+        /// 将序列化值来源及选项转换为运行时数值引用。
+        /// </summary>
         public NumericValueRef ConvertNumericValueRef(NumericValueRefDto valueRef)
         {
             switch (valueRef.Kind)
@@ -103,16 +124,25 @@ namespace AbilityKit.Triggering.Runtime.Executable
             }
         }
 
+        /// <summary>
+        /// 将已有节点和调度描述组合为兼容调度包装器。
+        /// </summary>
         public ScheduleConfig ConvertSchedule(ScheduleConfig schedule)
         {
             return schedule;
         }
 
+        /// <summary>
+        /// 使用动作上下文求多路节点所需的选择索引。
+        /// </summary>
         public object EvaluateValueSelector(object selector, object ctx)
         {
             return selector;
         }
 
+        /// <summary>
+        /// 把支持的比较符号或名称归一为比较操作，未知文本按等于处理。
+        /// </summary>
         public static ECompareOp ParseCompareOp(string compareOp)
         {
             if (string.IsNullOrWhiteSpace(compareOp))

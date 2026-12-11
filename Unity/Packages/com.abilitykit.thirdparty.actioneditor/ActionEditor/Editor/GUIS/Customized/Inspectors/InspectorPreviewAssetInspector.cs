@@ -152,7 +152,8 @@ namespace NBC.ActionEditor
             if (App.AssetData == null) return;
             var type = App.FistSelect.GetType();
             var nameAtt = type.GetCustomAttributes(typeof(NameAttribute), false).FirstOrDefault() as NameAttribute;
-            var name = nameAtt != null ? nameAtt.name : type.Name.SplitCamelCase();
+            var name = (App.FistSelect as Clip)?.TimelineLabel ??
+                (nameAtt != null ? nameAtt.name : type.Name.SplitCamelCase());
 
             GUI.color = new Color(0, 0, 0, 0.2f);
             GUILayout.BeginHorizontal(Styles.HeaderBoxStyle);
@@ -166,7 +167,7 @@ namespace NBC.ActionEditor
             var desAtt =
                 type.GetCustomAttributes(typeof(DescriptionAttribute), false).FirstOrDefault() as DescriptionAttribute;
             var description = desAtt != null ? desAtt.description : string.Empty;
-            if (!string.IsNullOrEmpty(description))
+            if ((App.FistSelect as Clip)?.TimelineLabel == null && !string.IsNullOrEmpty(description))
             {
                 EditorGUILayout.HelpBox(description, MessageType.None);
             }

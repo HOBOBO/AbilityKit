@@ -83,12 +83,8 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             if (view.TryGetBend(key, out var bend))
             {
                 mid = beforeEnd = view.ToScreen(bend);
-                var start = curve.Start;
-                if (!selfLoop)
-                {
-                    start = BoundaryToward(source, mid, start);
-                    end = BoundaryToward(target, mid, end);
-                }
+                var start = selfLoop ? curve.Start : BoundaryToward(source, mid, curve.Start);
+                if (!selfLoop) end = BoundaryToward(target, mid, end);
                 using (new Handles.DrawingScope(color)) Handles.DrawAAPolyLine(width, start, mid, end);
             }
             else
@@ -105,6 +101,27 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                 Handles.DrawLine(end, end - arrow - side);
             }
             return mid;
+        }
+
+        internal static float DistanceToEdge(RuntimeScopeLayout layout, RuntimeScopeView view, RuntimeScopeLayout.EdgeKey key, Vector2 point)
+        {
+            var (source, target) = EdgeRects(layout, view, key);
+            var curve = RoutedCurve(layout, view, key, source, target);
+            if (!view.TryGetBend(key, out var bend))
+                return HandleUtility.DistancePointBezier(point, curve.Start, curve.End, curve.ControlFrom, curve.ControlTo);
+            var mid = view.ToScreen(bend);
+            bool selfLoop = IsSelfLoop(key);
+            var start = selfLoop ? curve.Start : BoundaryToward(source, mid, curve.Start);
+            var end = selfLoop ? curve.End : BoundaryToward(target, mid, curve.End);
+            return Mathf.Min(DistanceToSegment(point, start, mid), DistanceToSegment(point, mid, end));
+        }
+
+        private static float DistanceToSegment(Vector2 point, Vector2 start, Vector2 end)
+        {
+            var direction = end - start;
+            float fraction = direction.sqrMagnitude > 0f
+                ? Mathf.Clamp01(Vector2.Dot(point - start, direction) / direction.sqrMagnitude) : 0f;
+            return Vector2.Distance(point, start + fraction * direction);
         }
     }
 }

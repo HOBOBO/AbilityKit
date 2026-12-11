@@ -13,6 +13,7 @@ namespace AbilityKit.Game.Flow
         private readonly BattleViewEntitySyncInputFactory _inputs;
         private readonly BattleViewModelSyncController _models;
         private readonly BattleViewAttachedVfxController _attachedVfx;
+        private readonly BattleViewResourceProvider _resources;
         private MobaCharacterHfsmProfileCatalog _profiles;
         private CharacterPresentationActionCatalog _catalog;
 
@@ -30,6 +31,7 @@ namespace AbilityKit.Game.Flow
             _inputs = inputs ?? new BattleViewEntitySyncInputFactory();
             _models = controllers.CreateModels(handles, shells, transforms, resources);
             _attachedVfx = attachedVfx;
+            _resources = resources;
         }
 
         public void Sync(EC.IEntity entity)
@@ -84,6 +86,7 @@ namespace AbilityKit.Game.Flow
 
             var mono = handle.GameObject.GetComponent<MonoCharacterHfsmView>();
             if (mono == null) mono = handle.GameObject.AddComponent<MonoCharacterHfsmView>();
+            mono.SetSessionVfxSource(_resources?.LoadSessionVfx);
             mono.Bind(state, context.Plan.World.TickRate);
         }
 

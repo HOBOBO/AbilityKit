@@ -1,0 +1,32 @@
+{
+    "exportMobaRuntime":  true,
+    "groups":  [
+                   {
+                       "name":  "天崩地裂 · 第 3 段",
+                       "active":  true,
+                       "tracks":  [
+                                      {
+                                          "name":  "逻辑打点",
+                                          "active":  true,
+                                          "actionClips":  [
+                                                              {
+                                                                  "effectId":  10010321,
+                                                                  "eventTag":  "lp_skill_3_third",
+                                                                  "abortOnFailure":  false,
+                                                                  "startTime":  0,
+                                                                  "name":  "第 3 段打点",
+                                                                  "$type":  "AbilityKit.ActionEditorImpl.ExecuteEffect"
+                                                              }
+                                                          ],
+                                          "$type":  "AbilityKit.ActionEditorImpl.SignalTrack"
+                                      }
+                                  ]
+                   }
+               ],
+    "length":  0.3,
+    "viewTimeMin":  0,
+    "viewTimeMax":  1,
+    "rangeMin":  0,
+    "rangeMax":  1,
+    "$type":  "AbilityKit.ActionEditorImpl.SkillAsset"
+}

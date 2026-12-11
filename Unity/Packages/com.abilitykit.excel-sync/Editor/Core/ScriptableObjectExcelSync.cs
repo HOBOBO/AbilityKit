@@ -25,7 +25,7 @@ namespace AbilityKit.ExcelSync.Editor
             public string Remote;
         }
 
-        private static string GetBaselineAssetPath(ScriptableObject targetAsset)
+        internal static string GetBaselineAssetPath(ScriptableObject targetAsset)
         {
             var targetPath = AssetDatabase.GetAssetPath(targetAsset);
             if (string.IsNullOrEmpty(targetPath))

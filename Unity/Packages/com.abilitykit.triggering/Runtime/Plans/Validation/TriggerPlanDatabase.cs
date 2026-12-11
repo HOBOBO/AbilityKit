@@ -23,11 +23,17 @@ namespace AbilityKit.Triggering.Validation
         /// </summary>
         public int Count => Plans?.Length ?? 0;
 
+        /// <summary>
+        /// 根据条目集合构造用于批量校验的数据库。
+        /// </summary>
         public TriggerPlanDatabase(TriggerPlanEntry<TCtx>[] plans)
         {
             Plans = plans;
         }
 
+        /// <summary>
+        /// 根据条目集合构造用于批量校验的数据库。
+        /// </summary>
         public TriggerPlanDatabase(IEnumerable<TriggerPlanEntry<TCtx>> plans)
         {
             Plans = plans?.ToArray();
@@ -80,6 +86,9 @@ namespace AbilityKit.Triggering.Validation
         /// </summary>
         public readonly object Metadata;
 
+        /// <summary>
+        /// 保存事件键、计划及其诊断来源，供验证器统一读取。
+        /// </summary>
         public TriggerPlanEntry(
             EventKey<TCtx> eventKey,
             TriggerPlan<TCtx> plan,
@@ -118,6 +127,9 @@ namespace AbilityKit.Triggering.Validation
     {
         private readonly List<TriggerPlanEntry<TCtx>> _entries = new List<TriggerPlanEntry<TCtx>>();
 
+        /// <summary>
+        /// 加入单条待校验记录，不注册计划。
+        /// </summary>
         public TriggerPlanDatabaseBuilder<TCtx> Add(
             EventKey<TCtx> eventKey,
             TriggerPlan<TCtx> plan,
@@ -131,12 +143,18 @@ namespace AbilityKit.Triggering.Validation
             return this;
         }
 
+        /// <summary>
+        /// 将给定的条目依次加入构造器。
+        /// </summary>
         public TriggerPlanDatabaseBuilder<TCtx> AddRange(IEnumerable<TriggerPlanEntry<TCtx>> entries)
         {
             _entries.AddRange(entries);
             return this;
         }
 
+        /// <summary>
+        /// 使用当前已收集的条目构造校验数据库。
+        /// </summary>
         public TriggerPlanDatabase<TCtx> Build()
         {
             return new TriggerPlanDatabase<TCtx>(_entries.ToArray());

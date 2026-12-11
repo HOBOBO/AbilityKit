@@ -38,6 +38,10 @@ namespace AbilityKit.Triggering.Runtime
 
         public TriggerRunnerEntry<TArgs, TCtx>[] Capture()
         {
+            /*
+             * 只在注册列表变动后重新分配快照。旧快照的顺序不变，
+             * 但其中的条目仍共享活动标记，让同一轮派发能跳过已释放项。
+             */
             return _snapshot ?? (_snapshot = _entries.Count == 0 ? Array.Empty<TriggerRunnerEntry<TArgs, TCtx>>() : _entries.ToArray());
         }
 

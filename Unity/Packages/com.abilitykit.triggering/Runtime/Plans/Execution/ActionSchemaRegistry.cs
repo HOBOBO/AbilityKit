@@ -9,11 +9,17 @@ using AbilityKit.Triggering.Variables.Numeric.Expression;
 
 namespace AbilityKit.Triggering.Runtime.Plan
 {
+    /// <summary>
+    /// 为具名动作参数装配解析规则，并为调用路径提供参数求值适配。
+    /// </summary>
     public partial class ActionSchemaRegistry
     {
         private static readonly Dictionary<ActionId, IActionSchema> Schemas = new Dictionary<ActionId, IActionSchema>();
         private static readonly object SchemasLock = new object();
 
+        /// <summary>
+        /// 将类型化实参 Schema 转接到按动作标识查找的非泛型入口。
+        /// </summary>
         private sealed class GenericSchemaAdapter<TActionArgs, TCtx> : IActionSchema
         {
             private readonly IActionSchema<TActionArgs, TCtx> _inner;
@@ -38,6 +44,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             }
         }
 
+        /// <summary>
+        /// 查询动作已经登记的参数 Schema，不绑定执行委托。
+        /// </summary>
         public static bool TryGet(ActionId actionId, out IActionSchema schema)
         {
             lock (SchemasLock)
@@ -46,6 +55,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             }
         }
 
+        /// <summary>
+        /// 登记动作参数 Schema；按动作标识定位，登记本身不会注册动作委托。
+        /// </summary>
         public static void Register<TActionArgs, TCtx>(IActionSchema<TActionArgs, TCtx> schema)
         {
             if (schema == null)
@@ -57,6 +69,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             }
         }
 
+        /// <summary>
+        /// 登记动作参数 Schema；按动作标识定位，登记本身不会注册动作委托。
+        /// </summary>
         public static void Register(ActionId actionId, IActionSchema schema)
         {
             if (schema == null)
@@ -68,36 +83,57 @@ namespace AbilityKit.Triggering.Runtime.Plan
             }
         }
 
+        /// <summary>
+        /// 将已提供的具名参数交给相应解析路径，转换成动作可消费的实参。
+        /// </summary>
         public static object ParseArgs(Dictionary<string, ActionArgValue> namedArgs, object ctx)
         {
             return namedArgs;
         }
 
+        /// <summary>
+        /// 将已提供的具名参数交给相应解析路径，转换成动作可消费的实参。
+        /// </summary>
         public static object ParseArgs(ActionId actionId, Dictionary<string, ActionArgValue> namedArgs, object ctx)
         {
             return ParseArgs(namedArgs, ctx);
         }
 
+        /// <summary>
+        /// 将已提供的具名参数交给相应解析路径，转换成动作可消费的实参。
+        /// </summary>
         public static object ParseArgs<TActionArgs, TCtx>(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<TCtx> ctx)
         {
             return namedArgs;
         }
 
+        /// <summary>
+        /// 将已提供的具名参数交给相应解析路径，转换成动作可消费的实参。
+        /// </summary>
         public static object ParseArgs<TActionArgs, TCtx>(ActionId actionId, Dictionary<string, ActionArgValue> namedArgs, ExecCtx<TCtx> ctx)
         {
             return ParseArgs<TActionArgs, TCtx>(namedArgs, ctx);
         }
 
+        /// <summary>
+        /// 按动作标识使用可用的 Schema 解析当前具名参数，不执行动作。
+        /// </summary>
         public static object GetParsedArgs(ActionId actionId, Dictionary<string, ActionArgValue> namedArgs, object ctx)
         {
             return namedArgs;
         }
 
+        /// <summary>
+        /// 按动作标识使用可用的 Schema 解析当前具名参数，不执行动作。
+        /// </summary>
         public static object GetParsedArgs<TActionArgs, TCtx>(ActionId actionId, Dictionary<string, ActionArgValue> namedArgs, ExecCtx<TCtx> ctx)
         {
             return namedArgs;
         }
 
+        /// <summary>
+        /// 尝试用本次事件与上下文解析数值引用；无法解析时返回 false。
+        /// </summary>
         public static bool TryResolveNumericRef<TArgs, TCtx>(in NumericValueRef valueRef, in TArgs args, in ExecCtx<TCtx> ctx, out double value)
         {
             if (!TryResolveNumericRefCore(in valueRef, in args, in ctx, out value))
@@ -115,6 +151,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             return true;
         }
 
+        /// <summary>
+        /// 尝试用本次事件与上下文解析数值引用；无法解析时返回 false。
+        /// </summary>
         public static bool TryResolveNumericRef(in NumericValueRef valueRef, object args, object ctx, out double value)
         {
             if (ctx is ExecCtx<object> execCtx)

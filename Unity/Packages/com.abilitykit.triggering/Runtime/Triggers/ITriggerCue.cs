@@ -8,15 +8,39 @@ namespace AbilityKit.Triggering.Runtime
     /// </summary>
     public readonly struct TriggerCueDescriptor
     {
+        /// <summary>
+        /// 表示没有需要创建的 Cue 描述。
+        /// </summary>
         public static readonly TriggerCueDescriptor Empty = default;
 
+        /// <summary>
+        /// 描述关联整个触发器还是单个动作。
+        /// </summary>
         public readonly Config.ECueLevel Level;
+        /// <summary>
+        /// 用于决定怎样创建表现通知对象的类别。
+        /// </summary>
         public readonly string Kind;
+        /// <summary>
+        /// 宿主识别该表现的字符串标识。
+        /// </summary>
         public readonly string CueId;
+        /// <summary>
+        /// 传递给宿主的可选主资源标识，不持有资源对象。
+        /// </summary>
         public readonly string PrimaryAssetId;
+        /// <summary>
+        /// 传递给宿主的可选附加资源标识。
+        /// </summary>
         public readonly string SecondaryAssetId;
+        /// <summary>
+        ///  附带给表现工厂的附加描述数据。
+        /// </summary>
         public readonly string Payload;
 
+        /// <summary>
+        /// 保存已装配的 Cue 信息，不加载资源或派发通知。
+        /// </summary>
         public TriggerCueDescriptor(
             string kind,
             string cueId = null,
@@ -33,6 +57,9 @@ namespace AbilityKit.Triggering.Runtime
             Payload = payload;
         }
 
+        /// <summary>
+        /// 判断描述是否缺少实际表现配置。
+        /// </summary>
         public bool IsEmpty =>
             string.IsNullOrWhiteSpace(Kind) &&
             string.IsNullOrWhiteSpace(CueId) &&
@@ -40,6 +67,9 @@ namespace AbilityKit.Triggering.Runtime
             string.IsNullOrWhiteSpace(SecondaryAssetId) &&
             string.IsNullOrWhiteSpace(Payload);
 
+        /// <summary>
+        /// 从静态表现配置构造描述，不执行资源解析。
+        /// </summary>
         public static TriggerCueDescriptor FromConfig(ICueConfig cueConfig)
         {
             if (cueConfig == null || cueConfig.IsEmpty) return Empty;

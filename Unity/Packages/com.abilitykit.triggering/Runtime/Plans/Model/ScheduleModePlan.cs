@@ -7,6 +7,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </summary>
     public readonly struct ScheduleModePlan
     {
+        /// <summary>
+        /// 返回无需调度的默认计划值。
+        /// </summary>
         public static ScheduleModePlan None => default;
 
         /// <summary>
@@ -29,6 +32,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         public readonly bool CanBeInterrupted;
 
+        /// <summary>
+        /// 保存执行树调度参数，间隔以毫秒计；不在构造时登记。
+        /// </summary>
         public ScheduleModePlan(EScheduleMode mode, float intervalMs = 0, int maxExecutions = -1, bool canBeInterrupted = true)
         {
             Mode = mode;
@@ -43,9 +49,15 @@ namespace AbilityKit.Triggering.Runtime.Plan
         public static ScheduleModePlan Continuous(float intervalMs = 0, int maxExecutions = -1, bool canBeInterrupted = true)
             => new ScheduleModePlan(EScheduleMode.Continuous, intervalMs, maxExecutions, canBeInterrupted);
 
+        /// <summary>
+        /// 创建按照指定毫秒间隔重复推进的调度描述。
+        /// </summary>
         public static ScheduleModePlan Periodic(float intervalMs, int maxExecutions = -1)
             => new ScheduleModePlan(EScheduleMode.Periodic, intervalMs, maxExecutions, canBeInterrupted: true);
 
+        /// <summary>
+        /// 创建单次延迟执行描述，延迟以毫秒计。
+        /// </summary>
         public static ScheduleModePlan Timed(float delayMs)
             => new ScheduleModePlan(EScheduleMode.Timed, delayMs, 1, canBeInterrupted: true);
     }

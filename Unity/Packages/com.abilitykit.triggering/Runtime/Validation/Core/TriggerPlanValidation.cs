@@ -68,6 +68,9 @@ namespace AbilityKit.Triggering.Validation
             result.ThrowIfInvalid($"TriggerPlan runtime boundary validation failed: {sourceName ?? "<runtime>"}");
         }
 
+        /// <summary>
+        /// 缓存每种载荷类型使用的运行时准入校验链。
+        /// </summary>
         private static class RuntimeBoundary<TArgs>
         {
             private static readonly CompositeTriggerValidator<TArgs> Validator =

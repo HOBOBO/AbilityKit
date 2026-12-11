@@ -15,6 +15,33 @@ namespace AbilityKit.Tests
     public sealed class RuntimeMonitorScopeTests
     {
         [Test]
+        public void AuthoringFitIgnoresPlaceholderAndSmallRects()
+        {
+            Assert.That(RuntimeMonitor.HfsmDefinitionCanvas.CanFit(EventType.Layout, new Rect(0, 0, 100, 300)), Is.False);
+            Assert.That(RuntimeMonitor.HfsmDefinitionCanvas.CanFit(EventType.Used, new Rect(0, 0, 100, 300)), Is.False);
+            Assert.That(RuntimeMonitor.HfsmDefinitionCanvas.CanFit(EventType.Repaint, new Rect(0, 0, 0, 300)), Is.False);
+            Assert.That(RuntimeMonitor.HfsmDefinitionCanvas.CanFit(EventType.Repaint, new Rect(0, 0, 960, 700)), Is.True);
+        }
+
+        [Test]
+        public void AuthoringEdgeHitTestFollowsAutoCurveAndManualBend()
+        {
+            var snapshot = new FsmSnapshot();
+            snapshot.states.Add(State("action/idle", "action"));
+            snapshot.states.Add(State("action/move", "action"));
+            snapshot.transitions.Add(Edge("action/idle", "action/move"));
+            var layout = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
+            var view = new RuntimeMonitor.RuntimeScopeView();
+            var key = layout.Edges.Single().Key;
+            var autoHandle = RuntimeMonitor.ScopeCanvasGeometry.RouteHandle(layout, view, key);
+            Assert.That(RuntimeMonitor.ScopeCanvasGeometry.DistanceToEdge(layout, view, key, autoHandle), Is.LessThan(1f));
+            view.Bends[key] = view.ToCanvas(autoHandle + new Vector2(0f, -150f));
+            var bend = RuntimeMonitor.ScopeCanvasGeometry.RouteHandle(layout, view, key);
+            Assert.That(RuntimeMonitor.ScopeCanvasGeometry.DistanceToEdge(layout, view, key, bend), Is.LessThan(0.001f));
+            Assert.That(RuntimeMonitor.ScopeCanvasGeometry.DistanceToEdge(layout, view, key, bend + new Vector2(0f, -12f)), Is.GreaterThan(7f));
+        }
+
+        [Test]
         public void LayoutUsesRealParentsAndKeepsSpecialEndpointsLocal()
         {
             var snapshot = new AbilityKit.HFSM.Visualization.FsmSnapshot();

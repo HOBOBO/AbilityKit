@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Writes runtime execution-node JSON from source-format execution-node objects.
+    /// 将源执行节点转换为运行时节点 JSON，递归处理其子节点。
     /// </summary>
     internal sealed class TriggerPlanSourceExecutionNodeWriter
     {

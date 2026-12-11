@@ -67,7 +67,9 @@ namespace AbilityKit.Triggering.Validation
             var path = entry.GetPath();
             var plan = entry.Plan;
 
-            // 检查 Action 数量
+            /*
+             * 检查 Action 数量
+             */
             if (plan.Actions != null && plan.Actions.Length > _maxActionCount)
             {
                 result.AddError(
@@ -76,7 +78,9 @@ namespace AbilityKit.Triggering.Validation
                     $"{path}.actions");
             }
 
-            // 检查节点数
+            /*
+             * 检查节点数
+             */
             var nodeCount = TriggerPlanAnalyzer.CountTotalNodes<TCtx>(plan);
             if (nodeCount > _maxNodeCount)
             {
@@ -93,7 +97,9 @@ namespace AbilityKit.Triggering.Validation
                     path);
             }
 
-            // 检查嵌套深度
+            /*
+             * 检查嵌套深度
+             */
             if (plan.HasPredicate && plan.PredicateKind == EPredicateKind.Expr)
             {
                 var depth = TriggerPlanAnalyzer.CalculatePredicateDepth(plan.PredicateExpr);
@@ -113,7 +119,9 @@ namespace AbilityKit.Triggering.Validation
                 }
             }
 
-            // 检查复杂度
+            /*
+             * 检查复杂度
+             */
             var complexity = TriggerPlanAnalyzer.CalculatePlanComplexity<TCtx>(plan);
             if (complexity > _maxComplexity)
             {
@@ -130,7 +138,9 @@ namespace AbilityKit.Triggering.Validation
                     path);
             }
 
-            // 检查空计划
+            /*
+             * 检查空计划
+             */
             if (TriggerPlanAnalyzer.IsEmptyPlan<TCtx>(plan))
             {
                 result.AddWarning(

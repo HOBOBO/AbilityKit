@@ -1,0 +1,4 @@
+{
+  "name": "AbilityKit.Ability.Template.SquadEncounterSample",
+  "references": ["AbilityKit.Ability.Template"]
+}

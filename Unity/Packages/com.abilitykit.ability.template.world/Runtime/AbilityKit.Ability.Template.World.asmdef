@@ -1,0 +1,6 @@
+{
+  "name": "AbilityKit.Ability.Template.World",
+  "rootNamespace": "AbilityKit.Ability.Template.World",
+  "references": ["AbilityKit.Ability.Template", "AbilityKit.World.DI"],
+  "noEngineReferences": true
+}

@@ -15,7 +15,13 @@ namespace AbilityKit.Triggering.Runtime.Plan
     /// </remarks>
     public readonly struct TriggerPlan<TArgs>
     {
+        /// <summary>
+        /// 参与派发排序的阶段，阶段越小越早。
+        /// </summary>
         public readonly int Phase;
+        /// <summary>
+        /// 同一阶段内排序的优先级，值越大越早。
+        /// </summary>
         public readonly int Priority;
 
         /// <summary>
@@ -29,14 +35,35 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         public readonly int InterruptPriority;
 
+        /// <summary>
+        /// 决定条件使用函数绑定还是表达式求值。
+        /// </summary>
         public readonly EPredicateKind PredicateKind;
+        /// <summary>
+        /// 记录计划是否包含需要评估的条件。
+        /// </summary>
         public readonly bool HasPredicate;
+        /// <summary>
+        /// 函数条件引用的已登记函数标识。
+        /// </summary>
         public readonly FunctionId PredicateId;
 
+        /// <summary>
+        /// 函数条件的位置参数数目。
+        /// </summary>
         public readonly byte PredicateArity;
+        /// <summary>
+        /// 函数条件需要时求值的第一项引用。
+        /// </summary>
         public readonly NumericValueRef PredicateArg0;
+        /// <summary>
+        /// 函数条件需要时求值的第二项引用。
+        /// </summary>
         public readonly NumericValueRef PredicateArg1;
 
+        /// <summary>
+        /// 表达式条件的后缀指令序列。
+        /// </summary>
         public readonly PredicateExprPlan PredicateExpr;
 
         /// <summary>
@@ -54,9 +81,14 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         public readonly ScheduleModePlan Schedule;
 
+        /// <summary>
+        /// 本计划对实例执行次数和冷却的静态限制。
+        /// </summary>
         public readonly TriggerExecutionControlPlan ExecutionControl;
 
-        // ========== 核心构造器（保留 3 个）==========
+        /*
+         * ========== 核心构造器（保留 3 个）==========
+         */
 
         /// <summary>
         /// 无条件触发器构造器
@@ -151,7 +183,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
             ExecutionControl = executionControl;
         }
 
-        // ========== 便捷工厂方法==========
+        /*
+         * ========== 便捷工厂方法==========
+         */
 
         /// <summary>
         /// 创建无条件触发器

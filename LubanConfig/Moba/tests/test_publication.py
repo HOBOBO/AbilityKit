@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from publication import PublicationPlan
+from publication import PublicationPlan, workbook_impact, workbook_impact_inputs
 
 
 class PublicationPlanTests(unittest.TestCase):
@@ -87,3 +87,34 @@ class PublicationPlanTests(unittest.TestCase):
         self.assertEqual(b'{"retired": true}', retired.read_bytes())
         self.assertFalse(added.exists())
         self.assertFalse(list(self.root.glob(".moba-publish-*")))
+
+    def test_workbook_impact_preserves_evidence_boundaries_and_row_versions(self):
+        path = self.root / "search_query_templates.json"
+        path.write_text('[{"Id":5,"MaxCount":1},{"Id":6,"MaxCount":1}]', encoding="utf-8")
+        tables = {"search_query_templates": [{"Id": 5, "MaxCount": 2}, {"Id": 6, "MaxCount": 1}, {"Id": 7}],
+                  "skills": [{"Id": 9, "Name": "source skill"}], "motion_groups": [{"Id": 2}]}
+        edges = [{"source": "skills/9", "field": "RequiredTargetQueryId", "target": "search_query_templates", "targetId": 5},
+                 {"source": "motion_groups/3", "field": "SuppressedGroupIds", "target": "motion_groups", "targetId": 2}]
+        triggers = [{"TriggerId": 15, "Actions": [
+            {"ActionId": "dash", "Args": {"motion_group_id": {"Kind": "Const", "ConstValue": 2.0}}},
+            {"ActionId": "pull", "Args": {"group_id": {"Kind": "PayloadField", "ConstValue": 2}}},
+            {"ActionId": "jump"}, {"ActionId": "unrelated", "Args": {"group_id": 2}}
+        ]}]
+        result = workbook_impact(tables, edges, triggers, self.root, lambda name: name)
+        self.assertEqual([("skills", 5), ("motion_groups", 2), ("triggers", 2)],
+                         [(row["owner"], row["id"]) for row in result["uses"]])
+        self.assertEqual(["参数无法静态确认", "未指定显式组"], [row["reason"] for row in result["unresolvedMotion"]])
+        self.assertEqual({"publishedIds": [5, 6], "changedIds": [5, 7]}, result["versions"]["search_query_templates"])
+        self.assertIsNone(result["versions"]["motion_groups"]["publishedIds"])
+        self.assertEqual(1, json.loads(path.read_text(encoding="utf-8"))[0]["MaxCount"])
+
+    def test_impact_fingerprints_ignore_excel_locks_and_detect_source_edits(self):
+        production = self.root / "Production"
+        production.mkdir()
+        book = production / "source.xlsx"
+        book.write_bytes(b"one")
+        before = workbook_impact_inputs(self.root, production, self.root, self.root)
+        (production / "~$source.xlsx").write_bytes(b"lock")
+        self.assertEqual(before, workbook_impact_inputs(self.root, production, self.root, self.root))
+        book.write_bytes(b"two")
+        self.assertNotEqual(before, workbook_impact_inputs(self.root, production, self.root, self.root))

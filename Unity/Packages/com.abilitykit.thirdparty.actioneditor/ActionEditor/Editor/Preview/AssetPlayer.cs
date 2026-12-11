@@ -29,6 +29,8 @@ namespace NBC.ActionEditor
         }
 
         private static AssetPlayer _inst;
+        private static readonly Lazy<Type> GameViewType = new Lazy<Type>(() => TypeCache.GetTypesDerivedFrom<EditorWindow>()
+            .FirstOrDefault(type => type.FullName == "UnityEditor.GameView"));
 
         public static AssetPlayer Inst
         {
@@ -58,6 +60,7 @@ namespace NBC.ActionEditor
 
         private bool preInitialized;
         private readonly List<PreviewBase> previews = new List<PreviewBase>();
+        private readonly List<ITimelineSampledPreview> sampledPreviews = new List<ITimelineSampledPreview>();
 
         public void ResetPreview()
         {
@@ -75,6 +78,8 @@ namespace NBC.ActionEditor
                 catch (Exception e) { Debug.LogException(e); }
             }
             previews.Clear();
+            if (sampledPreviews.Count > 0) RefreshSampledPreviewViews();
+            sampledPreviews.Clear();
             timePointers = null;
             unsortedStartTimePointers = null;
             preInitialized = false;
@@ -113,23 +118,34 @@ namespace NBC.ActionEditor
         public void Sample(float time)
         {
             CurrentTime = time;
-            if ((currentTime == 0 || currentTime == Length) && previousTime == currentTime)
-            {
-                return;
-            }
-            
-            if (!preInitialized && currentTime > 0 && previousTime == 0)
+            if (Asset == null) return;
+            if (!preInitialized)
             {
                 InitializePreviewPointers();
             }
 
-
-            if (timePointers != null)
+            if (currentTime != previousTime || (currentTime > 0 && currentTime < Length))
             {
                 InternalSamplePointers(currentTime, previousTime);
             }
 
+            var sceneChanged = false;
+            foreach (var preview in sampledPreviews)
+            {
+                try { sceneChanged |= preview.SampleAtTimelineTime(currentTime); }
+                catch (Exception exception) { Debug.LogException(exception); }
+            }
+            if (sceneChanged) RefreshSampledPreviewViews();
             previousTime = currentTime;
+        }
+
+        private static void RefreshSampledPreviewViews()
+        {
+            EditorApplication.QueuePlayerLoopUpdate();
+            SceneView.RepaintAll();
+            if (GameViewType.Value == null) return;
+            foreach (var view in Resources.FindObjectsOfTypeAll(GameViewType.Value))
+                if (view is EditorWindow window) window.Repaint();
         }
 
         void InternalSamplePointers(float currentTime, float previousTime)
@@ -254,6 +270,11 @@ namespace NBC.ActionEditor
                             {
                                 preview.SetTarget(clip);
                                 previews.Add(preview);
+                                if (preview is ITimelineSampledPreview sampled)
+                                {
+                                    sampledPreviews.Add(sampled);
+                                    continue;
+                                }
                                 var p3 = new StartTimePointer(preview);
                                 timePointers.Add(p3);
                 

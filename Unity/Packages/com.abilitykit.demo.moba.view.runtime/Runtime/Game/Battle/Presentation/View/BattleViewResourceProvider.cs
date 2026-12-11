@@ -112,6 +112,7 @@ namespace AbilityKit.Game.Flow
 
         internal IBattleAssetLookup AssetLookup => _assets;
         internal IBattlePresentationDataSource DataSource => _dataSource;
+        internal System.Func<VfxDatabase> LoadSessionVfx { get; set; }
         public BattleViewModelResolverRegistry ModelResolvers => _modelResolvers;
 
         public MobaConfigDatabase GetOrLoadConfigs()
@@ -121,7 +122,7 @@ namespace AbilityKit.Game.Flow
 
         public VfxDatabase GetOrLoadVfxDb()
         {
-            return _cache.GetOrLoadVfxDb(ref _vfxDb);
+            return _vfxDb ??= LoadSessionVfx?.Invoke() ?? _cache.GetOrLoadVfxDb(ref _vfxDb);
         }
 
         public GameObject CreateShellGameObject(int actorId, int modelId)

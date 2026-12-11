@@ -5,6 +5,12 @@ namespace NBC.ActionEditor
 {
     public class HeaderGUI : ICustomized
     {
+        /// <summary>
+        /// 允许调用方在编辑器顶部绘制与当前源相关的导航操作。
+        /// 调用方自行判断当前源与导航上下文是否匹配。
+        /// </summary>
+        public static event System.Action DrawSourceNavigation;
+
         public void OnGUI()
         {
             GUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -13,6 +19,7 @@ namespace NBC.ActionEditor
             DrawAssetsHeader();
             GUILayout.FlexibleSpace();
 
+            DrawSourceNavigation?.Invoke();
             DrawToolbarRight();
 
             GUILayout.EndHorizontal();

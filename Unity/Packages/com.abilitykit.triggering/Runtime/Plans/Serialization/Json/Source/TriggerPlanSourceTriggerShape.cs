@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
     /// <summary>
-    /// Reads source-format trigger metadata and normalizes trigger-level source aliases.
+    /// 读取源规则元数据，并归一规则级字段别名。
     /// </summary>
     internal sealed class TriggerPlanSourceTriggerShape
     {

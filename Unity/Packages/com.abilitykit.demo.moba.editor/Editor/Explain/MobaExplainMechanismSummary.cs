@@ -22,10 +22,11 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private const int PreviewCaseLimit = 2;
         private const int StageLimit = 5;
 
-        private void BuildGameplayOverview(ExplainNode root, JObject row, bool passive, IReadOnlyList<BattleScenarioCaseEntry> cases)
+        private void BuildGameplayOverview(ExplainTreeRoot tree, JObject row, bool passive, IReadOnlyList<BattleScenarioCaseEntry> cases)
         {
+            var root = tree.Root;
             root.TechnicalDetailsLabel = "配置与关联细节";
-            var steps = new List<(string Label, string Text)>();
+            var steps = new List<(string Label, string Text, int RuleId)>();
             var facts = new List<string>();
             if (!passive)
             {
@@ -52,7 +53,38 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
             else if (row.Value<int>("CooldownMs") > 0) facts.Add("基础冷却 " + Seconds(row.Value<int>("CooldownMs")));
 
-            MobaExplainGameplaySection.Attach(root, passive, facts, steps, cases);
+            MobaExplainGameplaySection.Attach(root, passive, facts, steps.Select(step => (step.Label, step.Text)).ToArray(), cases);
+            MobaExplainGameplaySection.Attach(tree.RelationOverview, passive, Array.Empty<string>(),
+                Array.Empty<(string, string)>(), cases, tree.Key.Id);
+            var rules = Walk(tree.RelationOverview).Where(node => MobaExplainSelectionSection.For(node).IsRuleEntry)
+                .ToLookup(node => MobaExplainSelectionSection.For(node).RuleId);
+            foreach (var step in steps)
+            {
+                var matches = rules[step.RuleId].Take(2).ToArray();
+                tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = step.Label, Description = step.Text,
+                    StepNodeId = matches.Length == 1 ? matches[0].NodeId : null });
+            }
+            if (tree.RelationHighlights.Count == 0)
+            {
+                foreach (var branch in tree.RelationOverview.Children.Take(StageLimit))
+                {
+                    var outcomes = branch.Children.Where(child => child.RelationEdgeLabel == "结果").Take(3).Select(child => child.Title).ToArray();
+                    tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = branch.Title,
+                        Description = outcomes.Length == 0 ? "需要查看此分支的配置与条件；此处不推断结果。" : string.Join("；", outcomes) + "。",
+                        StepNodeId = branch.NodeId });
+                }
+            }
+            if (tree.RelationHighlights.Count == 0)
+                tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = "暂不能从已发布配置解释", Description = "请核对配置引用，或通过已有用例检查具体条件。" });
+            tree.RelationSynopsis = passive ? "每个触发或持续过程单独阅读；用例目标不等于被动规则。"
+                : "以下是能从配置识别的关键步骤；未列出的条件与分支请展开配置路径。";
+
+            static IEnumerable<ExplainNode> Walk(ExplainNode node)
+            {
+                yield return node;
+                foreach (var child in node.Children)
+                    foreach (var descendant in Walk(child)) yield return descendant;
+            }
 
             void DescribeTrigger(int id, string label, string prefix, HashSet<int> stack, int depth)
             {
@@ -101,7 +133,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 }
                 finally { stack.Remove(id); }
 
-                void Add(string text) => steps.Add((label, prefix + text));
+                void Add(string text) => steps.Add((label, prefix + text, id));
                 void Follow(JObject owner, string field, string nextLabel, string lead)
                 {
                     var ids = owner[field] is JArray ? Ids(owner, field) : new[] { owner.Value<int>(field) };
@@ -218,6 +250,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal IReadOnlyList<string> Facts;
             internal IReadOnlyList<(string Label, string Text)> Steps;
             internal IReadOnlyList<BattleScenarioCaseEntry> Cases;
+            internal string SkillId;
         }
 
         private static readonly ConditionalWeakTable<ExplainNode, Overview> Overviews = new();
@@ -225,8 +258,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         public int Priority => 200;
 
         internal static void Attach(ExplainNode node, bool passive, IReadOnlyList<string> facts,
-            IReadOnlyList<(string Label, string Text)> steps, IReadOnlyList<BattleScenarioCaseEntry> cases) =>
-            Overviews.Add(node, new Overview { Passive = passive, Facts = facts, Steps = steps, Cases = cases });
+            IReadOnlyList<(string Label, string Text)> steps, IReadOnlyList<BattleScenarioCaseEntry> cases, string skillId = null) =>
+            Overviews.Add(node, new Overview { Passive = passive, Facts = facts, Steps = steps, Cases = cases, SkillId = skillId });
 
         public bool CanProvide(ExplainNode node, ExplainDetailsContext context) => node != null && Overviews.TryGetValue(node, out _);
 
@@ -236,7 +269,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var panel = new VisualElement { name = "moba-gameplay-overview", style = { marginBottom = 10,
                 paddingLeft = 12, paddingRight = 12, paddingTop = 10, paddingBottom = 8,
                 backgroundColor = new Color(0.23f, 0.48f, 0.65f, 0.13f) } };
-            panel.Add(Text(overview.Passive ? "被动如何生效" : "这个技能怎么打", bold: true, size: 17));
+            panel.Add(Text(overview.SkillId != null ? "选择一个步骤排查" : overview.Passive ? "被动如何生效" : "这个技能怎么打", bold: true, size: 17));
+            if (overview.SkillId != null) panel.Add(Text("在玩法流程点「查看依据」，核对规则、修改位置与验证方法。"));
             if (overview.Facts.Count > 0) panel.Add(Text(string.Join("   ·   ", overview.Facts)));
             if (overview.Steps.Count > 0)
             {
@@ -247,23 +281,31 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 }
                 panel.Add(Text("来自已发布配置中可识别的玩法动作。只说明列出的分支，不保证实战触发，也不涵盖全部条件。"));
             }
-            else if (!overview.Passive || overview.Cases.Count == 0)
+            else if (overview.SkillId == null && (!overview.Passive || overview.Cases.Count == 0))
                 panel.Add(Text("当前没有足够的配置证据解释具体玩法。可查看配置细节" + (overview.Cases.Count > 0 ? "，或从下方用例了解具体场景。" : "。")));
 
             if (overview.Cases.Count > 0)
             {
-                panel.Add(Text(overview.Passive ? "在什么情况下触发？" : "看一个实战例子", bold: true, size: 14));
-                panel.Add(Text("以下是已保存用例的目标，不是本次运行结果。"));
-                var idText = node.NodeId.Substring(node.NodeId.LastIndexOf('/') + 1);
+                panel.Add(Text(overview.SkillId != null ? "技能级用例" : overview.Passive ? "在什么情况下触发？" : "看一个实战例子", bold: true, size: 14));
+                panel.Add(Text(overview.SkillId == null ? "以下是用例目标，不是本次运行结果。" : "用已发布配置运行。技能级用例不一定验证每个步骤。"));
+                var idText = overview.SkillId ?? node.NodeId.Substring(node.NodeId.LastIndexOf('/') + 1);
                 if (int.TryParse(idText, out var id))
                     foreach (var entry in overview.Cases.Take(overview.Passive ? 3 : 2))
                     {
                         var separator = entry.Label.IndexOf('：');
                         var caption = separator >= 0 && separator < entry.Label.Length - 1 ? entry.Label.Substring(separator + 1) : entry.Label;
-                        panel.Add(new Button(() => MobaSkillPreviewWindow.OpenSkill(id, overview.Passive, node.Title, casePath: entry.Path))
-                            { text = caption, tooltip = entry.CaseId, style = { whiteSpace = WhiteSpace.Normal, unityTextAlign = TextAnchor.MiddleLeft } });
+                        panel.Add(new Button(() =>
+                            {
+                                if (overview.SkillId != null && MobaExplainSelectionSection.For(node).Acceptance is { } scope)
+                                    scope.SelectedPath = entry.Path;
+                                MobaSkillPreviewWindow.OpenSkill(id, overview.Passive, node.Title, casePath: entry.Path,
+                                    returnToExplanation: context?.CaptureReturn());
+                            })
+                            { name = "moba-overview-case-" + entry.CaseId, text = overview.SkillId == null ? caption : "运行用例 · " + caption,
+                                tooltip = entry.CaseId, style = { whiteSpace = WhiteSpace.Normal, unityTextAlign = TextAnchor.MiddleLeft } });
                     }
             }
+            else if (overview.SkillId != null) panel.Add(Text("这个技能暂无已保存用例。先从步骤的「查看依据」核对配置；没有用例不代表技能失败。"));
             container.Insert(Math.Min(1, container.childCount), panel);
         }
 
