@@ -1,22 +1,29 @@
 {
-  "Name": "skill-damage-cooldown-basic",
+  "Name": "published-skill-single-hit-and-mana-charge",
+  "Scenario": {
+    "HeroId": 3003,
+    "AttributeTemplateId": 3003,
+    "BasicAttackSkillId": 30030101,
+    "SkillIds": [30030201, 30030301, 30030401, 30030501],
+    "SpawnLayout": { "Team2OriginZ": 4.0, "Team2OriginX": 0.0 }
+  },
   "Inputs": [
     {
       "Type": "move",
       "FrameOffset": 1,
-      "MoveX": 1.0,
-      "MoveZ": 0.0
+      "MoveX": 0.0,
+      "MoveZ": 1.0
     },
     {
       "Type": "skill",
-      "FrameOffset": 1,
-      "SkillSlot": 1,
+      "FrameOffset": 5,
+      "SkillSlot": 2,
       "Target": "current-target"
     },
     {
       "Type": "skill",
-      "FrameOffset": 2,
-      "SkillSlot": 1,
+      "FrameOffset": 100,
+      "SkillSlot": 2,
       "Target": "current-target"
     }
   ],
@@ -30,18 +37,19 @@
     "RequireActorSpawnCoverage": true,
     "RequireEventSnapshot": true,
     "MinEventSnapshots": 1,
-    "MaxEventSnapshots": 1,
     "MinActorSpawns": 2,
-    "ExpectedTargetHpAtMost": 150.0,
+    "MinTargetHpLost": 50.0,
+    "ExpectedDamageSkillId": 30030301,
+    "ExpectedDamageHits": 1,
     "RequireTargetAttributeGroup": true,
     "RequireTargetResourceContainer": true,
     "RequireTargetSkillLoadout": true,
     "MinTargetActiveSkillCount": 3,
     "RequireLocalSkillCooldown": true,
-    "ExpectedCooldownSkillSlot": 1,
+    "ExpectedCooldownSkillSlot": 2,
     "MinLocalSkillCooldownRemainingMs": 1000,
     "RequireLocalManaConsumed": true,
-    "MinLocalManaSpent": 50.0,
-    "MaxLocalManaAfter": 150.0
+    "ExpectedManaSpent": 70.0,
+    "ManaSampleTolerance": 0.1
   }
 }

@@ -51,7 +51,7 @@ def run_luban(kind, output, config=None):
 
 
 def run_luban_from_authoring_sources():
-    source_table = PRODUCTION / "Datas" / "moba-skill-level-parameters.xlsx"
+    source_table = PRODUCTION / "Datas" / "J-技能等级参数表.xlsx"
     if not source_table.is_file():
         raise ValueError(f"missing skill parameter authoring source: {source_table}")
     production_copy = STAGE / "authoring-input"

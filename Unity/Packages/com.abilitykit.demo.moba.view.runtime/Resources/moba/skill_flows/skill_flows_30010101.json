@@ -32,6 +32,13 @@
         "DurationMs": 700,
         "Events": [
           {
+            "RequestCastAction": true,
+            "AtMs": 0,
+            "EffectId": 0,
+            "ExecuteMode": 0,
+            "AbortOnFailure": false
+          },
+          {
             "AtMs": 0,
             "EffectId": 30010101,
             "ExecuteMode": 0,

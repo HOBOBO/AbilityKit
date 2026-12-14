@@ -27,7 +27,7 @@ namespace AbilityKit.Demo.Moba.BattleScenario;
 /// 装配真实英雄（属性+技能）、跑完整时间线、采 trace + 状态观测，最后 <see cref="AcceptanceVerifier.VerifyWithObservations"/> 判 verdict。
 /// 无断言时 smoke（跑通即通过）。
 /// </summary>
-public sealed class MobaBattleScenarioWorldRunner
+public sealed partial class MobaBattleScenarioWorldRunner
 {
     public static BattleScenarioRunResult Run(TestScenario scenario) => RunDetailed(scenario).Result;
 
@@ -36,7 +36,8 @@ public sealed class MobaBattleScenarioWorldRunner
     internal static MobaBattleScenarioRunOutcome RunDetailed(TestScenario scenario,
         Action<LiveSimSetupActionExecutor, int>? observeTick,
         Action<BattleDiagnosticSessionSnapshot>? captureDiagnosticSnapshot = null,
-        Action<Exception>? reportDiagnosticFailure = null)
+        Action<Exception>? reportDiagnosticFailure = null,
+        Action<LiveSimSetupActionExecutor>? beforeTimeline = null)
     {
         if (scenario == null) throw new ArgumentNullException(nameof(scenario));
         TestScenarioValidator.ThrowIfInvalid(scenario);
@@ -71,6 +72,7 @@ public sealed class MobaBattleScenarioWorldRunner
         AssembleActors(expectation, executor);
         foreach (var setupAction in expectation.setupActions ?? Array.Empty<MobaAcceptanceSetupActionExpectation>())
             executor.Execute(setupAction);
+        beforeTimeline?.Invoke(executor);
         var timelineRunner = new LiveSimTimelineRunner(bootstrapper, executor);
         double simulatedMs;
         LiveSimVirtualNetworkRunResult? networkRun = null;
@@ -354,7 +356,8 @@ public sealed class MobaBattleScenarioWorldRunner
             BattleStartConfig.CreateDefault(),
             additionalModules: new AbilityKit.Ability.World.DI.IWorldModule[] { new MobaTraceAdapterModule(),
                 new MobaGmModule(new AbilityKit.Ability.Host.WorldInputCommandSwitch(true,
-                    MobaGmCapabilities.EditActor, MobaGmCapabilities.EditOtherResources, MobaGmCapabilities.Lifecycle)) });
+                    MobaGmCapabilities.EditActor, MobaGmCapabilities.EditOtherResources, MobaGmCapabilities.Lifecycle,
+                    MobaGmCapabilities.Cooldowns)) });
         bootstrapper.Initialize();
         bootstrapper.Start();
         for (var i = 0; i < 8 && bootstrapper.Context.EcsWorld == null; i++) bootstrapper.Tick();

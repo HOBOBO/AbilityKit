@@ -61,17 +61,6 @@ namespace AbilityKit.Demo.Moba.Console.Battle.Context
         public int PlayerCount { get; set; }
 
         /// <summary>
-        /// 帧快照分发器（对齐 Unity BattleContext.FrameSnapshots）
-        /// Console 版本使用 ConsoleBattleViewEventSink
-        /// </summary>
-        public object FrameSnapshots { get; set; }
-
-        /// <summary>
-        /// 快照管道（对齐 Unity BattleContext.SnapshotPipeline）
-        /// </summary>
-        public object SnapshotPipeline { get; set; }
-
-        /// <summary>
         /// 命令处理器（对齐 Unity BattleContext.CmdHandler）
         /// </summary>
         public object CmdHandler { get; set; }
@@ -227,8 +216,6 @@ namespace AbilityKit.Demo.Moba.Console.Battle.Context
             LocalActorId = 0;
             PlayerCount = 0;
 
-            FrameSnapshots = null;
-            SnapshotPipeline = null;
             CmdHandler = null;
 
             InputRecordWriter = null;

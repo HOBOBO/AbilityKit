@@ -38,6 +38,7 @@ public static class ManifestEmitter
             Messages = catalog.Messages.Select(message => new ManifestMessage
             {
                 Id = message.Id,
+                DisplayName = message.DisplayName,
                 OpCode = message.OpCode,
                 Direction = FormatDirection(message.Direction),
                 Kind = message.Kind.ToString().ToLowerInvariant(),
@@ -82,6 +83,7 @@ public static class ManifestEmitter
     private sealed class ManifestMessage
     {
         public string Id { get; set; } = string.Empty;
+        public string? DisplayName { get; set; }
         public uint OpCode { get; set; }
         public string Direction { get; set; } = string.Empty;
         public string Kind { get; set; } = string.Empty;

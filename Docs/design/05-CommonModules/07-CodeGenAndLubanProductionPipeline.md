@@ -103,7 +103,7 @@ flowchart TB
     Apply --> Code[Runtime LubanBinaryGen]
 ```
 
-管线将 `moba-skill-level-parameters.xlsx` 明细表物化到临时 Production 副本中的旧嵌套技能等级结构，不回写原表。每次先清理 `json/bin/code/normalized-json/ability` staging 子目录，再分别调用 Luban；`subprocess.run(..., check=True)` 在原生失败时阻断后续阶段。
+管线将 `J-技能等级参数表.xlsx` 明细表物化到临时 Production 副本中的旧嵌套技能等级结构，不回写原表。每次先清理 `json/bin/code/normalized-json/ability` staging 子目录，再分别调用 Luban；`subprocess.run(..., check=True)` 在原生失败时阻断后续阶段。
 
 `PublicationPlan` 的范围是 Unity Resources、Console Configs 和 Runtime `LubanBinaryGen` 三类已允许根；每个目标只能有一个 owner。计划包含 JSON、`.bytes`、C#、标签 bundle manifest 及按规则重建的资源文档；Flow/Trigger/状态机的编辑器源不由该计划重新创作。具体目录与例外以 `build_publication_plan` 为准。
 

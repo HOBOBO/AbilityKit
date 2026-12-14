@@ -7,6 +7,7 @@ revision: 10
 defaultCodec: memorypack
 messages:
   - id: frame-sync-submit-input.request
+    displayName: 提交帧同步输入 · 请求
     opCode: 2001
     direction: c2s
     kind: request
@@ -17,6 +18,7 @@ messages:
     maximumPayloadBytes: 262144
     captureSampleRate: 0.1
   - id: frame-sync-submit-input.response
+    displayName: 提交帧同步输入 · 响应
     opCode: 2001
     direction: s2c
     kind: response
@@ -25,6 +27,7 @@ messages:
     maximumPayloadBytes: 16384
     captureSampleRate: 0.1
   - id: frame-sync-metrics.request
+    displayName: 查询帧同步指标 · 请求
     opCode: 2003
     direction: c2s
     kind: request
@@ -33,6 +36,7 @@ messages:
     response: frame-sync-metrics.response
     maximumPayloadBytes: 4096
   - id: frame-sync-metrics.response
+    displayName: 查询帧同步指标 · 响应
     opCode: 2003
     direction: s2c
     kind: response
@@ -40,6 +44,7 @@ messages:
     codec: custom-binary
     maximumPayloadBytes: 65536
   - id: settled-frame-subscribe.request
+    displayName: 订阅结算帧 · 请求
     opCode: 2005
     direction: c2s
     kind: request
@@ -47,12 +52,14 @@ messages:
     response: settled-frame-subscribe.response
     maximumPayloadBytes: 4096
   - id: settled-frame-subscribe.response
+    displayName: 订阅结算帧 · 响应
     opCode: 2005
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Moba.SettledFrames.WireSettledSubscribeResponse
     maximumPayloadBytes: 4096
   - id: settled-frame-catch-up.request
+    displayName: 补拉结算帧 · 请求
     opCode: 2006
     direction: c2s
     kind: request
@@ -60,18 +67,21 @@ messages:
     response: settled-frame-catch-up.response
     maximumPayloadBytes: 4096
   - id: settled-frame-catch-up.response
+    displayName: 补拉结算帧 · 响应
     opCode: 2006
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Moba.SettledFrames.WireSettledCatchUpResponse
     maximumPayloadBytes: 4194304
   - id: settled-frame.push
+    displayName: 结算帧 · 推送
     opCode: 9020
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Moba.SettledFrames.WireSettledFrame
     maximumPayloadBytes: 4194304
   - id: move-input.event
+    displayName: 移动输入 · 事件
     opCode: 3003
     direction: c2s
     kind: event
@@ -80,6 +90,7 @@ messages:
     maximumPayloadBytes: 4096
     captureSampleRate: 0.1
   - id: skill-input.event
+    displayName: 技能输入 · 事件
     opCode: 3020
     direction: c2s
     kind: event
@@ -87,30 +98,35 @@ messages:
     reliability: reliable
     maximumPayloadBytes: 4096
   - id: debug-spawn-unit.event
+    displayName: 调试生成单位 · 事件
     opCode: 3030
     direction: c2s
     kind: event
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaDebugSpawnUnitPayload
     maximumPayloadBytes: 8192
   - id: debug-replace-hero.event
+    displayName: 调试替换英雄 · 事件
     opCode: 3031
     direction: c2s
     kind: event
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaDebugReplaceHeroPayload
     maximumPayloadBytes: 8192
   - id: lobby-snapshot.push
+    displayName: 战斗大厅快照 · 推送
     opCode: 4001
     direction: s2c
     kind: push
     payloadType: AbilityKit.Ability.Host.Extensions.Moba.Room.MobaRoomSnapshot
     maximumPayloadBytes: 262144
   - id: enter-game.push
+    displayName: 进入游戏 · 推送
     opCode: 4002
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaEnterGamePayload
     maximumPayloadBytes: 1048576
   - id: actor-transform.push
+    displayName: 单位位置与朝向 · 推送
     opCode: 4003
     direction: s2c
     kind: push
@@ -119,18 +135,21 @@ messages:
     maximumPayloadBytes: 2097152
     captureSampleRate: 0.05
   - id: state-hash.push
+    displayName: MOBA 战斗状态哈希 · 推送
     opCode: 4004
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaStateHashSnapshotPayload
     maximumPayloadBytes: 4096
   - id: actor-spawn.push
+    displayName: 单位生成 · 推送
     opCode: 4005
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaActorSpawnSnapshotPayload
     maximumPayloadBytes: 1048576
   - id: projectile-event.push
+    displayName: 投射物事件 · 推送
     opCode: 4006
     direction: s2c
     kind: push
@@ -141,6 +160,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: damage-event.push
+    displayName: 伤害事件 · 推送
     opCode: 4007
     direction: s2c
     kind: push
@@ -148,12 +168,14 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: actor-despawn.push
+    displayName: 单位移除 · 推送
     opCode: 4008
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaActorDespawnSnapshotPayload
     maximumPayloadBytes: 524288
   - id: area-event.push
+    displayName: 区域事件 · 推送
     opCode: 4009
     direction: s2c
     kind: push
@@ -161,6 +183,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: presentation-cue.push
+    displayName: 战斗表现提示 · 推送
     opCode: 4010
     direction: s2c
     kind: push
@@ -168,6 +191,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: skill-state.push
+    displayName: 技能状态 · 推送
     opCode: 4011
     direction: s2c
     kind: push
@@ -175,12 +199,14 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: player-hero-changed.push
+    displayName: 玩家英雄变更 · 推送
     opCode: 4012
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Moba.StateSync.MobaPlayerHeroChangedSnapshotPayload
     maximumPayloadBytes: 524288
   - id: action-ack.push
+    displayName: 动作确认 · 推送
     opCode: 4013
     direction: s2c
     kind: push
@@ -188,6 +214,7 @@ messages:
     reliability: reliable
     maximumPayloadBytes: 262144
   - id: shield-state.push
+    displayName: 护盾状态 · 推送
     opCode: 4015
     direction: s2c
     kind: push
@@ -195,6 +222,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: actor-indicator-state.push
+    displayName: 单位头顶指示状态 · 推送
     opCode: 4020
     direction: s2c
     kind: push
@@ -202,6 +230,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: state-sync-overhead.push
+    displayName: 状态同步头顶信息 · 推送
     opCode: 4021
     direction: s2c
     kind: push
@@ -209,6 +238,7 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.25
   - id: state-sync-player-baseline.push
+    displayName: 状态同步玩家基线 · 推送
     opCode: 4022
     direction: s2c
     kind: push
@@ -216,6 +246,7 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.25
   - id: skill-recovery.push
+    displayName: 技能恢复状态 · 推送
     opCode: 4023
     direction: s2c
     kind: push
@@ -223,6 +254,7 @@ messages:
     maximumPayloadBytes: 524288
     captureSampleRate: 0.25
   - id: skill-recovery-motion.push
+    displayName: 技能恢复运动状态 · 推送
     opCode: 4024
     direction: s2c
     kind: push
@@ -230,6 +262,7 @@ messages:
     maximumPayloadBytes: 524288
     captureSampleRate: 0.25
   - id: skill-recovery-execution.push
+    displayName: 技能恢复执行状态 · 推送
     opCode: 4025
     direction: s2c
     kind: push
@@ -237,6 +270,7 @@ messages:
     maximumPayloadBytes: 524288
     captureSampleRate: 0.25
   - id: state-input-batch.request
+    displayName: 提交状态同步输入批次 · 请求
     opCode: 2007
     direction: c2s
     kind: request
@@ -244,12 +278,14 @@ messages:
     response: state-input-batch.response
     maximumPayloadBytes: 16384
   - id: state-input-batch.response
+    displayName: 提交状态同步输入批次 · 响应
     opCode: 2007
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Moba.MobaStateSyncInputBatchResponse
     maximumPayloadBytes: 4096
   - id: skill-recovery-execution-movement.push
+    displayName: 技能恢复执行与移动状态 · 推送
     opCode: 4026
     direction: s2c
     kind: push

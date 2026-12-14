@@ -44,8 +44,14 @@ public static class BenchmarkScenarioCatalog
             new TriggerDispatchScenario(1, queued: false, reuseControl: false, batchSize: 100),
             new TriggerDispatchScenario(64, queued: false, reuseControl: false, batchSize: 100),
             new TriggerDispatchScenario(64, queued: false, reuseControl: true, batchSize: 100),
-            new TriggerDispatchScenario(64, queued: true, reuseControl: false, batchSize: 100)
+            new TriggerDispatchScenario(64, queued: true, reuseControl: false, batchSize: 100),
+            new TriggerDispatchScenario(1, queued: false, reuseControl: true, batchSize: 100, binding: TriggerEventBindingMode.FixedNameLookup),
+            new TriggerDispatchScenario(1, queued: false, reuseControl: true, batchSize: 100, binding: TriggerEventBindingMode.FixedNameBound),
+            new TriggerDispatchScenario(1, queued: false, reuseControl: true, batchSize: 100, binding: TriggerEventBindingMode.EffectNameLookup),
+            new TriggerDispatchScenario(1, queued: false, reuseControl: true, batchSize: 100, binding: TriggerEventBindingMode.EffectNameBound),
         };
+
+        CollisionBenchmarkScenarios.AddTo(scenarios, full: profile.Equals("full", StringComparison.OrdinalIgnoreCase));
 
         if (profile.Equals("full", StringComparison.OrdinalIgnoreCase))
         {

@@ -4,6 +4,9 @@ using System.Text;
 
 namespace AbilityKit.Ability.World.DI
 {
+    /// <summary>
+    /// 保存模块规划后的应用顺序，不负责执行模块配置。
+    /// </summary>
     public sealed class WorldModulePlan
     {
         private readonly WorldModulePlanEntry[] _entries;
@@ -13,11 +16,20 @@ namespace AbilityKit.Ability.World.DI
             _entries = entries ?? throw new ArgumentNullException(nameof(entries));
         }
 
+        /// <summary>
+        /// 按依赖及顺序规则排列的条目，只读访问，不应就地改写。
+        /// </summary>
         public IReadOnlyList<WorldModulePlanEntry> Entries => _entries;
     }
 
+    /// <summary>
+    /// 保存模块实例、输入位置与规划时读取的排序元数据。
+    /// </summary>
     public readonly struct WorldModulePlanEntry
     {
+        /// <summary>
+        /// 使用非空模块创建条目；原样保存顺序值与可选标识。
+        /// </summary>
         public WorldModulePlanEntry(
             IWorldModule module,
             int sourceIndex,
@@ -30,15 +42,37 @@ namespace AbilityKit.Ability.World.DI
             Id = id;
         }
 
+        /// <summary>
+        /// 可在装配阶段配置的原模块实例。
+        /// </summary>
         public IWorldModule Module { get; }
+        /// <summary>
+        /// 模块在原始输入中的零基位置，作为相同排序值的决胜键。
+        /// </summary>
         public int SourceIndex { get; }
+        /// <summary>
+        /// 模块声明的优先级；没有排序元数据时为零。
+        /// </summary>
         public int Order { get; }
+        /// <summary>
+        /// 模块声明的可选逻辑标识。
+        /// </summary>
         public string Id { get; }
+        /// <summary>
+        /// 返回实际模块类型；未初始化的默认条目不支持此访问。
+        /// </summary>
         public Type ModuleType => Module.GetType();
     }
 
+    /// <summary>
+    /// 按依赖关系为模块制定配置顺序，在配置前报告无法装配的组合。
+    /// </summary>
     public static class WorldModulePlanner
     {
+        /// <summary>
+        /// 忽略空模块，先满足类型依赖；就绪模块依次按顺序值和输入位置升序排列。
+        /// 重复模块、冲突、依赖缺失或成环时抛出异常，不调用配置回调。
+        /// </summary>
         public static WorldModulePlan Create(
             IReadOnlyList<IWorldModule> modules,
             string diagnosticContext = null)

@@ -67,7 +67,8 @@ public sealed class SessionTickLoopControllerTests
         var controller = new SessionTickLoopController(
             state,
             port,
-            clock);
+            clock,
+            tickSessionBeforePresentation: null);
 
         controller.MainTick(0.25f);
 
@@ -90,6 +91,39 @@ public sealed class SessionTickLoopControllerTests
     }
 
     [Fact]
+    public void MainTick_UpdatesSessionOnceBeforePresentationEvenWithoutAView()
+    {
+        var state = new SessionTickLoopState();
+        var port = new RecordingTickPort { HasView = false };
+        var updateCount = 0;
+        var controller = new SessionTickLoopController(state, port, new ManualTickClock(), () =>
+        {
+            updateCount++;
+            port.Calls.Add("session");
+        });
+
+        controller.MainTick(0.25f);
+        Assert.Equal(new[] { "transport", "simulation", "simulation", "remote", "confirmed", "session" }, port.Calls);
+        Assert.Equal(1, updateCount);
+
+        port.Clear();
+        port.HasView = true;
+        controller.MainTick(0f);
+        Assert.Equal(new[] { "transport", "remote", "confirmed", "session", "presentation" }, port.Calls);
+        Assert.Equal(2, updateCount);
+
+        port.Clear();
+        port.FixedDeltaSeconds = 0f;
+        controller.MainTick(1f);
+        Assert.Equal(new[] { "transport" }, port.Calls);
+        port.Clear();
+        port.HasSession = false;
+        controller.MainTick(1f);
+        Assert.Empty(port.Calls);
+        Assert.Equal(2, updateCount);
+    }
+
+    [Fact]
     public void MainTick_InvalidDeltaIsSanitizedForAuxiliaryPorts()
     {
         var state = new SessionTickLoopState();
@@ -104,7 +138,8 @@ public sealed class SessionTickLoopControllerTests
         var controller = new SessionTickLoopController(
             state,
             port,
-            clock);
+            clock,
+            tickSessionBeforePresentation: null);
         controller.MainTick(0f);
         port.Clear();
 
@@ -134,7 +169,8 @@ public sealed class SessionTickLoopControllerTests
         var controller = new SessionTickLoopController(
             state,
             port,
-            clock);
+            clock,
+            tickSessionBeforePresentation: null);
 
         controller.MainTick(0f);
         clock.NowSeconds = 2d;
@@ -160,7 +196,8 @@ public sealed class SessionTickLoopControllerTests
         var controller = new SessionTickLoopController(
             state,
             port,
-            new ManualTickClock());
+            new ManualTickClock(),
+            tickSessionBeforePresentation: null);
 
         controller.MainTick(1f);
 
@@ -191,6 +228,8 @@ public sealed class SessionTickLoopControllerTests
 
         public List<float> PresentationDeltas { get; } = new();
 
+        public bool HasView { get; set; } = true;
+
         public void TickTransport(float elapsedSeconds)
         {
             Calls.Add("transport");
@@ -217,6 +256,7 @@ public sealed class SessionTickLoopControllerTests
 
         public void TickPresentation(float deltaTime)
         {
+            if (!HasView) return;
             Calls.Add("presentation");
             PresentationDeltas.Add(deltaTime);
         }

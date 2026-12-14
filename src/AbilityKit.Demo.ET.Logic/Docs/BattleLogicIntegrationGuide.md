@@ -37,47 +37,27 @@
 
 ```text
 DemoProcessComponentSystem
+    -> PlayerSpawnBuilder.BuildSpawnListFromRoomPlayers
     -> ETBattleComponent.InitializeBattle
-    -> ETMobaBattleDriver.Initialize
-    -> InitializeHandler
-        -> LogicWorldRegistry
-        -> MobaLogicWorldCreator
-            -> WorldManager
-            -> HostRuntime
-            -> WorldCreateOptions
-            -> BattleServiceModule
-            -> MobaWorldBootstrapModule
-            -> HostRuntime.CreateWorld
-    -> StartHandler
-        -> resolve IMobaBattleInputPort
-    -> ETMobaBattleDriver.OnAllPlayersReady
-        -> ETBattleEnterGameCoordinator
+        -> ETMobaBattleDriver.Initialize
+        -> ETBattleWorldFactory.Create
             -> ETBattleEnterGameSpecBuilder
-            -> MobaEnterGameFlowService.ApplyGameStartSpec
-            -> MobaGamePhaseService.SetInGame
-            -> ETBattlePresentationSpawnBridge
-            -> ETBattleEnterGameSnapshotDispatcher
+            -> MobaSessionCoordinatorHost
+            -> World 初始化 / StartGameStage
+    -> 房间就绪 / ETBattleComponent.StartBattle
+        -> ETMobaBattleDriver.Start
 ```
 
 ## 帧推进链路
 
 ```text
 ETMobaBattleDriver.Tick
-    -> ETBattleLifecycleDispatcher.Tick
-    -> TickHandler
-    -> BattleFramePipeline
-        -> PreTickPhase
-        -> ProcessETInputPhase
-            -> IMobaBattleInputPort
-        -> DriveWorldPhase
-            -> IWorld.Tick
-        -> CollectSnapshotPhase
-            -> IMobaBattleOutputPort
-            -> ETBattleWorldSnapshotAdapter
-        -> DispatchSnapshotPhase
-            -> ISnapshotHandler
-            -> IBattleViewEventSink
-        -> PostTickPhase
+    -> MobaBattleDriverHost.SubmitCommands
+    -> MobaBattleDriverHost.Step
+    -> MobaBattleDriverHost.CollectSnapshots
+        -> IMobaBattleRuntimePort.CollectSnapshots
+    -> ETBattleWorldSnapshotAdapter
+    -> FrameSnapshotDispatcher / IBattleViewEventSink
 ```
 
 这条链路的核心原则是：ET 侧只提交输入和消费输出，真实战斗状态变化由 MOBA Runtime 世界推进。帧管线不能为了组装表现数据直接读取 Runtime ECS Entity，只能消费 Runtime 暴露的输出端口。
@@ -119,8 +99,8 @@ MOBA Runtime world
 
 - 新表现事件优先新增 Runtime snapshot emitter、`ETBattleWorldSnapshotAdapter` 转换分支、`ISnapshotHandler` 或视图事件 sink。
 - ET Unit 只作为表现实体和视图缓存，不作为权威战斗状态。
-- `ETBattleEnterGameCoordinator` 只协调进场流程，不承载 spec 构建、表现实体创建、快照组装、技能或伤害规则。
-- `CollectSnapshotPhase` 只能依赖 `IMobaBattleOutputPort`，不能解析 `MobaEntityManager` 或直接读取 Runtime ECS Entity。
+- ET 只在世界创建时提供开局规格，房间就绪时不再提交第二次开局。
+- ET 经宿主桥的批量出口读取快照，不解析 `MobaEntityManager` 或直接读取 Runtime ECS Entity。
 - ViewSink 和 cache 只消费 `FrameSnapshotData`，不反向查询 Runtime 内部状态。
 
 ## 最小接入实现
@@ -181,7 +161,6 @@ MOBA Runtime world
 
 - `ETMobaBattleDriver` 仍保留大量 `IBattleDriver` 空实现，仅作为兼容门面，新增功能不要沿这个方向扩张。
 - `Model/MobaCore` 和 `Hotfix/MobaCore` 属于早期 MobaCore 直连概念；新增接入应走 Driver/World/Port，后续逐步迁移或删除旧入口。
-- `ETBattleEnterGameCoordinator` 已拆出 EnterGameSpecBuilder、PresentationSpawnBridge、EnterGameSnapshotDispatcher；后续保持 Coordinator 只做流程编排。
 - `ETMobaInputSink` 仍保留直接写 Runtime Entity 的旧 `IWorldInputSink` 路径；正式输入路径应收敛到 `IMobaBattleInputPort`。
 - `ETBattleViewEventSink` 当前还承担 auto-test/skill-test 初始化，这是 Demo 测试钩子，不应成为正式表现缓存层的默认职责。
 - `HandlerRegistry` 以反射发现 handler，适合 Demo 扩展；正式项目可迁移为显式注册或模块化 registry。

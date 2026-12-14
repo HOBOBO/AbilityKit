@@ -60,7 +60,11 @@ namespace AbilityKit.BattleScenario.Editor
             RefreshCaseLibrary();
         }
 
-        private void OnDisable() => EditorApplication.delayCall -= RefreshCaseLibrary;
+        private void OnDisable()
+        {
+            EditorApplication.delayCall -= RefreshCaseLibrary;
+            ReleaseSpatialAuthoring();
+        }
 
         private void OnGUI()
         {
@@ -250,8 +254,9 @@ namespace AbilityKit.BattleScenario.Editor
             };
         }
 
-        private void Undo()
+        internal void Undo()
         {
+            _spatialWorkspace?.CancelGestures();
             if (_undoStack.Count == 0)
             {
                 _result = "没有可撤销的操作";
@@ -814,23 +819,30 @@ namespace AbilityKit.BattleScenario.Editor
         private void OpenAcceptanceTemplates()
         {
             var dialog = CreateInstance<AcceptanceTemplateDialog>();
-            dialog.titleContent = new GUIContent("从验收模板新建用例");
-            dialog.minSize = new Vector2(430, 240);
-            dialog.Templates = BattleScenarioEditorIntegration.AcceptanceTemplates.ToArray();
-            dialog.OnCreate = CreateAcceptanceDraft;
+            dialog.titleContent = new GUIContent("验收模板预览");
+            dialog.minSize = new Vector2(660, 480);
+            dialog.Initialize(this, BattleScenarioEditorIntegration.AcceptanceTemplates.ToArray());
             dialog.ShowUtility();
         }
 
-        internal void CreateAcceptanceDraft(BattleScenarioAcceptanceTemplate template)
+        internal AcceptanceTemplatePreview PrepareAcceptancePreview(BattleScenarioAcceptanceTemplate template)
         {
             var draft = CompileDslDraft(template.Dsl, template.ResolveScenePath());
             draft.Document.DisplayName = template.Title;
+            return new AcceptanceTemplatePreview(draft.Document, draft.ScenePath, draft.Scene, draft.Scenario);
+        }
+
+        internal void CreateAcceptanceDraft(BattleScenarioAcceptanceTemplate template) =>
+            CreateDraftFromAcceptancePreview(PrepareAcceptancePreview(template));
+
+        internal void CreateDraftFromAcceptancePreview(AcceptanceTemplatePreview preview)
+        {
             var developerMode = _developerMode;
             PushUndo();
-            LoadDocument(draft.Document, string.Empty, draft.ScenePath, draft.Scene);
+            LoadDocument(preview.Document, string.Empty, preview.ScenePath, preview.Scene);
             _developerMode = developerMode;
             _traceNodes = null;
-            _result = "已生成验收草稿：" + template.Title;
+            _result = "已生成验收草稿：" + preview.Document.DisplayName;
             Repaint();
         }
 
@@ -1290,44 +1302,6 @@ namespace AbilityKit.BattleScenario.Editor
                 }
                 if (GUILayout.Button("取消")) Close();
                 EditorGUILayout.EndHorizontal();
-            }
-        }
-
-        /// <summary>
-        /// 让作者确认预设的场景、操作与预期；不要求输入 DSL 或配置 ID。
-        /// </summary>
-        private sealed class AcceptanceTemplateDialog : EditorWindow
-        {
-            internal BattleScenarioAcceptanceTemplate[] Templates = Array.Empty<BattleScenarioAcceptanceTemplate>();
-            internal Action<BattleScenarioAcceptanceTemplate>? OnCreate;
-            private int _selection;
-            private string _error = string.Empty;
-
-            private void OnGUI()
-            {
-                if (Templates.Length == 0 || OnCreate == null) return;
-                EditorGUI.BeginChangeCheck();
-                _selection = EditorGUILayout.Popup("验收模板", _selection, Templates.Select(template => template.Title).ToArray());
-                if (EditorGUI.EndChangeCheck()) _error = string.Empty;
-                var template = Templates[_selection];
-                DrawDetail("场景", template.Scene);
-                DrawDetail("操作", template.Input);
-                DrawDetail("预期结果", template.ExpectedResult);
-                EditorGUILayout.HelpBox("生成后可保存并运行断言，也可打开技能视口查看表现。当前草稿可撤销恢复。", MessageType.Info);
-                if (_error.Length > 0) EditorGUILayout.HelpBox(_error, MessageType.Error);
-                if (!GUILayout.Button("生成用例草稿")) return;
-                try
-                {
-                    OnCreate(template);
-                    Close();
-                }
-                catch (Exception error) { _error = error.Message; }
-            }
-
-            private static void DrawDetail(string label, string text)
-            {
-                EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
-                EditorGUILayout.LabelField(text, EditorStyles.wordWrappedLabel);
             }
         }
 

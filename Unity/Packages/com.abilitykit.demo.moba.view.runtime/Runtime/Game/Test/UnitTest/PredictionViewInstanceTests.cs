@@ -122,6 +122,48 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
+        public void FrameSyncComparisonViews_AreInstalledAsAPairAndDoNotDuplicate()
+        {
+            var world = new AbilityKit.World.ECS.EntityWorld();
+            var flow = new GameFlowDomain((IGameHost)null, world.Create("comparison-flow"));
+            var owner = new BattlePresentationSessionResources();
+            var context = BattleContext.Rent();
+            const string scope = null;
+            var prediction = new TestProjectionViewSource(new WorldId("prediction"), new TestProjectionProducer());
+            var confirmed = new TestProjectionViewSource(new WorldId("confirmed"), new TestProjectionProducer());
+            try
+            {
+                owner.ShowFrameSyncComparisonViews(scope, context, flow, entity => entity.Destroy(),
+                    () => prediction, () => null);
+                Assert.That(owner.FrameSyncComparisonViewsCreated, Is.False);
+                Assert.That(owner.ProjectionViewCount, Is.Zero);
+
+                owner.ShowFrameSyncComparisonViews(scope, context, flow, entity => entity.Destroy(),
+                    () => prediction, () => confirmed);
+                Assert.That(owner.FrameSyncComparisonViewsCreated, Is.True);
+                owner.ShowFrameSyncComparisonViews(scope, context, flow, entity => entity.Destroy(),
+                    () => throw new System.InvalidOperationException(), () => throw new System.InvalidOperationException());
+                var views = new List<BattleProjectionViewInfo>();
+                owner.GetProjectionViews(views);
+                Assert.That(views.ConvertAll(view => view.Role), Is.EquivalentTo(new[]
+                {
+                    BattleProjectionViewRole.Prediction, BattleProjectionViewRole.Confirmed,
+                }));
+                Assert.That(views.TrueForAll(view => view.Capabilities == BattleProjectionViewCapabilities.Actors), Is.True);
+                Assert.That(prediction.SubscribeCount + confirmed.SubscribeCount, Is.Zero);
+
+                owner.DisposeProjectionViews();
+                Assert.That(owner.ProjectionViewCount, Is.Zero);
+                Assert.That(owner.FrameSyncComparisonViewsCreated, Is.False);
+            }
+            finally
+            {
+                owner.DisposeProjectionViews();
+                BattleContext.Return(context);
+            }
+        }
+
+        [Test]
         public void PredictionViewOwner_AttachesTwoInstancesAndDisposesSeparately()
         {
             var world = new AbilityKit.World.ECS.EntityWorld();

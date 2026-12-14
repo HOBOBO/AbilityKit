@@ -28,7 +28,6 @@ namespace AbilityKit.Demo.Moba.Console.Battle.Input
     /// 架构说明：
     /// - 表现层持有 IWorldInputSink（通过 DI 或手动注入）
     /// - Sink 实现决定输入传输方式（DirectCall/FrameSync）
-    /// - 逻辑层处理后发布事件，表现层通过 ConsoleViewEventSink 订阅
     ///
     /// 与 Unity 对齐：
     /// - Unity InputFeature 通过 IInputSink 与逻辑层解耦

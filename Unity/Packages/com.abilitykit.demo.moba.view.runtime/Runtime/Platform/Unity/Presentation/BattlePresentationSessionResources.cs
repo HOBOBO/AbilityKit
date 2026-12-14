@@ -1,0 +1,358 @@
+using System;
+using System.Collections.Generic;
+using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Core.Logging;
+using AbilityKit.Core.Mathematics;
+using AbilityKit.Core.Snapshots.Routing;
+using AbilityKit.Network.Battle.Projection;
+using AbilityKit.World.ECS;
+using UnityEngine;
+
+namespace AbilityKit.Game.Flow
+{
+    /// <summary>
+    /// 持有单个会话的 Unity 确认视图和投影视图；只消费会话提供的来源，不推进世界。
+    /// </summary>
+    internal sealed class BattlePresentationSessionResources
+    {
+        private const string FrameSyncPredictionComparisonViewId = "FrameSyncComparison:Prediction";
+        private const string FrameSyncConfirmedComparisonViewId = "FrameSyncComparison:Confirmed";
+
+        private BattleContext _confirmedContext;
+        private ConfirmedViewSnapshotRuntime _confirmedSnapshotRuntime;
+        private ConfirmedBattleViewFeature _confirmedFeature;
+        private Dictionary<string, ProjectionViewInstance> _projectionViews;
+
+        private sealed class ProjectionViewInstance
+        {
+            internal BattleProjectionViewInfo Info;
+            internal IBattleProjectionViewSource Source;
+            internal IActorProjectionProducer LastProducer;
+            internal long? LastEpoch;
+            internal IDisposable EventSubscription;
+            internal bool SourceFaulted;
+            internal BattleContext Context;
+            internal ProjectedBattleViewFeature Feature;
+            internal PredictionViewBridge Bridge;
+            internal IBattleViewFeatureHost Flow;
+            internal Action<IEntity> DestroyEntityTree;
+        }
+
+        internal BattleContext ConfirmedContext => _confirmedContext;
+        internal ConfirmedBattleViewFeature ConfirmedFeature => _confirmedFeature;
+        internal FrameSnapshotDispatcher ConfirmedSnapshots =>
+            _confirmedSnapshotRuntime?.Snapshots;
+        internal int ProjectionViewCount => _projectionViews?.Count ?? 0;
+
+        internal bool FrameSyncComparisonViewsCreated =>
+            TryGetProjectionView(FrameSyncPredictionComparisonViewId, out _) &&
+            TryGetProjectionView(FrameSyncConfirmedComparisonViewId, out _);
+
+        /// <summary>
+        /// 装配仅显示 Actor 的对照视图对；允许零偏移重叠，来源不可用时不保留半组视图。
+        /// </summary>
+        internal void ShowFrameSyncComparisonViews(string scope, BattleContext context,
+            IBattleViewFeatureHost flow, Action<IEntity> destroyEntityTree,
+            Func<IBattleProjectionViewSource> resolvePrediction, Func<IBattleProjectionViewSource> resolveConfirmed)
+        {
+            BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, false);
+            if (FrameSyncComparisonViewsCreated)
+            {
+                BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, true);
+                return;
+            }
+
+            RemoveProjectionView(FrameSyncPredictionComparisonViewId);
+            RemoveProjectionView(FrameSyncConfirmedComparisonViewId);
+            var predictionShown = false;
+            try
+            {
+                var prediction = resolvePrediction();
+                predictionShown = prediction != null && AddProjectionView(FrameSyncPredictionComparisonViewId,
+                    BattleProjectionViewRole.Prediction, prediction, context, flow, Vector3.zero, destroyEntityTree);
+                var confirmed = predictionShown ? resolveConfirmed() : null;
+                if (confirmed == null || !confirmed.TryGetProjection(out var producer, out _) || producer == null ||
+                    !AddProjectionView(FrameSyncConfirmedComparisonViewId, BattleProjectionViewRole.Confirmed,
+                        confirmed, context, flow, Vector3.zero, destroyEntityTree))
+                    throw new InvalidOperationException("Unable to create both frame-sync comparison views.");
+                BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, true);
+            }
+            catch (Exception exception)
+            {
+                RemoveProjectionView(FrameSyncConfirmedComparisonViewId);
+                if (predictionShown) RemoveProjectionView(FrameSyncPredictionComparisonViewId);
+                Log.Warning("[BattleSessionFeature] Frame-sync comparison views were not created: " + exception.Message);
+            }
+        }
+
+        internal int PredictionViewCount
+        {
+            get
+            {
+                var count = 0;
+                if (_projectionViews == null) return 0;
+                foreach (var view in _projectionViews.Values)
+                    if (view.Info.Role == BattleProjectionViewRole.Prediction) count++;
+                return count;
+            }
+        }
+
+        internal bool TryGetProjectionView(string instanceId, out BattleProjectionViewInfo info)
+        {
+            if (instanceId != null && _projectionViews != null &&
+                _projectionViews.TryGetValue(instanceId, out var instance))
+            {
+                info = instance.Info;
+                return true;
+            }
+            info = default;
+            return false;
+        }
+
+        internal void GetProjectionViews(List<BattleProjectionViewInfo> buffer)
+        {
+            if (buffer == null) throw new ArgumentNullException(nameof(buffer));
+            buffer.Clear();
+            if (_projectionViews == null) return;
+            foreach (var instance in _projectionViews.Values) buffer.Add(instance.Info);
+        }
+
+        internal void RebindProjectionViews()
+        {
+            if (_projectionViews == null) return;
+            foreach (var instance in _projectionViews.Values) instance.Feature.RebindAll();
+        }
+
+        internal bool TryGetProjectionContext(string instanceId, out BattleContext context)
+        {
+            if (instanceId != null && _projectionViews != null &&
+                _projectionViews.TryGetValue(instanceId, out var instance))
+            {
+                context = instance.Context;
+                return true;
+            }
+            context = null;
+            return false;
+        }
+
+        internal bool AddProjectionView(string instanceId, BattleProjectionViewRole role,
+            IBattleProjectionViewSource source, BattleContext sourceContext,
+            IBattleViewFeatureHost flow, Vector3 offset,
+            Action<IEntity> destroyEntityTree,
+            BattleProjectionViewCapabilities capabilities = BattleProjectionViewCapabilities.Actors,
+            Camera camera = null)
+        {
+            if (string.IsNullOrWhiteSpace(instanceId))
+                throw new ArgumentException("A projected view requires an instance ID.", nameof(instanceId));
+            if (_projectionViews != null && _projectionViews.ContainsKey(instanceId)) return false;
+            if (flow == null || sourceContext == null || source == null) return false;
+            if ((capabilities & BattleProjectionViewCapabilities.Events) != 0 &&
+                !(source is IBattleProjectionViewEventSource)) return false;
+            if ((capabilities & BattleProjectionViewCapabilities.Camera) != 0 && camera == null)
+                return false;
+            if ((capabilities & BattleProjectionViewCapabilities.Events) != 0)
+            {
+                if (sourceContext.RuntimeWorldId.Equals(source.WorldId)) return false;
+                if (_projectionViews != null)
+                    foreach (var existing in _projectionViews.Values)
+                        if (existing.Info.SourceWorldId.Equals(source.WorldId) &&
+                            (existing.Info.Capabilities & BattleProjectionViewCapabilities.Events) != 0)
+                            return false;
+            }
+            if (camera != null && _projectionViews != null)
+                foreach (var existing in _projectionViews.Values)
+                    if (ReferenceEquals(existing.Feature.AssignedCamera, camera)) return false;
+
+            var context = ConfirmedViewContextFactory.Create(sourceContext, source.WorldId);
+            var feature = new ProjectedBattleViewFeature(context, role + ":" + instanceId,
+                capabilities, camera, darkenActors: role == BattleProjectionViewRole.Confirmed);
+            var instance = new ProjectionViewInstance
+            {
+                Info = new BattleProjectionViewInfo(instanceId, role, source.WorldId,
+                    new Vec3(offset.x, offset.y, offset.z),
+                    feature.Capabilities),
+                Source = source,
+                Context = context,
+                Feature = feature,
+                Bridge = new PredictionViewBridge(context.EntityWorld, context.EntityLookup, context, offset),
+                Flow = flow,
+                DestroyEntityTree = destroyEntityTree,
+            };
+            var attached = false;
+            var registered = false;
+            try
+            {
+                flow.Attach(instance.Feature);
+                attached = true;
+                _projectionViews ??= new Dictionary<string, ProjectionViewInstance>(StringComparer.Ordinal);
+                _projectionViews.Add(instanceId, instance);
+                registered = true;
+                SyncProjectionView(instance);
+                return true;
+            }
+            catch (Exception attachFailure)
+            {
+                var failures = new List<Exception> { attachFailure };
+                if (registered) _projectionViews.Remove(instanceId);
+                if (attached) TryCleanup(() => flow.Detach(feature), failures);
+                TryCleanup(() => ConfirmedViewContextDisposer.Dispose(context, destroyEntityTree), failures);
+                if (_projectionViews?.Count == 0) _projectionViews = null;
+                if (failures.Count == 1) throw;
+                throw new AggregateException("Projected view attach and rollback both failed.", failures);
+            }
+        }
+
+        internal bool RemoveProjectionView(string instanceId)
+        {
+            if (instanceId == null || _projectionViews == null ||
+                !_projectionViews.TryGetValue(instanceId, out var instance))
+                return false;
+            var failures = new List<Exception>();
+            TryCleanup(() => ResetProjection(instance), failures);
+            TryCleanup(() => instance.Flow.Detach(instance.Feature), failures);
+            _projectionViews.Remove(instanceId);
+            TryCleanup(() => ConfirmedViewContextDisposer.Dispose(
+                instance.Context, instance.DestroyEntityTree), failures);
+            if (_projectionViews.Count == 0) _projectionViews = null;
+            if (failures.Count > 0)
+                throw new AggregateException("Projected view cleanup failed.", failures);
+            return true;
+        }
+
+        private static void TryCleanup(Action action, List<Exception> failures)
+        {
+            try { action(); }
+            catch (Exception error) { failures.Add(error); }
+        }
+
+        internal void SyncProjectionViews()
+        {
+            if (_projectionViews == null) return;
+            foreach (var instance in _projectionViews.Values)
+                SyncProjectionView(instance);
+        }
+
+        private static void SyncProjectionView(ProjectionViewInstance instance)
+        {
+            try
+            {
+                if (!instance.Source.TryGetProjection(out var producer, out var frame) || producer == null)
+                {
+                    ResetProjection(instance);
+                    instance.SourceFaulted = false;
+                    return;
+                }
+                var epoch = (instance.Source as IBattleProjectionViewEpochSource)?.ProjectionEpoch ?? 0;
+                if (!ReferenceEquals(instance.LastProducer, producer) ||
+                    instance.LastEpoch != epoch)
+                {
+                    ResetProjection(instance);
+                    instance.LastProducer = producer;
+                    instance.LastEpoch = epoch;
+                }
+                instance.Context.LastFrame = frame;
+                instance.Bridge.SyncAllActors(producer);
+                if ((instance.Info.Capabilities & BattleProjectionViewCapabilities.Events) != 0 &&
+                    instance.EventSubscription == null &&
+                    instance.Source is IBattleProjectionViewEventSource eventSource &&
+                    instance.Feature.EventSink != null)
+                {
+                    var eventContext = new BattleProjectionViewEventContext(
+                        instance.Info.InstanceId, instance.Info.SourceWorldId,
+                        instance.Info.WorldOffset, epoch, frame);
+                    instance.EventSubscription = eventSource.SubscribeEvents(
+                            instance.Feature.EventSink, eventContext)
+                        ?? throw new InvalidOperationException("Projection event source returned no subscription.");
+                }
+                instance.SourceFaulted = false;
+            }
+            catch (Exception error)
+            {
+                if (!instance.SourceFaulted)
+                    Log.Exception(error, "[BattleProjectionView:" + instance.Info.InstanceId + "] source update failed");
+                instance.SourceFaulted = true;
+                ResetProjection(instance);
+            }
+        }
+
+        private static void ResetProjection(ProjectionViewInstance instance)
+        {
+            if (instance.LastProducer == null && instance.LastEpoch == null &&
+                instance.EventSubscription == null) return;
+            instance.EventSubscription?.Dispose();
+            instance.EventSubscription = null;
+            instance.Feature.ClearTransientPresentation();
+            instance.Bridge.ClearActors();
+            instance.LastProducer = null;
+            instance.LastEpoch = null;
+        }
+
+        internal void DisposeProjectionViews()
+        {
+            if (_projectionViews == null) return;
+            var ids = new List<string>(_projectionViews.Keys);
+            var cleanup = new Action[ids.Count];
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var id = ids[i];
+                cleanup[i] = () => RemoveProjectionView(id);
+            }
+            SessionSimRuntimeDisposer.ExecuteCleanupSteps(
+                "Failed to dispose projected views.", cleanup);
+        }
+
+        internal void EnsureConfirmedViewInstalled(
+            BattleContext sourceContext,
+            IBattleViewFeatureHost flow,
+            WorldId authWorldId,
+            bool enabled,
+            Action<IEntity> destroyEntityTree)
+        {
+            if (!enabled || flow == null || _confirmedFeature != null) return;
+
+            var runtime = ConfirmedViewSideRuntimeFactory.Create(
+                sourceContext,
+                authWorldId,
+                destroyEntityTree);
+
+            _confirmedContext = runtime.Context;
+            _confirmedSnapshotRuntime = runtime.SnapshotRuntime;
+            _confirmedFeature = runtime.Feature;
+
+            flow.Attach(runtime.Feature);
+        }
+
+        internal void DisposeConfirmedView(
+            IBattleViewFeatureHost flow,
+            Action<IEntity> destroyEntityTree)
+        {
+            SessionSimRuntimeDisposer.ExecuteCleanupSteps(
+                "Failed to dispose confirmed presentation resources.",
+                () => DetachConfirmedFeature(flow),
+                DisposeConfirmedSnapshotRuntime,
+                () => DisposeConfirmedContext(destroyEntityTree));
+        }
+
+        private void DetachConfirmedFeature(IBattleViewFeatureHost flow)
+        {
+            var feature = _confirmedFeature;
+            if (flow != null && feature != null) flow.Detach(feature);
+            if (ReferenceEquals(_confirmedFeature, feature)) _confirmedFeature = null;
+        }
+
+        private void DisposeConfirmedSnapshotRuntime()
+        {
+            var runtime = _confirmedSnapshotRuntime;
+            runtime?.Dispose();
+            if (ReferenceEquals(_confirmedSnapshotRuntime, runtime))
+                _confirmedSnapshotRuntime = null;
+        }
+
+        private void DisposeConfirmedContext(Action<IEntity> destroyEntityTree)
+        {
+            var context = _confirmedContext;
+            ConfirmedViewContextDisposer.Dispose(context, destroyEntityTree);
+            if (ReferenceEquals(_confirmedContext, context)) _confirmedContext = null;
+        }
+    }
+}

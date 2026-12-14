@@ -31,7 +31,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         0.1d,
-                        null
+                        null,
+                        "射击玩家指令 · 事件"
                     ),
                     new ProtocolMessageDefinition(
                         "start-game.push",
@@ -46,7 +47,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "射击战斗开局 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state.push",
@@ -61,7 +63,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4194304,
                         0.05d,
-                        null
+                        null,
+                        "射击战斗状态快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "events.push",
@@ -76,7 +79,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "射击战斗事件 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "packed-state.push",
@@ -91,7 +95,8 @@ namespace AbilityKit.Protocol.Generated
                         3,
                         4194304,
                         0.05d,
-                        null
+                        null,
+                        "紧凑状态全量快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "packed-state-delta.push",
@@ -106,7 +111,8 @@ namespace AbilityKit.Protocol.Generated
                         3,
                         4194304,
                         0.05d,
-                        null
+                        null,
+                        "紧凑状态增量快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state-hash.push",
@@ -121,7 +127,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "射击战斗状态哈希 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "pure-state.push",
@@ -136,7 +143,8 @@ namespace AbilityKit.Protocol.Generated
                         3,
                         4194304,
                         0.02d,
-                        null
+                        null,
+                        "纯状态全量快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "pure-state-delta.push",
@@ -151,7 +159,8 @@ namespace AbilityKit.Protocol.Generated
                         3,
                         4194304,
                         0.02d,
-                        null
+                        null,
+                        "纯状态增量快照 · 推送"
                     ),
                 }),
         };

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using AbilityKit.Ability.Explain;
 using AbilityKit.BattleScenario.Editor;
@@ -93,7 +94,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             }
                             var card = Card(reference.Table, target);
                             var role = $"{reference.Role} {card.Title}";
-                            AddOrigin(card, Join(sourcePath, role), id, phase);
+                            var radius = reference.Action == SpawnArea ? ReadSpawnAreaRadius(action) : null;
+                            AddOrigin(card, Join(sourcePath, role), id, phase, radius);
                             var objectName = ObjectGroups.First(item => item.Table == reference.Table).Title;
                             var linked = Join(chain, $"{reference.Role}{objectName} #{target}");
                             if (reference.Table != Launchers && card.Severity != ExplainSeverity.Error && depth + 1 > longest.Length)
@@ -134,8 +136,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 return card;
             }
 
-            void AddOrigin(ExplainNode parent, string path, int id, ExplainAction phase)
+            void AddOrigin(ExplainNode parent, string path, int id, ExplainAction phase, string radius = null)
             {
+                if (radius != null) path = $"{path} · Trigger #{id} · {radius}";
                 if (parent.Children.Any(node => node.Title == path)) return;
                 var origin = Node(path, "moba_object_origin", parent.NodeId + "/origin/" + parent.Children.Count);
                 var overlay = _content.RulePath(id);
@@ -163,7 +166,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 foreach (var (field, label, milliseconds) in new[]
                 {
                     ("DurationMs", "模板持续", true), ("DelayMs", "生效延时", true), ("IntervalMs", "触发间隔", true),
-                    ("MaxStacks", "最大层数", false), ("Radius", "区域半径", false), ("Speed", "飞行速度", false),
+                    ("MaxStacks", "最大层数", false), ("Radius", "模板默认半径", false), ("Speed", "飞行速度", false),
                     ("LifetimeMs", "生命周期", true), ("MaxDistance", "最大距离", false), ("CountPerShot", "单次发射数量", false)
                 })
                 {
@@ -198,6 +201,38 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if ((argument.Value<double?>("Scale") ?? 1) != 1) return 0;
             var value = argument.Value<double>("ConstValue");
             return value > 0 && value < int.MaxValue && value == Math.Truncate(value) ? (int)value : 0;
+        }
+
+        internal const string TemplateAreaRadius = "使用模板默认半径";
+        internal const string UnknownAreaRadius = "半径由规则取值，请查看规则";
+
+        /// <summary>
+        /// 只解释单次 spawn_area 的发布参数，不求值运行时引用或推断分支已执行。
+        /// </summary>
+        internal static string ReadSpawnAreaRadius(JObject action)
+        {
+            if (action["Args"] is not JObject args ||
+                !TryFindUniqueArgument(args, out _, "radius", "radius_override", "radiusoverride") ||
+                ConstantNumber(args, "radius", "radius_override", "radiusoverride") is not double number)
+                return UnknownAreaRadius;
+            var value = (float)number;
+            if (float.IsNaN(value) || float.IsInfinity(value)) return UnknownAreaRadius;
+            return value > 0 ? $"规则覆盖半径：{FormatRadius(value)}" : TemplateAreaRadius;
+        }
+
+        private static string FormatRadius(float radius) => radius.ToString("G", CultureInfo.InvariantCulture);
+
+        private static bool TryFindUniqueArgument(JObject args, out JToken value, params string[] aliases)
+        {
+            value = null;
+            if (args == null) return false;
+            foreach (var property in args.Properties())
+            {
+                if (!aliases.Contains(property.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                if (value != null) return false;
+                value = property.Value;
+            }
+            return true;
         }
 
         private static BattleDiagnosticDefinitionKind DiagnosticDefinition(string table) => table switch

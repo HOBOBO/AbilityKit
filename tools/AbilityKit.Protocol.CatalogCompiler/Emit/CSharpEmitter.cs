@@ -54,6 +54,9 @@ public static class CSharpEmitter
                 builder.Append("                        ").Append(message.MaximumPayloadBytes.ToString(CultureInfo.InvariantCulture)).AppendLine(",");
                 builder.Append("                        ").Append(message.CaptureSampleRate.ToString("R", CultureInfo.InvariantCulture)).AppendLine("d,");
                 AppendSensitiveFields(builder, message.SensitiveFields);
+                if (message.DisplayName != null)
+                    builder.AppendLine(",").Append("                        ").Append(Literal(message.DisplayName));
+                builder.AppendLine();
                 builder.AppendLine("                    ),");
             }
             builder.AppendLine("                }),");
@@ -77,7 +80,7 @@ public static class CSharpEmitter
     {
         if (fields.Count == 0)
         {
-            builder.AppendLine("                        null");
+            builder.Append("                        null");
             return;
         }
 
@@ -87,12 +90,18 @@ public static class CSharpEmitter
             if (i > 0) builder.Append(", ");
             builder.Append(Literal(fields[i]));
         }
-        builder.AppendLine(" }");
+        builder.Append(" }");
     }
 
     private static string LiteralOrNull(string value) =>
         string.IsNullOrEmpty(value) ? "null" : Literal(value);
 
     private static string Literal(string value) =>
-        "\"" + (value ?? string.Empty).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        "\"" + (value ?? string.Empty).Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\u0085", "\\u0085", StringComparison.Ordinal)
+            .Replace("\u2028", "\\u2028", StringComparison.Ordinal)
+            .Replace("\u2029", "\\u2029", StringComparison.Ordinal) + "\"";
 }

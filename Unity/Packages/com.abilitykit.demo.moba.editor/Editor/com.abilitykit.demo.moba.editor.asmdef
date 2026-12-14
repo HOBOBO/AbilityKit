@@ -28,7 +28,6 @@
     "AbilityKit.Demo.Moba.Presentation.Adapter",
     "AbilityKit.Demo.Moba.Presentation.Vfx",
     "AbilityKit.Demo.Moba.Presentation.ProtocolAdapter",
-    "AbilityKit.Demo.Moba.View.Abstractions",
     "ActionEditorImpl",
     "NBC.ActionEditor",
     "NBC.ActionEditor.Editor",

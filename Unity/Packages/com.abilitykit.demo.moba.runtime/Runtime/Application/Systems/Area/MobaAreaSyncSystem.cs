@@ -17,7 +17,6 @@ using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Demo.Moba.Systems;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Demo.Moba.Systems.Area
@@ -97,7 +96,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             {
                 var evt = _spawns[i];
                 var info = RequireAreaInfo(evt.Area);
-                PublishAreaEvent("area.spawn", evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaSpawn, evt, in info, ownerActorId: evt.OwnerId, targetActorId: 0, frame: evt.Frame, center: evt.Center, radius: evt.Radius, collider: default, info.CollisionLayerMask, info.MaxTargets);
+                PublishAreaEvent(MobaAreaTriggering.Bound.Spawn, evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaSpawn, evt, in info, ownerActorId: evt.OwnerId, targetActorId: 0, frame: evt.Frame, center: evt.Center, radius: evt.Radius, collider: default, info.CollisionLayerMask, info.MaxTargets);
                 CollectAreaSpawned(in info);
             }
 
@@ -144,7 +143,8 @@ namespace AbilityKit.Demo.Moba.Systems.Area
                  */
                 var consumed = _projectiles.TryAcceptAreaEnter(evt.Area, hitActorId);
                 if (!consumed) continue;
-                PublishAreaEvent(evt.CrossingDirection == 0 ? "area.enter" : "area.cross", evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaEnter, evt, in info, ownerActorId: evt.OwnerId, targetActorId: hitActorId, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: evt.Collider, info.CollisionLayerMask, info.MaxTargets);
+                var triggerEvent = evt.CrossingDirection == 0 ? MobaAreaTriggering.Bound.Enter : MobaAreaTriggering.Bound.Cross;
+                PublishAreaEvent(triggerEvent, evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaEnter, evt, in info, ownerActorId: evt.OwnerId, targetActorId: hitActorId, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: evt.Collider, info.CollisionLayerMask, info.MaxTargets);
             }
 
             if (_exits.Count > 0) _lifecycle?.RecordExitEvents(MobaTemporaryEntityKind.Area, _exits.Count);
@@ -154,7 +154,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
                 var hitActorId = ResolveActorIdByCollider(evt.Collider);
                 if (hitActorId <= 0 || hitActorId == evt.OwnerId) continue;
                 var info = RequireAreaInfo(evt.Area);
-                PublishAreaEvent("area.exit", evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaExit, evt, in info, ownerActorId: evt.OwnerId, targetActorId: hitActorId, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: evt.Collider, info.CollisionLayerMask, info.MaxTargets);
+                PublishAreaEvent(MobaAreaTriggering.Bound.Exit, evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaExit, evt, in info, ownerActorId: evt.OwnerId, targetActorId: hitActorId, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: evt.Collider, info.CollisionLayerMask, info.MaxTargets);
             }
 
             if (_stays.Count > 0) _lifecycle?.RecordTickEvents(MobaTemporaryEntityKind.Area, _stays.Count);
@@ -164,7 +164,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
                 var hitActorId = ResolveActorIdByCollider(evt.Collider);
                 if (hitActorId <= 0 || hitActorId == evt.OwnerId) continue;
                 var info = RequireAreaInfo(evt.Area);
-                PublishAreaEvent("area.tick", evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaStay, evt, in info, ownerActorId: evt.OwnerId, targetActorId: hitActorId, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: evt.Collider, info.CollisionLayerMask, info.MaxTargets);
+                PublishAreaEvent(MobaAreaTriggering.Bound.Tick, evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaStay, evt, in info, ownerActorId: evt.OwnerId, targetActorId: hitActorId, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: evt.Collider, info.CollisionLayerMask, info.MaxTargets);
             }
 
             if (_expires.Count > 0) _lifecycle?.RecordExpireEvents(MobaTemporaryEntityKind.Area, _expires.Count);
@@ -172,7 +172,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             {
                 var evt = _expires[i];
                 var info = RequireAreaInfo(evt.Area);
-                PublishAreaEvent("area.expire", evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaExpire, evt, in info, ownerActorId: evt.OwnerId, targetActorId: 0, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: default, info.CollisionLayerMask, info.MaxTargets);
+                PublishAreaEvent(MobaAreaTriggering.Bound.Expire, evt.Area.Value, info.TemplateId, MobaExecutionKind.AreaExpire, evt, in info, ownerActorId: evt.OwnerId, targetActorId: 0, frame: evt.Frame, center: info.Center, radius: info.Radius, collider: default, info.CollisionLayerMask, info.MaxTargets);
                 CollectAreaEnded(in info);
                 _areaRuntime.Unregister(evt.Area);
             }
@@ -190,16 +190,14 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             for (var i = 0; i < _dueDelayAreas.Count; i++)
             {
                 var info = _dueDelayAreas[i];
-                PublishAreaEvent("area.delay", info.AreaId, info.TemplateId, MobaExecutionKind.AreaSpawn, info, in info, ownerActorId: info.OwnerActorId, targetActorId: 0, frame: frame, center: info.Center, radius: info.Radius, collider: default, info.CollisionLayerMask, info.MaxTargets);
+                PublishAreaEvent(MobaAreaTriggering.Bound.Delay, info.AreaId, info.TemplateId, MobaExecutionKind.AreaSpawn, info, in info, ownerActorId: info.OwnerActorId, targetActorId: 0, frame: frame, center: info.Center, radius: info.Radius, collider: default, info.CollisionLayerMask, info.MaxTargets);
             }
 
             _dueDelayAreas.Clear();
         }
 
-        private void PublishAreaEvent(string eventId, int areaId, int templateId, MobaExecutionKind executionKind, object raw, in MobaAreaRuntimeInfo info, int ownerActorId, int targetActorId, int frame, in Vec3 center, float radius, ColliderId collider, int collisionLayerMask, int maxTargets)
+        private void PublishAreaEvent(MobaBoundTriggerEvent<AreaEventArgs> triggerEvent, int areaId, int templateId, MobaExecutionKind executionKind, object raw, in MobaAreaRuntimeInfo info, int ownerActorId, int targetActorId, int frame, in Vec3 center, float radius, ColliderId collider, int collisionLayerMask, int maxTargets)
         {
-            if (string.IsNullOrEmpty(eventId)) return;
-
             var sourceContextId = info.SourceContextId;
             var rootContextId = info.RootContextId != 0L ? info.RootContextId : sourceContextId;
             var ownerContextId = info.OwnerContextId != 0L ? info.OwnerContextId : sourceContextId;
@@ -208,7 +206,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             if (normalizedExecutionKind != MobaExecutionKind.None)
             {
                 if (_executionContexts == null)
-                    throw new InvalidOperationException($"Area event requires MobaExecutionContextRegistry. eventId={eventId} areaId={areaId}");
+                    throw new InvalidOperationException($"Area event requires MobaExecutionContextRegistry. eventId={triggerEvent.Name} areaId={areaId}");
                 var node = _executionContexts.Create(new MobaExecutionContextCreateRequest(
                     normalizedExecutionKind,
                     templateId,
@@ -226,7 +224,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
 
             var payload = new AreaEventArgs
             {
-                EventId = eventId,
+                EventId = triggerEvent.Name,
                 AreaId = areaId,
                 TemplateId = templateId,
                 OwnerActorId = ownerActorId,
@@ -251,9 +249,8 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             {
                 if (_eventBus != null)
                 {
-                    var eid = TriggeringIdUtil.GetEventEid(eventId);
-                    _eventBus.Publish(new EventKey<AreaEventArgs>(eid), in payload);
-                    var objectKey = new EventKey<object>(eid);
+                    _eventBus.Publish(triggerEvent.Key, in payload);
+                    var objectKey = triggerEvent.ObjectKey;
                     if (_eventBus.HasSubscribers(objectKey))
                     {
                         object boxed = payload;

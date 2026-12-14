@@ -259,6 +259,7 @@ flowchart TB
 | [03.3-MOBA 输入、技能、配置与实体索引](09-ImplementationExamples/MOBA/02-InputSkillConfigEntity.md) | 输入与配置 | 输入批次、命令 Handler、技能准备、配置门面、Actor 身份和 Summon 失败补偿的分域所有权 |
 | [03.4-MOBA Buff、Projectile 与 Damage 管线](09-ImplementationExamples/MOBA/03-BuffProjectileDamage.md) | 战斗管线 | Buff 恢复 retain、Projectile/Summon exactly-once 清理、Skill child capability 与 Damage 计算/落地分层 |
 | [03.5-MOBA 快照、表现层与预测回滚](09-ImplementationExamples/MOBA/04-SnapshotPresentationPrediction.md) | 同步表现 | generated manifest/reflection fallback、成功后 frame guard、buffer 同帧 drain、Router/Dispatcher/Pipeline 与项目 Session 所有权 |
+| [MOBA 示例分层审查与优化方向](09-ImplementationExamples/MOBA/53-MobaRuntimePresentationBoundaries.md) | 跨包审计与演进提案 | 会话推进与 Unity 视图装配、纯表现与协议适配、程序集与包边界；区分两条同步链的迁移和验收 |
 | [03.6-MOBA 技能执行深潜](09-ImplementationExamples/MOBA/05-SkillExecutionDeepDive.md) | 技能执行 | 权威输入、cast policy/runner、正常结束与 ForceTerminate/Clear、child capability 和 root trace exactly-once |
 | [03.7-MOBA 配置、实体索引与生成深潜](09-ImplementationExamples/MOBA/06-ConfigEntitySpawnDeepDive.md) | 生成链路 | 配置 strict/reload、Actor 非事务外部副作用、Summon spawn transaction、多维索引与 Pre/PostExecute 调和 |
 | [03.8-MOBA Buff 命令执行与生命周期收敛深潜](09-ImplementationExamples/MOBA/07-BuffLifecycleDeepDive.md) | Buff 执行深潜 | Immediate 队列、预算/重入、生命周期结束、事务性 parent retain 恢复及尚未重建的行为绑定 |
@@ -622,6 +623,7 @@ flowchart TB
 | 2026-12-07 | 3.82 | §03.2/4.13 收敛 N5-A 显式宿主绑定、异常清理、代际重入与推进准入；Unity 恢复入口和本地双 TCP 有限矩阵分列验收，不扩大为正常 HUD、正式时钟或公共预测插件 API |
 | 2026-12-07 | 3.83 | §03.2/4.14 补充 StateSync 成功权威提交的单调时间观测，区分宿主入口、服务器原始 ticks 与相邻提交节奏；正式时钟及输入唯一消费规则归 B1 待确认方案，不作为双 Unity/HUD 联机证据 |
 | 2026-12-07 | 3.84 | §03.2/4.15 记录已批准的 StateSync 独立预测时钟、统一输入屏障和显式网络 HUD 接点；单列 Unity 广回归 177 项、最新路由定向 12 项及真实 TCP 7 项，记录采样修复、冷装配暂停与未完成双 Unity 验收，不扩大帧同步或公共 API |
+| 2026-12-12 | 3.85 | 新增 MOBA 示例分层审计与演进提案，记录客户端会话与 Unity 表现的职责耦合、两条同步链的迁移顺序与验收边界；不改机制 |
 
 ---
 

@@ -250,10 +250,10 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         private readonly List<int> _removed = new();
         private readonly HashSet<string> _missing = new();
         private readonly BattlePresentationCueResolver _cueResolver = new();
-        private readonly BattleProjectileSnapshotVfxIdResolver _projectileResolver = new();
         private readonly GameObject _ground;
-        private readonly Material _groundMaterial;
+        private readonly Renderer _groundRenderer;
         private readonly Material _grayActorMaterial;
+        private Material _groundMaterial;
         private CharacterPresentationActionCatalog _actions;
         private BattleProjectilePhaseAnimation _phaseAnimation;
         private MobaPresentationTemplateResolver _templates;
@@ -296,12 +296,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 _ground.name = "Skill preview floor";
                 _renderer.AddSingleGO(_ground);
                 Object.DestroyImmediate(_ground.GetComponent<Collider>());
-                var shader = Shader.Find("Standard");
-                _groundMaterial = new Material(shader) { color = new Color(0.24f, 0.31f, 0.37f) };
-                _ground.GetComponent<Renderer>().sharedMaterial = _groundMaterial;
+                _groundRenderer = _ground.GetComponent<Renderer>();
+                EnsureGroundMaterial();
                 if (grayActors)
                 {
-                    _grayActorMaterial = new Material(shader)
+                    _grayActorMaterial = new Material(Shader.Find("Standard"))
                     {
                         name = "Skill preview gray actors",
                         color = Color.gray,
@@ -440,7 +439,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         internal void Draw(Rect rect)
         {
             if (_cursor < 0 || rect.width < 2 || rect.height < 2) return;
-            SetCamera(rect);
+            PrepareRender(rect);
             _renderer.BeginPreview(rect, GUIStyle.none);
             try { _renderer.Render(true); }
             finally { _renderer.EndAndDrawPreview(rect); }
@@ -448,7 +447,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         internal Texture2D RenderStill(Rect rect)
         {
-            SetCamera(rect);
+            PrepareRender(rect);
             _renderer.BeginStaticPreview(rect);
             Texture2D image = null;
             try { _renderer.Render(true); }
@@ -456,8 +455,24 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             return image;
         }
 
-        private void SetCamera(Rect rect)
+        private void EnsureGroundMaterial()
         {
+            if (_groundMaterial == null)
+            {
+                _groundMaterial = new Material(Shader.Find("Standard"))
+                {
+                    name = "Skill preview floor material",
+                    color = new Color(0.24f, 0.31f, 0.37f),
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+            }
+            if (_groundRenderer.sharedMaterial != _groundMaterial)
+                _groundRenderer.sharedMaterial = _groundMaterial;
+        }
+
+        private void PrepareRender(Rect rect)
+        {
+            EnsureGroundMaterial();
             var camera = _renderer.camera;
             var focus = _bounds.center + Vector3.up * 0.75f;
             camera.orthographicSize = Mathf.Max(3.3f, _bounds.extents.magnitude * 0.82f) / Mathf.Min(1f, rect.width / rect.height);
@@ -1002,7 +1017,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         {
             var config = Configs.GetProjectile(template);
             if (kind == (int)ProjectileEventKind.Spawn && config?.UsesFlightArcCue == true) return 0;
-            return _projectileResolver.Resolve(config, kind == (int)ProjectileEventKind.Phase
+            return BattleProjectileVfxResolver.ResolveConfiguredSnapshotVfxId(config, kind == (int)ProjectileEventKind.Phase
                 ? ProjectilePresentationEventKind.Spawn : (ProjectilePresentationEventKind)kind);
         }
 

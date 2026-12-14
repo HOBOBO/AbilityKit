@@ -24,6 +24,7 @@ namespace AbilityKit.Network.Sdk.Editor
     public sealed partial class NetworkTrafficMonitorWindow : EditorWindow
     {
         private enum DirectionFilter { All, Inbound, Outbound }
+        private enum MappingFilter { All, Known, Unresolved, Heartbeat }
         private enum DataView { Connections, Routes, ProtocolMap, Traffic, Intercept }
         private enum DetailView { Payload, Metadata, Raw }
         private const string FavoritesPreference = "AbilityKit.NetworkTraffic.Favorites";
@@ -31,7 +32,8 @@ namespace AbilityKit.Network.Sdk.Editor
         private static readonly string[] Tabs = { "收发记录", "协议概览", "拦截队列", "连接", "路由" };
         private static readonly DataView[] TabViews =
             { DataView.Traffic, DataView.ProtocolMap, DataView.Intercept, DataView.Connections, DataView.Routes };
-        private static readonly string[] Directions = { "全部方向", "接收", "发送" };
+        private static readonly string[] Directions = { "全部方向", "仅接收", "仅发送" };
+        private static readonly string[] MappingFilters = { "全部协议", "已匹配", "未匹配或多义", "仅心跳" };
         private static readonly string[] DetailTabs = { "解码正文", "包头与协议", "原始预览" };
 
         private readonly List<NetworkTrafficInspectionRow> _visible =
@@ -53,6 +55,7 @@ namespace AbilityKit.Network.Sdk.Editor
         private string _search = string.Empty;
         private string _roleFilter = string.Empty;
         private DirectionFilter _directionFilter;
+        private MappingFilter _mappingFilter;
         private bool _paused;
         private bool _followLatest = true;
         private bool _includeRawPayload;
@@ -344,8 +347,10 @@ namespace AbilityKit.Network.Sdk.Editor
             var uploadPackets = CountDirection(groups, NetworkTrafficDirection.Outbound);
             var downloadPackets = CountDirection(groups, NetworkTrafficDirection.Inbound);
             EditorGUILayout.BeginHorizontal();
-            DrawFlowSummary("发送", uploadPackets, NetworkTrafficDirection.Outbound);
-            DrawFlowSummary("接收", downloadPackets, NetworkTrafficDirection.Inbound);
+            if (_directionFilter != DirectionFilter.Inbound)
+                DrawFlowSummary("发送", uploadPackets, NetworkTrafficDirection.Outbound);
+            if (_directionFilter != DirectionFilter.Outbound)
+                DrawFlowSummary("接收", downloadPackets, NetworkTrafficDirection.Inbound);
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.Space(8f);
@@ -359,9 +364,11 @@ namespace AbilityKit.Network.Sdk.Editor
             }
             else
             {
-                DrawProtocolGroupSection("发送 / 客户端 → 服务端", groups, NetworkTrafficDirection.Outbound);
-                EditorGUILayout.Space(8f);
-                DrawProtocolGroupSection("接收 / 服务端 → 客户端", groups, NetworkTrafficDirection.Inbound);
+                if (_directionFilter != DirectionFilter.Inbound)
+                    DrawProtocolGroupSection("发送 / 客户端 → 服务端", groups, NetworkTrafficDirection.Outbound);
+                if (_directionFilter == DirectionFilter.All) EditorGUILayout.Space(8f);
+                if (_directionFilter != DirectionFilter.Outbound)
+                    DrawProtocolGroupSection("接收 / 服务端 → 客户端", groups, NetworkTrafficDirection.Inbound);
             }
             EditorGUILayout.EndScrollView();
         }
@@ -413,7 +420,8 @@ namespace AbilityKit.Network.Sdk.Editor
                 var rect = GUILayoutUtility.GetRect(0f, 46f, GUILayout.ExpandWidth(true));
                 if (Event.current.type == EventType.Repaint)
                     EditorGUI.DrawRect(rect, new Color(color.r, color.g, color.b, i % 2 == 0 ? 0.08f : 0.035f));
-                GUI.Label(new Rect(rect.x + 10f, rect.y + 5f, rect.width - 160f, 18f), group.MessageId, _rowTitleStyle);
+                GUI.Label(new Rect(rect.x + 10f, rect.y + 5f, rect.width - 160f, 18f),
+                    new GUIContent(group.Title, group.MessageId), _rowTitleStyle);
                 GUI.Label(new Rect(rect.x + 10f, rect.y + 24f, rect.width - 160f, 16f),
                     $"{group.CatalogId}  ·  操作码 {group.OpCode}  ·  {group.PacketCount} 条  ·  {FormatBytes(group.ByteCount)}",
                     _mutedStyle);
@@ -448,7 +456,8 @@ namespace AbilityKit.Network.Sdk.Editor
                 var identity = GroupIdentity(row);
                 if (!byIdentity.TryGetValue(identity, out var group))
                 {
-                    group = new ProtocolGroup(traffic.Direction, traffic.CatalogId, traffic.OpCode, MessageTitle(row), identity);
+                    group = new ProtocolGroup(traffic.Direction, DisplayCatalogId(row), traffic.OpCode,
+                        MessageTitle(row), row.Message?.Id, identity);
                     byIdentity.Add(identity, group);
                     groups.Add(group);
                 }
@@ -460,7 +469,7 @@ namespace AbilityKit.Network.Sdk.Editor
             {
                 var direction = left.Direction.CompareTo(right.Direction);
                 if (direction != 0) return direction;
-                return string.Compare(left.MessageId, right.MessageId, StringComparison.Ordinal);
+                return string.Compare(left.MessageId ?? left.Title, right.MessageId ?? right.Title, StringComparison.Ordinal);
             });
             return groups;
         }
@@ -474,20 +483,27 @@ namespace AbilityKit.Network.Sdk.Editor
         }
 
         private static (NetworkTrafficDirection, string, uint, string) GroupIdentity(NetworkTrafficInspectionRow row) =>
-            (row.Traffic.Direction, row.Traffic.CatalogId, row.Traffic.OpCode,
-                row.Message != null ? ":" + row.Message.Id : row.IsAmbiguous ? "ambiguous" : "unknown");
+            (row.Traffic.Direction, DisplayCatalogId(row), row.Traffic.OpCode,
+                row.Message != null ? ":" + row.Message.Id : row.IsHeartbeat ? "heartbeat" : row.IsAmbiguous ? "ambiguous" : "unknown");
+
+        private static string DisplayCatalogId(NetworkTrafficInspectionRow row) =>
+            row.ResolvedCatalogId ?? row.Traffic.CatalogId;
 
         private static string MessageTitle(NetworkTrafficInspectionRow row) =>
-            row.Message?.Id ?? (row.IsAmbiguous ? "协议不唯一" : "未知协议");
+            row.Message is { } message ? FormatMessageTitle(message)
+                : row.IsHeartbeat ? "传输心跳" : row.IsAmbiguous ? "协议不唯一" : "未知协议";
+
+        internal static string FormatMessageTitle(ProtocolMessageDefinition message) => message.DisplayName ?? message.Id;
 
         private sealed class ProtocolGroup
         {
-            public ProtocolGroup(NetworkTrafficDirection direction, string catalogId, uint opCode, string messageId,
+            public ProtocolGroup(NetworkTrafficDirection direction, string catalogId, uint opCode, string title, string? messageId,
                 (NetworkTrafficDirection, string, uint, string) identity)
             {
                 Direction = direction;
                 CatalogId = catalogId;
                 OpCode = opCode;
+                Title = title;
                 MessageId = messageId;
                 Identity = identity;
             }
@@ -495,7 +511,8 @@ namespace AbilityKit.Network.Sdk.Editor
             public NetworkTrafficDirection Direction { get; }
             public string CatalogId { get; }
             public uint OpCode { get; }
-            public string MessageId { get; }
+            public string Title { get; }
+            public string? MessageId { get; }
             public (NetworkTrafficDirection, string, uint, string) Identity { get; }
             public int PacketCount { get; set; }
             public long ByteCount { get; set; }
@@ -525,8 +542,11 @@ namespace AbilityKit.Network.Sdk.Editor
             for (var i = 0; i < snapshot.Candidates.Count; i++)
             {
                 var candidate = snapshot.Candidates[i];
+                NetworkTrafficMonitor.Default.Catalogs.TryGetMessage(candidate.CatalogId, candidate.MessageId, out var message);
+                var title = message?.DisplayName;
                 DrawField(
                     i == 0 ? "协议目录" : string.Empty,
+                    (title == null || title == candidate.MessageId ? string.Empty : $"{title} · ") +
                     $"{candidate.CatalogProjectId}/{candidate.CatalogId} :: {candidate.MessageId}  " +
                     $"{candidate.PayloadType} [{candidate.Codec}] · 采样率 {candidate.CaptureSampleRate:P1}");
             }
@@ -624,19 +644,27 @@ namespace AbilityKit.Network.Sdk.Editor
             if (monitor.BypassCatalogSampling)
                 EditorGUILayout.HelpBox("协议目录采样已临时关闭。高频流量可能更快覆盖历史；退出运行模式或关闭窗口后恢复采样。", MessageType.Warning);
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            GUILayout.Label(new GUIContent("搜索", "按消息、连接或端点查找。也可输入：操作码:42、序号:99。"), EditorStyles.miniLabel);
+            GUILayout.Label(new GUIContent("搜索", "按中文协议名、原始 ID、连接或端点查找。也可输入：操作码:42、序号:99。"), EditorStyles.miniLabel);
             GUI.SetNextControlName(TrafficSearchControl);
             var search = GUILayout.TextField(_search, EditorStyles.toolbarSearchField, GUILayout.MinWidth(150f));
             GUILayout.Label("角色", EditorStyles.miniLabel, GUILayout.Width(30f));
             var role = GUILayout.TextField(_roleFilter, EditorStyles.toolbarSearchField, GUILayout.Width(92f));
-            var direction = (DirectionFilter)EditorGUILayout.Popup((int)_directionFilter, Directions,
-                EditorStyles.toolbarPopup, GUILayout.Width(82f));
-            if (search != _search || role != _roleFilter || direction != _directionFilter)
+            var direction = (DirectionFilter)GUILayout.Toolbar((int)_directionFilter, Directions,
+                EditorStyles.toolbarButton, GUILayout.Width(190f));
+            var mapping = (MappingFilter)EditorGUILayout.Popup((int)_mappingFilter, MappingFilters,
+                EditorStyles.toolbarPopup, GUILayout.Width(105f));
+            if (search != _search || role != _roleFilter || direction != _directionFilter || mapping != _mappingFilter)
             {
-                if (direction != _directionFilter) _packetFilter = null;
+                if (direction != _directionFilter)
+                {
+                    _packetFilter = null;
+                    if (_protocolFilter != null && !MatchesDirection(direction, _protocolFilter.Direction))
+                        _protocolFilter = null;
+                }
                 _search = search;
                 _roleFilter = role;
                 _directionFilter = direction;
+                _mappingFilter = mapping;
                 RebuildVisible();
                 GUIUtility.ExitGUI();
             }
@@ -652,7 +680,7 @@ namespace AbilityKit.Network.Sdk.Editor
             var filterLabel = _packetFilter is { } packet
                 ? $"协议候选：操作码 {packet.OpCode} · 序号 {packet.Sequence} · {_visible.Count} 条"
                 : _protocolFilter != null
-                    ? $"协议：{_protocolFilter.MessageId} · {_protocolFilter.CatalogId} · 操作码 {_protocolFilter.OpCode}"
+                    ? $"协议：{_protocolFilter.Title} · {_protocolFilter.CatalogId} · 操作码 {_protocolFilter.OpCode}"
                     : FormatConnectionScope();
             GUILayout.Label(new GUIContent(filterLabel, _packetFilter.HasValue
                 ? "同一操作码和序号可能出现在不同连接中。请核对角色、连接、代次和时间；采样或拦截也可能使记录缺失。"
@@ -745,10 +773,11 @@ namespace AbilityKit.Network.Sdk.Editor
             GUI.Label(directionRect, directionLabel, _directionStyle);
             GUI.Label(new Rect(rect.x + 145f, rect.y + 4f, 46f, 18f), traffic.OpCode.ToString(), _monoStyle);
             GUI.Label(new Rect(rect.x + 196f, rect.y + 4f, rect.width - 202f, 18f),
-                MessageTitle(row), _rowTitleStyle);
-            GUI.Label(new Rect(rect.x + 88f, rect.y + 23f, rect.width - (row.IsKnown ? 94f : 160f), 16f),
+                new GUIContent(MessageTitle(row), row.Message?.Id), _rowTitleStyle);
+            var unresolved = !row.IsKnown && !row.IsHeartbeat;
+            GUI.Label(new Rect(rect.x + 88f, rect.y + 23f, rect.width - (unresolved ? 160f : 94f), 16f),
                 $"{traffic.Role}  {traffic.ConnectionId}  序号 {traffic.Sequence}  {FormatBytes(traffic.PayloadLength)}", _mutedStyle);
-            if (!row.IsKnown)
+            if (unresolved)
                 DrawStatusBadge(new Rect(rect.xMax - 66f, rect.y + 23f, 59f, 16f),
                     row.IsAmbiguous ? "匹配多义" : "未匹配", ResolutionColor(row), "协议目录匹配状态，不代表投递结果。详情见「包头与协议」。");
 
@@ -781,10 +810,10 @@ namespace AbilityKit.Network.Sdk.Editor
             }
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.LabelField(MessageTitle(row), EditorStyles.boldLabel);
-            DrawFavoriteButton(traffic.CatalogId, traffic.OpCode);
+            DrawFavoriteButton(DisplayCatalogId(row), traffic.OpCode);
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.LabelField(FormatPacketSummary(traffic), _mutedStyle);
-            DrawTrafficDetailActions(traffic);
+            DrawTrafficDetailActions(row);
             var nextDetail = (DetailView)GUILayout.Toolbar((int)_detailView, DetailTabs, EditorStyles.toolbarButton);
             if (nextDetail != _detailView)
             {
@@ -804,7 +833,10 @@ namespace AbilityKit.Network.Sdk.Editor
         {
             var traffic = row.Traffic;
             DrawField("时间", traffic.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
-            DrawField("协议目录", traffic.CatalogId);
+            DrawField("连接主目录", traffic.CatalogId);
+            if (traffic.Connection.AdditionalCatalogIds.Count != 0)
+                DrawField("连接附加目录", string.Join("、", traffic.Connection.AdditionalCatalogIds));
+            if (row.ResolvedCatalogId != null) DrawField("匹配目录", row.ResolvedCatalogId);
             DrawField("连接", $"{traffic.ConnectionId} · 第 {traffic.Generation} 代");
             DrawField("角色", traffic.Role);
             DrawField("端点", traffic.Endpoint);
@@ -820,6 +852,7 @@ namespace AbilityKit.Network.Sdk.Editor
             {
                 EditorGUILayout.Space(6f);
                 EditorGUILayout.LabelField("协议", EditorStyles.boldLabel);
+                DrawField("协议 ID", row.Message.Id);
                 DrawField("载荷类型", row.Message.PayloadType);
                 DrawField("编解码器", row.Message.Codec);
                 DrawField("可靠性", FormatReliability(row.Message.Reliability));
@@ -832,6 +865,11 @@ namespace AbilityKit.Network.Sdk.Editor
 
         private void DrawPayload(NetworkTrafficInspectionRow row)
         {
+            if (row.IsHeartbeat)
+            {
+                EditorGUILayout.HelpBox("这是传输层心跳，没有业务协议正文可解码。", MessageType.Info);
+                return;
+            }
             if (_detailView == DetailView.Raw)
             {
                 if (row.Message == null || row.Message.SensitiveFields.Count != 0)
@@ -914,9 +952,11 @@ namespace AbilityKit.Network.Sdk.Editor
         private bool Matches(NetworkTrafficInspectionRow row)
         {
             var traffic = row.Traffic;
-            if (_favoritesOnly && !_favorites.Contains(FavoriteKey(traffic.CatalogId, traffic.OpCode))) return false;
-            if (_directionFilter == DirectionFilter.Inbound && traffic.Direction != NetworkTrafficDirection.Inbound) return false;
-            if (_directionFilter == DirectionFilter.Outbound && traffic.Direction != NetworkTrafficDirection.Outbound) return false;
+            if (_favoritesOnly && !_favorites.Contains(FavoriteKey(DisplayCatalogId(row), traffic.OpCode))) return false;
+            if (!MatchesDirection(_directionFilter, traffic.Direction)) return false;
+            if (_mappingFilter == MappingFilter.Known && !row.IsKnown) return false;
+            if (_mappingFilter == MappingFilter.Unresolved && (row.IsKnown || row.IsHeartbeat)) return false;
+            if (_mappingFilter == MappingFilter.Heartbeat && !row.IsHeartbeat) return false;
             if (_roleFilter.Length != 0 && !Contains(traffic.Role, _roleFilter.Trim())) return false;
             var search = _search.Trim();
             if (search.Length == 0) return true;
@@ -924,10 +964,16 @@ namespace AbilityKit.Network.Sdk.Editor
                 return uint.TryParse(fieldValue, out var opcode) && opcode == traffic.OpCode;
             if (TrySearchField(search, "序号", "seq", out fieldValue))
                 return uint.TryParse(fieldValue, out var sequence) && sequence == traffic.Sequence;
-            return Contains(MessageTitle(row), search) || Contains(row.Message?.PayloadType, search) ||
-                   Contains(traffic.CatalogId, search) || Contains(traffic.ConnectionId, search) || Contains(traffic.Endpoint, search) ||
+            return Contains(MessageTitle(row), search) || Contains(row.Message?.Id, search) || Contains(row.Message?.PayloadType, search) ||
+                   Contains(traffic.CatalogId, search) || Contains(row.ResolvedCatalogId, search) ||
+                   Contains(traffic.ConnectionId, search) || Contains(traffic.Endpoint, search) ||
                    search == traffic.OpCode.ToString(CultureInfo.InvariantCulture) || search == traffic.Sequence.ToString(CultureInfo.InvariantCulture);
         }
+
+        private static bool MatchesDirection(DirectionFilter filter, NetworkTrafficDirection direction) =>
+            filter == DirectionFilter.All || (filter == DirectionFilter.Inbound
+                ? direction == NetworkTrafficDirection.Inbound
+                : direction == NetworkTrafficDirection.Outbound);
 
         private void ExportVisible()
         {
@@ -983,6 +1029,7 @@ namespace AbilityKit.Network.Sdk.Editor
 
         private static Color ResolutionColor(NetworkTrafficInspectionRow row)
         {
+            if (row.IsHeartbeat) return DirectionColor(row.Traffic.Direction);
             if (row.IsKnown) return new Color(0.25f, 0.72f, 0.42f);
             return row.IsAmbiguous ? AttentionColor : UnmappedColor;
         }
@@ -1099,9 +1146,9 @@ namespace AbilityKit.Network.Sdk.Editor
                 var ageLabel = age < 60 ? $"{age:0.#} 秒" : age < 6000 ? $"{Math.Floor(age / 60):0} 分钟" : "超过百分钟";
                 DrawStatusBadge(GUILayoutUtility.GetRect(62f, 17f, GUILayout.Width(62f)), ageLabel, AttentionColor,
                     "已挂起的时间，不代表该请求的超时倒计时。");
-                var name = PendingMessageName(packet);
+                var name = PendingMessageName(packet, out var messageId);
                 var label = $"{packet.QueuedAtUtc.ToLocalTime():HH:mm:ss.fff}  {name}  ·  序号 {packet.Header.Seq}";
-                var title = new GUIContent(label, $"{name}\n{packet.ConnectionId} · 操作码 {packet.Header.OpCode} · {FormatBytes(packet.Payload.Length)}");
+                var title = new GUIContent(label, $"{messageId ?? name}\n{packet.ConnectionId} · 操作码 {packet.Header.OpCode} · {FormatBytes(packet.Payload.Length)}");
                 if (GUILayout.Toggle(_selectedPendingId == packet.Id, title, EditorStyles.miniButton) && _selectedPendingId != packet.Id)
                 {
                     if (_selectedPendingId == 0 || _pendingOriginalHex == _pendingHex || EditorUtility.DisplayDialog(
@@ -1139,12 +1186,14 @@ namespace AbilityKit.Network.Sdk.Editor
                 return uint.TryParse(value, out var opCode) && opCode == packet.Header.OpCode;
             if (TrySearchField(search, "序号", "seq", out value))
                 return uint.TryParse(value, out var sequence) && sequence == packet.Header.Seq;
-            return Contains(PendingMessageName(packet), search) || Contains(packet.ConnectionId, search) || Contains(packet.CatalogId, search);
+            var name = PendingMessageName(packet, out var messageId);
+            return Contains(name, search) || Contains(messageId, search) || Contains(packet.ConnectionId, search) || Contains(packet.CatalogId, search);
         }
 
         private void DrawPendingDetails(NetworkPacketInterception interception, PendingNetworkPacket selected)
         {
-            EditorGUILayout.LabelField(PendingMessageName(selected), EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(PendingMessageName(selected, out var messageId), EditorStyles.boldLabel);
+            if (messageId != null) DrawField("协议 ID", messageId);
             DrawField("包头", $"操作码 {selected.Header.OpCode} · 序号 {selected.Header.Seq} · {FormatFlags(selected.Header.Flags)}");
             DrawField("连接", $"{selected.ConnectionId} · 第 {selected.Generation} 代");
             DrawField("入队时间", selected.QueuedAtUtc.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
@@ -1223,13 +1272,15 @@ namespace AbilityKit.Network.Sdk.Editor
         private static string FavoriteKey(string catalogId, uint opCode) =>
             (catalogId ?? string.Empty) + ":" + opCode.ToString(CultureInfo.InvariantCulture);
 
-        private static string PendingMessageName(PendingNetworkPacket packet)
+        private static string PendingMessageName(PendingNetworkPacket packet, out string? messageId)
         {
             var kind = (packet.Header.Flags & AbilityKit.Network.Protocol.NetworkPacketFlags.Request) != 0
                 ? ProtocolPacketKind.Request : (ProtocolPacketKind?)null;
             var messages = NetworkTrafficMonitor.Default.Catalogs.FindMessages(
                 packet.CatalogId, packet.Header.OpCode, ProtocolDirection.ClientToServer, kind);
-            return messages.Count == 1 ? messages[0].Id : $"操作码 {packet.Header.OpCode}";
+            var message = messages.Count == 1 ? messages[0] : null;
+            messageId = message?.Id;
+            return message != null ? FormatMessageTitle(message) : $"操作码 {packet.Header.OpCode}";
         }
 
         private static byte[] ParseHex(string value)

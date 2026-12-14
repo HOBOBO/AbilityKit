@@ -5,7 +5,6 @@ using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Ability.World.DI;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Logging;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Demo.Moba.Diagnostics;
@@ -21,7 +20,7 @@ namespace AbilityKit.Demo.Moba.Services
         private readonly MobaShieldService _shields;
         private readonly AbilityKit.Triggering.Eventing.IEventBus _eventBus;
         private readonly IMobaDamageStageProvider _stageProvider;
-        private System.Collections.Generic.IReadOnlyList<MobaDamageStageDescriptor> _validatedStages;
+        private (IMobaDamagePipelineStage Stage, MobaBoundTriggerEvent<AttackCalcInfo> Event)[] _validatedStages;
         private readonly MobaCombatTransactionPipeline _transactions;
         [WorldInject] private MobaExecutionContextRegistry _executionContexts = null;
         [WorldInject(required: false)] private IFrameTime _frameTime = null;
@@ -135,8 +134,8 @@ namespace AbilityKit.Demo.Moba.Services
                 attack.TargetHp = targetAttributes.Hp;
                 attack.TargetMaxHp = targetAttributes.MaxHp;
 
-                Publish(DamagePipelineEvents.AttackCreated, attack);
-                Publish(DamagePipelineEvents.BeforeCalc, attack);
+                Publish(DamagePipelineEvents.Bound.AttackCreated, attack);
+                Publish(DamagePipelineEvents.Bound.BeforeCalc, attack);
 
                 var calc = new AttackCalcInfo(attack);
                 var calcParent = attackNode.ContextId != 0L ? attackContext : sourceContext;
@@ -157,9 +156,9 @@ namespace AbilityKit.Demo.Moba.Services
                 var calcSucceeded = false;
                 try
                 {
-                    Publish(DamagePipelineEvents.CalcBegin, calc);
+                    Publish(DamagePipelineEvents.Bound.CalcBegin, calc);
                     ApplyFormula(calc);
-                    Publish(DamagePipelineEvents.BeforeApply, calc);
+                    Publish(DamagePipelineEvents.Bound.BeforeApply, calc);
                     calcSucceeded = true;
                 }
                 finally
@@ -194,7 +193,7 @@ namespace AbilityKit.Demo.Moba.Services
 
                 attackSucceeded = true;
                 RecordCombatActivity(result);
-                Publish(DamagePipelineEvents.AfterApply, result);
+                Publish(DamagePipelineEvents.Bound.AfterApply, result);
                 TryCollectDamage(result, calc);
                 if (shieldRetaliations != null)
                 {
@@ -374,8 +373,18 @@ namespace AbilityKit.Demo.Moba.Services
                         var validation = _stageProvider.Validate();
                         if (!validation.Succeeded)
                             throw new InvalidOperationException("Invalid damage stage configuration: " + string.Join("; ", validation.Errors));
-                        _validatedStages = _stageProvider.GetStages() ??
+                        var stages = _stageProvider.GetStages() ??
                             throw new InvalidOperationException("Damage stage provider returned no stages.");
+                        var boundStages = new (IMobaDamagePipelineStage, MobaBoundTriggerEvent<AttackCalcInfo>)[stages.Count];
+                        for (var index = 0; index < stages.Count; index++)
+                        {
+                            var stage = stages[index].Stage;
+                            var eventName = stage?.EventId;
+                            boundStages[index] = (stage, string.IsNullOrEmpty(eventName)
+                                ? default
+                                : new MobaBoundTriggerEvent<AttackCalcInfo>(eventName));
+                        }
+                        _validatedStages = boundStages;
                     }
 
                     RunStages(calc, _validatedStages);
@@ -383,12 +392,12 @@ namespace AbilityKit.Demo.Moba.Services
             }
         }
 
-        private void RunStages(AttackCalcInfo calc, System.Collections.Generic.IReadOnlyList<MobaDamageStageDescriptor> stages)
+        private void RunStages(AttackCalcInfo calc, (IMobaDamagePipelineStage Stage, MobaBoundTriggerEvent<AttackCalcInfo> Event)[] stages)
         {
             if (calc == null || stages == null) return;
 
             var diagnostics = _diagnostics;
-            for (var i = 0; i < stages.Count; i++)
+            for (var i = 0; i < stages.Length; i++)
             {
                 var stage = stages[i].Stage;
                 if (stage == null) continue;
@@ -399,53 +408,21 @@ namespace AbilityKit.Demo.Moba.Services
                     MobaBattleDiagnosticMetric.DamageStage,
                     start,
                     MobaBattleDiagnosticsDefaults.DamageStageWarnMs);
-                Publish(stage.EventId, calc);
+                Publish(stages[i].Event, calc);
             }
         }
 
-        private void Publish(string eventId, object payload)
+        private void Publish<TArgs>(MobaBoundTriggerEvent<TArgs> triggerEvent, TArgs payload) where TArgs : class
         {
             var eventBus = _eventBus;
-            if (eventBus == null) return;
-            if (string.IsNullOrEmpty(eventId)) return;
-
-            var eid = TriggeringIdUtil.GetEventEid(eventId);
-
-            var objectKey = new EventKey<object>(eid);
+            if (eventBus == null || triggerEvent.Name == null) return;
+            var objectKey = triggerEvent.ObjectKey;
             var publishObject = eventBus.HasSubscribers(objectKey);
-
-            if (payload is AttackInfo ai2)
+            if (payload != null) eventBus.Publish(triggerEvent.Key, in payload);
+            if (publishObject)
             {
-                eventBus.Publish(new EventKey<AttackInfo>(eid), in ai2);
-                if (publishObject)
-                {
-                    object boxed = ai2;
-                    eventBus.Publish(objectKey, in boxed);
-                }
-            }
-            else if (payload is AttackCalcInfo ac2)
-            {
-                eventBus.Publish(new EventKey<AttackCalcInfo>(eid), in ac2);
-                if (publishObject)
-                {
-                    object boxed = ac2;
-                    eventBus.Publish(objectKey, in boxed);
-                }
-            }
-            else if (payload is DamageResult dr2)
-            {
-                var typedKey = new EventKey<DamageResult>(eid);
-                eventBus.Publish(typedKey, in dr2);
-                if (publishObject)
-                {
-                    object boxed = dr2;
-                    eventBus.Publish(objectKey, in boxed);
-                }
-            }
-            else if (publishObject)
-            {
-                object boxed = payload;
-                eventBus.Publish(objectKey, in boxed);
+                object untyped = payload;
+                eventBus.Publish(objectKey, in untyped);
             }
         }
 

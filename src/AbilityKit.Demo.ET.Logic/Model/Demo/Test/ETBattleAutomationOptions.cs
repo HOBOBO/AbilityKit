@@ -18,14 +18,5 @@ namespace ET.Logic
         public float MoveSpeed { get; set; } = BattleTestConfig.DefaultMoveSpeed;
         public int SkillIntervalFrames { get; set; } = BattleTestConfig.DefaultSkillIntervalFrames * 2;
         public int SkillSlot { get; set; } = BattleTestConfig.DefaultSkillSlot;
-
-        public static ETBattleAutomationOptions CreateLocalSmokeDefaults()
-        {
-            return new ETBattleAutomationOptions
-            {
-                EnableAutoMoveTest = true,
-                EnableSkillTest = true
-            };
-        }
     }
 }

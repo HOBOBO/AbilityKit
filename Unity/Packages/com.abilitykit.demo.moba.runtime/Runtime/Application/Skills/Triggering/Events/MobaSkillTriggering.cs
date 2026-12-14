@@ -1,5 +1,4 @@
 using AbilityKit.Core.Logging;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Diagnostics;
 
 namespace AbilityKit.Demo.Moba.Services
@@ -21,6 +20,19 @@ namespace AbilityKit.Demo.Moba.Services
             public const string BasicAttackLaunched = "skill.basic_attack.launched";
         }
 
+        internal static class Bound
+        {
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastStart = new(Events.PreCastStart);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastComplete = new(Events.PreCastComplete);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastFail = new(Events.PreCastFail);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastInterrupt = new(Events.PreCastInterrupt);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastStart = new(Events.CastStart);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastComplete = new(Events.CastComplete);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastFail = new(Events.CastFail);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastInterrupt = new(Events.CastInterrupt);
+            internal static readonly MobaBoundTriggerEvent<SkillCastContext> BasicAttackLaunched = new(Events.BasicAttackLaunched);
+        }
+
         public static class Args
         {
             public const string SkillId = MobaSkillTriggerArgs.SkillId;
@@ -37,6 +49,17 @@ namespace AbilityKit.Demo.Moba.Services
         public static void Publish(string eventId, SkillCastContext ctx, string failReason = null)
         {
             if (string.IsNullOrEmpty(eventId)) return;
+            PublishCore(eventId, ctx, failReason);
+        }
+
+        internal static void Publish(MobaBoundTriggerEvent<SkillCastContext> triggerEvent, SkillCastContext ctx, string failReason = null)
+        {
+            PublishCore(triggerEvent.Name, ctx, failReason, triggerEvent);
+        }
+
+        private static void PublishCore(string eventId, SkillCastContext ctx, string failReason,
+            MobaBoundTriggerEvent<SkillCastContext>? boundEvent = null)
+        {
             if (ctx == null) return;
 
             ResolveLogger(ctx).LogTriggerEvent(ctx.CasterActorId, ctx.SkillId, ctx.SourceContextId, eventId);
@@ -64,11 +87,10 @@ namespace AbilityKit.Demo.Moba.Services
                     return;
                 }
 
-                var eid = TriggeringIdUtil.GetEventEid(eventId);
-                var typedKey = new EventKey<SkillCastContext>(eid);
-                var objectKey = new EventKey<object>(eid);
+                var triggerEvent = boundEvent ?? new MobaBoundTriggerEvent<SkillCastContext>(eventId);
+                var objectKey = triggerEvent.ObjectKey;
 
-                planBus.Publish(typedKey, ctx);
+                planBus.Publish(triggerEvent.Key, ctx);
                 if (planBus.HasSubscribers(objectKey))
                 {
                     object boxed = ctx;

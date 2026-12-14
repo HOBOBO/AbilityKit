@@ -1,5 +1,22 @@
 ﻿namespace AbilityKit.Demo.Moba.Services
 {
+    /// <summary>
+    /// 绑定已有事件名与稳定 ID，供类型化派发复用；不改变订阅或序列化契约。
+    /// </summary>
+    internal readonly struct MobaBoundTriggerEvent<TArgs>
+    {
+        internal MobaBoundTriggerEvent(string name)
+        {
+            Name = name;
+            Id = TriggeringIdUtil.GetEventEid(name);
+        }
+
+        internal string Name { get; }
+        internal int Id { get; }
+        internal AbilityKit.Core.Eventing.EventKey<TArgs> Key => new AbilityKit.Core.Eventing.EventKey<TArgs>(Id);
+        internal AbilityKit.Core.Eventing.EventKey<object> ObjectKey => new AbilityKit.Core.Eventing.EventKey<object>(Id);
+    }
+
     public static class TriggeringIdUtil
     {
         private static readonly object _lock = new object();

@@ -11,14 +11,9 @@ using AbilityKit.Network.Runtime;
 namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
 {
     /// <summary>
-    /// 观战世界驱动器。接收服务端 FramePushed 帧输入，驱动本地确定性世界。
-    /// 不提交输入、不做预测、不对账。通过 CatchUp 追帧后跟随实时帧推进。
-    ///
-    /// 使用方式：
-    /// 1. Initialize(worldId, tickRate, worldFactory)
-    /// 2. 调用 RequestCatchUpAsync 获取追帧数据并 FeedCatchUpPayload 快进到当前帧
-    /// 3. 对每个收到的 FramePushed 事件调用 FeedFrameInputs
-    /// 4. 每帧调用 TryTick 推进世界并从返回的 IWorld 提取渲染状态
+    /// 消费调用方提供的帧同步权威输入并推进本地观战世界，不发送本地输入、预测或对账。
+    /// 支持缓冲逐帧输入的入口和逐帧消费权威结算记录的入口；网络请求由调用方负责。
+    /// 调用方须串行推进，且在更换世界之前释放原世界。
     /// </summary>
     public sealed class SpectatorWorldDriver : IDisposable
     {
@@ -33,20 +28,29 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
         private float _fixedDelta;
         private bool _initialized;
 
-        /// <summary>用于追帧的 jitter buffer，延迟设为 0（观战者不需要预测窗口）。</summary>
+        /*
+         * 逐帧输入入口不等待额外缓冲延迟；权威结算记录入口不使用此缓冲。
+         */
         private FrameJitterBuffer<PlayerInputCommand[]>? _jitterBuffer;
 
-        /// <summary>观战世界当前帧号。</summary>
+        /// <summary>
+        /// 最近推进到的观战帧；普通初始化设为负一，结算初始化设为零。
+        /// </summary>
         public int CurrentFrame => _currentFrame;
 
-        /// <summary>观战世界是否已就绪。</summary>
+        /// <summary>
+        /// 是否已设置初始化标志且持有世界，不反映输入供给或结算故障状态。
+        /// </summary>
         public bool IsReady => _initialized && _world != null;
 
-        /// <summary>当前观战世界实例（就绪后非 null）。</summary>
+        /// <summary>
+        /// 返回当前持有的世界引用；调用方只借用，不应自行释放。
+        /// </summary>
         public IWorld? World => _world;
 
         /// <summary>
-        /// 初始化观战世界。worldFactory 应使用与正常客户端相同的世界蓝图以确保确定性。
+        /// 接收工厂返回的已初始化世界并接管释放，不调用世界初始化方法。
+        /// 非正帧率使用每秒三十帧；不得用此入口覆盖尚未释放的旧世界。
         /// </summary>
         public void Initialize(ulong worldId, int tickRate, Func<IWorld> worldFactory)
         {
@@ -60,7 +64,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
             _world = worldFactory();
             _inputSink = _world.Services.TryResolve<IWorldInputSink>(out var sink) ? sink : null;
 
-            // 观战者 jitter buffer：无延迟（delay=0），缺失帧用空数组填充
+            /*
+             * 普通逐帧输入链允许缓冲按默认规则填充缺失帧，结算记录链不会填充。
+             */
             _jitterBuffer = new FrameJitterBuffer<PlayerInputCommand[]>(
                 delayFrames: 0,
                 MissingFrameMode.FillDefault,
@@ -72,7 +78,8 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
         }
 
         /// <summary>
-        /// 从新建世界的帧零边界消费权威记录。调用方必须先校验显式帧零，缺帧时不会填空帧。
+        /// 从新建世界的帧零边界消费权威记录；调用方须先验证帧零，缺帧时不会填空帧。
+        /// 绑定失败会传播异常，工厂已交出的世界仍需调用方通过驱动器释放。
         /// </summary>
         public void InitializeSettled(ulong worldId, int tickRate, Func<IWorld> worldFactory,
             IConsumableRemoteFrameSource<WorldSettledInputFrame> source)
@@ -87,7 +94,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
         }
 
         /// <summary>
-        /// 从服务端 FramePushed 事件投喂一帧输入到 jitter buffer。
+        /// 向普通观战缓冲提供一帧输入；未初始化时忽略，不为结算记录源补数据。
         /// </summary>
         public void FeedFrameInputs(int frame, PlayerInputCommand[] inputs)
         {
@@ -97,7 +104,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
         }
 
         /// <summary>
-        /// 投喂 CatchUp 批量追帧数据，快速追赶服务端当前帧。
+        /// 按载荷起始帧把批次加入普通观战缓冲，不核对世界标识或立即步进。
         /// </summary>
         public void FeedCatchUpPayload(in FrameSyncCatchUpPayload payload)
         {
@@ -114,7 +121,8 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
         }
 
         /// <summary>
-        /// 尝试推进一帧。返回 true 表示成功推进（含空帧追赶），false 表示无待消费帧。
+        /// 尝试推进一帧；未就绪、没有可消费输入或结算链已故障时返回假。
+        /// 结算路径的执行或提交异常会传播并阻断后续推进，不撤回本帧已执行操作。
         /// </summary>
         public bool TryTick()
         {
@@ -127,13 +135,11 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
             if (!_jitterBuffer.TryConsume(nextFrame, out var commands))
                 return false;
 
-            // 提交输入到世界
             if (_inputSink != null && commands is { Length: > 0 })
             {
                 _inputSink.Submit(new FrameIndex(nextFrame), commands);
             }
 
-            // 推进世界
             _world.Tick(_fixedDelta);
             _currentFrame = nextFrame;
             return true;
@@ -196,6 +202,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
             return _currentFrame;
         }
 
+        /// <summary>
+        /// 释放当前持有的世界，成功后清空驱动状态；世界释放异常会传播且保留原引用。
+        /// </summary>
         public void Dispose()
         {
             var world = _world;

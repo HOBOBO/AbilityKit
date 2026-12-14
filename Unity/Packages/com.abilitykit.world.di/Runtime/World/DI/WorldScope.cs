@@ -12,11 +12,14 @@ namespace AbilityKit.Ability.World.DI
     {
         private readonly WorldContainer _root;
 
-        // scope 拥有的实例：由容器工厂在本 scope 内创建，进 _disposeOrder，随 Dispose 释放。
+        /*
+         * 工厂结果在这里缓存；只有受管实例才按引用进入释放队列。
+         */
         private readonly Dictionary<Type, object> _scoped = new Dictionary<Type, object>();
 
-        // 播种的实例：建 scope 时由外部注入，scope 不拥有，Dispose 不碰。
-        // 与 _scoped 物理隔离，使「拥有/不拥有」由字典归属强制区分，而非靠 _disposeOrder 的注释约定。
+        /*
+         * 单独索引外部播种实例，不把它们加入作用域的初始化和释放流程。
+         */
         private readonly Dictionary<Type, object> _seeded = new Dictionary<Type, object>();
 
         private readonly List<object> _disposeOrder = new List<object>(32);
@@ -43,7 +46,6 @@ namespace AbilityKit.Ability.World.DI
             ThrowIfDisposed();
             if (serviceType == null) throw new ArgumentNullException(nameof(serviceType));
 
-            // 直接调用核心逻辑，循环检测由 WorldContainer.ResolveScoped 统一处理
             return ResolveCore(serviceType);
         }
 
@@ -54,8 +56,9 @@ namespace AbilityKit.Ability.World.DI
             if (serviceType == typeof(IWorldScope)) return this;
             if (serviceType == typeof(WorldScope)) return this;
 
-            // 播种实例优先：建 scope 时注入的外部输入（生命周期归调用方，scope 不拥有）。
-            // 命中 _seeded 可让"播种但未在容器注册"的类型也能解析，且覆盖容器内同类型 scoped 工厂。
+            /*
+             * 播种实例先于根容器注册命中，因而既能增加新键，也能遮蔽同键注册。
+             */
             if (_seeded.TryGetValue(serviceType, out var seeded)) return seeded;
 
             return _root.ResolveScoped(serviceType, this);
@@ -82,7 +85,6 @@ namespace AbilityKit.Ability.World.DI
                     nameof(instance));
             }
 
-            // 写入独立的 _seeded：所有权与 scope 自建实例物理隔离，Dispose 不接管其释放。
             _seeded[serviceType] = instance;
         }
 
@@ -120,8 +122,9 @@ namespace AbilityKit.Ability.World.DI
                 return false;
             }
 
-            // 播种实例优先：与 Resolve 对齐。播种但未在容器注册的类型也能被 TryResolve 命中，
-            // 否则下面的 IsRegistered 短路会让"已播种却未注册"的类型错误地返回 false。
+            /*
+             * 播种的类型可以不在根容器中登记，必须先于注册检查处理。
+             */
             if (_seeded.TryGetValue(serviceType, out instance)) return true;
 
             if (serviceType != typeof(IWorldServiceContainer)
@@ -146,9 +149,9 @@ namespace AbilityKit.Ability.World.DI
             }
             catch (InvalidOperationException ex)
             {
-                // 循环依赖等业务异常不应该被吞掉，应该传播出去让调用者知道真正的问题。
-                // 只有"服务未注册"这种可恢复的异常才返回 false。
-                // 检查是否是"服务未注册"异常（消息格式：Service not registered: xxx）
+                /*
+                 * 此分支按消息前缀区分未注册与其他非法操作；循环依赖等错误继续传播。
+                 */
                 if (ex.Message.StartsWith("Service not registered:"))
                 {
                     Log.Warning($"[WorldScope] TryResolve failed (not registered). serviceType={serviceType}");
@@ -156,7 +159,6 @@ namespace AbilityKit.Ability.World.DI
                     return false;
                 }
 
-                // 其他 InvalidOperationException（如循环依赖）重新抛出
                 throw;
             }
             catch (Exception ex)
@@ -182,18 +184,24 @@ namespace AbilityKit.Ability.World.DI
             return false;
         }
 
-        internal object GetOrCreate(Type type, Func<object> factory, bool ownsInstance)
+        /// <summary>
+        /// 命中时直接返回缓存；未命中时使用当前作用域创建实例，并在初始化成功后缓存。
+        /// </summary>
+        internal object GetOrCreate(Type type, WorldServiceDescriptor descriptor)
         {
             if (_scoped.TryGetValue(type, out var cached)) return cached;
-            var created = factory();
+            var ownsInstance = descriptor.Ownership == WorldServiceOwnership.Container;
+            var created = descriptor.Factory(this);
+            if (ownsInstance) _initialization.EnsureInitialized(created, this);
             _scoped[type] = created;
             if (ownsInstance && created != null && _ownedInstances.Add(created))
                 _disposeOrder.Add(created);
             return created;
         }
 
-        internal void EnsureInitialized(object instance) => _initialization.EnsureInitialized(instance, this);
-
+        /// <summary>
+        /// 按引用区分待释放实例，避免相等但不同的实例被合并。
+        /// </summary>
         private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
         {
             public static readonly ReferenceEqualityComparer Instance = new ReferenceEqualityComparer();

@@ -13,6 +13,7 @@ public sealed class NetworkSdkCompositionTests
     {
         var observer = new RecordingTrafficObserver();
         var transport = new RecordingTransport();
+        var additionalCatalogs = new[] { "system", "room", "system" };
         using var client = new NetworkSdkBuilder()
             .UseTransportFactory(() => transport)
             .ObserveTraffic(observer, options =>
@@ -20,17 +21,20 @@ public sealed class NetworkSdkCompositionTests
                 options.ConnectionId = "room-primary";
                 options.Role = "room";
                 options.CatalogId = "room";
+                options.AdditionalCatalogIds = additionalCatalogs;
                 options.MaximumPayloadPreviewBytes = 1;
             })
             .Build();
 
         client.Open("gateway.example", 7100);
+        additionalCatalogs[0] = "changed";
         client.SendPacket(77, new ArraySegment<byte>(new byte[] { 4, 5 }));
 
         var traffic = Assert.Single(observer.Events);
         Assert.Equal("room-primary", traffic.ConnectionId);
         Assert.Equal("room", traffic.Role);
         Assert.Equal("room", traffic.CatalogId);
+        Assert.Equal("system", Assert.Single(traffic.Connection.AdditionalCatalogIds));
         Assert.Equal(77u, traffic.OpCode);
         Assert.Equal(new byte[] { 4 }, traffic.PayloadPreview.ToArray());
     }

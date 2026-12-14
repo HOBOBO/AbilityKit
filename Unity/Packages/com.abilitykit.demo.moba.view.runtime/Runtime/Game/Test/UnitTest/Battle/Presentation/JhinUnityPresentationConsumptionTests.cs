@@ -599,7 +599,7 @@ namespace AbilityKit.Game.Tests
                         if (impacts.Count == 0 && data.Length > 0) originalImpactPackets.Add(packet);
                         impacts.AddRange(data);
                     }
-                    sink.OnPresentationCueSnapshot(packet, data);
+                    sink.ApplyPresentationCues(data, packet.Frame.Value);
                 }
             }
 

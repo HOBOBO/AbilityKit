@@ -34,13 +34,16 @@ namespace ET.AbilityKit.Demo.ET.App
             try
             {
                 var options = DemoRunOptions.Parse(args);
+                var smokeCase = options.Smoke || options.ValidateConfigOnly
+                    ? EtBattleSmokeCase.Load(options.SmokeCasePath)
+                    : null;
                 if (options.ValidateConfigOnly)
                 {
-                    return RunConfigValidation();
+                    return RunConfigValidation(smokeCase!);
                 }
 
-                var launchOptions = options.Smoke
-                    ? ETDemoProcessLaunchOptions.CreateLocalSmokeDefaults()
+                var launchOptions = smokeCase != null
+                    ? new ETDemoProcessLaunchOptions { AutoLogin = true, AutoEnterBattle = true, ScenarioConfig = smokeCase.Scenario }
                     : ETDemoProcessLaunchOptions.CreateLocalScenarioDefaults();
 
                 DemoEntry.Init(launchOptions);
@@ -56,7 +59,7 @@ namespace ET.AbilityKit.Demo.ET.App
                     return RunInteractive();
                 }
 
-                var exitCode = RunSmoke(options);
+                var exitCode = RunSmoke(options, smokeCase!);
                 if (options.SmokeForceExit)
                 {
                     Environment.Exit(exitCode);
@@ -83,17 +86,16 @@ namespace ET.AbilityKit.Demo.ET.App
             }
         }
 
-        private static int RunConfigValidation()
+        private static int RunConfigValidation(EtBattleSmokeCase smokeCase)
         {
-            var result = EtConfigSmokeValidator.Validate();
+            var result = new EtConfigSmokeValidator(smokeCase.Scenario).Validate();
             Console.WriteLine(result.Format());
             Console.WriteLine(result.Passed ? "=== ET Config Validation Passed ===" : "=== ET Config Validation Failed ===");
             return result.Passed ? 0 : 4;
         }
 
-        private static int RunSmoke(DemoRunOptions options)
+        private static int RunSmoke(DemoRunOptions options, EtBattleSmokeCase smokeCase)
         {
-            var smokeCase = EtBattleSmokeCase.Load(options.SmokeCasePath);
             Console.WriteLine($"SmokeCase: {smokeCase.Name}");
             var probe = new EtBattleSmokeProbe(smokeCase);
             var stopwatch = Stopwatch.StartNew();
@@ -108,10 +110,14 @@ namespace ET.AbilityKit.Demo.ET.App
 
                 if (probe.IsHealthy(options))
                 {
-                    DrainEt(options.SmokeDrainFrames, options.SleepMilliseconds);
-                    Console.WriteLine(probe.FormatResult(elapsedFrames, stopwatch.ElapsedMilliseconds, options));
-                    Console.WriteLine("=== ET Battle Smoke Passed ===");
-                    return 0;
+                    DrainEt(options.SmokeDrainFrames, options.SleepMilliseconds, probe);
+                    if (probe.IsHealthy(options))
+                    {
+                        Console.WriteLine(probe.FormatResult(elapsedFrames, stopwatch.ElapsedMilliseconds, options));
+                        Console.WriteLine("=== ET Battle Smoke Passed ===");
+                        return 0;
+                    }
+                    break;
                 }
 
                 if (options.SmokeTimeoutMilliseconds > 0 && stopwatch.ElapsedMilliseconds >= options.SmokeTimeoutMilliseconds)
@@ -127,11 +133,12 @@ namespace ET.AbilityKit.Demo.ET.App
             return 2;
         }
 
-        private static void DrainEt(int frames, int sleepMilliseconds)
+        private static void DrainEt(int frames, int sleepMilliseconds, EtBattleSmokeProbe probe)
         {
             for (int i = 0; i < frames; i++)
             {
                 TickEt();
+                probe.Sample();
                 if (sleepMilliseconds > 0)
                 {
                     Thread.Sleep(sleepMilliseconds);
@@ -242,18 +249,20 @@ namespace ET.AbilityKit.Demo.ET.App
 
         private sealed class EtConfigSmokeValidator
         {
-            private const int SmokeHeroId = 1001;
-            private const int SmokeAttributeTemplateId = 1001;
-            private const int SmokeBasicAttackSkillId = 10010101;
-            private static readonly int[] SmokeActiveSkillIds = { 10010101, 10010201, 10010301 };
-            private const int SmokeTriggerId = 10001;
-            private const string SmokeTriggerPath = "ability/triggers/skills/trigger_10001.json";
+            private readonly ETLocalMobaScenarioConfig _scenario;
+            private int SmokeHeroId => _scenario.HeroId;
+            private int SmokeAttributeTemplateId => _scenario.AttributeTemplateId;
+            private int SmokeBasicAttackSkillId => _scenario.BasicAttackSkillId;
+            private int[] SmokeActiveSkillIds => _scenario.SkillIds;
+            private const string TriggerPlansPath = "luban/ability/ability_trigger_plans.json";
 
-            public static ConfigValidationResult Validate()
+            public EtConfigSmokeValidator(ETLocalMobaScenarioConfig scenario) => _scenario = scenario;
+
+            public ConfigValidationResult Validate()
             {
                 var result = new ConfigValidationResult();
-                var configRoot = ResolveConfigRoot();
-                result.ConfigRoot = configRoot ?? string.Empty;
+                var configRoot = Path.Combine(AppContext.BaseDirectory, "Configs");
+                result.ConfigRoot = configRoot;
 
                 if (string.IsNullOrEmpty(configRoot) || !Directory.Exists(configRoot))
                 {
@@ -261,11 +270,12 @@ namespace ET.AbilityKit.Demo.ET.App
                     return result;
                 }
 
-                using var characters = LoadJson(result, configRoot, "moba/characters.json", expectArray: true);
-                using var attributes = LoadJson(result, configRoot, "moba/attribute_templates.json", expectArray: true);
-                using var skills = LoadJson(result, configRoot, "moba/skills.json", expectArray: true);
-                using var trigger = LoadJson(result, configRoot, SmokeTriggerPath, expectArray: false);
-                LoadJson(result, configRoot, "moba/gameplays.json", expectArray: true)?.Dispose();
+                using var characters = LoadJson(result, configRoot, "luban/moba/characters.json", expectArray: true);
+                using var attributes = LoadJson(result, configRoot, "luban/moba/attribute_templates.json", expectArray: true);
+                using var skills = LoadJson(result, configRoot, "luban/moba/skills.json", expectArray: true);
+                using var flows = LoadJson(result, configRoot, "moba/skill_flows.json", expectArray: true);
+                using var triggerPlans = LoadJson(result, configRoot, TriggerPlansPath, expectArray: false);
+                LoadJson(result, configRoot, "luban/moba/gameplays.json", expectArray: true)?.Dispose();
 
                 if (characters != null)
                 {
@@ -277,20 +287,20 @@ namespace ET.AbilityKit.Demo.ET.App
                     ValidateAttributeTemplate(result, attributes.RootElement);
                 }
 
-                if (skills != null)
+                if (skills != null && flows != null)
                 {
-                    ValidateSkills(result, skills.RootElement);
+                    ValidateSkills(result, skills.RootElement, flows.RootElement);
                 }
 
-                if (trigger != null)
+                if (triggerPlans != null)
                 {
-                    ValidateTrigger(result, trigger.RootElement);
+                    ValidateTriggerPlans(result, triggerPlans.RootElement);
                 }
 
                 return result;
             }
 
-            private static void ValidateCharacter(ConfigValidationResult result, JsonElement root)
+            private void ValidateCharacter(ConfigValidationResult result, JsonElement root)
             {
                 if (!TryFindById(root, SmokeHeroId, out var hero))
                 {
@@ -311,7 +321,7 @@ namespace ET.AbilityKit.Demo.ET.App
                 result.CheckedItems++;
             }
 
-            private static void ValidateAttributeTemplate(ConfigValidationResult result, JsonElement root)
+            private void ValidateAttributeTemplate(ConfigValidationResult result, JsonElement root)
             {
                 if (!TryFindById(root, SmokeAttributeTemplateId, out var template))
                 {
@@ -334,10 +344,15 @@ namespace ET.AbilityKit.Demo.ET.App
                     result.AddError($"AttributeActiveSkillsMismatch: template {SmokeAttributeTemplateId} must include {string.Join(",", SmokeActiveSkillIds)}.");
                 }
 
+                if (ReadInt(template, "BasicAttackSkillId") != SmokeBasicAttackSkillId)
+                {
+                    result.AddError($"BasicAttackMismatch: template {SmokeAttributeTemplateId} must use skill {SmokeBasicAttackSkillId}.");
+                }
+
                 result.CheckedItems++;
             }
 
-            private static void ValidateSkills(ConfigValidationResult result, JsonElement root)
+            private void ValidateSkills(ConfigValidationResult result, JsonElement root, JsonElement flows)
             {
                 foreach (var skillId in SmokeActiveSkillIds)
                 {
@@ -347,9 +362,10 @@ namespace ET.AbilityKit.Demo.ET.App
                         continue;
                     }
 
-                    if (ReadInt(skill, "CastFlowId") <= 0)
+                    var flowId = ReadInt(skill, "CastFlowId");
+                    if (flowId <= 0 || !TryFindById(flows, flowId, out _))
                     {
-                        result.AddError($"InvalidSkillCastFlow: skill {skillId} must define a positive CastFlowId.");
+                        result.AddError($"MissingSkillCastFlow: flow {flowId} for skill {skillId} is not published.");
                     }
 
                     if (ReadInt(skill, "CooldownMs") < 0)
@@ -366,34 +382,27 @@ namespace ET.AbilityKit.Demo.ET.App
                 }
             }
 
-            private static void ValidateTrigger(ConfigValidationResult result, JsonElement root)
+            private void ValidateTriggerPlans(ConfigValidationResult result, JsonElement root)
             {
-                if (ReadInt(root, "id") != SmokeTriggerId)
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("Triggers", out var triggers) || triggers.ValueKind != JsonValueKind.Array)
                 {
-                    result.AddError($"TriggerIdMismatch: {SmokeTriggerPath} must define id {SmokeTriggerId}.");
+                    result.AddError($"InvalidTriggerPlans: {TriggerPlansPath} must contain a Triggers array.");
+                    return;
                 }
 
-                if (!ReadBool(root, "enabled"))
+                var triggerIds = new HashSet<int>();
+                foreach (var trigger in triggers.EnumerateArray())
                 {
-                    result.AddError($"TriggerDisabled: trigger {SmokeTriggerId} must be enabled.");
+                    triggerIds.Add(ReadInt(trigger, "TriggerId"));
                 }
 
-                var hasDamageAction = false;
-                if (root.TryGetProperty("actions", out var actions) && actions.ValueKind == JsonValueKind.Array)
+                foreach (var skillId in SmokeActiveSkillIds)
                 {
-                    foreach (var action in actions.EnumerateArray())
+                    if (!triggerIds.Contains(skillId))
                     {
-                        if (ReadString(action, "type") == "give_damage" && ReadFloat(action, "damage_value") > 0f)
-                        {
-                            hasDamageAction = true;
-                            break;
-                        }
+                        result.AddError($"MissingTriggerPlan: plan {skillId} is not published in {TriggerPlansPath}.");
                     }
-                }
-
-                if (!hasDamageAction)
-                {
-                    result.AddError($"MissingDamageAction: trigger {SmokeTriggerId} must contain a positive give_damage action.");
                 }
 
                 result.CheckedItems++;
@@ -425,34 +434,6 @@ namespace ET.AbilityKit.Demo.ET.App
                     result.AddError($"InvalidJson: {relativePath}: {ex.Message}");
                     return null;
                 }
-            }
-
-            private static string? ResolveConfigRoot()
-            {
-                var candidates = new List<string>
-                {
-                    Path.Combine(AppContext.BaseDirectory, "Configs"),
-                    Path.Combine(Environment.CurrentDirectory, "src", "AbilityKit.Demo.ET.App", "Configs"),
-                    Path.Combine(Environment.CurrentDirectory, "Configs")
-                };
-
-                var current = new DirectoryInfo(AppContext.BaseDirectory);
-                while (current != null)
-                {
-                    candidates.Add(Path.Combine(current.FullName, "src", "AbilityKit.Demo.ET.App", "Configs"));
-                    candidates.Add(Path.Combine(current.FullName, "Configs"));
-                    current = current.Parent;
-                }
-
-                foreach (var candidate in candidates)
-                {
-                    if (!string.IsNullOrEmpty(candidate) && Directory.Exists(candidate))
-                    {
-                        return candidate;
-                    }
-                }
-
-                return null;
             }
 
             private static bool TryFindById(JsonElement array, int id, out JsonElement item)
@@ -502,7 +483,7 @@ namespace ET.AbilityKit.Demo.ET.App
 
             private static int ReadInt(JsonElement element, string propertyName)
             {
-                return element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var intValue)
+                return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var intValue)
                     ? intValue
                     : 0;
             }
@@ -514,17 +495,6 @@ namespace ET.AbilityKit.Demo.ET.App
                     : 0f;
             }
 
-            private static bool ReadBool(JsonElement element, string propertyName)
-            {
-                return element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.True;
-            }
-
-            private static string ReadString(JsonElement element, string propertyName)
-            {
-                return element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
-                    ? value.GetString() ?? string.Empty
-                    : string.Empty;
-            }
         }
 
         private sealed class ConfigValidationResult
@@ -554,19 +524,15 @@ namespace ET.AbilityKit.Demo.ET.App
         private sealed class EtBattleSmokeCase
         {
             public string Name { get; set; } = "skill-damage-basic";
-            public bool DisableBuiltinSkillTest { get; set; }
-            public List<EtBattleSmokeInputCase> Inputs { get; set; } = new List<EtBattleSmokeInputCase>
-            {
-                new EtBattleSmokeInputCase { Type = "move", FrameOffset = 1, MoveX = 1f, MoveZ = 0f },
-                new EtBattleSmokeInputCase { Type = "skill", FrameOffset = 1, SkillSlot = 1, Target = "current-target" }
-            };
+            public ETLocalMobaScenarioConfig Scenario { get; set; } = new ETLocalMobaScenarioConfig();
+            public List<EtBattleSmokeInputCase> Inputs { get; set; } = new List<EtBattleSmokeInputCase>();
             public EtBattleSmokeExpectedCase Expected { get; set; } = new EtBattleSmokeExpectedCase();
 
             public static EtBattleSmokeCase Load(string path)
             {
                 if (string.IsNullOrWhiteSpace(path))
                 {
-                    return new EtBattleSmokeCase();
+                    path = Path.Combine(AppContext.BaseDirectory, "SmokeCases", "damage.json");
                 }
 
                 if (!File.Exists(path))
@@ -575,10 +541,13 @@ namespace ET.AbilityKit.Demo.ET.App
                 }
 
                 var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                var smokeCase = JsonSerializer.Deserialize<EtBattleSmokeCase>(File.ReadAllText(path), options) ?? new EtBattleSmokeCase();
+                var smokeCase = JsonSerializer.Deserialize<EtBattleSmokeCase>(File.ReadAllText(path), options)
+                    ?? throw new InvalidDataException($"Empty smoke case: {path}");
                 smokeCase.Name = string.IsNullOrWhiteSpace(smokeCase.Name) ? Path.GetFileNameWithoutExtension(path) : smokeCase.Name;
-                smokeCase.Inputs ??= new List<EtBattleSmokeInputCase>();
-                smokeCase.Expected ??= new EtBattleSmokeExpectedCase();
+                if (smokeCase.Scenario?.SkillIds is not { Length: > 0 } || smokeCase.Inputs is not { Count: > 0 } || smokeCase.Expected == null)
+                    throw new InvalidDataException($"Smoke case requires a scenario, inputs and expectations: {path}");
+
+                smokeCase.Scenario.AutomationOptions = ETBattleAutomationOptions.CreateDisabled();
                 return smokeCase;
             }
         }
@@ -604,9 +573,11 @@ namespace ET.AbilityKit.Demo.ET.App
             public bool RequireActorSpawnCoverage { get; set; } = true;
             public bool RequireEventSnapshot { get; set; } = true;
             public int MinEventSnapshots { get; set; } = 1;
-            public int MaxEventSnapshots { get; set; }
             public int MinActorSpawns { get; set; } = 2;
-            public float ExpectedTargetHpAtMost { get; set; } = 150f;
+            public float MinTargetHpLost { get; set; }
+            public int ExpectedDamageSkillId { get; set; }
+            public int ExpectedDamageHits { get; set; }
+            public int ExpectedProjectileTemplateId { get; set; }
             public bool RequireTargetAttributeGroup { get; set; } = true;
             public bool RequireTargetResourceContainer { get; set; } = true;
             public bool RequireTargetSkillLoadout { get; set; } = true;
@@ -615,8 +586,8 @@ namespace ET.AbilityKit.Demo.ET.App
             public int ExpectedCooldownSkillSlot { get; set; } = 1;
             public long MinLocalSkillCooldownRemainingMs { get; set; } = 1L;
             public bool RequireLocalManaConsumed { get; set; }
-            public float MinLocalManaSpent { get; set; } = 1f;
-            public float MaxLocalManaAfter { get; set; }
+            public float ExpectedManaSpent { get; set; }
+            public float ManaSampleTolerance { get; set; } = 0.01f;
         }
 
         private sealed class EtBattleSmokeProbe
@@ -631,7 +602,15 @@ namespace ET.AbilityKit.Demo.ET.App
             private readonly HashSet<int> _spawnedActorIds = new HashSet<int>();
 
             private bool _inputsSubmitted;
-            private bool _builtinSkillTestDisabled;
+            private int _cooldownRetryFrame;
+            private long _localCooldownEndBeforeRetry;
+            private bool _localCooldownRestarted;
+            private int _matchingDamageHits;
+            private int _projectileActorId;
+            private int _matchingProjectileSpawns;
+            private int _matchingProjectileHits;
+            private bool _worldFrameMismatch;
+            private float _previousLocalMana;
             private float _targetX;
             private float _targetZ;
             private FrameSnapshotDispatcher? _subscribedDispatcher;
@@ -646,7 +625,7 @@ namespace ET.AbilityKit.Demo.ET.App
 
             public EtBattleSmokeProbe(EtBattleSmokeCase smokeCase)
             {
-                _smokeCase = smokeCase ?? new EtBattleSmokeCase();
+                _smokeCase = smokeCase;
             }
 
             public bool HasProcessScene { get; private set; }
@@ -687,6 +666,7 @@ namespace ET.AbilityKit.Demo.ET.App
             public float LocalInitialMana { get; private set; }
             public float LocalMinMana { get; private set; }
             public float LocalMaxManaSpent { get; private set; }
+            public int LocalManaDebitCount { get; private set; }
             public int LocalActorId { get; private set; }
             public int LocalTeamId { get; private set; }
             public int TargetActorId { get; private set; }
@@ -716,7 +696,6 @@ namespace ET.AbilityKit.Demo.ET.App
 
                 var battle = battleScene?.GetComponent<ETBattleComponent>();
                 HasBattleComponent = battle != null;
-                DisableBuiltinSkillTestIfRequested(battleScene);
 
                 if (battle == null || battle.BattleHost == null)
                 {
@@ -724,9 +703,15 @@ namespace ET.AbilityKit.Demo.ET.App
                 }
     
                 var driver = battle.BattleHost;
-                HasStartedRuntime |= driver.RuntimeGameStarted;
+                HasStartedRuntime |= driver.World != null;
                 HasStartedBattle |= battle.State == BattleState.InProgress && driver.IsRunning;
                 MaxBattleFrame = Math.Max(MaxBattleFrame, driver.CurrentFrame);
+                if (driver.CurrentFrame > 0 &&
+                    (!driver.TryResolve<global::AbilityKit.Ability.FrameSync.IFrameTime>(out var time) ||
+                     time == null || time.Frame.Value != driver.CurrentFrame || time.DeltaTime <= 0f))
+                {
+                    _worldFrameMismatch = true;
+                }
                 SubscribeDriverSnapshots(driver);
                 SampleCachedDriverSnapshots(driver);
 
@@ -771,34 +756,20 @@ namespace ET.AbilityKit.Demo.ET.App
                        (!expected.RequireActorSpawnSnapshot || HasDecodedActorSpawnSnapshot) &&
                        (!expected.RequireEventSnapshot || HasDecodedEventSnapshot) &&
                        DecodedEventSnapshotCount >= expected.MinEventSnapshots &&
-                       (expected.MaxEventSnapshots <= 0 || DecodedEventSnapshotCount <= expected.MaxEventSnapshots) &&
                        DecodedActorSpawnSnapshotCount >= expected.MinActorSpawns &&
                        (!expected.RequireActorSpawnCoverage || (SpawnLocalActorId == LocalActorId && SpawnTargetActorId == TargetActorId)) &&
-                       (expected.ExpectedTargetHpAtMost <= 0f || (TargetMinHp >= 0f && TargetMinHp <= expected.ExpectedTargetHpAtMost)) &&
+                       (expected.MinTargetHpLost <= 0f || TargetInitialHp - TargetMinHp >= expected.MinTargetHpLost) &&
+                       (expected.ExpectedDamageSkillId <= 0 || _matchingDamageHits == expected.ExpectedDamageHits) &&
+                       (expected.ExpectedProjectileTemplateId <= 0 || (_matchingProjectileSpawns == 1 && _matchingProjectileHits == 1)) &&
                        (!expected.RequireTargetAttributeGroup || TargetHasAttributeGroup) &&
                        (!expected.RequireTargetResourceContainer || TargetHasResourceContainer) &&
                        (!expected.RequireTargetSkillLoadout || TargetHasSkillLoadout) &&
                        TargetActiveSkillCount >= expected.MinTargetActiveSkillCount &&
-                       (!expected.RequireLocalSkillCooldown || (HasLocalSkillCooldown && MaxLocalSkillCooldownRemainingMs >= expected.MinLocalSkillCooldownRemainingMs)) &&
-                       (!expected.RequireLocalManaConsumed || (HasLocalManaResource && LocalMaxManaSpent >= expected.MinLocalManaSpent && (expected.MaxLocalManaAfter <= 0f || LocalMinMana <= expected.MaxLocalManaAfter))) &&
+                       (!expected.RequireLocalSkillCooldown || (HasLocalSkillCooldown && !_localCooldownRestarted && MaxLocalSkillCooldownRemainingMs >= expected.MinLocalSkillCooldownRemainingMs)) &&
+                       (!expected.RequireLocalManaConsumed || (LocalManaDebitCount == 1 && MathF.Abs(LocalMaxManaSpent - expected.ExpectedManaSpent) <= expected.ManaSampleTolerance)) &&
+                       PendingInputFrames == "empty" &&
+                       !_worldFrameMismatch &&
                        MaxBattleFrame >= Math.Max(options.SmokeMinBattleFrames, InputTargetFrame + 1);
-            }
-
-            private void DisableBuiltinSkillTestIfRequested(global::ET.Scene? battleScene)
-            {
-                if (!_smokeCase.DisableBuiltinSkillTest || _builtinSkillTestDisabled || battleScene == null)
-                {
-                    return;
-                }
-
-                var skillTest = battleScene.GetComponent<ETBattleSkillTestComponent>();
-                if (skillTest == null)
-                {
-                    return;
-                }
-
-                skillTest.IsEnabled = false;
-                _builtinSkillTestDisabled = true;
             }
 
             private void TrySubmitProtocolInputs(global::ET.Scene battleScene, ETBattleComponent battle, ETMobaBattleDriver driver)
@@ -821,6 +792,7 @@ namespace ET.AbilityKit.Demo.ET.App
                 }
 
                 InputTargetFrame = driver.CurrentFrame + 1;
+                int firstCooldownSkillFrame = 0;
                 foreach (var command in _smokeCase.Inputs)
                 {
                     var targetFrame = driver.CurrentFrame + Math.Max(1, command.FrameOffset);
@@ -834,6 +806,13 @@ namespace ET.AbilityKit.Demo.ET.App
                         var targetActorId = string.Equals(command.Target, "current-target", StringComparison.OrdinalIgnoreCase) ? TargetActorId : 0;
                         input.AddSkillCommand(targetFrame, playerId, Math.Max(1, command.SkillSlot), _targetX, _targetZ, targetActorId);
                         HasSkillInputSubmitted = true;
+                        if (command.SkillSlot == _smokeCase.Expected.ExpectedCooldownSkillSlot)
+                        {
+                            if (firstCooldownSkillFrame == 0)
+                                firstCooldownSkillFrame = targetFrame;
+                            else if (_cooldownRetryFrame == 0)
+                                _cooldownRetryFrame = targetFrame;
+                        }
                     }
 
                     InputTargetFrame = Math.Max(InputTargetFrame, targetFrame);
@@ -998,12 +977,35 @@ namespace ET.AbilityKit.Demo.ET.App
             {
                 RecordDispatchedSnapshot(frameIndex);
                 RecordDispatchedEventSnapshot(data?.Length ?? 0);
+                if (data == null) return;
+                foreach (var hit in data)
+                {
+                    if (hit.Kind == global::AbilityKit.Demo.Moba.Share.DamageEventKind.Damage && hit.Value > 0 && hit.AttackerId == LocalActorId &&
+                        hit.TargetId == TargetActorId && hit.ReasonParam == _smokeCase.Expected.ExpectedDamageSkillId)
+                        _matchingDamageHits++;
+                }
             }
 
             private void OnProjectileEventSnapshot(int frameIndex, ProjectileEventData[] data)
             {
                 RecordDispatchedSnapshot(frameIndex);
                 RecordDispatchedEventSnapshot(data?.Length ?? 0);
+                var templateId = _smokeCase.Expected.ExpectedProjectileTemplateId;
+                if (templateId <= 0 || data == null) return;
+                foreach (var item in data)
+                {
+                    if (item.TemplateId != templateId || item.ProjectileActorId <= 0 || item.OwnerActorId != LocalActorId)
+                        continue;
+                    if (item.Kind == ProjectilePresentationEventKind.Spawn)
+                    {
+                        _matchingProjectileSpawns++;
+                        _projectileActorId = item.ProjectileActorId;
+                    }
+                    else if (item.Kind == ProjectilePresentationEventKind.Hit && item.ProjectileActorId == _projectileActorId)
+                    {
+                        _matchingProjectileHits++;
+                    }
+                }
             }
 
             private void OnAreaEventSnapshot(int frameIndex, AreaEventData[] data)
@@ -1173,21 +1175,21 @@ namespace ET.AbilityKit.Demo.ET.App
                 }
 
                 var runtime = skills[idx];
-                if (runtime == null || runtime.CooldownEndTimeMs <= 0L)
+                if (runtime == null || !driver.TryResolve<global::AbilityKit.Ability.FrameSync.IFrameTime>(out var time) || time == null)
                 {
                     return;
                 }
 
-                var currentTimeMs = 0L;
-                try
+                var currentTimeMs = (long)MathF.Round(time.Time * 1000f);
+                if (_cooldownRetryFrame > 0)
                 {
-                    currentTimeMs = driver.TryResolve<global::AbilityKit.Ability.FrameSync.IFrameTime>(out var time) && time != null
-                        ? (long)MathF.Round(time.Time * 1000f)
-                        : 0L;
-                }
-                catch
-                {
-                    currentTimeMs = 0L;
+                    if (driver.CurrentFrame < _cooldownRetryFrame)
+                        _localCooldownEndBeforeRetry = runtime.CooldownEndTimeMs;
+                    else if (driver.CurrentFrame == _cooldownRetryFrame)
+                        _localCooldownRestarted |= _localCooldownEndBeforeRetry <= currentTimeMs ||
+                                                   runtime.CooldownEndTimeMs != _localCooldownEndBeforeRetry;
+                    else if (runtime.CooldownEndTimeMs > currentTimeMs)
+                        _localCooldownRestarted |= runtime.CooldownEndTimeMs != _localCooldownEndBeforeRetry;
                 }
 
                 var remainingMs = runtime.CooldownEndTimeMs - currentTimeMs;
@@ -1225,17 +1227,24 @@ namespace ET.AbilityKit.Demo.ET.App
                     return;
                 }
 
-                var mana = manaState.Current;
+                var mana = (float)manaState.Current;
                 if (!HasLocalManaResource)
                 {
                     HasLocalManaResource = true;
-                    LocalInitialMana = (float)mana;
-                    LocalMinMana = (float)mana;
+                    LocalInitialMana = mana;
+                    LocalMinMana = mana;
+                    _previousLocalMana = mana;
                     return;
                 }
 
-                LocalMinMana = Math.Min(LocalMinMana, (float)mana);
-                LocalMaxManaSpent = Math.Max(LocalMaxManaSpent, LocalInitialMana - LocalMinMana);
+                var debit = _previousLocalMana - mana;
+                _previousLocalMana = mana;
+                LocalMinMana = Math.Min(LocalMinMana, mana);
+                if (debit > 0.01f)
+                {
+                    LocalManaDebitCount++;
+                    LocalMaxManaSpent = Math.Max(LocalMaxManaSpent, debit);
+                }
             }
 
             public string FormatResult(int elapsedFrames, long elapsedMilliseconds, DemoRunOptions options)
@@ -1270,6 +1279,8 @@ namespace ET.AbilityKit.Demo.ET.App
                        $"MaxStateHashFrame={MaxStateHashFrame}, " +
                        $"LastStateHash={LastStateHash}, " +
                        $"DecodedEventSnapshotCount={DecodedEventSnapshotCount}, " +
+                       $"MatchingDamageHits={_matchingDamageHits}, CooldownRestarted={_localCooldownRestarted}, " +
+                       $"ProjectileSpawns={_matchingProjectileSpawns}, ProjectileHits={_matchingProjectileHits}, WorldFrameMismatch={_worldFrameMismatch}, " +
                        $"DecodedActorSpawnSnapshotCount={DecodedActorSpawnSnapshotCount}, " +
                        $"SpawnLocalActorId={SpawnLocalActorId}, " +
                        $"SpawnTargetActorId={SpawnTargetActorId}, " +
@@ -1283,7 +1294,7 @@ namespace ET.AbilityKit.Demo.ET.App
                        $"HasLocalManaResource={HasLocalManaResource}, " +
                        $"LocalInitialMana={LocalInitialMana:F1}, " +
                        $"LocalMinMana={LocalMinMana:F1}, " +
-                       $"LocalMaxManaSpent={LocalMaxManaSpent:F1}, " +
+                       $"LocalMaxManaSpent={LocalMaxManaSpent:F3}, LocalManaDebitCount={LocalManaDebitCount}, " +
                        $"PendingInputFrames={PendingInputFrames}, " +
                        $"TargetInitialHp={TargetInitialHp:F1}, " +
                        $"TargetMinHp={TargetMinHp:F1}, " +
@@ -1296,10 +1307,10 @@ namespace ET.AbilityKit.Demo.ET.App
                        $"TargetActorId={TargetActorId}, " +
                        $"TargetTeamId={TargetTeamId}, " +
                        $"RuntimeStatus={RuntimeStatus}, " +
-                       $"DeterminismSignature={CreateDeterminismSignature(elapsedFrames)}";
+                       $"DeterminismSignature={CreateDeterminismSignature()}";
             }
 
-            private string CreateDeterminismSignature(int elapsedFrames)
+            private string CreateDeterminismSignature()
             {
                 return $"Case={_smokeCase.Name};" +
                        $"BattleFrame={MaxBattleFrame};" +
@@ -1310,6 +1321,8 @@ namespace ET.AbilityKit.Demo.ET.App
                        $"StateHashFrame={MaxStateHashFrame};" +
                        $"StateHash={LastStateHash};" +
                        $"Events={DecodedEventSnapshotCount};" +
+                       $"DamageHits={_matchingDamageHits};" +
+                       $"ProjectileSpawns={_matchingProjectileSpawns};ProjectileHits={_matchingProjectileHits};" +
                        $"ActorSpawns={DecodedActorSpawnSnapshotCount};" +
                        $"SpawnLocalActor={SpawnLocalActorId};" +
                        $"SpawnTargetActor={SpawnTargetActorId};" +
@@ -1317,10 +1330,10 @@ namespace ET.AbilityKit.Demo.ET.App
                        $"CooldownSkill={LocalCooldownSkillId};" +
                        $"CooldownRemainingMs={MaxLocalSkillCooldownRemainingMs};" +
                        $"LocalManaSpent={LocalMaxManaSpent:0.###};" +
+                       $"ManaDebits={LocalManaDebitCount};" +
                        $"PendingInputs={PendingInputFrames};" +
                        $"LocalActor={LocalActorId};" +
-                       $"TargetActor={TargetActorId};" +
-                       $"ElapsedFrames={elapsedFrames}";
+                       $"TargetActor={TargetActorId}";
             }
 
             private static global::ET.Scene GetRootScene()

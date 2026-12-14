@@ -7,6 +7,7 @@ revision: 1
 defaultCodec: custom-binary
 messages:
   - id: catalog-advertisement.request
+    displayName: 交换协议目录声明 · 请求
     opCode: 1
     direction: c2s
     kind: request
@@ -15,6 +16,7 @@ messages:
     response: catalog-advertisement.response
     maximumPayloadBytes: 1048576
   - id: catalog-advertisement.response
+    displayName: 交换协议目录声明 · 响应
     opCode: 1
     direction: s2c
     kind: response

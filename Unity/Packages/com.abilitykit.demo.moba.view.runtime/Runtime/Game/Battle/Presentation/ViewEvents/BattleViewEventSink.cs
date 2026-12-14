@@ -153,10 +153,13 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             if (_usesConfirmedStateSyncDamage) _damageEvents.HandleConfirmed(in damage);
         }
 
-        public void OnPresentationCueSnapshot(ISnapshotEnvelope packet, PresentationCueData[] entries)
+        /// <summary>
+        /// 应用 Cue 批次，先同步表现侧的回滚代际，再进行去重与对账。
+        /// </summary>
+        public void ApplyPresentationCues(PresentationCueData[] entries, int snapshotFrame)
         {
             ObserveProjectileRollbackGeneration();
-            _presentationCues.HandleSnapshot(entries, _projectileEvents, packet is FramePacket frame ? frame.Frame.Value : 0);
+            _presentationCues.HandleSnapshot(entries, _projectileEvents, snapshotFrame);
         }
 
         /// <summary>

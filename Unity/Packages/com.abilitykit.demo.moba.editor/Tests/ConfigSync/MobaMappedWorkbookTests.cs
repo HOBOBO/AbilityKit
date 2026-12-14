@@ -98,7 +98,7 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
 
             var table = tables.Single(definition => definition.Id == "buff_hud_templates");
             var buffs = new MobaMappedWorkbook(root, table);
-            Assert.That(Path.GetFileName(buffs.FilePath), Is.EqualTo("J-Buff状态栏表.xlsx"));
+            Assert.That(Path.GetFileName(buffs.FilePath), Is.EqualTo("J-状态效果栏表.xlsx"));
             Assert.That(buffs.SheetName, Is.EqualTo("BuffHud"));
 
             var original = buffs.Rows.First();
@@ -455,7 +455,7 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
             {
                 MobaMappedWorkbook.MappingPath,
                 "LubanConfig/Moba/Production/Datas/__tables__.xlsx",
-                "LubanConfig/Moba/Production/Datas/J-Buff状态栏表.xlsx",
+                "LubanConfig/Moba/Production/Datas/J-状态效果栏表.xlsx",
                 "LubanConfig/Moba/Production/Datas/J-标签状态表现表.xlsx"
             })
             {

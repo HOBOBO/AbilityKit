@@ -63,7 +63,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 `tools/annotate_workbooks.py` 会维护工作簿注释，不属于只读预检；影响分析工具先看 `tools/modifier_impact_report.py --help`，按实际输出参数把运行报告放在 `local/Logs/`。不要把写入型维护工具与测试一起无差别执行。
 
-技能按钮旁的本地角色 Buff 状态由 `Production/Datas/J-Buff状态栏表.xlsx` 配置。`IconResource` 填 Unity `Resources` 下的 Sprite 路径（不含扩展名）；留空时沿用 `ShortName`/`Name` 文字样式。`ShowCountdown` 在图标样式下显示剩余时长环，在文字样式下显示秒数。显示依赖 Buff 生命周期 Cue，因此 Buff 行应绑定已有的表现模板；只需 HUD 时可用 `Buff HUD status (no world VFX)` 模板，无需接入 3D 特效。技能按钮的冷却和禁用不影响这条状态栏。
+技能按钮旁的本地角色 Buff 状态由 `Production/Datas/J-状态效果栏表.xlsx` 配置。`IconResource` 填 Unity `Resources` 下的 Sprite 路径（不含扩展名）；留空时沿用 `ShortName`/`Name` 文字样式。`ShowCountdown` 在图标样式下显示剩余时长环，在文字样式下显示秒数。显示依赖 Buff 生命周期 Cue，因此 Buff 行应绑定已有的表现模板；只需 HUD 时可用 `Buff HUD status (no world VFX)` 模板，无需接入 3D 特效。技能按钮的冷却和禁用不影响这条状态栏。
 
 ## 导出规则扩展
 
@@ -89,7 +89,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 ### 头顶血条与多资源面板
 
-`Production/Datas/moba-overhead-indicators.xlsx` 是唯一配置源：`indicator_definitions` 定义只读来源与有限转换，`overhead_layouts` 定义连续条、分段格和数字的行布局，`actor_overhead_bindings` 将内容绑定到布局。七英雄均有生命/蓝量/护盾；烬额外显示普攻或 R 弹药，安妮显示被动四格，维迦显示成长层数。后三类计数默认仅本地角色可见。护盾继续读取独立 ShieldState，不在工作簿创建第二份护盾状态。
+`Production/Datas/J-头顶指示器表.xlsx` 是唯一配置源：`indicator_definitions` 定义只读来源与有限转换，`overhead_layouts` 定义连续条、分段格和数字的行布局，`actor_overhead_bindings` 将内容绑定到布局。七英雄均有生命/蓝量/护盾；烬额外显示普攻或 R 弹药，安妮显示被动四格，维迦显示成长层数。后三类计数默认仅本地角色可见。护盾继续读取独立 ShieldState，不在工作簿创建第二份护盾状态。
 
 后续适配英雄时，先复用 Resource、ActorCounter、有效 HFSM 参数、BuffStack/BuffPresent 来源，声明明确的上限、缺失策略和整数映射，再配置布局与内容绑定。缺失资源不能视为满值；数字可以不显示上限。分段必须有显式整数映射，共槽两行必须以同一 Buff 的相反存在条件互斥。发布器校验资源、Buff、正式 Trigger Counter 和绑定角色的 HFSM 参数，不支持任意脚本或英雄身份分支。超出现有来源/转换的机制仍需先按 MOBA 治理规范确认。
 
@@ -111,7 +111,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 ### 固定量资源自动回复
 
-`moba-resource-regeneration.xlsx` 的「回复规则」子表发布 `resource_regeneration_rules`：`ResourceType` 显式绑定非 HP 资源，`FlatPerSecondAttribute` 引用每秒固定点数属性；每个资源只能有一条规则。首批唯一规则为 Mana(2) → `MANA_REGEN_PER_SECOND`(24)。回复量仍配置在 `J-角色表.xlsx` 的属性模板，字段为 float `ManaRegenPerSecond` / `ManaRegenPerSecondGrowth`，出生等级按基础值加成长计算。公开资料的每 5 秒回复量应先除以 5，保留小数；旧 `PerSecondManaR` / `PerSecondBloodR` 回复率字段不承担这项固定量语义。
+`J-资源自动回复表.xlsx` 的「回复规则」子表发布 `resource_regeneration_rules`：`ResourceType` 显式绑定非 HP 资源，`FlatPerSecondAttribute` 引用每秒固定点数属性；每个资源只能有一条规则。首批唯一规则为 Mana(2) → `MANA_REGEN_PER_SECOND`(24)。回复量仍配置在 `J-角色表.xlsx` 的属性模板，字段为 float `ManaRegenPerSecond` / `ManaRegenPerSecondGrowth`，出生等级按基础值加成长计算。公开资料的每 5 秒回复量应先除以 5，保留小数；旧 `PerSecondManaR` / `PerSecondBloodR` 回复率字段不承担这项固定量语义。
 
 世界 Execute 阶段在技能决策前执行一次 `min(Max, Current + max(0, EffectiveRate) × DeltaTime)`；动态 Max 读取实时有效属性，无 MaxAttribute 时只使用明确固定上限。死亡、未进入对局、世界暂停或缺资源时不回复，也不补时；移动、施法和引导照常回复。回复通过唯一 ResourceContainer 写入并刷新属性上下文，不走治疗事件。生命回复、百分比回复与脱战延迟不在本批。
 
@@ -169,23 +169,29 @@ PowerShell 包装器的 `-Apply` 与 `-CheckPublished` 互斥；Python 本身未
 
 `Production/luban.conf` 指定 `dataDir: "Datas"`，并通过 `Datas/__tables__.xlsx` 登记生产表；这里是当前唯一生效的 Luban Excel 目录。登记表按逻辑和表现职责分组到下列工作簿，表定义中的 `input` 使用 `子sheet名@工作簿名.xlsx`。中文工作簿名和子 sheet 名只用于编辑定位，英文表名、字段名以及导出的 JSON、`.bytes` 和 C# 类型保持不变。
 
-技能等级参数由 `Production/Datas/moba-skill-level-parameters.xlsx` 逐行维护：`Id` 是行 ID，`SkillId` 和 `Level` 定位技能等级，`ParamIndex` 从 0 连续编号，`ParamName` 在同一技能内固定对应参数序号，`Value` 是该等级的数值。导出前会检查行 ID、复合键、参数序号、命名和等级完整性，并将数据写入临时 `authoring-input` 下 `J-技能表.xlsx` 的旧嵌套 `技能等级` sheet，再按原 Luban DTO 契约生成资源。生产工作簿中的嵌套 sheet 仅保留技能等级元数据（如冷却和消耗）以及导出兼容结构，不再作为技能参数值的编辑入口；无参数技能可不在明细表中出现。
+业务工作簿采用「大写字母-中文表名.xlsx」，沿用 `J-`（战斗业务）、`M-`（模型与动作）、`T-`（特效）的现有分组。改名时同步更新 `__tables__.xlsx` 中的 `input` 与直接读取工作簿的编辑器、导出脚本；Luban 的 `__tables__.xlsx`、`__beans__.xlsx`、`__enums__.xlsx` 注册文件不采用业务命名。
+
+技能等级参数由 `Production/Datas/J-技能等级参数表.xlsx` 逐行维护：`Id` 是行 ID，`SkillId` 和 `Level` 定位技能等级，`ParamIndex` 从 0 连续编号，`ParamName` 在同一技能内固定对应参数序号，`Value` 是该等级的数值。导出前会检查行 ID、复合键、参数序号、命名和等级完整性，并将数据写入临时 `authoring-input` 下 `J-技能表.xlsx` 的旧嵌套 `技能等级` sheet，再按原 Luban DTO 契约生成资源。生产工作簿中的嵌套 sheet 仅保留技能等级元数据（如冷却和消耗）以及导出兼容结构，不再作为技能参数值的编辑入口；无参数技能可不在明细表中出现。
 
 | 工作簿 | 内容 |
 |---|---|
 | `J-角色表.xlsx` | 角色、属性、AI、逻辑状态机 |
 | `M-模型表.xlsx` | 模型资源、角色动画动作 |
+| `M-模型动作表.xlsx` | 模型内稳定动作名、Animator State、素材帧数和帧率；行 ID 为 `ModelId × 100 + 01–99` |
 | `J-技能表.xlsx` | 主动/被动技能、等级、目标查询 |
+| `J-技能等级参数表.xlsx` | 按技能等级配置的参数明细 |
+| `J-英雄等级技能成长参数表.xlsx` | 按英雄等级配置的技能成长参数 |
 | `J-技能表现表.xlsx` | 技能按钮和瞄准表现；主动技能的特效时序仍由 ActionEditor 编辑 |
 | `T-特效表.xlsx` | 特效资源路径与时长、特效表现模板中的挂点、跟随、偏移、缩放和颜色 |
 | `J-效果表.xlsx` | Buff、持续流程、运动、组件、修饰器定义 |
+| `J-状态效果栏表.xlsx` | 本地角色状态效果栏模板 |
 | `J-标签表.xlsx` | 标签定义、规则组/节点、持续模板、结果标志与映射 |
 | `J-投射物表.xlsx` | 投射发射器、投射物、区域、发射器 |
 | `J-召唤物表.xlsx` | 召唤物、召唤属性继承、召唤动作模板 |
 | `J-战斗场景表.xlsx` | 地图、开局、玩法 |
 | `J-资源节点表.xlsx` | 仍需发布的非触发器 Ability 文档节点 |
-| `moba-overhead-indicators.xlsx` | 头顶指示器定义、布局、Actor 内容绑定 |
-| `moba-resource-regeneration.xlsx` | 非 HP 资源到固定量回复属性的显式规则 |
+| `J-头顶指示器表.xlsx` | 头顶指示器定义、布局、Actor 内容绑定 |
+| `J-资源自动回复表.xlsx` | 非 HP 资源到固定量回复属性的显式规则 |
 
 新增表时，在对应工作簿新增子 sheet，并在 `__tables__.xlsx` 登记其 `input`；字段名和输出名仍按现有运行时契约命名。`repartition_workbooks.py` 记录了本次分组迁移，日常编辑无需运行。未登记的旧 `skill_flows.xlsx` 已移到 `Production/Archive/`，仅供迁移留档。
 

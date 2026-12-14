@@ -11,21 +11,11 @@ using ET.AbilityKit.Demo.ET.Share;
 namespace ET.Logic
 {
     /// <summary>
-    /// Builds the MOBA Runtime enter-game spec from ET room/player spawn data.
+    /// Builds the MOBA launch spec from ET room/player spawn data.
     /// </summary>
     public static class ETBattleEnterGameSpecBuilder
     {
-        public static MobaGameStartSpec Build(BattleStartPlan plan, IReadOnlyList<ETPlayerSpawnData> playerSpawnData)
-        {
-            return BuildCanonicalLaunchSpec(plan, playerSpawnData).ToGameStartSpec();
-        }
-
         public static MobaBattleLaunchSpec BuildLaunchSpec(BattleStartPlan plan, IReadOnlyList<ETPlayerSpawnData> playerSpawnData)
-        {
-            return BuildCanonicalLaunchSpec(plan, playerSpawnData);
-        }
-
-        public static MobaBattleLaunchSpec BuildCanonicalLaunchSpec(BattleStartPlan plan, IReadOnlyList<ETPlayerSpawnData> playerSpawnData)
         {
             ValidatePlan(plan);
 

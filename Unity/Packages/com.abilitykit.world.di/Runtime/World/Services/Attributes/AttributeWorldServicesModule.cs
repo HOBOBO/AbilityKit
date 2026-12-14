@@ -4,6 +4,9 @@ using AbilityKit.Ability.World.DI;
 
 namespace AbilityKit.Ability.World.Services.Attributes
 {
+    /// <summary>
+    /// 扫描服务特性并在不替换已有注册的前提下补齐服务；同一实现的契约可转发到同一实现注册。
+    /// </summary>
     public sealed class AttributeWorldServicesModule : IWorldModule
     {
         private readonly bool _scanAllLoadedAssemblies;
@@ -11,6 +14,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
         private readonly Assembly[] _assemblies;
         private readonly string[] _namespacePrefixes;
 
+        /// <summary>
+        /// 以扫描配置和集合摘要标识缓存结果，不保存程序集或前缀数组本身。
+        /// </summary>
         private readonly struct CacheKey : IEquatable<CacheKey>
         {
             public readonly WorldServiceProfile Profile;
@@ -49,6 +55,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
             }
         }
 
+        /// <summary>
+        /// 保存单条已通过配置位及类型筛选的特性声明。
+        /// </summary>
         private readonly struct Registration
         {
             public readonly Type ServiceType;
@@ -68,6 +77,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
         private static readonly System.Collections.Generic.Dictionary<CacheKey, Registration[]> Cache = new System.Collections.Generic.Dictionary<CacheKey, Registration[]>();
         private static readonly object CacheLock = new object();
 
+        /// <summary>
+        /// 清除进程内缓存的扫描结果；不影响已应用的注册或已创建的容器。
+        /// </summary>
         public static void ClearCache()
         {
             lock (CacheLock)
@@ -76,6 +88,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
             }
         }
  
+        /// <summary>
+        /// 使用指定程序集与可选命名空间前缀；保存传入数组引用，扫描时才读取。
+        /// </summary>
         public AttributeWorldServicesModule(WorldServiceProfile profile, Assembly[] assemblies, string[] namespacePrefixes)
         {
             _profile = profile;
@@ -84,6 +99,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
             _scanAllLoadedAssemblies = false;
         }
 
+        /// <summary>
+        /// 按开关选择扫描配置时已加载的程序集，或不扫描；前缀筛选区分大小写。
+        /// </summary>
         public AttributeWorldServicesModule(WorldServiceProfile profile, bool scanAllLoadedAssemblies, string[] namespacePrefixes)
         {
             _profile = profile;
@@ -92,6 +110,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
             _namespacePrefixes = namespacePrefixes;
         }
 
+        /// <summary>
+        /// 读取或生成扫描结果后写入默认注册；同一实现声明了不同生命周期时按契约分别注册。
+        /// </summary>
         public void Configure(WorldContainerBuilder builder)
         {
             if (builder == null) throw new ArgumentNullException(nameof(builder));
@@ -150,9 +171,10 @@ namespace AbilityKit.Ability.World.Services.Attributes
                     continue;
                 }
 
-                // Keep one implementation instance per lifetime and expose every declared
-                // service contract as an alias. This prevents read/write ports from resolving
-                // separate stateful instances within the same World scope.
+                /*
+                 * 同一实现的声明共用一个注册键，避免同一缓存层级的读写契约各自创建有状态实例。
+                 * 瞬时注册仍按每次解析创建实例。
+                 */
                 builder.TryRegisterType(
                     registration.ImplType,
                     registration.ImplType,
@@ -210,7 +232,9 @@ namespace AbilityKit.Ability.World.Services.Attributes
                 if (registration.ImplType != implementationType) continue;
                 if (registration.ServiceType == implementationType) continue;
 
-                // TryRegister preserves explicit composition-root overrides.
+                /*
+                 * 显式装配的契约优先；扫描生成的别名只填补缺项。
+                 */
                 builder.TryRegisterAlias(
                     registration.ServiceType,
                     implementationType,

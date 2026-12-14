@@ -136,7 +136,7 @@ namespace ET.Logic
             // 初始化正式战斗运行时。Demo/冒烟自动化会在下方显式安装。
             battleComponent.AutomationOptions = scenarioConfig.AutomationOptions ?? ETBattleAutomationOptions.CreateDisabled();
             battleComponent.InitializeBattle(plan, textAssetLoader, playerSpawnList);
-            ETBattleAutomationInstaller.Install(battleScene, battleComponent.AutomationOptions);
+            ETBattleAutomationInstaller.Install(battleScene, battleComponent, battleComponent.AutomationOptions);
 
             // ========== 步骤 6：创建视图事件接收器 ==========
             // ETViewEventSink 将 AbilityKit 事件桥接到 ET 事件系统。
@@ -146,17 +146,13 @@ namespace ET.Logic
             Log.Info($"[DemoProcess] View event sink created");
 
             // ========== 步骤 7：绑定房间就绪事件 ==========
-            roomComponent.OnAllPlayersReady += () =>
-            {
-                Log.Info($"[DemoProcess] All players ready! Starting battle...");
-                TriggerBattleStart(battleComponent, roomComponent, scenarioConfig);
-            };
+            roomComponent.OnAllPlayersReady += battleComponent.StartBattle;
 
             // ========== 步骤 8：本地房间已就绪时立即启动 ==========
             // 本地场景设置会在世界初始化前完成，就绪事件可能已经触发。
             if (roomComponent.CanStartBattle)
             {
-                TriggerBattleStart(battleComponent, roomComponent, scenarioConfig);
+                battleComponent.StartBattle();
             }
 
             self.CurrentScene = battleScene;
@@ -204,48 +200,6 @@ namespace ET.Logic
             }
 
             return launchOptions.ScenarioConfig;
-        }
-
-        /// <summary>
-        /// 使用最新房间玩家状态启动战斗。
-        /// </summary>
-        private static void TriggerBattleStart(ETBattleComponent battleComponent, ETMobaRoomComponent roomComponent, ETLocalMobaScenarioConfig scenarioConfig)
-        {
-            if (battleComponent == null || roomComponent == null || scenarioConfig == null)
-                return;
-
-            var players = roomComponent.GetPlayers();
-            if (players == null || players.Length == 0)
-            {
-                Log.Error($"[DemoProcess] No players in room!");
-                return;
-            }
-
-            Log.Info($"[DemoProcess] ========== TriggerBattleStart ==========");
-            Log.Info($"[DemoProcess] Players count: {players.Length}");
-
-            // 解析 ET 战斗宿主。
-            var battleHost = battleComponent.BattleHost;
-            if (battleHost == null)
-            {
-                Log.Error($"[DemoProcess] BattleHost is null!");
-                return;
-            }
-
-            // 根据当前房间状态重建出生数据。
-            var playerSpawnList = PlayerSpawnBuilder.BuildSpawnListFromRoomPlayers(players, roomComponent.LocalPlayerId, scenarioConfig.SpawnLayout, scenarioConfig.LocalTeamId);
-
-            Log.Info($"[DemoProcess] Calling battleHost.OnAllPlayersReady with {playerSpawnList.Count} players");
-            if (!battleHost.OnAllPlayersReady(playerSpawnList))
-            {
-                Log.Error($"[DemoProcess] Runtime game start failed; battle state remains Ready");
-                return;
-            }
- 
-            Log.Info($"[DemoProcess] Calling battleComponent.StartBattle()");
-            battleComponent.StartBattle();
- 
-            Log.Info($"[DemoProcess] ========== Battle started! ==========");
         }
 
     }

@@ -1256,84 +1256,6 @@
         }
       },
       {
-        "entityCode": 3002,
-        "path": "life/alive/action/casting.powpow",
-        "skillId": 30020201,
-        "actionId": "pose.play",
-        "action": {
-          "id": "pose.play",
-          "type": "play",
-          "loop": false,
-          "modelId": 3002,
-          "animationKey": "Base Layer.Spell_W"
-        }
-      },
-      {
-        "entityCode": 3002,
-        "path": "life/alive/action/casting.powpow",
-        "skillId": 30020301,
-        "actionId": "pose.play",
-        "action": {
-          "id": "pose.play",
-          "type": "play",
-          "loop": false,
-          "modelId": 3002,
-          "animationKey": "Base Layer.Spell_E"
-        }
-      },
-      {
-        "entityCode": 3002,
-        "path": "life/alive/action/casting.powpow",
-        "skillId": 30020401,
-        "actionId": "pose.play",
-        "action": {
-          "id": "pose.play",
-          "type": "play",
-          "loop": false,
-          "modelId": 3002,
-          "animationKey": "Base Layer.Spell_R"
-        }
-      },
-      {
-        "entityCode": 3002,
-        "path": "life/alive/action/casting.fishbones",
-        "skillId": 30020201,
-        "actionId": "pose.play",
-        "action": {
-          "id": "pose.play",
-          "type": "play",
-          "loop": false,
-          "modelId": 3002,
-          "animationKey": "Base Layer.Spell_W"
-        }
-      },
-      {
-        "entityCode": 3002,
-        "path": "life/alive/action/casting.fishbones",
-        "skillId": 30020301,
-        "actionId": "pose.play",
-        "action": {
-          "id": "pose.play",
-          "type": "play",
-          "loop": false,
-          "modelId": 3002,
-          "animationKey": "Base Layer.Spell_E"
-        }
-      },
-      {
-        "entityCode": 3002,
-        "path": "life/alive/action/casting.fishbones",
-        "skillId": 30020401,
-        "actionId": "pose.play",
-        "action": {
-          "id": "pose.play",
-          "type": "play",
-          "loop": false,
-          "modelId": 3002,
-          "animationKey": "Base Layer.Spell_R"
-        }
-      },
-      {
         "entityCode": 3004,
         "path": "life/alive/action/idle",
         "actionId": "idle.play",
@@ -2047,6 +1969,45 @@
           "modelId": 3007,
           "animationKey": "Base Layer.Lux_Model_Death",
           "loop": false
+        }
+      },
+      {
+        "entityCode": 3002,
+        "path": "life/alive/action/casting",
+        "skillId": 30020201,
+        "actionId": "pose.play",
+        "action": {
+          "id": "pose.play",
+          "type": "play",
+          "loop": false,
+          "modelId": 3002,
+          "animationKey": "Base Layer.Spell_W"
+        }
+      },
+      {
+        "entityCode": 3002,
+        "path": "life/alive/action/casting",
+        "skillId": 30020301,
+        "actionId": "pose.play",
+        "action": {
+          "id": "pose.play",
+          "type": "play",
+          "loop": false,
+          "modelId": 3002,
+          "animationKey": "Base Layer.Spell_E"
+        }
+      },
+      {
+        "entityCode": 3002,
+        "path": "life/alive/action/casting",
+        "skillId": 30020401,
+        "actionId": "pose.play",
+        "action": {
+          "id": "pose.play",
+          "type": "play",
+          "loop": false,
+          "modelId": 3002,
+          "animationKey": "Base Layer.Spell_R"
         }
       }
     ]

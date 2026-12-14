@@ -66,12 +66,14 @@ namespace AbilityKit.Game.Flow
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             MobaProtocolDecoderModule.Register(NetworkTrafficMonitor.Default.Decoders);
+            RoomProtocolDecoderModule.Register(NetworkTrafficMonitor.Default.Decoders);
             gatewayOptions.TrafficObserver = NetworkTrafficMonitor.Default;
             gatewayOptions.ConfigureTrafficCapture = options =>
             {
                 options.ConnectionId = "moba-battle-primary";
                 options.Role = "battle";
-                options.CatalogId = "abilitykit.moba.battle";
+                options.CatalogId = MobaProtocolDecoderModule.CatalogId;
+                options.AdditionalCatalogIds = new[] { RoomProtocolDecoderModule.CatalogId };
                 options.TransportName = gateway.BattleTransport?.Name ?? "TCP";
                 options.MaximumPayloadPreviewBytes = 65536;
                 options.FilterFactory = NetworkTrafficMonitor.Default.CreateSamplingFilter;

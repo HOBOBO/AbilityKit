@@ -31,7 +31,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         0.1d,
-                        null
+                        null,
+                        "提交帧同步输入 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "frame-sync-submit-input.response",
@@ -46,7 +47,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         16384,
                         0.1d,
-                        null
+                        null,
+                        "提交帧同步输入 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "frame-sync-metrics.request",
@@ -61,7 +63,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "查询帧同步指标 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "frame-sync-metrics.response",
@@ -76,7 +79,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         65536,
                         1d,
-                        null
+                        null,
+                        "查询帧同步指标 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "settled-frame-subscribe.request",
@@ -91,7 +95,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "订阅结算帧 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "settled-frame-subscribe.response",
@@ -106,7 +111,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "订阅结算帧 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "settled-frame-catch-up.request",
@@ -121,7 +127,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "补拉结算帧 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "settled-frame-catch-up.response",
@@ -136,7 +143,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4194304,
                         1d,
-                        null
+                        null,
+                        "补拉结算帧 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "settled-frame.push",
@@ -151,7 +159,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4194304,
                         1d,
-                        null
+                        null,
+                        "结算帧 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "move-input.event",
@@ -166,7 +175,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         0.1d,
-                        null
+                        null,
+                        "移动输入 · 事件"
                     ),
                     new ProtocolMessageDefinition(
                         "skill-input.event",
@@ -181,7 +191,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "技能输入 · 事件"
                     ),
                     new ProtocolMessageDefinition(
                         "debug-spawn-unit.event",
@@ -196,7 +207,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        null
+                        null,
+                        "调试生成单位 · 事件"
                     ),
                     new ProtocolMessageDefinition(
                         "debug-replace-hero.event",
@@ -211,7 +223,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        null
+                        null,
+                        "调试替换英雄 · 事件"
                     ),
                     new ProtocolMessageDefinition(
                         "lobby-snapshot.push",
@@ -226,7 +239,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "战斗大厅快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "enter-game.push",
@@ -241,7 +255,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "进入游戏 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "actor-transform.push",
@@ -256,7 +271,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         2097152,
                         0.05d,
-                        null
+                        null,
+                        "单位位置与朝向 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state-hash.push",
@@ -271,7 +287,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "MOBA 战斗状态哈希 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "actor-spawn.push",
@@ -286,7 +303,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "单位生成 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "projectile-event.push",
@@ -301,7 +319,8 @@ namespace AbilityKit.Protocol.Generated
                         2,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "投射物事件 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "damage-event.push",
@@ -316,7 +335,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "伤害事件 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "actor-despawn.push",
@@ -331,7 +351,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         1d,
-                        null
+                        null,
+                        "单位移除 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "area-event.push",
@@ -346,7 +367,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "区域事件 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "presentation-cue.push",
@@ -361,7 +383,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "战斗表现提示 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "skill-state.push",
@@ -376,7 +399,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "技能状态 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "player-hero-changed.push",
@@ -391,7 +415,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         1d,
-                        null
+                        null,
+                        "玩家英雄变更 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "action-ack.push",
@@ -406,7 +431,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "动作确认 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "shield-state.push",
@@ -421,7 +447,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "护盾状态 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "actor-indicator-state.push",
@@ -436,7 +463,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "单位头顶指示状态 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state-sync-overhead.push",
@@ -451,7 +479,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4194304,
                         0.25d,
-                        null
+                        null,
+                        "状态同步头顶信息 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state-sync-player-baseline.push",
@@ -466,7 +495,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4194304,
                         0.25d,
-                        null
+                        null,
+                        "状态同步玩家基线 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "skill-recovery.push",
@@ -481,7 +511,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         0.25d,
-                        null
+                        null,
+                        "技能恢复状态 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "skill-recovery-motion.push",
@@ -496,7 +527,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         0.25d,
-                        null
+                        null,
+                        "技能恢复运动状态 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "skill-recovery-execution.push",
@@ -511,7 +543,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         0.25d,
-                        null
+                        null,
+                        "技能恢复执行状态 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state-input-batch.request",
@@ -526,7 +559,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         16384,
                         1d,
-                        null
+                        null,
+                        "提交状态同步输入批次 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "state-input-batch.response",
@@ -541,7 +575,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "提交状态同步输入批次 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "skill-recovery-execution-movement.push",
@@ -556,7 +591,8 @@ namespace AbilityKit.Protocol.Generated
                         4,
                         524288,
                         1d,
-                        null
+                        null,
+                        "技能恢复执行与移动状态 · 推送"
                     ),
                 }),
         };

@@ -4,7 +4,6 @@ using System;
 using System.Threading;
 using AbilityKit.Network.Protocol;
 using AbilityKit.Network.Runtime.Observability;
-using AbilityKit.Protocol;
 using AbilityKit.Protocol.Catalog;
 
 namespace AbilityKit.Network.Sdk.Observability
@@ -80,14 +79,14 @@ namespace AbilityKit.Network.Sdk.Observability
                     return false;
                 }
 
-                var protocolDirection = direction == NetworkTrafficDirection.Outbound
-                    ? ProtocolDirection.ClientToServer
-                    : ProtocolDirection.ServerToClient;
-                var candidates = catalogs.FindMessages(
-                    connection.CatalogId,
-                    header.OpCode,
-                    protocolDirection,
-                    TryGetPacketKind(header.Flags));
+                if (NetworkTrafficInspector.IsHeartbeat(header.Flags))
+                {
+                    metrics?.Record(captured: true, unresolved: false);
+                    return true;
+                }
+
+                var candidates = NetworkTrafficInspector.FindMessages(catalogs, connection,
+                    direction, header.OpCode, header.Flags, out _);
                 if (candidates.Count != 1)
                 {
                     metrics?.Record(captured: true, unresolved: true);
@@ -129,18 +128,6 @@ namespace AbilityKit.Network.Sdk.Observability
             // Taking the top 53 bits maps exactly into the precision of an IEEE-754 double.
             var bucket = (hash >> 11) * (1d / 9007199254740992d);
             return bucket < sampleRate;
-        }
-
-        private static ProtocolPacketKind? TryGetPacketKind(NetworkPacketFlags flags)
-        {
-            var hasRequest = (flags & NetworkPacketFlags.Request) != 0;
-            var hasResponse = (flags & NetworkPacketFlags.Response) != 0;
-            var hasPush = (flags & NetworkPacketFlags.ServerPush) != 0;
-            var count = (hasRequest ? 1 : 0) + (hasResponse ? 1 : 0) + (hasPush ? 1 : 0);
-            if (count != 1) return null;
-            if (hasRequest) return ProtocolPacketKind.Request;
-            if (hasResponse) return ProtocolPacketKind.Response;
-            return ProtocolPacketKind.Push;
         }
 
         private static class StableHash

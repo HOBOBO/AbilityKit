@@ -12,7 +12,9 @@
 
   <!-- Copy Configs folder to output directory -->
   <ItemGroup>
-    <None Include="Configs\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Configs\**\*"
+          Exclude="Configs\ability\triggers\**\*;Configs\luban\ability\triggers\**\*"
+          CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="AbilityKit.Demo.Moba.Tests" />
   </ItemGroup>
 

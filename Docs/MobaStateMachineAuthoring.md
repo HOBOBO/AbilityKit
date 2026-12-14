@@ -119,9 +119,10 @@ AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaMechanismPublisher.PublishAnd
 
 ## 正式角色动画同步
 
-模型动作资料与状态 Action 分开维护：`Production/Datas/model-animations.xlsx` 导出独立
+模型动作资料与状态 Action 分开维护：`Production/Datas/M-模型动作表.xlsx` 导出独立
 `moba/model_animations` 目录，保存 `ModelId / ActionKey / AnimatorState / FrameCount / FrameRate / Layer`。
 `ActionKey` 只在模型内唯一，可由作者命名；Animator State 是实际播放入口，Clip 名仅用于资源检查。
+`Id` 只作为 Luban 行主键，按 `ModelId × 100 + 01–99` 分段。导出工具为新动作分配本模型第一个空位，更新现有动作不重排编号；技能和表现继续引用 `ModelId + ActionKey`。
 目录不包含角色 HFSM 路径、技能 ID 或状态 Action ID，没有角色/HFSM 的模型也可先导出动作资料。
 
 状态动作表中的 `play` 使用引用：

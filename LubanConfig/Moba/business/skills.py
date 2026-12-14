@@ -79,7 +79,12 @@ class Rule:
                 timeline = phase["Timeline"]
                 graph.check_value(owner + "/Timeline", timeline, "CastGateTagTemplateId", "continuous_tag_templates")
                 for index, event in enumerate(timeline.get("Events") or []):
-                    graph.check_value(f"{owner}/Timeline/Events/{index}", event, "EffectId", "triggers", True)
+                    event_owner = f"{owner}/Timeline/Events/{index}"
+                    if event.get("RequestCastAction") is True:
+                        if event.get("EffectId", 0) != 0:
+                            raise ValueError(f"{event_owner}: cast action request must not reference an EffectId")
+                    else:
+                        graph.check_value(event_owner, event, "EffectId", "triggers", True)
             for index, child in enumerate(phase.get("Children") or []):
                 check_phase(child, f"{owner}/Children/{index}")
             repeat = phase.get("Repeat") or {}

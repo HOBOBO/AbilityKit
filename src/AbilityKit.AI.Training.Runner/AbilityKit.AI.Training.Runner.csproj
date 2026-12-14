@@ -13,8 +13,4 @@
     <ProjectReference Include="..\AbilityKit.Demo.Moba.AI\AbilityKit.Demo.Moba.AI.csproj" />
     <ProjectReference Include="..\AbilityKit.Demo.Shooter.AI\AbilityKit.Demo.Shooter.AI.csproj" />
   </ItemGroup>
-
-  <ItemGroup>
-    <None Include="..\AbilityKit.Demo.Moba.Console\Configs\**\*" Link="Configs\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
 </Project>

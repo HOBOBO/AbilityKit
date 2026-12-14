@@ -19,6 +19,7 @@
         "AbilityKit.Demo.Moba.Share",
         "AbilityKit.Demo.Moba.Trace.Adapter",
         "AbilityKit.Demo.Moba.View.Runtime",
+        "AbilityKit.Game.Battle.Presentation.Components",
         "AbilityKit.Host",
         "AbilityKit.Network.Battle",
         "AbilityKit.Protocol.Moba",

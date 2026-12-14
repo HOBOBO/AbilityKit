@@ -9,7 +9,7 @@ param(
     [int]$ConsistencyRuns,
     [switch]$NoBuild,
     [switch]$SkipConfigValidation,
-    [switch]$KeepOutput
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -101,7 +101,6 @@ $DrainFrames = Resolve-IntSetting -Name 'DrainFrames' -CommandValue $DrainFrames
 $ConsistencyRuns = Resolve-IntSetting -Name 'ConsistencyRuns' -CommandValue $ConsistencyRuns -Fallback 2
 $NoBuild = Resolve-BoolSetting -Name 'NoBuild' -CommandValue $NoBuild -Fallback $false
 $SkipConfigValidation = Resolve-BoolSetting -Name 'SkipConfigValidation' -CommandValue $SkipConfigValidation -Fallback $false
-$KeepOutput = Resolve-BoolSetting -Name 'KeepOutput' -CommandValue $KeepOutput -Fallback $false
 
 $smokeCasePaths = @($SmokeCasePath)
 if (-not $scriptBoundParameters.ContainsKey('SmokeCasePath') -and (Test-ConfigProperty -Config $smokeConfig -Name 'SmokeCasePaths')) {
@@ -133,54 +132,36 @@ if ($resolvedSmokeCasePaths.Count -eq 0) {
 }
 
 $project = Join-Path $repoRoot 'src\AbilityKit.Demo.ET.App\AbilityKit.Demo.ET.App.csproj'
-$outputDirectory = Join-Path $repoRoot 'src\AbilityKit.Demo.ET.App'
-$output = Join-Path $outputDirectory 'smoke-output.txt'
-
-function Stop-SmokeProcesses {
-    Get-CimInstance Win32_Process |
-        Where-Object {
-            $_.Name -eq 'dotnet.exe' -and
-            $_.CommandLine -like '*AbilityKit.Demo.ET.App*--smoke*'
-        } |
-        ForEach-Object {
-            Write-Host ("Stopping lingering smoke process {0}" -f $_.ProcessId) -ForegroundColor Yellow
-            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-        }
+$logRoot = Join-Path $repoRoot 'local\Logs'
+if (-not $OutputDirectory) {
+    $OutputDirectory = Join-Path $logRoot ("dotnet\{0}-et-battle-smoke" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 }
-
-function Remove-SmokeDiagnostics {
-    $diagnosticFiles = @(
-        'smoke-runtime-ascii.txt',
-        'smoke-runtime-clean.txt',
-        'smoke-runtime-output.txt',
-        'src\AbilityKit.Demo.ET.App\smoke-output.txt',
-        'src\AbilityKit.Demo.ET.App\smoke-output-run-*.txt'
-    )
-
-    foreach ($file in $diagnosticFiles) {
-        $path = Join-Path $repoRoot $file
-        foreach ($matchedPath in Get-ChildItem -Path $path -ErrorAction SilentlyContinue) {
-            Remove-Item $matchedPath.FullName -Force
-            Write-Host ("Removed diagnostic output {0}" -f $matchedPath.Name) -ForegroundColor DarkGray
-        }
-    }
+if (-not [System.IO.Path]::IsPathRooted($OutputDirectory)) {
+    $OutputDirectory = Join-Path $repoRoot $OutputDirectory
 }
+$OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
+if (-not $OutputDirectory.StartsWith(($logRoot + [System.IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'OutputDirectory must be under local/Logs/.'
+}
+$appDirectory = Join-Path $OutputDirectory 'app'
+$appAssembly = Join-Path $appDirectory 'AbilityKit.Demo.ET.App.dll'
+$null = New-Item -ItemType Directory -Path $OutputDirectory -Force
 
 function Invoke-ConfigValidation {
-    $arguments = @(
-        'run',
-        '--no-build',
-        '--project',
-        $project,
-        '--',
-        '--validate-config-only'
-    )
+    param([int]$CaseIndex, [string]$ResolvedSmokeCasePath)
 
-    Write-Host '=== Config Validation ===' -ForegroundColor Cyan
-    & dotnet @arguments
-    $validateExitCode = $LASTEXITCODE
+    $validationLog = Join-Path $OutputDirectory ("config-case-{0}.log" -f $CaseIndex)
+    Write-Host ("=== Config Validation: {0} ===" -f $ResolvedSmokeCasePath) -ForegroundColor Cyan
+    Push-Location $OutputDirectory
+    try {
+        & dotnet $appAssembly '--validate-config-only' "--smoke-case=$ResolvedSmokeCasePath" *> $validationLog
+        $validateExitCode = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
     if ($validateExitCode -ne 0) {
-        throw "Config validation failed with exit code $validateExitCode"
+        throw "Config validation failed with exit code $validateExitCode. See $validationLog"
     }
 }
 
@@ -193,13 +174,11 @@ function Invoke-SmokeRun {
     )
 
     $caseName = [System.IO.Path]::GetFileNameWithoutExtension($ResolvedSmokeCasePath)
-    $runOutput = Join-Path $outputDirectory ("smoke-output-case-{0}-run-{1}.txt" -f $CaseIndex, $RunIndex)
+    $runDirectory = Join-Path $OutputDirectory ("case-{0}-run-{1}" -f $CaseIndex, $RunIndex)
+    $null = New-Item -ItemType Directory -Path $runDirectory -Force
+    $runOutput = Join-Path $runDirectory 'smoke.log'
     $arguments = @(
-        'run',
-        '--no-build',
-        '--project',
-        $project,
-        '--',
+        $appAssembly,
         '--smoke',
         "--smoke-frames=$SmokeFrames",
         "--smoke-min-battle-frames=$MinBattleFrames",
@@ -210,10 +189,14 @@ function Invoke-SmokeRun {
     )
 
     Write-Host ("=== Smoke Case {0}/{1}: {2}, Run {3}/{4} ===" -f $CaseIndex, $CaseCount, $caseName, $RunIndex, $ConsistencyRuns) -ForegroundColor Cyan
-    $null = & dotnet @arguments 2>&1 | Tee-Object -FilePath $runOutput
-    $runExitCode = $LASTEXITCODE
-
-    Stop-SmokeProcesses
+    Push-Location $runDirectory
+    try {
+        & dotnet @arguments *> $runOutput
+        $runExitCode = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
 
     $passed = Select-String -Path $runOutput -Pattern '=== ET Battle Smoke Passed ===' -Quiet
     $resultLine = Select-String -Path $runOutput -Pattern '^\[ETBattleSmoke\]' | Select-Object -Last 1
@@ -240,27 +223,28 @@ $ConsistencyRuns = [Math]::Max(1, $ConsistencyRuns)
 Write-Host '=== AbilityKit ET Battle Smoke ===' -ForegroundColor Cyan
 Write-Host ("Project: {0}" -f $project)
 Write-Host ("Config: {0}" -f $resolvedConfigPath)
+Write-Host ("Output: {0}" -f $OutputDirectory)
 Write-Host ("SmokeCases: {0}" -f ($resolvedSmokeCasePaths -join ', '))
 Write-Host ("Frames: {0}, MinBattleFrames: {1}, TimeoutMs: {2}, SleepMs: {3}, DrainFrames: {4}, ConsistencyRuns: {5}, SkipConfigValidation: {6}" -f $SmokeFrames, $MinBattleFrames, $TimeoutMilliseconds, $SleepMilliseconds, $DrainFrames, $ConsistencyRuns, $SkipConfigValidation)
 
-Stop-SmokeProcesses
-Remove-SmokeDiagnostics
-
 if (-not $NoBuild) {
     Write-Host '=== Build ===' -ForegroundColor Cyan
-    dotnet build $project
+    $buildLog = Join-Path $OutputDirectory 'build.log'
+    dotnet build $project -o $appDirectory *> $buildLog
     if ($LASTEXITCODE -ne 0) {
-        throw "Build failed with exit code $LASTEXITCODE"
+        throw "Build failed with exit code $LASTEXITCODE. See $buildLog"
     }
 }
-
-if (-not $SkipConfigValidation) {
-    Invoke-ConfigValidation
+if (-not (Test-Path -LiteralPath $appAssembly -PathType Leaf)) {
+    throw "ET App was not built at $appAssembly. Run without -NoBuild first."
 }
 
 $results = @()
 for ($caseIndex = 1; $caseIndex -le $resolvedSmokeCasePaths.Count; $caseIndex++) {
     $casePath = $resolvedSmokeCasePaths[$caseIndex - 1]
+    if (-not $SkipConfigValidation) {
+        Invoke-ConfigValidation -CaseIndex $caseIndex -ResolvedSmokeCasePath $casePath
+    }
     for ($runIndex = 1; $runIndex -le $ConsistencyRuns; $runIndex++) {
         $results += Invoke-SmokeRun -CaseIndex $caseIndex -CaseCount $resolvedSmokeCasePaths.Count -ResolvedSmokeCasePath $casePath -RunIndex $runIndex
     }
@@ -305,20 +289,6 @@ Write-Host 'Consistency: Passed' -ForegroundColor Green
 foreach ($caseGroup in ($results | Group-Object CaseIndex)) {
     $caseResults = @($caseGroup.Group)
     Write-Host ("Case {0} ({1}) DeterminismSignature: {2}" -f $caseResults[0].CaseIndex, $caseResults[0].CaseName, $caseResults[0].Signature)
-}
-
-if (-not $KeepOutput) {
-    Remove-Item $output -Force -ErrorAction SilentlyContinue
-    Get-ChildItem -Path (Join-Path $outputDirectory 'smoke-output-run-*.txt') -ErrorAction SilentlyContinue |
-        ForEach-Object {
-            Remove-Item $_.FullName -Force
-            Write-Host ("Removed ET smoke output {0} after successful run" -f $_.Name) -ForegroundColor DarkGray
-        }
-    Get-ChildItem -Path (Join-Path $outputDirectory 'smoke-output-case-*-run-*.txt') -ErrorAction SilentlyContinue |
-        ForEach-Object {
-            Remove-Item $_.FullName -Force
-            Write-Host ("Removed ET smoke output {0} after successful run" -f $_.Name) -ForegroundColor DarkGray
-        }
 }
 
 exit 0

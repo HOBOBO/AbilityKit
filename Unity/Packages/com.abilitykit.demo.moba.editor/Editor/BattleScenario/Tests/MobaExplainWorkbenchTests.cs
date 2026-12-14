@@ -174,7 +174,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     rows.Count(candidate => MobaSkillPreviewEvidence.SameRuleObservation(row, candidate)) == 1);
                 Assert.That(rule.Frame, Is.GreaterThan(0));
 
-                window.RequestPublishedRuleRerun(new MobaSkillPreviewWindow.RuleRerun(entry, rule, true), importBeforeRefresh: false);
+                window.RequestPublishedEvidenceRerun(new MobaSkillPreviewWindow.EvidenceRerun(entry, rule, true), importBeforeRefresh: false);
                 window.RefreshLibrary();
                 Assert.That(window.LoadPendingPreview(), Is.True);
                 var after = MobaSkillPreviewWindow.CurrentObservation;
@@ -183,6 +183,74 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(window.PlaybackCursor, Is.EqualTo(rule.Frame));
             }
             finally { Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void PreviewQueryRerun_RejectsUnattributedAndRepeatedQueriesAndComparesSelectedActors()
+        {
+            var before = Query(8, 41, 5, 71, true, "6,7");
+            var after = Query(12, 73, 5, 71, true, "6,8");
+            var match = MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, new[] { after });
+            Assert.That((match?.Frame, match?.Root), Is.EqualTo(((int?)12, (long?)73)));
+            Assert.That(MobaSkillPreviewEvidence.SameQuerySelection(before.QueryContext.Search, after.QueryContext.Search), Is.False);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, false, new[] { after }), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, new[] { after, after }), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, Array.Empty<MobaSkillPreviewEvidence.Row>()), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, new[] { Query(12, 0, 5, 71, false, "6,8") }), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, new[] { Query(12, 73, 5, 71, false, "6,8") }), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, new[] { Query(12, 73, 9, 71, true, "6,8") }), Is.Null);
+            Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(before, true, new[] { Query(12, 73, 5, 72, true, "6,8") }), Is.Null);
+
+            static MobaSkillPreviewEvidence.Row Query(int frame, long root, long actor, int id, bool unique, string selected) =>
+                new(frame, root, "查询", MobaSkillPreviewEvidence.Route.Query, id, category: MobaSkillPreviewEvidence.Kind.Query,
+                    queryContext: (actor, unique, new BattleDiagnosticTargetSearchPayload(0, 0, 4, 3, 2, selected, "")));
+        }
+
+        [Test]
+        public void PreviewQueryRerun_AnnieResamplesOriginalCaseAndReadsPublishedQuery()
+        {
+            const int skillId = 30030201;
+            const int queryId = 52030101;
+            var window = ScriptableObject.CreateInstance<MobaSkillPreviewWindow>();
+            try
+            {
+                window.FocusSkill(skillId, false, "安妮 Q");
+                window.RefreshLibrary();
+                var entry = window.FocusedCases.Single(item => item.CaseId == "annie-q");
+                window.OpenFocusedCase(entry.Path);
+                Assert.That(window.LoadPendingPreview(), Is.True);
+                var firstCapture = MobaSkillPreviewWindow.CurrentObservation.Capture;
+                var firstQueries = Queries(firstCapture);
+                Assert.That(firstQueries, Is.Not.Empty);
+                var before = firstQueries[0];
+                Assert.That(before.QueryContext.UniqueCast, Is.True);
+                Assert.That(before.QueryContext.Search.SelectedCount, Is.Positive);
+                var revision = firstCapture.QueryRevisions[queryId];
+                Assert.That(revision, Has.Length.EqualTo(64));
+                var baseline = new MobaSkillPreviewWindow.EvidenceRerun(entry, before, firstQueries.Length == 1, revision);
+                Assert.That(baseline.MatchesCase(entry.Path + ".other", entry.CaseId), Is.False);
+                Assert.That(baseline.MatchesCase(entry.Path, entry.CaseId + "-other"), Is.False);
+
+                window.RequestPublishedEvidenceRerun(baseline, importBeforeRefresh: false);
+                window.RefreshLibrary();
+                Assert.That(window.LoadPendingPreview(), Is.True);
+                var secondCapture = MobaSkillPreviewWindow.CurrentObservation.Capture;
+                var secondQueries = Queries(secondCapture);
+                Assert.That(window.SelectedPreviewPath, Is.EqualTo(entry.Path));
+                Assert.That(secondCapture, Is.Not.SameAs(firstCapture));
+                Assert.That(secondCapture.QueryRevisions[queryId], Is.EqualTo(revision));
+                Assert.That(secondQueries, Has.Length.EqualTo(firstQueries.Length));
+                Assert.That(window.PlaybackCursor, Is.EqualTo(secondQueries.Length == 1 ? secondQueries[0].Frame : 0));
+                for (var index = 0; index < firstQueries.Length; index++)
+                    Assert.That(MobaSkillPreviewEvidence.SameQuerySelection(firstQueries[index].QueryContext.Search,
+                        secondQueries[index].QueryContext.Search), Is.True);
+            }
+            finally { Object.DestroyImmediate(window); }
+
+            static MobaSkillPreviewEvidence.Row[] Queries(MobaBattleScenarioCapture.Result capture) =>
+                MobaSkillPreviewEvidence.Read(skillId, capture.Observations.Events,
+                    Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), capture.Timeline.Frames.Count - 1)
+                    .Where(row => row.Category == MobaSkillPreviewEvidence.Kind.Query && row.ConfigId == queryId && row.Root > 0).ToArray();
         }
 
         [Test]
@@ -659,6 +727,31 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void FlowRevision_EquatesAbsentAndEmptyTimelineEventTagsButKeepsNamedTags()
+        {
+            const int skillId = 30010301;
+            var content = new MobaExplainPublishedContent();
+            content.Refresh();
+            var skill = content.Find(Skills, skillId);
+            var castId = skill.Value<int>("CastFlowId");
+            var preCastId = skill.Value<int>("PreCastFlowId");
+            var flow = content.Find(Flows, castId).ToObject<SkillFlowDTO>();
+            var point = flow.Phases.SelectMany(phase => phase.Timeline?.Events ?? Array.Empty<SkillTimelineEventDTO>()).First();
+
+            var absent = Revision(null);
+            Assert.That(absent, Is.Not.Null);
+            Assert.That(Revision(string.Empty), Is.EqualTo(absent));
+            Assert.That(Revision("commit"), Is.Not.EqualTo(absent));
+
+            string Revision(string tag)
+            {
+                point.EventTag = tag;
+                return MobaSkillFlowRevision.Compute(skillId, preCastId, castId,
+                    id => new SkillFlowMO(id == castId ? flow : content.Find(Flows, id).ToObject<SkillFlowDTO>()));
+            }
+        }
+
+        [Test]
         public void FlowProgress_PreviewChangesOnlyWhenTheEditedFlowIsLoaded()
         {
             const int skillId = 30010301;
@@ -1072,6 +1165,44 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var slow = cards.Single(node => node.Kind == Buffs && node.Title.StartsWith("#32010301 "));
             Assert.That(slow.Children.Any(node => node.Title.Contains("延时结束 · Trigger #30010313") &&
                 node.Actions.Any(action => action.Name.Contains("30010313"))), Is.True);
+        }
+
+        [Test]
+        public void GameplayMap_JhinTrapSeparatesTemplateOverrideAndDamageQuery()
+        {
+            var tree = Resolve(new MobaExplainWorkbench(), new PipelineItemKey("skill", "30010301")).Forest.Roots.Single();
+            var trap = tree.RelationObjects.Single(item => item.Details.Title.StartsWith("#42010301 "));
+            var steps = Flatten(tree.RelationOverview).ToDictionary(node => node.NodeId);
+            var creation = steps[trap.Uses.Single(use => !use.IsCallback).StepNodeId];
+            Assert.That(tree.RelationHighlights.Any(highlight => highlight.StepNodeId == creation.NodeId), Is.True);
+            var details = MobaExplainSelectionSection.For(creation);
+            Assert.That(details.Facts, Does.Contain(("模板默认半径", "3")));
+            Assert.That(details.Facts, Does.Contain(("生成半径来源（已发布规则）", "规则覆盖半径：3")));
+            Assert.That(details.PrimaryAction.NavigateTo.Extra["value"], Is.EqualTo("30010312"));
+            Assert.That(trap.Details.Children.Any(origin => origin.Title.Contains("规则覆盖半径：3") &&
+                origin.Actions.Any(action => action.Name == "定位 Trigger #30010312")), Is.True);
+            var damage = steps.Values.Single(node => MobaExplainSelectionSection.For(node).Facts.Any(fact =>
+                fact.Label == "伤害选敌配置（已发布）" && fact.Value.StartsWith("#52010301 ·")));
+            var query = MobaExplainSelectionSection.For(damage);
+            Assert.That(tree.RelationHighlights.Any(highlight => highlight.StepNodeId == damage.NodeId), Is.True);
+            Assert.That(query.Facts, Does.Contain(("伤害选敌 · 圆形规则半径", "3")));
+            if (MobaExplainWorkbenchTools.FindRepository() != null)
+            {
+                Assert.That(query.PrimaryAction.NavigateTo.EditorId, Is.EqualTo("moba_workbench/target_query"));
+                Assert.That(query.PrimaryAction.NavigateTo.Extra["value"], Is.EqualTo("52010301"));
+            }
+        }
+
+        [TestCase("{}", "使用模板默认半径")]
+        [TestCase("{'radius':{'Kind':'Const'}}", "使用模板默认半径")]
+        [TestCase("{'radius':{'Kind':'Const','ConstValue':-1}}", "使用模板默认半径")]
+        [TestCase("{'radius_override':{'Kind':'Const','ConstValue':4.25}}", "规则覆盖半径：4.25")]
+        [TestCase("{'radius':{'Kind':'Context','ConstValue':3}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius':{'Kind':'Const','ConstValue':3,'Scale':2}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius':{'Kind':'Const','ConstValue':3},'radius_override':{'Kind':'Const','ConstValue':4}}", "半径由规则取值，请查看规则")]
+        public void PublishedSpawnAreaRadius_OnlyInterpretsSupportedConstants(string arguments, string expected)
+        {
+            Assert.That(MobaExplainWorkbench.ReadSpawnAreaRadius(new JObject { ["Args"] = JObject.Parse(arguments) }), Is.EqualTo(expected));
         }
 
         [Test]

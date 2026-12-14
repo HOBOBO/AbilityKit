@@ -434,33 +434,6 @@
               ],
               "children": [],
               "elseChildren": []
-            },
-            {
-              "nodeId": "node_lcd8472a7e849bac1",
-              "enabled": true,
-              "kind": "Action",
-              "type": "emit",
-              "arguments": [
-                {
-                  "name": "emitter_id",
-                  "value": {
-                    "source": "Constant",
-                    "type": "Integer",
-                    "integerValue": 400001,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": []
-                  }
-                }
-              ],
-              "children": [],
-              "elseChildren": []
             }
           ],
           "elseChildren": []

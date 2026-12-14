@@ -44,6 +44,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
 
         private FrameIndex _frame;
 
+        /// <summary>
+        /// 构造驱动器和宿主回调，安装前不订阅生命周期通知。
+        /// </summary>
         public FrameSyncDriverModule()
         {
             _onWorldCreated = OnWorldCreated;
@@ -52,8 +55,15 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             _onPostTick = OnPostTick;
         }
 
+        /// <summary>
+        /// 驱动器级帧游标；一个会话推进后该游标的变化不证明其他会话也完成。
+        /// </summary>
         public FrameIndex Frame => _frame;
 
+        /// <summary>
+        /// 将驱动器帧游标重置为零，订阅宿主生命周期并登记输入和事件功能。
+        /// 应在所需世界创建前安装，不会补做已创建世界的登记。
+        /// </summary>
         public void Install(HostRuntime runtime, HostRuntimeOptions options)
         {
             if (runtime == null) throw new ArgumentNullException(nameof(runtime));
@@ -97,24 +107,36 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             _options = null;
         }
 
+        /// <summary>
+        /// 追加非空回调，按登记顺序同步通知；异常传播给宿主调用链。
+        /// </summary>
         public void AddInputsFlushed(Action<WorldId, FrameIndex, PlayerInputCommand[]> handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
             _inputsFlushed.Add(handler);
         }
 
+        /// <summary>
+        /// 移除列表中首个匹配的输入回调；空值不改变列表。
+        /// </summary>
         public void RemoveInputsFlushed(Action<WorldId, FrameIndex, PlayerInputCommand[]> handler)
         {
             if (handler == null) return;
             _inputsFlushed.Remove(handler);
         }
 
+        /// <summary>
+        /// 追加非空的宿主级帧后回调；有会话时至少一个通过提交检查才发通知。
+        /// </summary>
         public void AddPostStep(Action<FrameIndex, float> handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
             _postStep.Add(handler);
         }
 
+        /// <summary>
+        /// 移除列表中首个匹配的帧后回调；空值不改变列表。
+        /// </summary>
         public void RemovePostStep(Action<FrameIndex, float> handler)
         {
             if (handler == null) return;
@@ -130,6 +152,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
                 _sessions[worldId] = new WorldSession();
         }
 
+        /// <summary>
+        /// 移除会话及其待提交输入，不销毁所绑定的世界。
+        /// </summary>
         public void UnregisterSession(WorldId worldId)
         {
             _sessions.Remove(worldId);

@@ -352,6 +352,7 @@ public sealed class LiveSimSetupActionExecutor : IAcceptanceObservationSource
     }
 
     internal Action<LiveSimSetupActionExecutor, int>? AfterTick { get; set; }
+    internal int CurrentWorldFrame => _bootstrapper.Context.LastFrame;
 
     internal ActorEntity GetLocalMovementActor(string alias)
         => TryGetActorId(alias, out var actorId)

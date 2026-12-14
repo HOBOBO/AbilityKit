@@ -1,0 +1,25 @@
+{
+  "Name": "published-projectile-launch-and-hit",
+  "Scenario": {
+    "HeroId": 1005,
+    "AttributeTemplateId": 1005,
+    "BasicAttackSkillId": 10050001,
+    "SkillIds": [10050101, 10050201, 10050301],
+    "SpawnLayout": { "Team2OriginX": 5.0 }
+  },
+  "Inputs": [
+    { "Type": "move", "FrameOffset": 1, "MoveX": 0.0, "MoveZ": 1.0 },
+    { "Type": "skill", "FrameOffset": 5, "SkillSlot": 2, "Target": "current-target" }
+  ],
+  "Expected": {
+    "ExpectedProjectileTemplateId": 30050201,
+    "ExpectedDamageSkillId": 10050201,
+    "ExpectedDamageHits": 1,
+    "MinTargetHpLost": 100.0,
+    "RequireLocalSkillCooldown": true,
+    "ExpectedCooldownSkillSlot": 2,
+    "MinLocalSkillCooldownRemainingMs": 1000,
+    "RequireLocalManaConsumed": true,
+    "ExpectedManaSpent": 65.0
+  }
+}

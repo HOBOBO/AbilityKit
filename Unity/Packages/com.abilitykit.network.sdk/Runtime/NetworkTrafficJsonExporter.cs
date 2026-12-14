@@ -69,6 +69,7 @@ namespace AbilityKit.Network.Sdk.Observability
                 ["generation"] = traffic.Generation,
                 ["role"] = traffic.Role,
                 ["catalogId"] = traffic.CatalogId,
+                ["resolvedCatalogId"] = row.ResolvedCatalogId,
                 ["endpoint"] = traffic.Endpoint,
                 ["transport"] = traffic.Transport,
                 ["direction"] = traffic.Direction.ToString(),
@@ -79,7 +80,7 @@ namespace AbilityKit.Network.Sdk.Observability
                 ["payloadPreviewTruncated"] = traffic.IsPayloadPreviewTruncated,
                 ["messageId"] = row.Message?.Id,
                 ["payloadType"] = row.Message?.PayloadType,
-                ["resolution"] = row.IsAmbiguous ? "ambiguous" : row.IsKnown ? "known" : "unknown"
+                ["resolution"] = row.IsHeartbeat ? "heartbeat" : row.IsAmbiguous ? "ambiguous" : row.IsKnown ? "known" : "unknown"
             };
 
             if (options.IncludeDecodedPayload)
@@ -99,7 +100,7 @@ namespace AbilityKit.Network.Sdk.Observability
                 if (hasSensitiveFields && !options.AllowSensitiveRawPayloadPreview)
                 {
                     throw new InvalidOperationException(
-                        $"Raw payload preview for '{traffic.CatalogId}/{row.Message!.Id}' may contain " +
+                        $"Raw payload preview for '{row.ResolvedCatalogId}/{row.Message!.Id}' may contain " +
                         "sensitive fields. Keep raw export disabled or explicitly allow it for a controlled diagnostic workflow.");
                 }
 

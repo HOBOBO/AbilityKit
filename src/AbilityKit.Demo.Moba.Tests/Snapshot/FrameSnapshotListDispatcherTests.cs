@@ -82,39 +82,4 @@ public sealed class FrameSnapshotListDispatcherTests
 
         Assert.Same(source, received);
     }
-
-    [Fact]
-    public void Snapshot_view_adapter_forwards_list_backed_snapshot()
-    {
-        var dispatcher = new FrameSnapshotDispatcher();
-        var sink = new CapturingViewSink();
-        using var adapter = new SnapshotViewAdapter(dispatcher, sink);
-        IReadOnlyList<ActorTransformData> source = new List<ActorTransformData>
-        {
-            new ActorTransformData(31, 4f, 5f, 6f, 0f, 1f),
-        };
-
-        dispatcher.DispatchActorTransform(8, in source);
-
-        Assert.Same(source, sink.LastTransformSnapshot.ActorTransforms);
-        Assert.Equal(31, sink.LastTransformSnapshot.ActorTransforms[0].ActorId);
-    }
-
-    private sealed class CapturingViewSink : BaseBattleViewEventSink
-    {
-        public FrameSnapshotData LastTransformSnapshot { get; private set; }
-
-        public override void OnActorTransformSnapshot(in FrameSnapshotData snapshot)
-        {
-            LastTransformSnapshot = snapshot;
-        }
-
-        protected override void OnEnterGame(in EnterGameData data) { }
-        protected override void OnActorTransform(int actorId, float x, float y, float z, float rotationY, float scale) { }
-        protected override void OnProjectileEvent(in ProjectileEventData data) { }
-        protected override void OnAreaEvent(in AreaEventData data) { }
-        protected override void OnDamageEvent(int attackerId, int targetId, int sourceId, int damageType, int damageValue, int targetHpAfter, bool isKill) { }
-        protected override void OnStateHash(int frameIndex, uint stateHash) { }
-        protected override void OnActorSpawn(in ActorSpawnData data) { }
-    }
 }

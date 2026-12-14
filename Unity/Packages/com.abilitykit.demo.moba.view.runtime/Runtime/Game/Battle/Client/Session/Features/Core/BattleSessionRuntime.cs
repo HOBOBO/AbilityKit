@@ -229,7 +229,7 @@ namespace AbilityKit.Game.Flow
                 new BattleAuthoritativeWorldRecoveryPort(Simulation, Handles));
         }
 
-        internal void ConfigureTickLoop(ISessionTickLoopPort host)
+        internal void ConfigureTickLoop(ISessionTickLoopPort host, Action tickSessionBeforePresentation)
         {
             if (host == null) throw new ArgumentNullException(nameof(host));
             if (TickLoop != null)
@@ -237,7 +237,8 @@ namespace AbilityKit.Game.Flow
             TickLoop = new SessionTickLoopController(
                 State.Tick,
                 host,
-                new StopwatchSessionTickClock());
+                new StopwatchSessionTickClock(),
+                tickSessionBeforePresentation);
         }
 
         internal void ConfigureSimulationController(ISessionSimulationHost host)

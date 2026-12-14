@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
+using AbilityKit.Demo.Moba.Editor;
 using AbilityKit.Demo.Moba.Share.Config;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -80,6 +81,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         internal void SelectTarget(int skillId, int flowId, string phaseId, bool showComparison = false)
         {
+            _returnedTimelineTrial = null;
             if (!showComparison || _skillId != skillId)
             {
                 _skillId = skillId;
@@ -131,34 +133,49 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             rootVisualElement.Clear();
             var header = Panel(inset: true);
+            header.name = "moba-flow-header";
+            MobaWorkbenchStyle.StyleBar(header);
             var toolbar = Row();
-            _skillTitle = Heading("技能管线", 17);
+            _skillTitle = Heading("技能管线", 18);
             _skillTitle.style.flexGrow = 1;
             toolbar.Add(_skillTitle);
             _sourceState = LabelText(string.Empty, bold: true);
+            _sourceState.name = "moba-flow-source-state";
             toolbar.Add(_sourceState);
             header.Add(toolbar);
 
-            var actions = Row();
-            _returnToExplanationButton = new Button(() => _returnToExplanation?.Invoke())
-                { name = "moba-flow-return-explanation", text = "返回技能说明" };
+            var controls = Row();
+            var views = Row();
+            views.style.marginRight = 12;
+            _returnToExplanationButton = MobaWorkbenchStyle.ActionButton(() => _returnToExplanation?.Invoke(), "返回技能说明");
+            _returnToExplanationButton.name = "moba-flow-return-explanation";
             UpdateExplanationReturnButton();
-            actions.Add(_returnToExplanationButton);
-            _mainTimelineTab = new Button(() => Run(() => ShowPipeline(full: false))) { text = "主时间轴" };
-            _editTab = new Button(() => ShowPipeline(full: true)) { text = "完整管线" };
-            _comparisonTab = new Button(() => Run(() => ShowComparison(true))) { text = "变更与校验" };
-            actions.Add(_mainTimelineTab);
-            actions.Add(_editTab);
-            actions.Add(_comparisonTab);
-            actions.Add(new VisualElement { style = { flexGrow = 1 } });
-            _saveButton = new Button(() => Run(SaveSource)) { text = "保存编辑源", tooltip = "保存 SkillFlowCO，不发布。" };
-            _draftButton = new Button(() => Run(CompareDraft)) { text = "试跑当前 Flow", tooltip = "用同一用例对照当前 Flow 草稿（含未保存修改）和已发布版；不读 ActionEditor 未导出的内容，不写文件。" };
-            _previewButton = new Button(() => Run(RefreshPreview)) { text = "刷新已发布预览", tooltip = "仅用已发布配置重跑战斗预览，不读取 Flow 草稿。" };
+            views.Add(_returnToExplanationButton);
+            _mainTimelineTab = MobaWorkbenchStyle.ActionButton(() => Run(() => ShowPipeline(full: false)), "主时间轴");
+            _editTab = MobaWorkbenchStyle.ActionButton(() => ShowPipeline(full: true), "完整管线");
+            _comparisonTab = MobaWorkbenchStyle.ActionButton(() => Run(() => ShowComparison(true)), "变更与校验");
+            views.Add(_mainTimelineTab);
+            views.Add(_editTab);
+            views.Add(_comparisonTab);
+            controls.Add(views);
+
+            var actions = Row();
+            actions.style.marginLeft = StyleKeyword.Auto;
+            actions.style.maxWidth = Length.Percent(100);
+            _saveButton = MobaWorkbenchStyle.ActionButton(() => Run(SaveSource), "保存编辑源", "保存 SkillFlowCO，不发布。", primary: true);
+            _draftButton = MobaWorkbenchStyle.ActionButton(() => Run(CompareDraft), "试跑当前 Flow",
+                "用同一用例对照当前 Flow 草稿（含未保存修改）和已发布版；不读 ActionEditor 未导出的内容，不写文件。");
+            _timelineTrialButton = MobaWorkbenchStyle.ActionButton(() => Run(CompareTimelineTrial), "用原用例试跑打点",
+                "对照单个已导出效果打点的时间改动；不保存、不发布。");
+            _previewButton = MobaWorkbenchStyle.ActionButton(() => Run(RefreshPreview), "刷新已发布预览",
+                "仅用已发布配置重跑战斗预览，不读取 Flow 草稿。");
             actions.Add(_saveButton);
             actions.Add(_draftButton);
+            actions.Add(_timelineTrialButton);
             actions.Add(_previewButton);
-            actions.Add(new Button(ShowPipelineMenu) { text = "发布与本地对局 ▾" });
-            header.Add(actions);
+            actions.Add(MobaWorkbenchStyle.ActionButton(ShowPipelineMenu, "发布与本地对局 ▾"));
+            controls.Add(actions);
+            header.Add(controls);
             rootVisualElement.Add(header);
 
             _refreshFlowProgress?.Pause();
@@ -215,6 +232,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             rootVisualElement.Add(body);
 
             var footer = Panel(inset: true);
+            MobaWorkbenchStyle.StyleBar(footer, footer: true);
             _status = LabelText(string.Empty);
             footer.Add(_status);
             footer.Add(_applicationStatus);
@@ -412,7 +430,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             });
         }
 
-        private bool AddWorkbenchPhase(SkillFlowDef flow, MobaSkillFlowStructure parent, SkillPhaseDef phase)
+        private bool AddWorkbenchPhase(SkillFlowDef flow, MobaSkillFlowStructure parent, SkillPhaseDef phase, bool openCreatedTimeline = true)
         {
             RequireEdit();
             if (!ReferenceEquals(flow, _flow) || parent != null && !parent.CanAddChild) return false;
@@ -428,7 +446,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             if (source != null)
             {
                 SetMessage("已创建并绑定 ActionEditor 时间轴；Flow 尚未保存或发布。撤销阶段不会删除时间轴文件。");
-                OpenTimelineSource(source);
+                if (openCreatedTimeline) OpenTimelineSource(source);
             }
             return true;
         }
@@ -506,11 +524,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void UpdateStatus()
         {
             _lastDirty = _asset != null && EditorUtility.IsDirty(_asset);
-            if (_sourceState != null) _sourceState.text = _asset == null ? "编辑源缺失" : !CanEdit ? "播放模式 · 只读"
-                : _lastDirty ? "编辑源有未保存修改" : "编辑源无未保存修改";
+            if (_sourceState != null)
+            {
+                _sourceState.text = _asset == null ? "编辑源缺失" : !CanEdit ? "播放模式 · 只读"
+                    : _lastDirty ? "编辑源有未保存修改" : "编辑源无未保存修改";
+                MobaWorkbenchStyle.StyleStatus(_sourceState, attention: _asset == null || _lastDirty, muted: !CanEdit);
+            }
             _saveButton?.SetEnabled(CanEdit);
             var skill = Skill;
             _draftButton?.SetEnabled(CanEdit && DefaultFlow(skill) > 0);
+            if (_timelineTrialButton != null)
+            {
+                _timelineTrialButton.style.display = CurrentTimelineTrial() == null ? DisplayStyle.None : DisplayStyle.Flex;
+                _timelineTrialButton.SetEnabled(CanEdit);
+            }
             _previewButton?.SetEnabled(skill != null);
             if (_status != null) _status.text = _message ?? "管线编辑写入 SkillFlowCO；技能绑定来自只读的发布配置。";
             _refreshSelectedSummary?.Invoke();

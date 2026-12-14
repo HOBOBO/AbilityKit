@@ -56,10 +56,11 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents.Snapshot
                     if (IsCurrent()) _sink.OnDamageEventSnapshot(packet, entries);
                 }));
             _subscriptions.Add(_snapshots.Subscribe<PresentationCueData[]>(
-                MobaOpCodes.Snapshot.PresentationCue,
+                PresentationCueSnapshotRoute.OpCode,
                 (packet, entries) =>
                 {
-                    if (IsCurrent()) _sink.OnPresentationCueSnapshot(packet, entries);
+                    if (IsCurrent())
+                        _sink.ApplyPresentationCues(entries, packet is FramePacket frame ? frame.Frame.Value : 0);
                 }));
         }
 

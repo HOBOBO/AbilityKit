@@ -50,7 +50,25 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             public string Error;
             public bool Bound;
             public bool Selected;
-            public bool Changed => After != null && !JToken.DeepEquals(Before, After);
+            public bool Changed => After != null && ChangedFields().Any();
+
+            internal IEnumerable<string> ChangedFields()
+            {
+                if (After == null) yield break;
+                foreach (var name in Before.Properties().Select(field => field.Name)
+                    .Concat(After.Properties().Select(field => field.Name)).Distinct(StringComparer.Ordinal))
+                {
+                    var before = Before[name];
+                    var after = After[name];
+                    if (name == "frameRate" && IsNumber(before) && IsNumber(after))
+                    {
+                        if (before.Value<double>() != after.Value<double>()) yield return name;
+                    }
+                    else if (!JToken.DeepEquals(before, after)) yield return name;
+                }
+            }
+
+            private static bool IsNumber(JToken value) => value?.Type is JTokenType.Integer or JTokenType.Float;
             public string Label => Target["modelId"] != null ? Target.Value<int>("modelId") + " / " + Target.Value<string>("animationKey")
                 : Target.Value<int>("entityCode") + " / " + Target.Value<string>("path") +
                 " / " + Target.Value<int>("skillId") + " / " + string.Join("/", Target["nodeIds"].Values<string>());
@@ -63,6 +81,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             public JObject Fingerprints;
             public int EntityCode;
             public int ModelId;
+            internal GameObject Model;
+            internal AnimatorController Controller;
+            internal List<StateInfo> ModelStates;
             public readonly List<Row> Rows = new List<Row>();
             public readonly List<string> Errors = new List<string>();
         }
@@ -105,6 +126,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             Track(scan, AssetDatabase.GetAssetPath(model));
             Track(scan, AssetDatabase.GetAssetPath(controller));
             var states = CollectStates(model, controller);
+            scan.Model = model;
+            scan.Controller = controller;
+            scan.ModelStates = states;
             var bindings = scan.Bindings["bindings"].OfType<JObject>().ToArray();
             if (bindings.Select(b => TargetKey((JObject)b["target"])).Distinct().Count() != bindings.Length)
                 throw new InvalidDataException("Duplicate stable animation target.");
@@ -127,7 +151,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 if (matches.Length != 1) { row.Error = "稳定动画绑定失效或无法唯一匹配，请显式选择。"; continue; }
                 covered.Add(matches[0]);
                 Select(scan, row, matches[0]);
-                row.Selected = row.Error == null && row.Warnings.Count == 0;
+                row.Selected = (row.Changed || !row.Bound) && row.Error == null && row.Warnings.Count == 0;
             }
             foreach (var state in states.Where(s => !covered.Contains(s)))
             {
@@ -144,6 +168,131 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             VerifyFingerprints(scan.Fingerprints);
             WriteReport(scan);
             return scan;
+        }
+
+        internal static Row[] RegisteredModelActions(ScanResult scan, StateInfo state) => scan.Rows.Where(row =>
+            row.Before.Count > 0 && (row.State?.State == state.State || (row.State == null &&
+                row.Before.Value<int>("layer") == state.Layer && row.Before.Value<string>("animatorState") == state.FullName)))
+            .ToArray();
+
+        internal static string ModelClipError(AnimationClip clip)
+        {
+            if (clip == null || !EditorUtility.IsPersistent(clip)) return "请选择项目中已导入的 AnimationClip。";
+            if (clip.legacy) return "Legacy 动画不能接入此 Animator；请使用非 Legacy 的 Clip。";
+            if (EditorUtility.IsDirty(clip)) return "Clip 有未保存修改，请保存素材后重试。";
+            try { DurationFrames(clip.length, clip.frameRate); }
+            catch (InvalidDataException) { return "Clip 没有有效的时长或帧率。"; }
+            return null;
+        }
+
+        internal static string ModelActionError(ScanResult scan, StateInfo selected, int layer, string stateName, string key)
+        {
+            if (selected == null)
+            {
+                var layers = scan.Controller.layers;
+                if (layer < 0 || layer >= layers.Length || layers[layer].stateMachine.defaultState == null)
+                    return "请选择已有默认状态的 Layer；本工具不会改变入口状态。";
+                if (string.IsNullOrWhiteSpace(stateName) || stateName != stateName.Trim() ||
+                    stateName.IndexOfAny(new[] { '.', '/', '\\' }) >= 0 || stateName.Any(char.IsControl))
+                    return "请输入有效的 Animator State 名（不含 .、/ 或反斜杠）。";
+                if (scan.ModelStates.Any(candidate => candidate.Layer == layer && candidate.FullName == layers[layer].name + "." + stateName))
+                    return "该 Layer 已有同名 State，请换名或选择已有 State。";
+            }
+            var registered = selected == null ? Array.Empty<Row>() : RegisteredModelActions(scan, selected);
+            if (registered.Length > 1)
+                return "该 State 有多个已登记的动作键，请在动作列表里选择要编辑的记录。";
+
+            if (string.IsNullOrWhiteSpace(key) || key != key.Trim() || key.Any(char.IsControl))
+                return "请输入有效的稳定动作名（不能有首尾空白或控制字符）。";
+            if (scan.Rows.Any(row => row.Target.Value<string>("animationKey") == key &&
+                (selected == null || (row.State?.State != selected.State && !registered.Contains(row)))))
+                return "当前模型已有相同的动作名，请换一个稳定键。";
+            return null;
+        }
+
+        /// <summary>
+        /// 显式接入 Clip 后重新核对资产指纹，并返回待导出的动作，不写动作表或发布物。
+        /// </summary>
+        internal static (ScanResult Scan, Row Row) StageModelClip(ScanResult scan, AnimationClip clip,
+            StateInfo selected, int layer, string stateName, string key)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("请退出 Play Mode 后再接入动作。");
+            if (scan.Model == null || scan.Controller == null || scan.ModelStates == null || scan.Errors.Count > 0)
+                throw new InvalidOperationException("请先扫描当前英雄的正式模型。");
+            VerifyFingerprints(scan.Fingerprints);
+            var clipError = ModelClipError(clip);
+            if (clipError != null) throw new InvalidDataException(clipError);
+            var controller = scan.Controller;
+            var controllerPath = AssetDatabase.GetAssetPath(controller);
+            if (EditorUtility.IsDirty(scan.Model) || AssetDatabase.LoadAllAssetsAtPath(controllerPath).Any(EditorUtility.IsDirty))
+                throw new InvalidOperationException("模型或 Animator Controller 有未保存修改，请保存后重新扫描。");
+
+            var state = selected == null ? null : CollectStates(scan.Model, controller).SingleOrDefault(candidate => candidate.State == selected.State);
+            if (selected != null && (state == null || state.State.motion != null && state.Clip != clip))
+                throw new InvalidOperationException("只能使用已引用此 Clip 的 State 或空 Motion State；不会覆盖已有动作。");
+            var registered = state == null ? Array.Empty<Row>() : RegisteredModelActions(scan, state);
+            if (registered.Length == 1 && registered[0].Target.Value<string>("animationKey") != key)
+                throw new InvalidDataException("该 State 已登记，请继续使用既有动作键。");
+            var actionError = ModelActionError(scan, state, layer, stateName, key);
+            if (actionError != null) throw new InvalidDataException(actionError);
+
+            if (state?.Clip == clip) return (scan, StageModelRow(scan, state, key));
+            if (!AssetDatabase.IsOpenForEdit(controller))
+                throw new InvalidOperationException("Animator Controller 不可写，请检查资源权限或版本控制状态。");
+
+            const string undoLabel = "接入 MOBA 角色动作";
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(undoLabel);
+            try
+            {
+                var animatorState = state?.State;
+                if (animatorState == null)
+                {
+                    var machine = controller.layers[layer].stateMachine;
+                    Undo.RegisterCompleteObjectUndo(machine, undoLabel);
+                    animatorState = machine.AddState(stateName);
+                    EditorUtility.SetDirty(machine);
+                }
+                Undo.RegisterCompleteObjectUndo(animatorState, undoLabel);
+                animatorState.motion = clip;
+                EditorUtility.SetDirty(animatorState);
+                EditorUtility.SetDirty(controller);
+                AssetDatabase.SaveAssetIfDirty(controller);
+
+                var refreshed = ScanModelAuthoring(scan.Authoring, scan.ModelId);
+                var resolved = refreshed.ModelStates.Single(candidate => candidate.State == animatorState);
+                var row = StageModelRow(refreshed, resolved, key);
+                Undo.CollapseUndoOperations(undoGroup);
+                return (refreshed, row);
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(undoGroup);
+                EditorUtility.SetDirty(controller);
+                AssetDatabase.SaveAssetIfDirty(controller);
+                throw;
+            }
+        }
+
+        private static Row StageModelRow(ScanResult scan, StateInfo state, string key)
+        {
+            var row = RegisteredModelActions(scan, state).SingleOrDefault() ?? scan.Rows.FirstOrDefault(candidate =>
+                candidate.Before.Count == 0 && candidate.State?.State == state.State);
+            if (row == null)
+            {
+                row = new Row { Target = new JObject { ["modelId"] = scan.ModelId },
+                    Before = new JObject(), Choices = scan.ModelStates };
+                Select(scan, row, state);
+                if (row.Error != null) throw new InvalidDataException(row.Error);
+                scan.Rows.Add(row);
+            }
+            else if (row.State != state || row.Error != null) Select(scan, row, state);
+            if (row.Error != null) throw new InvalidDataException(row.Error);
+            row.Target["animationKey"] = key;
+            row.Selected = true;
+            return row;
         }
 
         // Public to support isolated imported-asset integration tests without production writes.
@@ -403,6 +552,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             {
                 if (!scan.Rows.Contains(row) || row.Error != null || row.After == null)
                     throw new InvalidDataException("Cannot apply unresolved animation target: " + row.Label);
+                if (scan.ModelId > 0 && (row.State?.State == null || row.State.State.motion != row.State.Clip ||
+                    EditorUtility.IsDirty(row.State.State) || EditorUtility.IsDirty(row.State.Clip) || EditorUtility.IsDirty(row.State.Controller)))
+                    throw new InvalidDataException("Animator State 或 Clip 已有未保存修改，请保存并重新扫描：" + row.Label);
                 if (!selectedKeys.Add(TargetKey(row.Target)) || (scan.ModelId > 0 &&
                     (string.IsNullOrWhiteSpace(row.Target.Value<string>("animationKey")) ||
                      row.Target.Value<string>("animationKey") != row.Target.Value<string>("animationKey").Trim())))

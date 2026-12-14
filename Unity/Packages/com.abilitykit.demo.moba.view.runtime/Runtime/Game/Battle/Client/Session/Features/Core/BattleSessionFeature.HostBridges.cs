@@ -164,12 +164,14 @@ namespace AbilityKit.Game.Flow
             float deltaTime) =>
             TickConfirmedAuthorityWorldSim(deltaTime);
 
-        void ISessionTickLoopPort.TickPresentation(float deltaTime)
+        private void TickStateSyncPrediction()
         {
             if (_plan.UsesStateSyncAuthority)
-            {
                 _runtime.Recovery.TickNetworkBattleCastUpdate();
-            }
+        }
+
+        void ISessionTickLoopPort.TickPresentation(float deltaTime)
+        {
             TickRemoteInterpolation(deltaTime);
             if (_plan.UsesStateSyncAuthority)
                 _stateSyncPredictionPresentation?.Present(_runtime.Recovery);

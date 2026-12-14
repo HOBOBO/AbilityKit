@@ -33,6 +33,65 @@ public sealed class MobaCastContextBattleTests
     private const int TriggerId = 99190151;
     private const int BuffId = 99190152;
 
+    [Fact]
+    public void Self_applied_bleed_deals_periodic_damage_and_stops_after_expiry()
+    {
+        const int bleedId = 99190153;
+        const int tickEffectId = 99190154;
+        const float damagePerTick = 25f;
+        using var battle = new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault());
+        battle.Initialize();
+        battle.Start();
+        for (var step = 0; step < 8 && battle.Context.EcsWorld == null; step++) battle.Tick();
+        battle.SetupBattle();
+        for (var step = 0; step < 10; step++) battle.Tick();
+        var setup = new LiveSimSetupActionExecutor(battle);
+        setup.Execute(new MobaAcceptanceSetupActionExpectation
+        {
+            action = "spawn_actor", alias = "bleed_owner", heroId = 1001, attributeTemplateId = 1001,
+            playerId = "bleed_owner", teamId = 1,
+            position = new MobaAcceptanceVector3Expectation { x = 100, z = 100 }
+        });
+        Assert.True(setup.TryGetActorId("bleed_owner", out var owner));
+        setup.Tick(2);
+
+        var services = battle.RuntimeServices!;
+        var configs = services.Resolve<MobaConfigDatabase>();
+        var buffs = Assert.IsType<IntKeyConfigTable<BuffMO>>(configs.GetTable<BuffMO>());
+        buffs.Add(bleedId, new BuffMO(new BuffDTO
+        {
+            Id = bleedId, DurationMs = 760, MaxStacks = 1, IntervalMs = 300,
+            OnIntervalEffects = new[] { tickEffectId }
+        }));
+        var damage = NamedCall(GiveDamageSchema.Instance.ActionId, new()
+        {
+            ["damage_type"] = ActionArgValue.OfConst((int)DamageType.True, "damage_type"),
+            ["damage_value"] = ActionArgValue.OfConst(damagePerTick, "damage_value"),
+            ["reason_kind"] = ActionArgValue.OfConst((int)DamageReasonKind.Buff, "reason_kind"),
+            ["reason_param"] = ActionArgValue.OfConst(bleedId, "reason_param"),
+            ["target_self"] = ActionArgValue.OfConst(1, "target_self")
+        });
+        var plan = new TriggerPlan<object>(phase: 0, priority: 0, triggerId: tickEffectId, actions: new[] { damage });
+        services.Resolve<TriggerPlanJsonDatabase>().AddRecord(new TriggerPlanJsonDatabase.Record(
+            tickEffectId, string.Empty, 0, TriggerPlanScope.Global, in plan, TriggerPlanExecutableDsl.Action(damage)));
+
+        var initialHp = setup.GetActorHp(owner);
+        Assert.True(services.Resolve<MobaBuffService>().ApplyBuffImmediate(owner, bleedId, owner, 0));
+        Assert.Equal(1, setup.CountActorBuffs(owner, bleedId));
+        setup.TickMilliseconds(150);
+        Assert.Equal(initialHp, setup.GetActorHp(owner), 3);
+        setup.TickMilliseconds(230);
+        Assert.Equal(initialHp - damagePerTick, setup.GetActorHp(owner), 3);
+        setup.TickMilliseconds(240);
+        var afterTicks = initialHp - 2 * damagePerTick;
+        Assert.Equal(afterTicks, setup.GetActorHp(owner), 3);
+        Assert.Equal(1, setup.CountActorBuffs(owner, bleedId));
+        setup.TickMilliseconds(200);
+        Assert.Equal(0, setup.CountActorBuffs(owner, bleedId));
+        setup.TickMilliseconds(600);
+        Assert.Equal(afterTicks, setup.GetActorHp(owner), 3);
+    }
+
     [Theory]
     [InlineData(0f, 160f, 70f)]
     [InlineData(.5f, 200f, 55f)]

@@ -6,7 +6,6 @@ using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.Host.Framework;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Coordinator;
-using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Demo.Moba.Services;
 
 namespace AbilityKit.Demo.Moba.Session
@@ -23,7 +22,6 @@ namespace AbilityKit.Demo.Moba.Session
         LogicWorldEntityState[] GetLogicWorldEntityStates();
         int FillLogicWorldEntityStates(IList<LogicWorldEntityState> buffer);
         int FillCoordinatorEntityStates(IList<SnapshotEntityState> buffer);
-        bool TryGetSnapshot(FrameIndex frame, out WorldStateSnapshot snapshot);
         int CollectSnapshots(FrameIndex frame, IList<WorldStateSnapshot> snapshots, int maxSnapshots = 32);
     }
 
@@ -44,7 +42,6 @@ namespace AbilityKit.Demo.Moba.Session
         private ILogicWorldDriveGate _driveGate;
         private IWorldFrameGuard _frameGuard;
         private MobaPlayerInputCommandConverter _inputConverter;
-        private MobaTransformSnapshotDispatcher _transformSnapshots;
         private MobaCoordinatorStateAdapter _stateAdapter;
         private readonly List<LogicWorldEntityState> _logicEntityStateBuffer = new List<LogicWorldEntityState>(32);
         private FrameIndex _currentFrame;
@@ -52,9 +49,6 @@ namespace AbilityKit.Demo.Moba.Session
         // double IEEE 累计位一致，不参与逐帧模拟判定，故保留 double 不迁定点。
         private double _logicTimeSeconds;
         private bool _isRunning;
-
-        // 位置快照事件回调（由 ET Logic 层设置）
-        private System.Action<int, MobaActorTransformSnapshotEntry[]>? _onTransformSnapshot;
 
         public void Bind(IWorld world, HostRuntime hostRuntime)
         {
@@ -89,7 +83,6 @@ namespace AbilityKit.Demo.Moba.Session
             }
 
             var inputConverter = new MobaPlayerInputCommandConverter();
-            var transformSnapshots = new MobaTransformSnapshotDispatcher(world);
             var stateAdapter = new MobaCoordinatorStateAdapter();
 
             _world = world;
@@ -98,16 +91,7 @@ namespace AbilityKit.Demo.Moba.Session
             _driveGate = driveGate;
             world.Services.TryResolve(out _frameGuard);
             _inputConverter = inputConverter;
-            _transformSnapshots = transformSnapshots;
             _stateAdapter = stateAdapter;
-        }
-
-        /// <summary>
-        /// 设置位置快照回调（由 ET Logic 层调用）
-        /// </summary>
-        public void SetTransformSnapshotCallback(System.Action<int, MobaActorTransformSnapshotEntry[]>? callback)
-        {
-            _onTransformSnapshot = callback;
         }
 
         public void SetEntityStates(IEnumerable<EntityState> states)
@@ -255,16 +239,6 @@ namespace AbilityKit.Demo.Moba.Session
             return FillCoordinatorEntityStates(buffer);
         }
 
-        public bool TryGetSnapshot(FrameIndex frame, out WorldStateSnapshot snapshot)
-        {
-            if (_runtime == null)
-            {
-                throw new InvalidOperationException("MobaBattleDriverHost requires IMobaBattleRuntimePort for snapshot output.");
-            }
-
-            return _runtime.TryGetSnapshot(frame, out snapshot);
-        }
-
         public int CollectSnapshots(FrameIndex frame, IList<WorldStateSnapshot> snapshots, int maxSnapshots = 32)
         {
             if (frame.Value < 0)
@@ -287,19 +261,7 @@ namespace AbilityKit.Demo.Moba.Session
                 throw new InvalidOperationException("MobaBattleDriverHost requires IMobaBattleRuntimePort for snapshot output.");
             }
 
-            if (_runtime is IMobaBattleOutputPort snapshotReadModel)
-            {
-                return snapshotReadModel.CollectSnapshots(frame, snapshots, maxSnapshots);
-            }
-
-            var collected = 0;
-            if (_runtime.TryGetSnapshot(frame, out var snapshot))
-            {
-                snapshots.Add(snapshot);
-                collected = 1;
-            }
-
-            return collected;
+            return _runtime.CollectSnapshots(frame, snapshots, maxSnapshots);
         }
 
         public void AdvanceFrame(float deltaTime)
@@ -315,15 +277,12 @@ namespace AbilityKit.Demo.Moba.Session
             }
 
             /*
-             * 由世界门禁确认执行及清理完成后，才推进宿主已提交帧并派发快照。
+             * 由世界门禁确认执行及清理完成后，才推进宿主已提交帧。
              */
             _hostRuntime?.Tick(deltaTime);
             if (_frameGuard != null && !_frameGuard.CanCommit) return;
             _currentFrame = new FrameIndex(_currentFrame.Value + 1);
             _logicTimeSeconds += deltaTime;
-
-            // 从战斗逻辑层统一运行时端口获取位置快照。
-            TryGetTransformSnapshot();
         }
 
         private FrameIndex GetDefaultInputTargetFrame()
@@ -339,14 +298,6 @@ namespace AbilityKit.Demo.Moba.Session
         private bool CanDriveLogicWorld(float deltaTime)
         {
             return _driveGate != null && _driveGate.CanDriveLogicWorld(deltaTime);
-        }
-
-        /// <summary>
-        /// 从战斗逻辑层统一运行时端口获取位置快照。
-        /// </summary>
-        private void TryGetTransformSnapshot()
-        {
-            _transformSnapshots?.TryDispatch(_currentFrame, _onTransformSnapshot);
         }
 
     }

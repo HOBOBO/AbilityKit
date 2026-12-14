@@ -20,15 +20,5 @@ namespace ET.Logic
                 ScenarioConfig = ETLocalMobaScenarioConfig.CreateLocalScenarioDefaults()
             };
         }
-
-        public static ETDemoProcessLaunchOptions CreateLocalSmokeDefaults()
-        {
-            return new ETDemoProcessLaunchOptions
-            {
-                AutoLogin = true,
-                AutoEnterBattle = true,
-                ScenarioConfig = ETLocalMobaScenarioConfig.CreateLocalSmokeDefaults()
-            };
-        }
     }
 }

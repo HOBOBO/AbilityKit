@@ -3,6 +3,33 @@ using AbilityKit.Combat.Projectile;
 
 namespace AbilityKit.Demo.Moba.Services.Projectile
 {
+    /// <summary>
+    /// 区域事件的已发布名称和类型化绑定；兼容名称不新增派发通道。
+    /// </summary>
+    internal static class MobaAreaTriggering
+    {
+        internal const string Prefix = "area.";
+        internal const string Delay = Prefix + "delay";
+        internal const string Spawn = Prefix + "spawn";
+        internal const string Enter = Prefix + "enter";
+        internal const string Cross = Prefix + "cross";
+        internal const string Exit = Prefix + "exit";
+        internal const string Tick = Prefix + "tick";
+        internal const string Stay = Prefix + "stay";
+        internal const string Expire = Prefix + "expire";
+
+        internal static class Bound
+        {
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Delay = new(MobaAreaTriggering.Delay);
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Spawn = new(MobaAreaTriggering.Spawn);
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Enter = new(MobaAreaTriggering.Enter);
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Cross = new(MobaAreaTriggering.Cross);
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Exit = new(MobaAreaTriggering.Exit);
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Tick = new(MobaAreaTriggering.Tick);
+            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Expire = new(MobaAreaTriggering.Expire);
+        }
+    }
+
     public sealed class AreaEventArgs : IMobaActorContextProvider, IMobaOriginContextProvider, IMobaTriggerLineageContextProvider, IMobaContextSourceProvider, IMobaPersistentContextSourceProvider
     {
         public string EventId;

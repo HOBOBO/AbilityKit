@@ -41,7 +41,6 @@ Console Demo 主要解决三个问题：
 | `src/AbilityKit.Demo.Moba.Console/Battle/Sync/IBattleSyncAdapter.cs` | Console 同步适配抽象，屏蔽 Lockstep、SnapshotAuthority、Hybrid 差异 |
 | `src/AbilityKit.Demo.Moba.Console/Battle/Sync/FrameSyncAdapter.cs` | Lockstep 模式的本地帧同步适配器，镜像 `ConsoleBattleContext` 的帧和逻辑时间 |
 | `src/AbilityKit.Demo.Moba.Console/View/ConsoleBattleView.cs` | Console 表现面，渲染实体、血条、投射物、区域和浮字 |
-| `src/AbilityKit.Demo.Moba.Console/View/ConsoleBattleViewEventSink.cs` | 把 Share 层视图事件翻译成 Console view 调用 |
 | `src/AbilityKit.Demo.Moba.Console/AutoTest/AutoTestRunner.cs` | 自动测试入口，用共享脚本 runner 驱动 Demo tick 并验证初始化/阶段状态 |
 
 ---
@@ -75,9 +74,6 @@ flowchart TB
 
     InputFeature --> InputSink[IWorldInputSink]
     SyncAdapter --> ViewBinder[ConsoleViewBinder]
-    SharedMoba --> SnapshotDispatcher[FrameSnapshotDispatcher]
-    SnapshotDispatcher --> ViewEventSink[ConsoleBattleViewEventSink]
-    ViewEventSink --> View
 ```
 
 这张图里有两个容易混淆的“世界”：
@@ -364,36 +360,21 @@ flowchart TB
 | 边界 | 当前源码 |
 |------|----------|
 | 逻辑帧推进位置 | Bootstrapper 先推进 context 帧号和时间，再 tick 阶段、runtime world、view、sync |
-| 快照分发入口 | 共享快照通过 `FrameSnapshotDispatcher` 订阅 OpCode 后进入 `ConsoleBattleViewEventSink` |
+| 表现数据入口 | `ConsoleViewBinder` 读取同步适配器的 Actor 状态；Console 不接收共享 Cue 快照 |
 | Demo 覆盖范围 | 同时覆盖输入、同步适配、runtime world、表现事件、自动测试和回放 |
 
 ---
 
 ## 12. 表现链路
 
-Console 表现有两条输入来源：
+Console 表现的现用交接点为：
 
-| 来源 | 目标 | 说明 |
-|------|------|------|
-| `ConsoleViewFeature.Tick()` | `ConsoleBattleView.Tick()` | 每帧更新浮字、投射物、区域效果等本地表现状态 |
-| Share 快照/事件 | `ConsoleBattleViewEventSink` | 把 EnterGame、ActorSpawn、Transform、Projectile、Area、Damage、PresentationCue 等事件翻译成 Console view 调用 |
+| 来源 | 目标 | 职责 |
+| --- | --- | --- |
+| `ConsoleViewFeature.Tick()` 与宿主 Tick | `ConsoleBattleView.Tick()` | 更新 Console 本地视图 |
+| `IBattleSyncAdapter.GetAllActorStates()` | `ConsoleViewBinder` | 同步 Actor 状态并推进插值 |
 
-```mermaid
-sequenceDiagram
-    participant Runtime as Moba Runtime / Share Snapshot
-    participant Dispatcher as FrameSnapshotDispatcher
-    participant Sink as ConsoleBattleViewEventSink
-    participant View as ConsoleBattleView
-    participant Renderer as ConsoleRenderer
-
-    Runtime->>Dispatcher: dispatch MobaOpCodes snapshot/event
-    Dispatcher->>Sink: OnEnterGame / OnActorSpawn / OnDamageEvent
-    Sink->>View: RegisterEntity / UpdateActorPosition / ShowFloatingText
-    View->>View: Tick(deltaTime)
-    View->>Renderer: Clear / DrawText / Present
-```
-
-`ConsoleBattleView.Render()` 会把区域、投射物、实体名、实体符号、血条、浮字、VFX 都画到 Console renderer。这样可以在无 Unity 的环境里验证表现事件是否完整、顺序是否合理、字段是否足够。
+`ConsoleBattleView.Render()` 能绘制实体、区域、投射物、浮字和 VFX，但绘制能力不代表共享世界事件已接入。未接到正式输入的旧快照派发器与 sink 已退役，详见 [Console 源码级装配链路](MOBA/20-ConsoleDemoBootstrapAndFeatureDeepDive.md#61-正式视图入口)。
 
 ---
 
@@ -484,7 +465,7 @@ flowchart LR
 5. `BattleEntityFeature` 与 `BattleEntityFactory`：Console 本地 ECS 如何产生角色实体。
 6. `ConsoleInputHandler`、`ConsoleInputFeature`、`HostNetworkInputSink`：输入从按键、`PlayerInputCommand` 到正式 Host request/response 的路径。
 7. `SyncAdapterFactory` 与 `FrameSyncAdapter`：同步适配器在 Console 中的职责边界。
-8. `ConsoleBattleViewEventSink` 与 `ConsoleBattleView`：共享事件如何驱动 Console 表现。
+8. `ConsoleViewBinder` 与 `ConsoleBattleView`：Actor 状态插值与本地视图生命周期。
 9. `AutoTestRunner`：Demo 如何成为自动化验收入口。
 
 ---
@@ -493,13 +474,13 @@ flowchart LR
 
 | 容易混淆的判断 | 设计边界 |
 |----------------|----------|
-| Console Demo 只是打印日志 | 它会创建阶段流、本地 ECS、runtime world、输入链路、同步适配器和表现事件 sink |
+| Console Demo 只是打印日志 | 它会创建阶段流、本地 ECS、runtime world、输入链路、同步适配器和本地视图 |
 | `ConsoleBattleBootstrapper.Run()` 是启动入口 | 当前源码没有这个方法，启动由 `Program.Main` 调用 `Initialize()`、`Start()`、`SetupBattle()` 完成 |
 | 帧循环由同步适配器推进 | 当前帧号和逻辑时间在 `ConsoleBattleBootstrapper.Tick()` 中推进，`FrameSyncAdapter` 主要镜像和广播同步状态 |
 | 输入线程直接提交命令到世界 | 键盘线程只写 HUD 状态，提交发生在 `ConsoleInputFeature.Tick()` |
 | Console 输入可以在无连接时退化为本地记录 | 当前 `CreateBattleSession()` 要求 Host client 已连接，否则抛异常；输入统一走 `HostNetworkInputSink`，不存在旧 DirectCall fallback |
 | Console 本地 ECS 和 MOBA runtime world 是同一个对象 | 它们是两条路径：前者服务 Console 演示实体，后者服务共享 MOBA runtime |
-| View 事件只能在 Unity 表现 | `ConsoleBattleViewEventSink` 证明 Share 层事件可以适配到 Console 表现面 |
+| Console 与 Unity 有同样的 Cue 输出 | Unity 有正式的类型化 Cue 消费路径；Console 当前没有 |
 
 ---
 
@@ -530,7 +511,7 @@ Unity 示例新增的 `DemoLaunchRequest`、`DemoGameplayCatalogSO`、`DemoGamep
 
 这两条路径共享的是 World、Host、输入、Snapshot 和 MOBA runtime 等底层契约，不共享应用层启动协议。项目可以借鉴 Unity Profile/Catalog 的数据驱动思想，但不应让无 Unity 宿主反向依赖 `ScriptableObject`，也不应把 Console 的 `BattleFlow` 和 Feature 集合塞进统一 Starter。
 
-当前 Console 入口还有一个需要明确治理的生命周期差异：`Program.Main` 的 `finally` 只调用 `_bootstrapper.Stop()`，而 `Stop()` 只把 `_running` 置为 false 并停止 Flow；Host client/network、WorldManager、SnapshotDispatcher、SyncAdapter 和 View 等完整清理由 `Dispose()` 执行。测试常通过 `using` 或显式释放覆盖这条路径，但交互式 CLI 正常退出并未在入口处调用 `Dispose()`。因此不能把“主循环停止”描述成“所有资源已经释放”。
+当前 Console 入口还有一个需要明确治理的生命周期差异：`Program.Main` 的 `finally` 只调用 `_bootstrapper.Stop()`，而 `Stop()` 只把 `_running` 置为 false 并停止 Flow；Host client/network、WorldManager、SyncAdapter 和 View 等完整清理由 `Dispose()` 执行。测试常通过 `using` 或显式释放覆盖这条路径，但交互式 CLI 正常退出并未在入口处调用 `Dispose()`。因此不能把“主循环停止”描述成“所有资源已经释放”。
 
 ---
 
@@ -547,4 +528,4 @@ Unity 示例新增的 `DemoLaunchRequest`、`DemoGameplayCatalogSO`、`DemoGamep
 
 文档类型：示例分析与纯 .NET 验收指南 | 事实基线：2026-08-17 | 证据等级：E0/E1 源码构建面、E2 可执行入口、较多 E3 bootstrapper 消费；未在本批生成 E4/E5 artifact
 
-*文档版本：v3.1 | 最后更新：2026-08-17*
+*文档版本：v3.2 | 最后更新：2026-12-12（仅核校视图入口及相关生命周期表述）*

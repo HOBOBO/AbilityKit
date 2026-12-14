@@ -24,7 +24,10 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
         void OnDamageEventSnapshot(ISnapshotEnvelope packet, DamageEventData[] entries);
 
-        void OnPresentationCueSnapshot(ISnapshotEnvelope packet, PresentationCueData[] entries);
+        /// <summary>
+        /// 按派发顺序消费已解码的 Cue。表现帧号只用于条目未提供来源帧时的去重回退，不是同步游标。
+        /// </summary>
+        void ApplyPresentationCues(PresentationCueData[] entries, int snapshotFrame);
 
         /// <summary>Requests a one-shot replay of persistent presentation state.</summary>
         bool RefreshPresentationState();

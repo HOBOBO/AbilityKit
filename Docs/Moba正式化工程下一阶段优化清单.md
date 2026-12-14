@@ -307,7 +307,7 @@ ET 逻辑驱动器的 `DispatchFrameSnapshot` 原先把 `FrameSnapshotData` 中�
 
 - `FrameSnapshotDispatcher` 同时实现 list bridge，并提供 `SubscribeList<T>`；列表订阅收到的是生产者传入的同一个列表引用。
 - 旧数组订阅继续有效。只有存在对应的数组订阅时，list dispatch 才按需复制一次数组，因此兼容成本由实际旧消费者承担。
-- `SnapshotViewAdapter` 已切换到列表订阅，视图 sink 通过 `FrameSnapshotData` 消费列表；列表只保证在本次同步回调期间有效，订阅者需要跨帧保存时自行复制。
+- 列表订阅只保证在本次同步回调期间有效，订阅者需要跨帧保存时自行复制。历史 `SnapshotViewAdapter` 已在[分层审查第 6 批](design/09-ImplementationExamples/MOBA/53-MobaRuntimePresentationBoundaries.md)整件退役，此处不再作为接入入口。
 - ET 的 `DispatchFrameSnapshot` 对变换、投射物、区域、伤害、生成、销毁和技能状态事件优先探测 list bridge，旧 dispatcher 自动回退数组路径。变换和生成仍维护历史 `Last*Snapshot` 数组缓存，保证 ET 调试/采样代码兼容。
 - `DispatchViewSnapshot` 已经直接传递完整 `FrameSnapshotData`，不属于本批数组热点；后续不要为了统一接口重新拆成逐事件数组。
 

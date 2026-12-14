@@ -1,5 +1,9 @@
 namespace AbilityKit.Demo.Moba.Services.Buffs.Triggering
 {
+    using System;
+    using System.Collections.Generic;
+    using AbilityKit.Demo.Moba.Events.Buff;
+
     /// <summary>
     /// Buff 触发事件命名集中定义，避免配置、事件发布和表现桥接各自拼接字符串。
     /// </summary>
@@ -39,6 +43,37 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Triggering
                     ? baseEventId
                     : baseEventId + Separators.EventSegment + effectId;
             }
+        }
+
+        internal static class Bound
+        {
+            internal static readonly MobaBoundTriggerEvent<BuffEventArgs> ApplyOrRefresh = new(Events.ApplyOrRefresh);
+            internal static readonly MobaBoundTriggerEvent<BuffEventArgs> Remove = new(Events.Remove);
+            internal static readonly MobaBoundTriggerEvent<BuffEventArgs> Interval = new(Events.Interval);
+
+            internal static IReadOnlyList<EffectEvent> BindEffects(string eventName, IReadOnlyList<int> effectIds)
+            {
+                if (effectIds.Count == 0) return Array.Empty<EffectEvent>();
+                var events = new List<EffectEvent>(effectIds.Count);
+                foreach (var effectId in effectIds)
+                {
+                    if (effectId <= 0) continue;
+                    events.Add(new EffectEvent(effectId, new MobaBoundTriggerEvent<BuffEventArgs>(Events.WithEffect(eventName, effectId))));
+                }
+                return events;
+            }
+        }
+
+        internal readonly struct EffectEvent
+        {
+            internal EffectEvent(int effectId, MobaBoundTriggerEvent<BuffEventArgs> triggerEvent)
+            {
+                EffectId = effectId;
+                Event = triggerEvent;
+            }
+
+            internal int EffectId { get; }
+            internal MobaBoundTriggerEvent<BuffEventArgs> Event { get; }
         }
 
         public static class Stages

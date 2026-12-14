@@ -35,7 +35,8 @@ public sealed class YamlProtocolSourceParser : IProtocolSourceParser
                 item.MaximumSchemaVersion ?? item.MinimumSchemaVersion ?? 1,
                 item.MaximumPayloadBytes ?? 1048576,
                 item.CaptureSampleRate ?? 1d,
-                item.SensitiveFields?.Select(value => value?.Trim() ?? string.Empty).ToArray()));
+                item.SensitiveFields?.Select(value => value?.Trim() ?? string.Empty).ToArray(),
+                item.DisplayName));
         }
 
         return new ProtocolCatalogIr(
@@ -94,6 +95,7 @@ public sealed class YamlProtocolSourceParser : IProtocolSourceParser
     private sealed class MessageSource
     {
         public string? Id { get; set; }
+        public string? DisplayName { get; set; }
         public uint OpCode { get; set; }
         public string? Direction { get; set; }
         public string? Kind { get; set; }

@@ -80,11 +80,6 @@ namespace AbilityKit.Demo.Moba.Share
 
         public GameplayClockData GameplayClock { get; }
 
-        /// <summary>
-        /// 表现 Cue 数据列表
-        /// </summary>
-        public IReadOnlyList<PresentationCueData> PresentationCues { get; }
-
         public FrameSnapshotData(
             int frameIndex,
             double timestamp,
@@ -96,7 +91,6 @@ namespace AbilityKit.Demo.Moba.Share
             IReadOnlyList<DamageEventData> damageEvents = null,
             StateHashData stateHash = default,
             IReadOnlyList<ActorSpawnData> actorSpawns = null,
-            IReadOnlyList<PresentationCueData> presentationCues = null,
             IReadOnlyList<ActorDespawnData> actorDespawns = null,
             IReadOnlyList<SkillStateData> skillStates = null,
             IReadOnlyList<ShieldStateData> shieldStates = null,
@@ -119,7 +113,6 @@ namespace AbilityKit.Demo.Moba.Share
             ActorIndicators = actorIndicators ?? Array.Empty<ActorIndicatorStateData>();
             HasActorIndicators = actorIndicators != null;
             GameplayClock = gameplayClock;
-            PresentationCues = presentationCues ?? Array.Empty<PresentationCueData>();
         }
     }
 

@@ -272,6 +272,21 @@
         "CastKind": "Auxiliary",
         "LevelSource": "Slot",
         "LevelSourceSlot": 5
+      },
+      {
+        "SkillId": 30010101,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30010201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30010301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
       }
     ]
   },
@@ -285,6 +300,10 @@
       {
         "Path": "life/alive/action/casting.fishbones",
         "CastContext": "Current"
+      },
+      {
+        "Path": "life/alive/action/casting",
+        "CastContext": "Current"
       }
     ],
     "Conditions": [
@@ -293,7 +312,7 @@
         "Expression": {
           "All": [
             {
-              "Fact": "casting"
+              "Fact": "casting.automatic"
             },
             {
               "ParameterId": 4,
@@ -308,7 +327,7 @@
         "Expression": {
           "All": [
             {
-              "Fact": "casting"
+              "Fact": "casting.automatic"
             },
             {
               "ParameterId": 4,
@@ -377,6 +396,23 @@
             }
           ]
         }
+      }
+    ],
+    "Casts": [
+      {
+        "SkillId": 30020201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30020301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30020401,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
       }
     ]
   },
@@ -526,6 +562,11 @@
         "SkillId": 30050501,
         "ActionRequestEvent": "skill.timeline.cast",
         "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30050301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
       }
     ]
   },
@@ -607,7 +648,29 @@
           "MinimumCompletionMs": 3250
         }
       ]
-    }
+    },
+    "Casts": [
+      {
+        "SkillId": 30060201,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30060301,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30060401,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      },
+      {
+        "SkillId": 30060501,
+        "ActionRequestEvent": "skill.timeline.cast",
+        "ActionRequestPath": "life/alive/action/casting"
+      }
+    ]
   },
   {
     "DefinitionId": "moba.character.3007",

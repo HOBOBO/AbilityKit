@@ -609,7 +609,7 @@ namespace AbilityKit.Demo.Moba.Services
             var instanceId = entry.TriggerContext != null ? entry.TriggerContext.SourceContextId : 0L;
             _logger.LogSkillStage(entry.TriggerContext.CasterActorId, entry.TriggerContext.SkillId, instanceId, "PreCast", "Starting");
 
-            MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastStart, entry.TriggerContext);
+            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastStart, entry.TriggerContext);
 
             var startingInstanceId = PushStartingCast(in entry);
             try
@@ -633,7 +633,7 @@ namespace AbilityKit.Demo.Moba.Services
             if (state == EAbilityPipelineState.Completed)
             {
                 _logger.LogSkillStage(entry.TriggerContext.CasterActorId, entry.TriggerContext.SkillId, instanceId, "PreCast", "Completed");
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastComplete, entry.TriggerContext);
+                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastComplete, entry.TriggerContext);
                 TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
                 RunCleanups(in entry, "precast.complete.immediate");
                 // 立即衔接到 Cast。
@@ -643,7 +643,7 @@ namespace AbilityKit.Demo.Moba.Services
             entry.FailReason = TryGetFailReason(entry) ?? $"PreCast state={state}";
             MarkPipelineFailure(ref entry, SkillFailureCodes.Pipeline.PreCastFailed, entry.FailReason);
             _logger.LogSkillFail(entry.TriggerContext.CasterActorId, entry.TriggerContext.SkillId, instanceId, $"PreCastFailed: {entry.FailReason}");
-            MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastFail, entry.TriggerContext, entry.FailReason);
+            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastFail, entry.TriggerContext, entry.FailReason);
 
             TryEndPhaseContext(ref entry, MobaExecutionEndReason.Cancelled);
             TryEndExecutionContext(entry, MobaExecutionEndReason.Cancelled);
@@ -685,7 +685,7 @@ namespace AbilityKit.Demo.Moba.Services
                 // the starting snapshot. Cast-start logic can write HFSM parameters
                 // and immediately re-evaluate the character state; without this
                 // window those writes are evaluated as an unowned/next-slot cast.
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastStart, entry.TriggerContext);
+                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastStart, entry.TriggerContext);
                 entry.Run.Tick(0f);
                 // A rejected first tick must not replace the action of an older
                 // cast that is still waiting for a successful recovery handoff.
@@ -710,7 +710,7 @@ namespace AbilityKit.Demo.Moba.Services
                 entry.FailReason = TryGetFailReason(entry) ?? $"Cast state={state}";
                 MarkPipelineFailure(ref entry, SkillFailureCodes.Pipeline.CastFailed, entry.FailReason);
                 _logger.LogSkillFail(entry.TriggerContext.CasterActorId, entry.TriggerContext.SkillId, instanceId, $"CastFailed: {entry.FailReason}");
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastFail, entry.TriggerContext, entry.FailReason);
+                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastFail, entry.TriggerContext, entry.FailReason);
 
                 TryEndPhaseContext(ref entry, MobaExecutionEndReason.Cancelled);
                 TryEndExecutionContext(entry, MobaExecutionEndReason.Cancelled);
@@ -718,7 +718,7 @@ namespace AbilityKit.Demo.Moba.Services
             else
             {
                 _logger.LogSkillComplete(entry.TriggerContext.CasterActorId, entry.TriggerContext.SkillId, instanceId, (int)(entry.Context.ElapsedTime * 1000f));
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastComplete, entry.TriggerContext);
+                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastComplete, entry.TriggerContext);
 
                 TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
                 TryEndExecutionContext(entry, MobaExecutionEndReason.Completed);
@@ -977,7 +977,7 @@ namespace AbilityKit.Demo.Moba.Services
                 throw new InvalidOperationException("Normal recovery handoff must complete its terminal Timeline.");
             _logger.LogSkillComplete(entry.Context.CasterActorId, entry.Context.SkillId,
                 GetInstanceId(in entry), (int)(entry.Context.ElapsedTime * 1000f));
-            MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastComplete, entry.TriggerContext);
+            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastComplete, entry.TriggerContext);
             TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
             TryEndExecutionContext(entry, MobaExecutionEndReason.Completed);
             RunCleanups(entry.Context, "cast.recovery.complete");
@@ -1096,11 +1096,11 @@ namespace AbilityKit.Demo.Moba.Services
 
                 if (e.Stage == EntryStage.PreCast)
                 {
-                    MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastInterrupt, e.TriggerContext);
+                    MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastInterrupt, e.TriggerContext);
                 }
                 else
                 {
-                    MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastInterrupt, e.TriggerContext);
+                    MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastInterrupt, e.TriggerContext);
                 }
 
                 p?.Interrupt();
@@ -1162,11 +1162,11 @@ namespace AbilityKit.Demo.Moba.Services
 
             if (e.Stage == EntryStage.PreCast)
             {
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastInterrupt, e.TriggerContext);
+                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastInterrupt, e.TriggerContext);
             }
             else
             {
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastInterrupt, e.TriggerContext);
+                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastInterrupt, e.TriggerContext);
             }
 
             p?.Interrupt();
@@ -1233,7 +1233,7 @@ namespace AbilityKit.Demo.Moba.Services
                     if (p.State == EAbilityPipelineState.Completed && entry.Stage == EntryStage.PreCast)
                     {
                         _logger.LogSkillStage(entry.Context.CasterActorId, entry.Context.SkillId, instanceId, "PreCast", "Completed_ChainingToCast");
-                        MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastComplete, entry.TriggerContext);
+                        MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastComplete, entry.TriggerContext);
                         TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
                         RunCleanups(entry.Context, "precast.complete");
                         // 衔接到 Cast。
@@ -1266,7 +1266,7 @@ namespace AbilityKit.Demo.Moba.Services
                     if (p.State == EAbilityPipelineState.Completed && entry.Stage == EntryStage.Cast)
                     {
                         _logger.LogSkillComplete(entry.Context.CasterActorId, entry.Context.SkillId, instanceId, (int)(entry.Context.ElapsedTime * 1000f));
-                        MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastComplete, entry.TriggerContext);
+                        MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastComplete, entry.TriggerContext);
 
                         TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
                         TryEndExecutionContext(entry, MobaExecutionEndReason.Completed);
@@ -1288,11 +1288,11 @@ namespace AbilityKit.Demo.Moba.Services
 
                         if (entry.Stage == EntryStage.PreCast)
                         {
-                            MobaSkillTriggering.Publish(MobaSkillTriggering.Events.PreCastFail, entry.TriggerContext, entry.FailReason);
+                            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastFail, entry.TriggerContext, entry.FailReason);
                         }
                         else
                         {
-                            MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastFail, entry.TriggerContext, entry.FailReason);
+                            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastFail, entry.TriggerContext, entry.FailReason);
                         }
 
                         TryEndPhaseContext(ref entry, MobaExecutionEndReason.Cancelled);

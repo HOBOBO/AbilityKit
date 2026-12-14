@@ -5,6 +5,7 @@ using System.Linq;
 using AbilityKit.ActionEditorImpl;
 using AbilityKit.ActionSchema;
 using AbilityKit.Demo.Moba;
+using AbilityKit.Demo.Moba.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
@@ -27,6 +28,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private readonly MobaSkillFlowCompositePreview _compositePreview = new MobaSkillFlowCompositePreview();
         internal MobaSkillFlowCompositePreview SelectedStagePreview { get; } = new MobaSkillFlowCompositePreview();
         private static TimelineReturn _timelineReturn;
+        private TimelineReturn _returnedTimelineTrial;
+        private Button _timelineTrialButton;
         private string _pendingTimelineExport;
 
         internal static void ClearTimelineReturn() => _timelineReturn = null;
@@ -41,6 +44,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal string Source;
             internal int Frame;
             internal bool Full;
+            internal MobaTimelineTrial Trial;
+            internal int FollowEffectOnReturn;
         }
 
         [InitializeOnLoadMethod]
@@ -115,17 +120,66 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             ActionEditorApp.Window?.Repaint();
         }
 
-        private void OpenBoundTimeline(MobaSkillFlowStructure stage, string source, bool full, int effectId = 0, int atMs = 0, bool castAction = false)
+        internal static void OpenTimelineTrial(MobaTimelineTrial trial, int time)
+        {
+            Open(trial.Baseline.SkillId, trial.FlowId, trial.PhaseId);
+            var window = GetWindow<MobaSkillFlowWorkbench>();
+            var stage = window._selected;
+            var source = RequireTrialSource(stage, trial.PhaseId);
+            MobaSkillFlowTimelineBinding.ReadExport(Absolute(source));
+            window.OpenBoundTimeline(stage, source, full: true, effectId: trial.Rule.ConfigId, atMs: time, trial: trial);
+        }
+
+        private static string RequireTrialSource(MobaSkillFlowStructure stage, string phaseId)
+        {
+            if (stage?.Phase is not SkillTimelinePhaseDef timeline || timeline.PhaseId != phaseId || timeline.MobaLogicTimeline == null)
+                throw new InvalidDataException("仅支持绑定 ActionEditor 且可唯一定位的时间轴阶段。");
+            return MobaSkillFlowTimelineBinding.SourcePathForLogic(AssetDatabase.GetAssetPath(timeline.MobaLogicTimeline))
+                ?? throw new InvalidDataException("找不到该打点绑定的 ActionEditor 作者源。");
+        }
+
+        private void CompareTimelineTrial()
+        {
+            RequireEdit();
+            var context = CurrentTimelineTrial() ?? throw new InvalidOperationException("请返回原阶段后再试跑。");
+            if (IsOpenTimelineSource(context.Source) && ActionEditorApp.CurrentSourceHasChanges() != false)
+                throw new InvalidOperationException("ActionEditor 尚有未保存修改，请先保存并回预览。");
+            var trial = context.Trial;
+            var asset = MobaFlowDraftPreview.ImportAuthorSource();
+            if (EditorUtility.IsDirty(asset)) throw new InvalidOperationException("请先处理 SkillFlowCO 的未保存修改。");
+            var index = Array.FindIndex(asset.dataList, flow => flow?.Id == trial.FlowId);
+            var stage = index < 0 ? null : FindTimelineReturnStage(
+                MobaSkillFlowStructure.Read(asset.dataList[index], index).SelectMany(item => item.Flatten()), context.Phase, trial.PhaseId);
+            if (!string.Equals(RequireTrialSource(stage, trial.PhaseId), context.Source, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("阶段已改绑，请从原用例重新定位打点。");
+            MobaSkillFlowTimelineBinding.ReadExport(Absolute(context.Source));
+            var draft = trial.Baseline.Recompile(asset.dataList);
+            trial.Compare(draft);
+            MobaSkillPreviewWindow.OpenDraftComparison(draft, $"#{_skillId} {Skill?["Name"]}", trial: trial);
+        }
+
+        private TimelineReturn CurrentTimelineTrial() => _returnedTimelineTrial is { } context &&
+            _skillId == context.SkillId && _flowId == context.FlowId && _selected?.Phase?.PhaseId == context.PhaseId ? context : null;
+
+        private void OpenBoundTimeline(MobaSkillFlowStructure stage, string source, bool full, int effectId = 0, int atMs = 0,
+            bool castAction = false, MobaTimelineTrial trial = null, bool followEffectOnReturn = false)
         {
             var preview = full ? SelectedStagePreview : _compositePreview;
             preview.Pause();
             _timelineReturn = null;
+            _returnedTimelineTrial = null;
+            UpdateStatus();
             OpenTimelineSource(source);
-            if (!IsOpenTimelineSource(source)) return;
+            if (!IsOpenTimelineSource(source))
+            {
+                if (trial != null) throw new InvalidOperationException("未打开原时间轴源。");
+                return;
+            }
             _timelineReturn = new TimelineReturn
             {
                 Window = this, SkillId = _skillId, FlowId = _flowId, Phase = stage.Phase,
-                PhaseId = stage.Phase.PhaseId, Source = source, Frame = preview.CurrentFrame, Full = full
+                PhaseId = stage.Phase.PhaseId, Source = source, Frame = preview.CurrentFrame, Full = full, Trial = trial,
+                FollowEffectOnReturn = followEffectOnReturn ? effectId : 0
             };
             if (effectId > 0 || castAction)
             {
@@ -133,9 +187,16 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     ? ActionEditorApp.AssetData.groups.Where(group => group != null && group.IsActive)
                         .SelectMany(group => group.Tracks).Where(track => track != null && track.IsActive)
                         .SelectMany(track => track.Clips).OfType<RequestCastAction>().FirstOrDefault()
-                    : MobaExplainWorkbenchTools.FindTimelinePoint(ActionEditorApp.AssetData, effectId, atMs);
+                    : MobaExplainWorkbenchTools.FindTimelinePoint(ActionEditorApp.AssetData, effectId, followEffectOnReturn ? (int?)null : atMs);
                 SelectActionEditorPoint(clip);
-                if (clip == null) ActionEditorApp.Window?.ShowNotification(new GUIContent("当前源无唯一匹配。若已改时间，请从「逻辑打点」选择。"));
+                if (clip == null && trial != null)
+                {
+                    _timelineReturn = null;
+                    throw new InvalidDataException("ActionEditor 源中没有与发布时点唯一匹配的打点。");
+                }
+                if (clip == null) ActionEditorApp.Window?.ShowNotification(new GUIContent(followEffectOnReturn
+                    ? "发射打点缺失或有多个，请从「逻辑打点」选择。"
+                    : "当前源无唯一匹配。若已改时间，请从「逻辑打点」选择。"));
             }
             ActionEditorApp.Window?.Repaint();
         }
@@ -166,14 +227,35 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             _showSkillPicker = false;
             _discardSelectedReference = true;
             _diagnosticStagePath = stage.Path;
+            _returnedTimelineTrial = context.Trial == null ? null : context;
             if (string.Equals(_pendingTimelineExport, context.Source, StringComparison.OrdinalIgnoreCase))
                 CancelTimelineExportRefresh();
             Load();
             var preview = !_preferFullPipeline && _mainTimelineStage != null ? _compositePreview : SelectedStagePreview;
             preview.SeekFrame(context.Frame);
+            if (context.FollowEffectOnReturn > 0)
+            {
+                var fromDisk = ActionEditorApp.CurrentSourceHasChanges() == true ? "（仍有未保存修改，仅查看磁盘导出）" : "";
+                SkillTimelineEventDTO point;
+                try
+                {
+                    var configured = MobaSkillFlowTimelineBinding.ReadExport(Absolute(context.Source));
+                    point = MobaProjectileDraft.FindUniqueEffectPoint(configured, context.FollowEffectOnReturn);
+                }
+                catch (Exception error)
+                {
+                    SetMessage($"已返回原阶段，无法读取时间轴导出：{error.Message}");
+                    return;
+                }
+                if (point != null) preview.SeekTimeMs(point.AtMs);
+                SetMessage(point == null ? $"已返回原阶段。发射打点缺失或有多个，未自动跳帧{fromDisk}。"
+                    : $"已返回发射阶段并定位 {point.AtMs} ms 的打点{fromDisk}；未发布 Flow、未重跑战斗。");
+                return;
+            }
             SetMessage(ActionEditorApp.CurrentSourceHasChanges() == true
                 ? "已返回原检查帧。ActionEditor 仍有未保存修改，当前仅显示磁盘导出。"
-                : "已返回原检查帧并重读磁盘导出；未发布 Flow、未重跑战斗。");
+                : context.Trial != null ? "已读取导出；可用原用例对照时点与实演，未发布 Flow。"
+                    : "已返回原检查帧并重读磁盘导出；未发布 Flow、未重跑战斗。");
         }
 
         internal static MobaSkillFlowStructure FindTimelineReturnStage(IEnumerable<MobaSkillFlowStructure> stages,
@@ -246,12 +328,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var links = Row();
             links.Add(Heading("主时间轴", 14));
             if (hasSource)
-                links.Add(new Button(() => Run(() => OpenBoundTimeline(stage, source, full: false))) { text = "打开 ActionEditor" });
+                links.Add(MobaWorkbenchStyle.ActionButton(() => Run(() => OpenBoundTimeline(stage, source, full: false)),
+                    "打开 ActionEditor", "编辑此阶段的逻辑与表现时间轴。", primary: true));
             if (source != null)
             {
-                links.Add(new Button(() => Run(ReloadTimelineExports)) { text = "重新检查导出", tooltip = "暂停预览并重读磁盘导出；保留当前阶段的检查帧，不保存或发布。" });
+                links.Add(MobaWorkbenchStyle.ActionButton(() => Run(ReloadTimelineExports), "重新检查导出",
+                    "暂停预览并重读磁盘导出；保留当前阶段的检查帧，不保存或发布。"));
             }
-            links.Add(new Button(() => JumpToDiagnostic(_flowId, stage.Path)) { text = "阶段参数" });
+            links.Add(MobaWorkbenchStyle.ActionButton(() => JumpToDiagnostic(_flowId, stage.Path), "阶段参数"));
             card.Add(links);
 
             SkillTimelinePhaseDTO configured = null;

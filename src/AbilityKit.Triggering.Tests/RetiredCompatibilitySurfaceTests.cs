@@ -2,6 +2,7 @@ using System.Reflection;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Dispatcher;
 using AbilityKit.Triggering.Runtime.Executable;
+using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using Xunit;
 
@@ -9,6 +10,13 @@ namespace AbilityKit.Triggering.Tests;
 
 public sealed class RetiredCompatibilitySurfaceTests
 {
+    [Fact]
+    public void Named_args_passthrough_overloads_are_not_exported_by_the_schema_registry()
+    {
+        var methods = typeof(ActionSchemaRegistry).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+        Assert.DoesNotContain(methods, method => method.Name == "GetParsedArgs");
+    }
+
     [Fact]
     public void Retired_entry_points_stay_absent_from_the_default_assembly()
     {

@@ -260,7 +260,7 @@ sequenceDiagram
 ## 11. 应用层边界
 
 模型动作元数据与技能 Flow 时序各自维护。正式资源由动画同步工具独立导出到
-`Production/Datas/model-animations.xlsx`，状态表现 `play` 通过 `modelId + animationKey`
+`Production/Datas/M-模型动作表.xlsx`，状态表现 `play` 通过 `modelId + animationKey`
 引用 `moba/model_animations`，不要求先建立英雄 HFSM。loop 等播放策略仍属于状态动作；
 旧内联动作兼容保留。导出帧数不会自动改变 `Timeline.DurationMs`、施法锁定或 HFSM 退出条件，
 也不能用客户端动画完成回调驱动权威状态。来源、同步和迁移契约见

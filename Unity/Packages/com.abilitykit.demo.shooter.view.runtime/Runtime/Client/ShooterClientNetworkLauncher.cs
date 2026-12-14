@@ -14,6 +14,7 @@ using AbilityKit.Network.Room;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Network.Sdk;
 using AbilityKit.Network.Sdk.Observability;
+using AbilityKit.Protocol.Room;
 using AbilityKit.Protocol.Shooter;
 
 namespace AbilityKit.Demo.Shooter.View
@@ -738,11 +739,13 @@ namespace AbilityKit.Demo.Shooter.View
                     .WithRawDownlinkOnly();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 ShooterProtocolDecoderModule.Register(NetworkTrafficMonitor.Default.Decoders);
+                RoomProtocolDecoderModule.Register(NetworkTrafficMonitor.Default.Decoders);
                 config.ObserveTraffic(NetworkTrafficMonitor.Default, options =>
                 {
                     options.ConnectionId = "shooter-battle-primary";
                     options.Role = "battle";
-                    options.CatalogId = "abilitykit.shooter.battle";
+                    options.CatalogId = ShooterProtocolDecoderModule.CatalogId;
+                    options.AdditionalCatalogIds = new[] { RoomProtocolDecoderModule.CatalogId };
                     options.TransportName = "tcp";
                     options.MaximumPayloadPreviewBytes = 65536;
                     options.FilterFactory = NetworkTrafficMonitor.Default.CreateSamplingFilter;

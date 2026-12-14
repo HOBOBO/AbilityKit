@@ -7,7 +7,7 @@
       {"$type": "AbilityKit.BattleScenario.SetScenarioSeedBlock, AbilityKit.BattleScenario", "seed": 12345}
     ],
     "setup": [
-      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "enemy", "heroId": 3003, "attributeTemplateId": 3003, "teamId": 2, "position": {"x": 7, "y": 0, "z": -4}},
+      {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "enemy", "heroId": 3003, "attributeTemplateId": 3003, "teamId": 2, "position": {"x": 7, "y": 0, "z": -4}, "playerId": "player_2"},
       {"$type": "AbilityKit.BattleScenario.SpawnActorBlock, AbilityKit.BattleScenario", "alias": "lux", "heroId": 3007, "attributeTemplateId": 3007, "teamId": 1, "position": {"x": -2, "y": 0, "z": 1}, "playerId": "player_1"},
       {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.SetMobaActorAttributeBlock, AbilityKit.Demo.Moba.Environment", "actorAlias": "lux", "property": "MAGIC_ATTACK", "value": 100000}
     ],

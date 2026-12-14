@@ -156,6 +156,7 @@ namespace AbilityKit.BattleScenario.Editor
         {
             _workspaceBrowse.Clear();
             _showCaseSettings = false;
+            ReleaseSpatialAuthoring();
         }
 
         private void DrawWorkspace()
@@ -176,7 +177,7 @@ namespace AbilityKit.BattleScenario.Editor
             using var main = new EditorGUILayout.VerticalScope(GUILayout.Width(available), GUILayout.ExpandHeight(true));
             DrawWorkspaceTabs(available);
             if (_workspacePage == WorkspacePage.Report) DrawResult(available);
-            else DrawWorkspaceSteps(available);
+            else if (!DrawSpatialAuthoring(available)) DrawWorkspaceSteps(available);
         }
 
         private IEnumerable<WorkspaceStep> EnumerateWorkspaceSteps()
@@ -238,6 +239,7 @@ namespace AbilityKit.BattleScenario.Editor
             };
             var page = (WorkspacePage)BattleScenarioEditorLayout.DrawTabs((int)_workspacePage, tabs, width);
             if (page == _workspacePage) return;
+            _spatialWorkspace?.CancelGestures();
             GUI.FocusControl(null);
             if (page == WorkspacePage.Report) OpenWorkspaceReport();
             else _workspacePage = page;
@@ -522,6 +524,8 @@ namespace AbilityKit.BattleScenario.Editor
         private void RevealWorkspaceStep(WorkspacePage page, WorkspaceStep step)
         {
             _workspacePage = page;
+            if (page is WorkspacePage.Environment or WorkspacePage.Input)
+                (_spatialWorkspace ??= new SpatialWorkspace()).ShowSteps();
             var state = GetWorkspaceBrowseState(page);
             if (!MatchesWorkspaceStep(step, page, state.Filter)) state.Filter = string.Empty;
             state.Selected = step.Block;

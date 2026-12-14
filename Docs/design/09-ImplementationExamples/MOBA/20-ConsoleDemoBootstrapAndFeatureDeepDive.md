@@ -2,6 +2,7 @@
 
 > 文档类型：MOBA 项目应用组合深潜
 > 事实基线：2026-08-17
+> 局部核校：2026-12-12，仅更新组合根和视图入口的退役情况。
 >
 > 本文在 [01-ConsoleDemoAnalysis.md](../01-ConsoleDemoAnalysis.md) 的基础上，说明 Console Demo 当前的组合根、阶段内 Feature 生命周期、同步适配器、自动测试输入和录制回放入口。文中的“存在”只表示源码入口已闭合；联机、预测校正和回放能力是否可用，按各节列出的验证证据和未完成项判断。
 
@@ -44,7 +45,7 @@ flowchart TB
     J --> K["10. ConsoleInputHandler<br/>独立键盘线程"]
     K --> L["11. SyncAdapterFactory<br/>按 SyncMode 创建适配器"]
     L --> M["12. ConsoleViewBinder<br/>快照 → 插值 → Console 渲染"]
-    M --> N["13. Share 组件<br/>FrameSnapshotDispatcher + ViewEventSink + ReplayRecorder"]
+    M --> N["13. 快照录制与回放<br/>ShareReplayRecorder + ShareReplayPlayer"]
     N --> O["Bootstrapper 构造完成"]
     O --> P["Initialize()"]
     P --> Q["Start()"]
@@ -53,13 +54,12 @@ flowchart TB
 
 ### 2.1 `Initialize()` 做了什么
 
-`Initialize()` 当前只有三项职责：构建运行时 World 和服务容器、注册共享快照分发订阅、输出战斗配置。运行时 World 通过 `WorldManager`、`RegistryWorldFactory` 和 `MobaWorldBootstrapModule` 创建；`IMobaBattleInputPort` 是否可解析，要到 `Start()` 中创建 Battle Session 时才能确定。
+`Initialize()` 构建运行时 World 和服务容器、输出战斗配置，不再装配未接入输入的视图快照订阅。运行时 World 通过 `WorldManager`、`RegistryWorldFactory` 和 `MobaWorldBootstrapModule` 创建；`IMobaBattleInputPort` 是否可解析，要到 `Start()` 中创建 Battle Session 时才能确定。
 
 ```csharp
 public void Initialize()
 {
     ConfigureWorld();
-    InitializeShareSubscriptions();
     LogBattleConfig();
 }
 ```
@@ -299,37 +299,11 @@ bootstrapper.SetAutoTestInput(null);
 
 ## 6. 视图链路
 
-### 6.1 四层事件流动
+### 6.1 正式视图入口
 
-```
-moba.runtime 逻辑层
-    │
-    ▼
-MobaSnapshotRouter.CollectSnapshots()
-    │
-    ▼
-ShareFrameSnapshotDispatcher (OpCode 路由)
-    │
-    ├─ OpCode=ActorTransform ──▶ ConsoleBattleViewEventSink.OnActorTransform()
-    ├─ OpCode=ActorSpawn ─────▶ ConsoleBattleViewEventSink.OnActorSpawn()
-    ├─ OpCode=DamageEvent ─────▶ ConsoleBattleViewEventSink.OnDamageEvent()
-    ├─ OpCode=ProjectileEvent ─▶ ConsoleBattleViewEventSink.OnProjectileEvent()
-    ├─ OpCode=AreaEvent ───────▶ ConsoleBattleViewEventSink.OnAreaEvent()
-    └─ OpCode=PresentationCue ▶ ConsoleBattleViewEventSink.OnPresentationCue()
+`ConsoleBattleBootstrapper.Tick()` 推进 `ConsoleBattleView`，并在同步适配器 Tick 后推进 `ConsoleViewTimelineRuntimeOperation`。`ConsoleViewBinder` 读取 `IBattleSyncAdapter.GetAllActorStates()` 提供的 Actor 状态，沿现有路径推进插值。`ConsoleVfxManager` 仍在原位置使用同步适配器的逻辑时间（没有适配器时用本地累计时间）。
 
-ConsoleBattleViewEventSink
-    │
-    ├─ RegisterEntity() ─────────▶ ConsoleBattleView.EntityDisplay.Register()
-    ├─ UpdateActorPosition() ────▶ ConsoleBattleView.EntityDisplay.UpdatePosition()
-    ├─ ShowFloatingText() ───────▶ ConsoleBattleView.FloatingTextSystem.Add()
-    ├─ ShowProjectileSpawn() ────▶ ConsoleBattleView.ProjectileDisplay.Add()
-    └─ UpdateEntityHp() ─────────▶ ConsoleBattleView.EntityDisplay.UpdateHp()
-
-ConsoleBattleView.Tick()
-    │
-    ▼
-ConsoleBattleView.Render() → ASCII 打印到 Console
-```
+Console 不消费共享 MOBA `PresentationCue` 快照。未接到正式输入的私有派发器、事件 sink 和 Cue presenter 已退役；不影响 Unity 的类型化 Cue 订阅，也不替代 Console 录制入口。装配核对与验收见[分层审查第 5 批](53-MobaRuntimePresentationBoundaries.md)。
 
 当前实现有两个视图 Tick 入口：`ConsoleViewFeature.Tick()` 经 `FeatureHost` 调用一次，`ConsoleBattleBootstrapper.Tick()` 在 `_flow.Tick()` 后又直接调用一次 `_battleView.Tick()`。因此一次 Bootstrapper Tick 可能推进两次视图更新。这是尚待收敛的重复驱动风险，不能视为预期的双阶段渲染设计；后续应保留唯一所有者，并用调用计数或渲染节流测试固定该契约。
 
@@ -557,4 +531,4 @@ Console Demo 的价值在于展示一个非 Unity 宿主如何组合 World、Fea
 
 框架可复用的是 Host、Room/battle 双连接、Feature/phase、Snapshot、Replay 与输入契约；Console 的组合顺序和降级策略应继续留在示例层，用正式文档展示取舍而不是下沉为统一套件。
 
-*文档版本：v3.1 | 最后更新：2026-08-17*
+*文档版本：v3.2 | 最后更新：2026-12-12*

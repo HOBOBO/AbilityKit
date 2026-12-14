@@ -64,7 +64,8 @@ public sealed class ProtocolMessageIr
         int maximumSchemaVersion,
         int maximumPayloadBytes,
         double captureSampleRate,
-        IReadOnlyList<string>? sensitiveFields = null)
+        IReadOnlyList<string>? sensitiveFields = null,
+        string? displayName = null)
     {
         Id = id ?? string.Empty;
         OpCode = opCode;
@@ -79,9 +80,11 @@ public sealed class ProtocolMessageIr
         MaximumPayloadBytes = maximumPayloadBytes;
         CaptureSampleRate = captureSampleRate;
         SensitiveFields = sensitiveFields ?? Array.Empty<string>();
+        DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
     }
 
     public string Id { get; }
+    public string? DisplayName { get; }
     public uint OpCode { get; }
     public IrDirection Direction { get; }
     public IrPacketKind Kind { get; }

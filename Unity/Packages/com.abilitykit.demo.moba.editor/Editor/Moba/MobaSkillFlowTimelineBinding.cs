@@ -28,6 +28,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal const string Folder = MobaExplainPublishedContent.Package + "Resources/moba/action_timeline";
         internal const string LogicSuffix = ".moba.logic.json";
         internal const string PresentationSuffix = ".moba.presentation.json";
+        internal const int MinimumDurationMs = 100;
 
         internal static bool IsSourcePath(string path) =>
             path != null && path.StartsWith(Folder + "/", StringComparison.Ordinal) &&
@@ -116,10 +117,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal static void WriteTimelineSource(string path, SkillTimelinePhaseDTO timeline)
         {
             var points = timeline?.Events ?? Array.Empty<SkillTimelineEventDTO>();
-            if (timeline == null || timeline.DurationMs < 100 || points.Any(point => point == null || (!point.RequestCastAction && point.EffectId <= 0) ||
+            if (timeline == null || timeline.DurationMs < MinimumDurationMs || points.Any(point => point == null || (!point.RequestCastAction && point.EffectId <= 0) ||
                     point.ExecuteMode != 0 || point.AtMs < 0 || point.AtMs > timeline.DurationMs) ||
                 !points.Select(point => point.AtMs).SequenceEqual(points.Select(point => point.AtMs).OrderBy(time => time)))
-                throw new InvalidDataException("无法等价迁移。ActionEditor 要求时长至少 100 ms，且打点有效、按时间排列并使用内部执行模式。");
+                throw new InvalidDataException($"无法等价迁移。ActionEditor 要求时长至少 {MinimumDurationMs} ms，且打点有效、按时间排列并使用内部执行模式。");
             var draft = new SkillAsset { exportMobaRuntime = true, Length = timeline.DurationMs / 1000f };
             draft.RangeMax = draft.ViewTimeMax = Math.Max(draft.Length, 1f);
             var track = new SignalTrack { Name = "逻辑打点" };
@@ -204,8 +205,19 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal string Profile;
             internal string Event;
             internal string State;
-            internal string[] Animations = Array.Empty<string>();
+            internal Playback[] Animations = Array.Empty<Playback>();
             internal string Issue;
+        }
+
+        internal sealed class Playback
+        {
+            internal string AnimatorState;
+            internal int ModelId;
+            internal string ActionKey;
+            internal int Layer;
+            internal int FrameCount;
+            internal decimal FrameRate;
+            internal bool HasCatalogLink => ModelId > 0 && !string.IsNullOrWhiteSpace(ActionKey);
         }
 
         internal static int[] ReferencingFlows(string source, IEnumerable<SkillFlowDef> flows) => flows
@@ -265,7 +277,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 return;
             }
             if (actions.CreateForEntityCode(row.HeroId).TryGet(row.State, row.SkillId, out var action))
-                row.Animations = PlayStates(action).Distinct(StringComparer.Ordinal).ToArray();
+                row.Animations = ReadPlaybacks(action);
             if (row.Animations.Length == 0) row.Issue = "已发布的动作映射没有可显示的动画。";
         }
 
@@ -287,12 +299,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             return true;
         }
 
-        private static IEnumerable<string> PlayStates(CharacterPresentationAction action)
+        internal static Playback[] ReadPlaybacks(CharacterPresentationAction action) => EnumeratePlays(action)
+            .GroupBy(play => (play.ModelId, play.AnimationKey, play.AnimatorState, play.Layer, play.FrameCount, play.FrameRate))
+            .Select(group => new Playback
+            {
+                ModelId = group.Key.ModelId, ActionKey = group.Key.AnimationKey, AnimatorState = group.Key.AnimatorState,
+                Layer = group.Key.Layer, FrameCount = group.Key.FrameCount, FrameRate = group.Key.FrameRate,
+            }).ToArray();
+
+        private static IEnumerable<CharacterPresentationAction> EnumeratePlays(CharacterPresentationAction action)
         {
             if (action == null) yield break;
-            if (action.Type == "play" && !string.IsNullOrWhiteSpace(action.AnimatorState)) yield return action.AnimatorState;
+            if (action.Type == "play" && !string.IsNullOrWhiteSpace(action.AnimatorState)) yield return action;
             if (action.Actions == null) yield break;
-            foreach (var key in action.Actions.SelectMany(PlayStates)) yield return key;
+            foreach (var play in action.Actions.SelectMany(EnumeratePlays)) yield return play;
         }
     }
 
@@ -337,13 +357,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     if (row.Event != null) EditorGUILayout.SelectableLabel(row.Event, GUILayout.Height(EditorGUIUtility.singleLineHeight));
                     if (row.State != null) EditorGUILayout.LabelField("目标：" + row.State, EditorStyles.wordWrappedMiniLabel);
                     foreach (var animation in row.Animations)
-                        EditorGUILayout.LabelField("动画：" + animation, EditorStyles.wordWrappedLabel);
+                        DrawPlayback(animation);
                     if (row.Issue != null) EditorGUILayout.HelpBox(row.Issue, MessageType.Warning);
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         if (row.Profile != null && GUILayout.Button("打开 HFSM"))
                             MobaStateMachineAuthoringWindow.OpenCharacterState(row.Profile, row.State);
-                        if (row.State != null && GUILayout.Button("查看动作映射"))
+                        if (row.State != null && row.Animations.Any(animation => !animation.HasCatalogLink) &&
+                            GUILayout.Button("查看已发布内联映射"))
                         {
                             var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(
                                 MobaExplainPublishedContent.PublishedPath(CharacterPresentationActionCatalog.ResourcePath));
@@ -352,6 +373,25 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         }
                     }
                 }
+            }
+        }
+
+        private static void DrawPlayback(MobaTimelineCastBindings.Playback animation)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("Animator：" + animation.AnimatorState, EditorStyles.wordWrappedLabel);
+                if (animation.FrameCount > 0 && animation.FrameRate > 0)
+                    EditorGUILayout.LabelField($"素材：{animation.FrameCount} 帧 / {animation.FrameRate:G} FPS · Layer {animation.Layer}（非阶段时长）",
+                        EditorStyles.wordWrappedMiniLabel);
+                if (!animation.HasCatalogLink)
+                {
+                    EditorGUILayout.LabelField("旧内联映射 · 无独立动作键", EditorStyles.miniLabel);
+                    return;
+                }
+                EditorGUILayout.LabelField($"动作目录：模型 {animation.ModelId} / {animation.ActionKey}", EditorStyles.wordWrappedMiniLabel);
+                if (GUILayout.Button(new GUIContent("预览 / 编辑这个动作", "按模型与动作键定位素材；不修改时间轴或施法时机。")))
+                    MobaCharacterAnimationSyncWindow.OpenForModel(animation.ModelId, animation.ActionKey);
             }
         }
 

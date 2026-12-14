@@ -56,6 +56,67 @@ public sealed class WorldLifetimeOwnershipTests
     }
 
     [Fact]
+    public void ScopedCacheHit_DoesNotAllocateOrRecreateInstance()
+    {
+        var factoryCalls = 0;
+        var builder = new WorldContainerBuilder();
+        builder.Register<TrackedService>(WorldLifetime.Scoped, _ =>
+        {
+            factoryCalls++;
+            return new TrackedService();
+        });
+        using var container = builder.Build();
+        using var first = container.CreateScope();
+        using var second = container.CreateScope();
+        var expected = first.Resolve<TrackedService>();
+        for (var index = 0; index < 256; index++)
+            Assert.Same(expected, first.Resolve<TrackedService>());
+
+        var allHitsMatch = true;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < 256; index++)
+            allHitsMatch &= first.TryResolve<TrackedService>(out var hit) && ReferenceEquals(expected, hit);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(allHitsMatch);
+        Assert.Equal(0L, allocated);
+        Assert.Equal(1, factoryCalls);
+        Assert.Equal(1, expected.InitCount);
+        var other = second.Resolve<TrackedService>();
+        Assert.NotSame(expected, other);
+        Assert.Equal(2, factoryCalls);
+        first.Dispose();
+        Assert.Equal(1, expected.DeinitCount);
+        Assert.Equal(1, expected.DisposeCount);
+        Assert.Same(other, second.Resolve<TrackedService>());
+        Assert.Equal(0, other.DisposeCount);
+    }
+
+    [Fact]
+    public void NonOwningScopedFactory_CachesWithoutManagingLifecycle()
+    {
+        var factoryCalls = 0;
+        var external = new TrackedService();
+        var builder = new WorldContainerBuilder();
+        builder.TryRegisterNonOwning<TrackedService>(WorldLifetime.Scoped, _ =>
+        {
+            factoryCalls++;
+            return external;
+        });
+        using var container = builder.Build();
+        using (var scope = container.CreateScope())
+        {
+            Assert.Same(external, scope.Resolve<TrackedService>());
+            Assert.Same(external, scope.Resolve<TrackedService>());
+        }
+
+        Assert.Equal(1, factoryCalls);
+        Assert.Equal(0, external.InitCount);
+        Assert.Equal(0, external.DeinitCount);
+        Assert.Equal(0, external.DisposeCount);
+    }
+
+    [Fact]
     public void ScopedFactoriesReturningSameObject_DisposeItOnce()
     {
         var service = new TrackedService();

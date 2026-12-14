@@ -4,6 +4,8 @@ using AbilityKit.Demo.Moba.Services.StateMachine;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Console.Bootstrap;
+using AbilityKit.Core.Mathematics;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.HFSM.Definition;
@@ -129,6 +131,41 @@ public sealed class MobaCharacterHfsmTests
         service.Set(17, 11, 98, ModifierData.Override(ModifierKey.FromPacked(98), 1));
         runtime.Tick(2, Time(2), true, false, false, 0, 0);
         Assert.Equal("life/alive/action/controlled", runtime.Action.Path);
+    }
+
+    [Theory]
+    [InlineData(0, 30020201, "powpow", false)]
+    [InlineData(1, 30020201, "fishbones", true)]
+    [InlineData(0, 30020301, "powpow", true)]
+    [InlineData(1, 30020301, "fishbones", false)]
+    [InlineData(0, 30020401, "powpow", false)]
+    [InlineData(1, 30020401, "fishbones", true)]
+    public void SharedTimelineCastingWaitsForRequestAndReturnsToWeaponMode(int mode, int skillId, string weapon, bool moving)
+    {
+        const int actorId = 43;
+        const int modeParameter = 4;
+        const long cast = 7043;
+        var definition = MobaCharacterHfsmProfile.ResolveDefinition(new ConsoleTextAssetLoader(), 3002);
+        var parameters = new MobaCharacterHfsmParameterService();
+        parameters.RegisterActorProfile(actorId, definition);
+        parameters.Set(actorId, 11, modeParameter, ModifierData.Override(ModifierKey.FromPacked(modeParameter), mode));
+        using var runtime = new MobaCharacterHfsmRuntime(actorId, definition, 0, Fixed64.Zero, parameters: parameters);
+
+        runtime.Tick(1, Time(1), true, false, false, 0, 0);
+        runtime.Tick(2, Time(2), true, false, false, cast, skillId);
+        Assert.Equal($"life/alive/action/weapon.{weapon}", runtime.Action.Path);
+        Assert.Equal(0, runtime.Action.CastInstanceId);
+
+        Assert.True(runtime.TryRequestTimelineCastAction(3, Time(3), cast, skillId, 2, 1, Vec3.Zero, Vec3.Zero));
+        runtime.Tick(3, Time(3), true, false, false, cast, skillId);
+        Assert.Equal("life/alive/action/casting", runtime.Action.Path);
+        Assert.Equal(cast, runtime.Action.CastInstanceId);
+        Assert.Equal(skillId, runtime.Action.SkillId);
+        Assert.Equal(3, runtime.Action.StartFrame);
+
+        runtime.Tick(4, Time(4), true, false, moving, 0, 0);
+        Assert.Equal($"life/alive/action/{(moving ? "moving" : "weapon")}.{weapon}", runtime.Action.Path);
+        Assert.Equal(0, runtime.Action.CastInstanceId);
     }
 
     private sealed class BindingTextLoader : AbilityKit.Ability.Config.ITextAssetLoader

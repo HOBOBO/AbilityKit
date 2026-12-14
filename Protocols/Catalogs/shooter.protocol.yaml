@@ -7,6 +7,7 @@ revision: 1
 defaultCodec: memorypack
 messages:
   - id: player-command.event
+    displayName: 射击玩家指令 · 事件
     opCode: 5101
     direction: c2s
     kind: event
@@ -15,12 +16,14 @@ messages:
     maximumPayloadBytes: 262144
     captureSampleRate: 0.1
   - id: start-game.push
+    displayName: 射击战斗开局 · 推送
     opCode: 5201
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Shooter.ShooterStartGamePayload
     maximumPayloadBytes: 1048576
   - id: state.push
+    displayName: 射击战斗状态快照 · 推送
     opCode: 5202
     direction: s2c
     kind: push
@@ -29,6 +32,7 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.05
   - id: events.push
+    displayName: 射击战斗事件 · 推送
     opCode: 5203
     direction: s2c
     kind: push
@@ -36,6 +40,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: packed-state.push
+    displayName: 紧凑状态全量快照 · 推送
     opCode: 5204
     direction: s2c
     kind: push
@@ -46,6 +51,7 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.05
   - id: packed-state-delta.push
+    displayName: 紧凑状态增量快照 · 推送
     opCode: 5205
     direction: s2c
     kind: push
@@ -56,12 +62,14 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.05
   - id: state-hash.push
+    displayName: 射击战斗状态哈希 · 推送
     opCode: 5206
     direction: s2c
     kind: push
     payloadType: System.UInt64
     maximumPayloadBytes: 4096
   - id: pure-state.push
+    displayName: 纯状态全量快照 · 推送
     opCode: 5207
     direction: s2c
     kind: push
@@ -73,6 +81,7 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.02
   - id: pure-state-delta.push
+    displayName: 纯状态增量快照 · 推送
     opCode: 5208
     direction: s2c
     kind: push

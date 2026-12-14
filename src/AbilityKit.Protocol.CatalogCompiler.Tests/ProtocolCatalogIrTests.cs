@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.Json;
 using AbilityKit.Protocol.Catalog;
+using AbilityKit.Protocol.CatalogCompiler.Compatibility;
 using AbilityKit.Protocol.CatalogCompiler.Emit;
 using AbilityKit.Protocol.CatalogCompiler.Ir;
 using AbilityKit.Protocol.CatalogCompiler.Lowering;
@@ -40,6 +42,31 @@ public sealed class ProtocolCatalogIrTests
 
         Assert.Equal(expectedManifest, manifest);
         Assert.Equal(expectedCsharp, csharp);
+    }
+
+    [Fact]
+    public void DisplayName_ReachesCatalogAndManifestWithoutChangingCompatibilityOrAdvertisement()
+    {
+        var parser = new YamlProtocolSourceParser();
+        const string file = "test.protocol.yaml";
+        var original = new[] { parser.Parse(file, TestCatalogYaml) };
+        var named = new[] { parser.Parse(file, TestCatalogYaml.Replace("- id: login.request",
+            "- id: login.request\n    displayName: '  登录 · 请求  '")) };
+        var runtime = IrLowering.ToRuntime(named);
+
+        Assert.Equal("登录 · 请求", runtime[0].Messages[0].DisplayName);
+        Assert.Null(runtime[0].Messages[1].DisplayName);
+        using var manifest = JsonDocument.Parse(ManifestEmitter.Emit(named, new[] { file }));
+        var messages = manifest.RootElement.GetProperty("catalogs")[0].GetProperty("messages");
+        Assert.Equal("登录 · 请求", messages[0].GetProperty("displayName").GetString());
+        Assert.False(messages[1].TryGetProperty("displayName", out _));
+        Assert.Contains("\"登录 · 请求\"", CSharpEmitter.Emit(named, new[] { file }, "Example", "Catalogs"));
+
+        var noSchemas = Array.Empty<WireSchemaIr>();
+        Assert.Equal(ProtocolCompatibilityBaseline.Serialize(ProtocolCompatibilityBaseline.Capture(original, noSchemas)),
+            ProtocolCompatibilityBaseline.Serialize(ProtocolCompatibilityBaseline.Capture(named, noSchemas)));
+        Assert.Equal(ProtocolCatalogAdvertisementCodec.Encode(ProtocolCatalogAdvertisement.FromCatalogs(IrLowering.ToRuntime(original))),
+            ProtocolCatalogAdvertisementCodec.Encode(ProtocolCatalogAdvertisement.FromCatalogs(runtime)));
     }
 
     [Fact]

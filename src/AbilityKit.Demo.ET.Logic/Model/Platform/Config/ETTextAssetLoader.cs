@@ -33,6 +33,10 @@ namespace ET.Logic
             if (string.IsNullOrEmpty(path)) return false;
 
             var fullPath = GetFullPath(path);
+            if (!Path.HasExtension(fullPath))
+            {
+                fullPath += ".json";
+            }
 
             if (!File.Exists(fullPath))
             {
@@ -132,30 +136,6 @@ namespace ET.Logic
             return relative.Replace('\\', '/');
         }
 
-        private static string GetDefaultBasePath()
-        {
-            var exeDir = AppDomain.CurrentDomain.BaseDirectory;
-            var configDir = Path.Combine(exeDir, "Configs");
-
-            if (Directory.Exists(configDir))
-            {
-                return configDir;
-            }
-
-            // Walk parent directories to support running from nested build folders.
-            var current = new DirectoryInfo(exeDir);
-            while (current != null)
-            {
-                var testPath = Path.Combine(current.FullName, "Configs");
-                if (Directory.Exists(testPath))
-                {
-                    return testPath;
-                }
-                current = current.Parent;
-            }
-
-            // Fall back to the executable directory.
-            return exeDir;
-        }
+        private static string GetDefaultBasePath() => Path.Combine(AppContext.BaseDirectory, "Configs");
     }
 }

@@ -42,6 +42,43 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
         [TearDown]
         public void TearDown() => AssetDatabase.DeleteAsset(_folder);
 
+        [Test]
+        public void ExportDiffIgnoresJsonNumberRepresentationButKeepsTimingChanges()
+        {
+            var row = new MobaCharacterAnimationSync.Row
+            {
+                Before = new JObject { ["frameRate"] = 60, ["frameCount"] = 24 },
+                After = new JObject { ["frameRate"] = 60d, ["frameCount"] = 24 },
+            };
+            Assert.That(row.Changed, Is.False);
+            row.After["frameRate"] = 30d;
+            row.After["frameCount"] = 25;
+            Assert.That(row.ChangedFields(), Is.EquivalentTo(new[] { "frameRate", "frameCount" }));
+        }
+
+        [Test]
+        public void ActionPreviewSeeksBothWaysWithoutChangingThePrefabOrLoadedScene()
+        {
+            var originalPosition = _model.transform.localPosition;
+            var activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            bool wasDirty = activeScene.isDirty;
+            GameObject sampledObject;
+            using (var preview = new MobaAnimationClipPreview(_model, _clip))
+            {
+                sampledObject = preview.SampleRoot.gameObject;
+                Assert.That(sampledObject, Is.Not.SameAs(_model));
+                Assert.That(UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(sampledObject.scene), Is.True);
+                Assert.That(sampledObject.GetComponent<Animator>().enabled, Is.False);
+                preview.Seek(.75f);
+                Assert.That(sampledObject.transform.localPosition.x, Is.EqualTo(.75f).Within(.001f));
+                preview.Seek(.25f);
+                Assert.That(sampledObject.transform.localPosition.x, Is.EqualTo(.25f).Within(.001f));
+            }
+            Assert.That(sampledObject == null, Is.True);
+            Assert.That(_model.transform.localPosition, Is.EqualTo(originalPosition));
+            Assert.That(activeScene.isDirty, Is.EqualTo(wasDirty));
+        }
+
         private JObject Snapshot()
         {
             return JObject.Parse("{\"schemaVersion\":1,\"fingerprints\":{},\"bindingHash\":\"missing\"," +
@@ -55,6 +92,30 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                         ["actionId"] = "phase", ["nodeIds"] = new JArray("phase", "play") },
                         ["animation"] = new JObject { ["animatorState"] = "Cast" }, ["loop"] = false });
                 });
+        }
+
+        [Test]
+        public void NavigationKeepsSkillOverridesDistinctAndFindsNestedStatePaths()
+        {
+            var graph = JObject.Parse(@"{
+                'rootMachineId':'life', 'machines':[
+                    {'id':'life','states':[{'id':'alive','childMachineId':'action'}, {'id':'dead'}]},
+                    {'id':'action','states':[{'id':'casting'}, {'id':'idle'}]}
+                ]}");
+            var catalog = JObject.Parse(@"{
+                'states':[{'path':'life/alive/action/idle','action':{'type':'play','animatorState':'Idle'}}],
+                'variants':[
+                    {'entityCode':17,'skillId':101,'path':'life/alive/action/casting','action':{
+                        'type':'sequence','actions':[{'type':'play','modelId':71,'animationKey':'cast.a'}]}},
+                    {'entityCode':17,'skillId':102,'path':'life/alive/action/casting','action':
+                        {'type':'play','modelId':71,'animationKey':'cast.b'}}
+                ]}");
+            var paths = MobaCharacterAnimationReferences.StatePaths(graph, "action", "casting");
+            Assert.That(paths, Is.EquivalentTo(new[] { "life/alive/action/casting" }));
+            var references = MobaCharacterAnimationReferences.Read(catalog, id => $"character_hfsm_{id}");
+            Assert.That(references.Select(item => (item.SkillId, item.ActionKey)),
+                Is.EquivalentTo(new[] { (101, "cast.a"), (102, "cast.b") }));
+            Assert.That(references.All(item => item.ModelId == 71 && item.Profile == "character_hfsm_17" && paths.Contains(item.Path)), Is.True);
         }
 
         [Test]
@@ -74,6 +135,88 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             Assert.That(request["changes"].Single()["target"].Value<string>("animationKey"), Is.EqualTo("attack.primary"));
             Assert.That(request["changes"].Single()["target"]["path"], Is.Null);
             Assert.That(request["changes"].Single()["after"].Value<int>("frameCount"), Is.EqualTo(24));
+        }
+
+        private AnimationClip NewActionClip()
+        {
+            var clip = new AnimationClip { name = "NewSource", frameRate = 24 };
+            clip.SetCurve("", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0, 0, 1.5f, 1));
+            AssetDatabase.CreateAsset(clip, _folder + "/NewSource.anim");
+            AssetDatabase.SaveAssetIfDirty(clip);
+            return clip;
+        }
+
+        [Test]
+        public void AddingImportedClipCreatesAStateAndStagesMetadataWithoutChangingExistingStates()
+        {
+            var clip = NewActionClip();
+            var snapshot = Snapshot();
+            var scan = MobaCharacterAnimationSync.ScanModelAuthoring(snapshot, 71);
+            var machine = _controller.layers[0].stateMachine;
+            var defaultState = machine.defaultState;
+            Assert.That(scan.Rows.Any(row => row.State.Clip == clip), Is.False);
+
+            var staged = MobaCharacterAnimationSync.StageModelClip(scan, clip, null, 0, "CastExtra", "skill.extra.cast");
+            Assert.That(staged.Row.Selected, Is.True);
+            Assert.That(machine.defaultState, Is.SameAs(defaultState));
+            Assert.That(_state.motion, Is.SameAs(_clip));
+            Assert.That(staged.Row.State.State.transitions, Is.Empty);
+            Assert.That(staged.Row.State.State.motion, Is.SameAs(clip));
+            var request = MobaCharacterAnimationSync.BuildRequest(staged.Scan, new[] { staged.Row });
+            Assert.That(request["changes"].Single()["target"].Value<string>("animationKey"), Is.EqualTo("skill.extra.cast"));
+            Assert.That(request["changes"].Single()["after"].Value<int>("frameCount"), Is.EqualTo(36));
+            Assert.That(request["changes"].Single()["after"].Value<string>("animatorState"), Is.EqualTo("Base Layer.CastExtra"));
+            Assert.That(snapshot["modelAnimations"], Is.Null, "Staging must not change the source table snapshot.");
+
+            AssetDatabase.ImportAsset(AssetDatabase.GetAssetPath(_controller), ImportAssetOptions.ForceUpdate);
+            var reloaded = MobaCharacterAnimationSync.ScanModelAuthoring(snapshot, 71);
+            Assert.That(reloaded.ModelStates.Single(state => state.FullName == "Base Layer.CastExtra").Clip, Is.EqualTo(clip));
+        }
+
+        [Test]
+        public void AddingClipCanUseAnEmptyStateOrReuseItsExistingMotionWithoutChangingController()
+        {
+            var clip = NewActionClip();
+            var empty = _controller.layers[0].stateMachine.AddState("Empty");
+            EditorUtility.SetDirty(_controller);
+            AssetDatabase.SaveAssetIfDirty(_controller);
+            var snapshot = Snapshot();
+            var scan = MobaCharacterAnimationSync.ScanModelAuthoring(snapshot, 71);
+            var selection = scan.ModelStates.Single(state => state.State == empty);
+            var staged = MobaCharacterAnimationSync.StageModelClip(scan, clip, selection, 0, null, "clip.use");
+            Assert.That(staged.Row.State.State, Is.SameAs(empty));
+            Assert.That(empty.motion, Is.SameAs(clip));
+            var request = MobaCharacterAnimationSync.BuildRequest(staged.Scan, new[] { staged.Row });
+            snapshot["bindings"] = request["bindings"];
+            snapshot["modelAnimations"] = new JArray(new JObject { ["Id"] = 1, ["ModelId"] = 71,
+                ["ActionKey"] = "clip.use", ["AnimatorState"] = "Base Layer.Empty", ["FrameCount"] = 36, ["FrameRate"] = 24, ["Layer"] = 0 });
+
+            var rescanned = MobaCharacterAnimationSync.ScanModelAuthoring(snapshot, 71);
+            var before = (JObject)rescanned.Fingerprints.DeepClone();
+            var resolved = rescanned.ModelStates.Single(state => state.State == empty);
+            var reused = MobaCharacterAnimationSync.StageModelClip(rescanned, clip, resolved, 0, null, "clip.use");
+            Assert.That(reused.Scan, Is.SameAs(rescanned));
+            Assert.That(reused.Row.Bound, Is.True);
+            Assert.That(JToken.DeepEquals(reused.Scan.Fingerprints, before), Is.True);
+            Assert.Throws<System.IO.InvalidDataException>(() =>
+                MobaCharacterAnimationSync.StageModelClip(rescanned, clip, resolved, 0, null, "clip.rename"));
+        }
+
+        [Test]
+        public void AddingClipRejectsOverwriteAndDuplicateNameBeforeTouchingController()
+        {
+            var scan = MobaCharacterAnimationSync.ScanModelAuthoring(Snapshot(), 71);
+            var clip = NewActionClip();
+            var selected = scan.ModelStates.Single();
+            Assert.Throws<InvalidOperationException>(() =>
+                MobaCharacterAnimationSync.StageModelClip(scan, clip, selected, 0, null, "extra"));
+            Assert.Throws<System.IO.InvalidDataException>(() =>
+                MobaCharacterAnimationSync.StageModelClip(scan, clip, null, 0, "Cast", "extra"));
+            Assert.Throws<System.IO.InvalidDataException>(() =>
+                MobaCharacterAnimationSync.StageModelClip(scan, clip, null, 0, "CastExtra", selected.FullName));
+            Assert.That(_controller.layers[0].stateMachine.states, Has.Length.EqualTo(1));
+            Assert.That(_state.motion, Is.SameAs(_clip));
+            Assert.That(EditorUtility.IsDirty(_controller), Is.False);
         }
 
         [Test]

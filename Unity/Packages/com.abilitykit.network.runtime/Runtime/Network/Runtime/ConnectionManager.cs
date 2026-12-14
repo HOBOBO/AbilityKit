@@ -584,7 +584,8 @@ namespace AbilityKit.Network.Runtime
                 $"{_host}:{_port}",
                 string.IsNullOrWhiteSpace(capture.TransportName)
                     ? transport.GetType().Name
-                    : capture.TransportName);
+                    : capture.TransportName,
+                capture.AdditionalCatalogIds);
             var observer = capture.ObserverFactory.Invoke(context)
                 ?? throw new InvalidOperationException("Traffic observer factory returned null.");
             var filter = capture.FilterFactory?.Invoke(context) ?? capture.Filter;

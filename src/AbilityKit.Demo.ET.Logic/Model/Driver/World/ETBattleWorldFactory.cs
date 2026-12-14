@@ -2,15 +2,25 @@ using System;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
 using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Coordinator;
 using AbilityKit.Demo.Moba.Session;
 using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages;
 using AbilityKit.Protocol.Moba;
 
 namespace ET.Logic
 {
     public sealed class ETBattleWorldFactory : IETBattleWorldFactory
     {
+        private static readonly MobaTriggerPlanLoadProfile TriggerPlans = new MobaTriggerPlanLoadProfile(
+            new[]
+            {
+                TriggerPlanLoadEntry.File("Main trigger plans", "luban/ability/ability_trigger_plans.json"),
+                TriggerPlanLoadEntry.Directory("Ability rules", "luban/ability/rules", "**/*.json"),
+            },
+            failFastOnDirectoryLoad: true);
+
         public ETBattleWorldCreateResult Create(in ETBattleWorldCreateContext context)
         {
             var plan = context.Plan;
@@ -31,6 +41,7 @@ namespace ET.Logic
             var worldHost = sessionHost.CreateWorldHost(sessionConfig);
             var options = new WorldCreateOptions();
             sessionHost.ConfigureWorldCreateOptions(in sessionConfig, options);
+            options.ServiceBuilder.TryRegister<MobaTriggerPlanLoadProfile>(WorldLifetime.Singleton, _ => TriggerPlans);
 
             var world = worldHost.CreateWorld(options);
             if (world == null)

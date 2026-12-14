@@ -6,6 +6,33 @@ namespace AbilityKit.Protocol.Tests;
 public sealed class ProtocolWorkspaceNavigationTests
 {
     [Theory]
+    [InlineData(null, null, null, true)]
+    [InlineData("    ", "s2c", "response", true)]
+    [InlineData(" 加入房间 ", "s2c", "response", true)]
+    [InlineData("JOIN-ROOM", null, null, true)]
+    [InlineData("joinroomdto", null, null, true)]
+    [InlineData("房间管理", null, null, true)]
+    [InlineData(" 001002 ", null, null, true)]
+    [InlineData("100", null, null, false)]
+    [InlineData("4294967296", null, null, false)]
+    [InlineData("加入房间", "c2s", "response", false)]
+    [InlineData("加入房间", "bidirectional", "response", false)]
+    [InlineData("加入房间", "s2c", "request", false)]
+    [InlineData("未知", null, null, false)]
+    public void MessageSearchCombinesTextDirectionAndKind(string? query, string? direction, string? kind, bool expected) =>
+        Assert.Equal(expected, ProtocolWorkspaceNavigation.MatchesMessage(query, direction, kind,
+            "join-room.response", "加入房间结果", 1002, "Room.JoinRoomDto", "房间管理", "s2c", "response"));
+
+    [Fact]
+    public void MessageSearchAcceptsMissingMetadataAndFullUnsignedOpCode()
+    {
+        Assert.True(ProtocolWorkspaceNavigation.MatchesMessage("4294967295", null, null,
+            null, null, uint.MaxValue, null, null, null, null));
+        Assert.False(ProtocolWorkspaceNavigation.MatchesMessage("missing", null, null,
+            null, null, uint.MaxValue, null, null, null, null));
+    }
+
+    [Theory]
     [InlineData("guest-login.request", "认证")]
     [InlineData("guest-login.response", "认证")]
     [InlineData("join-room.request", "房间管理")]

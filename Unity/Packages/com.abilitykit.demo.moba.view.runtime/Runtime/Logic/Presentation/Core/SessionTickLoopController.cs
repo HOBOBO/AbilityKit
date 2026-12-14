@@ -178,13 +178,22 @@ namespace AbilityKit.Game.Flow
         private readonly SessionTickLoopState _state;
         private readonly ISessionTickLoopPort _port;
         private readonly ISessionTickClock _clock;
+        private readonly Action _tickSessionBeforePresentation;
         private double _lastTransportTimestamp;
         private bool _hasTransportTimestamp;
 
+        /// <summary>
+        /// 装配可选的会话步骤：通过主循环准入后，每次更新在确认模拟之后、表现之前调用一次，不随固定步长次数重复。
+        /// </summary>
+        /// <param name="state">记录固定步推进与预算的状态。</param>
+        /// <param name="port">负责驱动传输、模拟和表现的端口。</param>
+        /// <param name="clock">计算传输更新间隔的时钟。</param>
+        /// <param name="tickSessionBeforePresentation">会话步骤；无需该步骤时显式传入 <see langword="null"/>。</param>
         public SessionTickLoopController(
             SessionTickLoopState state,
             ISessionTickLoopPort port,
-            ISessionTickClock clock)
+            ISessionTickClock clock,
+            Action tickSessionBeforePresentation)
         {
             _state = state ??
                 throw new ArgumentNullException(nameof(state));
@@ -192,6 +201,7 @@ namespace AbilityKit.Game.Flow
                 throw new ArgumentNullException(nameof(port));
             _clock = clock ??
                 throw new ArgumentNullException(nameof(clock));
+            _tickSessionBeforePresentation = tickSessionBeforePresentation;
         }
 
         public SessionTickLoopState State => _state;
@@ -227,6 +237,7 @@ namespace AbilityKit.Game.Flow
             var safeDelta = budget.InvalidDelta ? 0f : deltaTime;
             _port.TickRemoteDrivenSimulation(safeDelta);
             _port.TickConfirmedSimulation(safeDelta);
+            _tickSessionBeforePresentation?.Invoke();
             _port.TickPresentation(safeDelta);
         }
 

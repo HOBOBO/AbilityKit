@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Ability.Explain.Editor;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -27,6 +28,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal bool SkillOverview;
             internal int RuleId;
             internal bool IsRuleEntry;
+            internal JObject PublishedAction;
             internal ExplainAction PrimaryAction;
             internal ExplainAction TimelineAction;
             internal readonly List<(string Label, string Value)> Facts = new();

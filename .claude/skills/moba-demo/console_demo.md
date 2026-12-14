@@ -23,9 +23,8 @@
 ```
 src/AbilityKit.Demo.Moba.Console/
 ├── Program.cs
-├── Bootstrap/     ConsoleBattleBootstrapper（装配核心）+ ConsoleConfigLoader + ConsoleLubanConfigLoader
-│                 + ConfigurationLoader + ConsoleTextAssetLoader + MobaConfigDatabase
-│                 + ShareComponentsInitializer + DirectCallInputSink + IBattleBootstrapper
+├── Bootstrap/     ConsoleBattleBootstrapper（装配核心）+ ConsoleConfigLoader（开局配置）
+│                 + ConsoleConfigModule（世界配置装配）+ ConsoleTextAssetLoader（文件读取）
 ├── AutoTest/      AutoTestRunner + AutoTestInputFeature + ConsoleBattleTestScriptDriver
 ├── Battle/
 │   ├── Config/    BattleStartConfig / BattleStartPlan / DeterministicHash

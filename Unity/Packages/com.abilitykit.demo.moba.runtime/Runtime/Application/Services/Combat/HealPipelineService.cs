@@ -10,6 +10,12 @@ namespace AbilityKit.Demo.Moba.Services
     {
         public const string BeforeApply = "heal.apply.before";
         public const string AfterApply = "heal.apply.after";
+
+        internal static class Bound
+        {
+            internal static readonly MobaBoundTriggerEvent<MobaHealRequest> BeforeApply = new(HealPipelineEvents.BeforeApply);
+            internal static readonly MobaBoundTriggerEvent<MobaHealthChangeResult> AfterApply = new(HealPipelineEvents.AfterApply);
+        }
     }
 
     public readonly struct MobaHealRequest : IMobaActorContextProvider, IMobaOriginContextProvider
@@ -229,22 +235,21 @@ namespace AbilityKit.Demo.Moba.Services
         private static void PublishBefore(AbilityKit.Triggering.Eventing.IEventBus eventBus, in MobaHealRequest request, MobaHealTransaction transaction)
         {
             if (eventBus == null) return;
-            var eid = TriggeringIdUtil.GetEventEid(HealPipelineEvents.BeforeApply);
-            eventBus.Publish(new EventKey<MobaHealRequest>(eid), in request);
-            PublishObject(eventBus, eid, transaction);
+            var triggerEvent = HealPipelineEvents.Bound.BeforeApply;
+            eventBus.Publish(triggerEvent.Key, in request);
+            PublishObject(eventBus, triggerEvent.ObjectKey, transaction);
         }
 
         private static void PublishAfter(AbilityKit.Triggering.Eventing.IEventBus eventBus, in MobaHealthChangeResult result)
         {
             if (eventBus == null) return;
-            var eid = TriggeringIdUtil.GetEventEid(HealPipelineEvents.AfterApply);
-            eventBus.Publish(new EventKey<MobaHealthChangeResult>(eid), in result);
-            PublishObject(eventBus, eid, result);
+            var triggerEvent = HealPipelineEvents.Bound.AfterApply;
+            eventBus.Publish(triggerEvent.Key, in result);
+            PublishObject(eventBus, triggerEvent.ObjectKey, result);
         }
 
-        private static void PublishObject<T>(AbilityKit.Triggering.Eventing.IEventBus eventBus, int eid, T payload)
+        private static void PublishObject<T>(AbilityKit.Triggering.Eventing.IEventBus eventBus, EventKey<object> key, T payload)
         {
-            var key = new EventKey<object>(eid);
             if (!eventBus.HasSubscribers(key)) return;
             object boxed = payload;
             eventBus.Publish(key, in boxed);

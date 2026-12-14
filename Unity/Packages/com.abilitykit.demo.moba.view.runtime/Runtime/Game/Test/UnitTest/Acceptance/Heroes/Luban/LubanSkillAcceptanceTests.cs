@@ -13,7 +13,6 @@ using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Game.Battle.View.Lib.Skill;
-using AbilityKit.Demo.Moba.View.Abstractions.Shared.Types;
 using AbilityKit.Demo.Moba.Share;
 using NUnit.Framework;
 using System.Collections.Generic;

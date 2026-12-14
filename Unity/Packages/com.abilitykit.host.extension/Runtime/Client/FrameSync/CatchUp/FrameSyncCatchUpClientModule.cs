@@ -6,21 +6,21 @@ using AbilityKit.Ability.World.Abstractions;
 namespace AbilityKit.Ability.Host.Extensions.FrameSync.CatchUp
 {
     /// <summary>
-    /// 客户端帧同步 CatchUp 模块。
-    /// 提供服务端 CatchUp 请求/消费方法供重连流程使用。
-    ///
-    /// NOTE: This module is fully implemented but not yet wired into the client reconnect
-    /// flow. Activation planned for v0.2.0 when the reconnect path is finalized.
-    /// Until then, <see cref="TryCatchUp"/> is callable but has no upstream caller.
+    /// 提供帧同步追赶的请求判定和宿主步进辅助方法。
+    /// 当前不接入重连流程，不提交载荷中的输入，也不处理全量快照回退。
     /// </summary>
     public sealed class FrameSyncCatchUpClientModule : IHostRuntimeModule
     {
         private HostRuntime? _runtime;
 
-        /// <summary>帧同步 CatchUp 策略配置。</summary>
+        /// <summary>
+        /// 计算追帧区间时使用的帧差上限、单批容量与安全余量。
+        /// </summary>
         public FrameSyncCatchUpPolicyOptions PolicyOptions { get; set; } = FrameSyncCatchUpPolicyOptions.Default;
 
-        /// <summary>服务端 CatchUp 请求发送委托。由上层 transport 注入。</summary>
+        /// <summary>
+        /// 由上层注入的同步请求回调；返回空值表示没有拿到追帧载荷。
+        /// </summary>
         public Func<FrameSyncCatchUpRequest, FrameSyncCatchUpPayload?>? SendCatchUpRequest { get; set; }
 
         void IHostRuntimeModule.Install(HostRuntime runtime, HostRuntimeOptions options)
@@ -34,7 +34,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.CatchUp
         }
 
         /// <summary>
-        /// 判断是否需要请求服务端 CatchUp，返回请求（若需要）或 null。
+        /// 只在策略选择请求输入时返回帧区间；无需追帧与应选择快照都返回空值。
         /// </summary>
         public FrameSyncCatchUpRequest? DecideCatchUp(
             WorldId worldId,
@@ -50,14 +50,15 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.CatchUp
             return decision.Kind switch
             {
                 FrameSyncCatchUpDecisionKind.None => null,
-                FrameSyncCatchUpDecisionKind.SendSnapshot => null, // 调用方应回退到全量快照路径
+                FrameSyncCatchUpDecisionKind.SendSnapshot => null,
                 FrameSyncCatchUpDecisionKind.SendInputs => decision.CatchUpRequest,
                 _ => null
             };
         }
 
         /// <summary>
-        /// 将从服务端收到的 CatchUp 帧输入应用到本地预测世界。
+        /// 仅用载荷的起始帧和批次数量按每秒三十步驱动宿主，不把批次写入输入链。
+        /// 找不到世界、步进未达目标或发生异常时返回假，不撤回已完成的步进。
         /// </summary>
         public bool ApplyCatchUpPayload(in FrameSyncCatchUpPayload payload)
         {
@@ -74,7 +75,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.CatchUp
                     world,
                     lastTickedFrame: payload.StartFrame.Value - 1,
                     driveTargetFrame: targetFrame,
-                    fixedDelta: 1.0f / 30f, // 使用默认 tick rate
+                    fixedDelta: 1.0f / 30f,
                     stepsBudget: payload.Inputs.Length,
                     provider: null!,
                     maxSnapshotsPerStep: 0,
@@ -89,8 +90,8 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.CatchUp
         }
 
         /// <summary>
-        /// 请求服务端 CatchUp 并消费结果。组合 DecideCatchUp → SendCatchUpRequest → ApplyCatchUpPayload。
-        /// 返回 true 表示追帧成功或无需追帧；返回 false 表示服务端历史不完整，调用方应回退到全量快照路径。
+        /// 有请求回调时按策略尝试取得载荷并步进；回调抛出的异常直接传播。
+        /// 不产生输入请求时返回真，包含策略要求另走快照的情况；返回真不能作为已重连的凭据。
         /// </summary>
         public bool TryCatchUp(WorldId worldId, FrameIndex authorityFrame, FrameIndex clientLastConfirmedFrame)
         {
@@ -99,7 +100,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.CatchUp
 
             var request = DecideCatchUp(worldId, authorityFrame, clientLastConfirmedFrame);
             if (request is null)
-                return true; // 无需追帧，视为成功
+                return true;
 
             var payload = SendCatchUpRequest(request.Value);
             if (payload is null)

@@ -71,7 +71,10 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             _lines.Push(_formatter.FormatDamages(entries));
         }
 
-        public void OnPresentationCueSnapshot(ISnapshotEnvelope packet, PresentationCueData[] entries)
+        /// <summary>
+        /// 记录已解码 Cue 的条目数；调试摘要不使用表现帧号。
+        /// </summary>
+        public void ApplyPresentationCues(PresentationCueData[] entries, int snapshotFrame)
         {
             _lines.Push(_formatter.FormatPresentationCues(entries));
         }

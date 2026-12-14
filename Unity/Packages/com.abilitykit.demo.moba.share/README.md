@@ -48,9 +48,8 @@ Runtime/Game/Flow/Battle/
 
 ### ViewEvents (视图事件)
 
-视图事件的发布订阅：
-- `IBattleViewEventSink` - 视图事件接收器
-- `SnapshotViewAdapter` - 快照事件适配器
+视图事件契约由宿主按实际消费接线：
+- `IBattleViewEventSink` - ET 等宿主的共享视图事件接收契约；不负责订阅或解码快照。
 - `TriggerEventBridge` - 触发器事件桥接
 
 ### Input (输入系统)

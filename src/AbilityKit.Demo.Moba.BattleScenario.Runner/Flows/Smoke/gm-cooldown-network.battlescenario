@@ -16,6 +16,9 @@
       {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 100, "action": "cast_skill", "actorAlias": "caster", "slot": 1, "position": {"x": 7, "y": 0, "z": 4}, "direction": {"x": 0, "y": 0, "z": 1}},
       {"$type": "AbilityKit.BattleScenario.CommandBlock, AbilityKit.BattleScenario", "atMs": 1200, "name": "gm.reset_cooldowns", "actorAlias": "caster", "parameters": {}},
       {"$type": "AbilityKit.BattleScenario.TimelineStepBlock, AbilityKit.BattleScenario", "atMs": 1600, "action": "cast_skill", "actorAlias": "caster", "slot": 1, "position": {"x": 7, "y": 0, "z": 4}, "direction": {"x": 0, "y": 0, "z": 1}}
+    ],
+    "assertions": [
+      {"$type": "AbilityKit.Demo.Moba.EnvironmentModel.AssertTraceBlock, AbilityKit.Demo.Moba.Environment", "kind": "SkillCast", "configId": 30070201, "minCount": 2, "maxCount": 2}
     ]
   }
 }

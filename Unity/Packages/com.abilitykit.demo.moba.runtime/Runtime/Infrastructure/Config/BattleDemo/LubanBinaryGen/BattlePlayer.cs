@@ -24,6 +24,12 @@ public partial struct BattlePlayer
         PositionZ = _buf.ReadFloat();
         if(_buf.ReadBool()){ BrainId = _buf.ReadInt(); } else { BrainId = null; }
         if(_buf.ReadBool()){ EnableBrainOnSpawn = _buf.ReadBool(); } else { EnableBrainOnSpawn = null; }
+        Level = _buf.ReadInt();
+        AttributeTemplateId = _buf.ReadInt();
+        BasicAttackSkillId = _buf.ReadInt();
+        {int n0 = _buf.ReadSize(); SkillIds = new System.Collections.Generic.List<int>(n0);for(var i0 = 0 ; i0 < n0 ; i0++) { int _e0;  _e0 = _buf.ReadInt(); SkillIds.Add(_e0);}}
+        MainType = _buf.ReadInt();
+        UnitSubType = _buf.ReadInt();
     }
 
     public static BattlePlayer DeserializeBattlePlayer(ByteBuf _buf)
@@ -39,6 +45,12 @@ public partial struct BattlePlayer
     public readonly float PositionZ;
     public readonly int? BrainId;
     public readonly bool? EnableBrainOnSpawn;
+    public readonly int Level;
+    public readonly int AttributeTemplateId;
+    public readonly int BasicAttackSkillId;
+    public readonly System.Collections.Generic.List<int> SkillIds;
+    public readonly int MainType;
+    public readonly int UnitSubType;
    
 
     public  void ResolveRef(Tables tables)
@@ -56,6 +68,12 @@ public partial struct BattlePlayer
         + "PositionZ:" + PositionZ + ","
         + "BrainId:" + BrainId + ","
         + "EnableBrainOnSpawn:" + EnableBrainOnSpawn + ","
+        + "Level:" + Level + ","
+        + "AttributeTemplateId:" + AttributeTemplateId + ","
+        + "BasicAttackSkillId:" + BasicAttackSkillId + ","
+        + "SkillIds:" + Luban.StringUtil.CollectionToString(SkillIds) + ","
+        + "MainType:" + MainType + ","
+        + "UnitSubType:" + UnitSubType + ","
         + "}";
     }
 }

@@ -1979,6 +1979,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30010101,
               "ExecuteMode": 0,
@@ -2033,6 +2040,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30010201,
@@ -2110,6 +2124,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30010301,
@@ -2702,6 +2723,13 @@
           },
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 500,
               "EffectId": 30020203,
               "ExecuteMode": 0,
@@ -2757,6 +2785,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30020303,
               "ExecuteMode": 0,
@@ -2811,6 +2846,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 0,
               "EffectId": 30020403,
@@ -3964,6 +4006,13 @@
           "CastGateEndMs": 1000,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30050301,
               "ExecuteMode": 0,
@@ -4769,6 +4818,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 250,
               "EffectId": 30060201,
               "ExecuteMode": 0,
@@ -4845,6 +4901,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 250,
               "EffectId": 30060301,
@@ -4923,6 +4986,13 @@
           "CastGateEndMs": 0,
           "Events": [
             {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
+            {
               "AtMs": 0,
               "EffectId": 30060401,
               "ExecuteMode": 0,
@@ -4999,6 +5069,13 @@
           "CastGateTagTemplateId": 0,
           "CastGateEndMs": 0,
           "Events": [
+            {
+              "RequestCastAction": true,
+              "AtMs": 0,
+              "EffectId": 0,
+              "ExecuteMode": 0,
+              "AbortOnFailure": false
+            },
             {
               "AtMs": 250,
               "EffectId": 30060511,

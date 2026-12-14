@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using AbilityKit.Network.Protocol;
 
 namespace AbilityKit.Network.Runtime.Observability
@@ -21,6 +22,21 @@ namespace AbilityKit.Network.Runtime.Observability
             string catalogId,
             string endpoint,
             string transport)
+            : this(connectionId, generation, role, catalogId, endpoint, transport, Array.Empty<string>())
+        {
+        }
+
+        /// <summary>
+        /// 创建物理连接的诊断上下文，并复制该连接可承载的附加目录名单。
+        /// </summary>
+        public NetworkTrafficConnectionContext(
+            string connectionId,
+            int generation,
+            string role,
+            string catalogId,
+            string endpoint,
+            string transport,
+            IReadOnlyList<string> additionalCatalogIds)
         {
             ConnectionId = connectionId ?? string.Empty;
             Generation = generation;
@@ -28,12 +44,21 @@ namespace AbilityKit.Network.Runtime.Observability
             CatalogId = catalogId ?? string.Empty;
             Endpoint = endpoint ?? string.Empty;
             Transport = transport ?? string.Empty;
+            var additional = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal) { CatalogId };
+            foreach (var id in additionalCatalogIds ?? throw new ArgumentNullException(nameof(additionalCatalogIds)))
+                if (!string.IsNullOrWhiteSpace(id) && seen.Add(id)) additional.Add(id);
+            AdditionalCatalogIds = additional.AsReadOnly();
         }
 
         public string ConnectionId { get; }
         public int Generation { get; }
         public string Role { get; }
         public string CatalogId { get; }
+        /// <summary>
+        /// 主目录之外允许匹配此连接包头的目录，不包含重复标识。
+        /// </summary>
+        public IReadOnlyList<string> AdditionalCatalogIds { get; }
         public string Endpoint { get; }
         public string Transport { get; }
     }

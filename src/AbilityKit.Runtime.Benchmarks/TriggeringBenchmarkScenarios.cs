@@ -6,14 +6,30 @@ using AbilityKit.Triggering.Runtime;
 
 namespace AbilityKit.Runtime.Benchmarks;
 
+public enum TriggerEventBindingMode
+{
+    Integer,
+    FixedNameLookup,
+    FixedNameBound,
+    EffectNameLookup,
+    EffectNameBound,
+}
+
 public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
 {
+    private const string FixedEventName = "benchmark.damage.apply.after";
+    private const string EffectEventBaseName = "benchmark.buff.apply";
+    private const int EffectId = 42;
+
     private readonly int _fanout;
     private readonly bool _queued;
     private readonly bool _reuseControl;
     private readonly int _batchSize;
     private readonly BenchmarkDescriptor _descriptor;
-    private readonly EventKey<BenchmarkTriggerEvent> _eventKey = new(0x5A17);
+    private readonly TriggerEventBindingMode _binding;
+    private readonly Dictionary<string, int> _eventIds = new(StringComparer.Ordinal);
+    private readonly object _eventIdsLock = new();
+    private EventKey<BenchmarkTriggerEvent> _eventKey;
     private readonly List<IDisposable> _registrations = new();
     private readonly ExecutionControl _reusedControl = new();
     private EventBus? _eventBus;
@@ -21,7 +37,8 @@ public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
     private long _checksum;
     private long _expectedExecutions;
 
-    public TriggerDispatchScenario(int fanout, bool queued, bool reuseControl, int batchSize = 1)
+    public TriggerDispatchScenario(int fanout, bool queued, bool reuseControl, int batchSize = 1,
+        TriggerEventBindingMode binding = TriggerEventBindingMode.Integer)
     {
         if (fanout <= 0)
             throw new ArgumentOutOfRangeException(nameof(fanout));
@@ -34,10 +51,21 @@ public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
         _queued = queued;
         _reuseControl = reuseControl;
         _batchSize = batchSize;
+        _binding = binding;
         var mode = queued ? "queued" : "immediate";
         var control = reuseControl ? "control-reused" : "control-implicit";
+        var keyBinding = binding switch
+        {
+            TriggerEventBindingMode.Integer => "integer",
+            TriggerEventBindingMode.FixedNameLookup => "fixed-name-lookup",
+            TriggerEventBindingMode.FixedNameBound => "fixed-name-bound",
+            TriggerEventBindingMode.EffectNameLookup => "effect-name-lookup",
+            TriggerEventBindingMode.EffectNameBound => "effect-name-bound",
+            _ => throw new ArgumentOutOfRangeException(nameof(binding)),
+        };
+        var bindingSuffix = binding == TriggerEventBindingMode.Integer ? string.Empty : "." + keyBinding;
         _descriptor = new BenchmarkDescriptor(
-            $"triggering.dispatch.{mode}.{control}.fanout-{fanout}",
+            $"triggering.dispatch.{mode}.{control}.fanout-{fanout}{bindingSuffix}",
             "triggering",
             "trigger-evaluation",
             new Dictionary<string, string>
@@ -46,6 +74,7 @@ public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
                 ["dispatchMode"] = mode,
                 ["fanout"] = fanout.ToString(),
                 ["executionControl"] = reuseControl ? "reused" : "implicit",
+                ["eventKeyBinding"] = keyBinding,
                 ["batchSize"] = batchSize.ToString(),
                 ["predicateResult"] = "true",
                 ["trace"] = "disabled"
@@ -56,6 +85,12 @@ public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
 
     public override void Setup()
     {
+        _eventKey = _binding switch
+        {
+            TriggerEventBindingMode.FixedNameBound or TriggerEventBindingMode.FixedNameLookup => new(ResolveEventId(FixedEventName)),
+            TriggerEventBindingMode.EffectNameBound or TriggerEventBindingMode.EffectNameLookup => new(ResolveEventId(EffectEventName())),
+            _ => new(0x5A17),
+        };
         var options = new EventBusOptions(
             _queued ? EEventDispatchMode.Queued : EEventDispatchMode.Immediate,
             maxFlushPasses: 8);
@@ -91,10 +126,16 @@ public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
         for (var i = 0; i < eventCount; i++)
         {
             var evt = new BenchmarkTriggerEvent(i);
+            var key = _binding switch
+            {
+                TriggerEventBindingMode.FixedNameLookup => new EventKey<BenchmarkTriggerEvent>(ResolveEventId(FixedEventName)),
+                TriggerEventBindingMode.EffectNameLookup => new EventKey<BenchmarkTriggerEvent>(ResolveEventId(EffectEventName())),
+                _ => _eventKey,
+            };
             if (_reuseControl)
-                _eventBus!.Publish(_eventKey, in evt, _reusedControl);
+                _eventBus!.Publish(key, in evt, _reusedControl);
             else
-                _eventBus!.Publish(_eventKey, in evt);
+                _eventBus!.Publish(key, in evt);
         }
 
         if (_queued)
@@ -102,6 +143,19 @@ public sealed class TriggerDispatchScenario : BenchmarkScenarioBase
 
         _expectedExecutions = checked((long)eventCount * _fanout);
         return _expectedExecutions;
+    }
+
+    private static string EffectEventName() => EffectEventBaseName + "." + EffectId;
+
+    private int ResolveEventId(string name)
+    {
+        lock (_eventIdsLock)
+        {
+            if (_eventIds.TryGetValue(name, out var cached)) return cached;
+            var id = StableStringId.Get("event:" + name);
+            _eventIds.Add(name, id);
+            return id;
+        }
     }
 
     public override void Validate()

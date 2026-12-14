@@ -440,6 +440,12 @@
         <var name="PositionZ" type="float"/>
         <var name="BrainId" type="int?"/>
         <var name="EnableBrainOnSpawn" type="bool?"/>
+        <var name="Level" type="int"/>
+        <var name="AttributeTemplateId" type="int"/>
+        <var name="BasicAttackSkillId" type="int"/>
+        <var name="SkillIds" type="(list#sep=,),int"/>
+        <var name="MainType" type="int"/>
+        <var name="UnitSubType" type="int"/>
     </bean>
     <enum name="IndicatorSourceKind">
         <var name="None" value="0"/>

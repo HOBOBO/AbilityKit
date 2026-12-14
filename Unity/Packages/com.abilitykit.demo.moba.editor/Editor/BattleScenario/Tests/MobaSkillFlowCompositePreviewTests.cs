@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -6,6 +7,7 @@ using AbilityKit.ActionSchema;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
+using AbilityKit.Game.Battle.Component;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -40,10 +42,38 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var bound = rows.Single(item => item.SkillId == boundSkill && item.HeroId == 3005);
             Assert.That(bound.Issue, Is.Null);
             Assert.That(bound.State, Is.EqualTo("life/alive/action/casting"));
-            Assert.That(bound.Animations, Is.EqualTo(new[] { "Base Layer.Gragas_Model_SpellE" }));
+            var animation = bound.Animations.Single();
+            Assert.That(animation.AnimatorState, Is.EqualTo("Base Layer.Gragas_Model_SpellE"));
+            Assert.That(animation.HasCatalogLink, Is.True);
+            Assert.That(animation.ModelId, Is.EqualTo(3005));
+            Assert.That(animation.ActionKey, Is.EqualTo("Base Layer.Gragas_Model_SpellE"));
+            Assert.That(animation.FrameCount, Is.Positive);
+            Assert.That(animation.FrameRate, Is.Positive);
             var missing = rows.Single(item => item.SkillId == unconfiguredSkill.Value<int>("Id") && item.HeroId == 3003);
             Assert.That(missing.Issue, Is.Not.Empty);
             Assert.That(missing.Animations, Is.Empty);
+        }
+
+        [Test]
+        public void CastBindingInspection_DistinguishesStableKeysEvenWhenTheyShareAnimatorState()
+        {
+            CharacterPresentationAction Play(string key) => new CharacterPresentationAction
+            {
+                Type = "play", AnimatorState = "Base Layer.Cast", ModelId = key == null ? 0 : 10, AnimationKey = key
+            };
+            var action = new CharacterPresentationAction
+            {
+                Type = "sequence", Actions = new List<CharacterPresentationAction>
+                {
+                    Play("skill.one"), Play("skill.two"), Play("skill.one"), Play(null),
+                    new CharacterPresentationAction { Type = "wait" },
+                },
+            };
+
+            var rows = MobaTimelineCastBindings.ReadPlaybacks(action);
+            Assert.That(rows.Where(row => row.HasCatalogLink).Select(row => row.ActionKey),
+                Is.EqualTo(new[] { "skill.one", "skill.two" }));
+            Assert.That(rows.Count(row => !row.HasCatalogLink), Is.EqualTo(1));
         }
 
         [Test]

@@ -43,15 +43,15 @@ public sealed class BenchmarkScenarioTests
         var smoke = BenchmarkScenarioCatalog.Create("smoke");
         var full = BenchmarkScenarioCatalog.Create("full");
 
-        Assert.Equal(21, smoke.Count);
-        Assert.Equal(34, full.Count);
+        Assert.Equal(34, smoke.Count);
+        Assert.Equal(51, full.Count);
         Assert.Equal(smoke.Count, smoke.Select(item => item.Descriptor.Id).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(full.Count, full.Select(item => item.Descriptor.Id).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(
-            new[] { "attributes", "core-collections", "event-dispatcher", "modifiers", "pipeline", "record", "targeting", "triggering" },
+            new[] { "attributes", "collision", "core-collections", "event-dispatcher", "modifiers", "pipeline", "record", "targeting", "triggering" },
             smoke.Select(item => item.Descriptor.Module).Distinct().Order().ToArray());
         Assert.Equal(
-            new[] { "attributes", "core-collections", "event-dispatcher", "modifiers", "pipeline", "record", "targeting", "triggering" },
+            new[] { "attributes", "collision", "core-collections", "event-dispatcher", "modifiers", "pipeline", "record", "targeting", "triggering" },
             BenchmarkScenarioCatalog.Modules.Order().ToArray());
         Assert.All(smoke, item =>
         {
@@ -67,10 +67,24 @@ public sealed class BenchmarkScenarioTests
         var capabilityArguments = BenchmarkArguments.Parse(new[] { "--scope", "capability" });
         var scenarios = BenchmarkScenarioCatalog.Create("smoke");
 
-        Assert.Equal(new[] { "attributes", "core-collections", "modifiers", "record", "targeting" }, scenarios.Where(packageArguments.Matches)
+        Assert.Equal(new[] { "attributes", "collision", "core-collections", "modifiers", "record", "targeting" }, scenarios.Where(packageArguments.Matches)
             .Select(item => item.Descriptor.Module).Distinct().Order().ToArray());
         Assert.Equal(new[] { "event-dispatcher", "pipeline", "triggering" }, scenarios.Where(capabilityArguments.Matches)
             .Select(item => item.Descriptor.Module).Distinct().Order().ToArray());
+    }
+
+    [Theory]
+    [InlineData("smoke", 9)]
+    [InlineData("full", 13)]
+    public void Collision_cases_validate_candidates_updates_and_overlap_parity(string profile, int count)
+    {
+        var arguments = BenchmarkArguments.Parse(["--profile", profile, "--module", "collision"]);
+        var cases = BenchmarkScenarioCatalog.Create(profile).Where(arguments.Matches).ToArray();
+        Assert.Equal(count, cases.Length);
+        var results = cases.Select(item => BenchmarkRunner.RunScenario(item, SingleSample))
+            .ToDictionary(result => result.Descriptor.Id, result => result.DeterminismDigest);
+        foreach (var item in results.Where(item => item.Key.StartsWith("collision-world-overlap-grid-", StringComparison.Ordinal)))
+            Assert.Equal(results[item.Key.Replace("-grid-", "-naive-", StringComparison.Ordinal)], item.Value);
     }
 
     [Theory]
@@ -194,6 +208,24 @@ public sealed class BenchmarkScenarioTests
 
         Assert.Equal(8, result.Summary.TotalOperations);
         Assert.StartsWith("executions=8;checksum=", result.DeterminismDigest);
+    }
+
+    [Fact]
+    public void TriggerDispatchScenario_NameLookupAndPrebindingDispatchTheSameEvents()
+    {
+        var variants = new[]
+        {
+            TriggerEventBindingMode.FixedNameLookup,
+            TriggerEventBindingMode.FixedNameBound,
+            TriggerEventBindingMode.EffectNameLookup,
+            TriggerEventBindingMode.EffectNameBound,
+        };
+        var results = variants.Select(binding => BenchmarkRunner.RunScenario(
+            new TriggerDispatchScenario(1, queued: false, reuseControl: true, batchSize: 4, binding: binding),
+            SingleSample)).ToArray();
+
+        Assert.All(results, result => Assert.Equal(4, result.Summary.TotalOperations));
+        Assert.Single(results.Select(result => result.DeterminismDigest).Distinct());
     }
 
     [Fact]

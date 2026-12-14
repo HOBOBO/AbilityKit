@@ -238,7 +238,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         else if (IsAction(actionId, RemoveBuff)) AddObject("移除状态", Buffs, null);
                         else if (IsAction(actionId, SourceBuff) && ReadObjectReferences(action).Any())
                             AddObject("检查来源状态", Buffs, null);
-                        else if (IsAction(actionId, GiveDamage)) Card(target, "对符合规则的目标造成伤害", context);
+                        else if (IsAction(actionId, GiveDamage))
+                        {
+                            var damage = Card(target, "对符合规则的目标造成伤害", context);
+                            MobaExplainSelectionSection.For(damage).PublishedAction = action;
+                            AddDamageQuery(damage, args);
+                        }
                         else if (IsAction(actionId, Pull)) AddMotion(ConstantId(args?["direction_mode"]) == 3
                             ? "将符合规则的目标推离作用中心" : "使符合规则的目标发生强制位移", AbilityKit.Combat.MotionSystem.Core.MotionGroups.Control);
                         else if (IsAction(actionId, Heal)) Card(target, "为符合规则的目标恢复生命", context);
@@ -262,6 +267,31 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             AddMotion("按规则移动或突进", AbilityKit.Combat.MotionSystem.Core.MotionGroups.Ability);
                         else if (IsAction(actionId, Blink)) Card(target, "按规则移动或突进", context);
 
+                        void AddDamageQuery(ExplainNode damage, JObject arguments)
+                        {
+                            if (!TryFindUniqueArgument(arguments, out var configuredQuery, "query_template_id", "querytemplateid",
+                                "target_query_id", "targetqueryid", "target_query_template_id", "targetquerytemplateid")) return;
+                            var queryId = ConstantId(configuredQuery);
+                            if (queryId <= 0) return;
+                            const string table = Luban + MobaTargetQueryWorkbook.TableId;
+                            var query = _content.Find(table, queryId);
+                            if (query == null) return;
+                            var details = MobaExplainSelectionSection.For(damage);
+                            details.Facts.Add(("伤害选敌配置（已发布）", $"#{queryId} · {query.Value<string>("Name")}"));
+                            if (query["Rules"] is JArray rules)
+                            {
+                                var circles = rules.OfType<JObject>().Where(rule => rule.Value<int>("Kind") ==
+                                    (int)AbilityKit.Demo.Moba.Share.Config.SearchTargetRuleKind.CircleShape).ToArray();
+                                if (circles.Length == 1 && circles[0].Value<float>("Radius") > 0)
+                                    details.Facts.Add(("伤害选敌 · 圆形规则半径", FormatRadius(circles[0].Value<float>("Radius"))));
+                            }
+                            if (!MobaExplainWorkbenchTools.HasWorkbookSource(table, repository)) return;
+                            var edit = ExplainAction.Navigate("编辑伤害选敌 / 范围预览",
+                                MobaExplainWorkbenchTools.Route("target_query", Id(queryId)));
+                            details.PrimaryAction = edit;
+                            damage.Actions.Add(edit);
+                        }
+
                         void AddMotion(string title, int defaultGroup)
                         {
                             var card = Card(target, title, context);
@@ -279,6 +309,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         {
                             var effect = Card(target, title, context);
                             var effectDetails = MobaExplainSelectionSection.For(effect);
+                            effectDetails.PublishedAction = action;
                             effectDetails.Evidence = selection.Evidence;
                             effectDetails.RuleSource = selection.RuleSource;
                             var references = ReadObjectReferences(action).ToArray();
@@ -326,13 +357,25 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                 }
                                 foreach (var edit in related.Details.Actions)
                                     if (edit.NavigateTo?.Kind != "open_file") effect.Actions.Add(edit);
+                                if (reference.Action == SpawnArea)
+                                {
+                                    var radiusSource = ReadSpawnAreaRadius(action);
+                                    effectDetails.Facts.Add(("生成半径来源（已发布规则）", radiusSource));
+                                    effectDetails.PrimaryAction = radiusSource != TemplateAreaRadius ? route
+                                        : related.Details.Actions.FirstOrDefault(edit => edit.NavigateTo?.Kind == "open_editor") ?? route;
+                                }
                                 if (reference.Table == table && events != null) AddCallbacks(config, related);
                             }
 
                             void AddCallbacks(JObject config, ExplainRelationObject related)
                             {
                                 if (config.Value<int>("DurationMs") > 0) effect.SummaryLines.Add("模板持续：" + Seconds(config.Value<int>("DurationMs")));
-                                if (config.Value<float>("Radius") > 0) effect.SummaryLines.Add($"区域半径：{config.Value<float>("Radius"):0.##}");
+                                if (config.Value<float>("Radius") > 0)
+                                {
+                                    var radius = FormatRadius(config.Value<float>("Radius"));
+                                    effect.SummaryLines.Add($"模板默认半径：{radius}");
+                                    effectDetails.Facts.Add(("模板默认半径", radius));
+                                }
                                 foreach (var callback in events)
                                 {
                                     var ids = config[callback.Field]?.Type == JTokenType.Integer

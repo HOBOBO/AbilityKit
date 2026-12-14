@@ -7,8 +7,10 @@ using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.View.Config;
+using AbilityKit.Protocol.Moba.StateSync;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -35,8 +37,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             _preCastId = preCastId;
             _castId = castId;
             _rows = rows;
-            Revision = MobaSkillFlowRevision.Compute(skillId, preCastId, castId,
-                id => new SkillFlowMO(rows[id].ToObject<SkillFlowDTO>()));
+            Revision = MobaSkillFlowRevision.Compute(skillId, preCastId, castId, id => new SkillFlowMO(ReadRuntimeRow(rows[id])));
         }
 
         internal static MobaFlowDraftPreview Compile(int skillId, int preCastId, int castId, IEnumerable<SkillFlowDef> authored)
@@ -55,6 +56,63 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         }
 
         internal MobaFlowDraftPreview Recompile(IEnumerable<SkillFlowDef> authored) => Compile(SkillId, _preCastId, _castId, authored);
+
+        internal static MobaFlowDraftPreview ReadPublished(int skillId, int preCastId, int castId, ITextAssetLoader published)
+        {
+            if (!published.TryLoadText(FlowPath, out var json)) throw new InvalidDataException("找不到已发布的 Flow 聚合表。");
+            var ids = new[] { preCastId, castId }.Where(id => id > 0).Distinct().ToArray();
+            if (skillId <= 0 || ids.Length == 0) throw new InvalidDataException("此技能没有已发布 Flow 绑定。");
+            var table = JArray.Parse(json).OfType<JObject>().ToLookup(row => row.Value<int>("Id"));
+            var rows = new Dictionary<int, JToken>();
+            foreach (var id in ids)
+            {
+                var matches = table[id].Take(2).ToArray();
+                if (matches.Length != 1) throw new InvalidDataException($"已发布 Flow #{id} 缺失或重复。");
+                rows.Add(id, matches[0]);
+            }
+            return new MobaFlowDraftPreview(skillId, preCastId, castId, rows);
+        }
+
+        internal static SkillFlowDTO ReadRuntimeRow(JToken row) => LubanConfigGroupDeserializer.Instance
+            .DeserializeFromText(new JArray(row.DeepClone()).ToString(Formatting.None), typeof(SkillFlowDTO))
+            .Cast<SkillFlowDTO>().Single();
+
+        internal (int Before, int After) CompareTimelinePoint(MobaFlowDraftPreview draft, int flowId, string phaseId, int effectId,
+            bool requireChange = true)
+        {
+            if (draft.SkillId != SkillId || draft._preCastId != _preCastId || draft._castId != _castId)
+                throw new InvalidDataException("技能的 Flow 绑定已改变，请重新定位原用例。");
+
+            var before = FindTimelinePoint(JObject.FromObject(ReadRuntimeRow(_rows[flowId])), phaseId, effectId);
+            var after = FindTimelinePoint(JObject.FromObject(ReadRuntimeRow(draft._rows[flowId])), phaseId, effectId);
+            var oldTime = before.Value<int>(nameof(SkillTimelineEventDTO.AtMs));
+            var newTime = after.Value<int>(nameof(SkillTimelineEventDTO.AtMs));
+            after[nameof(SkillTimelineEventDTO.AtMs)] = oldTime;
+            var samePoint = JToken.DeepEquals(before, after);
+            var beforeFlow = before.Ancestors().Last();
+            var afterFlow = after.Ancestors().Last();
+            before.Remove();
+            after.Remove();
+            if (!samePoint || !JToken.DeepEquals(beforeFlow, afterFlow) ||
+                _rows.Any(pair => pair.Key != flowId && !JToken.DeepEquals(JObject.FromObject(ReadRuntimeRow(pair.Value)),
+                    JObject.FromObject(ReadRuntimeRow(draft._rows[pair.Key])))))
+                throw new InvalidDataException("除了所选打点的时间，还有其他 Flow 逻辑变化。请用「试跑当前 Flow」检查整批改动。");
+            if (requireChange && newTime == oldTime)
+                throw new InvalidDataException("此打点的已导出时间未变化。请保存 ActionEditor 源并导出后再试跑。");
+            return (oldTime, newTime);
+        }
+
+        private static JObject FindTimelinePoint(JToken flow, string phaseId, int effectId)
+        {
+            var phases = ((JObject)flow).Descendants().OfType<JObject>().Where(phase =>
+                string.Equals(phase.Value<string>(nameof(SkillPhaseDTO.PhaseId)), phaseId, StringComparison.Ordinal)).Take(2).ToArray();
+            if (phases.Length != 1 || phases[0][nameof(SkillPhaseDTO.Timeline)] is not JObject timeline ||
+                timeline[nameof(SkillTimelinePhaseDTO.Events)] is not JArray events)
+                throw new InvalidDataException("找不到唯一的时间轴阶段。");
+            var points = events.OfType<JObject>().Where(point => point.Value<int>(nameof(SkillTimelineEventDTO.EffectId)) == effectId &&
+                point.Value<bool>(nameof(SkillTimelineEventDTO.RequestCastAction)) == false).Take(2).ToArray();
+            return points.Length == 1 ? points[0] : throw new InvalidDataException("该阶段不存在唯一的规则效果打点。");
+        }
 
         internal static SkillFlowSO ImportAuthorSource()
         {
@@ -113,6 +171,31 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         }
     }
 
+    /// <summary>
+    /// 从发布实演定位的单打点试跑上下文。只关联原用例与发布 Flow，不把规则观测当成阶段执行凭证。
+    /// </summary>
+    internal sealed class MobaTimelineTrial
+    {
+        internal readonly MobaFlowDraftPreview Baseline;
+        internal readonly BattleScenarioCaseEntry Case;
+        internal readonly int FlowId;
+        internal readonly string PhaseId;
+        internal readonly MobaSkillPreviewEvidence.Row Rule;
+
+        internal MobaTimelineTrial(MobaFlowDraftPreview baseline, BattleScenarioCaseEntry entry, int flowId, string phaseId,
+            MobaSkillPreviewEvidence.Row rule)
+        {
+            Baseline = baseline;
+            Case = entry;
+            FlowId = flowId;
+            PhaseId = phaseId;
+            Rule = rule;
+        }
+
+        internal (int Before, int After) Compare(MobaFlowDraftPreview draft) =>
+            Baseline.CompareTimelinePoint(draft, FlowId, PhaseId, Rule.ConfigId);
+    }
+
     internal sealed partial class MobaSkillPreviewWindow
     {
         private MobaFlowDraftPreview _flowDraft;
@@ -120,23 +203,29 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         private Capture _draftCandidate;
         private string[] _draftHealthChanges = Array.Empty<string>();
         private string _draftReloadError;
+        private MobaTimelineTrial _timelineTrial;
+        private (int Before, int After) _trialPointTime;
+        private MobaSkillPreviewEvidence.Row[] _trialBefore = Array.Empty<MobaSkillPreviewEvidence.Row>();
+        private MobaSkillPreviewEvidence.Row[] _trialAfter = Array.Empty<MobaSkillPreviewEvidence.Row>();
 
-        internal static void OpenDraftComparison(MobaFlowDraftPreview draft, string title, string casePath = null, Action returnToExplanation = null)
+        internal static void OpenDraftComparison(MobaFlowDraftPreview draft, string title, string casePath = null,
+            Action returnToExplanation = null, MobaTimelineTrial trial = null)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
             var window = GetWindow<MobaSkillPreviewWindow>();
             window.FocusSkill(draft.SkillId, false, title);
             window._returnToExplanation = returnToExplanation;
-            window.QueueDraftComparison(draft, casePath ?? window._requestedCasePath ?? window._selection);
+            window.QueueDraftComparison(draft, trial?.Case.Path ?? casePath ?? window._requestedCasePath ?? window._selection, trial);
             window.Show();
             window.Focus();
         }
 
-        private void QueueDraftComparison(MobaFlowDraftPreview draft, string casePath)
+        private void QueueDraftComparison(MobaFlowDraftPreview draft, string casePath, MobaTimelineTrial trial = null)
         {
             RequestFocusedRefresh(importBeforeRefresh: false);
             _preview = null;
             _flowDraft = draft;
+            _timelineTrial = trial;
             _requestedCasePath = string.IsNullOrEmpty(casePath) ? null : casePath;
         }
 
@@ -168,12 +257,21 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             _draftCandidate = null;
             _draftHealthChanges = Array.Empty<string>();
             _draftReloadError = null;
+            _timelineTrial = null;
+            _trialBefore = Array.Empty<MobaSkillPreviewEvidence.Row>();
+            _trialAfter = Array.Empty<MobaSkillPreviewEvidence.Row>();
         }
 
         private void LoadDraftComparison(string path)
         {
             var draft = _flowDraft;
             _stage ??= new BattlePreviewStage();
+            if (_timelineTrial is { } trial)
+            {
+                if (path != trial.Case.Path || MobaSkillFlowRevision.FromLoaded(_stage.Configs, draft.SkillId) != trial.Baseline.Revision)
+                    throw new InvalidDataException("用例或已发布 Flow 已改变，请从已发布预览重新定位打点。");
+                _trialPointTime = trial.Compare(draft);
+            }
             var results = new ScenarioPreviewCache<(Capture Baseline, Capture Draft)>(1)
                 .GetOrCreate(path, (_, scenario) =>
                 {
@@ -190,7 +288,18 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             _draftBaseline = results.Baseline;
             _draftCandidate = results.Draft;
             _draftHealthChanges = DescribeHealthChanges(results.Baseline, results.Draft).ToArray();
+            if (_timelineTrial is { } current)
+            {
+                _trialBefore = FindRuleObservations(results.Baseline, current.Rule, draft.SkillId);
+                _trialAfter = FindRuleObservations(results.Draft, current.Rule, draft.SkillId);
+                if (UniqueTrialObservation() is { } match) Seek(match.Frame);
+            }
         }
+
+        internal static MobaSkillPreviewEvidence.Row[] FindRuleObservations(Capture capture, MobaSkillPreviewEvidence.Row rule, int skillId) =>
+            MobaSkillPreviewEvidence.Read(skillId, capture.Observations?.Events ?? Array.Empty<BattleDiagnosticEvent>(),
+                    Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(), capture.Timeline.Frames.Count - 1)
+                .Where(row => MobaSkillPreviewEvidence.SameRuleObservation(rule, row)).ToArray();
 
         private static IEnumerable<string> DescribeHealthChanges(Capture baseline, Capture draft)
         {
@@ -232,9 +341,12 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         {
             EditorGUILayout.LabelField("仅替换本技能绑定的 Flow 行（含共享行）；Trigger、Excel 和表现沿用磁盘产物。不运行正式断言。",
                 EditorStyles.wordWrappedMiniLabel);
-            using (new EditorGUI.DisabledScope(_refresh || _pending != null || EditorApplication.isPlayingOrWillChangePlaymode))
-                if (GUILayout.Button(new GUIContent("同一用例重跑草稿", "同步导入已保存资源，重新编译当前 SkillFlowCO（含未保存修改），从头采样两轨；不发布。"),
-                        EditorStyles.miniButton)) ReloadDraftComparison();
+            if (_timelineTrial == null)
+            {
+                using (new EditorGUI.DisabledScope(_refresh || _pending != null || EditorApplication.isPlayingOrWillChangePlaymode))
+                    if (GUILayout.Button(new GUIContent("同一用例重跑草稿", "同步导入已保存资源，重新编译当前 SkillFlowCO（含未保存修改），从头采样两轨；不发布。"),
+                            EditorStyles.miniButton)) ReloadDraftComparison();
+            }
             if (_draftReloadError != null) EditorGUILayout.HelpBox(_draftReloadError, MessageType.Warning);
             if (_draftCandidate == null) return;
             if (_draftBaseline.FlowRevision == _draftCandidate.FlowRevision)
@@ -248,6 +360,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 DrawTrack("作者快照", _draftCandidate);
             }
             foreach (var line in _draftHealthChanges) EditorGUILayout.LabelField(line, EditorStyles.wordWrappedMiniLabel);
+            if (_timelineTrial != null) DrawTimelineTrial();
 
             void DrawTrack(string label, Capture track)
             {
@@ -263,5 +376,43 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 }
             }
         }
+
+        private void DrawTimelineTrial()
+        {
+            EditorGUILayout.LabelField($"效果 #{_timelineTrial.Rule.ConfigId} · 阶段打点 {_trialPointTime.Before} → {_trialPointTime.After} ms",
+                EditorStyles.boldLabel);
+            if (UniqueTrialObservation() != null)
+            {
+                using var row = new EditorGUILayout.HorizontalScope();
+                DrawFrame("已发布", _draftBaseline, _trialBefore[0]);
+                DrawFrame("本次试跑", _draftCandidate, _trialAfter[0]);
+            }
+            else
+            {
+                EditorGUILayout.LabelField($"规则观测未能唯一配对：已发布 {_trialBefore.Length} 条 / 本次试跑 {_trialAfter.Length} 条。未采到不等于未执行。",
+                    EditorStyles.wordWrappedMiniLabel);
+                DrawCandidates("已发布", _draftBaseline, _trialBefore);
+                DrawCandidates("本次试跑", _draftCandidate, _trialAfter);
+            }
+            EditorGUILayout.LabelField("规则观测来自同一用例的两次实演；战斗帧与阶段内毫秒不同，不证明该规则由本阶段调用。",
+                EditorStyles.wordWrappedMiniLabel);
+
+            void DrawCandidates(string label, Capture capture, MobaSkillPreviewEvidence.Row[] candidates)
+            {
+                foreach (var candidate in candidates.Take(4)) DrawFrame(label, capture, candidate);
+                if (candidates.Length > 4) EditorGUILayout.LabelField("更多记录见实演排查。", EditorStyles.miniLabel);
+            }
+
+            void DrawFrame(string label, Capture capture, MobaSkillPreviewEvidence.Row observation)
+            {
+                if (!GUILayout.Button(new GUIContent($"{label} F{observation.Frame} · {observation.Text}", observation.Detail), EditorStyles.miniButton)) return;
+                LoadPlayback(capture);
+                SetPlaying(false);
+                Seek(observation.Frame);
+            }
+        }
+
+        private MobaSkillPreviewEvidence.Row? UniqueTrialObservation() => _trialBefore.Length == 1
+            ? MobaSkillPreviewEvidence.FindUniqueRerunMatch(_trialBefore[0], true, _trialAfter) : null;
     }
 }

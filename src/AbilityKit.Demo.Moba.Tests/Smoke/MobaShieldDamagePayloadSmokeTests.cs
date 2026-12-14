@@ -17,6 +17,41 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 public sealed class MobaShieldDamagePayloadSmokeTests
 {
     [Fact]
+    public void Heal_events_retain_legacy_keys_payload_types_and_transaction_order()
+    {
+        using var battle = StartBattle();
+        var services = battle.RuntimeServices!;
+        var actors = services.Resolve<MobaActorRegistry>();
+        var attacker = actors.Entries.First(entry => entry.Value != null && entry.Value.hasTeam && entry.Value.hasResourceContainer);
+        var target = actors.Entries.First(entry => entry.Value != null && entry.Value.hasTeam && entry.Value.hasResourceContainer &&
+            entry.Value.team.Value != attacker.Value.team.Value);
+        services.Resolve<DamagePipelineService>().Execute(CreateTrueDamage(attacker.Key, target.Key, 20f));
+
+        var bus = services.Resolve<IEventBus>();
+        var beforeId = StableStringId.Get("event:heal.apply.before");
+        var afterId = StableStringId.Get("event:heal.apply.after");
+        var observed = new List<object>();
+        using var typedBefore = bus.Subscribe(new EventKey<MobaHealRequest>(beforeId), payload => observed.Add(payload));
+        using var objectBefore = bus.Subscribe(new EventKey<object>(beforeId), payload =>
+        {
+            observed.Add(payload);
+            if (payload is MobaHealTransaction transaction) transaction.SetValue(7f);
+        });
+        using var typedAfter = bus.Subscribe(new EventKey<MobaHealthChangeResult>(afterId), payload => observed.Add(payload));
+        using var objectAfter = bus.Subscribe(new EventKey<object>(afterId), payload => observed.Add(payload));
+
+        var result = services.Resolve<HealPipelineService>().Execute(new MobaHealRequest(attacker.Key, target.Key, 0, 10f));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(7f, result.AppliedValue, 3);
+        Assert.Collection(observed,
+            payload => Assert.Equal(10f, Assert.IsType<MobaHealRequest>(payload).Value),
+            payload => Assert.IsType<MobaHealTransaction>(payload),
+            payload => Assert.Equal(result, Assert.IsType<MobaHealthChangeResult>(payload)),
+            payload => Assert.Equal(result, Assert.IsType<MobaHealthChangeResult>(payload)));
+    }
+
+    [Fact]
     public void Damage_after_apply_exposes_committed_shield_absorb_and_rollback_restores_it_for_replay()
     {
         using var battle = StartBattle();

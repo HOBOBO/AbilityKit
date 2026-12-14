@@ -221,6 +221,8 @@ namespace AbilityKit.ProtocolEditor.UI
         private static readonly string[] DirectionLabels = { "客户端 → 服务端", "服务端 → 客户端", "双向" };
         private static readonly string[] Kinds = { "request", "response", "push", "event" };
         private static readonly string[] KindLabels = { "请求", "响应", "推送", "事件" };
+        private static readonly string[] MessageDirectionFilters = { "全部方向", "客户端发送（C→S）", "客户端接收（S→C）", "双向" };
+        private static readonly string[] MessageKindFilters = { "全部类型", "请求", "响应", "推送", "事件" };
         private static readonly string[] Reliabilities = { "reliable", "realtime" };
         private static readonly string[] ReliabilityLabels = { "可靠", "实时" };
         private static readonly string[] ScalarTypes =
@@ -234,6 +236,7 @@ namespace AbilityKit.ProtocolEditor.UI
         private ProtocolWorkspaceDto _workspace;
         private Vector2 _leftScroll;
         private Vector2 _contentScroll;
+        private Vector2 _messageDetailScroll;
         private Vector2 _wireNavigationScroll;
         private readonly HashSet<string> _collapsedNavigation = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _customMessageGroups = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -250,6 +253,11 @@ namespace AbilityKit.ProtocolEditor.UI
         private bool _strictExport;
         private bool _dirty;
         private string _messageSearch = string.Empty;
+        private int _messageDirectionFilter;
+        private int _messageKindFilter;
+        private bool _showCatalogSettings;
+        private bool _showAdvancedMessageSettings;
+        private bool _revealSelectedMessage = true;
         private string _typeSearch = string.Empty;
         private ProtocolYamlPreview _yamlPreview;
         private Dictionary<string, string> _sourceSnapshots = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -352,7 +360,7 @@ namespace AbilityKit.ProtocolEditor.UI
 
         private void DrawCatalogList()
         {
-            using (new EditorGUILayout.VerticalScope(GUILayout.Width(250f)))
+            using (new EditorGUILayout.VerticalScope(GUILayout.Width(208f)))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -390,87 +398,248 @@ namespace AbilityKit.ProtocolEditor.UI
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(catalog.catalogId, EditorStyles.boldLabel);
-                GUILayout.FlexibleSpace();
+                _showCatalogSettings = EditorGUILayout.Foldout(_showCatalogSettings,
+                    new GUIContent(catalog.catalogId, "展开协议目录配置"), true, EditorStyles.foldout);
+                GUILayout.Label($"{catalog.domain}  ·  修订 {catalog.revision}  ·  {catalog.defaultCodec}", EditorStyles.miniLabel);
                 if (GUILayout.Button("打开 YAML", GUILayout.Width(90f))) OpenSource(catalog.sourcePath);
             }
-            EditorGUILayout.LabelField("源文件", catalog.sourcePath, EditorStyles.miniLabel);
-            EditorGUI.BeginChangeCheck();
-            catalog.catalogId = EditorGUILayout.TextField("协议目录 ID", catalog.catalogId);
-            catalog.projectId = EditorGUILayout.TextField("项目 ID", catalog.projectId);
-            catalog.domain = EditorGUILayout.TextField("业务域", catalog.domain);
-            catalog.revision = Mathf.Max(1, EditorGUILayout.IntField("修订号", catalog.revision));
-            catalog.defaultCodec = EditorGUILayout.TextField("默认编解码器", catalog.defaultCodec);
-            if (EditorGUI.EndChangeCheck()) _dirty = true;
-            EditorGUILayout.Space(6f);
+            if (_showCatalogSettings) DrawCatalogSettings(catalog);
+            EditorGUILayout.Space(4f);
 
+            _messageIndex = Mathf.Clamp(_messageIndex, 0, Mathf.Max(0, catalog.messages.Length - 1));
+            var selected = catalog.messages.Length == 0 ? null : catalog.messages[_messageIndex];
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"消息列表（{catalog.messages.Length}）", EditorStyles.boldLabel);
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("添加", GUILayout.Width(56f))) AddMessage(catalog);
-                using (new EditorGUI.DisabledScope(catalog.messages.Length == 0))
-                {
-                    if (GUILayout.Button("复制", GUILayout.Width(74f))) DuplicateMessage(catalog);
-                    if (GUILayout.Button("删除", GUILayout.Width(56f))) DeleteMessage(catalog);
-                }
+                var listWidth = Mathf.Clamp((position.width - 224f) * 0.43f, 292f, 510f);
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(listWidth))) DrawMessageList(catalog);
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox)) DrawMessageInspector(catalog, selected);
             }
+        }
 
-            using (new EditorGUILayout.HorizontalScope())
+        private void DrawCatalogSettings(ProtocolCatalogDto catalog)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(330f))) DrawMessageList(catalog);
-                GUILayout.Space(8f);
-                using (new EditorGUILayout.VerticalScope()) DrawMessageInspector(catalog);
+                EditorGUILayout.SelectableLabel(catalog.sourcePath, EditorStyles.miniLabel, GUILayout.Height(17f));
+                EditorGUI.BeginChangeCheck();
+                catalog.catalogId = EditorGUILayout.TextField("协议目录 ID", catalog.catalogId);
+                catalog.projectId = EditorGUILayout.TextField("项目 ID", catalog.projectId);
+                catalog.domain = EditorGUILayout.TextField("业务域", catalog.domain);
+                catalog.revision = Mathf.Max(1, EditorGUILayout.IntField("修订号", catalog.revision));
+                catalog.defaultCodec = EditorGUILayout.TextField("默认编解码器", catalog.defaultCodec);
+                if (EditorGUI.EndChangeCheck()) _dirty = true;
             }
+        }
+
+        private bool HasMessageFilters => !string.IsNullOrWhiteSpace(_messageSearch) ||
+            _messageDirectionFilter != 0 || _messageKindFilter != 0;
+
+        private bool MatchesMessage(ProtocolMessageDto message, string group) => ProtocolWorkspaceNavigation.MatchesMessage(
+            _messageSearch, _messageDirectionFilter == 0 ? null : Directions[_messageDirectionFilter - 1],
+            _messageKindFilter == 0 ? null : Kinds[_messageKindFilter - 1],
+            message.id, message.displayName, message.opCode, message.payloadType, group, message.direction, message.kind);
+
+        private void ResetMessageFilters()
+        {
+            _messageSearch = string.Empty;
+            _messageDirectionFilter = _messageKindFilter = 0;
+            _contentScroll = Vector2.zero;
+            _revealSelectedMessage = false;
         }
 
         private void DrawMessageList(ProtocolCatalogDto catalog)
         {
-            _messageSearch = GUILayout.TextField(_messageSearch, EditorStyles.toolbarSearchField);
-            GUILayout.Label("按消息、操作码、载荷类型或业务分组搜索", EditorStyles.miniLabel);
-            var searching = !string.IsNullOrWhiteSpace(_messageSearch);
-            _contentScroll = EditorGUILayout.BeginScrollView(_contentScroll);
+            var locateSelected = false;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("消息列表", EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(catalog.messages.Length == 0))
+                    locateSelected = GUILayout.Button(new GUIContent("定位当前", "展开并滚动到当前选择；需要时清除筛选。"),
+                        EditorStyles.miniButton, GUILayout.Width(66f));
+                if (GUILayout.Button("新增", EditorStyles.miniButton, GUILayout.Width(46f)))
+                {
+                    AddMessage(catalog);
+                    GUIUtility.ExitGUI();
+                }
+            }
+
+            EditorGUI.BeginChangeCheck();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _messageSearch = GUILayout.TextField(_messageSearch, EditorStyles.toolbarSearchField);
+                using (new EditorGUI.DisabledScope(!HasMessageFilters))
+                    if (GUILayout.Button("重置", EditorStyles.miniButton, GUILayout.Width(46f)))
+                    {
+                        ResetMessageFilters();
+                        GUI.FocusControl(null);
+                        GUIUtility.ExitGUI();
+                    }
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _messageDirectionFilter = EditorGUILayout.Popup(_messageDirectionFilter, MessageDirectionFilters);
+                _messageKindFilter = EditorGUILayout.Popup(_messageKindFilter, MessageKindFilters);
+            }
+            if (EditorGUI.EndChangeCheck())
+            {
+                _contentScroll = Vector2.zero;
+                _revealSelectedMessage = false;
+            }
+            if (locateSelected)
+            {
+                var selected = catalog.messages[_messageIndex];
+                if (!MatchesMessage(selected, MessageBusinessGroup(catalog, selected))) ResetMessageFilters();
+                _revealSelectedMessage = true;
+                GUIUtility.ExitGUI();
+            }
+
             var entries = catalog.messages.Select((message, index) => (Message: message, Index: index, Group: MessageBusinessGroup(catalog, message)))
-                .Where(entry => ContainsSearch(entry.Message.id, _messageSearch) || ContainsSearch(entry.Message.payloadType, _messageSearch) ||
-                    ContainsSearch(entry.Group, _messageSearch) || entry.Message.opCode.ToString() == _messageSearch.Trim())
+                .Where(entry => MatchesMessage(entry.Message, entry.Group))
                 .GroupBy(entry => entry.Group).OrderBy(group => group.Key == ProtocolWorkspaceNavigation.Ungrouped)
                 .ThenBy(group => group.Key, StringComparer.Ordinal).ToArray();
+            var searching = HasMessageFilters;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(new GUIContent("名称 / 操作码 / 载荷 / 分组",
+                    "支持中文显示名和消息 ID；纯数字按操作码精确查找。"), EditorStyles.miniLabel);
+                GUILayout.FlexibleSpace();
+                GUILayout.Label($"显示 {entries.Sum(group => group.Count())} / {catalog.messages.Length} 条", EditorStyles.miniLabel);
+            }
+            if (_revealSelectedMessage && catalog.messages.Length != 0)
+                _collapsedNavigation.Remove(MessageGroupKey(catalog, MessageBusinessGroup(catalog, catalog.messages[_messageIndex])));
+
+            float? selectedRowY = null;
+            _contentScroll = EditorGUILayout.BeginScrollView(_contentScroll);
             foreach (var group in entries)
             {
                 if (!NavigationFoldout(MessageGroupKey(catalog, group.Key), group.Key, group.Count(), searching: searching)) continue;
                 foreach (var entry in group)
                 {
-                    var message = entry.Message;
-                    var schemaState = HasWireSchema(message.payloadType) ? "有结构定义" : "未找到结构定义";
-                    var label = $"{message.opCode}  {message.id}\n{OptionLabel(message.direction, Directions, DirectionLabels)} / " +
-                        $"{OptionLabel(message.kind, Kinds, KindLabels)} / {schemaState}";
                     var selected = entry.Index == _messageIndex;
-                    if (NavigationRow(selected, label, message.payloadType, 1) && !selected)
+                    var row = GUILayoutUtility.GetRect(0f, 32f, GUILayout.ExpandWidth(true));
+                    if (selected && Event.current.type == EventType.Repaint) selectedRowY = row.yMin;
+                    if (DrawMessageRow(row, entry.Message, selected) && !selected)
                     {
                         _messageIndex = entry.Index;
+                        _messageDetailScroll = Vector2.zero;
+                        GUI.FocusControl(null);
                         GUIUtility.ExitGUI();
                     }
                 }
             }
-            if (entries.Length == 0) GUILayout.Label("没有匹配的消息。", EditorStyles.miniLabel);
+            if (entries.Length == 0)
+                EditorGUILayout.HelpBox(searching ? "没有符合当前条件的消息。可重置筛选。" : "此目录还没有消息。", MessageType.Info);
             EditorGUILayout.EndScrollView();
+            if (_revealSelectedMessage && Event.current.type == EventType.Repaint)
+            {
+                _revealSelectedMessage = false;
+                if (selectedRowY.HasValue)
+                {
+                    var viewport = GUILayoutUtility.GetLastRect();
+                    if (selectedRowY.Value < _contentScroll.y || selectedRowY.Value + 32f > _contentScroll.y + viewport.height)
+                        _contentScroll.y = Mathf.Max(0f, selectedRowY.Value - 18f);
+                    Repaint();
+                }
+            }
         }
 
-        private void DrawMessageInspector(ProtocolCatalogDto catalog)
+        private static string MessageTitle(ProtocolMessageDto message) =>
+            string.IsNullOrWhiteSpace(message.displayName) ? message.id : message.displayName;
+
+        private static bool DrawMessageRow(Rect row, ProtocolMessageDto message, bool selected)
         {
-            if (catalog.messages.Length == 0) return;
-            _messageIndex = Mathf.Clamp(_messageIndex, 0, catalog.messages.Length - 1);
-            var message = catalog.messages[_messageIndex];
-            GUILayout.Label("消息", EditorStyles.boldLabel);
-            DrawMessageGroupEditor(catalog, message);
+            var title = MessageTitle(message);
+            var direction = OptionLabel(message.direction, Directions, DirectionLabels);
+            var kind = OptionLabel(message.kind, Kinds, KindLabels);
+            row.xMin += 8f;
+            var clicked = GUI.Button(row, new GUIContent(string.Empty,
+                $"{title}\n{message.id}\n{message.payloadType}\n{direction} · {kind}"), GUIStyle.none);
+            if (Event.current.type == EventType.Repaint && (selected || row.Contains(Event.current.mousePosition)))
+            {
+                var color = selected ? new Color(0.22f, 0.50f, 0.80f, 0.27f) : new Color(0.5f, 0.5f, 0.5f, 0.13f);
+                EditorGUI.DrawRect(row, color);
+                if (selected) EditorGUI.DrawRect(new Rect(row.x, row.y, 2f, row.height), new Color(0.24f, 0.55f, 0.86f));
+            }
+            GUI.Label(new Rect(row.x + 7f, row.y, row.width - 12f, 17f), $"{message.opCode}   {title}",
+                selected ? EditorStyles.boldLabel : EditorStyles.label);
+            GUI.Label(new Rect(row.x + 7f, row.y + 16f, row.width - 12f, 15f), $"{direction}  ·  {kind}", EditorStyles.miniLabel);
+            return clicked;
+        }
+
+        private void DrawMessageInspector(ProtocolCatalogDto catalog, ProtocolMessageDto message)
+        {
+            if (message == null)
+            {
+                EditorGUILayout.HelpBox("添加消息后，可在这里编辑协议定义。", MessageType.Info);
+                return;
+            }
+
+            var group = MessageBusinessGroup(catalog, message);
+            var hiddenByFilters = !MatchesMessage(message, group);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(new GUIContent(MessageTitle(message), message.id), EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(hiddenByFilters))
+                {
+                    if (GUILayout.Button("复制", EditorStyles.miniButton, GUILayout.Width(46f)))
+                    {
+                        DuplicateMessage(catalog);
+                        GUIUtility.ExitGUI();
+                    }
+                    if (GUILayout.Button("删除", EditorStyles.miniButton, GUILayout.Width(46f)) &&
+                        EditorUtility.DisplayDialog("删除协议消息", $"从当前草稿删除 {MessageTitle(message)}（{message.id}）？", "删除", "取消"))
+                    {
+                        DeleteMessage(catalog);
+                        GUIUtility.ExitGUI();
+                    }
+                }
+            }
+            GUILayout.Label($"{OptionLabel(message.direction, Directions, DirectionLabels)}  ·  " +
+                $"{OptionLabel(message.kind, Kinds, KindLabels)}  ·  {group}", EditorStyles.miniLabel);
+            if (hiddenByFilters)
+                EditorGUILayout.HelpBox("当前选择不在筛选结果中。可点击列表条目切换，或用「定位当前」找回。", MessageType.Info);
+
+            using (var scroll = new EditorGUILayout.ScrollViewScope(_messageDetailScroll))
+            {
+                _messageDetailScroll = scroll.scrollPosition;
+                var previousLabelWidth = EditorGUIUtility.labelWidth;
+                EditorGUIUtility.labelWidth = 106f;
+                try { DrawMessageFields(catalog, message); }
+                finally { EditorGUIUtility.labelWidth = previousLabelWidth; }
+            }
+        }
+
+        private void DrawMessageFields(ProtocolCatalogDto catalog, ProtocolMessageDto message)
+        {
             EditorGUI.BeginChangeCheck();
-            message.id = EditorGUILayout.TextField("消息标识", message.id);
+            message.displayName = EditorGUILayout.TextField("显示名（可选）", message.displayName ?? string.Empty);
+            message.id = EditorGUILayout.TextField(new GUIContent("消息标识", message.id), message.id);
             message.opCode = (uint)Math.Min(
                 uint.MaxValue,
                 Math.Max(1L, EditorGUILayout.LongField("操作码", message.opCode)));
             message.direction = Popup("方向", message.direction, Directions, DirectionLabels);
             message.kind = Popup("消息类型", message.kind, Kinds, KindLabels);
-            message.payloadType = EditorGUILayout.TextField("载荷类型", message.payloadType);
+            message.payloadType = EditorGUILayout.TextField(new GUIContent("载荷类型", message.payloadType), message.payloadType);
+            var hasSchema = HasWireSchema(message.payloadType);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(hasSchema ? "已登记线协议结构" : "未登记可跳转的线协议结构", EditorStyles.miniLabel);
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(message.payloadType)))
+                    if (GUILayout.Button(new GUIContent("复制类型", message.payloadType), EditorStyles.miniButton))
+                        EditorGUIUtility.systemCopyBuffer = message.payloadType;
+                using (new EditorGUI.DisabledScope(!hasSchema))
+                    if (GUILayout.Button("定位载荷结构", EditorStyles.miniButton)) RevealPayloadStructure(message.payloadType);
+            }
+            if (EditorGUI.EndChangeCheck()) _dirty = true;
+
+            EditorGUILayout.Space(4f);
+            _showAdvancedMessageSettings = EditorGUILayout.Foldout(_showAdvancedMessageSettings, "高级配置", true);
+            if (!_showAdvancedMessageSettings) return;
+            DrawMessageGroupEditor(catalog, message);
+            EditorGUI.BeginChangeCheck();
             message.codec = EditorGUILayout.TextField("编解码器", message.codec);
             message.reliability = Popup("可靠性", message.reliability, Reliabilities, ReliabilityLabels);
             message.response = EditorGUILayout.TextField("响应", message.response);
@@ -487,8 +656,6 @@ namespace AbilityKit.ProtocolEditor.UI
             if (!string.Equals(sensitive, updated, StringComparison.Ordinal))
                 message.sensitiveFields = SplitValues(updated);
             if (EditorGUI.EndChangeCheck()) _dirty = true;
-            using (new EditorGUI.DisabledScope(!HasWireSchema(message.payloadType)))
-                if (GUILayout.Button("定位载荷结构", EditorStyles.miniButton)) RevealPayloadStructure(message.payloadType);
         }
 
         private void DrawWireSchemas()
@@ -584,8 +751,9 @@ namespace AbilityKit.ProtocolEditor.UI
             if (index < 0) return;
             _catalogIndex = index;
             _messageIndex = 0;
-            _messageSearch = string.Empty;
-            _contentScroll = Vector2.zero;
+            ResetMessageFilters();
+            _messageDetailScroll = Vector2.zero;
+            _revealSelectedMessage = true;
             GUIUtility.ExitGUI();
         }
 
@@ -830,6 +998,8 @@ namespace AbilityKit.ProtocolEditor.UI
                 }
                 _catalogIndex = Mathf.Clamp(_catalogIndex, 0, Math.Max(0, workspace.catalogs.Length - 1));
                 _wireSchemaIndex = Mathf.Clamp(_wireSchemaIndex, 0, Math.Max(0, workspace.wireSchemas.Length - 1));
+                _messageDetailScroll = Vector2.zero;
+                _revealSelectedMessage = true;
                 _dirty = false;
                 SetStatus(status, workspace.diagnostics.Length == 0 ? MessageType.Info : MessageType.Warning);
             }
@@ -1137,7 +1307,7 @@ namespace AbilityKit.ProtocolEditor.UI
             };
             catalog.messages = values.ToArray();
             _messageIndex = catalog.messages.Length - 1;
-            RevealNewMessage(catalog, catalog.messages[_messageIndex]);
+            RevealNewMessage();
             _dirty = true;
         }
 
@@ -1151,14 +1321,15 @@ namespace AbilityKit.ProtocolEditor.UI
             var values = new List<ProtocolMessageDto>(catalog.messages) { copy };
             catalog.messages = values.ToArray();
             _messageIndex = catalog.messages.Length - 1;
-            RevealNewMessage(catalog, copy);
+            RevealNewMessage();
             _dirty = true;
         }
 
-        private void RevealNewMessage(ProtocolCatalogDto catalog, ProtocolMessageDto message)
+        private void RevealNewMessage()
         {
-            _messageSearch = string.Empty;
-            _collapsedNavigation.Remove(MessageGroupKey(catalog, MessageBusinessGroup(catalog, message)));
+            ResetMessageFilters();
+            _messageDetailScroll = Vector2.zero;
+            _revealSelectedMessage = true;
         }
 
         private void DeleteMessage(ProtocolCatalogDto catalog)
@@ -1168,6 +1339,8 @@ namespace AbilityKit.ProtocolEditor.UI
             values.RemoveAt(Mathf.Clamp(_messageIndex, 0, values.Count - 1));
             catalog.messages = values.ToArray();
             _messageIndex = Mathf.Clamp(_messageIndex, 0, Math.Max(0, catalog.messages.Length - 1));
+            _messageDetailScroll = Vector2.zero;
+            _revealSelectedMessage = true;
             _dirty = true;
         }
 
@@ -1659,6 +1832,7 @@ namespace AbilityKit.ProtocolEditor.UI
     internal sealed class ProtocolMessageDto
     {
         public string id;
+        public string displayName;
         public uint opCode;
         public string direction;
         public string kind;

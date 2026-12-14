@@ -46,7 +46,8 @@ public static class IrLowering
             message.MaximumSchemaVersion,
             message.MaximumPayloadBytes,
             message.CaptureSampleRate,
-            message.SensitiveFields);
+            message.SensitiveFields,
+            message.DisplayName);
 
     private static ProtocolDirection ToDirection(IrDirection direction) =>
         direction switch

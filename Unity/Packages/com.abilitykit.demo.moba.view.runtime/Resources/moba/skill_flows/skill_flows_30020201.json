@@ -48,6 +48,13 @@
         },
         "Events": [
           {
+            "RequestCastAction": true,
+            "AtMs": 0,
+            "EffectId": 0,
+            "ExecuteMode": 0,
+            "AbortOnFailure": false
+          },
+          {
             "AtMs": 500,
             "EffectId": 30020203,
             "ExecuteMode": 0,

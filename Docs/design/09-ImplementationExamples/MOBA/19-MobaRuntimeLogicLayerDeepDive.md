@@ -371,22 +371,22 @@ public sealed class MobaActorTransformSnapshotService : ..., IMobaSnapshotEmitte
 
 ```mermaid
 sequenceDiagram
+    participant ET as ETMobaBattleDriver
     participant Driver as MobaBattleDriverHost
-    participant Dispatcher as MobaTransformSnapshotDispatcher
     participant IOPort as MobaBattleIOPort
     participant Router as MobaSnapshotRouter
-    participant Emitter as MobaActorTransformSnapshotService
+    participant Emitter as 快照发射器
 
-    Note over Driver: 每帧调用
-    Driver->>Dispatcher: TryDispatch(frame, callback)
-    Dispatcher->>IOPort: CollectSnapshots(frame, snapshots)
+    ET->>Driver: Step(deltaTime)
+    Note over Driver: 推进已提交帧，不预读快照
+    ET->>Driver: CollectSnapshots(frame, snapshots)
+    Driver->>IOPort: IMobaBattleRuntimePort.CollectSnapshots(frame, snapshots)
     IOPort->>Router: CollectSnapshots(frame, snapshots)
     Router->>Emitter: TryGetSnapshot(frame)
-    Emitter-->>Router: MobaActorTransformSnapshotEntry[]
+    Emitter-->>Router: WorldStateSnapshot
     Router-->>IOPort: snapshots 填入 Transform + Spawn + Despawn + Damage + ...
-    IOPort-->>Dispatcher: snapshots
-    Dispatcher-->>Driver: callback(frame, entries)
-    Note over Driver: 回调给 HostRuntime → 表现层
+    IOPort-->>ET: 填充同一个 snapshots 缓冲区
+    Note over ET: 宿主负责解码和分发，不由运行时调用表现回调
 ```
 
 #### 5.3.4 快照的两种模式

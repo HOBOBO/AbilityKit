@@ -209,7 +209,7 @@ expect {expectedDamage} DamageApply config=30070201");
             return result;
         }
 
-        private static int RunConsole(string repository, string logDirectory, List<string> arguments)
+        internal static int RunConsole(string repository, string logDirectory, List<string> arguments)
         {
             var start = new ProcessStartInfo
             {
@@ -468,7 +468,7 @@ expect {expectedDamage} DamageApply config=30070201");
             };
         }
 
-        private static string ResolveRunnerProject()
+        internal static string ResolveRunnerProject()
         {
             const string relativeProjectPath = "src/AbilityKit.Demo.Moba.BattleScenario.Runner/AbilityKit.Demo.Moba.BattleScenario.Runner.csproj";
             var repoRoot = MobaEditorRepository.FindContaining(relativeProjectPath)

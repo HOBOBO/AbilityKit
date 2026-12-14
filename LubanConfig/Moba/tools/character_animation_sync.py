@@ -13,16 +13,20 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
 import openpyxl
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from business.presentation import allocate_model_animation_id, is_model_animation_id
+
 ROOT = Path(__file__).resolve().parents[3]
 MODEL_BOOK = Path("LubanConfig/Moba/Production/Datas/M-模型表.xlsx")
 ACTOR_BOOK = Path("LubanConfig/Moba/Production/Datas/J-角色表.xlsx")
-ANIMATION_BOOK = Path("LubanConfig/Moba/Production/Datas/model-animations.xlsx")
+ANIMATION_BOOK = Path("LubanConfig/Moba/Production/Datas/M-模型动作表.xlsx")
 BINDINGS = Path("Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/"
                 "MobaAnimationAuthoring/character_animation_bindings.json")
 FIELDS = ("animatorState", "frameCount", "frameRate", "layer")
@@ -425,10 +429,11 @@ def apply_model(request, root: Path = ROOT):
                 key = ("model", row["ModelId"], row["ActionKey"])
                 if key in indexed or row["Id"] in ids:
                     raise ValueError("Duplicate model animation")
+                if not is_model_animation_id(row["ModelId"], row["Id"]):
+                    raise ValueError(f"Model animation ID {row['Id']} for {key} must be ModelId * 100 + 01..99")
                 indexed[key] = (number, row)
                 ids.add(row["Id"])
             updates, appended, seen = {}, [], set()
-            next_id = max(ids, default=0) + 1
             for change in request.get("changes", []):
                 target = change["target"]
                 if set(target) != {"modelId", "animationKey"} or type(target["modelId"]) is not int or \
@@ -448,15 +453,16 @@ def apply_model(request, root: Path = ROOT):
                     raise ValueError("Model animation changed since scan")
                 if before == after:
                     continue
-                values = {"Id": next_id, "ModelId": target["modelId"], "ActionKey": target["animationKey"],
-                          **{column_fields[k]: v for k, v in after.items()}}
                 if existing:
                     for k, field in column_fields.items():
                         if before[k] != after[k]:
                             updates[f"{openpyxl.utils.get_column_letter(headers.index(field) + 1)}{existing[0]}"] = after[k]
                 else:
+                    row_id = allocate_model_animation_id(target["modelId"], ids)
+                    ids.add(row_id)
+                    values = {"Id": row_id, "ModelId": target["modelId"], "ActionKey": target["animationKey"],
+                              **{column_fields[k]: v for k, v in after.items()}}
                     appended.append([values.get(h) for h in headers])
-                    next_id += 1
             if not seen:
                 raise ValueError("Select at least one model animation")
             bindings = request["bindings"]

@@ -40,6 +40,7 @@ using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Battle.View;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
+using AbilityKit.Game.Flow.Battle.ViewEvents.Snapshot;
 using AbilityKit.Game.Platform.Unity.Presentation;
 using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Battle;
@@ -1628,19 +1629,15 @@ namespace AbilityKit.Game.Test.UnitTest
             var vfx = new BattleVfxManager(vfxDb);
             fixture.Context.EntityWorld = playback;
             var sink = CreateSink();
-            using var dispatcher = new SnapshotDispatcher();
-            AbilityKit.Demo.Moba.Share.PresentationCueSnapshotRoute.RegisterDecoder(dispatcher);
-            AbilityKit.Demo.Moba.Share.ActorIndicatorSnapshotRoute.RegisterDecoder(dispatcher);
-            AbilityKit.Demo.Moba.Share.ShieldStateSnapshotRoute.RegisterDecoder(dispatcher);
+            using var routing = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var dispatcher = routing.Snapshots;
             AbilityKit.Demo.Moba.Share.ActorIndicatorStateData[] overheadRows = null;
             AbilityKit.Demo.Moba.Share.ShieldStateData[] shieldRows = null;
             using var overheadSubscription = dispatcher.Subscribe<AbilityKit.Demo.Moba.Share.ActorIndicatorStateData[]>(
                 MobaOpCodes.Snapshot.ActorIndicatorState, (_, entries) => overheadRows = entries);
             using var shieldSubscription = dispatcher.Subscribe<AbilityKit.Demo.Moba.Share.ShieldStateData[]>(
                 MobaOpCodes.Snapshot.ShieldState, (_, entries) => shieldRows = entries);
-            fixture.Context.BindSnapshotRouting(dispatcher, null, null);
-            using var adapter = dispatcher.Subscribe<AbilityKit.Demo.Moba.Share.PresentationCueData[]>(
-                MobaOpCodes.Snapshot.PresentationCue, (packet, entries) => sink.OnPresentationCueSnapshot(packet, entries));
+            using var adapter = new BattleSnapshotViewAdapter(dispatcher, sink);
             try
             {
                 Import(1, 0);
@@ -1660,8 +1657,10 @@ namespace AbilityKit.Game.Test.UnitTest
                 fixture.Runtime.HandleConnectionEstablished();
                 Assert.That(fixture.Transport.FullStateRequests.Last().Reason, Is.EqualTo("connection-re-established"));
                 Assert.IsTrue(fixture.Runtime.PendingStateImport);
+                adapter.Dispose();
                 sink.Clear();
                 sink = CreateSink();
+                using var recoveredAdapter = new BattleSnapshotViewAdapter(dispatcher, sink);
                 Assert.That(ShieldViewCount(), Is.Zero, "Recovery must be proven on a view without a cached shield.");
 
                 var recovered = CaptureSnapshot(2, 0);

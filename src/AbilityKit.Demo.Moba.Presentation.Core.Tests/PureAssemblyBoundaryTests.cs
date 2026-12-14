@@ -7,6 +7,17 @@ namespace AbilityKit.Demo.Moba.Presentation.Core.Tests;
 public sealed class PureAssemblyBoundaryTests
 {
     [Fact]
+    public void ViewRuntimeDoesNotRequireTheRetiredAbstractionsPackage()
+    {
+        var packages = Path.Combine(FindRepositoryRoot(), "Unity", "Packages");
+        const string retiredPackage = "com.abilitykit.demo.moba.view.abstractions";
+        Assert.False(Directory.Exists(Path.Combine(packages, retiredPackage)));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(packages,
+            "com.abilitykit.demo.moba.view.runtime", "package.json")));
+        Assert.False(manifest.RootElement.GetProperty("dependencies").TryGetProperty(retiredPackage, out _));
+    }
+
+    [Fact]
     public void BattleTransportDoesNotDependOnUnityResources()
     {
         var directory = Path.Combine(FindRepositoryRoot(), "Unity", "Packages",

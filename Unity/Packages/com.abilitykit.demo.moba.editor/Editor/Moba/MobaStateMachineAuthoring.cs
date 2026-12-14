@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AbilityKit.Demo.Moba.Services.StateMachine;
+using AbilityKit.Demo.Moba.Editor;
 using AbilityKit.HFSM.Definition;
 using AbilityKit.HFSM.Editor.RuntimeMonitor;
 using AbilityKit.HFSM.Visualization;
@@ -241,6 +242,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private Vector2 _scroll;
         private bool _dirty;
         private HfsmDefinitionCanvas _characterCanvas = new HfsmDefinitionCanvas();
+        [SerializeField] private bool _focusCharacterState;
         private HfsmGraphLayoutAsset _characterLayout;
         private bool _showAnimationDuration;
         private JObject _animationTransition;
@@ -280,6 +282,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             window._kind = 0;
             window._characterTab = 0;
             window._nested.Clear();
+            window._characterTrail.Clear();
             window.SelectCharacterItem();
             if (!string.IsNullOrEmpty(statePath))
             {
@@ -307,6 +310,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void Reload()
         {
+            _publishedAnimationReferences = null;
             _animationTransition = null;
             _animationsByModel = null;
             _animationCatalogError = null;
@@ -327,7 +331,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void OnGUI()
         {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            using (new EditorGUILayout.VerticalScope(MobaWorkbenchStyle.Bar))
+            {
+                DrawAuthoringSource();
+                DrawAuthoringCommands();
+            }
+
+            if (_character == null || _actors == null) return;
+            if (_kind == 0) DrawCharacterWorkspace();
+            else DrawActorWorkspace();
+        }
+
+        private void DrawAuthoringSource()
+        {
+            using (new EditorGUILayout.HorizontalScope())
             {
                 var next = GUILayout.Toolbar(_kind, new[] { "角色 HFSM", "投射物状态机" }, EditorStyles.toolbarButton,
                     GUILayout.Width(220));
@@ -359,17 +376,27 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     }
                 }
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("重新加载", EditorStyles.toolbarButton)) Reload();
-                if (GUILayout.Button("保存源文件", EditorStyles.toolbarButton)) Save();
+                var status = _dirty ? "有未保存修改" : "源文件无未保存修改";
+                GUILayout.Label(new GUIContent(status, "校验和发布读取磁盘上的源文件。"),
+                    MobaWorkbenchStyle.Status(attention: _dirty), GUILayout.ExpandWidth(false));
+            }
+        }
+
+        private void DrawAuthoringCommands()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (MobaWorkbenchStyle.Button("重新加载", "放弃当前未保存修改，重新读取源文件。")) Reload();
+                if (MobaWorkbenchStyle.Button("保存源文件", "保存当前 HFSM 编辑源，不发布。", primary: true)) Save();
+                if (MobaWorkbenchStyle.Button("校验", "只校验磁盘上的源文件和发布产物，不保存当前修改。"))
+                    MobaStateMachinePublisher.Check();
                 using (new EditorGUI.DisabledScope(_dirty))
                 {
-                    if (GUILayout.Button(new GUIContent("发布", "保存源文件后，预检并确认发布。"), EditorStyles.toolbarButton))
+                    if (MobaWorkbenchStyle.Button("发布", "保存源文件后，预检并确认发布。"))
                         ConfirmPublish();
                 }
-                if (GUILayout.Button(new GUIContent("校验", "只校验磁盘上的源文件和发布产物，不保存当前修改。"),
-                        EditorStyles.toolbarButton))
-                    MobaStateMachinePublisher.Check();
-                if (_kind == 0 && GUILayout.Button("角色动画同步", EditorStyles.toolbarButton))
+                GUILayout.FlexibleSpace();
+                if (_kind == 0 && MobaWorkbenchStyle.Button("角色动画同步", "打开当前角色的动作引用同步工具。"))
                 {
                     if (_dirty) ShowNotification(new GUIContent("请先保存当前状态机修改，再扫描动画。"));
                     else
@@ -379,11 +406,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     }
                 }
             }
-
-            if (_character == null || _actors == null) return;
-            if (_kind == 0) DrawCharacterWorkspace();
-            else DrawActorWorkspace();
-            if (_dirty) EditorGUILayout.HelpBox("源文件有未保存的修改。校验只读取已保存的文件；请先保存再发布。", MessageType.Info);
         }
 
         private void DrawActorWorkspace()
@@ -479,6 +501,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 GUILayout.Label(new GUIContent(scope, $"{states.Count} 个状态  ·  {transitions.Count} 条转换"),
                     EditorStyles.boldLabel, GUILayout.MaxWidth(160f));
                 GUILayout.FlexibleSpace();
+                if (SirenixEditorGUI.ToolbarButton(new GUIContent("聚焦所选状态", "选中状态时只显示其入边和出边，不影响原始图和正式布局。"), _focusCharacterState))
+                    _focusCharacterState = !_focusCharacterState;
                 if (SirenixEditorGUI.ToolbarButton("适配本层", false))
                 {
                     _characterCanvas.Fit();
@@ -517,9 +541,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
             string selected = _selectedState >= 0 && _selectedState < states.Count ? StatePath((string)states[_selectedState]["id"]) : null;
             var bounds = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            _characterCanvas.Draw(bounds, snapshot, scope, _characterLayout, selected, _selectedTransition, true,
+            _characterCanvas.Draw(bounds, snapshot, scope, _characterLayout, selected, _selectedTransition, _focusCharacterState,
                 path => SelectCharacterItem(state: path == null ? -1 : states.ToList().FindIndex(state => StatePath((string)state["id"]) == path)),
-                index => SelectCharacterItem(transition: index), Repaint, StatePath(initialState));
+                index => SelectCharacterItem(transition: index), Repaint, StatePath(initialState), hideUnrelatedEdges: _focusCharacterState);
 
             if (!save) return;
             var definition = DefinitionJson.Load(File.ReadAllText(MobaStateMachinePublisher.SourcePath(_activeCharacterName)));
@@ -818,6 +842,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 actions.Select(action => action.Value<string>("ActionKey")).Prepend("请选择动作").ToArray());
             if (_animationActionIndex == 0) return;
             var selectedAction = actions[_animationActionIndex - 1];
+            if (GUILayout.Button("定位参考动作"))
+                MobaCharacterAnimationSyncWindow.OpenForModel(_animationModelId, selectedAction.Value<string>("ActionKey"));
             if (!MobaAnimationDuration.TryCalculate(selectedAction, out var duration))
             {
                 EditorGUILayout.HelpBox("此动作的素材帧数或帧率无效，不能导入。", MessageType.Warning);

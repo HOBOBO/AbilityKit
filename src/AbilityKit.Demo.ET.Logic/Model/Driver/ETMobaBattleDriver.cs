@@ -7,6 +7,7 @@ using AbilityKit.Ability.Host.Framework;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
 using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Management;
 using AbilityKit.Coordinator;
 using AbilityKit.Core.Mathematics;
@@ -39,7 +40,6 @@ namespace ET.Logic
         public bool IsRunning { get; set; }
         public IBattleViewEventSink ViewEventSink { get; set; }
         public BattleStartPlan Plan { get; set; }
-        public bool RuntimeGameStarted { get; set; }
 
         public IWorldManager WorldManager { get; set; }
         public HostRuntime HostRuntime { get; set; }
@@ -47,6 +47,9 @@ namespace ET.Logic
 
         private MobaSessionCoordinatorHost _sessionHost;
         private MobaBattleDriverHost _driverHost;
+        private IFrameTimeAligner _frameTime;
+        private ILogicWorldDriveGate _driveGate;
+        private IWorldFrameGuard _frameGuard;
 
         private IBattleViewEventSink _viewSink;
         public IBattleViewEventSink ViewSink
@@ -92,7 +95,6 @@ namespace ET.Logic
             }
 
             Plan = plan;
-            RuntimeGameStarted = false;
             ViewSink = viewSink;
             TickRate = plan.TickRate > 0 ? plan.TickRate : 30;
 
@@ -140,7 +142,6 @@ namespace ET.Logic
         {
             _driverHost?.Stop();
             IsRunning = false;
-            RuntimeGameStarted = false;
             Log.Info("[ETMobaBattleDriver] Stopped");
         }
 
@@ -155,11 +156,13 @@ namespace ET.Logic
             ViewSink = null;
             _sessionHost = null;
             _driverHost = null;
+            _frameTime = null;
+            _driveGate = null;
+            _frameGuard = null;
             _runtimeSnapshots.Clear();
             _playerCommands.Clear();
             _bufferedInputCommands.Clear();
 
-            RuntimeGameStarted = false;
             IsRunning = false;
             CurrentFrame = 0;
             LogicTimeSeconds = 0;
@@ -170,12 +173,17 @@ namespace ET.Logic
 
         public void Tick(float deltaTime)
         {
-            if (!IsRunning || _driverHost == null)
+            if (!IsRunning || _driverHost == null || !_driveGate.CanDriveLogicWorld(deltaTime) ||
+                _frameGuard?.CanAdvance == false)
             {
                 return;
             }
 
             var targetFrame = new FrameIndex(CurrentFrame + 1);
+            if (!_frameTime.AlignTo(targetFrame, deltaTime))
+            {
+                throw new InvalidOperationException("ET local battle could not align its world frame time.");
+            }
             SubmitBufferedInputs(targetFrame);
 
             _driverHost.Step(deltaTime);
@@ -184,7 +192,10 @@ namespace ET.Logic
             LogicTimeSeconds = _driverHost.LogicTimeSeconds;
             LastTickTime = LogicTimeSeconds;
 
-            CollectAndDispatchSnapshots(new FrameIndex(CurrentFrame));
+            if (CurrentFrame == targetFrame.Value)
+            {
+                CollectAndDispatchSnapshots(targetFrame);
+            }
         }
 
         public void HandleSnapshot(in MobaFrameSnapshotData snapshot)
@@ -204,23 +215,6 @@ namespace ET.Logic
             return false;
         }
 
-        public bool OnAllPlayersReady(List<ETPlayerSpawnData> players)
-        {
-            if (RuntimeGameStarted)
-            {
-                return true;
-            }
-
-            PlayerSpawnData.Clear();
-            if (players != null)
-            {
-                PlayerSpawnData.AddRange(players);
-            }
- 
-            var started = ETBattleEnterGameCoordinator.Trigger(this);
-            return started;
-        }
-
         private void CreateFrameworkWorld(in BattleStartPlan plan)
         {
             var context = new ETBattleWorldCreateContext(in plan, PlayerSpawnData, TextAssetLoader);
@@ -231,6 +225,10 @@ namespace ET.Logic
             World = result.World;
             HostRuntime = result.HostRuntime;
             WorldManager = result.WorldManager;
+            _frameTime = World.Services.Resolve<IFrameTime>() as IFrameTimeAligner
+                ?? throw new InvalidOperationException("ET local battle requires an alignable world frame time.");
+            _driveGate = World.Services.Resolve<ILogicWorldDriveGate>();
+            World.Services.TryResolve(out _frameGuard);
         }
 
         private void SubmitBufferedInputs(FrameIndex targetFrame)
@@ -262,13 +260,17 @@ namespace ET.Logic
             }
 
             var result = _driverHost.SubmitCommands(targetFrame, _playerCommands);
-            if (result.Succeeded)
+            if (result.Succeeded ||
+                result.FailureCode == MobaInputSubmitFailureCode.PartialCommandHandled ||
+                result.FailureCode == MobaInputSubmitFailureCode.NoCommandHandled)
             {
                 inputComponent.ClearProcessedInputs(targetFrame.Value);
-                return;
             }
 
-            Log.Warning($"[ETMobaBattleDriver] Submit input rejected. Frame={targetFrame.Value}, Count={_playerCommands.Count}, Result={result}");
+            if (!result.Succeeded)
+            {
+                Log.Warning($"[ETMobaBattleDriver] Submit input rejected. Frame={targetFrame.Value}, Count={_playerCommands.Count}, Result={result}");
+            }
         }
 
         private static bool TryConvertInputCommand(object command, FrameIndex frameIndex, out PlayerInputCommand playerCommand)
@@ -485,11 +487,6 @@ namespace ET.Logic
             if (snapshot.DamageEvents != null && snapshot.DamageEvents.Count > 0)
             {
                 ViewSink?.OnDamageEventSnapshot(in snapshot);
-            }
-
-            if (snapshot.PresentationCues != null && snapshot.PresentationCues.Count > 0)
-            {
-                ViewSink?.OnPresentationCueSnapshot(in snapshot);
             }
 
             if (snapshot.ProjectileEvents != null && snapshot.ProjectileEvents.Count > 0)

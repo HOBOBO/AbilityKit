@@ -5,15 +5,15 @@ namespace AbilityKit.Game.Flow
     internal sealed class BattleHudDamageEventPresenter
     {
         private readonly BattleHudFloatingTextController _floatingTexts;
-        private readonly BattleHudDamageTextFormatter _formatter;
+        private readonly BattleDamageTextFormatter _formatter;
 
         public BattleHudDamageEventPresenter(
             BattleHudHpBarController hpBars,
             BattleHudFloatingTextController floatingTexts,
-            BattleHudDamageTextFormatter formatter = null)
+            BattleDamageTextFormatter formatter = null)
         {
             _floatingTexts = floatingTexts;
-            _formatter = formatter ?? new BattleHudDamageTextFormatter();
+            _formatter = formatter ?? new BattleDamageTextFormatter();
         }
 
         public void Present(DamageEventData[] entries)
@@ -30,7 +30,7 @@ namespace AbilityKit.Game.Flow
         {
             if (entry.TargetId <= 0) return;
 
-            if (!_formatter.TryFormat(entry.Value, entry.IsHeal, out var text)) return;
+            if (!_formatter.TryFormat(entry.Value, entry.IsHeal, out string text)) return;
 
             _floatingTexts.Spawn(entry.TargetId, text, entry.IsHeal);
         }

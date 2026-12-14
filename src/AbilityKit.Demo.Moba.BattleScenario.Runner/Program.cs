@@ -11,7 +11,7 @@ namespace AbilityKit.Demo.Moba.BattleScenario.Runner;
 /// headless 命令行入口：读一个场景 JSON → 跑 MOBA 世界执行 → 写/打印中性结果。
 /// 编辑器「运行」按钮 shell-out 调用它（`dotnet run --project ... -- <scenario.json> [result.json]`）。
 /// </summary>
-public static class Program
+public static partial class Program
 {
     public static int Main(string[] args)
     {
@@ -23,9 +23,12 @@ public static class Program
                 "--batch <battlescenario-directory> [result.txt] [--output-dir <directory> " +
                 "[--evidence none|failed|all] [--case <filename-without-extension>]... [--receipt <file>]] | " +
                 "--latest-evidence <scenario-list.json> <output-directory> <receipt.json> | " +
-                "--statesync-jinx-presentation <output-directory> | --statesync-annie-skill <output-directory>");
+                "--statesync-jinx-presentation <output-directory> | --statesync-annie-skill <output-directory> | " +
+                "--motion-lab <case.battlescenario> <recording.json>");
             return 1;
         }
+
+        if (args[0] == "--motion-lab") return RecordMotionLab(args);
 
         if (args[0] == "--latest-evidence")
         {

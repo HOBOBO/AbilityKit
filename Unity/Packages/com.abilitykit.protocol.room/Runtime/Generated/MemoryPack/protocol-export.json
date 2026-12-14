@@ -49,6 +49,7 @@
     "AbilityKit.Protocol.Room.WireStateSyncSnapshotPush",
     "AbilityKit.Protocol.Room.WireSubmitBattleInputReq",
     "AbilityKit.Protocol.Room.WireSubmitBattleInputRes",
+    "AbilityKit.Protocol.Room.WireSubscribeScopedStateSyncReq",
     "AbilityKit.Protocol.Room.WireSubscribeStateSyncReq",
     "AbilityKit.Protocol.Room.WireSubscribeStateSyncRes"
   ],
@@ -117,6 +118,7 @@
     "AbilityKit.Protocol.Room.WireStateSyncSnapshotPush",
     "AbilityKit.Protocol.Room.WireSubmitBattleInputReq",
     "AbilityKit.Protocol.Room.WireSubmitBattleInputRes",
+    "AbilityKit.Protocol.Room.WireSubscribeScopedStateSyncReq",
     "AbilityKit.Protocol.Room.WireSubscribeStateSyncReq",
     "AbilityKit.Protocol.Room.WireSubscribeStateSyncRes"
   ],

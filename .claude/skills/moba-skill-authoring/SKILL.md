@@ -60,7 +60,7 @@ Trace 用来导航来源和关联记录，不替代事实读取。需要历史�
 
 `Production/Archive/skill_flows.xlsx`、`Production/Datas/J-资源节点表.xlsx` 的 `Ability节点` 子 sheet 中旧触发器节点、`Resources/ability/triggers/` 分文件和 `MiniTemplate` 均不是这些生产内容的编辑入口。状态机与旧 `effect_plans` 也不再从 Excel 发布；`J-效果表.xlsx` 中未被战斗使用的 `效果`、`旧Buff`、`持续效果` 子 sheet 已删除。不要直接改发布后的 `Resources/moba/*.json`、`Resources/luban/`、`Resources/ability/ability_trigger_plans.json` 或 Console 副本来修技能。
 
-模型动作资料由 `Production/Datas/model-animations.xlsx` 独立维护，导出 `moba/model_animations`；导出目标是模型内稳定动作键，不依赖 HFSM 状态或技能。状态表现 `play` 使用 `modelId + animationKey` 引用资料，引用与内联动画字段互斥；未迁移的内联动作兼容保留。导出工具只同步正式资源元数据，不能自动把素材时长写成施法锁定或状态退出时间。完整契约见 `Docs/MobaStateMachineAuthoring.md` 与 `plans/ModelAnimationCatalogDecoupling.md`。
+模型动作资料由 `Production/Datas/M-模型动作表.xlsx` 独立维护，导出 `moba/model_animations`；导出目标是模型内稳定动作键，不依赖 HFSM 状态或技能。状态表现 `play` 使用 `modelId + animationKey` 引用资料，引用与内联动画字段互斥；未迁移的内联动作兼容保留。导出工具只同步正式资源元数据，不能自动把素材时长写成施法锁定或状态退出时间。完整契约见 `Docs/MobaStateMachineAuthoring.md` 与 `plans/ModelAnimationCatalogDecoupling.md`。
 
 ### 技能动作时长与提前退出检查
 

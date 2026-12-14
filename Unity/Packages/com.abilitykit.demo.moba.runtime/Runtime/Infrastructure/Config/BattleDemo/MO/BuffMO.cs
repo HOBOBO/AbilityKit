@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Buffs.Triggering;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.GameplayTags;
 using AbilityKit.Modifiers;
@@ -115,6 +116,8 @@ namespace AbilityKit.Demo.Moba.Config.BattleDemo.MO
 
         public IReadOnlyList<int> OnAddEffects { get; }
         public IReadOnlyList<int> OnRemoveEffects { get; }
+        internal IReadOnlyList<MobaBuffTriggering.EffectEvent> OnAddEvents { get; }
+        internal IReadOnlyList<MobaBuffTriggering.EffectEvent> OnRemoveEvents { get; }
         public IReadOnlyList<int> OnIntervalEffects { get; }
         public int IntervalMs { get; }
         public int PresentationTemplateId { get; }
@@ -138,6 +141,8 @@ namespace AbilityKit.Demo.Moba.Config.BattleDemo.MO
 
             OnAddEffects = dto.OnAddEffects ?? Array.Empty<int>();
             OnRemoveEffects = dto.OnRemoveEffects ?? Array.Empty<int>();
+            OnAddEvents = MobaBuffTriggering.Bound.BindEffects(MobaBuffTriggering.Events.ApplyOrRefresh, OnAddEffects);
+            OnRemoveEvents = MobaBuffTriggering.Bound.BindEffects(MobaBuffTriggering.Events.Remove, OnRemoveEffects);
             OnIntervalEffects = dto.OnIntervalEffects ?? Array.Empty<int>();
             IntervalMs = dto.IntervalMs;
             PresentationTemplateId = dto.PresentationTemplateId;

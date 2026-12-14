@@ -639,7 +639,7 @@ Q 的输入解析不需要按枪械模式替换成两个不同 Q SkillId；同�
 
 ### 2026-11-06 生产 ID 与导出门禁审计
 
-按 `.claude/skills/moba-skill-authoring/SKILL.md` 对 `Production/Datas/*.xlsx` 检查后，当前权威生产数据仍没有金克丝登记：`J-角色表.xlsx` 角色表仅有 ID `1001–1008`、`1010`、兵线单位及烬 `3001`；`M-模型表.xlsx` 仅有已登记模型 `1001–1008`、`1010`、兵线模型及烬 `3001`；技能与被动表无 Jinx 技能行；`moba-skill-level-parameters.xlsx` 也没有金克丝技能的等级参数。故历史文档里提及的 `1009xxxx` 只能视作候选段，尚不能据此落生产行，也不能凭现有数据决定模型 ID、属性模板、技能 ID、图标、技能数值或资源路径。
+按 `.claude/skills/moba-skill-authoring/SKILL.md` 对 `Production/Datas/*.xlsx` 检查后，当前权威生产数据仍没有金克丝登记：`J-角色表.xlsx` 角色表仅有 ID `1001–1008`、`1010`、兵线单位及烬 `3001`；`M-模型表.xlsx` 仅有已登记模型 `1001–1008`、`1010`、兵线模型及烬 `3001`；技能与被动表无 Jinx 技能行；`J-技能等级参数表.xlsx` 也没有金克丝技能的等级参数。故历史文档里提及的 `1009xxxx` 只能视作候选段，尚不能据此落生产行，也不能凭现有数据决定模型 ID、属性模板、技能 ID、图标、技能数值或资源路径。
 
 技能表现表当前已有 `1=instant_click` 通用按钮模板。它是无瞄准点按类配置的候选，不代表 Q 已可用：Q 的真实输入、提交点唯一性、切换参数写入、状态边界战斗效果及普攻消费者均未闭环。后续新增技能需先由 Pipeline 发布其 Flow，再引用 `CastFlowId`；等级参数仅在对应技能数值经需求资料确定后登记，空缺值不以示例或推测填充。
 
@@ -702,7 +702,7 @@ Scenario 的逻辑门禁通过后，再用同一场景 ID 开 Unity 单机录像
 | 权威表/源 | E 现状 | 本批决定 |
 |---|---|---|
 | `J-技能表.xlsx` | 已有角色 `3002`、Passive/Q/W 和两种普攻；没有 E Skill 行 | 不追加候选行 |
-| `moba-skill-level-parameters.xlsx` | 没有 E 的等级参数 | 不把 Data Dragon 快照数值写入生产 |
+| `J-技能等级参数表.xlsx` | 没有 E 的等级参数 | 不把 Data Dragon 快照数值写入生产 |
 | `J-投射物表.xlsx` 的 Area sheet | 已有其他英雄 Area，未登记 Jinx E Area | 等 E 的伤害、半径、部署间距和资源 ID 确认后再追加 |
 | Trigger Authoring/SkillFlow | 没有 Jinx E 的 Enter/Expire Trigger 或 Flow | 不改发布 JSON，不伪造生成产物 |
 | `T-特效表.xlsx`、`M-模型表.xlsx` | Jinx 资源目录和已登记模型/特效输入可审计，但 E 的生产资源映射尚未冻结 | 先登记稳定资源 ID，再接表现 |

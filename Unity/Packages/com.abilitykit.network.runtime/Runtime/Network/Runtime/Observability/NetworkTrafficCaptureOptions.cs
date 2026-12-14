@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using AbilityKit.Network.Protocol;
 
 namespace AbilityKit.Network.Runtime.Observability
@@ -21,6 +22,10 @@ namespace AbilityKit.Network.Runtime.Observability
         public string ConnectionId = string.Empty;
         public string Role = string.Empty;
         public string CatalogId = string.Empty;
+        /// <summary>
+        /// 此连接还承载的协议目录，仅用于流量诊断，不改变收发和路由。
+        /// </summary>
+        public IReadOnlyList<string> AdditionalCatalogIds = Array.Empty<string>();
         public string TransportName = string.Empty;
         public int MaximumPayloadPreviewBytes;
         public NetworkTrafficObserverFactory? ObserverFactory;

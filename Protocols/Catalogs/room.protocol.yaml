@@ -7,6 +7,7 @@ revision: 1
 defaultCodec: memorypack
 messages:
   - id: guest-login.request
+    displayName: 游客登录 · 请求
     opCode: 100
     direction: c2s
     kind: request
@@ -14,6 +15,7 @@ messages:
     response: guest-login.response
     maximumPayloadBytes: 4096
   - id: guest-login.response
+    displayName: 游客登录 · 响应
     opCode: 100
     direction: s2c
     kind: response
@@ -21,6 +23,7 @@ messages:
     maximumPayloadBytes: 8192
     sensitiveFields: [sessionToken]
   - id: account-login.request
+    displayName: 账号登录 · 请求
     opCode: 111
     direction: c2s
     kind: request
@@ -29,6 +32,7 @@ messages:
     maximumPayloadBytes: 8192
     sensitiveFields: [accessToken]
   - id: account-login.response
+    displayName: 账号登录 · 响应
     opCode: 111
     direction: s2c
     kind: response
@@ -36,6 +40,7 @@ messages:
     maximumPayloadBytes: 8192
     sensitiveFields: [sessionToken, refreshToken]
   - id: renew-session.request
+    displayName: 续签会话 · 请求
     opCode: 120
     direction: c2s
     kind: request
@@ -44,6 +49,7 @@ messages:
     maximumPayloadBytes: 8192
     sensitiveFields: [sessionToken]
   - id: renew-session.response
+    displayName: 续签会话 · 响应
     opCode: 120
     direction: s2c
     kind: response
@@ -51,6 +57,7 @@ messages:
     maximumPayloadBytes: 8192
     sensitiveFields: [sessionToken]
   - id: create-room.request
+    displayName: 创建房间 · 请求
     opCode: 101
     direction: c2s
     kind: request
@@ -59,12 +66,14 @@ messages:
     maximumPayloadBytes: 16384
     sensitiveFields: [sessionToken]
   - id: create-room.response
+    displayName: 创建房间 · 响应
     opCode: 101
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireCreateRoomRes
     maximumPayloadBytes: 262144
   - id: join-room.request
+    displayName: 加入房间 · 请求
     opCode: 102
     direction: c2s
     kind: request
@@ -73,12 +82,14 @@ messages:
     maximumPayloadBytes: 16384
     sensitiveFields: [sessionToken]
   - id: join-room.response
+    displayName: 加入房间 · 响应
     opCode: 102
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireJoinRoomRes
     maximumPayloadBytes: 262144
   - id: restore-room.request
+    displayName: 恢复房间会话 · 请求
     opCode: 109
     direction: c2s
     kind: request
@@ -87,12 +98,14 @@ messages:
     maximumPayloadBytes: 16384
     sensitiveFields: [sessionToken]
   - id: restore-room.response
+    displayName: 恢复房间会话 · 响应
     opCode: 109
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRestoreRoomRes
     maximumPayloadBytes: 262144
   - id: list-rooms.request
+    displayName: 获取房间列表 · 请求
     opCode: 110
     direction: c2s
     kind: request
@@ -101,12 +114,14 @@ messages:
     maximumPayloadBytes: 8192
     sensitiveFields: [sessionToken]
   - id: list-rooms.response
+    displayName: 获取房间列表 · 响应
     opCode: 110
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireListRoomsRes
     maximumPayloadBytes: 524288
   - id: set-ready.request
+    displayName: 设置准备状态 · 请求
     opCode: 104
     direction: c2s
     kind: request
@@ -114,12 +129,14 @@ messages:
     response: set-ready.response
     sensitiveFields: [sessionToken]
   - id: set-ready.response
+    displayName: 设置准备状态 · 响应
     opCode: 104
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomSnapshotRes
     maximumPayloadBytes: 262144
   - id: pick-hero.request
+    displayName: 选择英雄 · 请求
     opCode: 105
     direction: c2s
     kind: request
@@ -127,12 +144,14 @@ messages:
     response: pick-hero.response
     sensitiveFields: [sessionToken]
   - id: pick-hero.response
+    displayName: 选择英雄 · 响应
     opCode: 105
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomSnapshotRes
     maximumPayloadBytes: 262144
   - id: start-battle.request
+    displayName: 开始战斗 · 请求
     opCode: 106
     direction: c2s
     kind: request
@@ -140,12 +159,14 @@ messages:
     response: start-battle.response
     sensitiveFields: [sessionToken]
   - id: start-battle.response
+    displayName: 开始战斗 · 响应
     opCode: 106
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireStartRoomBattleRes
     maximumPayloadBytes: 262144
   - id: submit-battle-input.request
+    displayName: 提交战斗输入 · 请求
     opCode: 107
     direction: c2s
     kind: request
@@ -155,6 +176,7 @@ messages:
     captureSampleRate: 0.1
     sensitiveFields: [sessionToken]
   - id: submit-battle-input.response
+    displayName: 提交战斗输入 · 响应
     opCode: 107
     direction: s2c
     kind: response
@@ -162,6 +184,7 @@ messages:
     maximumPayloadBytes: 16384
     captureSampleRate: 0.1
   - id: subscribe-state-sync.request
+    displayName: 订阅状态同步 · 请求
     opCode: 103
     direction: c2s
     kind: request
@@ -169,11 +192,13 @@ messages:
     response: subscribe-state-sync.response
     sensitiveFields: [sessionToken]
   - id: subscribe-state-sync.response
+    displayName: 订阅状态同步 · 响应
     opCode: 103
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireSubscribeStateSyncRes
   - id: request-full-state-sync.request
+    displayName: 请求全量状态同步 · 请求
     opCode: 108
     direction: c2s
     kind: request
@@ -181,6 +206,7 @@ messages:
     response: request-full-state-sync.response
     sensitiveFields: [sessionToken]
   - id: subscribe-fixed-baseline-state-sync.request
+    displayName: 订阅固定基线状态同步 · 请求
     opCode: 123
     direction: c2s
     kind: request
@@ -188,16 +214,19 @@ messages:
     response: subscribe-fixed-baseline-state-sync.response
     sensitiveFields: [sessionToken]
   - id: subscribe-fixed-baseline-state-sync.response
+    displayName: 订阅固定基线状态同步 · 响应
     opCode: 123
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireSubscribeStateSyncRes
   - id: request-full-state-sync.response
+    displayName: 请求全量状态同步 · 响应
     opCode: 108
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRequestFullStateSyncRes
   - id: subscribe-state-sync-movement-proof.request
+    displayName: 订阅状态同步（含移动证明） · 请求
     opCode: 126
     direction: c2s
     kind: request
@@ -205,11 +234,13 @@ messages:
     response: subscribe-state-sync-movement-proof.response
     sensitiveFields: [sessionToken]
   - id: subscribe-state-sync-movement-proof.response
+    displayName: 订阅状态同步（含移动证明） · 响应
     opCode: 126
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireSubscribeStateSyncRes
   - id: state-sync-metrics.request
+    displayName: 查询状态同步指标 · 请求
     opCode: 117
     direction: c2s
     kind: request
@@ -217,12 +248,14 @@ messages:
     response: state-sync-metrics.response
     sensitiveFields: [sessionToken]
   - id: state-sync-metrics.response
+    displayName: 查询状态同步指标 · 响应
     opCode: 117
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireGetStateSyncDeliveryMetricsRes
     maximumPayloadBytes: 65536
   - id: begin-loading.request
+    displayName: 开始加载 · 请求
     opCode: 112
     direction: c2s
     kind: request
@@ -230,12 +263,14 @@ messages:
     response: begin-loading.response
     sensitiveFields: [sessionToken]
   - id: begin-loading.response
+    displayName: 开始加载 · 响应
     opCode: 112
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomOperationRes
     maximumPayloadBytes: 262144
   - id: report-assets-loaded.request
+    displayName: 上报资源加载完成 · 请求
     opCode: 113
     direction: c2s
     kind: request
@@ -243,12 +278,14 @@ messages:
     response: report-assets-loaded.response
     sensitiveFields: [sessionToken]
   - id: report-assets-loaded.response
+    displayName: 上报资源加载完成 · 响应
     opCode: 113
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomOperationRes
     maximumPayloadBytes: 262144
   - id: report-loading-progress.request
+    displayName: 上报加载进度 · 请求
     opCode: 118
     direction: c2s
     kind: request
@@ -257,6 +294,7 @@ messages:
     captureSampleRate: 0.25
     sensitiveFields: [sessionToken]
   - id: report-loading-progress.response
+    displayName: 上报加载进度 · 响应
     opCode: 118
     direction: s2c
     kind: response
@@ -264,6 +302,7 @@ messages:
     maximumPayloadBytes: 262144
     captureSampleRate: 0.25
   - id: cancel-loading.request
+    displayName: 取消加载 · 请求
     opCode: 114
     direction: c2s
     kind: request
@@ -271,12 +310,14 @@ messages:
     response: cancel-loading.response
     sensitiveFields: [sessionToken]
   - id: cancel-loading.response
+    displayName: 取消加载 · 响应
     opCode: 114
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomOperationRes
     maximumPayloadBytes: 262144
   - id: leave-room.request
+    displayName: 离开房间 · 请求
     opCode: 119
     direction: c2s
     kind: request
@@ -284,12 +325,14 @@ messages:
     response: leave-room.response
     sensitiveFields: [sessionToken]
   - id: leave-room.response
+    displayName: 离开房间 · 响应
     opCode: 119
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomOperationRes
     maximumPayloadBytes: 262144
   - id: get-snapshot.request
+    displayName: 获取房间快照 · 请求
     opCode: 115
     direction: c2s
     kind: request
@@ -297,12 +340,14 @@ messages:
     response: get-snapshot.response
     sensitiveFields: [sessionToken]
   - id: get-snapshot.response
+    displayName: 获取房间快照 · 响应
     opCode: 115
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomSnapshotRes
     maximumPayloadBytes: 524288
   - id: ack-reliable-events.request
+    displayName: 确认可靠事件 · 请求
     opCode: 116
     direction: c2s
     kind: request
@@ -311,12 +356,14 @@ messages:
     captureSampleRate: 0.25
     sensitiveFields: [sessionToken]
   - id: ack-reliable-events.response
+    displayName: 确认可靠事件 · 响应
     opCode: 116
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireAckReliableBattleEventsRes
     captureSampleRate: 0.25
   - id: state-sync-snapshot.push
+    displayName: 状态同步全量快照 · 推送
     opCode: 9002
     direction: s2c
     kind: push
@@ -326,6 +373,7 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.05
   - id: state-sync-delta.push
+    displayName: 状态同步增量快照 · 推送
     opCode: 9003
     direction: s2c
     kind: push
@@ -335,12 +383,14 @@ messages:
     maximumPayloadBytes: 4194304
     captureSampleRate: 0.05
   - id: room-state-changed.push
+    displayName: 房间状态变更 · 推送
     opCode: 9004
     direction: s2c
     kind: push
     payloadType: AbilityKit.Protocol.Room.WireRoomStateChangedPush
     maximumPayloadBytes: 524288
   - id: reliable-battle-events.push
+    displayName: 可靠战斗事件 · 推送
     opCode: 9005
     direction: s2c
     kind: push
@@ -348,6 +398,7 @@ messages:
     maximumPayloadBytes: 1048576
     captureSampleRate: 0.25
   - id: submit-frame-input.request
+    displayName: 经房间网关提交帧输入 · 请求
     opCode: 121
     direction: c2s
     kind: request
@@ -356,12 +407,14 @@ messages:
     sensitiveFields: [sessionToken]
     maximumPayloadBytes: 4096
   - id: submit-frame-input.response
+    displayName: 经房间网关提交帧输入 · 响应
     opCode: 121
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomSubmitFrameInputRes
     maximumPayloadBytes: 4096
   - id: subscribe-frame-sync.request
+    displayName: 订阅帧同步 · 请求
     opCode: 122
     direction: c2s
     kind: request
@@ -370,12 +423,14 @@ messages:
     sensitiveFields: [sessionToken]
     maximumPayloadBytes: 4096
   - id: subscribe-frame-sync.response
+    displayName: 订阅帧同步 · 响应
     opCode: 122
     direction: s2c
     kind: response
     payloadType: AbilityKit.Protocol.Room.WireRoomSubscribeFrameSyncRes
     maximumPayloadBytes: 4096
   - id: frame-sync-frame.push
+    displayName: 帧同步权威输入帧 · 推送
     opCode: 9006
     direction: s2c
     kind: push

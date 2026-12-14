@@ -69,7 +69,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             if (args.ReplaceEventArea)
             {
                 if (args.HasTargetRequest || !(triggerArgs is AreaEventArgs areaEvent) ||
-                    (areaEvent.EventId != "area.enter" && areaEvent.EventId != "area.cross"))
+                    (areaEvent.EventId != MobaAreaTriggering.Enter && areaEvent.EventId != MobaAreaTriggering.Cross))
                 {
                     LogRejected(ctx, "replace_event_area requires a single area spawned from area.enter or area.cross.");
                     return;

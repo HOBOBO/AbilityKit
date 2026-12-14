@@ -21,6 +21,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private MobaMappedWorkbook _book;
         private MobaMappedWorkbook.Row _row;
         private string[] _draft;
+        private (string Key, string CaseId, Action Rerun) _queryReturn;
         private MobaWorkbookResourceField[] _resourceFields;
         private string _query = string.Empty;
         private string _message;
@@ -58,13 +59,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             window.minSize = new Vector2(620, 340);
         }
 
-        internal static void OpenTable(string table, string key)
+        internal static void OpenTable(string table, string key, string queryCaseId = null, Action rerunPublishedQuery = null)
         {
             Open();
             var window = GetWindow<MobaMappedWorkbookWindow>();
             if (!window.ConfirmLeave()) return;
             if (window.Reload(key, table))
             {
+                window._queryReturn = table == MobaTargetQueryWorkbook.TableId && window._row?.Key == key && rerunPublishedQuery != null
+                    ? (key, queryCaseId, rerunPublishedQuery) : default;
                 window._query = key ?? string.Empty;
                 window._listScroll = Vector2.zero;
             }
@@ -403,6 +406,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 }
 
                 EditorGUILayout.LabelField($"{_book.KeyColumn} = {_row.Key}　·　Excel 第 {_row.Index} 行", EditorStyles.boldLabel);
+                if (_queryReturn.Rerun != null) DrawQueryReturn();
                 if (MobaWorkbookImpact.Supports(_book.Definition.Id)) DrawImpact();
                 DrawChanges();
                 if (_motionPanel != null)
@@ -458,6 +462,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         DrawQueryPreview();
                     }
                 }
+            }
+        }
+
+        private void DrawQueryReturn()
+        {
+            const string publishCommand = "python LubanConfig/Moba/export_pipeline.py --apply";
+            EditorGUILayout.LabelField($"实演来源：{_queryReturn.CaseId}", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("修改后先保存源表，再从仓库根目录执行 Luban 发布。重跑只读已发布配置，不使用表内草稿。",
+                MessageType.Info);
+            using var toolbar = new EditorGUILayout.HorizontalScope();
+            using (new EditorGUI.DisabledScope(IsDirty || _mustReload))
+            {
+                if (GUILayout.Button("复制发布命令", EditorStyles.miniButton)) EditorGUIUtility.systemCopyBuffer = publishCommand;
+                if (GUILayout.Button("重跑原用例（已发布）", EditorStyles.miniButton)) _queryReturn.Rerun();
             }
         }
 
@@ -791,6 +809,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void Select(MobaMappedWorkbook.Row row)
         {
             ClearRowMerge();
+            if (_book?.Definition.Id != MobaTargetQueryWorkbook.TableId || row?.Key != _queryReturn.Key) _queryReturn = default;
             _row = row;
             _draft = row == null ? null : (string[])row.Values.Clone();
             _resourceFields = row == null ? null : _book.Definition.Fields.Select(field =>

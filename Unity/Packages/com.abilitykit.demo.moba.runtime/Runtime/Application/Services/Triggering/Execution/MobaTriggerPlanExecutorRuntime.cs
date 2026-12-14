@@ -248,8 +248,12 @@ namespace AbilityKit.Demo.Moba.Services
             ExecutionControl control,
             bool predicateMissIsSuccess)
         {
-            var planned = new PlannedTrigger<object, IWorldResolver>(plan);
-            var ok = planned.Evaluate(args, execCtx);
+            var planned = hasExecutionRoot && executionRoot != null
+                ? null
+                : new PlannedTrigger<object, IWorldResolver>(plan);
+            var ok = planned != null
+                ? planned.Evaluate(in args, in execCtx)
+                : PlannedTrigger<object, IWorldResolver>.EvaluatePredicate(in plan, in args, in execCtx);
             if (control.StopPropagation || control.Cancel)
             {
                 return ok;
@@ -260,7 +264,7 @@ namespace AbilityKit.Demo.Moba.Services
                 return predicateMissIsSuccess;
             }
 
-            if (hasExecutionRoot && executionRoot != null)
+            if (planned == null)
             {
                 var result = executionRoot.Execute(args, in execCtx);
                 return result.IsSuccess && !control.IsActionRejected;

@@ -40,9 +40,6 @@ namespace ET.Logic
                 case MobaOpCodes.Snapshot.AreaEvent:
                     return TryConvertAreaEvent(in snapshot, frameIndex, timestamp, out frameSnapshot);
 
-                case MobaOpCodes.Snapshot.PresentationCue:
-                    return TryConvertPresentationCue(in snapshot, frameIndex, timestamp, out frameSnapshot);
-
                 case MobaOpCodes.Snapshot.StateHash:
                     return TryConvertStateHash(in snapshot, frameIndex, timestamp, out frameSnapshot);
 
@@ -175,22 +172,6 @@ namespace ET.Logic
                 timestamp: timestamp,
                 type: SnapshotType.Delta,
                 areaEvents: entries);
-            return true;
-        }
-
-        private static bool TryConvertPresentationCue(in WorldStateSnapshot snapshot, int frameIndex, double timestamp, out FrameSnapshotData frameSnapshot)
-        {
-            if (!PresentationCueSnapshotRoute.TryDecode(in snapshot, out var entries) || entries.Length == 0)
-            {
-                frameSnapshot = default;
-                return false;
-            }
-
-            frameSnapshot = new FrameSnapshotData(
-                frameIndex: frameIndex,
-                timestamp: timestamp,
-                type: SnapshotType.Delta,
-                presentationCues: entries);
             return true;
         }
 

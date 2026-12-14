@@ -336,6 +336,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         internal void Pause() => SetPlaying(false);
 
+        internal void SeekTimeMs(int milliseconds) => SeekFrame(Mathf.CeilToInt(milliseconds / 1000f * SampleRate));
+
         internal void SeekFrame(int frame)
         {
             if (_snapshot == null) return;

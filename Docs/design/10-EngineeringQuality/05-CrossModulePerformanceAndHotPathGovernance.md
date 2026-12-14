@@ -77,10 +77,13 @@ tools/run_runtime_benchmarks.ps1 -Profile smoke
 tools/run_runtime_benchmarks.ps1 -Profile smoke -Scope package
 tools/run_runtime_benchmarks.ps1 -Profile full -Scope capability
 tools/run_runtime_benchmarks.ps1 -Profile full -Module record
+tools/run_runtime_benchmarks.ps1 -Profile full -Module collision -OutputPath local/Logs/runtime-benchmarks/collision-full.json
 tools/run_test_gate.ps1 -Gate runtime-performance-measurement -Configuration Release
 ```
 
 `scope=package` 表示单一框架包内可独立解释的微基准；`scope=capability` 表示由一个或多个框架模块组成的能力链路。该分类写入 artifact workload，并可通过 `-Scope` 过滤。示例专项不并入通用 Runtime catalog，而是使用独立 benchmark 工程和报告，例如 Shooter AOI/LOD。
+
+`collision` 的 smoke 与 full 分别含 9 和 13 项：隔离测量 Grid 的分散候选、同格密集候选、跨 8 格重复候选、同格/跨格更新，并用同一夹具比较 Grid 和 Naive 的带层过滤球体重叠。夹具在计时外校验候选顺序、跨格移除与重登记、命中 ID 和层过滤；分配与耗时按每次查询或每个更新的碰撞体归一化。跨格用例在分散位置往返，不能外推为密集桶的删除成本；重叠是静态微基准，不等于战斗 Tick、设备帧时间或 Jobs/Burst 收益。比较时固定运行时、构建模式、工作负载和采样参数，不把本地时间结果作为硬阈值。
 
 2026-07-27 的首轮本地 Release 测量只用于验证口径，不是批准预算。结果显示 1,000/5,000 active Pipeline runs 的 Tick 路径保持零当前线程托管分配且单位成本同阶；Triggering 默认空 Cue 路径移除无效上下文构造后，复用 control 的 64/256 fanout 均保持零当前线程托管分配，隐式 control 表现为每事件固定分配并随 fanout 摊薄。同步 Pipeline Start 仍包含 Run 和独立 phase 实例的生命周期分配，需要在后续历史趋势中继续观察，不能与纯 Tick 成本混为一项预算。Attributes dirty recompute、Modifiers pre-sorted composition、Record ID hash、Targeting Streaming Top-K 和 EventDispatcher persistent publish 是后续新增样板；Record hash 已通过契约测试确认 UTF-8 兼容和稳态零当前线程托管分配，但这些 workload 仍需经过 nightly 积累后才能形成趋势结论。
 

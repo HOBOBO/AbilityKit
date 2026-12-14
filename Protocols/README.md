@@ -5,6 +5,10 @@
 - `Catalogs/*.protocol.yaml` 分配传输标识并定义运行时策略。
 - `WireSchemas/*.wire.yaml` 定义载荷字段和序列化兼容性。
 
+协议目录的每条 `messages` 条目可声明可选的 `displayName`，例如在 `renew-session.request` 的 `id` 下添加
+`displayName: 续签会话 · 请求`。监视器优先显示此名称；省略时显示原始 `id`。只改显示名不需要提升目录修订号，
+也不会改变操作码、载荷格式或兼容性基线。修改后按下文的目录编译和项目导出入口重新生成，不单独维护编辑器映射。
+
 分组线协议结构生成覆盖已登记到协议目录的 `memorypack` 传输载荷。
 仅用于 `custom-binary` 编解码器、旧版解码、临时缓冲区或进程本地持久化的类型，
 仍由相应专用实现负责，不计为缺失的线协议结构。
@@ -81,10 +85,11 @@ Unity 协议工作区将分组文档展开为独立类型。保存类型时只�
 
 ```powershell
 ./tools/compile-protocol-catalogs.ps1
-./tools/export-protocol-wire.ps1 -Projects shooter,moba
+./tools/export-protocol-wire.ps1 -Projects shooter,moba,room
 
 ./tools/compile-protocol-catalogs.ps1 -Check
 ./tools/export-protocol-wire.ps1 -Projects shooter,moba -Check -Strict
+./tools/export-protocol-wire.ps1 -Projects room -Check
 ```
 
 ## 房间内部 StateSync 移动载体

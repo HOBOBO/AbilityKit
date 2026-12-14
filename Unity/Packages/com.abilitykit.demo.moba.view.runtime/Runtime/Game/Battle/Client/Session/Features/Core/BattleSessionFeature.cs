@@ -116,7 +116,7 @@ namespace AbilityKit.Game.Flow
             _runtime.ConfigureOrchestrator(_lifecycleHost);
             _featureLifecycle = new BattleSessionLifecycleController<GamePhaseContext>(
                 CreateTeardownSteps);
-            _runtime.ConfigureTickLoop(this);
+            _runtime.ConfigureTickLoop(this, TickStateSyncPrediction);
             _clientDriver = new BattleClientSessionDriver(new SessionDriverHost(this));
             _clientDriver.AttachProjection("unity-primary",
                 new UnityBattleClientProjection(

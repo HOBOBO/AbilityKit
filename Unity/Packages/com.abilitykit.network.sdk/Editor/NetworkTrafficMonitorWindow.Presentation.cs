@@ -9,6 +9,7 @@ using AbilityKit.Network.Protocol;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Network.Runtime.Observability;
 using AbilityKit.Network.Sdk.Diagnostics;
+using AbilityKit.Network.Sdk.Observability;
 using AbilityKit.Protocol;
 using AbilityKit.Protocol.Catalog;
 using UnityEditor;
@@ -138,6 +139,7 @@ namespace AbilityKit.Network.Sdk.Editor
             _packetFilter = null;
             _favoritesOnly = false;
             _directionFilter = DirectionFilter.All;
+            _mappingFilter = MappingFilter.All;
         }
 
         private void LocateConnection(string id, int generation, uint? sequence)
@@ -161,8 +163,9 @@ namespace AbilityKit.Network.Sdk.Editor
             ? $"连接：{scope.Id} · 第 {scope.Generation} 代" + (scope.Sequence.HasValue ? $" · 序号 {scope.Sequence}" : string.Empty)
             : string.Empty;
 
-        private void DrawTrafficDetailActions(NetworkTrafficEvent traffic)
+        private void DrawTrafficDetailActions(NetworkTrafficInspectionRow row)
         {
+            var traffic = row.Traffic;
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(traffic.ConnectionId)))
             {
@@ -174,7 +177,8 @@ namespace AbilityKit.Network.Sdk.Editor
             }
             if (GUILayout.Button(new GUIContent("复制摘要", "复制包头摘要，不含正文或原始字节。"), EditorStyles.miniButtonRight))
                 EditorGUIUtility.systemCopyBuffer = $"时间：{traffic.TimestampUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff}\n" +
-                    $"{FormatPacketSummary(traffic)}\n协议目录：{traffic.CatalogId}\n连接：{traffic.ConnectionId} · 第 {traffic.Generation} 代";
+                    $"{FormatPacketSummary(traffic)}\n协议：{MessageTitle(row)}\n" +
+                    $"协议 ID：{row.Message?.Id ?? "—"}\n协议目录：{DisplayCatalogId(row)}\n连接：{traffic.ConnectionId} · 第 {traffic.Generation} 代";
             EditorGUILayout.EndHorizontal();
         }
 
@@ -196,7 +200,7 @@ namespace AbilityKit.Network.Sdk.Editor
                 if (bucketIndex < 0) continue;
                 ref var bucket = ref _timeline[bucketIndex];
                 if (row.IsAmbiguous) bucket.Ambiguous++;
-                else if (!row.IsKnown) bucket.Unmapped++;
+                else if (!row.IsKnown && !row.IsHeartbeat) bucket.Unmapped++;
                 if (packet.Direction == NetworkTrafficDirection.Outbound)
                 {
                     bucket.Sent++;

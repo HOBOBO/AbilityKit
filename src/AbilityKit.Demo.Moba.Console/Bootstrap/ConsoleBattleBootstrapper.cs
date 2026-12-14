@@ -26,7 +26,6 @@ using AbilityKit.Demo.Moba.Console.Battle.Sync;
 using AbilityKit.Demo.Moba.Console.Battle.Features;
 using AbilityKit.Demo.Moba.Console.Battle.Session;
 using AbilityKit.Demo.Moba.Console.Platform;
-using AbilityKit.Demo.Moba.Console.Presentation;
 using AbilityKit.Demo.Moba.Console.View;
 using AbilityKit.Demo.Moba.Console.Services;
 using AbilityKit.Demo.Moba.Console.Replay;
@@ -36,22 +35,9 @@ using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.EntitasAdapters;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow;
-using AbilityKit.Protocol.Moba;
 using AbilityKit.Network.Runtime;
 using BattleConfig = AbilityKit.Demo.Moba.Console.Battle.Config;
-using ShareBattleStartPlan = AbilityKit.Demo.Moba.Share.BattleStartPlan;
 using ShareSyncMode = AbilityKit.Demo.Moba.Share.SyncMode;
-using ShareFrameSnapshotData = AbilityKit.Demo.Moba.Share.FrameSnapshotData;
-using ShareSnapshotType = AbilityKit.Demo.Moba.Share.SnapshotType;
-using ShareEnterGameData = AbilityKit.Demo.Moba.Share.EnterGameData;
-using ShareActorTransformData = AbilityKit.Demo.Moba.Share.ActorTransformData;
-using ShareProjectileEventData = AbilityKit.Demo.Moba.Share.ProjectileEventData;
-using ShareAreaEventData = AbilityKit.Demo.Moba.Share.AreaEventData;
-using ShareDamageEventData = AbilityKit.Demo.Moba.Share.DamageEventData;
-using ShareStateHashData = AbilityKit.Demo.Moba.Share.StateHashData;
-using ShareFrameSnapshotDispatcher = AbilityKit.Demo.Moba.Share.FrameSnapshotDispatcher;
-using ShareActorSpawnData = AbilityKit.Demo.Moba.Share.ActorSpawnData;
-using SharePresentationCueData = AbilityKit.Demo.Moba.Share.PresentationCueData;
 using EC = AbilityKit.World.ECS;
 using Bootstrap = AbilityKit.Demo.Moba.Console.Bootstrap;
 using ECSEntities = AbilityKit.Demo.Moba.Console.Battle.ECS.Entities;
@@ -85,11 +71,8 @@ namespace AbilityKit.Demo.Moba.Console
         private IBattleSyncAdapter? _syncAdapter;
         private ViewBinderNamespace.IConsoleViewBinder? _viewBinder;
 
-        private ShareFrameSnapshotDispatcher? _snapshotDispatcher;
-        private ConsoleBattleViewEventSink? _shareViewEventSink;
         private ShareReplayRecorder? _replayRecorder;
         private ShareReplayPlayer? _replayPlayer;
-        private ConsolePresentationCuePresenter? _cuePresenter;
 
         private AutoTestInputFeature? _autoTestInput;
 
@@ -176,24 +159,11 @@ namespace AbilityKit.Demo.Moba.Console
                 BackTimeSeconds = (float)(1.0 / _config.TickRate)
             };
 
-            InitializeShareComponents();
-
-            Log.Config($"Config loaded: {_config.Name}, TickRate: {_config.TickRate}, SyncMode: {_config.SyncMode}");
-        }
-
-        private void InitializeShareComponents()
-        {
-            _snapshotDispatcher = new ShareFrameSnapshotDispatcher();
-            _cuePresenter?.Dispose();
-            _cuePresenter = new ConsolePresentationCuePresenter(_presentationVfxManager, _battleView.EntityDisplay);
-            _shareViewEventSink = new ConsoleBattleViewEventSink(_battleView, _config.PlayerId, _cuePresenter);
-
             _replayRecorder = new ShareReplayRecorder();
             _replayRecorder.SetSnapshotInterval(30);
-
             _replayPlayer = new ShareReplayPlayer();
 
-            Log.System("[Share] Share components initialized");
+            Log.Config($"Config loaded: {_config.Name}, TickRate: {_config.TickRate}, SyncMode: {_config.SyncMode}");
         }
 
         public bool StartRecording(string replayId = null) => _replayRecorder?.StartRecording(replayId) ?? false;
@@ -221,69 +191,7 @@ namespace AbilityKit.Demo.Moba.Console
             ConfigureWorld();
             // ECS 世界现在由 BattleEntityFeature 在 InMatchPhase.OnEnter() 时创建
             // 不再在此处初始化
-            InitializeShareSubscriptions();
             LogBattleConfig();
-        }
-
-        private void InitializeShareSubscriptions()
-        {
-            if (_snapshotDispatcher == null || _shareViewEventSink == null)
-            {
-                Log.Warn("[Share] SnapshotDispatcher or ViewEventSink not initialized");
-                return;
-            }
-
-            var dispatcher = _snapshotDispatcher;
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.EnterGame, (int frame, ShareEnterGameData data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, enterGame: data);
-                _shareViewEventSink.OnEnterGameSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.ActorSpawn, (int frame, ShareActorSpawnData[] data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, actorSpawns: data);
-                _shareViewEventSink.OnActorSpawnSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.ActorTransform, (int frame, ShareActorTransformData[] data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, actorTransforms: data);
-                _shareViewEventSink.OnActorTransformSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.ProjectileEvent, (int frame, ShareProjectileEventData[] data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, projectileEvents: data);
-                _shareViewEventSink.OnProjectileEventSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.AreaEvent, (int frame, ShareAreaEventData[] data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, areaEvents: data);
-                _shareViewEventSink.OnAreaEventSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.DamageEvent, (int frame, ShareDamageEventData[] data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, damageEvents: data);
-                _shareViewEventSink.OnDamageEventSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.PresentationCue, (int frame, SharePresentationCueData[] data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, presentationCues: data);
-                _shareViewEventSink.OnPresentationCueSnapshot(in snapshotData);
-            });
-
-            dispatcher.Subscribe(MobaOpCodes.Snapshot.StateHash, (int frame, ShareStateHashData data) =>
-            {
-                var snapshotData = new ShareFrameSnapshotData(frame, 0, ShareSnapshotType.Full, stateHash: data);
-                _shareViewEventSink.OnStateHashSnapshot(in snapshotData);
-            });
-
-            Log.System("[Share] Snapshot subscriptions initialized");
         }
 
         private void ConfigureWorld()
@@ -512,7 +420,7 @@ namespace AbilityKit.Demo.Moba.Console
             // _inputFeature.Tick(_context, (float)elapsed);
             // _hudFeature.Tick(_context, (float)elapsed);
 
-            _cuePresenter?.Tick(_syncAdapter?.LogicTimeSeconds ?? _totalTime);
+            _presentationVfxManager.SetLogicTime(_syncAdapter?.LogicTimeSeconds ?? _totalTime);
             _battleView.Tick((float)elapsed);
             _syncAdapter?.Tick((float)elapsed);
             _viewTimelineRuntime.SeekAllToCurrentFrame(_context, _viewTimeline);
@@ -660,12 +568,9 @@ namespace AbilityKit.Demo.Moba.Console
             Release(() => _hostClient?.Dispose());
             Release(() => _hostNetwork?.Dispose());
             Release(() => _runtimeWorldManager?.DisposeAll());
-            Release(() => _cuePresenter?.Dispose());
             Release(() => _viewTimeline?.Dispose());
             Release(() => _viewBinder?.Dispose());
             Release(() => _context?.Hooks?.Dispose());
-            Release(() => _snapshotDispatcher?.Dispose());
-            Release(() => _shareViewEventSink?.Dispose());
             Release(() => _replayRecorder?.Dispose());
             Release(() => _replayPlayer?.Dispose());
             Release(() => _syncAdapter?.Dispose());

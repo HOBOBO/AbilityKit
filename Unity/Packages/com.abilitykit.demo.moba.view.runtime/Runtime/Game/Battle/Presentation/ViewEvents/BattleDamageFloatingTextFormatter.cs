@@ -1,25 +1,25 @@
-using AbilityKit.Demo.Moba.View.Abstractions.Shared.Types;
 using AbilityKit.Game.Flow;
+using AbilityKit.Game.Flow.Presentation;
 using UnityEngine;
-using AbstractBattleDamageFloatingTextFormatter = AbilityKit.Demo.Moba.View.Abstractions.Battle.View.BattleDamageFloatingTextFormatter;
+using PureDamageFloatingTextFormatter = AbilityKit.Game.Flow.Presentation.BattleDamageFloatingTextFormatter;
 
 namespace AbilityKit.Game.Flow.Battle.ViewEvents
 {
     internal sealed class BattleDamageFloatingTextFormatter
     {
-        private readonly AbstractBattleDamageFloatingTextFormatter _formatter;
+        private readonly PureDamageFloatingTextFormatter _formatter;
 
         public BattleDamageFloatingTextFormatter(BattleDamageTextFormatter formatter = null)
         {
-            _formatter = new AbstractBattleDamageFloatingTextFormatter(formatter?.InnerFormatter);
+            _formatter = new PureDamageFloatingTextFormatter(formatter);
         }
 
         public bool TryFormat(float value, bool isHeal, out BattleFloatingTextSpec spec)
         {
             spec = default;
-            if (!_formatter.TryFormat(value, isHeal, out var abstractSpec)) return false;
+            if (!_formatter.TryFormat(value, isHeal, out var formatted)) return false;
 
-            spec = new BattleFloatingTextSpec(abstractSpec.Text, ToUnityColor(abstractSpec.Color));
+            spec = new BattleFloatingTextSpec(formatted.Text, ToUnityColor(formatted.Color));
             return true;
         }
 

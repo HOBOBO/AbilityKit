@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Testing;
-using AbilityKit.Demo.Moba.View.Abstractions.Battle.View;
 
 namespace AbilityKit.Game.Flow
 {

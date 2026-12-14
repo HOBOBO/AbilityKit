@@ -17,6 +17,7 @@
       "messages": [
         {
           "id": "frame-sync-submit-input.request",
+          "displayName": "\u63D0\u4EA4\u5E27\u540C\u6B65\u8F93\u5165 \u00B7 \u8BF7\u6C42",
           "opCode": 2001,
           "direction": "c2s",
           "kind": "request",
@@ -31,6 +32,7 @@
         },
         {
           "id": "frame-sync-submit-input.response",
+          "displayName": "\u63D0\u4EA4\u5E27\u540C\u6B65\u8F93\u5165 \u00B7 \u54CD\u5E94",
           "opCode": 2001,
           "direction": "s2c",
           "kind": "response",
@@ -44,6 +46,7 @@
         },
         {
           "id": "frame-sync-metrics.request",
+          "displayName": "\u67E5\u8BE2\u5E27\u540C\u6B65\u6307\u6807 \u00B7 \u8BF7\u6C42",
           "opCode": 2003,
           "direction": "c2s",
           "kind": "request",
@@ -58,6 +61,7 @@
         },
         {
           "id": "frame-sync-metrics.response",
+          "displayName": "\u67E5\u8BE2\u5E27\u540C\u6B65\u6307\u6807 \u00B7 \u54CD\u5E94",
           "opCode": 2003,
           "direction": "s2c",
           "kind": "response",
@@ -71,6 +75,7 @@
         },
         {
           "id": "settled-frame-subscribe.request",
+          "displayName": "\u8BA2\u9605\u7ED3\u7B97\u5E27 \u00B7 \u8BF7\u6C42",
           "opCode": 2005,
           "direction": "c2s",
           "kind": "request",
@@ -85,6 +90,7 @@
         },
         {
           "id": "settled-frame-subscribe.response",
+          "displayName": "\u8BA2\u9605\u7ED3\u7B97\u5E27 \u00B7 \u54CD\u5E94",
           "opCode": 2005,
           "direction": "s2c",
           "kind": "response",
@@ -98,6 +104,7 @@
         },
         {
           "id": "settled-frame-catch-up.request",
+          "displayName": "\u8865\u62C9\u7ED3\u7B97\u5E27 \u00B7 \u8BF7\u6C42",
           "opCode": 2006,
           "direction": "c2s",
           "kind": "request",
@@ -112,6 +119,7 @@
         },
         {
           "id": "settled-frame-catch-up.response",
+          "displayName": "\u8865\u62C9\u7ED3\u7B97\u5E27 \u00B7 \u54CD\u5E94",
           "opCode": 2006,
           "direction": "s2c",
           "kind": "response",
@@ -125,6 +133,7 @@
         },
         {
           "id": "settled-frame.push",
+          "displayName": "\u7ED3\u7B97\u5E27 \u00B7 \u63A8\u9001",
           "opCode": 9020,
           "direction": "s2c",
           "kind": "push",
@@ -138,6 +147,7 @@
         },
         {
           "id": "move-input.event",
+          "displayName": "\u79FB\u52A8\u8F93\u5165 \u00B7 \u4E8B\u4EF6",
           "opCode": 3003,
           "direction": "c2s",
           "kind": "event",
@@ -151,6 +161,7 @@
         },
         {
           "id": "skill-input.event",
+          "displayName": "\u6280\u80FD\u8F93\u5165 \u00B7 \u4E8B\u4EF6",
           "opCode": 3020,
           "direction": "c2s",
           "kind": "event",
@@ -164,6 +175,7 @@
         },
         {
           "id": "debug-spawn-unit.event",
+          "displayName": "\u8C03\u8BD5\u751F\u6210\u5355\u4F4D \u00B7 \u4E8B\u4EF6",
           "opCode": 3030,
           "direction": "c2s",
           "kind": "event",
@@ -177,6 +189,7 @@
         },
         {
           "id": "debug-replace-hero.event",
+          "displayName": "\u8C03\u8BD5\u66FF\u6362\u82F1\u96C4 \u00B7 \u4E8B\u4EF6",
           "opCode": 3031,
           "direction": "c2s",
           "kind": "event",
@@ -190,6 +203,7 @@
         },
         {
           "id": "lobby-snapshot.push",
+          "displayName": "\u6218\u6597\u5927\u5385\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 4001,
           "direction": "s2c",
           "kind": "push",
@@ -203,6 +217,7 @@
         },
         {
           "id": "enter-game.push",
+          "displayName": "\u8FDB\u5165\u6E38\u620F \u00B7 \u63A8\u9001",
           "opCode": 4002,
           "direction": "s2c",
           "kind": "push",
@@ -216,6 +231,7 @@
         },
         {
           "id": "actor-transform.push",
+          "displayName": "\u5355\u4F4D\u4F4D\u7F6E\u4E0E\u671D\u5411 \u00B7 \u63A8\u9001",
           "opCode": 4003,
           "direction": "s2c",
           "kind": "push",
@@ -229,6 +245,7 @@
         },
         {
           "id": "state-hash.push",
+          "displayName": "MOBA \u6218\u6597\u72B6\u6001\u54C8\u5E0C \u00B7 \u63A8\u9001",
           "opCode": 4004,
           "direction": "s2c",
           "kind": "push",
@@ -242,6 +259,7 @@
         },
         {
           "id": "actor-spawn.push",
+          "displayName": "\u5355\u4F4D\u751F\u6210 \u00B7 \u63A8\u9001",
           "opCode": 4005,
           "direction": "s2c",
           "kind": "push",
@@ -255,6 +273,7 @@
         },
         {
           "id": "projectile-event.push",
+          "displayName": "\u6295\u5C04\u7269\u4E8B\u4EF6 \u00B7 \u63A8\u9001",
           "opCode": 4006,
           "direction": "s2c",
           "kind": "push",
@@ -268,6 +287,7 @@
         },
         {
           "id": "damage-event.push",
+          "displayName": "\u4F24\u5BB3\u4E8B\u4EF6 \u00B7 \u63A8\u9001",
           "opCode": 4007,
           "direction": "s2c",
           "kind": "push",
@@ -281,6 +301,7 @@
         },
         {
           "id": "actor-despawn.push",
+          "displayName": "\u5355\u4F4D\u79FB\u9664 \u00B7 \u63A8\u9001",
           "opCode": 4008,
           "direction": "s2c",
           "kind": "push",
@@ -294,6 +315,7 @@
         },
         {
           "id": "area-event.push",
+          "displayName": "\u533A\u57DF\u4E8B\u4EF6 \u00B7 \u63A8\u9001",
           "opCode": 4009,
           "direction": "s2c",
           "kind": "push",
@@ -307,6 +329,7 @@
         },
         {
           "id": "presentation-cue.push",
+          "displayName": "\u6218\u6597\u8868\u73B0\u63D0\u793A \u00B7 \u63A8\u9001",
           "opCode": 4010,
           "direction": "s2c",
           "kind": "push",
@@ -320,6 +343,7 @@
         },
         {
           "id": "skill-state.push",
+          "displayName": "\u6280\u80FD\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4011,
           "direction": "s2c",
           "kind": "push",
@@ -333,6 +357,7 @@
         },
         {
           "id": "player-hero-changed.push",
+          "displayName": "\u73A9\u5BB6\u82F1\u96C4\u53D8\u66F4 \u00B7 \u63A8\u9001",
           "opCode": 4012,
           "direction": "s2c",
           "kind": "push",
@@ -346,6 +371,7 @@
         },
         {
           "id": "action-ack.push",
+          "displayName": "\u52A8\u4F5C\u786E\u8BA4 \u00B7 \u63A8\u9001",
           "opCode": 4013,
           "direction": "s2c",
           "kind": "push",
@@ -359,6 +385,7 @@
         },
         {
           "id": "shield-state.push",
+          "displayName": "\u62A4\u76FE\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4015,
           "direction": "s2c",
           "kind": "push",
@@ -372,6 +399,7 @@
         },
         {
           "id": "actor-indicator-state.push",
+          "displayName": "\u5355\u4F4D\u5934\u9876\u6307\u793A\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4020,
           "direction": "s2c",
           "kind": "push",
@@ -385,6 +413,7 @@
         },
         {
           "id": "state-sync-overhead.push",
+          "displayName": "\u72B6\u6001\u540C\u6B65\u5934\u9876\u4FE1\u606F \u00B7 \u63A8\u9001",
           "opCode": 4021,
           "direction": "s2c",
           "kind": "push",
@@ -398,6 +427,7 @@
         },
         {
           "id": "state-sync-player-baseline.push",
+          "displayName": "\u72B6\u6001\u540C\u6B65\u73A9\u5BB6\u57FA\u7EBF \u00B7 \u63A8\u9001",
           "opCode": 4022,
           "direction": "s2c",
           "kind": "push",
@@ -411,6 +441,7 @@
         },
         {
           "id": "skill-recovery.push",
+          "displayName": "\u6280\u80FD\u6062\u590D\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4023,
           "direction": "s2c",
           "kind": "push",
@@ -424,6 +455,7 @@
         },
         {
           "id": "skill-recovery-motion.push",
+          "displayName": "\u6280\u80FD\u6062\u590D\u8FD0\u52A8\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4024,
           "direction": "s2c",
           "kind": "push",
@@ -437,6 +469,7 @@
         },
         {
           "id": "skill-recovery-execution.push",
+          "displayName": "\u6280\u80FD\u6062\u590D\u6267\u884C\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4025,
           "direction": "s2c",
           "kind": "push",
@@ -450,6 +483,7 @@
         },
         {
           "id": "state-input-batch.request",
+          "displayName": "\u63D0\u4EA4\u72B6\u6001\u540C\u6B65\u8F93\u5165\u6279\u6B21 \u00B7 \u8BF7\u6C42",
           "opCode": 2007,
           "direction": "c2s",
           "kind": "request",
@@ -464,6 +498,7 @@
         },
         {
           "id": "state-input-batch.response",
+          "displayName": "\u63D0\u4EA4\u72B6\u6001\u540C\u6B65\u8F93\u5165\u6279\u6B21 \u00B7 \u54CD\u5E94",
           "opCode": 2007,
           "direction": "s2c",
           "kind": "response",
@@ -477,6 +512,7 @@
         },
         {
           "id": "skill-recovery-execution-movement.push",
+          "displayName": "\u6280\u80FD\u6062\u590D\u6267\u884C\u4E0E\u79FB\u52A8\u72B6\u6001 \u00B7 \u63A8\u9001",
           "opCode": 4026,
           "direction": "s2c",
           "kind": "push",
@@ -499,6 +535,7 @@
       "messages": [
         {
           "id": "guest-login.request",
+          "displayName": "\u6E38\u5BA2\u767B\u5F55 \u00B7 \u8BF7\u6C42",
           "opCode": 100,
           "direction": "c2s",
           "kind": "request",
@@ -513,6 +550,7 @@
         },
         {
           "id": "guest-login.response",
+          "displayName": "\u6E38\u5BA2\u767B\u5F55 \u00B7 \u54CD\u5E94",
           "opCode": 100,
           "direction": "s2c",
           "kind": "response",
@@ -529,6 +567,7 @@
         },
         {
           "id": "account-login.request",
+          "displayName": "\u8D26\u53F7\u767B\u5F55 \u00B7 \u8BF7\u6C42",
           "opCode": 111,
           "direction": "c2s",
           "kind": "request",
@@ -546,6 +585,7 @@
         },
         {
           "id": "account-login.response",
+          "displayName": "\u8D26\u53F7\u767B\u5F55 \u00B7 \u54CD\u5E94",
           "opCode": 111,
           "direction": "s2c",
           "kind": "response",
@@ -563,6 +603,7 @@
         },
         {
           "id": "renew-session.request",
+          "displayName": "\u7EED\u7B7E\u4F1A\u8BDD \u00B7 \u8BF7\u6C42",
           "opCode": 120,
           "direction": "c2s",
           "kind": "request",
@@ -580,6 +621,7 @@
         },
         {
           "id": "renew-session.response",
+          "displayName": "\u7EED\u7B7E\u4F1A\u8BDD \u00B7 \u54CD\u5E94",
           "opCode": 120,
           "direction": "s2c",
           "kind": "response",
@@ -596,6 +638,7 @@
         },
         {
           "id": "create-room.request",
+          "displayName": "\u521B\u5EFA\u623F\u95F4 \u00B7 \u8BF7\u6C42",
           "opCode": 101,
           "direction": "c2s",
           "kind": "request",
@@ -613,6 +656,7 @@
         },
         {
           "id": "create-room.response",
+          "displayName": "\u521B\u5EFA\u623F\u95F4 \u00B7 \u54CD\u5E94",
           "opCode": 101,
           "direction": "s2c",
           "kind": "response",
@@ -626,6 +670,7 @@
         },
         {
           "id": "join-room.request",
+          "displayName": "\u52A0\u5165\u623F\u95F4 \u00B7 \u8BF7\u6C42",
           "opCode": 102,
           "direction": "c2s",
           "kind": "request",
@@ -643,6 +688,7 @@
         },
         {
           "id": "join-room.response",
+          "displayName": "\u52A0\u5165\u623F\u95F4 \u00B7 \u54CD\u5E94",
           "opCode": 102,
           "direction": "s2c",
           "kind": "response",
@@ -656,6 +702,7 @@
         },
         {
           "id": "restore-room.request",
+          "displayName": "\u6062\u590D\u623F\u95F4\u4F1A\u8BDD \u00B7 \u8BF7\u6C42",
           "opCode": 109,
           "direction": "c2s",
           "kind": "request",
@@ -673,6 +720,7 @@
         },
         {
           "id": "restore-room.response",
+          "displayName": "\u6062\u590D\u623F\u95F4\u4F1A\u8BDD \u00B7 \u54CD\u5E94",
           "opCode": 109,
           "direction": "s2c",
           "kind": "response",
@@ -686,6 +734,7 @@
         },
         {
           "id": "list-rooms.request",
+          "displayName": "\u83B7\u53D6\u623F\u95F4\u5217\u8868 \u00B7 \u8BF7\u6C42",
           "opCode": 110,
           "direction": "c2s",
           "kind": "request",
@@ -703,6 +752,7 @@
         },
         {
           "id": "list-rooms.response",
+          "displayName": "\u83B7\u53D6\u623F\u95F4\u5217\u8868 \u00B7 \u54CD\u5E94",
           "opCode": 110,
           "direction": "s2c",
           "kind": "response",
@@ -716,6 +766,7 @@
         },
         {
           "id": "set-ready.request",
+          "displayName": "\u8BBE\u7F6E\u51C6\u5907\u72B6\u6001 \u00B7 \u8BF7\u6C42",
           "opCode": 104,
           "direction": "c2s",
           "kind": "request",
@@ -733,6 +784,7 @@
         },
         {
           "id": "set-ready.response",
+          "displayName": "\u8BBE\u7F6E\u51C6\u5907\u72B6\u6001 \u00B7 \u54CD\u5E94",
           "opCode": 104,
           "direction": "s2c",
           "kind": "response",
@@ -746,6 +798,7 @@
         },
         {
           "id": "pick-hero.request",
+          "displayName": "\u9009\u62E9\u82F1\u96C4 \u00B7 \u8BF7\u6C42",
           "opCode": 105,
           "direction": "c2s",
           "kind": "request",
@@ -763,6 +816,7 @@
         },
         {
           "id": "pick-hero.response",
+          "displayName": "\u9009\u62E9\u82F1\u96C4 \u00B7 \u54CD\u5E94",
           "opCode": 105,
           "direction": "s2c",
           "kind": "response",
@@ -776,6 +830,7 @@
         },
         {
           "id": "start-battle.request",
+          "displayName": "\u5F00\u59CB\u6218\u6597 \u00B7 \u8BF7\u6C42",
           "opCode": 106,
           "direction": "c2s",
           "kind": "request",
@@ -793,6 +848,7 @@
         },
         {
           "id": "start-battle.response",
+          "displayName": "\u5F00\u59CB\u6218\u6597 \u00B7 \u54CD\u5E94",
           "opCode": 106,
           "direction": "s2c",
           "kind": "response",
@@ -806,6 +862,7 @@
         },
         {
           "id": "submit-battle-input.request",
+          "displayName": "\u63D0\u4EA4\u6218\u6597\u8F93\u5165 \u00B7 \u8BF7\u6C42",
           "opCode": 107,
           "direction": "c2s",
           "kind": "request",
@@ -823,6 +880,7 @@
         },
         {
           "id": "submit-battle-input.response",
+          "displayName": "\u63D0\u4EA4\u6218\u6597\u8F93\u5165 \u00B7 \u54CD\u5E94",
           "opCode": 107,
           "direction": "s2c",
           "kind": "response",
@@ -836,6 +894,7 @@
         },
         {
           "id": "subscribe-state-sync.request",
+          "displayName": "\u8BA2\u9605\u72B6\u6001\u540C\u6B65 \u00B7 \u8BF7\u6C42",
           "opCode": 103,
           "direction": "c2s",
           "kind": "request",
@@ -853,6 +912,7 @@
         },
         {
           "id": "subscribe-state-sync.response",
+          "displayName": "\u8BA2\u9605\u72B6\u6001\u540C\u6B65 \u00B7 \u54CD\u5E94",
           "opCode": 103,
           "direction": "s2c",
           "kind": "response",
@@ -866,6 +926,7 @@
         },
         {
           "id": "request-full-state-sync.request",
+          "displayName": "\u8BF7\u6C42\u5168\u91CF\u72B6\u6001\u540C\u6B65 \u00B7 \u8BF7\u6C42",
           "opCode": 108,
           "direction": "c2s",
           "kind": "request",
@@ -883,6 +944,7 @@
         },
         {
           "id": "subscribe-fixed-baseline-state-sync.request",
+          "displayName": "\u8BA2\u9605\u56FA\u5B9A\u57FA\u7EBF\u72B6\u6001\u540C\u6B65 \u00B7 \u8BF7\u6C42",
           "opCode": 123,
           "direction": "c2s",
           "kind": "request",
@@ -900,6 +962,7 @@
         },
         {
           "id": "subscribe-fixed-baseline-state-sync.response",
+          "displayName": "\u8BA2\u9605\u56FA\u5B9A\u57FA\u7EBF\u72B6\u6001\u540C\u6B65 \u00B7 \u54CD\u5E94",
           "opCode": 123,
           "direction": "s2c",
           "kind": "response",
@@ -913,6 +976,7 @@
         },
         {
           "id": "request-full-state-sync.response",
+          "displayName": "\u8BF7\u6C42\u5168\u91CF\u72B6\u6001\u540C\u6B65 \u00B7 \u54CD\u5E94",
           "opCode": 108,
           "direction": "s2c",
           "kind": "response",
@@ -926,6 +990,7 @@
         },
         {
           "id": "subscribe-state-sync-movement-proof.request",
+          "displayName": "\u8BA2\u9605\u72B6\u6001\u540C\u6B65\uFF08\u542B\u79FB\u52A8\u8BC1\u660E\uFF09 \u00B7 \u8BF7\u6C42",
           "opCode": 126,
           "direction": "c2s",
           "kind": "request",
@@ -943,6 +1008,7 @@
         },
         {
           "id": "subscribe-state-sync-movement-proof.response",
+          "displayName": "\u8BA2\u9605\u72B6\u6001\u540C\u6B65\uFF08\u542B\u79FB\u52A8\u8BC1\u660E\uFF09 \u00B7 \u54CD\u5E94",
           "opCode": 126,
           "direction": "s2c",
           "kind": "response",
@@ -956,6 +1022,7 @@
         },
         {
           "id": "state-sync-metrics.request",
+          "displayName": "\u67E5\u8BE2\u72B6\u6001\u540C\u6B65\u6307\u6807 \u00B7 \u8BF7\u6C42",
           "opCode": 117,
           "direction": "c2s",
           "kind": "request",
@@ -973,6 +1040,7 @@
         },
         {
           "id": "state-sync-metrics.response",
+          "displayName": "\u67E5\u8BE2\u72B6\u6001\u540C\u6B65\u6307\u6807 \u00B7 \u54CD\u5E94",
           "opCode": 117,
           "direction": "s2c",
           "kind": "response",
@@ -986,6 +1054,7 @@
         },
         {
           "id": "begin-loading.request",
+          "displayName": "\u5F00\u59CB\u52A0\u8F7D \u00B7 \u8BF7\u6C42",
           "opCode": 112,
           "direction": "c2s",
           "kind": "request",
@@ -1003,6 +1072,7 @@
         },
         {
           "id": "begin-loading.response",
+          "displayName": "\u5F00\u59CB\u52A0\u8F7D \u00B7 \u54CD\u5E94",
           "opCode": 112,
           "direction": "s2c",
           "kind": "response",
@@ -1016,6 +1086,7 @@
         },
         {
           "id": "report-assets-loaded.request",
+          "displayName": "\u4E0A\u62A5\u8D44\u6E90\u52A0\u8F7D\u5B8C\u6210 \u00B7 \u8BF7\u6C42",
           "opCode": 113,
           "direction": "c2s",
           "kind": "request",
@@ -1033,6 +1104,7 @@
         },
         {
           "id": "report-assets-loaded.response",
+          "displayName": "\u4E0A\u62A5\u8D44\u6E90\u52A0\u8F7D\u5B8C\u6210 \u00B7 \u54CD\u5E94",
           "opCode": 113,
           "direction": "s2c",
           "kind": "response",
@@ -1046,6 +1118,7 @@
         },
         {
           "id": "report-loading-progress.request",
+          "displayName": "\u4E0A\u62A5\u52A0\u8F7D\u8FDB\u5EA6 \u00B7 \u8BF7\u6C42",
           "opCode": 118,
           "direction": "c2s",
           "kind": "request",
@@ -1063,6 +1136,7 @@
         },
         {
           "id": "report-loading-progress.response",
+          "displayName": "\u4E0A\u62A5\u52A0\u8F7D\u8FDB\u5EA6 \u00B7 \u54CD\u5E94",
           "opCode": 118,
           "direction": "s2c",
           "kind": "response",
@@ -1076,6 +1150,7 @@
         },
         {
           "id": "cancel-loading.request",
+          "displayName": "\u53D6\u6D88\u52A0\u8F7D \u00B7 \u8BF7\u6C42",
           "opCode": 114,
           "direction": "c2s",
           "kind": "request",
@@ -1093,6 +1168,7 @@
         },
         {
           "id": "cancel-loading.response",
+          "displayName": "\u53D6\u6D88\u52A0\u8F7D \u00B7 \u54CD\u5E94",
           "opCode": 114,
           "direction": "s2c",
           "kind": "response",
@@ -1106,6 +1182,7 @@
         },
         {
           "id": "leave-room.request",
+          "displayName": "\u79BB\u5F00\u623F\u95F4 \u00B7 \u8BF7\u6C42",
           "opCode": 119,
           "direction": "c2s",
           "kind": "request",
@@ -1123,6 +1200,7 @@
         },
         {
           "id": "leave-room.response",
+          "displayName": "\u79BB\u5F00\u623F\u95F4 \u00B7 \u54CD\u5E94",
           "opCode": 119,
           "direction": "s2c",
           "kind": "response",
@@ -1136,6 +1214,7 @@
         },
         {
           "id": "get-snapshot.request",
+          "displayName": "\u83B7\u53D6\u623F\u95F4\u5FEB\u7167 \u00B7 \u8BF7\u6C42",
           "opCode": 115,
           "direction": "c2s",
           "kind": "request",
@@ -1153,6 +1232,7 @@
         },
         {
           "id": "get-snapshot.response",
+          "displayName": "\u83B7\u53D6\u623F\u95F4\u5FEB\u7167 \u00B7 \u54CD\u5E94",
           "opCode": 115,
           "direction": "s2c",
           "kind": "response",
@@ -1166,6 +1246,7 @@
         },
         {
           "id": "ack-reliable-events.request",
+          "displayName": "\u786E\u8BA4\u53EF\u9760\u4E8B\u4EF6 \u00B7 \u8BF7\u6C42",
           "opCode": 116,
           "direction": "c2s",
           "kind": "request",
@@ -1183,6 +1264,7 @@
         },
         {
           "id": "ack-reliable-events.response",
+          "displayName": "\u786E\u8BA4\u53EF\u9760\u4E8B\u4EF6 \u00B7 \u54CD\u5E94",
           "opCode": 116,
           "direction": "s2c",
           "kind": "response",
@@ -1196,6 +1278,7 @@
         },
         {
           "id": "state-sync-snapshot.push",
+          "displayName": "\u72B6\u6001\u540C\u6B65\u5168\u91CF\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 9002,
           "direction": "s2c",
           "kind": "push",
@@ -1209,6 +1292,7 @@
         },
         {
           "id": "state-sync-delta.push",
+          "displayName": "\u72B6\u6001\u540C\u6B65\u589E\u91CF\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 9003,
           "direction": "s2c",
           "kind": "push",
@@ -1222,6 +1306,7 @@
         },
         {
           "id": "room-state-changed.push",
+          "displayName": "\u623F\u95F4\u72B6\u6001\u53D8\u66F4 \u00B7 \u63A8\u9001",
           "opCode": 9004,
           "direction": "s2c",
           "kind": "push",
@@ -1235,6 +1320,7 @@
         },
         {
           "id": "reliable-battle-events.push",
+          "displayName": "\u53EF\u9760\u6218\u6597\u4E8B\u4EF6 \u00B7 \u63A8\u9001",
           "opCode": 9005,
           "direction": "s2c",
           "kind": "push",
@@ -1248,6 +1334,7 @@
         },
         {
           "id": "submit-frame-input.request",
+          "displayName": "\u7ECF\u623F\u95F4\u7F51\u5173\u63D0\u4EA4\u5E27\u8F93\u5165 \u00B7 \u8BF7\u6C42",
           "opCode": 121,
           "direction": "c2s",
           "kind": "request",
@@ -1265,6 +1352,7 @@
         },
         {
           "id": "submit-frame-input.response",
+          "displayName": "\u7ECF\u623F\u95F4\u7F51\u5173\u63D0\u4EA4\u5E27\u8F93\u5165 \u00B7 \u54CD\u5E94",
           "opCode": 121,
           "direction": "s2c",
           "kind": "response",
@@ -1278,6 +1366,7 @@
         },
         {
           "id": "subscribe-frame-sync.request",
+          "displayName": "\u8BA2\u9605\u5E27\u540C\u6B65 \u00B7 \u8BF7\u6C42",
           "opCode": 122,
           "direction": "c2s",
           "kind": "request",
@@ -1295,6 +1384,7 @@
         },
         {
           "id": "subscribe-frame-sync.response",
+          "displayName": "\u8BA2\u9605\u5E27\u540C\u6B65 \u00B7 \u54CD\u5E94",
           "opCode": 122,
           "direction": "s2c",
           "kind": "response",
@@ -1308,6 +1398,7 @@
         },
         {
           "id": "frame-sync-frame.push",
+          "displayName": "\u5E27\u540C\u6B65\u6743\u5A01\u8F93\u5165\u5E27 \u00B7 \u63A8\u9001",
           "opCode": 9006,
           "direction": "s2c",
           "kind": "push",
@@ -1330,6 +1421,7 @@
       "messages": [
         {
           "id": "player-command.event",
+          "displayName": "\u5C04\u51FB\u73A9\u5BB6\u6307\u4EE4 \u00B7 \u4E8B\u4EF6",
           "opCode": 5101,
           "direction": "c2s",
           "kind": "event",
@@ -1343,6 +1435,7 @@
         },
         {
           "id": "start-game.push",
+          "displayName": "\u5C04\u51FB\u6218\u6597\u5F00\u5C40 \u00B7 \u63A8\u9001",
           "opCode": 5201,
           "direction": "s2c",
           "kind": "push",
@@ -1356,6 +1449,7 @@
         },
         {
           "id": "state.push",
+          "displayName": "\u5C04\u51FB\u6218\u6597\u72B6\u6001\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 5202,
           "direction": "s2c",
           "kind": "push",
@@ -1369,6 +1463,7 @@
         },
         {
           "id": "events.push",
+          "displayName": "\u5C04\u51FB\u6218\u6597\u4E8B\u4EF6 \u00B7 \u63A8\u9001",
           "opCode": 5203,
           "direction": "s2c",
           "kind": "push",
@@ -1382,6 +1477,7 @@
         },
         {
           "id": "packed-state.push",
+          "displayName": "\u7D27\u51D1\u72B6\u6001\u5168\u91CF\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 5204,
           "direction": "s2c",
           "kind": "push",
@@ -1395,6 +1491,7 @@
         },
         {
           "id": "packed-state-delta.push",
+          "displayName": "\u7D27\u51D1\u72B6\u6001\u589E\u91CF\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 5205,
           "direction": "s2c",
           "kind": "push",
@@ -1408,6 +1505,7 @@
         },
         {
           "id": "state-hash.push",
+          "displayName": "\u5C04\u51FB\u6218\u6597\u72B6\u6001\u54C8\u5E0C \u00B7 \u63A8\u9001",
           "opCode": 5206,
           "direction": "s2c",
           "kind": "push",
@@ -1421,6 +1519,7 @@
         },
         {
           "id": "pure-state.push",
+          "displayName": "\u7EAF\u72B6\u6001\u5168\u91CF\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 5207,
           "direction": "s2c",
           "kind": "push",
@@ -1434,6 +1533,7 @@
         },
         {
           "id": "pure-state-delta.push",
+          "displayName": "\u7EAF\u72B6\u6001\u589E\u91CF\u5FEB\u7167 \u00B7 \u63A8\u9001",
           "opCode": 5208,
           "direction": "s2c",
           "kind": "push",
@@ -1456,6 +1556,7 @@
       "messages": [
         {
           "id": "catalog-advertisement.request",
+          "displayName": "\u4EA4\u6362\u534F\u8BAE\u76EE\u5F55\u58F0\u660E \u00B7 \u8BF7\u6C42",
           "opCode": 1,
           "direction": "c2s",
           "kind": "request",
@@ -1470,6 +1571,7 @@
         },
         {
           "id": "catalog-advertisement.response",
+          "displayName": "\u4EA4\u6362\u534F\u8BAE\u76EE\u5F55\u58F0\u660E \u00B7 \u54CD\u5E94",
           "opCode": 1,
           "direction": "s2c",
           "kind": "response",

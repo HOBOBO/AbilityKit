@@ -13,10 +13,19 @@ using AbilityKit.Core.Logging;
 
 namespace AbilityKit.Ability.Host.Examples
 {
+    /// <summary>
+    /// 展示单世界宿主的帧同步、时钟与可选回滚装配；示例世界不执行玩法逻辑。
+    /// </summary>
     public static class LogicWorldServerExample
     {
+        /// <summary>
+        /// 示例世界工厂在注册表中使用的类型键。
+        /// </summary>
         public const string ExampleWorldType = "example.framesync";
 
+        /// <summary>
+        /// 先安装帧同步和时间模块，再创建指定世界；返回供调用方驱动的宿主，不启动网络或定时器。
+        /// </summary>
         public static HostRuntime CreateFrameSyncServerWithOneWorld(WorldId worldId)
         {
             var registry = new WorldTypeRegistry();
@@ -44,6 +53,9 @@ namespace AbilityKit.Ability.Host.Examples
             return server;
         }
 
+        /// <summary>
+        /// 创建带回滚模块的单世界宿主并返回该模块；示例传入空的业务状态提供者注册表。
+        /// </summary>
         public static (HostRuntime server, ServerRollbackModule rollback) CreateFrameSyncRollbackServerWithOneWorld(WorldId worldId, int historyFrames, int captureEveryNFrames)
         {
             var registry = new WorldTypeRegistry();
@@ -79,6 +91,9 @@ namespace AbilityKit.Ability.Host.Examples
             }
         }
 
+        /// <summary>
+        /// 为示例提供世界身份和服务作用域，不执行玩法步进；释放时分别尝试关闭作用域与根容器。
+        /// </summary>
         private sealed class MinimalWorld : IWorld
         {
             private readonly WorldContainer _container;
@@ -128,6 +143,9 @@ namespace AbilityKit.Ability.Host.Examples
             }
         }
 
+        /// <summary>
+        /// 将示例世界选项转换为持有独立根容器的世界实例。
+        /// </summary>
         private static class MinimalWorldFactory
         {
             public static IWorld CreateWorld(WorldCreateOptions options)

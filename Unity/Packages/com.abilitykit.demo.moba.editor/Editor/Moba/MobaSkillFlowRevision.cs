@@ -1,8 +1,10 @@
 using System;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Share.Config;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -28,12 +30,23 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var content = new JObject
             {
                 ["skill"] = skillId,
-                ["preCast"] = preCast == null ? JValue.CreateNull() : MobaSkillPipelineExporter.RuntimeContent(preCast),
-                ["cast"] = cast == null ? JValue.CreateNull() : MobaSkillPipelineExporter.RuntimeContent(cast)
+                ["preCast"] = RevisionContent(preCast),
+                ["cast"] = RevisionContent(cast)
             };
             using var sha = SHA256.Create();
             return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(content.ToString(Formatting.None))))
                 .Replace("-", string.Empty).ToLowerInvariant();
+        }
+
+        private static JToken RevisionContent(SkillFlowMO flow)
+        {
+            if (flow == null) return JValue.CreateNull();
+            var content = (JObject)MobaSkillPipelineExporter.RuntimeContent(flow);
+            var emptyTags = content.Descendants().OfType<JProperty>().Where(property =>
+                property.Name == nameof(SkillTimelineEventDTO.EventTag) &&
+                property.Value.Type == JTokenType.String && property.Value.Value<string>() == string.Empty).ToArray();
+            foreach (var property in emptyTags) property.Remove();
+            return content;
         }
 
         internal static string Short(string revision) => revision?.Substring(0, 12);

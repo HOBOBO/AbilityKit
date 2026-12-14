@@ -70,7 +70,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Lifecycle
         private void DispatchAddEffects(BuffMO buff, int sourceActorId, int targetActorId, float durationSeconds, BuffRuntime runtime)
         {
             _stageEffects?.Execute(buff.OnAddEffects, buff.Id, sourceActorId, targetActorId, runtime.SourceContextId, MobaBuffTriggering.Stages.Add, runtime, durationSeconds: durationSeconds);
-            _events?.PublishPerEffect(MobaBuffTriggering.Events.ApplyOrRefresh, buff.OnAddEffects, MobaBuffTriggering.Stages.Add, sourceActorId, targetActorId, runtime);
+            _events?.PublishAddEffects(buff, sourceActorId, targetActorId, runtime);
         }
 
         private void PublishObservation(

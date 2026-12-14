@@ -244,20 +244,6 @@
           "MaxExecutions": -1,
           "CanBeInterrupted": true,
           "RetryMaxRetries": 3
-        },
-        {
-          "ActionId": 1639587692,
-          "Arity": 1,
-          "Args": {
-            "emitter_id": {
-              "Kind": "Const",
-              "ConstValue": 400001.0,
-              "Scale": 1.0
-            }
-          },
-          "MaxExecutions": -1,
-          "CanBeInterrupted": true,
-          "RetryMaxRetries": 3
         }
       ]
     },
@@ -402,29 +388,6 @@
             },
             "reason_param": {
               "Kind": "Const",
-              "Scale": 1.0
-            }
-          },
-          "MaxExecutions": -1,
-          "CanBeInterrupted": true,
-          "RetryMaxRetries": 3
-        }
-      ]
-    },
-    {
-      "TriggerId": 22001,
-      "Priority": 50,
-      "Predicate": {
-        "Kind": "none"
-      },
-      "Actions": [
-        {
-          "ActionId": 1639587692,
-          "Arity": 1,
-          "Args": {
-            "emitter_id": {
-              "Kind": "Const",
-              "ConstValue": 400001.0,
               "Scale": 1.0
             }
           },

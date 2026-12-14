@@ -335,7 +335,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             EditorGUILayout.PropertyField(field, new GUIContent("编辑 ID / 顺序"), includeChildren: true);
         }
 
-        private Dictionary<int, (string Name, string Path)> StageTriggerSources() => _stageTriggerSources ??=
+        private Dictionary<int, (string Name, string Path)> StageTriggerSources() => _stageTriggerSources ??= ReadStageTriggerSources();
+
+        internal static Dictionary<int, (string Name, string Path)> ReadStageTriggerSources() =>
             MobaExplainWorkbenchTools.ReadTriggerModules()
                 .Where(module => module.Asset?.Module?.Triggers != null)
                 .SelectMany(module => module.Asset.Module.Triggers.Where(trigger => trigger != null && trigger.Id > 0)

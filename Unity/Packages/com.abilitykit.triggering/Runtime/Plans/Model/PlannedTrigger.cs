@@ -67,7 +67,15 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         public bool Evaluate(in TArgs args, in ExecCtx<TCtx> ctx)
         {
-            return PlannedTriggerPredicateEvaluator<TArgs, TCtx>.Evaluate(in _plan, in args, in ctx);
+            return EvaluatePredicate(in _plan, in args, in ctx);
+        }
+
+        /// <summary>
+        /// 仅评估指定计划的谓词，不创建触发器实例，也不绑定或执行动作。
+        /// </summary>
+        public static bool EvaluatePredicate(in TriggerPlan<TArgs> plan, in TArgs args, in ExecCtx<TCtx> ctx)
+        {
+            return PlannedTriggerPredicateEvaluator<TArgs, TCtx>.Evaluate(in plan, in args, in ctx);
         }
 
         /// <summary>

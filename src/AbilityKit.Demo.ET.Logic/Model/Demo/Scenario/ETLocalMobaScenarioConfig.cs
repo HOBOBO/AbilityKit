@@ -20,22 +20,14 @@ namespace ET.Logic
         public int HeroId { get; set; } = 1001;
         public int AttributeTemplateId { get; set; } = 1001;
         public int Level { get; set; } = 1;
-        public int BasicAttackSkillId { get; set; } = 100101;
-        public int[] SkillIds { get; set; } = { 10010101, 10010201, 10010301, 10010401 };
+        public int BasicAttackSkillId { get; set; } = 10010001;
+        public int[] SkillIds { get; set; } = { 10010101, 10010201, 10010301 };
         public ETTeamSpawnLayout SpawnLayout { get; set; } = ETTeamSpawnLayout.CreateDefaultLaneLayout();
         public ETBattleAutomationOptions AutomationOptions { get; set; } = ETBattleAutomationOptions.CreateDisabled();
  
         public static ETLocalMobaScenarioConfig CreateLocalScenarioDefaults()
         {
             return new ETLocalMobaScenarioConfig();
-        }
-
-        public static ETLocalMobaScenarioConfig CreateLocalSmokeDefaults()
-        {
-            return new ETLocalMobaScenarioConfig
-            {
-                AutomationOptions = ETBattleAutomationOptions.CreateLocalSmokeDefaults()
-            };
         }
 
         public string CreateMatchId(long playerId)

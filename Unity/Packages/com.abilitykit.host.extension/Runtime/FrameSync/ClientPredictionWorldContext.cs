@@ -7,12 +7,18 @@ using AbilityKit.Network.Abstractions;
 
 namespace AbilityKit.Ability.Host.Extensions.FrameSync
 {
-    /*
-     * 重演模式仅属于客户端预测驱动，不决定共享世界的同步模式。
-     */
+    /// <summary>
+    /// 当前客户端预测是否补演历史输入，不决定共享世界的同步模式。
+    /// </summary>
     internal enum ClientPredictionReplayMode
     {
+        /// <summary>
+        /// 按正常路径消费确认帧或预测帧。
+        /// </summary>
         Normal = 0,
+        /// <summary>
+        /// 正在补演恢复点之后的输入。
+        /// </summary>
         Replaying = 1,
     }
 
@@ -28,9 +34,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
         public readonly ReplayState Replay = new ReplayState();
         public readonly WindowState Window = new WindowState();
 
-        /*
-         * 运行依赖与待提交句柄，不参与业务快照。
-         */
+        /// <summary>
+        /// 运行依赖与待提交句柄，不参与业务快照。
+        /// </summary>
         internal sealed class RuntimeBindings
         {
             public IWorld World;
@@ -46,9 +52,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             public ClientPredictionReconciler Reconciler;
         }
 
-        /*
-         * 当前世界的推进游标与失败门禁。
-         */
+        /// <summary>
+        /// 当前世界的推进游标与失败门禁。
+        /// </summary>
         internal sealed class ProgressState
         {
             public FrameIndex ConfirmedFrame;
@@ -60,9 +66,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             public FrameIndex LastProcessedRollbackFrame;
         }
 
-        /*
-         * 输入历史和待处理输入数据。
-         */
+        /// <summary>
+        /// 帧同步输入历史和仍待处理的输入数据，不保存权威实体状态。
+        /// </summary>
         internal sealed class InputsState
         {
             public InputHistoryRingBuffer RawPredictionInputs;
@@ -72,9 +78,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             public InputHistoryRingBuffer AuthoritativeInputs;
         }
 
-        /*
-         * 哈希对账历史与启用状态。
-         */
+        /// <summary>
+        /// 哈希对账历史与启用状态，不代表回滚恢复结果。
+        /// </summary>
         internal sealed class ReconciliationState
         {
             public WorldStateHashRingBuffer PredictedHashes;
@@ -83,9 +89,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             public bool ReconcileEnabled;
         }
 
-        /*
-         * 重演范围、等待游标与输入重演标记。
-         */
+        /// <summary>
+        /// 保存重演范围、等待游标与输入重演标记。
+        /// </summary>
         internal sealed class ReplayState
         {
             public int ReplayWaitTicks;
@@ -97,9 +103,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             public FrameIndex LastMissingAppliedHistoryFrame;
         }
 
-        /*
-         * 预测窗口计算的派生状态与逐世界诊断。
-         */
+        /// <summary>
+        /// 保存预测窗口计算的派生状态及逐世界诊断，不作为权威游标。
+        /// </summary>
         internal sealed class WindowState
         {
             public bool HasBacklogEwma;

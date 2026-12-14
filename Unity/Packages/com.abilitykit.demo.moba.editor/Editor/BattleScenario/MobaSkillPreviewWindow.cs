@@ -122,7 +122,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         /// 在可停靠的技能预览窗口中集中显示指定技能，不打开战斗场景或进入 Play Mode。
         /// </summary>
         internal static void OpenSkill(int skillId, bool passive, string title, bool refresh = false, string casePath = null,
-            bool showHfsmEvidence = false, int focusTriggerId = 0, RuleRerun ruleRerun = null, Action returnToExplanation = null)
+            bool showHfsmEvidence = false, int focusTriggerId = 0, EvidenceRerun evidenceRerun = null, Action returnToExplanation = null)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
@@ -133,7 +133,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             window.FocusSkill(skillId, passive, title);
             window._returnToExplanation = returnToExplanation;
             window._evidenceFocusTriggerId = showHfsmEvidence ? focusTriggerId : 0;
-            if (ruleRerun != null) window.RequestPublishedRuleRerun(ruleRerun);
+            if (evidenceRerun != null) window.RequestPublishedEvidenceRerun(evidenceRerun);
             else
             {
                 if (refresh || window._flowDraft != null) window.RequestFocusedRefresh();
@@ -185,7 +185,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         private void Release()
         {
             ClearObservation();
-            ResetRuleRerun();
+            ResetEvidenceRerun();
             _executionEvidence = default;
             _flowDraft = null;
             ClearDraftResults();
@@ -230,7 +230,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             ClearObservation();
             _requestedCasePath = null;
             _focusedSkillId = 0;
-            ResetRuleRerun();
+            ResetEvidenceRerun();
             _focusedCases = Array.Empty<BattleScenarioCaseEntry>();
             UpdateWindowMode();
             Repaint();
@@ -244,7 +244,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             _focusedSkillTitle = title;
             if (_focusedSkillId == skillId && _focusedPassive == passive) return;
             _returnToExplanation = null;
-            ResetRuleRerun();
+            ResetEvidenceRerun();
             _flowDraft = null;
             ClearDraftResults();
             _focusedSkillId = skillId;
@@ -280,7 +280,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         /// </summary>
         internal void RequestFocusedRefresh(bool importBeforeRefresh = true)
         {
-            ResetRuleRerun();
+            ResetEvidenceRerun();
             if (_flowDraft != null) _preview = null;
             _flowDraft = null;
             ClearDraftResults();
@@ -330,7 +330,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 _requestedCasePath = null;
                 var chosen = requested != null ? _focusedCases.FirstOrDefault(entry => entry.Path == requested)
                     : _focusedCases.FirstOrDefault(entry => entry.Path == _selection) ?? _focusedCases.FirstOrDefault();
-                if (_pendingRuleRerun != null && chosen?.CaseId != _pendingRuleRerun.CaseId) chosen = null;
+                if (_pendingEvidenceRerun != null && (chosen == null || !_pendingEvidenceRerun.MatchesCase(chosen.Path, chosen.CaseId)) ||
+                    _timelineTrial != null && chosen?.CaseId != _timelineTrial.Case.CaseId) chosen = null;
                 if (chosen != null) QueuePreview(chosen.Path, false, PredictionInput.LateRemote, _autoplayFocusedCapture);
                 else
                 {
@@ -338,7 +339,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                     _pending = null;
                     _playing = false;
                     if (requested != null) _error = "所选用例已不存在或不再匹配此技能，请重新选择。";
-                    ResetRuleRerun();
+                    ResetEvidenceRerun();
                 }
                 _autoplayFocusedCapture = false;
                 return;
@@ -374,7 +375,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         {
             ClearObservation();
             ClearDraftResults();
-            if (_pendingRuleRerun?.Path != path || _flowDraft != null || frameRollback) ResetRuleRerun();
+            if (_pendingEvidenceRerun?.Path != path || _flowDraft != null || frameRollback) ResetEvidenceRerun();
             _frameRollback = frameRollback;
             _predictionInput = input;
             _selection = Path.GetFullPath(path);
@@ -428,7 +429,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             SetPlaying(_pendingAutoplay && _preview.Rollback == null);
             var entry = _focusedSkillId > 0 && !_frameRollback
                 ? _focusedCases.FirstOrDefault(candidate => candidate.Path == path) : null;
-            CompleteRuleRerun(entry);
+            CompleteEvidenceRerun(entry);
             if (entry != null)
             {
                 CurrentObservation = new FocusedObservation(this, entry);
@@ -492,7 +493,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             catch (Exception error)
             {
                 ClearObservation();
-                ResetRuleRerun();
+                ResetEvidenceRerun();
                 ClearDraftResults();
                 _playing = false;
                 _preview = null;
@@ -700,6 +701,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 EditorGUILayout.HelpBox("技能预览窗口仅在编辑模式运行。", MessageType.Info);
                 return;
             }
+            HandlePlaybackShortcut();
             if (_focusedSkillId > 0)
             {
                 DrawFocusedPreview();
@@ -760,21 +762,36 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 
         private void DrawFocusedPreview()
         {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            var observation = CurrentObservation;
+            var revision = observation?.Window == this ? observation.Capture.FlowRevision : null;
+            using (new EditorGUILayout.VerticalScope(MobaWorkbenchStyle.Bar))
             {
-                GUILayout.Label(_focusedSkillTitle ?? $"技能 #{_focusedSkillId}", EditorStyles.miniBoldLabel, GUILayout.MinWidth(0));
-                GUILayout.FlexibleSpace();
-                if (_returnToExplanation != null && GUILayout.Button("返回技能说明", EditorStyles.toolbarButton))
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    SetPlaying(false);
-                    EditorApplication.delayCall += _returnToExplanation.Invoke;
+                    GUILayout.Label(_focusedSkillTitle ?? $"技能 #{_focusedSkillId}", MobaWorkbenchStyle.Title, GUILayout.MinWidth(0));
+                    GUILayout.FlexibleSpace();
+                    var source = _flowDraft != null ? "Flow 草稿对照" : _frameRollback ? "帧同步回滚" : "已发布配置";
+                    GUILayout.Label(new GUIContent(source, revision == null ? source : $"本次 Flow {MobaSkillFlowRevision.Short(revision)}"),
+                        MobaWorkbenchStyle.Status(attention: _flowDraft != null), GUILayout.ExpandWidth(false));
                 }
-                if (GUILayout.Button(new GUIContent(_flowDraft != null ? "退出试跑" : "刷新并重跑", "重新导入已保存资源，读取已发布配置，从第 0 帧重新采样；不会发布编辑源。"),
-                        EditorStyles.toolbarButton)) RequestFocusedRefresh();
-                if (GUILayout.Button("完整视图", EditorStyles.toolbarButton))
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    ShowLibrary();
-                    return;
+                    if (_returnToExplanation != null && MobaWorkbenchStyle.Button("返回技能说明"))
+                    {
+                        SetPlaying(false);
+                        EditorApplication.delayCall += _returnToExplanation.Invoke;
+                    }
+                    if (MobaWorkbenchStyle.Button("完整视图"))
+                    {
+                        ShowLibrary();
+                        return;
+                    }
+                    GUILayout.FlexibleSpace();
+                    var draft = _flowDraft != null;
+                    if (MobaWorkbenchStyle.Button(draft ? "退出试跑" : "刷新并重跑", draft
+                            ? "离开草稿对照，返回已发布预览。"
+                            : "重新导入已保存资源，读取已发布配置，从第 0 帧重新采样；不会发布编辑源。", primary: true))
+                        RequestFocusedRefresh();
                 }
             }
 
@@ -785,7 +802,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (_focusedCases.Length > 0 && GUILayout.Button(_focusedCases.FirstOrDefault(entry => entry.Path == _selection)?.Label ?? "选择用例",
+                if (_timelineTrial != null)
+                    GUILayout.Label($"原用例 · {_timelineTrial.Case.Label}", EditorStyles.miniLabel);
+                else if (_focusedCases.Length > 0 && GUILayout.Button(_focusedCases.FirstOrDefault(entry => entry.Path == _selection)?.Label ?? "选择用例",
                         EditorStyles.toolbarDropDown, GUILayout.MinWidth(0)))
                 {
                     var menu = new GenericMenu();
@@ -794,11 +813,6 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                             () => Select(entry.Path));
                     menu.ShowAsContext();
                 }
-                GUILayout.FlexibleSpace();
-                var observation = CurrentObservation;
-                var revision = observation?.Window == this ? observation.Capture.FlowRevision : null;
-                GUILayout.Label(_flowDraft != null ? "Flow 草稿对照" : revision == null ? "已发布配置" :
-                    $"本次 Flow {MobaSkillFlowRevision.Short(revision)}", EditorStyles.miniLabel);
             }
             if (_flowDraft != null) DrawDraftComparison();
             DrawPlayback(compact: true);
@@ -925,44 +939,83 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 }
                 else EditorGUI.DropShadowLabel(viewport, _pending != null || _refresh ? "正在生成预览…" : "选择已保存的技能场景");
             }
-            if (timeline != null && _preview.Rollback == null)
+            DrawTransport(timeline);
+        }
+
+        private bool CanControlPlayback => _pending == null && _preview?.Timeline != null && _error == null;
+
+        private void HandlePlaybackShortcut()
+        {
+            var input = Event.current;
+            if (input.type != EventType.KeyDown || input.modifiers != EventModifiers.None ||
+                EditorGUIUtility.editingTextField || GUIUtility.hotControl != 0 || !CanControlPlayback) return;
+            switch (input.keyCode)
             {
-                var cursor = EditorGUILayout.IntSlider(_stage.Frame, 0, PlaybackEnd);
-                if (cursor != _stage.Frame)
-                {
-                    SetPlaying(false);
-                    Seek(cursor);
-                }
+                case KeyCode.Space: TogglePlayback(); break;
+                case KeyCode.LeftArrow: SeekPaused(PlaybackCursor - 1); break;
+                case KeyCode.RightArrow: SeekPaused(PlaybackCursor + 1); break;
+                default: return;
             }
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            using (new EditorGUI.DisabledScope(timeline == null || _error != null))
+            input.Use();
+            Repaint();
+        }
+
+        private void TogglePlayback()
+        {
+            if (!_playing && PlaybackCursor == PlaybackEnd) Seek(0);
+            SetPlaying(!_playing);
+        }
+
+        private void SeekPaused(int cursor)
+        {
+            SetPlaying(false);
+            Seek(cursor);
+        }
+
+        private void DrawTransport(PreviewTimeline<BattlePresentationFrame> timeline)
+        {
+            var canControl = CanControlPlayback;
+            var cursor = canControl ? PlaybackCursor : 0;
+            var end = canControl ? PlaybackEnd : 0;
+            using (new EditorGUILayout.VerticalScope(MobaWorkbenchStyle.Bar))
             {
-                if (GUILayout.Button(_playing ? "暂停" : "播放", EditorStyles.toolbarButton, GUILayout.Width(54)))
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (!_playing && PlaybackCursor == PlaybackEnd) Seek(0);
-                    SetPlaying(!_playing);
+                    var readout = canControl ? _preview.Rollback == null
+                        ? $"帧 {cursor} / {end} · {cursor / (float)timeline.TickRate:F2}s"
+                        : $"步骤 {cursor + 1} / {end + 1}" : "尚无可播放帧";
+                    GUILayout.Label(readout, MobaWorkbenchStyle.Status(), GUILayout.ExpandWidth(false));
+                    using (new EditorGUI.DisabledScope(!canControl || end <= 0))
+                    {
+                        var selected = EditorGUILayout.IntSlider(cursor, 0, Mathf.Max(1, end));
+                        if (canControl && end > 0 && selected != cursor) SeekPaused(selected);
+                    }
                 }
-                if (GUILayout.Button("单步", EditorStyles.toolbarButton, GUILayout.Width(52)))
+                using (new EditorGUILayout.HorizontalScope())
+                using (new EditorGUI.DisabledScope(!canControl))
                 {
-                    SetPlaying(false);
-                    Seek(PlaybackCursor + 1);
-                }
-                if (GUILayout.Button(_showcase == null ? "重播" : "重播本章", EditorStyles.toolbarButton, GUILayout.Width(65)))
-                {
-                    Seek(0);
-                    SetPlaying(true);
-                }
-                if (timeline != null)
-                {
-                    var frame = _stage.Frame;
-                    var end = timeline.Frames.Count - 1;
-                    GUILayout.Label(_preview.Rollback == null ? $"帧 {frame} / {end} · {frame / (float)timeline.TickRate:F2}s" :
-                        $"步骤 {PlaybackCursor + 1} / {PlaybackEnd + 1}", EditorStyles.miniLabel);
+                    if (MobaWorkbenchStyle.Button(_playing ? "暂停" : "播放", "空格：播放 / 暂停", true, GUILayout.Width(52)))
+                        TogglePlayback();
+                    using (new EditorGUI.DisabledScope(cursor <= 0))
+                        if (MobaWorkbenchStyle.Button("−1", "←：上一个逻辑帧或回滚步骤", false, GUILayout.Width(32))) SeekPaused(cursor - 1);
+                    using (new EditorGUI.DisabledScope(cursor >= end))
+                        if (MobaWorkbenchStyle.Button("+1", "→：下一个逻辑帧或回滚步骤", false, GUILayout.Width(32))) SeekPaused(cursor + 1);
+                    if (MobaWorkbenchStyle.Button(_showcase == null ? "重播" : "重播本章", "从起点播放当前录制，不重跑用例。"))
+                    {
+                        Seek(0);
+                        SetPlaying(true);
+                    }
                     GUILayout.FlexibleSpace();
-                    if (_stage.MissingResources > 0) GUILayout.Label($"缺少表现资源 {_stage.MissingResources}", EditorStyles.miniLabel);
-                    if (_preview.InputRejections.Count > 0) GUILayout.Label(new GUIContent(
-                        $"输入拒绝 {_preview.InputRejections.Count}", string.Join("\n", _preview.InputRejections)), EditorStyles.miniLabel);
                     GUILayout.Label("预览视口 · 非 HUD 验收", EditorStyles.miniLabel);
+                }
+                if (canControl && (_stage.MissingResources > 0 || _preview.InputRejections.Count > 0))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (_stage.MissingResources > 0) GUILayout.Label($"缺少表现资源 {_stage.MissingResources}", MobaWorkbenchStyle.Status(attention: true));
+                        if (_preview.InputRejections.Count > 0) GUILayout.Label(new GUIContent(
+                            $"输入拒绝 {_preview.InputRejections.Count}", string.Join("\n", _preview.InputRejections)), MobaWorkbenchStyle.Status(attention: true));
+                    }
                 }
             }
         }
@@ -1093,12 +1146,6 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                         break;
                     }
                 }
-            }
-            var cursor = EditorGUILayout.IntSlider(_rollbackCursor, 0, PlaybackEnd);
-            if (cursor != _rollbackCursor)
-            {
-                SetPlaying(false);
-                Seek(cursor);
             }
         }
 

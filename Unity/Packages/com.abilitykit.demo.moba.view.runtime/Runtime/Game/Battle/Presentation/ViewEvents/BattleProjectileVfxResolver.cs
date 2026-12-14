@@ -3,12 +3,8 @@ using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Share;
-using AbilityKit.Demo.Moba.View.Abstractions.Shared.Types;
 using AbilityKit.Game.Flow;
 using UnityEngine;
-using AbstractBattleProjectileTriggerHitInput = AbilityKit.Demo.Moba.View.Abstractions.Battle.View.BattleProjectileTriggerHitInput;
-using AbstractBattleProjectileVfxIds = AbilityKit.Demo.Moba.View.Abstractions.Battle.View.BattleProjectileVfxIds;
-using AbstractBattleProjectileVfxResolver = AbilityKit.Demo.Moba.View.Abstractions.Battle.View.BattleProjectileVfxResolver;
 
 namespace AbilityKit.Game.Flow.Battle.ViewEvents
 {
@@ -16,19 +12,12 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
     {
         private readonly BattleViewResourceProvider _resources;
         private readonly BattleProjectileTriggerHitInputResolver _triggerInputs;
-        private readonly BattleProjectileSnapshotVfxIdResolver _snapshotVfxIds;
-        private readonly AbstractBattleProjectileVfxResolver _resolver;
-
         public BattleProjectileVfxResolver(
             BattleViewResourceProvider resources = null,
-            BattleProjectileTriggerHitInputResolver triggerInputs = null,
-            BattleProjectileSnapshotVfxIdResolver snapshotVfxIds = null,
-            AbstractBattleProjectileVfxResolver resolver = null)
+            BattleProjectileTriggerHitInputResolver triggerInputs = null)
         {
             _resources = BattleViewResourceProvider.OrDefault(resources);
             _triggerInputs = triggerInputs ?? new BattleProjectileTriggerHitInputResolver();
-            _resolver = resolver ?? new AbstractBattleProjectileVfxResolver();
-            _snapshotVfxIds = snapshotVfxIds ?? new BattleProjectileSnapshotVfxIdResolver(_resolver);
         }
 
         public bool TryResolveTriggerHit(in ProjectileHitEvent evt, out int vfxId, out Vector3 position, out int projectileId)
@@ -50,17 +39,10 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
             projectileId = input.ProjectileId;
 
-            var abstractInput = new AbstractBattleProjectileTriggerHitInput(input.TemplateId, ToMobaFloat3(input.HitPoint));
-            var vfxIds = ToVfxIds(projectile);
-            if (!_resolver.TryResolveTriggerHit(in abstractInput, in vfxIds, out var abstractSpec)) return false;
+            if (projectile.OnHitVfxId <= 0) return false;
 
-            vfxId = abstractSpec.VfxId > 0
-                ? abstractSpec.VfxId
-                : BattleViewFallbackPolicy.DevelopmentOnly(
-                    BattleViewPlaceholderIds.ProjectileHitVfx,
-                    "projectile.hit-vfx:" + input.TemplateId);
-            if (vfxId <= 0) return false;
-            position = ToUnityVector3(abstractSpec.Position);
+            vfxId = projectile.OnHitVfxId;
+            position = input.HitPoint;
             return true;
         }
 
@@ -69,7 +51,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             if (templateId <= 0) return 0;
 
             var projectile = _resources.TryGetProjectile(templateId);
-            var vfxId = _snapshotVfxIds.Resolve(projectile, kind);
+            var vfxId = ResolveConfiguredSnapshotVfxId(projectile, kind);
             if (vfxId > 0) return vfxId;
 
             return kind == ProjectilePresentationEventKind.Spawn
@@ -79,35 +61,20 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                 : 0;
         }
 
+        /// <summary>
+        /// 为运行时及预览映射已加载的投射物配置，不应用宿主的资源回退。
+        /// </summary>
+        internal static int ResolveConfiguredSnapshotVfxId(ProjectileMO projectile, ProjectilePresentationEventKind kind)
+        {
+            return projectile == null ? 0 : BattleProjectileVfxPolicy.ResolveSnapshotVfxId(
+                kind, projectile.VfxId, projectile.OnSpawnVfxId, projectile.OnHitVfxId,
+                projectile.OnExpireVfxId, projectile.UsesHitOrdinalCue);
+        }
+
         internal bool UsesFlightArcCue(int templateId) => _resources.TryGetProjectile(templateId)?.UsesFlightArcCue == true;
 
         internal bool IsBouncing(int templateId) =>
             _resources.TryGetProjectile(templateId)?.HitPolicyKind == ProjectileHitPolicyKind.Bounce;
-
-        public Vector3 ResolveSnapshotPosition(float x, float y, float z)
-        {
-            return ToUnityVector3(_resolver.ResolveSnapshotPosition(x, y, z));
-        }
-
-        private static AbstractBattleProjectileVfxIds ToVfxIds(ProjectileMO projectile)
-        {
-            if (projectile == null) return default;
-            return new AbstractBattleProjectileVfxIds(
-                projectile.VfxId,
-                projectile.OnSpawnVfxId,
-                projectile.OnHitVfxId,
-                projectile.OnExpireVfxId);
-        }
-
-        private static MobaFloat3 ToMobaFloat3(Vector3 value)
-        {
-            return new MobaFloat3(value.x, value.y, value.z);
-        }
-
-        private static Vector3 ToUnityVector3(MobaFloat3 value)
-        {
-            return new Vector3(value.X, value.Y, value.Z);
-        }
     }
 
     internal readonly struct BattleProjectileTriggerHitInput
@@ -140,29 +107,6 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             var position = new Vector3(evt.Point.X, evt.Point.Y, evt.Point.Z);
             input = new BattleProjectileTriggerHitInput(evt.TemplateId, in position, evt.Projectile.Value);
             return true;
-        }
-    }
-
-    internal sealed class BattleProjectileSnapshotVfxIdResolver
-    {
-        private readonly AbstractBattleProjectileVfxResolver _resolver;
-
-        public BattleProjectileSnapshotVfxIdResolver(AbstractBattleProjectileVfxResolver resolver = null)
-        {
-            _resolver = resolver ?? new AbstractBattleProjectileVfxResolver();
-        }
-
-        public int Resolve(ProjectileMO projectile, ProjectilePresentationEventKind kind)
-        {
-            if (projectile == null) return 0;
-            if (kind == ProjectilePresentationEventKind.Hit && projectile.UsesHitOrdinalCue) return 0;
-
-            var vfxIds = new AbstractBattleProjectileVfxIds(
-                projectile.VfxId,
-                projectile.OnSpawnVfxId,
-                projectile.OnHitVfxId,
-                projectile.OnExpireVfxId);
-            return _resolver.ResolveSnapshotVfxId(in vfxIds, (int)kind);
         }
     }
 }

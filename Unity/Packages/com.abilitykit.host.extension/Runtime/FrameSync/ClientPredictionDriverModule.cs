@@ -30,7 +30,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             }
             else
             {
-                // 防御性处理：如果 worldId 不匹配，则重置所有世界，避免卡在回放状态。
+                /*
+                 * 目标没有活动上下文时，重置所有当前世界，避免遗留重演状态。
+                 */
                 foreach (var kv in _contexts)
                 {
                     if (IsRegistered(kv.Value.Bindings.World)) ResetReconcileInternal(kv.Value);
@@ -47,7 +49,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             ctx.Reconciliation.ComparedAuthoritativeHashes?.Clear();
             ctx.Bindings.Reconciler?.Clear();
 
-            // 同时退出回放模式，避免调试强制不一致开关后卡住。
+            /*
+             * 重置时同时结束输入重演，防止仍从旧重演游标取输入。
+             */
             ctx.Replay.Mode = ClientPredictionReplayMode.Normal;
             ctx.Replay.ReplayTo = ctx.Progress.PredictedFrame;
             ctx.Replay.LastRollbackFrame = new FrameIndex(-1);
@@ -103,6 +107,10 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
         private HostRuntime _runtime;
         private HostRuntimeOptions _options;
 
+        /// <summary>
+        /// 绑定帧输入源、预测窗口及可选的历史配置，构造时不安装宿主回调。
+        /// 结算执行时间线不能同时消费旧式远端输入源，也不接受旧式哈希对账构建器。
+        /// </summary>
         public ClientPredictionDriverModule(
             Func<WorldId, IConsumableRemoteFrameSource<PlayerInputCommand[]>> resolveRemoteInputs,
             Func<WorldId, ILocalInputSource<LocalPlayerInputEvent[]>> resolveLocalInputs,
@@ -167,10 +175,19 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             _onPostTick = OnPostTick;
         }
 
+        /// <summary>
+        /// 本地输入的配置延迟，单位为帧；不代表实际网络时延。
+        /// </summary>
         public int InputDelayFrames => _inputDelayFrames;
 
+        /// <summary>
+        /// 允许超前确认帧预测的配置上限；零表示禁用超前预测。
+        /// </summary>
         public int MaxPredictionAheadFrames => _tuningMaxPredictionAheadFrames;
 
+        /// <summary>
+        /// 应用其他上限之前的预测窗口下限，单位为帧。
+        /// </summary>
         public int MinPredictionWindow => _tuningMinPredictionWindow;
 
         /// <summary>
@@ -178,24 +195,54 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
         /// </summary>
         public Func<int> ResolvePredictionWindowFloor { private get; set; }
 
+        /// <summary>
+        /// 原始输入积压样本参与指数平滑的权重。
+        /// </summary>
         public float BacklogEwmaAlpha => _tuningBacklogEwmaAlpha;
 
+        /// <summary>
+        /// 驱动器用于选择历史缓冲的配置；还需结合回滚开关和世界支持判断功能是否可用。
+        /// </summary>
         public ClientPredictionDriverBufferOptions BufferOptions => _bufferOptions;
 
+        /// <summary>
+        /// 最近更新的原始积压，即目标帧减确认帧并截断到非负。
+        /// </summary>
         public int CurrentBacklogRaw => _state.CurrentBacklogRaw;
 
+        /// <summary>
+        /// 最近更新的平滑积压，单位为帧，尚未取整。
+        /// </summary>
         public float CurrentBacklogEwma => _state.CurrentBacklogEwma;
 
+        /// <summary>
+        /// 最近计算的可预测帧数，已受窗口和理想帧边界限制。
+        /// </summary>
         public int CurrentPredictionWindow => _state.CurrentPredictionWindow;
 
+        /// <summary>
+        /// 最近统计的步进是否因预测窗口不足而停滞。
+        /// </summary>
         public bool IsPredictionStalledByWindow => _state.IsPredictionStalledByWindow;
 
+        /// <summary>
+        /// 跨世界累计的预测窗口停滞次数，不是停滞持续帧数。
+        /// </summary>
         public long TotalPredictionWindowStalls => _state.TotalPredictionWindowStalls;
 
+        /// <summary>
+        /// 最近更新的理想帧上限；非正值表示不应用此限制。
+        /// </summary>
         public int CurrentIdealFrameLimit => _state.CurrentIdealFrameLimit;
 
+        /// <summary>
+        /// 最近统计的步进是否因理想帧边界耗尽窗口而停滞。
+        /// </summary>
         public bool IsPredictionStalledByIdealFrame => _state.IsPredictionStalledByIdealFrame;
 
+        /// <summary>
+        /// 跨世界累计的理想帧限制停滞次数。
+        /// </summary>
         public long TotalIdealFrameStalls => _state.TotalIdealFrameStalls;
 
         /// <summary>
@@ -244,54 +291,132 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             _tuningBacklogEwmaAlpha = _defaultBacklogEwmaAlpha;
         }
 
+        /// <summary>
+        /// 驱动器记录的重演活动状态；逐世界状态由各自上下文跟踪。
+        /// </summary>
         public bool IsReplaying => _state.IsReplaying;
 
+        /// <summary>
+        /// 驱动器记录的重演目标帧，不能作为确认水位。
+        /// </summary>
         public FrameIndex ReplayToFrame => _state.ReplayToFrame;
 
+        /// <summary>
+        /// 最近记账的回滚帧，不代表可以恢复到更早的帧。
+        /// </summary>
         public FrameIndex LastRollbackFrame => _state.LastRollbackFrame;
 
+        /// <summary>
+        /// 累计进入成功回滚路径的次数，不保证随后的重演成功。
+        /// </summary>
         public long TotalRollbackCount => _state.TotalRollbackCount;
 
+        /// <summary>
+        /// 累计记录的恢复失败次数。
+        /// </summary>
         public long TotalRollbackRestoreFailed => _state.TotalRollbackRestoreFailed;
 
+        /// <summary>
+        /// 累计记录的重演等待超时次数。
+        /// </summary>
         public long TotalReplayTimeout => _state.TotalReplayTimeout;
+        /// <summary>
+        /// 最近一次重演等待超时的记录帧。
+        /// </summary>
         public FrameIndex LastReplayTimeoutFrame => _state.LastReplayTimeoutFrame;
 
+        /// <summary>
+        /// 累计因重演超时而自动关闭对账的次数。
+        /// </summary>
         public long TotalReconcileAutoDisabledByReplayTimeout => _state.TotalReconcileAutoDisabledByReplayTimeout;
+        /// <summary>
+        /// 最近因重演超时而自动关闭对账的记录帧。
+        /// </summary>
         public FrameIndex LastReconcileAutoDisabledByReplayTimeoutFrame => _state.LastReconcileAutoDisabledByReplayTimeoutFrame;
 
+        /// <summary>
+        /// 累计记录的权威与本地同帧哈希不一致次数。
+        /// </summary>
         public long TotalReconcileMismatch => _state.TotalReconcileMismatch;
 
+        /// <summary>
+        /// 本地预测哈希累计写入次数。
+        /// </summary>
         public long TotalPredictedHashRecorded => _state.TotalPredictedHashRecorded;
 
+        /// <summary>
+        /// 收到权威哈希时缺少同帧预测哈希、未能立即比较的次数。
+        /// </summary>
         public long TotalAuthoritativeHashSkippedNoPredictedHash => _state.TotalAuthoritativeHashSkippedNoPredictedHash;
 
+        /// <summary>
+        /// 最近执行权威与本地预测哈希比较的帧。
+        /// </summary>
         public FrameIndex LastReconcileComparedFrame => _state.LastReconcileComparedFrame;
 
+        /// <summary>
+        /// 最近记录的不一致帧。
+        /// </summary>
         public FrameIndex LastReconcileMismatchFrame => _state.LastReconcileMismatchFrame;
 
+        /// <summary>
+        /// 最近记录的不一致所对应的本地预测哈希。
+        /// </summary>
         public WorldStateHash LastReconcilePredictedHash => _state.LastReconcilePredictedHash;
 
+        /// <summary>
+        /// 最近记录的不一致所对应的权威哈希。
+        /// </summary>
         public WorldStateHash LastReconcileAuthoritativeHash => _state.LastReconcileAuthoritativeHash;
 
+        /// <summary>
+        /// 收到的权威哈希通知数，包含未执行比较的通知。
+        /// </summary>
         public long TotalAuthoritativeHashReceived => _state.TotalAuthoritativeHashReceived;
 
+        /// <summary>
+        /// 最近收到的权威哈希所属帧，不一定比此前收到的帧新。
+        /// </summary>
         public FrameIndex LastAuthoritativeHashFrame => _state.LastAuthoritativeHashFrame;
 
+        /// <summary>
+        /// 最近收到的权威哈希，不保证已对账。
+        /// </summary>
         public WorldStateHash LastAuthoritativeHash => _state.LastAuthoritativeHash;
 
+        /// <summary>
+        /// 累计因没有可用对账器而未处理的权威哈希通知数。
+        /// </summary>
         public long TotalAuthoritativeHashIgnoredNoReconciler => _state.TotalAuthoritativeHashIgnoredNoReconciler;
 
+        /// <summary>
+        /// 最近一次宿主步进记账的确认帧消费数。
+        /// </summary>
         public int LastConsumedConfirmedFrames => _state.LastConsumedConfirmedFrames;
 
+        /// <summary>
+        /// 最近一次宿主步进记账的预测帧消费数。
+        /// </summary>
         public int LastConsumedPredictedFrames => _state.LastConsumedPredictedFrames;
 
+        /// <summary>
+        /// 累计消费的确认帧数，不是当前确认帧游标。
+        /// </summary>
         public long TotalConsumedConfirmedFrames => _state.TotalConsumedConfirmedFrames;
 
+        /// <summary>
+        /// 累计记账的预测帧数，不是当前预测帧游标。
+        /// </summary>
         public long TotalPredictedFrames => _state.TotalPredictedFrames;
 
+        /// <summary>
+        /// 本地输入延迟队列因容量限制丢弃的累计批次数。
+        /// </summary>
         public long TotalLocalDelayQueueDroppedBatches => _state.TotalLocalDelayQueueDroppedBatches;
 
+        /// <summary>
+        /// 公开本次宿主推进阶段的世界执行门禁结果，不表示该帧已经提交。
+        /// </summary>
         public bool ShouldRunWorldTick => _state.ShouldRunWorldTick;
 
         /// <summary>
@@ -464,6 +589,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             return true;
         }
 
+        /// <summary>
+        /// 订阅世界及宿主推进回调，登记预测功能和世界推进门禁；应在创建需要预测的世界之前安装。
+        /// </summary>
         public void Install(HostRuntime runtime, HostRuntimeOptions options)
         {
             if (runtime == null) throw new ArgumentNullException(nameof(runtime));
@@ -707,7 +835,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             if (ctx.Reconciliation.PredictedHashes == null || !ctx.Reconciliation.PredictedHashes.TryGet(frame, out var predictedAtFrame))
             {
                 _state.TotalAuthoritativeHashSkippedNoPredictedHash++;
-                // 等该帧预测哈希记录完成后再重试比对。
+                /*
+                 * 缺少同帧本地哈希时暂缓比较，等待预测哈希写入。
+                 */
                 return;
             }
             else
@@ -728,7 +858,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             if (!TryGetActiveContext(worldId, out var ctx)) return;
             if (!_enableRollback || ctx.Bindings.Rollback == null || ctx.Progress.RollbackFaulted) return;
 
-            // 避免回滚风暴（例如调试强制不一致），并避免在回放期间重入。
+            /*
+             * 限制同帧重复触发回滚，并防止在重演期间重入。
+             */
             if (ctx.Replay.Mode == ClientPredictionReplayMode.Replaying) return;
             if (!ShouldRequestReconcileRollback(ctx.Replay.LastRollbackFrame, mismatchFrame)) return;
 
@@ -920,7 +1052,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
                         ctx.Bindings.Reconciler.RecordPredictedHash(ctx.Progress.PredictedFrame, hash);
                         _state.TotalPredictedHashRecorded++;
 
-                        // 如果该帧权威哈希已提前到达，现在执行比对。
+                        /*
+                         * 本地哈希写入后，补做此前因缺少同帧证据而延后的比较。
+                         */
                         if (ctx.Reconciliation.AuthoritativeHashes != null && ctx.Reconciliation.AuthoritativeHashes.TryGet(ctx.Progress.PredictedFrame, out var authAtFrame))
                         {
                             if (WasAuthoritativeHashCompared(ctx, ctx.Progress.PredictedFrame, authAtFrame))

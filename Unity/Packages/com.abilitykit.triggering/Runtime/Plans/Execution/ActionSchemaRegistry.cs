@@ -116,22 +116,6 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
 
         /// <summary>
-        /// 按动作标识使用可用的 Schema 解析当前具名参数，不执行动作。
-        /// </summary>
-        public static object GetParsedArgs(ActionId actionId, Dictionary<string, ActionArgValue> namedArgs, object ctx)
-        {
-            return namedArgs;
-        }
-
-        /// <summary>
-        /// 按动作标识使用可用的 Schema 解析当前具名参数，不执行动作。
-        /// </summary>
-        public static object GetParsedArgs<TActionArgs, TCtx>(ActionId actionId, Dictionary<string, ActionArgValue> namedArgs, ExecCtx<TCtx> ctx)
-        {
-            return namedArgs;
-        }
-
-        /// <summary>
         /// 尝试用本次事件与上下文解析数值引用；无法解析时返回 false。
         /// </summary>
         public static bool TryResolveNumericRef<TArgs, TCtx>(in NumericValueRef valueRef, in TArgs args, in ExecCtx<TCtx> ctx, out double value)

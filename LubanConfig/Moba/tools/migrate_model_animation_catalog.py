@@ -113,7 +113,7 @@ def migrate(entity_code, root=sync.ROOT, apply=False):
         changes = {root / sync.MODEL_BOOK: sync.patch_cells((root / sync.MODEL_BOOK).read_bytes(), replacements)}
         catalog_content = (root / sync.ANIMATION_BOOK).read_bytes() if (root / sync.ANIMATION_BOOK).exists() else empty_catalog()
         appended = []
-        next_id = max((r["Id"] for r in facts["modelAnimations"]), default=0) + 1
+        used_ids = {row["Id"] for row in facts["modelAnimations"]}
         for pair, candidate in groups.items():
             animation = candidate["animation"]
             row = existing.get(pair)
@@ -121,8 +121,9 @@ def migrate(entity_code, root=sync.ROOT, apply=False):
                 if [row[f] for f in ("AnimatorState", "FrameCount", "FrameRate", "Layer")] != [animation[f] for f in sync.FIELDS]:
                     raise ValueError("Existing model animation facts disagree")
             else:
-                appended.append([None, next_id, *pair, *(animation[f] for f in sync.FIELDS)])
-                next_id += 1
+                row_id = sync.allocate_model_animation_id(pair[0], used_ids)
+                used_ids.add(row_id)
+                appended.append([None, row_id, *pair, *(animation[f] for f in sync.FIELDS)])
         if appended:
             changes[root / sync.ANIMATION_BOOK] = sync.patch_table(catalog_content, "animations", {}, appended)
         bindings["bindings"] = [b for b in bindings["bindings"] if sync.target_key(b["target"]) not in targets]
@@ -141,7 +142,7 @@ def migrate(entity_code, root=sync.ROOT, apply=False):
             sheet = book.active
             if not any(row.get("output") == "model_animations" for _, row in sync.table(sheet)):
                 changes[root / schema_path] = sync.patch_table((root / schema_path).read_bytes(), sheet.title, {}, [
-                    [None, "ModelAnimations", "DRModelAnimations", "true", "animations@model-animations.xlsx", "Id", None,
+                    [None, "ModelAnimations", "DRModelAnimations", "true", "animations@M-模型动作表.xlsx", "Id", None,
                      "c,s,e", "Independent model animation facts", None, "model_animations"]])
         finally:
             book.close()

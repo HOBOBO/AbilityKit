@@ -62,7 +62,7 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
         /// </summary>
         public void Draw(Rect bounds, FsmSnapshot snapshot, string scope, HfsmGraphLayoutAsset asset, string selectedState,
             int selectedTransition, bool focus, Action<string> selectState, Action<int> selectTransition, Action repaint,
-            string initialState = null)
+            string initialState = null, bool hideUnrelatedEdges = false)
         {
             var eventType = Event.current.type;
             if (eventType == EventType.Layout || eventType == EventType.Used || bounds.width <= 8f || bounds.height <= 8f) return;
@@ -77,15 +77,17 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             if (_view.NeedsFit && CanFit(eventType, bounds)) _view.Fit(_view.Bounds(_layout), bounds.size);
             bool IsRelated(RuntimeScopeLayout.Edge edge) => !focus || string.IsNullOrEmpty(selectedState) ||
                 edge.Source == selectedState || edge.Target == selectedState || edge.Index == selectedTransition;
+            IReadOnlyList<RuntimeScopeLayout.Edge> edges = hideUnrelatedEdges && !string.IsNullOrEmpty(selectedState)
+                ? _layout.Edges.Where(IsRelated).ToArray() : _layout.Edges;
 
             GUI.BeginGroup(bounds);
             try
             {
                 var viewport = new Rect(Vector2.zero, bounds.size);
-                HandleInput(viewport, _layout.Edges, selectState, selectTransition, repaint);
+                HandleInput(viewport, edges, selectState, selectTransition, repaint);
                 if (Event.current.type != EventType.Repaint) return;
                 DrawGrid(viewport, _view.Offset, _view.Zoom);
-                foreach (var edge in _layout.Edges.OrderBy(edge => edge.Index == selectedTransition ? 2 : IsRelated(edge) ? 1 : 0))
+                foreach (var edge in edges.OrderBy(edge => edge.Index == selectedTransition ? 2 : IsRelated(edge) ? 1 : 0))
                 {
                     bool selected = edge.Index == selectedTransition;
                     bool related = IsRelated(edge);

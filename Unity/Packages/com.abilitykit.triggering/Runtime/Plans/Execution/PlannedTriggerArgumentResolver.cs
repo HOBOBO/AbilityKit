@@ -53,8 +53,7 @@ namespace AbilityKit.Triggering.Runtime.Plan
                 resolvedArgs[pair.Key] = ActionArgValue.OfConst(value, argument.Name);
             }
 
-            var parsed = ActionSchemaRegistry.GetParsedArgs<TArgs, TCtx>(call.Id, resolvedArgs, ctx);
-            return ConvertToNamedArgsDict(parsed, resolvedArgs);
+            return new NamedArgsDict(resolvedArgs);
         }
 
         private static ActionArgValue ResolveBlackboardValue(
@@ -158,21 +157,6 @@ namespace AbilityKit.Triggering.Runtime.Plan
             }
 
             return id.Value.ToString();
-        }
-
-        private static NamedArgsDict ConvertToNamedArgsDict(object parsed, Dictionary<string, ActionArgValue> rawArgs)
-        {
-            if (parsed is NamedArgsDict namedDict)
-            {
-                return namedDict;
-            }
-
-            if (rawArgs == null || rawArgs.Count == 0)
-            {
-                return NamedArgsDict.Empty;
-            }
-
-            return new NamedArgsDict(rawArgs);
         }
 
         private static string FormatNumericResolveError(in NumericValueRef valueRef, in ExecCtx<TCtx> ctx)

@@ -31,14 +31,12 @@
 
   <!-- 复制配置文件到输出目录 -->
   <ItemGroup>
-    <Content Include="..\AbilityKit.Demo.Moba.Console\Configs\**\*" Exclude="..\AbilityKit.Demo.Moba.Console\Configs\ability\triggers\**\*">
+    <Content Include="..\AbilityKit.Demo.Moba.Console\Configs\**\*"
+             Exclude="..\AbilityKit.Demo.Moba.Console\Configs\ability\triggers\**\*;..\AbilityKit.Demo.Moba.Console\Configs\luban\ability\triggers\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>Configs\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
-    <Content Include="Configs\**\*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>Configs\%(RecursiveDir)%(Filename)%(Extension)</Link>
-    </Content>
+    <Content Include="..\..\tools\et-battle-smoke.case.damage.json" Link="SmokeCases\damage.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Project references -->

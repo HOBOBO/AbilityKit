@@ -61,7 +61,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             [Areas] = ("J-投射物表.xlsx", "区域"),
             [Launchers] = ("J-投射物表.xlsx", "投射发射器"),
             [Luban + "models"] = ("M-模型表.xlsx", "模型资源"),
-            [Luban + "model_animations"] = ("model-animations.xlsx", "animations"),
+            [Luban + "model_animations"] = ("M-模型动作表.xlsx", "animations"),
             [Vfx] = ("T-特效表.xlsx", "特效资源"),
             [Presentation] = ("T-特效表.xlsx", "特效表现模板")
         };
@@ -109,7 +109,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 var key = table == Luban + "model_animations" ? "ModelId" : "Id";
                 node.Actions.Add(ExplainAction.Navigate($"编辑 {workbook.Sheet} · {key}={id}", Route("workbook", WorkbookRoot + workbook.File)));
                 if (table == Luban + "skill_level_tables")
-                    node.Actions.Add(ExplainAction.Navigate("编辑技能等级参数工作簿", Route("workbook", WorkbookRoot + "moba-skill-level-parameters.xlsx")));
+                    node.Actions.Add(ExplainAction.Navigate("编辑技能等级参数工作簿", Route("workbook", WorkbookRoot + "J-技能等级参数表.xlsx")));
             }
             else if (table == Flows)
                 node.Actions.Add(ExplainAction.Navigate("编辑 SkillFlowCO", Route("flow", id.ToString(), phaseId)));
@@ -233,13 +233,14 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             window?.Repaint();
         }
 
-        internal static ExecuteEffect FindTimelinePoint(NBC.ActionEditor.Asset asset, int triggerId, int atMs)
+        internal static ExecuteEffect FindTimelinePoint(NBC.ActionEditor.Asset asset, int triggerId, int? atMs = null)
         {
-            if (asset == null || triggerId <= 0 || atMs < 0) return null;
+            if (asset == null || triggerId <= 0 || atMs is < 0) return null;
             var matches = asset.groups.Where(group => group != null && group.IsActive)
                 .SelectMany(group => group.Tracks).Where(track => track != null && track.IsActive)
                 .SelectMany(track => track.Clips).OfType<ExecuteEffect>()
-                .Where(clip => clip.effectId == triggerId && Math.Round((double)clip.StartTime * 1000, MidpointRounding.AwayFromZero) == atMs)
+                .Where(clip => clip.effectId == triggerId && (!atMs.HasValue ||
+                    Math.Round((double)clip.StartTime * 1000, MidpointRounding.AwayFromZero) == atMs.Value))
                 .Take(2).ToArray();
             return matches.Length == 1 ? matches[0] : null;
         }
@@ -422,9 +423,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var loader = new ResourcesTextAssetLoader();
             var database = new MobaConfigDatabase(textAssetLoader: loader);
             new LubanGroupsMobaConfigLoadProfile(loader).Load(database);
-            var triggers = MobaTriggerPlanLoader.Load(new TriggerTextSource(loader), MobaTriggerPlanLoadProfile.Default, cueFactory: null);
-            return (database, triggers);
+            return (database, ReadPublishedTriggerPlans(loader));
         }
+
+        internal static TriggerPlanJsonDatabase ReadPublishedTriggerPlans(ResourcesTextAssetLoader loader = null) =>
+            MobaTriggerPlanLoader.Load(new TriggerTextSource(loader ?? new ResourcesTextAssetLoader()),
+                MobaTriggerPlanLoadProfile.Default, cueFactory: null);
 
         internal static MobaRuntimeValidationReport ValidatePublished()
         {

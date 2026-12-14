@@ -14,11 +14,11 @@ ET Demo 解决的问题是：已有项目如果使用 ET 作为场景、实体�
 | 本地房间准备 | `ETMobaRoomComponent` / `ETLocalMobaScenarioInitializer` | 构造 match、玩家、出生布局、ready/start 条件 |
 | 战斗组件生命周期 | `ETBattleComponentSystem` | 安装 ET 侧组件、创建 battle host、驱动 Tick、结束销毁 |
 | AbilityKit 世界创建 | `ETBattleWorldFactory` | 通过 `MobaSessionCoordinatorHost` 创建 MOBA battle world 和 `MobaBattleDriverHost` |
-| 开局规格转换 | `ETBattleEnterGameSpecBuilder` | 把 ET 房间玩家出生数据转为 `MobaBattleLaunchSpec` / `MobaGameStartSpec` |
+| 开局规格转换 | `ETBattleEnterGameSpecBuilder` | 把 ET 房间玩家出生数据转为 `MobaBattleLaunchSpec` |
 | 输入桥接 | `ETMobaBattleDriver` | 把 ET `MoveCommand` / `SkillCommand` / `StopCommand` 转为 `PlayerInputCommand` |
 | 快照分发 | `ETMobaBattleDriver` / `FrameSnapshotDispatcher` | 从运行时收集 `WorldStateSnapshot`，转为 `FrameSnapshotData` 后派发 |
 | ET 表现缓存 | `ETBattleViewEventSink` / `ETBattleEntityCacheComponent` / `ETUnitComponent` | 创建 ETUnit、缓存 Actor 状态、发布 Move/Damage/Dead 事件 |
-| 自动化验收 | `ETBattleAutomationInstaller` / `ETBattleAutomationSnapshotSink` | 在 ET 场景内接入可选自动化与快照观测 |
+| 自动化验收 | `ETBattleAutomationInstaller` / ET App 冒烟探针 | 按已开局的本地玩家绑定装配可选输入；探针订阅快照派发器 |
 
 ET 接入链路与 [MOBA Demo 解析](./03-MOBA%20Demo%20Analysis.md) 共享战斗域能力，本文重点放在 ET 宿主、场景组件、输入桥接和快照表现边界。
 
@@ -41,7 +41,6 @@ ET Demo 的价值是展示外部框架接入方法，不是提供 ET 官方集�
 | 战斗组件系统 | `src/AbilityKit.Demo.ET.Logic/Hotfix/Systems/Battle/ETBattleComponentSystem.cs` | `Awake/Update/Destroy`、初始化、Start/End、帧推进 |
 | 战斗宿主 | `src/AbilityKit.Demo.ET.Logic/Model/Driver/ETMobaBattleDriver.cs` | ET 侧 facade，持有 AbilityKit world/runtime/driverHost |
 | 世界工厂 | `src/AbilityKit.Demo.ET.Logic/Model/Driver/World/ETBattleWorldFactory.cs` | 装配 `MobaSessionCoordinatorHost`、world、HostRuntime、driverHost |
-| 开局协调 | `src/AbilityKit.Demo.ET.Logic/Model/Driver/ETBattleEnterGameCoordinator.cs` | 调用 `IMobaBattleRuntimePort.TryStartGame` |
 | 开局规格 Builder | `src/AbilityKit.Demo.ET.Logic/Model/Driver/EnterGame/ETBattleEnterGameSpecBuilder.cs` | 校验 `BattleStartPlan` 和玩家 loadout，生成 canonical launch spec |
 | View Sink | `src/AbilityKit.Demo.ET.Logic/Model/Presentation/Sinks/ETBattleViewEventSink.cs` | 把快照转换为 ETUnit 创建、缓存更新和 ET EventSystem 事件 |
 | 实体缓存 | `src/AbilityKit.Demo.ET.Logic/Model/Presentation/Cache/ETBattleEntityCacheComponent.cs` | `actorId -> ETUnit` 缓存，记录帧、位置、HP |
@@ -74,7 +73,7 @@ sequenceDiagram
     Process->>Auto: Install(scene, automationOptions)
     Process->>View: new ETViewEventSink(scene)
     Room-->>Process: OnAllPlayersReady
-    Process->>Battle: TriggerBattleStart
+    Process->>Battle: StartBattle
 ```
 
 这条链路的设计意图是把“ET 流程控制”和“AbilityKit 战斗运行”分开：ET 负责场景切换、组件挂载和事件发布；AbilityKit 负责战斗世界、输入、技能、快照和状态推进。
@@ -95,18 +94,19 @@ sequenceDiagram
 | `inputDelayFrames` | scenario 配置 | 传入 MOBA session defaults / launch profile |
 | `playerIds` | 当前玩家数组 | 本地示例最小玩家集合 |
 
-房间准备完成后，`TriggerBattleStart` 会重新从房间玩家构造 `ETPlayerSpawnData`，调用 `battleHost.OnAllPlayersReady(playerSpawnList)`。只有 AbilityKit runtime 的 game start 成功后，`ETBattleComponent.StartBattle` 才会进入 `InProgress`。
+ET 在创建世界前从房间玩家构造一次 `ETPlayerSpawnData`。世界引导的 `StartGameStage` 应用开局计划，失败则初始化中止。房间就绪只使已初始化的 `ETBattleComponent` 启动 Tick；ET 不重新构造出生数据，也不再调用 game-start port。
 
 ```mermaid
 flowchart TB
-    RoomReady[ETMobaRoomComponent.CanStartBattle]
     SpawnList[PlayerSpawnBuilder.BuildSpawnListFromRoomPlayers]
-    Host[ETMobaBattleDriver.OnAllPlayersReady]
-    Runtime[ETBattleEnterGameCoordinator.Trigger]
-    Port[IMobaBattleRuntimePort.TryStartGame]
+    Bootstrap[World bootstrap: StartGameStage]
+    Ready[ETBattleComponent.State = Ready]
+    RoomReady[ETMobaRoomComponent.CanStartBattle]
+    Start[ETBattleComponent.StartBattle]
     State[ETBattleComponent.State = InProgress]
 
-    RoomReady --> SpawnList --> Host --> Runtime --> Port --> State
+    SpawnList --> Bootstrap --> Ready --> Start --> State
+    RoomReady --> Start
 ```
 
 ---
@@ -163,7 +163,7 @@ sequenceDiagram
     Comp->>Sink: OnFrameTick(frame,time)
 ```
 
-`ETMobaBattleDriver` 自己保存 `CurrentFrame`、`LogicTimeSeconds`、`IsRunning`、`RuntimeGameStarted` 和最近的 Actor/Hash 快照，因此 ET 侧可以用它做调试、UI 和自动化断言。
+`ETMobaBattleDriver` 保存 `CurrentFrame`、`LogicTimeSeconds`、`IsRunning` 和最近的 Actor/Hash 快照，供调试、UI 和自动化断言。`Step` 不预读输出，ET 通过宿主的 `CollectSnapshots` 获取批次再分发。输入批次完成派发后，ET 清理本地队列；部分处理或没有命令被处理仍记录拒绝，不把原批次改帧重投。
 
 ---
 
@@ -274,25 +274,20 @@ flowchart TB
 
 ## 11. 自动化与验收价值
 
-`ETBattleComponentSystem.InitializeBattle` 会根据 `AutomationOptions` 选择普通 `ETBattleViewEventSink` 或组合 `ETCompositeBattleViewEventSink(viewSink, ETBattleAutomationSnapshotSink)`。这意味着 ET Demo 的表现管线同时可以服务于：
-
-- 人工运行时的 ET 表现；
-- 自动化测试中的快照记录；
-- 对 enter-game、spawn、transform、damage、state-hash 的断言；
-- 本地场景不依赖 Gateway 的快速验证。
+战斗驱动只接 `ETBattleViewEventSink`。组合根在世界开局成功后按 `AutomationOptions` 安装可选输入自动化，使用本地 `PlayerId` 对应的运行时 Actor，不从首个表现快照推断身份。ET App 的冒烟探针独立订阅同一驱动已经派发的 spawn、transform、damage 和 state-hash，不再次读取世界快照。
 
 ```mermaid
 flowchart LR
     Runtime[MOBA Runtime]
-    Sink[ETCompositeBattleViewEventSink]
+    Driver[ETMobaBattleDriver]
     View[ETBattleViewEventSink]
-    Auto[ETBattleAutomationSnapshotSink]
+    Dispatcher[FrameSnapshotDispatcher]
     ET[ET Event/Unit/Cache]
     Assert[Automation Assertions]
 
-    Runtime --> Sink
-    Sink --> View --> ET
-    Sink --> Auto --> Assert
+    Runtime --> Driver
+    Driver --> View --> ET
+    Driver --> Dispatcher --> Assert
 ```
 
 ---
@@ -311,12 +306,12 @@ sequenceDiagram
     participant Unit as ETUnit/Cache
 
     Room->>Battle: OnAllPlayersReady
-    Battle->>Driver: OnAllPlayersReady(loadouts)
-    Driver->>World: TryStartGame(MobaGameStartSpec)
     Battle->>Driver: Start + Tick(delta)
     Driver->>Host: SubmitInputs + Step
     Host->>World: 输入、技能、Buff、Projectile、Damage
-    World-->>Driver: WorldStateSnapshot
+    Driver->>Host: CollectSnapshots(frame, buffer)
+    Host->>World: IMobaBattleRuntimePort.CollectSnapshots
+    World-->>Driver: 批量 WorldStateSnapshot
     Driver->>Snap: Convert to FrameSnapshotData
     Driver->>View: Dispatch view snapshots
     View->>Unit: Create/update ETUnit and cache
@@ -355,7 +350,6 @@ sequenceDiagram
 | 战斗组件系统 | `src/AbilityKit.Demo.ET.Logic/Hotfix/Systems/Battle/ETBattleComponentSystem.cs` |
 | 战斗宿主 | `src/AbilityKit.Demo.ET.Logic/Model/Driver/ETMobaBattleDriver.cs` |
 | 世界工厂 | `src/AbilityKit.Demo.ET.Logic/Model/Driver/World/ETBattleWorldFactory.cs` |
-| 开局协调 | `src/AbilityKit.Demo.ET.Logic/Model/Driver/ETBattleEnterGameCoordinator.cs` |
 | 开局规格 Builder | `src/AbilityKit.Demo.ET.Logic/Model/Driver/EnterGame/ETBattleEnterGameSpecBuilder.cs` |
 | View Sink | `src/AbilityKit.Demo.ET.Logic/Model/Presentation/Sinks/ETBattleViewEventSink.cs` |
 | 实体缓存 | `src/AbilityKit.Demo.ET.Logic/Model/Presentation/Cache/ETBattleEntityCacheComponent.cs` |

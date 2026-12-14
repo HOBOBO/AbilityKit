@@ -26,7 +26,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             var root = tree.Root;
             root.TechnicalDetailsLabel = "配置与关联细节";
-            var steps = new List<(string Label, string Text, int RuleId)>();
+            var steps = new List<(string Label, string Text, int RuleId, JObject Action)>();
             var facts = new List<string>();
             if (!passive)
             {
@@ -61,8 +61,11 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             foreach (var step in steps)
             {
                 var matches = rules[step.RuleId].Take(2).ToArray();
+                var rule = matches.Length == 1 ? matches[0] : null;
+                var effects = rule?.Children.Where(child => ReferenceEquals(MobaExplainSelectionSection.For(child).PublishedAction, step.Action))
+                    .Take(2).ToArray();
                 tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = step.Label, Description = step.Text,
-                    StepNodeId = matches.Length == 1 ? matches[0].NodeId : null });
+                    StepNodeId = effects?.Length == 1 ? effects[0].NodeId : rule?.NodeId });
             }
             if (tree.RelationHighlights.Count == 0)
             {
@@ -102,7 +105,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         {
                             var projectile = _content.Find(Projectiles, ConstantId(args["projectile_id"]));
                             if (projectile == null) continue;
-                            Add("投出一个飞行物。");
+                            Add("投出一个飞行物。", action);
                             Follow(projectile, "OnHitEffectId", "飞行物命中时", "如果飞行物命中，");
                             Follow(projectile, "OnExitTriggerIds", "飞行结束时", "飞行物结束时，");
                         }
@@ -114,26 +117,29 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             var radius = area.Value<float>("Radius");
                             var hasEnter = Ids(area, "OnEnterTriggerIds").Any(value => value > 0);
                             var areaLabel = hasEnter ? "触发区域" : "效果区域";
-                            Add($"布置一个{areaLabel}{(radius > 0 ? $"（半径 {radius:0.##}）" : "")}。");
+                            var radiusSource = ReadSpawnAreaRadius(action);
+                            var radiusNote = radiusSource == TemplateAreaRadius && radius > 0
+                                ? $"模板默认半径：{FormatRadius(radius)}" : radiusSource;
+                            Add($"布置一个{areaLabel}（{radiusNote}）。", action);
                             var enter = area.Value<bool>("ConsumeOnFirstEnter") ? "第一个符合条件的单位进入时，" : "有符合条件的单位进入时，";
                             Follow(area, "OnEnterTriggerIds", "符合条件的单位进入时",
                                 (delay > 0 ? $"区域布置 {Seconds(delay)}后，" : "") + enter);
                             Follow(area, "OnDelayTriggerIds", "区域延时结束时",
                                 delay > 0 ? $"此区域布置 {Seconds(delay)}后，" : "此区域的延时结束时，");
                         }
-                        else if (IsAction(actionId, GiveDamage)) Add("对规则选中的目标造成伤害。");
+                        else if (IsAction(actionId, GiveDamage)) Add("对规则选中的目标造成伤害。", action);
                         else if (IsAction(actionId, AddBuff))
                         {
                             var status = _content.Find(Buffs, ConstantId(args["buff_id"] ?? args["buffid"] ?? args["id"]));
                             if (status == null) continue;
                             var duration = status.Value<int>("DurationMs");
-                            Add(duration > 0 ? $"给规则选中的目标附加状态（模板持续 {Seconds(duration)}）。" : "给规则选中的目标附加状态。");
+                            Add(duration > 0 ? $"给规则选中的目标附加状态（模板持续 {Seconds(duration)}）。" : "给规则选中的目标附加状态。", action);
                         }
                     }
                 }
                 finally { stack.Remove(id); }
 
-                void Add(string text) => steps.Add((label, prefix + text, id));
+                void Add(string text, JObject action) => steps.Add((label, prefix + text, id, action));
                 void Follow(JObject owner, string field, string nextLabel, string lead)
                 {
                     var ids = owner[field] is JArray ? Ids(owner, field) : new[] { owner.Value<int>(field) };

@@ -152,6 +152,21 @@ class ReferenceValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Repeat/Phase/Timeline/Events/0: EffectId"):
             self.validate()
 
+    def test_timeline_cast_request_does_not_reference_a_trigger(self):
+        request = {"RequestCastAction": True, "AtMs": 0, "EffectId": 0}
+        effect = {"AtMs": 100, "EffectId": 20}
+        self.flows[0]["Phases"] = [{"Timeline": {"DurationMs": 200, "Events": [request, effect]}}]
+        self.validate()
+
+        request["EffectId"] = 20
+        with self.assertRaisesRegex(ValueError, "Timeline/Events/0: cast action request must not reference an EffectId"):
+            self.validate()
+
+        request["EffectId"] = 0
+        effect["EffectId"] = 0
+        with self.assertRaisesRegex(ValueError, "Timeline/Events/1: EffectId requires a triggers ID"):
+            self.validate()
+
     def test_rule_plan_accepts_legacy_rules_and_trigger_authoring(self):
         self.flows[0]["Phases"] = [
             {"RulePlan": {"TriggerIds": [30]}},

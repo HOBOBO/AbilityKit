@@ -35,7 +35,6 @@ using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Worlds.Blueprints;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services.Behavior;
-using AbilityKit.Demo.Moba.Session;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Game.Flow;
@@ -1163,9 +1162,10 @@ public sealed class GragasRuntimeTests
             Services.Resolve<MobaCombatRulesService>().CanTurn).SetForward(Caster, forward);
         public MobaActorTransformSnapshotEntry ReadPublishedTransform()
         {
-            MobaActorTransformSnapshotEntry[]? entries = null;
-            new MobaTransformSnapshotDispatcher(World).TryDispatch(Frame, (_, transforms) => entries = transforms);
-            Assert.NotNull(entries);
+            var snapshots = new List<WorldStateSnapshot>();
+            Services.Resolve<IMobaBattleRuntimePort>().CollectSnapshots(Frame, snapshots);
+            var transform = Assert.Single(snapshots, snapshot => snapshot.OpCode == MobaOpCodes.Snapshot.ActorTransform);
+            var entries = MobaActorTransformSnapshotCodec.Deserialize(transform.Payload);
             return Assert.Single(entries, entry => entry.ActorId == Caster);
         }
         public bool IsGateBlocked(moba_luban.MobaTagBehaviorGate gate)

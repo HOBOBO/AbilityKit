@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using AbilityKit.Ability.Config;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
@@ -31,6 +33,7 @@ using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Scenario;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
+using Newtonsoft.Json;
 
 namespace AbilityKit.Demo.Moba.Editor.BattleScenario
 {
@@ -49,11 +52,13 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             internal readonly string FlowRevision;
             internal readonly TestScenario Scenario;
             internal readonly IReadOnlyCollection<int> HfsmRequestRules;
+            internal readonly IReadOnlyDictionary<int, string> QueryRevisions;
 
             internal Result(PreviewTimeline<BattlePresentationFrame> timeline, IReadOnlyList<string> inputRejections,
                 RollbackPreview rollback = null, BattleDiagnosticEventTrackSnapshot observations = null,
                 IReadOnlyList<(BattleDiagnosticDefinitionKind Kind, int Id)> caseObjects = null, string flowRevision = null,
-                TestScenario scenario = null, IReadOnlyCollection<int> hfsmRequestRules = null)
+                TestScenario scenario = null, IReadOnlyCollection<int> hfsmRequestRules = null,
+                IReadOnlyDictionary<int, string> queryRevisions = null)
             {
                 Timeline = timeline;
                 InputRejections = inputRejections;
@@ -63,6 +68,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 FlowRevision = flowRevision;
                 Scenario = scenario;
                 HfsmRequestRules = hfsmRequestRules ?? Array.Empty<int>();
+                QueryRevisions = queryRevisions ?? new Dictionary<int, string>();
             }
         }
 
@@ -122,7 +128,24 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 ? diagnostics.Store.CaptureEventSnapshot() : null;
             return new Result(new PreviewTimeline<BattlePresentationFrame>(execution.TickRate, frames), inputRejections.AsReadOnly(),
                 observations: observations, caseObjects: DescribeCaseObjects(scenario.Expectations as MobaBattleScenarioAssertions),
-                flowRevision: flowRevision, scenario: scenario, hfsmRequestRules: ReadHfsmRequestRules());
+                flowRevision: flowRevision, scenario: scenario, hfsmRequestRules: ReadHfsmRequestRules(),
+                queryRevisions: ReadQueryRevisions());
+
+            IReadOnlyDictionary<int, string> ReadQueryRevisions()
+            {
+                var revisions = new Dictionary<int, string>();
+                if (focusedActiveSkillId <= 0 || observations == null) return revisions;
+                var loaded = world.Services.Resolve<MobaConfigDatabase>();
+                using var sha = SHA256.Create();
+                foreach (var id in observations.Events.Where(item => item.Kind == BattleDiagnosticEventKind.TargetSearch)
+                    .Select(item => item.ConfigId).Where(id => id > 0).Distinct())
+                {
+                    if (!loaded.TryGetSearchQueryTemplate(id, out var template) || template == null) continue;
+                    var normalized = JsonConvert.SerializeObject(template, Formatting.None);
+                    revisions[id] = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(normalized))).Replace("-", "");
+                }
+                return revisions;
+            }
 
             IReadOnlyCollection<int> ReadHfsmRequestRules()
             {

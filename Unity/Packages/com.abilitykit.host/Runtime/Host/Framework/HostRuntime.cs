@@ -7,6 +7,10 @@ using AbilityKit.Ability.World.Management;
 
 namespace AbilityKit.Ability.Host.Framework
 {
+    /// <summary>
+    /// 把世界管理器、宿主回调和服务端连接组合成可主动驱动的宿主，不自行调度时间或选择同步模式。
+    /// 连接表由内部锁保护；世界、功能注册及回调应遵循各自的串行访问约束。
+    /// </summary>
     public sealed class HostRuntime : IWorldHost, IServerConnectionHost
     {
         private readonly IWorldManager _worlds;
@@ -17,21 +21,36 @@ namespace AbilityKit.Ability.Host.Framework
 
         private readonly Dictionary<ServerClientId, IServerConnection> _clients = new Dictionary<ServerClientId, IServerConnection>();
 
+        /// <summary>
+        /// 使用指定世界管理器构造不带生命周期或消息回调的宿主。
+        /// </summary>
         public HostRuntime(IWorldManager worlds)
             : this(worlds, null)
         {
         }
 
+        /// <summary>
+        /// 保存非空世界管理器和可选配置的原引用，不创建世界或安装模块。
+        /// </summary>
         public HostRuntime(IWorldManager worlds, HostRuntimeOptions options)
         {
             _worlds = worlds ?? throw new ArgumentNullException(nameof(worlds));
             _options = options;
         }
 
+        /// <summary>
+        /// 返回原世界管理器；直接调用它将绕过宿主的生命周期回调和消息广播。
+        /// </summary>
         public IWorldManager Worlds => _worlds;
 
+        /// <summary>
+        /// 返回此宿主的可变功能注册表，不接管已登记功能的资源释放。
+        /// </summary>
         public IHostRuntimeFeatures Features => _features;
 
+        /// <summary>
+        /// 按客户端标识在锁内添加或替换发送目标；不打开连接，也不关闭被替换的连接。
+        /// </summary>
         public void Connect(IServerConnection connection)
         {
             if (connection == null) throw new ArgumentNullException(nameof(connection));
@@ -41,6 +60,9 @@ namespace AbilityKit.Ability.Host.Framework
             }
         }
 
+        /// <summary>
+        /// 从发送目标表移除该客户端；不关闭连接，也不能撤回已被广播取出的连接引用。
+        /// </summary>
         public void Disconnect(ServerClientId clientId)
         {
             lock (_clientsSync)
@@ -49,11 +71,18 @@ namespace AbilityKit.Ability.Host.Framework
             }
         }
 
+        /// <summary>
+        /// 查询管理器当前登记的世界；获取的是借用引用，不转移释放责任。
+        /// </summary>
         public bool TryGetWorld(WorldId id, out IWorld world)
         {
             return _worlds.TryGet(id, out world);
         }
 
+        /// <summary>
+        /// 先触发创建前 Hook 和委托，再由管理器创建、初始化和登记世界。
+        /// 创建前回调失败会中止创建；登记后的通知失败仅记录，不撤销已创建世界。随后广播创建消息。
+        /// </summary>
         public IWorld CreateWorld(WorldCreateOptions options)
         {
             if (options == null) throw new ArgumentNullException(nameof(options));
@@ -80,6 +109,10 @@ namespace AbilityKit.Ability.Host.Framework
             return world;
         }
 
+        /// <summary>
+        /// 交由管理器销毁指定世界，未找到时返回假；成功后通知并广播世界销毁。
+        /// 管理器抛出异常时不触发销毁通知；销毁后的通知失败仅记录，不恢复世界。
+        /// </summary>
         public bool DestroyWorld(WorldId id)
         {
             if (!_worlds.Destroy(id)) return false;
@@ -98,6 +131,10 @@ namespace AbilityKit.Ability.Host.Framework
             return true;
         }
 
+        /// <summary>
+        /// 以调用方传入的逻辑秒数执行前置回调，再读推进门禁；门禁拒绝时跳过世界推进和后置回调。
+        /// 宿主推进链上的异常被记录并停止本次剩余阶段，不撤销已完成的工作；返回不代表任何世界已提交。
+        /// </summary>
         public void Tick(float deltaTime)
         {
             try
@@ -129,11 +166,18 @@ namespace AbilityKit.Ability.Host.Framework
             }
         }
 
+        /// <summary>
+        /// 复制当前连接引用，在锁外逐个发送同一个非空消息，并隔离各连接的发送链异常。
+        /// 不保证目标顺序或送达；回调不得把共享消息当作某个连接独有的可变数据。
+        /// </summary>
         public void Broadcast(ServerMessage message)
         {
             if (message == null) throw new ArgumentNullException(nameof(message));
 
             IServerConnection[] clients;
+            /*
+             * 锁只保护连接引用快照；在锁外执行发送，避免订阅回调或连接实现占用连接表锁。
+             */
             lock (_clientsSync)
             {
                 clients = new IServerConnection[_clients.Count];
@@ -153,6 +197,10 @@ namespace AbilityKit.Ability.Host.Framework
             }
         }
 
+        /// <summary>
+        /// 在调用线程对指定连接执行发送前回调、发送及发送后回调，不要求连接已登记。
+        /// 发送本身抛出的异常会记录并跳过后置回调；前后回调异常由直接调用方处理。
+        /// </summary>
         public void SendTo(IServerConnection connection, ServerMessage message)
         {
             if (connection == null) throw new ArgumentNullException(nameof(connection));

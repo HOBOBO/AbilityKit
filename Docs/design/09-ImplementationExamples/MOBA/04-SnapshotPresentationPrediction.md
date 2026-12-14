@@ -328,7 +328,7 @@ WorldAutoStartModule
 
 | 证据 | 当前直接证明 | 不能据此证明 |
 |------|--------------|--------------|
-| `MobaViewSnapshotConsumptionContractTests` | view 侧公开接口保留 caller-buffer `CollectSnapshots`，`MobaTransformSnapshotDispatcher.TryDispatch` 的签名存在 | 主要断言是反射契约，没有执行生产 dispatcher、decoder、typed handler 或 Pipeline stage |
+| `MobaViewSnapshotConsumptionContractTests` | 运行时端口和宿主桥都提供填充调用方缓冲区的 `CollectSnapshots` | 反射契约，不替代 ET 正式宿主的批量收集/分发验证 |
 | 通用 `FrameSnapshotDispatcher` 源码 | route payload type 冲突会抛异常；decoder false 时停止 route；typed handler 逐个隔离异常；顶层事件直接 Invoke | 这是实现分支核对，不是自动回归结果 |
 | 通用 `SnapshotPipeline` 源码 | stage 按 order 升序；同 order 保持注册顺序；stage 异常隔离；Dispose 解除 `SnapshotReceived` | 尚无专项测试固定 decoder false、类型冲突、同 order、异常继续和 Dispose 后不再接收 |
 | MOBA view `FrameSnapshotDispatcher` 源码 | session 自动订阅可关闭；Dispose 会解除 `BattleLogicSession.FrameReceived` | 尚无直接测试证明 teardown 后不再收到 session frame |
@@ -387,7 +387,7 @@ WorldAutoStartModule
 
 ### 18.1 来源与正式配置
 
-唯一配置源为 `LubanConfig/Moba/Production/Datas/moba-overhead-indicators.xlsx`：
+唯一配置源为 `LubanConfig/Moba/Production/Datas/J-头顶指示器表.xlsx`：
 
 | 表 | 职责 |
 |---|---|

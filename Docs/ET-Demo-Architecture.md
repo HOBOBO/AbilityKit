@@ -1130,7 +1130,7 @@ public static partial class ETFlowComponentSystem
 | `ConsoleViewBinder` | `ETUnitViewComponent` | 视图绑定+插值 |
 | `ConsoleSessionOrchestrator` | `ETFlowComponentSystem` | 会话编排 |
 | `IWorldInputSink` | `IBattleInputSink` | 输入Sink |
-| `BaseBattleViewEventSink` | `IBattleViewEventSink` | 视图事件Sink |
+| `IBattleViewEventSink` | `ETBattleViewEventSink` | ET 直接实现共享视图事件接收契约 |
 
 ---
 

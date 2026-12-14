@@ -14,7 +14,9 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
     public static class WorldCatchUpDriver
     {
         /// <summary>
-        /// 以给定的固定步长（秒）推进宿主，返回最后一帧成功提交的帧号。只检查指定世界的帧守卫，不是端到端重连入口。
+        /// 以给定秒级步长在目标和步数预算内推进宿主，返回本次推进计入的最后帧号。
+        /// 若指定世界有帧守卫，须通过前置和提交检查才计入该步；不验证其他世界或提交权威输入。
+        /// 在计入该步前同步转发可选快照，异常向调用方传播，已执行的步进不会撤销。
         /// </summary>
         public static int CatchUpAndFeedSnapshots(
             HostRuntime runtime,

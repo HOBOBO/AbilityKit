@@ -1,5 +1,4 @@
 ﻿using System;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Deterministic;
@@ -315,9 +314,9 @@ namespace AbilityKit.Demo.Moba.Services
         private void PublishCommitted(in MobaHealthChangeResult result)
         {
             if (_eventBus == null || !result.Succeeded) return;
-            var eid = TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted);
-            _eventBus.Publish(new EventKey<MobaHealthChangeResult>(eid), in result);
-            var objectKey = new EventKey<object>(eid);
+            var triggerEvent = DamagePipelineEvents.Bound.HealthCommitted;
+            _eventBus.Publish(triggerEvent.Key, in result);
+            var objectKey = triggerEvent.ObjectKey;
             if (_eventBus.HasSubscribers(objectKey))
             {
                 object boxed = result;

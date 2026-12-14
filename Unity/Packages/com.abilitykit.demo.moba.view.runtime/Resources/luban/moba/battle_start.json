@@ -21,7 +21,17 @@
         "HeroId": 1001,
         "Name": "廉颇",
         "PositionX": 0,
-        "PositionZ": 0
+        "PositionZ": 0,
+        "Level": 1,
+        "AttributeTemplateId": 1001,
+        "BasicAttackSkillId": 10010001,
+        "SkillIds": [
+          10010101,
+          10010201,
+          10010301
+        ],
+        "MainType": 1,
+        "UnitSubType": 1
       },
       {
         "PlayerId": "player_2",
@@ -29,7 +39,17 @@
         "HeroId": 1002,
         "Name": "小乔",
         "PositionX": 10,
-        "PositionZ": 0
+        "PositionZ": 0,
+        "Level": 1,
+        "AttributeTemplateId": 1002,
+        "BasicAttackSkillId": 10020001,
+        "SkillIds": [
+          10020101,
+          10020201,
+          10020301
+        ],
+        "MainType": 1,
+        "UnitSubType": 1
       },
       {
         "PlayerId": "player_3",
@@ -37,7 +57,17 @@
         "HeroId": 1003,
         "Name": "赵云",
         "PositionX": -10,
-        "PositionZ": 0
+        "PositionZ": 0,
+        "Level": 1,
+        "AttributeTemplateId": 1003,
+        "BasicAttackSkillId": 10030001,
+        "SkillIds": [
+          10030101,
+          10030201,
+          10030301
+        ],
+        "MainType": 1,
+        "UnitSubType": 1
       },
       {
         "PlayerId": "ai_1",
@@ -47,7 +77,17 @@
         "PositionX": 0,
         "PositionZ": 50,
         "BrainId": 100,
-        "EnableBrainOnSpawn": false
+        "EnableBrainOnSpawn": false,
+        "Level": 1,
+        "AttributeTemplateId": 1001,
+        "BasicAttackSkillId": 10010001,
+        "SkillIds": [
+          10010101,
+          10010201,
+          10010301
+        ],
+        "MainType": 1,
+        "UnitSubType": 1
       },
       {
         "PlayerId": "ai_2",
@@ -57,7 +97,17 @@
         "PositionX": 10,
         "PositionZ": 50,
         "BrainId": 100,
-        "EnableBrainOnSpawn": false
+        "EnableBrainOnSpawn": false,
+        "Level": 1,
+        "AttributeTemplateId": 1002,
+        "BasicAttackSkillId": 10020001,
+        "SkillIds": [
+          10020101,
+          10020201,
+          10020301
+        ],
+        "MainType": 1,
+        "UnitSubType": 1
       },
       {
         "PlayerId": "ai_3",
@@ -67,7 +117,17 @@
         "PositionX": -10,
         "PositionZ": 50,
         "BrainId": 100,
-        "EnableBrainOnSpawn": false
+        "EnableBrainOnSpawn": false,
+        "Level": 1,
+        "AttributeTemplateId": 1003,
+        "BasicAttackSkillId": 10030001,
+        "SkillIds": [
+          10030101,
+          10030201,
+          10030301
+        ],
+        "MainType": 1,
+        "UnitSubType": 1
       }
     ],
     "RunMode": "Normal",

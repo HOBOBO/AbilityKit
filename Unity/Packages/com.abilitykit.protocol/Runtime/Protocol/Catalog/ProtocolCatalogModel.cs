@@ -88,6 +88,29 @@ namespace AbilityKit.Protocol.Catalog
             int maximumPayloadBytes = 1048576,
             double captureSampleRate = 1d,
             IReadOnlyList<string>? sensitiveFields = null)
+            : this(id, opCode, direction, kind, payloadType, codec, reliability, responseId, minimumSchemaVersion,
+                maximumSchemaVersion, maximumPayloadBytes, captureSampleRate, sensitiveFields, null)
+        {
+        }
+
+        /// <summary>
+        /// 构建消息定义，并可携带仅供展示的名称；不改变消息键或线上格式。
+        /// </summary>
+        public ProtocolMessageDefinition(
+            string id,
+            uint opCode,
+            ProtocolDirection direction,
+            ProtocolPacketKind kind,
+            string payloadType,
+            string codec,
+            ProtocolReliability reliability,
+            string? responseId,
+            int minimumSchemaVersion,
+            int maximumSchemaVersion,
+            int maximumPayloadBytes,
+            double captureSampleRate,
+            IReadOnlyList<string>? sensitiveFields,
+            string? displayName)
         {
             Id = id ?? string.Empty;
             OpCode = opCode;
@@ -102,9 +125,14 @@ namespace AbilityKit.Protocol.Catalog
             MaximumPayloadBytes = maximumPayloadBytes;
             CaptureSampleRate = captureSampleRate;
             SensitiveFields = sensitiveFields ?? Array.Empty<string>();
+            DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
         }
 
         public string Id { get; }
+        /// <summary>
+        /// 可选的可读名称；未配置时为 null，不参与匹配或版本协商。
+        /// </summary>
+        public string? DisplayName { get; }
         public uint OpCode { get; }
         public ProtocolDirection Direction { get; }
         public ProtocolPacketKind Kind { get; }

@@ -97,6 +97,8 @@ Sphere/Capsule 半径及 OBB 半尺寸使用缩放最大绝对分量保守处理
 
 按最坏查询覆盖范围和候选密度配置 Grid，用代表性数据对照 Naive。负 Z 的 Cell Key 符号扩展还可能导致键冲突，坐标范围、密度和性能预算须独立验证。
 
+`GridBroadphase.Query` 在首次访问顺序下去重，最多写入 `min(maxResults, results.Length)` 条候选，容量不足时返回该顺序的前缀。碰撞体跨格迁移时可复用有上限的空格桶缓存；格子覆盖范围未变化时不改写桶。密集重叠仍可能让 Grid 访问大量候选，不应只按碰撞体总数选用后端。
+
 ### 可选完整形状捕获
 
 内置 Naive/Grid 实现 `ICollisionShapeSnapshotSource`。在世界线程且无并发修改时，

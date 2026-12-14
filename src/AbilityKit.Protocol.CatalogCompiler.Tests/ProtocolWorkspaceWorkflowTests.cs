@@ -46,6 +46,7 @@ public sealed class ProtocolWorkspaceWorkflowTests
 
         Assert.Contains("# yaml-language-server: $schema=../protocol-catalog.schema.json", yaml);
         Assert.Equal("project.test.battle", parsed.CatalogId);
+        Assert.Equal("战斗状态 · 推送", parsed.Messages[0].DisplayName);
         Assert.Equal(0.25d, parsed.Messages[0].CaptureSampleRate);
         Assert.Equal(4096, parsed.Messages[0].MaximumPayloadBytes);
         Assert.Equal("memorypack", parsed.Messages[0].Codec);
@@ -331,7 +332,8 @@ public sealed class ProtocolWorkspaceWorkflowTests
                 1,
                 1,
                 4096,
-                0.25d)
+                0.25d,
+                displayName: "战斗状态 · 推送")
         });
 
     private static WireSchemaIr Schema() => new(

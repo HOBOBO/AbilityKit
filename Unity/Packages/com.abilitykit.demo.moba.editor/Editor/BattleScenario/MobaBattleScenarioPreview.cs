@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
+using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Services.EntityConstruction;
 using AbilityKit.Game;
 using AbilityKit.Game.Battle.Moba.Config;
 using AbilityKit.Game.Battle.Testing;
@@ -37,6 +39,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
         {
             BattleScenarioEditorIntegration.CaseDirectories = new[] { FlowsDirectory };
             BattleScenarioEditorIntegration.SearchTerms = GetSearchTerms;
+            BattleScenarioEditorIntegration.SpatialHeroCatalog = GetSpatialHeroes;
+            BattleScenarioEditorIntegration.SpatialAttributeCatalog = GetSpatialAttributes;
+            BattleScenarioEditorIntegration.SpatialHeroSkillSlots = GetSpatialHeroSlots;
             BattleScenarioEditorIntegration.PlaySavedCase = StartPreview;
             BattleScenarioEditorIntegration.OpenSkillPreview = MobaSkillPreviewWindow.OpenCase;
             BattleScenarioEditorIntegration.AlternateSkillPreview = tags => tags.Contains(MobaBattleScenarioCapture.FrameRollbackTag)
@@ -48,6 +53,30 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             var path = SessionState.GetString(PendingKey, "");
             if (path != "") Arm(path);
+        }
+
+        private static IReadOnlyList<BattleScenarioEditorIntegration.HeroChoice> GetSpatialHeroes()
+        {
+            _searchConfig ??= MobaConfigLoader.LoadDefault();
+            return _searchConfig.GetAllCharacters().OrderBy(character => character.Name, StringComparer.CurrentCulture)
+                .Select(character => new BattleScenarioEditorIntegration.HeroChoice(character.Id, character.AttributeTemplateId, character.Name, usesBoundTemplate: true)).ToArray();
+        }
+
+        private static IReadOnlyList<BattleScenarioEditorIntegration.AttributeChoice> GetSpatialAttributes()
+        {
+            _searchConfig ??= MobaConfigLoader.LoadDefault();
+            var owners = _searchConfig.GetAllCharacters().ToLookup(character => character.AttributeTemplateId, character => character.Name);
+            return _searchConfig.GetTable<BattleAttributeTemplateMO>().All().OrderBy(template => template.Id)
+                .Select(template => new BattleScenarioEditorIntegration.AttributeChoice(template.Id, owners.Contains(template.Id)
+                    ? string.Join(" / ", owners[template.Id]) + " · 属性模板" : "独立属性模板")).ToArray();
+        }
+
+        private static IReadOnlyDictionary<int, int> GetSpatialHeroSlots(int heroId)
+        {
+            _searchConfig ??= MobaConfigLoader.LoadDefault();
+            if (!MobaResolvedHeroLoadoutResolver.TryResolve(_searchConfig, heroId, out var resolved, out _) ||
+                !new MobaActorSkillLoadoutInitializer().TryPrepare(in resolved, out var prepared, out _)) return null;
+            return prepared.ActiveSkills.ToDictionary(skill => skill.Slot, skill => skill.SkillId);
         }
 
         private static IActorReplayPreview CreateActorReplayPreview(int modelId)

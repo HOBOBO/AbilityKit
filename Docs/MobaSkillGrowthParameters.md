@@ -4,8 +4,8 @@ MOBA 数值按两个互相独立的等级维度配置：
 
 | 参数表 | 定位键 | 用途 |
 | --- | --- | --- |
-| `moba-skill-level-parameters.xlsx`（`skill_level_tables`） | 技能 ID + 技能 Rank | 技能升级影响的消耗、冷却和技能本身参数 |
-| `hero-level-skill-growth-parameters.xlsx`（`hero_level_skill_growth_parameters`） | 技能 ID + 英雄等级 | 英雄升级影响的伤害、护盾、持续时间、召唤物属性等效果数值 |
+| `J-技能等级参数表.xlsx`（`skill_level_tables`） | 技能 ID + 技能 Rank | 技能升级影响的消耗、冷却和技能本身参数 |
+| `J-英雄等级技能成长参数表.xlsx`（`hero_level_skill_growth_parameters`） | 技能 ID + 英雄等级 | 英雄升级影响的伤害、护盾、持续时间、召唤物属性等效果数值 |
 
 技能施放时，运行时保存本次技能的 `SkillId`、技能 Rank 对应参数快照，以及施法时的 `ChampionLevel`。效果动作可以按需读取其中一个维度，不把 Rank 参数和英雄等级参数混在一张表中。当前实现不规定英雄等级或技能 Rank 的上限；调用方请求的组合必须在相应表中有配置。
 

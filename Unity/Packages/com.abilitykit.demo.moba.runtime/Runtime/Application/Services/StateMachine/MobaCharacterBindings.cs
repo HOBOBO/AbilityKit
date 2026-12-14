@@ -201,7 +201,7 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 (Any != null ? 1 : 0) + (Not != null ? 1 : 0);
             if (kinds != 1 || float.IsNaN(Value) || float.IsInfinity(Value))
                 throw new InvalidOperationException("Invalid character condition expression.");
-            if (Fact != null && Fact != "alive" && Fact != "dead" && Fact != "controlled" && Fact != "casting" &&
+            if (Fact != null && Fact != "alive" && Fact != "dead" && Fact != "controlled" && Fact != "casting" && Fact != "casting.automatic" &&
                 Fact != "basic.attack.cast" && Fact != "active.skill.cast" && Fact != "auxiliary.skill.cast" && Fact != "moving" && Fact != "idle")
                 throw new InvalidOperationException("Unknown character fact: " + Fact);
             if (ParameterId != 0 && (!parameters.TryGetValue(ParameterId, out var parameter) ||

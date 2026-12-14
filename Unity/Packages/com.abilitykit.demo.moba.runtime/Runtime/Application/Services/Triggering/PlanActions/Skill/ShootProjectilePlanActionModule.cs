@@ -435,7 +435,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 return;
             }
 
-            MobaSkillTriggering.Publish(MobaSkillTriggering.Events.BasicAttackLaunched, skillCast);
+            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.BasicAttackLaunched, skillCast);
         }
     }
 }

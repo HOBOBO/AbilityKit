@@ -3,7 +3,6 @@ using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Effect;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Events.Buff;
 
 using AbilityKit.Demo.Moba.Services;
@@ -30,7 +29,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
             if (_eventBus == null) return;
             if (buff == null) return;
 
-            PublishBaseEvent(MobaBuffTriggering.Events.ApplyOrRefresh, buff.Id, sourceActorId, targetActorId, durationSeconds, runtime);
+            PublishEvent(MobaBuffTriggering.Bound.ApplyOrRefresh, buff.Id, 0, null, sourceActorId, targetActorId, durationSeconds, MobaExecutionEndReason.None, runtime);
         }
 
         public void PublishRemove(BuffMO buff, int sourceActorId, int targetActorId, BuffRuntime runtime, MobaExecutionEndReason reason)
@@ -38,26 +37,18 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
             if (_eventBus == null) return;
             if (buff == null) return;
 
-            PublishStageEvent(MobaBuffTriggering.Events.Remove, buff.OnRemoveEffects, MobaBuffTriggering.Stages.Remove, buff.Id, sourceActorId, targetActorId, runtime, reason);
+            PublishEvent(MobaBuffTriggering.Bound.Remove, buff.Id, 0, MobaBuffTriggering.Stages.Remove, sourceActorId, targetActorId, 0f, reason, runtime);
+            PublishPerEffect(buff.OnRemoveEvents, MobaBuffTriggering.Stages.Remove, buff.Id, sourceActorId, targetActorId, runtime, reason);
         }
 
         /// <summary>
         /// 为每个配置效果额外发布带 effectId 后缀的事件，便于触发器按具体效果订阅。
         /// </summary>
-        public void PublishPerEffect(string baseEventId, IReadOnlyList<int> effectIds, string stage, int sourceActorId, int targetActorId, BuffRuntime runtime)
+        public void PublishAddEffects(BuffMO buff, int sourceActorId, int targetActorId, BuffRuntime runtime)
         {
-            if (_eventBus == null) return;
-            if (string.IsNullOrEmpty(baseEventId)) return;
-            if (effectIds == null || effectIds.Count == 0) return;
-
-            for (int i = 0; i < effectIds.Count; i++)
-            {
-                var effectId = effectIds[i];
-                if (effectId <= 0) continue;
-
-                var eventId = MobaBuffTriggering.Events.WithEffect(baseEventId, effectId);
-                PublishEvent(CreateArgs(eventId, runtime != null ? runtime.BuffId : 0, effectId, stage, sourceActorId, targetActorId, 0f, MobaExecutionEndReason.None, runtime));
-            }
+            if (_eventBus == null || buff == null) return;
+            PublishPerEffect(buff.OnAddEvents, MobaBuffTriggering.Stages.Add, runtime != null ? runtime.BuffId : 0,
+                sourceActorId, targetActorId, runtime, MobaExecutionEndReason.None);
         }
 
         public void PublishInterval(BuffMO buff, int sourceActorId, int targetActorId, BuffRuntime runtime)
@@ -65,30 +56,17 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
             if (_eventBus == null) return;
             if (buff == null) return;
 
-            PublishEvent(CreateArgs(MobaBuffTriggering.Events.Interval, runtime != null ? runtime.BuffId : 0, 0, MobaBuffTriggering.Stages.Interval, sourceActorId, targetActorId, 0f, MobaExecutionEndReason.None, runtime));
+            PublishEvent(MobaBuffTriggering.Bound.Interval, runtime != null ? runtime.BuffId : 0, 0, MobaBuffTriggering.Stages.Interval,
+                sourceActorId, targetActorId, 0f, MobaExecutionEndReason.None, runtime);
         }
 
-        private void PublishBaseEvent(string eventId, int buffId, int sourceActorId, int targetActorId, float durationSeconds, BuffRuntime runtime)
+        private void PublishPerEffect(IReadOnlyList<MobaBuffTriggering.EffectEvent> events, string stage, int buffId,
+            int sourceActorId, int targetActorId, BuffRuntime runtime, MobaExecutionEndReason reason)
         {
-            PublishEvent(CreateArgs(eventId, buffId, 0, null, sourceActorId, targetActorId, durationSeconds, MobaExecutionEndReason.None, runtime));
-        }
-
-        private void PublishStageEvent(string baseEventId, IReadOnlyList<int> effectIds, string stage, int buffId, int sourceActorId, int targetActorId, BuffRuntime runtime, MobaExecutionEndReason reason)
-        {
-            if (_eventBus == null) return;
-            if (string.IsNullOrEmpty(baseEventId)) return;
-
-            PublishEvent(CreateArgs(baseEventId, buffId, 0, stage, sourceActorId, targetActorId, 0f, reason, runtime));
-
-            if (effectIds == null || effectIds.Count == 0) return;
-
-            for (int i = 0; i < effectIds.Count; i++)
+            for (var index = 0; index < events.Count; index++)
             {
-                var effectId = effectIds[i];
-                if (effectId <= 0) continue;
-
-                var eventId = MobaBuffTriggering.Events.WithEffect(baseEventId, effectId);
-                PublishEvent(CreateArgs(eventId, buffId, effectId, stage, sourceActorId, targetActorId, 0f, reason, runtime));
+                var effectEvent = events[index];
+                PublishEvent(effectEvent.Event, buffId, effectEvent.EffectId, stage, sourceActorId, targetActorId, 0f, reason, runtime);
             }
         }
 
@@ -116,12 +94,12 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
         /// <summary>
         /// 同时发布强类型和 object 事件，兼容不同触发器监听方式。
         /// </summary>
-        private void PublishEvent(BuffEventArgs args)
+        private void PublishEvent(MobaBoundTriggerEvent<BuffEventArgs> triggerEvent, int buffId, int effectId, string stage,
+            int sourceActorId, int targetActorId, float durationSeconds, MobaExecutionEndReason reason, BuffRuntime runtime)
         {
-            var eid = AbilityKit.Demo.Moba.Services.TriggeringIdUtil.GetEventEid(args.EventId);
-            var key = new EventKey<BuffEventArgs>(eid);
-            _eventBus.Publish(key, in args);
-            var objectKey = new EventKey<object>(eid);
+            var args = CreateArgs(triggerEvent.Name, buffId, effectId, stage, sourceActorId, targetActorId, durationSeconds, reason, runtime);
+            _eventBus.Publish(triggerEvent.Key, in args);
+            var objectKey = triggerEvent.ObjectKey;
             if (_eventBus.HasSubscribers(objectKey))
             {
                 object boxed = args;

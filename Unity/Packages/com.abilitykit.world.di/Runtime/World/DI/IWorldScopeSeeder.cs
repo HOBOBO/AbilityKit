@@ -3,19 +3,19 @@ using System;
 namespace AbilityKit.Ability.World.DI
 {
     /// <summary>
-    /// 在创建 scope 时把外部构造的实例「播种」进该 scope 的协作接口。
-    ///
-    /// - 播种用于注入<b>跨阶段输入</b>（如 per-battle 的 bootstrapper / gateway 工厂），
-    ///   解决「容器在构造期一次建好、但 per-scope 数据此时尚不存在」的矛盾。
-    /// - 播种实例的生命周期归<b>调用方</b>：<c>scope.Dispose()</c> 不会连带释放它。
-    /// - 播种会覆盖容器内同类型的 scoped 工厂（解析时播种实例优先命中）。
+    /// 在创建作用域时注入外部实例；实例只参与当前作用域解析，不改写根容器的注册。
+    /// 同类型的播种实例优先于容器注册，且仍由调用方负责其生命周期。
     /// </summary>
     public interface IWorldScopeSeeder
     {
-        /// <summary>把 <paramref name="instance"/> 播种为服务类型 <paramref name="serviceType"/> 的解析结果。</summary>
+        /// <summary>
+        /// 按指定类型播种非空且兼容的实例；覆盖同键的旧播种值，返回播种器以继续配置。
+        /// </summary>
         IWorldScopeSeeder Seed(Type serviceType, object instance);
 
-        /// <summary>把 <paramref name="instance"/> 播种为服务类型 <typeparamref name="TService"/> 的解析结果。</summary>
+        /// <summary>
+        /// 以泛型参数作为播种键，而不是使用实例的运行时类型。
+        /// </summary>
         IWorldScopeSeeder Seed<TService>(TService instance);
     }
 }

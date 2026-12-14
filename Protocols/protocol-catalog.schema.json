@@ -60,6 +60,11 @@
           "type": "string",
           "minLength": 1
         },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional human-readable editor label. Does not affect protocol identity or compatibility."
+        },
         "opCode": {
           "type": "integer",
           "minimum": 1,

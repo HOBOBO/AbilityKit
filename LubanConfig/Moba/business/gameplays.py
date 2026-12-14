@@ -6,12 +6,19 @@ from relations import ReferenceSpec
 class Rule:
     def nested_relations(self):
         return [ReferenceSpec("battle_start", "Players[].HeroId", "characters", required=True),
-                ReferenceSpec("battle_start", "Players[].BrainId", "brains")]
+                ReferenceSpec("battle_start", "Players[].BrainId", "brains"),
+                ReferenceSpec("battle_start", "Players[].AttributeTemplateId", "attribute_templates", required=True),
+                ReferenceSpec("battle_start", "Players[].BasicAttackSkillId", "skills", required=True),
+                ReferenceSpec("battle_start", "Players[].SkillIds", "skills", required=True)]
 
     def references(self):
         return ({"gameplays": {"MapId": "battle_maps", "TriggerIds": "triggers"}}, set())
 
     def validate(self, context):
+        for startup in context.tables["battle_start"]:
+            for player in startup["Players"]:
+                if player["Level"] <= 0 or not player["SkillIds"]:
+                    raise ValueError(f"battle_start/{startup['RowId']}/{player['PlayerId']}: positive Level and non-empty SkillIds are required")
         gameplays = context.tables.get("gameplays") or []
         if not gameplays:
             raise ValueError("gameplays: table is empty")

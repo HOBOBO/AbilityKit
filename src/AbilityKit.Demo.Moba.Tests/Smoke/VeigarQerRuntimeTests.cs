@@ -232,9 +232,13 @@ public sealed class VeigarQerRuntimeTests
     {
         using var battle = new Battle();
         var crossings = new List<AreaEventArgs>();
-        using var subscription = battle.Services.Resolve<IEventBus>().Subscribe(
-            new EventKey<AreaEventArgs>(TriggeringIdUtil.GetEventEid("area.cross")),
+        var untypedCrossings = new List<object>();
+        var bus = battle.Services.Resolve<IEventBus>();
+        var legacyEventId = TriggeringIdUtil.GetEventEid("area.cross");
+        using var subscription = bus.Subscribe(
+            new EventKey<AreaEventArgs>(legacyEventId),
             payload => crossings.Add(payload));
+        using var untyped = bus.Subscribe(new EventKey<object>(legacyEventId), payload => untypedCrossings.Add(payload));
         var target = battle.Spawn("target", 1001, 2, inward ? 105 : 100, 106);
         battle.Setup.Tick(2);
         battle.Cast(3, new Vec3(100, 0, 106), Vec3.Forward, 0);
@@ -248,6 +252,8 @@ public sealed class VeigarQerRuntimeTests
         Assert.Equal(1, battle.Count(MobaExecutionKind.BuffApply, 32040401));
         Assert.Equal(1, battle.Count(MobaExecutionKind.EffectExecution, 30040413));
         var crossing = Assert.Single(crossings.Where(c => c.TargetActorId == target));
+        Assert.Equal("area.cross", crossing.EventId);
+        Assert.Same(crossing, Assert.Single(untypedCrossings.OfType<AreaEventArgs>().Where(c => c.TargetActorId == target)));
         Assert.Equal(inward ? -1 : 1, crossing.CrossingDirection);
         var accessor = new SkillPipelineContextObjectPayloadAccessor(null!);
         object boxed = crossing;

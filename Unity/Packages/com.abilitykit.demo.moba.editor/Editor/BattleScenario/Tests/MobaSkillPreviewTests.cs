@@ -10,17 +10,23 @@ using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.EnvironmentModel;
+using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Motion;
 using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.View.Config;
 using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Triggering.Runtime.Plan;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using NUnit.Framework;
 using Newtonsoft.Json.Linq;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using AssetDatabase = UnityEditor.AssetDatabase;
+using CharacterActionData = AbilityKit.Demo.Moba.Share.CharacterActionData;
 using PredictionInput = AbilityKit.Demo.Moba.Editor.BattleScenario.MobaBattleScenarioCapture.PredictionInput;
 using RollbackPhase = AbilityKit.Demo.Moba.Editor.BattleScenario.MobaBattleScenarioCapture.RollbackPhase;
 
@@ -32,6 +38,37 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
     public sealed class MobaSkillPreviewTests
     {
         [Test]
+        public void ProjectileDraftTemplate_PickerReadsPublishedPlansAndPrioritizesShootingRules()
+        {
+            var rules = MobaProjectileDraft.ReadPublishedRules();
+            var published = MobaExplainWorkbenchTools.ReadPublishedTriggerPlans();
+            Assert.That(rules.Select(rule => rule.Id), Is.EquivalentTo(published.Records.Where(record => record.TriggerId > 0)
+                .Select(record => record.TriggerId)));
+            Assert.That(rules.Select(rule => rule.Id).Distinct().Count(), Is.EqualTo(rules.Length));
+            Assert.That(rules.First().HasShot, Is.True);
+            Assert.That(rules.First().Actions, Does.Contain("shoot_projectile"));
+            Assert.That(rules.Any(rule => !rule.HasShot), Is.True);
+            Assert.That(rules.Any(rule => rule.CanEdit && rule.Name != "Trigger"), Is.True);
+            Assert.That(rules.Where(rule => !rule.CanEdit).All(rule => !string.IsNullOrEmpty(rule.PublishedPath)), Is.True);
+        }
+
+        [Test]
+        public void ProjectileDraftTemplate_PickerSummarizesExecutionTreeNotFlatFallback()
+        {
+            var shoot = new ActionCallPlan(TriggeringConstants.ShootProjectileId);
+            var damage = new ActionCallPlan(TriggeringConstants.GetActionId(TriggeringConstants.Actions.GiveDamage));
+            var plan = new TriggerPlan<object>(0, 0, 77, actions: new[] { shoot });
+            var flat = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan);
+            var root = new SequenceTriggerPlanExecutable(new ITriggerPlanExecutable[]
+            {
+                new RepeatTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage), 2)
+            });
+            var tree = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan, root);
+            Assert.That(MobaProjectileDraft.ActionIds(flat), Is.EqualTo(new[] { shoot.Id.Value }));
+            Assert.That(MobaProjectileDraft.ActionIds(tree), Is.EqualTo(new[] { damage.Id.Value }));
+        }
+
+        [Test]
         public void ProjectileDraftTemplate_ProducesOneUnappliedStageAndOppositeCaseAssertions()
         {
             var target = new SkillFlowDef { Id = 8 };
@@ -41,6 +78,8 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(phase.Timeline.Events.Single().EffectId, Is.EqualTo(77));
             Assert.That(phase.Timeline.Events.Single().AtMs, Is.EqualTo(250));
             Assert.Throws<ArgumentException>(() => MobaProjectileDraft.BuildPhase(77, 250, 250));
+            Assert.Throws<ArgumentException>(() => MobaProjectileDraft.BuildPhase(77, 99, 80));
+            Assert.DoesNotThrow(() => MobaProjectileDraft.BuildPhase(77, 100, 0));
             Assert.Throws<ArgumentException>(() => MobaProjectileDraft.BuildCaseDsl(31, "caster", 2, 123, Vector3.right, Vector3.right, true));
 
             var hit = Parse(expectHit: true);
@@ -59,6 +98,46 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void ProjectileDraftTemplate_ExportsOneTrackPointAndFollowsMovedButNotRepeatedTrigger()
+        {
+            const int triggerId = 77;
+            var phase = MobaProjectileDraft.BuildPhase(triggerId, 800, 250);
+            var (source, logic) = MobaSkillFlowTimelineBinding.CreateBoundTimeline(99919002, phase.Timeline);
+            try
+            {
+                phase.MobaLogicTimeline = logic;
+                var sourceAsset = AssetDatabase.LoadAssetAtPath<TextAsset>(source);
+                var timeline = NBC.ActionEditor.Json.Deserialize(typeof(NBC.ActionEditor.Asset), sourceAsset.text) as NBC.ActionEditor.Asset;
+                Assert.That(timeline, Is.Not.Null);
+                timeline.Init();
+                var clip = MobaExplainWorkbenchTools.FindTimelinePoint(timeline, triggerId);
+                Assert.That(clip.StartTime, Is.EqualTo(0.25f));
+                var exported = phase.ToDto().Timeline;
+                Assert.That(MobaProjectileDraft.FindUniqueEffectPoint(exported, triggerId).AtMs, Is.EqualTo(250));
+                clip.StartTime = 0.425f;
+                Assert.That(MobaExplainWorkbenchTools.FindTimelinePoint(timeline, triggerId, 250), Is.Null);
+                Assert.That(MobaExplainWorkbenchTools.FindTimelinePoint(timeline, triggerId), Is.SameAs(clip));
+                var absolute = MobaExplainPublishedContent.Absolute(source);
+                NBC.ActionEditor.LogicJsonExporter.ExportLogicJson(timeline, absolute);
+                exported = MobaSkillFlowTimelineBinding.ReadExport(absolute);
+                Assert.That(MobaProjectileDraft.FindUniqueEffectPoint(exported, triggerId).AtMs, Is.EqualTo(425));
+                var track = timeline.groups.Single().Tracks.Single();
+                track.Clips.Add(new AbilityKit.ActionEditorImpl.ExecuteEffect { effectId = triggerId, StartTime = 0.5f });
+                Assert.That(MobaExplainWorkbenchTools.FindTimelinePoint(timeline, triggerId), Is.Null);
+                NBC.ActionEditor.LogicJsonExporter.ExportLogicJson(timeline, absolute);
+                exported = MobaSkillFlowTimelineBinding.ReadExport(absolute);
+                Assert.That(MobaProjectileDraft.FindUniqueEffectPoint(exported, triggerId), Is.Null);
+                Assert.That(MobaProjectileDraft.FindUniqueEffectPoint(exported, triggerId + 1), Is.Null);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(source);
+                AssetDatabase.DeleteAsset(MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.LogicSuffix));
+                AssetDatabase.DeleteAsset(MobaSkillFlowTimelineBinding.PairedPath(source, MobaSkillFlowTimelineBinding.PresentationSuffix));
+            }
+        }
+
+        [Test]
         public void FlowDraftPreview_ShiftsProjectileInSameScenarioWithoutPublishing()
         {
             const int skillId = 30070201;
@@ -72,7 +151,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 .Select(row => SkillFlowDef.FromDto(row.ToObject<SkillFlowDTO>())).ToArray();
             var cast = drafts.Single(flow => flow.Id == skill.CastFlowId);
             var timeline = cast.Phases.OfType<SkillTimelinePhaseDef>().Single().Timeline;
-            var eventPoint = timeline.Events.Single();
+            var eventPoint = timeline.Events.Single(point => point.EffectId > 0);
             eventPoint.AtMs += 300;
             var snapshot = MobaFlowDraftPreview.Compile(skillId, skill.PreCastFlowId, skill.CastFlowId, drafts);
             eventPoint.AtMs += 100;
@@ -109,6 +188,60 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var row = new SkillFlowDef { Id = flowId };
             Assert.Throws<InvalidDataException>(() => MobaFlowDraftPreview.Compile(1, 0, flowId, Array.Empty<SkillFlowDef>()));
             Assert.Throws<InvalidDataException>(() => MobaFlowDraftPreview.Compile(1, 0, flowId, new[] { row, row }));
+        }
+
+        [TestCase("gragas-e", 30050401, 30050401, false)]
+        [TestCase("jinx-w", 30020201, 30020203, false)]
+        [TestCase("jinx-w-interrupted", 30020201, 30020203, true)]
+        public void TimelinePointTrial_ResamplesOnlyMovedEffect(string caseId, int skillId, int effectId, bool interrupted)
+        {
+            var assets = new ResourcesTextAssetLoader();
+            var published = AbilityKit.Game.Battle.Moba.Config.MobaConfigLoader.LoadDefault();
+            Assert.That(published.TryGetSkill(skillId, out var skill), Is.True);
+            Assert.That(assets.TryLoadText(MobaFlowDraftPreview.FlowPath, out var json), Is.True);
+            var drafts = JArray.Parse(json).Where(row => row.Value<int>("Id") == skill.PreCastFlowId || row.Value<int>("Id") == skill.CastFlowId)
+                .Select(row => SkillFlowDef.FromDto(row.ToObject<SkillFlowDTO>())).ToArray();
+            var phase = drafts.Single(flow => flow.Id == skill.CastFlowId).Phases.OfType<SkillTimelinePhaseDef>().Single();
+            var point = phase.Timeline.Events.Single(item => item.EffectId == effectId);
+            var before = point.AtMs;
+            var baseline = MobaFlowDraftPreview.ReadPublished(skillId, skill.PreCastFlowId, skill.CastFlowId, assets);
+            Assert.That(baseline.Revision, Is.EqualTo(MobaSkillFlowRevision.FromLoaded(published, skillId)));
+            Assert.Throws<InvalidDataException>(() => baseline.CompareTimelinePoint(baseline.Recompile(drafts), skill.CastFlowId, phase.PhaseId, effectId));
+            point.AtMs += 100;
+            var candidate = baseline.Recompile(drafts);
+            Assert.That(baseline.CompareTimelinePoint(candidate, skill.CastFlowId, phase.PhaseId, effectId), Is.EqualTo((before, before + 100)));
+            phase.Timeline.Events.Single(item => item.RequestCastAction).AtMs += 1;
+            Assert.Throws<InvalidDataException>(() => baseline.CompareTimelinePoint(baseline.Recompile(drafts), skill.CastFlowId, phase.PhaseId, effectId));
+
+            var path = BattleScenarioFiles.FindCase(MobaBattleScenarioRunner.DefaultArchivePresetDirectory(), caseId);
+            var tracks = new ScenarioPreviewCache<(MobaBattleScenarioCapture.Result Before, MobaBattleScenarioCapture.Result After)>(1)
+                .GetOrCreate(path, (_, scenario) => (MobaBattleScenarioCapture.Capture(scenario, published, skillId),
+                    MobaBattleScenarioCapture.Capture(scenario, candidate.LoadCandidate(published, assets), skillId)));
+            var beforeRows = Read(tracks.Before);
+            var afterRows = Read(tracks.After);
+            if (interrupted)
+            {
+                Assert.That(beforeRows, Is.Empty);
+                Assert.That(afterRows, Is.Empty);
+                Assert.That(tracks.After.Observations.Events.Any(item => item.ConfigId == skillId &&
+                    item.Payload.TryGetSkillExecution(out var execution) && execution.Stage == BattleDiagnosticSkillExecutionStage.CastInterrupted), Is.True);
+            }
+            else
+            {
+                var first = beforeRows.Single();
+                var matches = MobaSkillPreviewWindow.FindRuleObservations(tracks.After, first, skillId);
+                var match = MobaSkillPreviewEvidence.FindUniqueRerunMatch(first, true, matches);
+                Assert.That(match.HasValue, Is.True);
+                Assert.That(match.Value.Frame, Is.GreaterThan(first.Frame));
+                Assert.That(MobaSkillPreviewEvidence.FindUniqueRerunMatch(first, true, matches.Concat(matches).ToArray()), Is.Null);
+            }
+            Assert.That(assets.TryLoadText(MobaFlowDraftPreview.FlowPath, out var unchanged), Is.True);
+            Assert.That(unchanged, Is.EqualTo(json));
+
+            MobaSkillPreviewEvidence.Row[] Read(MobaBattleScenarioCapture.Result capture) =>
+                MobaSkillPreviewEvidence.Read(skillId, capture.Observations.Events, Array.Empty<(int, MobaPresentationCueSnapshotEntry)>(),
+                    capture.Timeline.Frames.Count - 1).Where(row => row.ObservedRule && row.ConfigId == effectId &&
+                    row.RuleContext.Stage == BattleDiagnosticTriggerAnalysisStage.Plan).ToArray();
         }
 
         [Test]
@@ -727,6 +860,42 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     sample.Actors.Single(actor => actor.Projection.ActorId == rollback.LocalActorId).Projection.PosZ;
             }
             finally { UnityEngine.Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void PreviewFloor_RendersOriginalColorAfterTemporaryMaterialIsLost()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("需要图形设备校验地面的实际渲染颜色。");
+
+            var existingRenderers = Resources.FindObjectsOfTypeAll<MeshRenderer>().ToHashSet();
+            using var stage = new BattlePreviewStage();
+            var floor = Resources.FindObjectsOfTypeAll<MeshRenderer>().Single(renderer =>
+                !existingRenderers.Contains(renderer) && EditorSceneManager.IsPreviewSceneObject(renderer) &&
+                renderer.name == "Skill preview floor");
+            var frames = new List<BattlePresentationFrame>
+            {
+                new(Array.Empty<BattlePresentationFrame.ActorSample>(), Array.Empty<CharacterActionData>(),
+                    Array.Empty<MobaPresentationCueSnapshotEntry>(), Array.Empty<MobaProjectileEventSnapshotEntry>(),
+                    Array.Empty<MobaActorDespawnSnapshotEntry>()),
+            };
+            stage.Load(new PreviewTimeline<BattlePresentationFrame>(30, frames), new Bounds(Vector3.zero, new Vector3(8f, 0f, 8f)));
+
+            var originalColor = ReadFloorColor();
+            Assert.That(originalColor.r, Is.GreaterThan(45), "视口中心应采到蓝灰色地面，不是背景。");
+            Assert.That(originalColor.r, Is.LessThan(originalColor.g));
+            Assert.That(originalColor.g, Is.LessThan(originalColor.b));
+
+            UnityEngine.Object.DestroyImmediate(floor.sharedMaterial);
+            Assert.That(floor.sharedMaterial == null, Is.True);
+            Assert.That(ReadFloorColor(), Is.EqualTo(originalColor), "材质失效后也应恢复为原来的地面颜色。");
+            Assert.That(floor.sharedMaterial.hideFlags.HasFlag(HideFlags.DontUnloadUnusedAsset), Is.True);
+
+            Color32 ReadFloorColor()
+            {
+                var image = stage.RenderStill(new Rect(0, 0, 320, 180));
+                try { return image.GetPixel(image.width / 2, image.height / 2); }
+                finally { UnityEngine.Object.DestroyImmediate(image); }
+            }
         }
 
         [TestCase(false)]

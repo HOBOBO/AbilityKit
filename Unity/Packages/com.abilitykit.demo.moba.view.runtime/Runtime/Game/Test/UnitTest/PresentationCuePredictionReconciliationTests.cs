@@ -1,16 +1,119 @@
 using System.Collections.Generic;
+using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.Host;
+using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Combat.Projectile;
+using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Game.Battle.Vfx;
+using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
+using AbilityKit.Game.Flow.Battle.ViewEvents.Snapshot;
 using AbilityKit.World.ECS;
 using NUnit.Framework;
 using EC = AbilityKit.World.ECS;
+using SnapshotViewSink = AbilityKit.Game.Flow.Battle.ViewEvents.IBattleViewEventSink;
+using WireCueCodec = AbilityKit.Protocol.Moba.StateSync.MobaPresentationCueSnapshotCodec;
+using WireCueEntry = AbilityKit.Protocol.Moba.StateSync.MobaPresentationCueSnapshotEntry;
 
 namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class PresentationCuePredictionReconciliationTests
     {
+        [Test]
+        public void Cue_route_preserves_batch_order_generation_guard_and_disposal()
+        {
+            var context = BattleContext.Rent();
+            try
+            {
+                using var routing = ConfirmedViewSnapshotRuntime.Create(context);
+                var sink = new RecordingCueSink();
+                var isCurrent = true;
+                using var adapter = new BattleSnapshotViewAdapter(routing.Snapshots, sink, () => isCurrent);
+                var snapshot = new WorldStateSnapshot(PresentationCueSnapshotRoute.OpCode, WireCueCodec.Serialize(new[]
+                {
+                    new WireCueEntry { RequestKey = "first", SourceFrame = 19, SnapshotKind = (int)PresentationCueSnapshotKind.ActiveBaseline },
+                    new WireCueEntry { RequestKey = "second", SnapshotKind = (int)PresentationCueSnapshotKind.ActiveBaseline },
+                    new WireCueEntry { SnapshotKind = (int)PresentationCueSnapshotKind.ActiveBaselineEnd },
+                }));
+                var packet = new FramePacket(new WorldId("cue-adapter"), new FrameIndex(27), null, snapshot);
+                routing.Snapshots.Feed(packet);
+
+                Assert.That(sink.Batches, Has.Count.EqualTo(1));
+                var entries = sink.Batches[0];
+                Assert.That(entries, Has.Length.EqualTo(3));
+                Assert.That(entries[0].RequestKey, Is.EqualTo("first"));
+                Assert.That(entries[0].SourceFrame, Is.EqualTo(19));
+                Assert.That(entries[1].RequestKey, Is.EqualTo("second"));
+                Assert.That(entries[2].SnapshotKind, Is.EqualTo(PresentationCueSnapshotKind.ActiveBaselineEnd));
+                routing.Snapshots.Feed(new CueEnvelope(packet.WorldId, snapshot));
+                Assert.That(sink.Batches, Has.Count.EqualTo(2));
+                Assert.That(sink.Frames, Is.EqualTo(new[] { 27, 0 }));
+
+                isCurrent = false;
+                routing.Snapshots.Feed(packet);
+                Assert.That(sink.Batches, Has.Count.EqualTo(2));
+                isCurrent = true;
+                adapter.Dispose();
+                routing.Snapshots.Feed(packet);
+                Assert.That(sink.Batches, Has.Count.EqualTo(2));
+            }
+            finally
+            {
+                BattleContext.Return(context);
+            }
+        }
+
+        [Test]
+        public void Debug_pipeline_formats_one_line_from_the_decoded_cue_batch()
+        {
+            using var pipeline = ConfirmedViewEventPipelineFactory.Create(null, AbilityKit.Game.Flow.BattleViewEventSourceMode.SnapshotOnly, 8);
+            var snapshot = new WorldStateSnapshot(PresentationCueSnapshotRoute.OpCode, WireCueCodec.Serialize(new[]
+            {
+                new WireCueEntry { RequestKey = "debug-cue" },
+            }));
+            pipeline.Snapshots.Feed(new FramePacket(new WorldId("cue-debug"), new FrameIndex(27), null, snapshot));
+
+            Assert.That(pipeline.EventSink.GetRecentLines(), Is.EqualTo(new[] { "PresentationCue: n=1" }));
+        }
+
+        private sealed class CueEnvelope : ISnapshotEnvelope
+        {
+            internal CueEnvelope(WorldId worldId, WorldStateSnapshot snapshot)
+            {
+                WorldId = worldId;
+                Snapshot = snapshot;
+            }
+
+            public WorldId WorldId { get; }
+            public WorldStateSnapshot? Snapshot { get; }
+        }
+
+        private sealed class RecordingCueSink : SnapshotViewSink
+        {
+            internal readonly List<PresentationCueData[]> Batches = new();
+            internal readonly List<int> Frames = new();
+
+            public void ApplyPresentationCues(PresentationCueData[] entries, int snapshotFrame)
+            {
+                Frames.Add(snapshotFrame);
+                Batches.Add(entries);
+            }
+
+            public void OnDamageResult(in DamageResult result) { }
+            public void OnProjectileHit(in ProjectileHitEvent evt) { }
+            public void OnSummonEvent(string eventId, in DemoMobaSummonEventPayload payload) { }
+            public void OnEnterGameSnapshot(ISnapshotEnvelope packet, BattleEnterGameSnapshot res) { }
+            public void OnActorTransformSnapshot(ISnapshotEnvelope packet, ActorTransformData[] entries) { }
+            public void OnProjectileEventSnapshot(ISnapshotEnvelope packet, ProjectileEventData[] entries) { }
+            public void OnAreaEventSnapshot(ISnapshotEnvelope packet, AreaEventData[] entries) { }
+            public void OnDamageEventSnapshot(ISnapshotEnvelope packet, DamageEventData[] entries) { }
+            public bool RefreshPresentationState() => false;
+            public void Tick() { }
+            public void Clear() { }
+        }
+
         [Test]
         public void Rejected_prediction_stops_even_when_authority_entry_uses_started_stage()
         {

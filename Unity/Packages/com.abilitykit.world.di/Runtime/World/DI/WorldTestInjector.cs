@@ -55,6 +55,9 @@ namespace AbilityKit.Ability.World.DI
             return new Builder<T>(instance);
         }
 
+        /// <summary>
+        /// 为已有测试对象收集依赖并延迟执行成员注入，不拥有实例生命周期。
+        /// </summary>
         public sealed class Builder<T> where T : class
         {
             private readonly T _instance;
@@ -65,14 +68,18 @@ namespace AbilityKit.Ability.World.DI
                 _instance = instance;
             }
 
-            /// <summary>登记依赖，服务类型显式指定。</summary>
+            /// <summary>
+            /// 以泛型参数作为依赖键，覆盖此前登记的同类型值。
+            /// </summary>
             public Builder<T> With<TService>(TService dependency)
             {
                 _deps[typeof(TService)] = dependency;
                 return this;
             }
 
-            /// <summary>登记依赖，服务类型由实例的运行时类型推断（适合具体类作为服务类型登记）。</summary>
+            /// <summary>
+            /// 以非空实例的运行时类型登记依赖；如需使用接口作为键，应显式指定类型。
+            /// </summary>
             public Builder<T> With(object dependency)
             {
                 if (dependency == null) throw new ArgumentNullException(nameof(dependency));
@@ -80,7 +87,9 @@ namespace AbilityKit.Ability.World.DI
                 return this;
             }
 
-            /// <summary>登记依赖，显式给出服务类型键。</summary>
+            /// <summary>
+            /// 以非空的指定类型登记依赖，覆盖同键旧值；不在登记时校验赋值类型。
+            /// </summary>
             public Builder<T> With(Type serviceType, object dependency)
             {
                 if (serviceType == null) throw new ArgumentNullException(nameof(serviceType));
@@ -88,13 +97,18 @@ namespace AbilityKit.Ability.World.DI
                 return this;
             }
 
-            /// <summary>执行注入并返回目标实例。</summary>
+            /// <summary>
+            /// 使用已登记依赖注入原实例并返回它；失败时不撤销已经赋值的成员。
+            /// </summary>
             public T Build()
             {
                 return Inject(_instance, new DictionaryResolver(_deps));
             }
         }
 
+        /// <summary>
+        /// 按精确类型在测试依赖字典中取值，不创建或初始化实例。
+        /// </summary>
         private sealed class DictionaryResolver : IWorldResolver
         {
             private readonly IReadOnlyDictionary<Type, object> _map;

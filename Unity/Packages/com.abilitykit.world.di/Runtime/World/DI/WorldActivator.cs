@@ -7,8 +7,14 @@ using AbilityKit.Ability.World.Services.Attributes;
 
 namespace AbilityKit.Ability.World.DI
 {
+    /// <summary>
+    /// 缓存反射装配计划，在解析时构造服务并注入带标记的成员。
+    /// </summary>
     internal static class WorldActivator
     {
+        /// <summary>
+        /// 保存公开构造函数、参数解析类型及失败诊断所用签名。
+        /// </summary>
         private sealed class CtorPlan
         {
             public ConstructorInfo Ctor;
@@ -16,6 +22,9 @@ namespace AbilityKit.Ability.World.DI
             public string Signature;
         }
 
+        /// <summary>
+        /// 保存实例成员的反射入口、解析键及失败条件。
+        /// </summary>
         private sealed class InjectMemberPlan
         {
             public FieldInfo Field;
@@ -25,6 +34,9 @@ namespace AbilityKit.Ability.World.DI
             public string MemberName;
         }
 
+        /// <summary>
+        /// 缓存同一实现类型的构造函数和成员注入计划，不缓存依赖实例。
+        /// </summary>
         private sealed class TypePlan
         {
             public Type ImplType;
@@ -34,6 +46,10 @@ namespace AbilityKit.Ability.World.DI
 
         private static readonly ConcurrentDictionary<Type, TypePlan> s_planCache = new ConcurrentDictionary<Type, TypePlan>();
 
+        /// <summary>
+        /// 使用可解析参数最多的公开构造函数创建实例，再注入成员。
+        /// 参数数量相同的候选不保证优先级；检查候选也会尝试解析依赖，没有可用构造函数时抛出异常。
+        /// </summary>
         public static object Create(Type implType, IWorldResolver resolver)
         {
             if (implType == null) throw new ArgumentNullException(nameof(implType));
@@ -187,7 +203,9 @@ namespace AbilityKit.Ability.World.DI
                 });
             }
 
-            // 优先尝试更具体的构造函数（参数更多）。
+            /*
+             * 参数较多的构造函数先尝试；相同参数数量的候选不指定顺序。
+             */
             plans.Sort((a, b) => b.ParamTypes.Length.CompareTo(a.ParamTypes.Length));
 
             return new TypePlan

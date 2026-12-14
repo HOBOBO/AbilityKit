@@ -30,6 +30,8 @@ using AbilityKit.Trace;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Runtime;
+using AbilityKit.Triggering.Runtime.Plan;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -488,6 +490,117 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
         battle.Setup.Tick(60);
         Assert.Single(seen, entry => entry.TemplateId == blastTemplate && entry.EventId == "area.spawn");
         Assert.True(battle.Setup.GetActorHp(target) < initialHp);
+    }
+
+    [Theory]
+    [InlineData(false, 4.0f, false, false)]
+    [InlineData(true, 3.5f, true, false)]
+    [InlineData(true, 2.5f, true, true)]
+    public void Jhin_trap_arming_override_does_not_extend_the_blast_query(
+        bool overrideRadius, float distance, bool expectArming, bool expectDamage)
+    {
+        const int trapTemplate = 42010301;
+        const int fuseTemplate = 42010302;
+        const int blastTemplate = 42010303;
+        using var battle = new Battle(3001, "jhin-e-radius-sources", enableRollback: false);
+        if (overrideRadius)
+            OverrideSingleActionConstant(battle.World.Services.Resolve<TriggerPlanJsonDatabase>(),
+                30010312, "radius", originalValue: 3, revisedValue: 4);
+
+        var target = battle.Spawn("entrant", 2, 106, 108);
+        battle.Setup.Tick(2);
+        battle.Cast(3, new Vec3(100, 0, 108));
+        for (var tick = 0; tick < 90 && battle.Areas(trapTemplate).Count == 0; tick++)
+            battle.Setup.Tick(1);
+        var trap = Assert.Single(battle.Areas(trapTemplate));
+        Assert.Equal(overrideRadius ? 4f : 3f, trap.Radius);
+        battle.Setup.Tick(20);
+        var initialHp = battle.Setup.GetActorHp(target);
+        var seen = new List<AreaEventArgs>();
+        using var listener = battle.ObserveAreas(seen);
+        battle.Setup.MoveScenarioActor(target, new MobaAcceptanceVector3Expectation
+        {
+            x = trap.Center.X + distance,
+            y = battle.Setup.GetActorPosition(target).Y,
+            z = trap.Center.Z
+        });
+        battle.Setup.Tick(8);
+
+        if (!expectArming)
+        {
+            Assert.DoesNotContain(seen, entry => entry.AreaId == trap.AreaId && entry.EventId == "area.enter");
+            Assert.Equal(trap.AreaId, Assert.Single(battle.Areas(trapTemplate)).AreaId);
+            battle.Setup.Tick(60);
+            Assert.DoesNotContain(seen, entry => entry.TemplateId is fuseTemplate or blastTemplate);
+            Assert.Equal(initialHp, battle.Setup.GetActorHp(target));
+            return;
+        }
+
+        Assert.Single(seen, entry => entry.AreaId == trap.AreaId && entry.EventId == "area.enter" && entry.TargetActorId == target);
+        Assert.Empty(battle.Areas(trapTemplate));
+        Assert.Single(battle.Areas(fuseTemplate));
+        Assert.Equal(initialHp, battle.Setup.GetActorHp(target));
+        battle.Setup.Tick(60);
+        Assert.Single(seen, entry => entry.TemplateId == blastTemplate && entry.EventId == "area.spawn");
+        if (expectDamage)
+            Assert.True(battle.Setup.GetActorHp(target) < initialHp);
+        else
+            Assert.Equal(initialHp, battle.Setup.GetActorHp(target));
+    }
+
+    [Theory]
+    [InlineData(false, 32070201)]
+    [InlineData(true, 32070401)]
+    public void Lux_projectile_spawn_uses_the_rule_template_argument(bool overrideTemplate, int expectedTemplate)
+    {
+        using var battle = new Battle(3007, "lux-q-projectile-source", enableRollback: false);
+        if (overrideTemplate)
+            OverrideSingleActionConstant(battle.World.Services.Resolve<TriggerPlanJsonDatabase>(),
+                30070201, "projectile_id", originalValue: 32070201, revisedValue: expectedTemplate);
+
+        var spawns = new List<ProjectileSpawnEvent>();
+        using var observer = battle.ObserveProjectileSpawns(spawns.Add);
+        battle.Cast(1, new Vec3(100, 0, 108));
+        for (var tick = 0; tick < 90 && spawns.Count == 0; tick++)
+            battle.Setup.Tick(1);
+        var spawn = Assert.Single(spawns);
+        Assert.Equal(battle.Caster, spawn.OwnerId);
+        Assert.Equal(expectedTemplate, spawn.TemplateId);
+    }
+
+    private static void OverrideSingleActionConstant(
+        TriggerPlanJsonDatabase plans, int triggerId, string argumentName, double originalValue, double revisedValue)
+    {
+        Assert.True(plans.TryGetRecordByTriggerId(triggerId, out var record));
+        var original = record.Plan;
+        Assert.False(original.HasPredicate);
+        var action = Assert.Single(original.Actions);
+        Assert.NotNull(action.Args);
+        Assert.True(action.Args.TryGetValue(argumentName, out var originalArgument));
+        Assert.Equal(ENumericValueRefKind.Const, originalArgument.Ref.Kind);
+        Assert.Equal(originalValue, originalArgument.Ref.ConstValue);
+        var args = new Dictionary<string, ActionArgValue>(action.Args, action.Args.Comparer)
+        {
+            [argumentName] = ActionArgValue.Of(NumericValueRef.Const(revisedValue), argumentName)
+        };
+        var revisedAction = new ActionCallPlan(action.Id, action.Arity, action.Arg0, action.Arg1, args,
+            action.ScheduleMode, action.ScheduleParam, action.MaxExecutions, action.CanBeInterrupted,
+            action.ExecutionPolicy, action.RetryMaxRetries, action.RetryDelayMs, action.Cue);
+        var revised = new TriggerPlan<object>(original.Phase, original.Priority, original.TriggerId,
+            new[] { revisedAction }, original.InterruptPriority, original.Cue, original.Schedule, original.ExecutionControl);
+        ITriggerPlanExecutable? revisedRoot = null;
+        if (record.ExecutionRoot != null)
+        {
+            var root = Assert.IsType<SequenceTriggerPlanExecutable>(record.ExecutionRoot);
+            var leaf = Assert.IsType<ActionCallTriggerPlanExecutable>(Assert.Single(root.Children));
+            Assert.Equal(action.Id, leaf.Action.Id);
+            revisedRoot = new SequenceTriggerPlanExecutable(new ITriggerPlanExecutable[]
+            {
+                new ActionCallTriggerPlanExecutable(revisedAction, originalActionIndex: 0, weight: leaf.Weight)
+            }, weight: root.Weight);
+        }
+        plans.AddRecord(new TriggerPlanJsonDatabase.Record(record.TriggerId, record.EventName, record.EventId,
+            record.Scope, revised, revisedRoot));
     }
 
     [Fact]

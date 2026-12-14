@@ -13,6 +13,26 @@ namespace AbilityKit.BattleScenario.Editor
     /// </summary>
     public static class BattleScenarioEditorIntegration
     {
+        internal readonly struct HeroChoice
+        {
+            internal readonly int Id, Attributes;
+            internal readonly string Name;
+            internal readonly bool UsesBoundTemplate;
+            internal HeroChoice(int id, int attributes, string name, bool usesBoundTemplate = false) =>
+                (Id, Attributes, Name, UsesBoundTemplate) = (id, attributes, name, usesBoundTemplate);
+        }
+
+        internal static Func<IReadOnlyList<HeroChoice>>? SpatialHeroCatalog { get; set; }
+        internal static Func<IReadOnlyList<AttributeChoice>>? SpatialAttributeCatalog { get; set; }
+        internal static Func<int, IReadOnlyDictionary<int, int>?>? SpatialHeroSkillSlots { get; set; }
+
+        internal readonly struct AttributeChoice
+        {
+            internal readonly int Id;
+            internal readonly string Name;
+            internal AttributeChoice(int id, string name) => (Id, Name) = (id, name);
+        }
+
         /// <summary>
         /// 需要递归索引的项目用例目录，允许位于 Unity Assets 之外。
         /// </summary>

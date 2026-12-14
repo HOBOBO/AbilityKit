@@ -31,7 +31,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "游客登录 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "guest-login.response",
@@ -46,7 +47,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "游客登录 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "account-login.request",
@@ -61,7 +63,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        new[] { "accessToken" }
+                        new[] { "accessToken" },
+                        "账号登录 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "account-login.response",
@@ -76,7 +79,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        new[] { "sessionToken", "refreshToken" }
+                        new[] { "sessionToken", "refreshToken" },
+                        "账号登录 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "renew-session.request",
@@ -91,7 +95,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "续签会话 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "renew-session.response",
@@ -106,7 +111,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "续签会话 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "create-room.request",
@@ -121,7 +127,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         16384,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "创建房间 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "create-room.response",
@@ -136,7 +143,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "创建房间 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "join-room.request",
@@ -151,7 +159,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         16384,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "加入房间 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "join-room.response",
@@ -166,7 +175,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "加入房间 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "restore-room.request",
@@ -181,7 +191,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         16384,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "恢复房间会话 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "restore-room.response",
@@ -196,7 +207,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "恢复房间会话 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "list-rooms.request",
@@ -211,7 +223,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         8192,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "获取房间列表 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "list-rooms.response",
@@ -226,7 +239,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         1d,
-                        null
+                        null,
+                        "获取房间列表 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "set-ready.request",
@@ -241,7 +255,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "设置准备状态 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "set-ready.response",
@@ -256,7 +271,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "设置准备状态 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "pick-hero.request",
@@ -271,7 +287,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "选择英雄 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "pick-hero.response",
@@ -286,7 +303,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "选择英雄 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "start-battle.request",
@@ -301,7 +319,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "开始战斗 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "start-battle.response",
@@ -316,7 +335,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "开始战斗 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "submit-battle-input.request",
@@ -331,7 +351,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         0.1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "提交战斗输入 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "submit-battle-input.response",
@@ -346,7 +367,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         16384,
                         0.1d,
-                        null
+                        null,
+                        "提交战斗输入 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "subscribe-state-sync.request",
@@ -361,7 +383,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "订阅状态同步 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "subscribe-state-sync.response",
@@ -376,7 +399,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "订阅状态同步 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "request-full-state-sync.request",
@@ -391,7 +415,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "请求全量状态同步 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "subscribe-fixed-baseline-state-sync.request",
@@ -406,7 +431,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "订阅固定基线状态同步 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "subscribe-fixed-baseline-state-sync.response",
@@ -421,7 +447,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "订阅固定基线状态同步 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "request-full-state-sync.response",
@@ -436,7 +463,40 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "请求全量状态同步 · 响应"
+                    ),
+                    new ProtocolMessageDefinition(
+                        "subscribe-state-sync-movement-proof.request",
+                        126u,
+                        ProtocolDirection.ClientToServer,
+                        ProtocolPacketKind.Request,
+                        "AbilityKit.Protocol.Room.WireSubscribeScopedStateSyncReq",
+                        "memorypack",
+                        ProtocolReliability.Reliable,
+                        "subscribe-state-sync-movement-proof.response",
+                        1,
+                        1,
+                        1048576,
+                        1d,
+                        new[] { "sessionToken" },
+                        "订阅状态同步（含移动证明） · 请求"
+                    ),
+                    new ProtocolMessageDefinition(
+                        "subscribe-state-sync-movement-proof.response",
+                        126u,
+                        ProtocolDirection.ServerToClient,
+                        ProtocolPacketKind.Response,
+                        "AbilityKit.Protocol.Room.WireSubscribeStateSyncRes",
+                        "memorypack",
+                        ProtocolReliability.Reliable,
+                        null,
+                        1,
+                        1,
+                        1048576,
+                        1d,
+                        null,
+                        "订阅状态同步（含移动证明） · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "state-sync-metrics.request",
@@ -451,7 +511,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "查询状态同步指标 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "state-sync-metrics.response",
@@ -466,7 +527,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         65536,
                         1d,
-                        null
+                        null,
+                        "查询状态同步指标 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "begin-loading.request",
@@ -481,7 +543,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "开始加载 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "begin-loading.response",
@@ -496,7 +559,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "开始加载 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "report-assets-loaded.request",
@@ -511,7 +575,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "上报资源加载完成 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "report-assets-loaded.response",
@@ -526,7 +591,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "上报资源加载完成 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "report-loading-progress.request",
@@ -541,7 +607,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "上报加载进度 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "report-loading-progress.response",
@@ -556,7 +623,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         0.25d,
-                        null
+                        null,
+                        "上报加载进度 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "cancel-loading.request",
@@ -571,7 +639,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "取消加载 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "cancel-loading.response",
@@ -586,7 +655,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "取消加载 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "leave-room.request",
@@ -601,7 +671,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "离开房间 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "leave-room.response",
@@ -616,7 +687,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         262144,
                         1d,
-                        null
+                        null,
+                        "离开房间 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "get-snapshot.request",
@@ -631,7 +703,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "获取房间快照 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "get-snapshot.response",
@@ -646,7 +719,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         1d,
-                        null
+                        null,
+                        "获取房间快照 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "ack-reliable-events.request",
@@ -661,7 +735,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "确认可靠事件 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "ack-reliable-events.response",
@@ -676,7 +751,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "确认可靠事件 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "state-sync-snapshot.push",
@@ -691,7 +767,8 @@ namespace AbilityKit.Protocol.Generated
                         8,
                         4194304,
                         0.05d,
-                        null
+                        null,
+                        "状态同步全量快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "state-sync-delta.push",
@@ -706,7 +783,8 @@ namespace AbilityKit.Protocol.Generated
                         8,
                         4194304,
                         0.05d,
-                        null
+                        null,
+                        "状态同步增量快照 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "room-state-changed.push",
@@ -721,7 +799,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         524288,
                         1d,
-                        null
+                        null,
+                        "房间状态变更 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "reliable-battle-events.push",
@@ -736,7 +815,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         0.25d,
-                        null
+                        null,
+                        "可靠战斗事件 · 推送"
                     ),
                     new ProtocolMessageDefinition(
                         "submit-frame-input.request",
@@ -751,7 +831,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "经房间网关提交帧输入 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "submit-frame-input.response",
@@ -766,7 +847,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "经房间网关提交帧输入 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "subscribe-frame-sync.request",
@@ -781,7 +863,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        new[] { "sessionToken" }
+                        new[] { "sessionToken" },
+                        "订阅帧同步 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "subscribe-frame-sync.response",
@@ -796,7 +879,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         4096,
                         1d,
-                        null
+                        null,
+                        "订阅帧同步 · 响应"
                     ),
                     new ProtocolMessageDefinition(
                         "frame-sync-frame.push",
@@ -811,7 +895,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         65536,
                         1d,
-                        null
+                        null,
+                        "帧同步权威输入帧 · 推送"
                     ),
                 }),
             new ProtocolCatalogDefinition(
@@ -835,7 +920,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "交换协议目录声明 · 请求"
                     ),
                     new ProtocolMessageDefinition(
                         "catalog-advertisement.response",
@@ -850,7 +936,8 @@ namespace AbilityKit.Protocol.Generated
                         1,
                         1048576,
                         1d,
-                        null
+                        null,
+                        "交换协议目录声明 · 响应"
                     ),
                 }),
         };

@@ -7,9 +7,8 @@
   "ConsistencyRuns": 2,
   "SmokeCasePaths": [
     "tools/et-battle-smoke.case.damage.json",
-    "tools/et-battle-smoke.case.self-bleed-trace.json"
+    "tools/et-battle-smoke.case.projectile.json"
   ],
   "NoBuild": false,
-  "SkipConfigValidation": false,
-  "KeepOutput": false
+  "SkipConfigValidation": false
 }

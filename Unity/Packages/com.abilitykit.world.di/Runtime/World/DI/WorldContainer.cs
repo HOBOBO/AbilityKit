@@ -75,7 +75,8 @@ namespace AbilityKit.Ability.World.DI
         }
 
         /// <summary>
-        /// 创建作用域并同步配置外部播种实例；作用域和播种实例均由调用方负责释放。
+        /// 创建作用域并同步配置外部播种实例；回调失败则传播异常，不返回作用域。
+        /// 成功返回后由调用方释放作用域；无论配置是否成功，都不接管播种实例。
         /// </summary>
         public WorldScope CreateScope(Action<IWorldScopeSeeder> configure)
         {
@@ -88,6 +89,9 @@ namespace AbilityKit.Ability.World.DI
             return scope;
         }
 
+        /// <summary>
+        /// 创建作用域时将外部实例写入该作用域的专用索引。
+        /// </summary>
         private sealed class ScopeSeeder : IWorldScopeSeeder
         {
             private readonly WorldScope _scope;
@@ -264,13 +268,7 @@ namespace AbilityKit.Ability.World.DI
                     case WorldLifetime.Singleton:
                         return Resolve(serviceType);
                     case WorldLifetime.Scoped:
-                        return scope.GetOrCreate(serviceType, () =>
-                        {
-                            var created = descriptor.Factory(scope);
-                            if (descriptor.Ownership == WorldServiceOwnership.Container)
-                                scope.EnsureInitialized(created);
-                            return created;
-                        }, descriptor.Ownership == WorldServiceOwnership.Container);
+                        return scope.GetOrCreate(serviceType, descriptor);
                     case WorldLifetime.Transient:
                         var created = descriptor.Factory(scope);
                         if (descriptor.Ownership == WorldServiceOwnership.Container)
@@ -316,6 +314,9 @@ namespace AbilityKit.Ability.World.DI
             }
         }
 
+        /// <summary>
+        /// 记录正在创建的根服务及所属容器，用于限制根服务捕获作用域依赖。
+        /// </summary>
         private readonly struct RootCreation
         {
             public readonly WorldContainer Container;
@@ -349,9 +350,18 @@ namespace AbilityKit.Ability.World.DI
         /// </summary>
         internal sealed class InitializationTracker
         {
+            /// <summary>
+            /// 记录实例初始化的中间态与完成态；未跟踪的实例不占状态项。
+            /// </summary>
             private enum State
             {
+                /// <summary>
+                /// 正在执行初始化回调；再次解析同一实例时视为循环。
+                /// </summary>
                 InProgress,
+                /// <summary>
+                /// 初始化回调已成功返回，不再重复执行。
+                /// </summary>
                 Completed
             }
 
@@ -394,6 +404,9 @@ namespace AbilityKit.Ability.World.DI
             }
         }
 
+        /// <summary>
+        /// 按引用而非对象自定义相等性比较服务实例。
+        /// </summary>
         private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
         {
             public static readonly ReferenceEqualityComparer Instance = new ReferenceEqualityComparer();

@@ -8,19 +8,16 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
     {
         private readonly BattleProjectileFollowTargetResolver _followTargets;
         private readonly BattleProjectileVfxResolver _vfx;
-        private readonly BattleProjectileSnapshotPositionResolver _positions;
         private readonly BattleProjectileVfxSpawnSpecFactory _specs;
 
         public BattleProjectileSnapshotVfxResolver(
             BattleProjectileFollowTargetResolver followTargets,
             BattleViewResourceProvider resources = null,
             BattleProjectileVfxResolver vfx = null,
-            BattleProjectileSnapshotPositionResolver positions = null,
             BattleProjectileVfxSpawnSpecFactory specs = null)
         {
             _followTargets = followTargets;
             _vfx = vfx ?? new BattleProjectileVfxResolver(resources);
-            _positions = positions ?? new BattleProjectileSnapshotPositionResolver();
             _specs = specs ?? new BattleProjectileVfxSpawnSpecFactory();
         }
 
@@ -32,7 +29,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                 entry.Kind == ProjectilePresentationEventKind.Phase ? ProjectilePresentationEventKind.Spawn : entry.Kind);
             if (vfxId <= 0) return false;
 
-            var position = _positions.Resolve(in entry);
+            var position = new Vector3(entry.X, entry.Y, entry.Z);
             var followActorId = entry.Kind == ProjectilePresentationEventKind.Hit ? 0 : entry.ProjectileActorId;
             var followId = followActorId > 0 && _followTargets != null
                 ? _followTargets.Resolve(followActorId)
@@ -54,14 +51,6 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             var forward = new Vector3(forwardX, forwardY, forwardZ);
             if (forward.sqrMagnitude <= 0.0001f) return Quaternion.identity;
             return Quaternion.LookRotation(forward.normalized, Vector3.up);
-        }
-    }
-
-    internal sealed class BattleProjectileSnapshotPositionResolver
-    {
-        public Vector3 Resolve(in ProjectileEventData entry)
-        {
-            return new BattleProjectileVfxResolver().ResolveSnapshotPosition(entry.X, entry.Y, entry.Z);
         }
     }
 

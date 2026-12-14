@@ -162,10 +162,6 @@ namespace ET.Logic
             }
         }
 
-        public void OnPresentationCueSnapshot(in FrameSnapshotData snapshot)
-        {
-        }
-
         #endregion
 
         #region 战斗事件

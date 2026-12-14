@@ -2,6 +2,25 @@
 
 import math
 
+MODEL_ANIMATION_BLOCK_SIZE = 100
+MAX_MODEL_ANIMATION_ID = 2147483647
+
+
+def is_model_animation_id(model_id, row_id):
+    return (type(model_id) is int and model_id > 0 and type(row_id) is int and
+            0 < row_id <= MAX_MODEL_ANIMATION_ID and
+            1 <= row_id - model_id * MODEL_ANIMATION_BLOCK_SIZE < MODEL_ANIMATION_BLOCK_SIZE)
+
+
+def allocate_model_animation_id(model_id, used_ids):
+    if type(model_id) is not int or model_id <= 0:
+        raise ValueError(f"Invalid model ID for animation row: {model_id!r}")
+    block = model_id * MODEL_ANIMATION_BLOCK_SIZE
+    for candidate in range(block + 1, min(block + MODEL_ANIMATION_BLOCK_SIZE, MAX_MODEL_ANIMATION_ID + 1)):
+        if candidate not in used_ids:
+            return candidate
+    raise ValueError(f"No available model animation ID in ModelId * 100 + 01..99: {model_id}")
+
 
 def validate_model_animations(tables):
     models = {row["Id"] for row in tables.get("models", [])}
@@ -16,6 +35,8 @@ def validate_model_animations(tables):
                 type(row.get("FrameRate")) not in (int, float) or not math.isfinite(row["FrameRate"]) or row["FrameRate"] <= 0 or \
                 type(row.get("Layer")) is not int or row["Layer"] < 0:
             raise ValueError(f"Invalid / duplicate model animation: {key}")
+        if not is_model_animation_id(key[0], row["Id"]):
+            raise ValueError(f"Model animation ID {row['Id']} for {key} must be ModelId * 100 + 01..99")
         ids.add(row["Id"])
         animations[key] = row
 

@@ -3,7 +3,8 @@
   "rootNamespace": "AbilityKit.Network.Sdk.Editor.Tests",
   "references": [
     "AbilityKit.Network.Runtime",
-    "AbilityKit.Network.Sdk.Editor"
+    "AbilityKit.Network.Sdk.Editor",
+    "AbilityKit.Protocol"
   ],
   "includePlatforms": ["Editor"],
   "autoReferenced": false,

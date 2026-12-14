@@ -2,8 +2,14 @@ using AbilityKit.Ability.World.Diagnostics;
 
 namespace AbilityKit.Ability.World.DI
 {
+    /// <summary>
+    /// 将模块规划及服务注册历史转换为装配诊断报告，不解析服务。
+    /// </summary>
     public static class WorldCompositionReportBuilder
     {
+        /// <summary>
+        /// 复制非空计划及构建器的诊断条目，保留相应顺序；后续装配变更不反映到报告。
+        /// </summary>
         public static WorldCompositionReport Create(
             string worldId,
             string worldType,

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Demo.Moba.Services.StateMachine;
+using AbilityKit.Demo.Moba.Editor;
 using AbilityKit.HFSM.Definition;
 using AbilityKit.Modifiers;
 using Newtonsoft.Json;
@@ -32,13 +33,55 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private JObject _selectedParameter;
         private string _parsedBindingSource;
         private JObject _parsedBinding;
+        private bool _showModelActions = true;
+        private readonly Stack<(JObject Machine, JObject State, Vector2 Scroll)> _characterTrail = new();
+        private GUIStyle _navigationLabel;
+        private GUIStyle _navigationTitle;
+        private GUIStyle _navigationDetail;
+        private MobaCharacterAnimationReferences.Entry[] _publishedAnimationReferences;
+        private string _publishedAnimationError;
+        private float NavigationWidth => Mathf.Clamp(position.width * 0.19f, 192f, 260f);
+        private float InspectorWidth => Mathf.Clamp(position.width * 0.25f, 276f, 410f);
 
         private void ResetCharacterWorkspace()
         {
+            _characterTrail.Clear();
             _characterNavigationScroll = _characterInspectorScroll = Vector2.zero;
             _selectedParameter = null;
             _parameterSearch = string.Empty;
             _showCharacterSettings = false;
+        }
+
+        private bool EnterCharacterChild(JObject state)
+        {
+            var machines = (JArray)_character["machines"];
+            var child = (string)state["childMachineId"];
+            var childIndex = string.IsNullOrEmpty(child) ? -1 : IndexOf(machines, child);
+            if (childIndex < 0 || childIndex == _profile) return false;
+            _characterTrail.Push(((JObject)machines[_profile], state, _characterNavigationScroll));
+            _profile = childIndex;
+            _characterTab = 0;
+            _characterNavigationScroll = Vector2.zero;
+            SelectCharacterItem();
+            _characterCanvas.Fit();
+            return true;
+        }
+
+        private void ReturnToCharacterParent()
+        {
+            var machines = (JArray)_character["machines"];
+            while (_characterTrail.Count > 0)
+            {
+                var parent = _characterTrail.Pop();
+                var index = machines.IndexOf(parent.Machine);
+                if (index < 0) continue;
+                _profile = index;
+                _characterTab = 0;
+                _characterNavigationScroll = parent.Scroll;
+                SelectCharacterItem(state: ((JArray)parent.Machine["states"]).IndexOf(parent.State));
+                _characterCanvas.Fit();
+                return;
+            }
         }
 
         private void SelectCharacterItem(int state = -1, int transition = -1, JObject parameter = null, bool settings = false)
@@ -62,31 +105,34 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             var machines = (JArray)_character["machines"];
             _profile = Mathf.Clamp(_profile, 0, Mathf.Max(0, machines.Count - 1));
-            SirenixEditorGUI.BeginHorizontalToolbar(26f, 0);
-            try
+            using (new EditorGUILayout.HorizontalScope(MobaWorkbenchStyle.Bar))
             {
-                if (SirenixEditorGUI.ToolbarButton(_hideCharacterNavigation ? "展开导航" : "收起导航", false))
+                if (MobaWorkbenchStyle.Button(_hideCharacterNavigation ? "展开导航" : "收起导航", "切换左侧状态与参数导航。"))
                 {
                     _hideCharacterNavigation = !_hideCharacterNavigation;
                     _characterCanvas.Fit();
                 }
-                if (SirenixEditorGUI.ToolbarButton("定义设置", _showCharacterSettings)) SelectCharacterItem(settings: true);
+                if (MobaWorkbenchStyle.Button("定义设置", "编辑定义级参数、条件与 Cast 声明。", primary: _showCharacterSettings))
+                    SelectCharacterItem(settings: true);
+                if (_characterTrail.Count > 0)
+                {
+                    var parent = _characterTrail.Peek();
+                    if (MobaWorkbenchStyle.Button("← 返回父状态", $"返回 {(string)parent.Machine["id"]} / {(string)parent.State["id"]}"))
+                        ReturnToCharacterParent();
+                }
                 GUILayout.FlexibleSpace();
-                if (SirenixEditorGUI.ToolbarButton(_hideCharacterInspector ? "展开属性" : "收起属性", false))
+                if (MobaWorkbenchStyle.Button(_hideCharacterInspector ? "展开属性" : "收起属性", "切换右侧属性面板。"))
                 {
                     _hideCharacterInspector = !_hideCharacterInspector;
                     _characterCanvas.Fit();
                 }
             }
-            finally { SirenixEditorGUI.EndHorizontalToolbar(); }
 
-            var navigationWidth = Mathf.Clamp(position.width * 0.19f, 192f, 260f);
-            var inspectorWidth = Mathf.Clamp(position.width * 0.25f, 276f, 410f);
             using (new EditorGUILayout.HorizontalScope(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true)))
             {
                 if (!_hideCharacterNavigation)
                 {
-                    using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(navigationWidth), GUILayout.ExpandHeight(true)))
+                    using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(NavigationWidth), GUILayout.ExpandHeight(true)))
                         DrawCharacterNavigation(machines);
                 }
 
@@ -100,7 +146,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
                 if (!_hideCharacterInspector)
                 {
-                    using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(inspectorWidth), GUILayout.ExpandHeight(true)))
+                    using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(InspectorWidth), GUILayout.ExpandHeight(true)))
                         DrawCharacterInspector(machine);
                 }
             }
@@ -128,6 +174,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             {
                 machines.Add(new JObject { ["id"] = UnusedId(machines, "new_machine_"), ["initialStateId"] = "",
                     ["states"] = new JArray(), ["transitions"] = new JArray() });
+                _characterTrail.Clear();
                 _profile = machines.Count - 1;
                 SelectCharacterItem();
                 _dirty = true;
@@ -135,8 +182,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             for (int index = 0; index < machines.Count; index++)
             {
                 if (!DrawNavigationRow((string)machines[index]["id"], index == _profile) || index == _profile) continue;
+                _characterTrail.Clear();
                 _profile = index;
                 SelectCharacterItem();
+                _characterCanvas.Fit();
             }
             if (machines.Count == 0) return;
 
@@ -154,7 +203,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             for (int index = 0; index < states.Count; index++)
             {
                 var id = (string)states[index]["id"];
-                if (DrawNavigationRow(id == initialState ? id + "  ·  初始" : id, index == _selectedState))
+                var child = (string)states[index]["childMachineId"];
+                var detail = string.IsNullOrEmpty(child) ? null : $"子状态机 → {child}";
+                if (DrawNavigationRow(id == initialState ? id + "  ·  初始" : id, index == _selectedState, detail))
                     SelectCharacterItem(state: index);
             }
 
@@ -251,27 +302,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     .Select(candidate => (string)candidate["id"]), "无");
                 var child = (string)state["childMachineId"];
                 var childIndex = IndexOf(machines, child);
-                if (!string.IsNullOrEmpty(child) && childIndex >= 0 && GUILayout.Button("查看子状态机"))
-                {
-                    _profile = childIndex;
-                    SelectCharacterItem();
-                    return;
-                }
+                if (!string.IsNullOrEmpty(child) && childIndex >= 0 && childIndex != _profile &&
+                    MobaWorkbenchStyle.Button("进入子状态机", $"跳转到 {child} 的状态图。", primary: true) &&
+                    EnterCharacterChild(state)) return;
                 BoolField(state, "requiresExitApproval", "需要退出批准");
                 StringListField(state, "logicEntryActionKeys", "逻辑进入动作", "trigger.enter.<id>");
                 StringListField(state, "logicExitActionKeys", "逻辑退出动作", "trigger.exit.<id>");
+                DrawPublishedModelActions((string)machine["id"], id);
                 using (new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(id) || id == (string)machine["initialStateId"]))
                 {
                     if (GUILayout.Button("设为初始状态")) { machine["initialStateId"] = id; _dirty = true; }
                 }
                 EditorGUILayout.Space(8f);
-                EditorGUILayout.LabelField("出边", EditorStyles.boldLabel);
-                for (int index = 0; index < transitions.Count; index++)
-                {
-                    var transition = (JObject)transitions[index];
-                    if ((bool?)transition["fromAnyState"] == true || (string)transition["fromStateId"] != id) continue;
-                    if (DrawNavigationRow(TransitionCaption(transition), false)) SelectCharacterItem(transition: index);
-                }
+                DrawStateTransitions(transitions, id, incoming: true);
+                DrawStateTransitions(transitions, id, incoming: false);
                 if (GUILayout.Button("删除状态"))
                 {
                     states.RemoveAt(_selectedState);
@@ -283,6 +327,58 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
             ReferenceField(machine, "initialStateId", "初始状态", stateIds, "未选择");
             SirenixEditorGUI.MessageBox("选择状态、连线或参数以编辑属性。", MessageType.Info);
+        }
+
+        private void DrawStateTransitions(JArray transitions, string stateId, bool incoming)
+        {
+            EditorGUILayout.LabelField(incoming ? "入边 · 如何进入" : "出边 · 如何离开", EditorStyles.boldLabel);
+            bool found = false;
+            for (int index = 0; index < transitions.Count; index++)
+            {
+                var transition = (JObject)transitions[index];
+                bool related = incoming
+                    ? (bool?)transition["exitMachine"] != true && (string)transition["toStateId"] == stateId
+                    : (bool?)transition["fromAnyState"] != true && (string)transition["fromStateId"] == stateId;
+                if (!related || string.IsNullOrEmpty(stateId)) continue;
+                found = true;
+                if (DrawNavigationRow(TransitionCaption(transition), false, inspector: true)) SelectCharacterItem(transition: index);
+                var trigger = (string)transition["triggerId"];
+                var condition = (string)transition["conditionKey"];
+                if (!string.IsNullOrEmpty(trigger)) EditorGUILayout.LabelField("触发：" + trigger, EditorStyles.miniLabel);
+                if (!string.IsNullOrEmpty(condition)) EditorGUILayout.LabelField("条件：" + condition, EditorStyles.miniLabel);
+            }
+            if (!found) EditorGUILayout.LabelField("无", EditorStyles.miniLabel);
+        }
+
+        private void DrawPublishedModelActions(string machineId, string stateId)
+        {
+            _showModelActions = EditorGUILayout.Foldout(_showModelActions, "已发布模型动作", true);
+            if (!_showModelActions) return;
+            if (GUILayout.Button("刷新已发布映射", EditorStyles.miniButton) || _publishedAnimationReferences == null)
+            {
+                try { _publishedAnimationReferences = MobaCharacterAnimationReferences.Load(); _publishedAnimationError = null; }
+                catch (Exception error)
+                {
+                    _publishedAnimationReferences = Array.Empty<MobaCharacterAnimationReferences.Entry>();
+                    _publishedAnimationError = "无法读取已发布映射：" + error.Message;
+                }
+            }
+            if (_publishedAnimationError != null)
+            {
+                EditorGUILayout.HelpBox(_publishedAnimationError, MessageType.Warning);
+                return;
+            }
+            var paths = MobaCharacterAnimationReferences.StatePaths(_character, machineId, stateId);
+            var entries = _publishedAnimationReferences.Where(entry => paths.Contains(entry.Path) &&
+                (entry.EntityCode == 0 || entry.Profile == _activeCharacterName)).ToArray();
+            if (entries.Length == 0)
+                EditorGUILayout.HelpBox("未找到该状态的已发布模型动作引用。内联 Animator State 和未发布修改不支持按动作键定位。", MessageType.Info);
+            foreach (var entry in entries)
+            {
+                EditorGUILayout.LabelField($"{entry.Scope} · 模型 {entry.ModelId}", EditorStyles.miniLabel);
+                if (DrawNavigationRow(entry.ActionKey + "  ↗", false, "定位到角色动画同步", inspector: true))
+                    MobaCharacterAnimationSyncWindow.OpenForModel(entry.ModelId, entry.ActionKey);
+            }
         }
 
         private void DrawCharacterSettings()
@@ -630,8 +726,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
-                return GUILayout.Button(new GUIContent("+", addHint), EditorStyles.miniButton, GUILayout.Width(24f));
+                EditorGUILayout.LabelField(title, MobaWorkbenchStyle.Title);
+                return MobaWorkbenchStyle.Button("+", addHint, false, GUILayout.Width(24f));
             }
         }
 
@@ -649,10 +745,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             finally { SirenixEditorGUI.EndToolbarBox(); }
         }
 
-        private static bool DrawNavigationRow(string caption, bool selected, string detail = null)
+        private bool DrawNavigationRow(string caption, bool selected, string detail = null, bool inspector = false)
         {
-            float height = detail == null ? 23f : 39f;
-            var row = GUILayoutUtility.GetRect(0f, height, GUILayout.ExpandWidth(true));
+            var style = selected || detail != null ? (_navigationTitle ??= WrappedLabel(EditorStyles.boldLabel))
+                : (_navigationLabel ??= WrappedLabel(EditorStyles.label));
+            var detailStyle = _navigationDetail ??= WrappedLabel(EditorStyles.miniLabel);
+            var textWidth = Mathf.Max(1f, (inspector ? InspectorWidth : NavigationWidth) - (inspector ? 56f : 42f));
+            var captionHeight = Mathf.Max(18f, style.CalcHeight(new GUIContent(caption), textWidth));
+            var detailHeight = detail == null ? 0f : Mathf.Max(15f, detailStyle.CalcHeight(new GUIContent(detail), textWidth));
+            var row = GUILayoutUtility.GetRect(0f, captionHeight + detailHeight + 6f, GUILayout.ExpandWidth(true));
             var tooltip = detail == null ? caption : caption + "\n" + detail;
             var changed = GUI.Toggle(row, selected, new GUIContent("", tooltip), GUIStyle.none) != selected;
             if (Event.current.type != EventType.Repaint) return changed;
@@ -667,15 +768,21 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 EditorGUI.DrawRect(row, background);
             }
             if (selected) EditorGUI.DrawRect(new Rect(row.x, row.y, 3f, row.height), new Color(0.31f, 0.68f, 0.94f));
-            var label = new Rect(row.x + 9f, row.y + 3f, Mathf.Max(0f, row.width - 15f), 18f);
-            GUI.Label(label, caption, selected || detail != null ? EditorStyles.boldLabel : EditorStyles.label);
+            var label = new Rect(row.x + 9f, row.y + 3f, Mathf.Min(textWidth, Mathf.Max(0f, row.width - 15f)), captionHeight);
+            GUI.Label(label, caption, style);
             if (detail != null)
             {
-                label.y += 17f;
-                GUI.Label(label, detail, EditorStyles.miniLabel);
+                label.y += captionHeight;
+                label.height = detailHeight;
+                GUI.Label(label, detail, detailStyle);
             }
             return changed;
         }
+
+        private static GUIStyle WrappedLabel(GUIStyle template) => new GUIStyle(template)
+        {
+            fixedHeight = 0f, wordWrap = true, clipping = TextClipping.Clip,
+        };
     }
 }
 #endif

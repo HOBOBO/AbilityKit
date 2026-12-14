@@ -444,7 +444,7 @@ sequenceDiagram
     Module->>Module: Execute(triggerArgs, typedArgs, ctx)
 ```
 
-`ActionSchemaRegistry.ParseArgs` / `GetParsedArgs` 目前直接返回字典，不会分派到普通 Schema 的强类型解析。`NamedArgsPlanActionModuleBase` 对具名输入只在 Schema 实现解析上下文或事件参数感知接口时调用其解析；否则回落到字典并尝试转换为 `TActionArgs`。MOBA 的 `MobaPlanActionSchemaBase` 实现了解析上下文接口。包内的注册、排错与兼容入口见 [配置驱动 Action](../../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#配置驱动-action)。
+计划运行时求值后直接包装具名字典，不通过注册表转发。`ActionSchemaRegistry.ParseArgs` 仍直接返回字典，不会分派到普通 Schema 的强类型解析。`NamedArgsPlanActionModuleBase` 对具名输入只在 Schema 实现解析上下文或事件参数感知接口时调用其解析；否则回落到字典并尝试转换为 `TActionArgs`。MOBA 的 `MobaPlanActionSchemaBase` 实现了解析上下文接口。包内的注册与排错见 [配置驱动 Action](../../../Unity/Packages/com.abilitykit.triggering/Documentation~/Overview.md#配置驱动-action)。
 
 ### 7.4 AutoPlanAction 与项目生成清单
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.Config;
 using AbilityKit.Demo.Moba.Share;
@@ -73,10 +74,12 @@ namespace ET.Logic
         /// </summary>
         /// <param name="self">战斗组件。</param>
         /// <param name="plan">战斗启动计划。</param>
-        /// <param name="textAssetLoader">View 层配置加载器。</param>
+        /// <param name="textAssetLoader">ET 宿主提供的 MOBA 运行时配置加载器。</param>
         /// <param name="playerSpawnData">正式 MOBA 世界启动所需的显式玩家配置。</param>
         public static void InitializeBattle(this ETBattleComponent self, BattleStartPlan plan, ITextAssetLoader textAssetLoader, IReadOnlyList<ETPlayerSpawnData> playerSpawnData = null)
         {
+            ArgumentNullException.ThrowIfNull(textAssetLoader);
+
             self.BattleId = IdGenerater.Instance.GenerateId();
             self.PlayerId = plan.PlayerId;
             self.PlayerActorId = 0;
@@ -92,6 +95,7 @@ namespace ET.Logic
 
             // 创建 ET 宿主组件和平台无关的战斗驱动适配器。
             var battleHost = scene.AddComponent<ETMobaBattleDriver>();
+            battleHost.TextAssetLoader = textAssetLoader;
             self.BattleHost = battleHost;
             self.BattleDriver = new ETMobaBattleRuntimeDriver(battleHost);
 
@@ -112,12 +116,8 @@ namespace ET.Logic
             // 为 ET.View 创建实体缓存组件。
             var cacheComponent = scene.AddComponent<ETBattleEntityCacheComponent>();
 
-            // 创建 ET 视图接收器和可选 Demo 自动化接收器，再将组合后的输出传给驱动器。
             var viewSink = new ETBattleViewEventSink(self, cacheComponent);
-            IBattleViewEventSink runtimeSink = self.AutomationOptions?.HasAnyAutomationEnabled == true
-                ? new ETCompositeBattleViewEventSink(viewSink, new ETBattleAutomationSnapshotSink(scene, self))
-                : viewSink;
-            self.BattleDriver.Initialize(plan, runtimeSink);
+            self.BattleDriver.Initialize(plan, viewSink);
 
             self.State = BattleState.Ready;
             Log.Info($"[ETBattle] Battle {self.BattleId} ready!");
@@ -147,16 +147,15 @@ namespace ET.Logic
                 return;
             }
 
-            if (self.BattleHost != null && !self.BattleHost.RuntimeGameStarted)
+            if (self.BattleDriver == null)
             {
-                Log.Warning("[ETBattle] Cannot start battle before runtime game start succeeds");
+                Log.Warning("[ETBattle] Cannot start battle without an initialized driver");
                 return;
             }
 
-            self.State = BattleState.InProgress;
-
             // 启动战斗驱动器。运行时视图接收器负责战斗生命周期通知。
-            self.BattleDriver?.Start();
+            self.BattleDriver.Start();
+            self.State = BattleState.InProgress;
 
             Log.Info($"[ETBattle] Battle {self.BattleId} started!");
             Log.Info("====================================");

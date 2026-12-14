@@ -450,9 +450,9 @@ namespace AbilityKit.Game.Test.UnitTest
         {
             var formatter = new BattleDamageTextFormatter();
 
-            var damageFormatted = formatter.TryFormat(-12.4f, false, out var damage);
-            var healFormatted = formatter.TryFormat(0.4f, true, out var heal);
-            var zeroFormatted = formatter.TryFormat(0f, false, out _);
+            var damageFormatted = formatter.TryFormat(-12.4f, false, out BattleDamageTextSpec damage);
+            var healFormatted = formatter.TryFormat(0.4f, true, out BattleDamageTextSpec heal);
+            var zeroFormatted = formatter.TryFormat(0f, false, out BattleDamageTextSpec _);
 
             Assert.IsTrue(damageFormatted);
             Assert.AreEqual("-12", damage.Text);

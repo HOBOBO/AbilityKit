@@ -18,18 +18,22 @@ namespace AbilityKit.Network.Sdk.Observability
         internal NetworkTrafficInspectionRow(
             NetworkTrafficEvent traffic,
             IReadOnlyList<ProtocolMessageDefinition> candidates,
+            string? resolvedCatalogId,
             ProtocolDecodeResult decode)
         {
             Traffic = traffic ?? throw new ArgumentNullException(nameof(traffic));
             Candidates = candidates ?? throw new ArgumentNullException(nameof(candidates));
+            ResolvedCatalogId = resolvedCatalogId;
             _decode = decode;
         }
 
         internal NetworkTrafficInspectionRow(NetworkTrafficEvent traffic,
-            IReadOnlyList<ProtocolMessageDefinition> candidates, Func<ProtocolDecodeResult> decode)
+            IReadOnlyList<ProtocolMessageDefinition> candidates, string? resolvedCatalogId,
+            Func<ProtocolDecodeResult> decode)
         {
             Traffic = traffic;
             Candidates = candidates;
+            ResolvedCatalogId = resolvedCatalogId;
             _deferredDecode = new Lazy<ProtocolDecodeResult>(decode);
         }
 
@@ -47,6 +51,16 @@ namespace AbilityKit.Network.Sdk.Observability
 
         /// <summary>True when more than one catalog message matches the packet.</summary>
         public bool IsAmbiguous => Candidates.Count > 1;
+
+        /// <summary>
+        /// 唯一匹配的消息所属目录，可以不同于连接主目录；未匹配或多义时为 null。
+        /// </summary>
+        public string? ResolvedCatalogId { get; }
+
+        /// <summary>
+        /// 是否为带传输心跳标记的控制包。心跳不依赖业务目录或正文解码器。
+        /// </summary>
+        public bool IsHeartbeat => NetworkTrafficInspector.IsHeartbeat(Traffic.Flags);
 
         /// <summary>Decoded payload value or a contained diagnostic explaining why decoding failed.</summary>
         public ProtocolDecodeResult Decode => _deferredDecode?.Value ?? _decode;
@@ -106,32 +120,29 @@ namespace AbilityKit.Network.Sdk.Observability
 
         private NetworkTrafficInspectionRow InspectOne(NetworkTrafficEvent traffic, bool deferDecode)
         {
-            var direction = traffic.Direction == NetworkTrafficDirection.Outbound
-                ? ProtocolDirection.ClientToServer
-                : ProtocolDirection.ServerToClient;
-            var kind = TryGetPacketKind(traffic.Flags);
-            var candidates = _catalogs.FindMessages(
-                traffic.CatalogId,
-                traffic.OpCode,
-                direction,
-                kind);
+            var candidates = FindMessages(_catalogs, traffic.Connection, traffic.Direction,
+                traffic.OpCode, traffic.Flags, out var resolvedCatalogId);
 
             return deferDecode
-                ? new NetworkTrafficInspectionRow(traffic, candidates, () => Decode(traffic, candidates))
-                : new NetworkTrafficInspectionRow(traffic, candidates, Decode(traffic, candidates));
+                ? new NetworkTrafficInspectionRow(traffic, candidates, resolvedCatalogId,
+                    () => Decode(traffic, candidates, resolvedCatalogId))
+                : new NetworkTrafficInspectionRow(traffic, candidates, resolvedCatalogId,
+                    Decode(traffic, candidates, resolvedCatalogId));
         }
 
         private ProtocolDecodeResult Decode(NetworkTrafficEvent traffic,
-            IReadOnlyList<ProtocolMessageDefinition> candidates)
+            IReadOnlyList<ProtocolMessageDefinition> candidates, string? resolvedCatalogId)
         {
             ProtocolDecodeResult decode;
-            if (candidates.Count == 0)
+            if (IsHeartbeat(traffic.Flags))
+                decode = ProtocolDecodeResult.Decoded(null);
+            else if (candidates.Count == 0)
                 decode = ProtocolDecodeResult.Failed(
-                    "No matching protocol message is registered.",
+                    "No protocol message matches the header in the connection's configured catalogs.",
                     ProtocolDecodeFailureKind.UnknownMessage);
             else if (candidates.Count > 1)
                 decode = ProtocolDecodeResult.Failed(
-                    "Packet kind is ambiguous for this traffic event.",
+                    "Protocol identity is ambiguous: more than one definition matches this traffic event.",
                     ProtocolDecodeFailureKind.AmbiguousMessage);
             else if (traffic.IsPayloadPreviewTruncated)
                 decode = ProtocolDecodeResult.Failed(
@@ -140,22 +151,60 @@ namespace AbilityKit.Network.Sdk.Observability
             else
             {
                 var payload = new ArraySegment<byte>(traffic.PayloadPreview.ToArray());
-                decode = _decoders.Decode(traffic.CatalogId, candidates[0], payload);
+                decode = _decoders.Decode(resolvedCatalogId!, candidates[0], payload);
             }
 
             return decode;
         }
 
-        private static ProtocolPacketKind? TryGetPacketKind(NetworkPacketFlags flags)
+        private const NetworkPacketFlags KindFlags = NetworkPacketFlags.Request |
+            NetworkPacketFlags.Response | NetworkPacketFlags.ServerPush;
+
+        internal static bool IsHeartbeat(NetworkPacketFlags flags) =>
+            (flags & (NetworkPacketFlags.Heartbeat | KindFlags)) == NetworkPacketFlags.Heartbeat;
+
+        internal static IReadOnlyList<ProtocolMessageDefinition> FindMessages(
+            ProtocolCatalogRegistry catalogs, NetworkTrafficConnectionContext connection,
+            NetworkTrafficDirection direction, uint opCode, NetworkPacketFlags flags,
+            out string? resolvedCatalogId)
         {
-            var hasRequest = (flags & NetworkPacketFlags.Request) != 0;
-            var hasResponse = (flags & NetworkPacketFlags.Response) != 0;
-            var hasPush = (flags & NetworkPacketFlags.ServerPush) != 0;
-            var count = (hasRequest ? 1 : 0) + (hasResponse ? 1 : 0) + (hasPush ? 1 : 0);
-            if (count != 1) return null;
-            if (hasRequest) return ProtocolPacketKind.Request;
-            if (hasResponse) return ProtocolPacketKind.Response;
-            return ProtocolPacketKind.Push;
+            resolvedCatalogId = null;
+            if ((flags & NetworkPacketFlags.Heartbeat) != 0) return Array.Empty<ProtocolMessageDefinition>();
+
+            var protocolDirection = direction == NetworkTrafficDirection.Outbound
+                ? ProtocolDirection.ClientToServer : ProtocolDirection.ServerToClient;
+            var kindFlags = flags & KindFlags;
+            ProtocolPacketKind? kind = null;
+            switch (kindFlags)
+            {
+                case NetworkPacketFlags.None: break;
+                case NetworkPacketFlags.Request: kind = ProtocolPacketKind.Request; break;
+                case NetworkPacketFlags.Response: kind = ProtocolPacketKind.Response; break;
+                case NetworkPacketFlags.ServerPush: kind = ProtocolPacketKind.Push; break;
+                default: return Array.Empty<ProtocolMessageDefinition>();
+            }
+
+            var matches = catalogs.FindMessages(connection.CatalogId, opCode, protocolDirection, kind);
+            var catalogId = connection.CatalogId;
+            List<ProtocolMessageDefinition>? combined = null;
+            foreach (var additionalCatalogId in connection.AdditionalCatalogIds)
+            {
+                var additional = catalogs.FindMessages(additionalCatalogId, opCode, protocolDirection, kind);
+                if (additional.Count == 0) continue;
+                if (matches.Count == 0)
+                {
+                    matches = additional;
+                    catalogId = additionalCatalogId;
+                }
+                else
+                {
+                    combined ??= new List<ProtocolMessageDefinition>(matches);
+                    combined.AddRange(additional);
+                }
+            }
+            if (combined != null) return combined.AsReadOnly();
+            if (matches.Count == 1) resolvedCatalogId = catalogId;
+            return matches;
         }
     }
 }

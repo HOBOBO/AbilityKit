@@ -34,6 +34,7 @@ public sealed class ProtocolWorkspaceCatalog
 public sealed class ProtocolWorkspaceMessage
 {
     public string Id { get; set; } = string.Empty;
+    public string? DisplayName { get; set; }
     public uint OpCode { get; set; }
     public string Direction { get; set; } = string.Empty;
     public string Kind { get; set; } = string.Empty;
@@ -179,6 +180,7 @@ public static class ProtocolWorkspaceEmitter
     private static ProtocolWorkspaceMessage ToMessage(ProtocolMessageIr value) => new()
     {
         Id = value.Id,
+        DisplayName = value.DisplayName,
         OpCode = value.OpCode,
         Direction = FormatDirection(value.Direction),
         Kind = value.Kind.ToString().ToLowerInvariant(),

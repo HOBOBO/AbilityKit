@@ -104,6 +104,7 @@ public static class ProtocolYamlEmitter
     private static MessageSource ToMessage(ProtocolWorkspaceMessage message, string defaultCodec) => new()
     {
         Id = message.Id?.Trim() ?? string.Empty,
+        DisplayName = EmptyToNull(message.DisplayName),
         OpCode = message.OpCode,
         Direction = message.Direction?.Trim().ToLowerInvariant() ?? string.Empty,
         Kind = message.Kind?.Trim().ToLowerInvariant() ?? string.Empty,
@@ -169,6 +170,7 @@ public static class ProtocolYamlEmitter
     private sealed class MessageSource
     {
         public string Id { get; set; } = string.Empty;
+        public string? DisplayName { get; set; }
         public uint OpCode { get; set; }
         public string Direction { get; set; } = string.Empty;
         public string Kind { get; set; } = string.Empty;

@@ -1,5 +1,8 @@
+#nullable enable
+
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace AbilityKit.ProtocolEditor.UI
 {
@@ -43,6 +46,30 @@ namespace AbilityKit.ProtocolEditor.UI
             ["subscribe-frame-sync"] = "帧同步",
             ["frame-sync-frame"] = "帧同步"
         };
+
+        internal static bool MatchesMessage(string? query, string? directionFilter, string? kindFilter,
+            string? id, string? displayName, uint opCode, string? payloadType, string? group, string? direction, string? kind)
+        {
+            if (directionFilter != null && !string.Equals(directionFilter, direction, StringComparison.Ordinal)) return false;
+            if (kindFilter != null && !string.Equals(kindFilter, kind, StringComparison.Ordinal)) return false;
+            var term = query?.Trim();
+            if (term == null || term.Length == 0) return true;
+
+            var digitsOnly = true;
+            foreach (var character in term)
+            {
+                if (character >= '0' && character <= '9') continue;
+                digitsOnly = false;
+                break;
+            }
+            if (digitsOnly)
+                return uint.TryParse(term, NumberStyles.None, CultureInfo.InvariantCulture, out var code) && code == opCode;
+
+            return Contains(id, term) || Contains(displayName, term) || Contains(payloadType, term) || Contains(group, term);
+        }
+
+        private static bool Contains(string? value, string term) =>
+            value != null && value.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
 
         internal static string MessageGroup(string catalogId, string messageId, string wireGroup, string customGroup)
         {

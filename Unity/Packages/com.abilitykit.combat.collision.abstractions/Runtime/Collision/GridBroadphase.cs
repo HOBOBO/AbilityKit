@@ -4,15 +4,17 @@ using System.Collections.Generic;
 namespace AbilityKit.Combat.Collision
 {
     /// <summary>
-    /// 基于网格的空间划分广相算法
+    /// 基于网格的广相实现。候选查询复用工作区，由调用方串行地更新和查询。
     /// </summary>
     public sealed class GridBroadphase : IBroadphase
     {
+        private const int MaxCachedBuckets = 64;
+        private const int MaxCachedBucketCapacity = 64;
         private readonly float _cellSize;
-        private readonly int _poolSize;
         private readonly Dictionary<int, CellEntry> _colliderToCell;
         private readonly Dictionary<long, List<int>> _cells;
-        private readonly List<int> _tmpResults;
+        private readonly Stack<List<int>> _emptyBuckets = new Stack<List<int>>();
+        private readonly HashSet<int> _seen = new HashSet<int>();
 
         private struct CellEntry
         {
@@ -29,21 +31,30 @@ namespace AbilityKit.Combat.Collision
                 => MinX == mnX && MinY == mnY && MinZ == mnZ && MaxX == mxX && MaxY == mxY && MaxZ == mxZ;
         }
 
+        /// <summary>
+        /// 创建网格；cellSize 为单元边长，poolSize 为索引字典的初始容量。
+        /// </summary>
         public GridBroadphase(float cellSize = 4f, int poolSize = 1024)
         {
             _cellSize = cellSize;
-            _poolSize = poolSize;
             _colliderToCell = new Dictionary<int, CellEntry>(poolSize);
             _cells = new Dictionary<long, List<int>>(poolSize);
-            _tmpResults = new List<int>(64);
         }
 
+        /// <summary>
+        /// 移除全部碰撞体和缓存的空格桶。
+        /// </summary>
         public void Clear()
         {
             _colliderToCell.Clear();
             _cells.Clear();
+            _emptyBuckets.Clear();
+            _seen.Clear();
         }
 
+        /// <summary>
+        /// 更新碰撞体的覆盖格；覆盖范围不变时保留原桶和候选顺序。
+        /// </summary>
         public void Update(int colliderId, in Core.Mathematics.Aabb worldAabb)
         {
             var center = worldAabb.Center;
@@ -77,7 +88,7 @@ namespace AbilityKit.Combat.Collision
                         var key = GetCellKey(cx, cy, cz);
                         if (!_cells.TryGetValue(key, out var list))
                         {
-                            list = new List<int>(4);
+                            list = _emptyBuckets.Count == 0 ? new List<int>(4) : _emptyBuckets.Pop();
                             _cells[key] = list;
                         }
                         list.Add(colliderId);
@@ -119,16 +130,24 @@ namespace AbilityKit.Combat.Collision
                         {
                             list.Remove(colliderId);
                             if (list.Count == 0)
+                            {
                                 _cells.Remove(key);
+                                if (list.Capacity <= MaxCachedBucketCapacity && _emptyBuckets.Count < MaxCachedBuckets)
+                                    _emptyBuckets.Push(list);
+                            }
                         }
                     }
                 }
             }
         }
 
+        /// <summary>
+        /// 按格子遍历中首次遇到的顺序写入去重后的候选；查询容量受数组长度与 maxResults 共同限制。
+        /// 不检查候选是否与查询包围盒精确重叠。
+        /// </summary>
         public int Query(in Core.Mathematics.Aabb queryAabb, int[] results, int maxResults)
         {
-            if (results == null || maxResults <= 0)
+            if (results == null || results.Length == 0 || maxResults <= 0)
                 return 0;
 
             var center = queryAabb.Center;
@@ -141,7 +160,8 @@ namespace AbilityKit.Combat.Collision
             var maxCY = WorldToCell(center.Y + extents.Y);
             var maxCZ = WorldToCell(center.Z + extents.Z);
 
-            _tmpResults.Clear();
+            var limit = Math.Min(results.Length, maxResults);
+            var count = 0;
 
             for (var cx = minCX; cx <= maxCX; cx++)
             {
@@ -152,21 +172,23 @@ namespace AbilityKit.Combat.Collision
                         var key = GetCellKey(cx, cy, cz);
                         if (_cells.TryGetValue(key, out var list))
                         {
-                            for (var i = 0; i < list.Count; i++)
+                            for (var index = 0; index < list.Count; index++)
                             {
-                                var id = list[i];
-                                if (!_tmpResults.Contains(id))
-                                    _tmpResults.Add(id);
+                                var id = list[index];
+                                if (count == 1)
+                                {
+                                    if (results[0] == id) continue;
+                                    _seen.Clear();
+                                    _seen.Add(results[0]);
+                                    _seen.Add(id);
+                                }
+                                else if (count > 1 && !_seen.Add(id)) continue;
+                                results[count++] = id;
+                                if (count == limit) return count;
                             }
                         }
                     }
                 }
-            }
-
-            var count = 0;
-            for (var i = 0; i < _tmpResults.Count && count < maxResults; i++)
-            {
-                results[count++] = _tmpResults[i];
             }
 
             return count;

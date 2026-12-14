@@ -380,18 +380,18 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
 
             switch (eventId)
             {
-                case "area.delay":
+                case MobaAreaTriggering.Delay:
                     return aoe.OnDelayTriggerIds;
-                case "area.spawn":
+                case MobaAreaTriggering.Spawn:
                     return Array.Empty<int>();
-                case "area.enter":
+                case MobaAreaTriggering.Enter:
                     return aoe.OnEnterTriggerIds;
-                case "area.cross":
+                case MobaAreaTriggering.Cross:
                     return aoe.OnCrossTriggerIds;
-                case "area.exit":
+                case MobaAreaTriggering.Exit:
                     return aoe.OnExitTriggerIds;
-                case "area.tick":
-                case "area.stay":
+                case MobaAreaTriggering.Tick:
+                case MobaAreaTriggering.Stay:
                     return aoe.OnIntervalTriggerIds;
                 default:
                     return Array.Empty<int>();
