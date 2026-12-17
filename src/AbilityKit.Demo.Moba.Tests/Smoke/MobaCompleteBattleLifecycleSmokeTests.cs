@@ -15,11 +15,13 @@ using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.BattleDemo;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.Config;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Console.Bootstrap;
@@ -30,6 +32,12 @@ using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Network.Battle.Projection;
 using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Pipeline;
+using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Payload;
+using AbilityKit.Triggering.Runtime;
+using AbilityKit.Triggering.Runtime.Config.Plans;
+using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using AbilityKit.Trace;
 using Newtonsoft.Json.Linq;
@@ -39,6 +47,191 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 
 public sealed class MobaCompleteBattleLifecycleSmokeTests
 {
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Hero_death_producer_dispatches_each_global_rule_once_in_both_worlds(SyncMode syncMode)
+    {
+        var config = BattleStartConfig.CreateDefault();
+        config.SyncMode = syncMode;
+        using var battle = new ConsoleBattleBootstrapper(config);
+        StartStateImportBattle(battle);
+        for (var step = 0; step < 10; step++) battle.Tick();
+        var services = battle.RuntimeServices!;
+        var heroes = services.Resolve<MobaActorRegistry>().Entries.Where(entry => entry.Value != null && entry.Value.hasTeam &&
+            entry.Value.hasUnitSubType && entry.Value.unitSubType.Value == UnitSubType.Hero &&
+            entry.Value.hasAttributeGroup && entry.Value.hasResourceContainer).ToArray();
+        var victim = heroes.First(entry => entry.Value.team.Value == Team.Team1);
+        var killer = heroes.First(entry => entry.Value.team.Value == Team.Team2);
+        var runner = services.Resolve<TriggerRunner<IWorldResolver>>();
+        var registry = services.Resolve<MobaEventSubscriptionRegistry>();
+        var deaths = new GlobalEventRecordingRoot();
+        var takedowns = new GlobalEventRecordingRoot();
+        var events = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var deathEventId = TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.Die);
+        var typedDeaths = new List<(UnitDieEventPayload Payload, int GlobalCountAtDispatch)>();
+        using var typedDeathSubscription = events.Subscribe(new EventKey<UnitDieEventPayload>(deathEventId),
+            payload => typedDeaths.Add((payload, deaths.Payloads.Count)));
+        var respawnEventId = TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.Respawn);
+        var typedRespawns = new List<UnitEventPayload>();
+        var objectRespawns = new List<object>();
+        using var typedRespawnSubscription = events.Subscribe(new EventKey<UnitEventPayload>(respawnEventId), typedRespawns.Add);
+        using var objectRespawnSubscription = events.Subscribe(new EventKey<object>(respawnEventId), objectRespawns.Add);
+        using var deathRegistration = Register(970001, MobaUnitTriggering.Events.Die, deaths);
+        using var takedownRegistration = Register(970002, MobaUnitTriggering.Events.HeroTakedown, takedowns);
+        var damage = services.Resolve<DamagePipelineService>();
+
+        ExecuteLethalDamage(damage, killer.Key, victim.Key, victim.Value.GetMobaAttrs().Hp);
+
+        var death = Assert.IsType<UnitDieEventPayload>(Assert.Single(deaths.Payloads));
+        Assert.Equal(victim.Key, death.ActorId);
+        Assert.Equal((death, 0), Assert.Single(typedDeaths));
+        var takedown = Assert.IsType<HeroTakedownEventPayload>(Assert.Single(takedowns.Payloads));
+        Assert.Equal(killer.Key, takedown.ParticipantActorId);
+        Assert.Equal(victim.Key, takedown.VictimActorId);
+        deathRegistration.Dispose();
+        takedownRegistration.Dispose();
+        Assert.True(services.Resolve<MobaUnitLifecycleService>().TryRespawn(victim.Key).Succeeded);
+        var respawn = Assert.Single(typedRespawns);
+        Assert.Equal(victim.Key, respawn.ActorId);
+        Assert.Equal(MobaExecutionKind.UnitRespawn, respawn.ExecutionKind);
+        Assert.Equal(respawn, Assert.IsType<UnitEventPayload>(Assert.Single(objectRespawns)));
+        ExecuteLethalDamage(damage, killer.Key, victim.Key, victim.Value.GetMobaAttrs().Hp);
+        Assert.Equal(2, typedDeaths.Count);
+        Assert.Single(deaths.Payloads);
+        Assert.Single(takedowns.Payloads);
+
+        IDisposable Register(int id, string eventName, GlobalEventRecordingRoot root)
+        {
+            Assert.True(registry.TryGetArgsType(eventName, out var argsType));
+            var plan = new TriggerPlan<object>(0, 0, id);
+            var record = new TriggerPlanJsonDatabase.Record(id, eventName, TriggeringIdUtil.GetEventEid(eventName),
+                TriggerPlanScope.Global, in plan, root);
+            return MobaGlobalEventPlanRegistration.Register(runner, argsType, in record);
+        }
+    }
+
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Owner_summon_wait_filters_and_captures_after_typed_dispatch_in_both_worlds(SyncMode syncMode)
+    {
+        var config = BattleStartConfig.CreateDefault();
+        config.SyncMode = syncMode;
+        using var battle = new ConsoleBattleBootstrapper(config);
+        StartStateImportBattle(battle);
+        for (var step = 0; step < 10; step++) battle.Tick();
+        var services = battle.RuntimeServices!;
+        var actors = services.Resolve<MobaActorRegistry>();
+        var owner = actors.Entries.First(entry => entry.Value.hasUnitSubType &&
+            entry.Value.unitSubType.Value == UnitSubType.Hero && entry.Value.hasTransform);
+        var bus = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var accessors = services.Resolve<IPayloadAccessorRegistry>();
+        var eventName = MobaSummonTriggering.Events.SpawnedByOwner(owner.Key);
+        var eventId = TriggeringIdUtil.GetEventEid(eventName);
+        var ownerField = MobaBattlePayloadFields.FieldId("owner_actor_id");
+        var summonField = MobaBattlePayloadFields.FieldId("summon_actor_id");
+        var aim = Vec3.Zero;
+        var forward = Vec3.Forward;
+        var castRequest = new SkillCastRequest(1, 1, owner.Key, 0, in aim, in forward, services, bus, null, null);
+        var runtimeRequest = new MobaSkillCastRuntimeCreateRequest(1, 1, 1, 1, owner.Key, 0, in aim, in forward, 0L);
+        var runtimes = services.Resolve<MobaSkillCastRuntimeService>();
+        var handle = runtimes.Create(in runtimeRequest).Handle;
+        Assert.True(runtimes.TryGetBlackboard(in handle, out var blackboard));
+
+        const string captureKey = "summon_actor";
+        const string rejectedKey = "rejected_summon_actor";
+        var acceptedField = CastIntegerKey(captureKey);
+        var rejectedField = CastIntegerKey(rejectedKey);
+        var (matched, matchedContext) = StartWait(new SkillAwaitEventPhaseDTO
+        {
+            Filters = new[] { new SkillEventIntFilterDTO { FieldId = ownerField, UseCasterActorId = true } },
+            Captures = new[] { new SkillEventCaptureDTO { FieldId = summonField, Key = captureKey } },
+        });
+        var (rejected, rejectedContext) = StartWait(new SkillAwaitEventPhaseDTO
+        {
+            Filters = new[] { new SkillEventIntFilterDTO { FieldId = ownerField, ExpectedValue = 0 } },
+            Captures = new[] { new SkillEventCaptureDTO { FieldId = summonField, Key = rejectedKey } },
+        });
+        var trace = new List<string>();
+        var typedPayloads = new List<SummonEventPayload>();
+        using var typedSubscription = bus.Subscribe(new EventKey<SummonEventPayload>(eventId), payload =>
+        {
+            trace.Add(blackboard.TryGetInt(in acceptedField, out _) ? "typed:captured" : "typed:not-captured");
+            typedPayloads.Add(payload);
+        });
+        using var objectSubscription = bus.Subscribe(new EventKey<object>(eventId), payload =>
+            trace.Add(blackboard.TryGetInt(in acceptedField, out _) ? "object:captured" : "object:not-captured"));
+
+        var position = owner.Value.transform.Value.Position + forward;
+        Assert.True(services.Resolve<MobaSummonService>().TrySummon(owner.Key, 30030502, in position, in forward,
+            default, out var summonActorId));
+
+        Assert.Equal(new[] { "typed:not-captured", "object:captured" }, trace);
+        var payload = Assert.Single(typedPayloads);
+        Assert.Equal(owner.Key, payload.OwnerActorId);
+        Assert.Equal(owner.Key, payload.RootOwnerActorId);
+        Assert.Equal(summonActorId, payload.SummonActorId);
+        object boxed = payload;
+        foreach (var (field, expected) in new[]
+        {
+            ("summon_actor_id", summonActorId), ("summon_id", 30030502),
+            ("owner_actor_id", owner.Key), ("root_owner_actor_id", owner.Key), ("reason", (int)SummonDespawnReason.None),
+        })
+        {
+            var fieldId = MobaBattlePayloadFields.FieldId(field);
+            Assert.True(accessors.TryGetInt(in payload, fieldId, out var typedValue), $"Missing typed field {field}.");
+            Assert.True(accessors.TryGetInt(in boxed, fieldId, out var boxedValue), $"Missing object field {field}.");
+            Assert.Equal(expected, typedValue);
+            Assert.Equal(expected, boxedValue);
+            Assert.True(accessors.TryGetDouble(in boxed, fieldId, out var numericValue));
+            Assert.Equal((double)expected, numericValue);
+        }
+        var unrelatedField = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.DamageValue);
+        Assert.False(accessors.TryGetInt(in boxed, unrelatedField, out _));
+
+        Assert.True(blackboard.TryGetInt(in acceptedField, out var capturedSummonActorId));
+        Assert.Equal(summonActorId, capturedSummonActorId);
+        Assert.False(blackboard.TryGetInt(in rejectedField, out _));
+        Assert.False(matched.IsComplete);
+        matched.OnUpdate(matchedContext, 0f);
+        Assert.True(matched.IsComplete);
+        Assert.False(matchedContext.IsAborted);
+        rejected.OnUpdate(rejectedContext, 0f);
+        Assert.False(rejected.IsComplete);
+        Assert.False(rejectedContext.IsAborted);
+        rejected.OnInterrupt(rejectedContext);
+
+        static MobaSkillRuntimeBlackboardKey CastIntegerKey(string key) =>
+            new(BlackboardIdMapper.KeyId($"skill_runtime.cast.{key}"), key, MobaSkillRuntimeValueKind.Int);
+
+        (SkillAwaitEventPhase Phase, SkillPipelineContext Context) StartWait(SkillAwaitEventPhaseDTO specification)
+        {
+            specification.EventId = eventName;
+            specification.TimeoutMs = 1000;
+            var context = new SkillPipelineContext();
+            context.Initialize(null, in castRequest);
+            context.RuntimeHandle = handle;
+            var phase = new SkillAwaitEventPhase(new AbilityPipelinePhaseId("summon-owner-wait"), specification);
+            phase.Execute(context);
+            return (phase, context);
+        }
+    }
+
+    private sealed class GlobalEventRecordingRoot : ITriggerPlanExecutable
+    {
+        public string Name => "global event recording root";
+        public ETriggerPlanExecutableKind Kind => ETriggerPlanExecutableKind.Sequence;
+        public float Weight => 1f;
+        internal List<object> Payloads { get; } = new();
+
+        public TriggerPlanExecutionResult Execute<TCtx>(object args, in ExecCtx<TCtx> ctx) where TCtx : class
+        {
+            Payloads.Add(args);
+            return TriggerPlanExecutionResult.Success();
+        }
+    }
+
     [Theory]
     [InlineData(SpawnEntityKind.Minion)]
     [InlineData(SpawnEntityKind.Summon)]

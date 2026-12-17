@@ -15,6 +15,21 @@
         internal int Id { get; }
         internal AbilityKit.Core.Eventing.EventKey<TArgs> Key => new AbilityKit.Core.Eventing.EventKey<TArgs>(Id);
         internal AbilityKit.Core.Eventing.EventKey<object> ObjectKey => new AbilityKit.Core.Eventing.EventKey<object>(Id);
+
+        /// <summary>
+        /// 为已有的同载荷双通道发布先发类型化事件，再检查同 ID 的 object 订阅并按需发布。
+        /// 立即模式下，类型化回调对订阅的变更在本次检查生效；异常交由调用方处理。
+        /// </summary>
+        internal void PublishTypedThenObjectIfSubscribed(AbilityKit.Triggering.Eventing.IEventBus bus, in TArgs args)
+        {
+            bus.Publish(Key, in args);
+
+            var objectKey = ObjectKey;
+            if (!bus.HasSubscribers(objectKey)) return;
+
+            object boxed = args;
+            bus.Publish(objectKey, in boxed);
+        }
     }
 
     public static class TriggeringIdUtil

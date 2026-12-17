@@ -22,6 +22,16 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     {
         public string ActionName { get; }
 
+        /// <summary>
+        /// 与分类一起声明时，将该标量动作加入项目的作者化目录。
+        /// </summary>
+        public string AuthoringDisplayName { get; set; }
+
+        /// <summary>
+        /// 作者化目录的分类路径；未配置展示信息时仅生成运行时 Schema。
+        /// </summary>
+        public string AuthoringCategory { get; set; }
+
         public GenerateMobaPlanActionSchemaAttribute(string actionName)
         {
             ActionName = actionName;

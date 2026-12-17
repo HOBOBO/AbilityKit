@@ -27,14 +27,22 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
                         throw new InvalidOperationException("Unexpected settled frame identity.");
 
                     var update = ctx.Bindings.SettledTimeline.PrepareSettledFrame(record);
+                    var restoreBoundary = update is IWorldSettledRestoreBoundary;
                     var matches = false;
                     if (ctx.Progress.PredictedFrame.Value >= nextConfirmed.Value)
                     {
-                        if (!ctx.Inputs.AppliedInputs.TryGet(nextConfirmed, out var applied))
-                            throw new InvalidOperationException("Settled frame is outside applied-input history.");
-                        matches = InputsEqual(applied, record.ExecutedInputs);
-                        if (!matches || update.InvalidatesPrediction && ctx.Progress.PredictedFrame.Value > nextConfirmed.Value)
-                            RestoreSettledSuffix(ctx, state, nextConfirmed, matches);
+                        if (restoreBoundary)
+                        {
+                            RestoreSettledSuffix(ctx, state, nextConfirmed, false, discardSuffix: true);
+                        }
+                        else
+                        {
+                            if (!ctx.Inputs.AppliedInputs.TryGet(nextConfirmed, out var applied))
+                                throw new InvalidOperationException("Settled frame is outside applied-input history.");
+                            matches = InputsEqual(applied, record.ExecutedInputs);
+                            if (!matches || update.InvalidatesPrediction && ctx.Progress.PredictedFrame.Value > nextConfirmed.Value)
+                                RestoreSettledSuffix(ctx, state, nextConfirmed, matches);
+                        }
                     }
 
                     if (matches)
@@ -78,10 +86,12 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             return true;
         }
 
-        internal static void RestoreSettledSuffix(ClientPredictionWorldContext ctx, ClientPredictionDriverState state, FrameIndex nextConfirmed, bool matches)
+        internal static void RestoreSettledSuffix(ClientPredictionWorldContext ctx, ClientPredictionDriverState state, FrameIndex nextConfirmed, bool matches,
+            bool discardSuffix = false)
         {
             var boundary = matches ? nextConfirmed : ctx.Progress.ConfirmedFrame;
-            var replayTo = Math.Max(ctx.Progress.PredictedFrame.Value, ctx.Replay.Mode == ClientPredictionReplayMode.Replaying ? ctx.Replay.ReplayTo.Value : 0);
+            var replayTo = discardSuffix ? boundary.Value :
+                Math.Max(ctx.Progress.PredictedFrame.Value, ctx.Replay.Mode == ClientPredictionReplayMode.Replaying ? ctx.Replay.ReplayTo.Value : 0);
             for (var frame = nextConfirmed.Value + 1; frame <= replayTo; frame++)
             {
                 if (!ctx.Inputs.RawPredictionInputs.TryGet(new FrameIndex(frame), out _))
@@ -94,7 +104,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
             }
 
            state.TotalRollbackCount++;
-           ctx.Replay.Mode = ClientPredictionReplayMode.Replaying;
+           ctx.Replay.Mode = discardSuffix ? ClientPredictionReplayMode.Normal : ClientPredictionReplayMode.Replaying;
             ctx.Replay.ReplayTo = new FrameIndex(replayTo);
             ctx.Progress.PredictedFrame = boundary;
             ctx.Progress.PredictedBeforeTick = boundary;
@@ -107,9 +117,22 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync
         {
             if (ctx.Bindings.World.Services?.TryResolve<IWorldFrameGuard>(out var guard) == true && !guard.CanCommit)
                 throw new InvalidOperationException("World frame cannot commit the settled record.");
-            if (!source.TryGet(record.Frame.Value, out var available) || !ReferenceEquals(available, record) ||
-                !source.TryConsume(record.Frame.Value, out var consumed) || !ReferenceEquals(consumed, record))
+            if (!source.TryGet(record.Frame.Value, out var available) || !ReferenceEquals(available, record))
                 throw new InvalidOperationException("Settled record changed before commit.");
+
+            if (update is IWorldSettledRestoreBoundary boundary)
+            {
+                boundary.ValidateCompletedFrame();
+                if (ctx.Bindings.Rollback == null || !ctx.Bindings.Rollback.TryAdvanceRestoreFloor(record.Frame))
+                    throw new InvalidOperationException($"Missing completed restore boundary at frame {record.Frame.Value}.");
+                ctx.Inputs.RawPredictionInputs.Clear();
+                ctx.Inputs.AppliedInputs.Clear();
+                ctx.Replay.Mode = ClientPredictionReplayMode.Normal;
+                ctx.Replay.ReplayTo = record.Frame;
+            }
+
+            if (!source.TryConsume(record.Frame.Value, out var consumed) || !ReferenceEquals(consumed, record))
+                throw new InvalidOperationException("Settled record changed during commit.");
 
             update.Commit();
             ctx.Progress.ConfirmedFrame = record.Frame;

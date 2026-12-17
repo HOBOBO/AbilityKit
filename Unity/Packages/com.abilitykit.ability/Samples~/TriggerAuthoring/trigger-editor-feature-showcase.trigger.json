@@ -3,7 +3,7 @@
   "version": "2.2",
   "metadata": {
     "author": "AbilityKit",
-    "description": "Editor feature showcase for Trigger Authoring: source JSON sync, local vars, payload refs, context refs, expressions, composite condition arguments, composite target arguments, disabled nodes, groups, and debug logs."
+    "description": "Editor feature showcase: Source JSON sync, local variables, payload/context references, expressions, groups, branching, disabled nodes, and debug logs."
   },
   "module": {
     "moduleId": "sample.trigger_editor.feature_showcase",
@@ -73,104 +73,33 @@
     ],
     "conditionGroups": [
       {
-        "id": "condition.has_buff_from_payload",
-        "displayName": "Has Buff From Payload",
-        "description": "Composite has_buff arguments are authored as options/target objects and exported to the legacy runtime predicate shape.",
+        "id": "condition.buff_id_from_payload",
+        "displayName": "Buff ID From Payload",
+        "description": "A reusable numeric comparison against the event Buff ID.",
         "root": {
           "enabled": true,
           "kind": "Condition",
-          "type": "has_buff",
+          "type": "arg_gt",
           "arguments": [
             {
-              "name": "buff_id",
+              "name": "left",
               "value": {
                 "source": "Payload",
                 "type": "Integer",
-                "integerValue": 0,
-                "numberValue": 0.0,
-                "booleanValue": false,
-                "integerListValue": [],
-                "vector3Value": {
-                  "x": 0.0,
-                  "y": 0.0,
-                  "z": 0.0
-                },
-                "fields": [],
                 "path": "buff_id"
               }
             },
             {
-              "name": "options",
+              "name": "right",
               "value": {
                 "source": "Constant",
-                "type": "Object",
-                "integerValue": 0,
-                "numberValue": 0.0,
-                "booleanValue": false,
-                "integerListValue": [],
-                "vector3Value": {
-                  "x": 0.0,
-                  "y": 0.0,
-                  "z": 0.0
-                },
-                "fields": [
-                  {
-                    "name": "check_stack",
-                    "value": {
-                      "source": "Constant",
-                      "type": "Boolean",
-                      "integerValue": 0,
-                      "numberValue": 0.0,
-                      "booleanValue": true,
-                      "integerListValue": [],
-                      "vector3Value": {
-                        "x": 0.0,
-                        "y": 0.0,
-                        "z": 0.0
-                      },
-                      "fields": []
-                    }
-                  }
-                ]
-              }
-            },
-            {
-              "name": "target",
-              "value": {
-                "source": "Constant",
-                "type": "Object",
-                "integerValue": 0,
-                "numberValue": 0.0,
-                "booleanValue": false,
-                "integerListValue": [],
-                "vector3Value": {
-                  "x": 0.0,
-                  "y": 0.0,
-                  "z": 0.0
-                },
-                "fields": [
-                  {
-                    "name": "mode",
-                    "value": {
-                      "source": "Constant",
-                      "type": "Integer",
-                      "integerValue": 0,
-                      "numberValue": 0.0,
-                      "booleanValue": false,
-                      "integerListValue": [],
-                      "vector3Value": {
-                        "x": 0.0,
-                        "y": 0.0,
-                        "z": 0.0
-                      },
-                      "fields": []
-                    }
-                  }
-                ]
+                "type": "Number",
+                "numberValue": 0.0
               }
             }
           ],
-          "children": []
+          "children": [],
+          "elseChildren": []
         }
       }
     ],
@@ -289,112 +218,14 @@
             {
               "enabled": true,
               "kind": "Action",
-              "type": "give_damage",
+              "type": "debug_log",
               "arguments": [
                 {
-                  "name": "damage_value",
-                  "value": {
-                    "source": "Expression",
-                    "type": "Number",
-                    "integerValue": 0,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": [],
-                    "expression": "120 + blackboard.damage_bonus * 100"
-                  }
-                },
-                {
-                  "name": "target",
+                  "name": "message",
                   "value": {
                     "source": "Constant",
-                    "type": "Object",
-                    "integerValue": 0,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": [
-                      {
-                        "name": "actor_id",
-                        "value": {
-                          "source": "Payload",
-                          "type": "Integer",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": [],
-                          "path": "target_actor_id"
-                        }
-                      },
-                      {
-                        "name": "radius",
-                        "value": {
-                          "source": "Context",
-                          "type": "Integer",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": [],
-                          "path": "filter.param"
-                        }
-                      },
-                      {
-                        "name": "self",
-                        "value": {
-                          "source": "Constant",
-                          "type": "Boolean",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": []
-                        }
-                      }
-                    ]
-                  }
-                },
-                {
-                  "name": "reason_kind",
-                  "value": {
-                    "source": "Constant",
-                    "type": "Integer",
-                    "integerValue": 3,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": []
+                    "type": "String",
+                    "stringValue": "Computed the showcase value without applying damage."
                   }
                 }
               ],
@@ -437,12 +268,10 @@
     "triggers": [
       {
         "id": 910001,
-        "name": "Buff Apply Composite Damage",
+        "name": "Buff Apply Variable and Expression Demo",
         "groupPath": "AAA配置",
         "tags": [
           "buff",
-          "damage",
-          "composite",
           "varnumber"
         ],
         "enabled": true,
@@ -474,7 +303,7 @@
             {
               "enabled": true,
               "kind": "Condition",
-              "groupReference": "condition.has_buff_from_payload",
+              "groupReference": "condition.buff_id_from_payload",
               "arguments": [],
               "children": []
             },
@@ -622,112 +451,14 @@
             {
               "enabled": true,
               "kind": "Action",
-              "type": "give_damage",
+              "type": "debug_log",
               "arguments": [
                 {
-                  "name": "damage_value",
-                  "value": {
-                    "source": "Expression",
-                    "type": "Number",
-                    "integerValue": 0,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": [],
-                    "expression": "120 + blackboard.damage_bonus * 100"
-                  }
-                },
-                {
-                  "name": "target",
+                  "name": "message",
                   "value": {
                     "source": "Constant",
-                    "type": "Object",
-                    "integerValue": 0,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": [
-                      {
-                        "name": "actor_id",
-                        "value": {
-                          "source": "Payload",
-                          "type": "Integer",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": [],
-                          "path": "target_actor_id"
-                        }
-                      },
-                      {
-                        "name": "radius",
-                        "value": {
-                          "source": "Context",
-                          "type": "Integer",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": [],
-                          "path": "filter.param"
-                        }
-                      },
-                      {
-                        "name": "self",
-                        "value": {
-                          "source": "Constant",
-                          "type": "Boolean",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": []
-                        }
-                      }
-                    ]
-                  }
-                },
-                {
-                  "name": "reason_kind",
-                  "value": {
-                    "source": "Constant",
-                    "type": "Integer",
-                    "integerValue": 3,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": []
+                    "type": "String",
+                    "stringValue": "Computed the showcase value without applying damage."
                   }
                 }
               ],
@@ -787,7 +518,7 @@
             }
           }
         ],
-        "note": "Main showcase trigger for composite conditions/actions and varnumber sources."
+        "note": "Shows condition groups, expressions and local numeric variables."
       },
       {
         "id": 910003,
@@ -817,23 +548,22 @@
         "condition": {
           "enabled": true,
           "kind": "Condition",
-          "type": "has_buff",
+          "type": "arg_eq",
           "arguments": [
             {
-              "name": "buff_id",
+              "name": "left",
+              "value": {
+                "source": "Payload",
+                "type": "Integer",
+                "path": "buff_id"
+              }
+            },
+            {
+              "name": "right",
               "value": {
                 "source": "Constant",
-                "type": "Integer",
-                "integerValue": 1,
-                "numberValue": 0.0,
-                "booleanValue": false,
-                "integerListValue": [],
-                "vector3Value": {
-                  "x": 0.0,
-                  "y": 0.0,
-                  "z": 0.0
-                },
-                "fields": []
+                "type": "Number",
+                "numberValue": 1.0
               }
             }
           ],
@@ -930,13 +660,13 @@
           "enabled": true,
           "kind": "Condition",
           "type": "all",
-          "note": "入口条件：拥有事件中的 Buff，并且层数至少为 1。",
+          "note": "入口条件：事件 Buff ID 有效，并且层数至少为 1。",
           "arguments": [],
           "children": [
             {
               "enabled": true,
               "kind": "Condition",
-              "groupReference": "condition.has_buff_from_payload",
+              "groupReference": "condition.buff_id_from_payload",
               "arguments": [],
               "children": [],
               "elseChildren": []
@@ -1204,7 +934,7 @@
       },
       {
         "id": 910002,
-        "name": "Skill Cast Targeted Buff",
+        "name": "Skill Cast Condition Demo",
         "groupPath": "MOBA/Skill/Cast",
         "tags": [
           "skill",
@@ -1332,79 +1062,14 @@
             {
               "enabled": true,
               "kind": "Action",
-              "type": "add_buff",
+              "type": "debug_log",
               "arguments": [
                 {
-                  "name": "buff_ids",
+                  "name": "message",
                   "value": {
                     "source": "Constant",
-                    "type": "IntegerList",
-                    "integerValue": 0,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [
-                      1,
-                      101
-                    ],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": []
-                  }
-                },
-                {
-                  "name": "target",
-                  "value": {
-                    "source": "Constant",
-                    "type": "Object",
-                    "integerValue": 0,
-                    "numberValue": 0.0,
-                    "booleanValue": false,
-                    "integerListValue": [],
-                    "vector3Value": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "fields": [
-                      {
-                        "name": "actor_id",
-                        "value": {
-                          "source": "Payload",
-                          "type": "Integer",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": false,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": [],
-                          "path": "caster.actor_id"
-                        }
-                      },
-                      {
-                        "name": "self",
-                        "value": {
-                          "source": "Constant",
-                          "type": "Boolean",
-                          "integerValue": 0,
-                          "numberValue": 0.0,
-                          "booleanValue": true,
-                          "integerListValue": [],
-                          "vector3Value": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "fields": []
-                        }
-                      }
-                    ]
+                    "type": "String",
+                    "stringValue": "Skill cast passed the sample conditions."
                   }
                 }
               ],
@@ -1413,7 +1078,7 @@
           ]
         },
         "blackboard": [],
-        "note": "Shows any/not composite conditions and IntegerList action export."
+        "note": "Shows any/not composite conditions and debug log export."
       }
     ]
   }

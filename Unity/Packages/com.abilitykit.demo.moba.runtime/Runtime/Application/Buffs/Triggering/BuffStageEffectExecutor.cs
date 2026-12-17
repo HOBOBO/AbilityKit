@@ -75,7 +75,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
             string stage,
             BuffRuntime runtime)
         {
-            var kind = ResolveExecutionKind(stage);
+            var kind = MobaBuffTriggering.Stages.ResolveExecutionKind(stage);
             if (kind == MobaExecutionKind.BuffApply || _executionContexts == null)
                 return buffContextId;
 
@@ -132,7 +132,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
             string stage,
             BuffRuntime runtime)
         {
-            var executionKind = BuffTriggerContext.ResolveExecutionKind(stage);
+            var executionKind = MobaBuffTriggering.Stages.ResolveExecutionKind(stage);
             if (runtime != null && runtime.ContextSource.IsValid)
             {
                 var source = new MobaContextSourceView(
@@ -175,13 +175,6 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
                 false,
                 runtime != null ? runtime.SkillRuntimeHandle : default);
             return MobaPersistentContextSourceSnapshot.FromContextSource(in fallback);
-        }
-
-        private static MobaExecutionKind ResolveExecutionKind(string stage)
-        {
-            if (MobaBuffTriggering.Stages.IsRemove(stage)) return MobaExecutionKind.BuffRemove;
-            if (MobaBuffTriggering.Stages.IsInterval(stage)) return MobaExecutionKind.BuffTick;
-            return MobaExecutionKind.BuffApply;
         }
 
         private int GetFrameOrDefault()
@@ -393,12 +386,13 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
 
         private MobaTriggerLineageContext ResolveLineageContext()
         {
+            var executionKind = MobaBuffTriggering.Stages.ResolveExecutionKind(Stage);
             if (PersistentSource.IsValid)
             {
                 var source = PersistentSource.Source;
                 return new MobaTriggerLineageContext(
                     Kind,
-                    ResolveExecutionKind(Stage),
+                    executionKind,
                     source.SourceActorId != 0 ? source.SourceActorId : SourceActorId,
                     source.TargetActorId != 0 ? source.TargetActorId : TargetActorId,
                     source.SourceContextId != 0 ? source.SourceContextId : SourceContextId,
@@ -412,7 +406,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
                 var origin = Runtime.Origin;
                 return new MobaTriggerLineageContext(
                     Kind,
-                    ResolveExecutionKind(Stage),
+                    executionKind,
                     origin.SourceActorId != 0 ? origin.SourceActorId : SourceActorId,
                     origin.TargetActorId != 0 ? origin.TargetActorId : TargetActorId,
                     origin.EffectiveParentContextId != 0 ? origin.EffectiveParentContextId : SourceContextId,
@@ -421,14 +415,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
                     BuffId);
             }
 
-            return new MobaTriggerLineageContext(Kind, ResolveExecutionKind(Stage), SourceActorId, TargetActorId, SourceContextId, SourceContextId, SourceContextId, BuffId);
-        }
-
-        internal static MobaExecutionKind ResolveExecutionKind(string stage)
-        {
-            if (MobaBuffTriggering.Stages.IsRemove(stage)) return MobaExecutionKind.BuffRemove;
-            if (MobaBuffTriggering.Stages.IsInterval(stage)) return MobaExecutionKind.BuffTick;
-            return MobaExecutionKind.BuffApply;
+            return new MobaTriggerLineageContext(Kind, executionKind, SourceActorId, TargetActorId, SourceContextId, SourceContextId, SourceContextId, BuffId);
         }
     }
 }

@@ -85,9 +85,9 @@ public static class Program
 
 `IProjectileService` 保留为聚合接口，原有普通源码调用不需要换入口。成员声明已归入职责接口；自定义实现若用显式接口方法，需改为对应职责接口并重新编译。替换默认服务时应注册 `IProjectileService`，由模块为各职责建立别名。
 
-`ProjectileSystemsModule` 另安装 `ProjectileTickSystem`；与自动发现组合时宿主须避免重复安装。TickSystem 优先使用 `IFrameTime`，否则使用 `IWorldClock` 与本地递增帧；fallback 不等于受恢复管理的权威帧时钟。
+Entitas 宿主额外安装 `com.abilitykit.combat.projectile.entitas` 并引用 `AbilityKit.Combat.Projectile.Entitas`。`ProjectileSystemsModule` 和 `ProjectileTickSystem` 保留原命名空间，所在程序集已变更；显式安装和自动发现不能重复启用。系统优先使用 `IFrameTime`，否则使用 `IWorldClock` 与本地递增帧；后备帧不是可恢复的权威帧时钟。
 
-Entitas 用于系统安装与执行入口，`ProjectileWorld` 和 `AreaWorld` 不读取 Entitas 组件。本包不再声明 `com.abilitykit.world.ecs` 直接依赖；需要该包的消费者应自行声明。
+不使用 Entitas 的宿主由自己的驱动调用 `IProjectileFrameDriver.Tick`。核心包的 `ProjectileWorld` 和 `AreaWorld` 不读取 Entitas 组件，也不负责安装宿主系统。
 
 Tick 固定顺序为 schedules → AreaWorld → ProjectileWorld。调度新建的弹体可同帧移动；物理后由业务事件创建的 Area 在下一次正常 Tick 检测。不会补跑缺失物理帧，不应为补通知重复 Tick。
 
@@ -124,6 +124,18 @@ Arrival 通过 IProjectileArrivalEventSource 获取。PendingNotificationCount �
 
 Area 使用 SpawnArea(params, frame)，正常 Tick 产生 Enter/Stay/Exit/Expire。ConsumeOnFirstEnter 的业务接纳需调用 TryConsumeAreaEnter / TryAcceptAreaEnter；候选 Enter 不等于效果已提交。ActiveCount 只统计投射物，不含 Area 和 schedules。
 
+圆形使用球体重叠。扇形、矩形、环形要求所绑定的碰撞世界实现 `IShapeOverlapCollisionWorld`；跨帧扫掠仅限矩形，且还需实现 `IColliderBoundsSource`。不满足时生成和恢复均在写入前拒绝，不再隐式回退到球形。需要在创建业务上下文前拒绝的调用方，可以通过 `IAreaSpawnPreflight` 只读检查实际服务的能力。MOBA 自定义投射物服务如需提供非圆形区域，也应实现该端口。已知使用过回退的旧检查点需重建；现有快照无法识别原查询后端。
+
+矩形可选 `AreaRectangleGrowth(initialWidth, initialLength, durationFrames)`，以 `Width` / `Length` 为终值，两轴可分别增长。每步先按当前尺寸检测，再推进增长；启用前也推进。居中矩形以中心扩张，前向锚定矩形从固定起点延长，宽度向两侧增加。覆盖静止目标产生普通 Enter；增长不能与跨帧扫掠合用。既有圆形半径增长不变。
+
+矩形也可选择 `AreaRotationSweep(yawDegrees, durationFrames)`：要求 `AnchorAtOrigin=true` 和固定正宽长，`Center` 是近端支点，`Forward` 是起始水平朝向。正角从 +Z 转向 +X，范围为非零、绝对值不超过 360°。首次启用步检测起始姿态，之后经过 `durationFrames` 步到达终止姿态；区域仍按 `LifetimeFrames` 到期。`FollowOwner` 只平移支点。相邻姿态间用有限分段的保守矩形包络检测，因此边缘可能略宽于真实扫过区域；只检测本步的目标位置，不是移动目标的双向连续碰撞。扫掠候选用普通 `Enter`，不加入 `Stay` 或 `Exit` 的重叠历史；使用 `TryAcceptAreaEnter` 对同一目标角色每区域只接受一次。首版不与外扩或线性穿越合用。
+
+端点旋转算法位于独立的 `AbilityKit.Combat.Projectile.AreaSweeps` 程序集，暂随本包交付。宿主用 `new AreaSweepCatalog(new EndpointRotationSweepExtension())` 显式安装：可传给 `AreaWorld` 或 `ProjectileService`，也可在使用 `ProjectileWorldModule` 的世界注册为实例。MOBA 默认已装配，内容配置不变。没有安装时，旋转生成及恢复会被拒绝，不会退化成固定矩形。
+
+外部程序集可实现 `IAreaSweepExtension` / `IAreaSweep`，用 `AreaSpawnParams.sweepExtension` 指定稳定键、版本及负载。扩展只从配置、固定步数和相邻支点推导查询，不接触碰撞世界、通知或伤害；末姿态和扫掠查询使用生成时的非圆形形状类别。核心负责限量、查询、去重及结算。重复键在装配时拒绝，未知键或不支持的版本在生成和恢复写入前拒绝。当前端口不用于保留算法私有的可变状态，也未开放 MOBA 的任意扩展配置编译。
+
+弹体的 `Block` 响应在提交普通命中前结束飞行。业务照常消费退出通知，通过 `Reason == ProjectileExitReason.Blocked` 和 `BlockerCollider` 区分格挡并取得拦截方；不增加独立队列，也不把格挡方当作普通命中目标。普通退出流程仍执行。
+
 `AreaWorld` 持有区域、检测历史和共享认领状态；`ProjectileService` 负责在统一 Tick 内推进它、缓存通知，并把区域快照与调度和弹体快照一起恢复。宿主负责消费通知并提交玩法效果。区域快照保留活动列表的处理顺序，不按区域 ID 重排；这不等于宿主的业务结算顺序。
 
 ### 选择清理入口
@@ -146,7 +158,7 @@ Area 使用 SpawnArea(params, frame)，正常 Tick 产生 Enter/Stay/Exit/Expire
 | 状态 | 当前服务快照范围 |
 | --- | --- |
 | Projectile | 物理、分配器、身份历史、挂起/返程等；子载荷版本 18 |
-| Area | 区域、重叠/边界采样、组资格及分配器；当前导出版本 5 |
+| Area | 区域、重叠/边界采样、组资格、分配器、矩形增长进度和扫掠键、版本、配置、步数及认领；当前导出版本 8，已安装端点旋转时可读取 v7 的旋转条目 |
 | 未来任务 | 顺序、NextFrame、Remaining、模式描述、基础参数、过滤描述、NextScheduleId；服务 envelope 版本 2 |
 | 未消费通知 | 不捕获；Import 成功后清空十类通知，不补历史事件 |
 | 外部依赖 | 碰撞世界、目标/provider、随机流、Actor/Cast/来源、伤害与表现由宿主恢复 |

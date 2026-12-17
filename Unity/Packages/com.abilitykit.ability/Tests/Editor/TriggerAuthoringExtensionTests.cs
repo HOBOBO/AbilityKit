@@ -5,6 +5,7 @@ using AbilityKit.Ability.Editor.Utilities;
 using AbilityKit.Ability.Editor.Windows;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace AbilityKit.Ability.Editor.Tests
 {
@@ -129,8 +130,61 @@ namespace AbilityKit.Ability.Editor.Tests
         }
     }
 
+    public sealed class ThrowingTriggerAuthoringTestExtension : ITriggerAuthoringExtension
+    {
+        public const string ExtensionId = "abilitykit.tests.trigger-extension-throws";
+        public string Id => ExtensionId;
+
+        public void Register(TriggerAuthoringExtensionContext context)
+        {
+            if (context.AcceptsNodes) throw new System.InvalidOperationException("test node registration failure");
+        }
+    }
+
     public sealed class TriggerAuthoringExtensionTests
     {
+        [TestCase("abilitykit.tests.trigger-extension-not-installed", false)]
+        [TestCase(ThrowingTriggerAuthoringTestExtension.ExtensionId, true)]
+        public void RequestedUnusableExtension_BlocksProjectValidationAndPrevalidatedExport(string id, bool throws)
+        {
+            var project = ScriptableObject.CreateInstance<TriggerAuthoringProjectAsset>();
+            try
+            {
+                project.SetExtensionIds(new[] { id });
+                ExpectRegistrationLog();
+                var validation = TriggerAuthoringProjectValidator.Validate(project);
+                Assert.That(validation.Success, Is.False);
+                AssertExtensionDiagnostic(validation.Diagnostics);
+
+                ExpectRegistrationLog();
+                var context = new TriggerAuthoringValidationContext { Types = TriggerTypeDescriptorCatalog.CreateForProject(project) };
+                var module = TriggerAuthoringGoldenExamples.BuildSkillModule();
+                AssertExtensionDiagnostic(TriggerAuthoringValidator.Validate(module, context));
+                var export = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, System.Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(export.Success, Is.False);
+                Assert.That(export.Database, Is.Null);
+                AssertExtensionDiagnostic(export.Diagnostics);
+            }
+            finally
+            {
+                Object.DestroyImmediate(project);
+            }
+
+            void ExpectRegistrationLog()
+            {
+                if (throws)
+                    LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("test node registration failure"));
+            }
+
+            void AssertExtensionDiagnostic(IReadOnlyList<TriggerAuthoringDiagnostic> diagnostics)
+            {
+                Assert.That(diagnostics, Has.Count.EqualTo(1));
+                Assert.That(diagnostics[0].Code, Is.EqualTo("TRG3004"));
+                Assert.That(diagnostics[0].Path, Is.EqualTo("project.extensionIds"));
+                Assert.That(diagnostics[0].Message, Does.Contain(id));
+            }
+        }
+
         [Test]
         public void MobaEventCatalog_ExposesFieldsOwnedByEachPipelineStage()
         {

@@ -105,6 +105,21 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
         }
 
+        /// <summary>
+        /// 为带语义引用的参数声明来源限制，并允许复用扩展条件已有的字段级诊断。
+        /// </summary>
+        internal TriggerParameterDescriptor(
+            string name,
+            TriggerValueType type,
+            string semanticId,
+            bool required,
+            TriggerValueSourceMask allowedSources,
+            (string Code, string Message) invalidSourceDiagnostic)
+            : this(name, type, required, allowedSources, TriggerParameterAccess.Read, null, null, semanticId,
+                TriggerParameterSemanticPolicy.ValidateConstant, null, invalidSourceDiagnostic)
+        {
+        }
+
         private TriggerParameterDescriptor(
             string name,
             TriggerValueType type,
@@ -115,7 +130,8 @@ namespace AbilityKit.Ability.Editor.Utilities
             IReadOnlyList<TriggerParameterDescriptor> fields,
             string semanticId,
             TriggerParameterSemanticPolicy semanticPolicy,
-            TriggerParameterOption[] options)
+            TriggerParameterOption[] options,
+            (string Code, string Message)? invalidSourceDiagnostic = null)
         {
             Name = name ?? string.Empty;
             Type = type;
@@ -139,6 +155,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             RequiredGroup = requiredGroup ?? string.Empty;
             Fields = fields ?? Array.Empty<TriggerParameterDescriptor>();
             Options = options ?? Array.Empty<TriggerParameterOption>();
+            InvalidSourceDiagnostic = invalidSourceDiagnostic;
             SemanticId = semanticId?.Trim() ?? string.Empty;
             SemanticPolicy = string.IsNullOrEmpty(SemanticId)
                 ? TriggerParameterSemanticPolicy.None
@@ -149,6 +166,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         public TriggerValueType Type { get; }
         public bool Required { get; }
         public TriggerValueSourceMask AllowedSources { get; }
+        internal (string Code, string Message)? InvalidSourceDiagnostic { get; }
         public TriggerParameterAccess Access { get; }
         public string RequiredGroup { get; }
         public IReadOnlyList<TriggerParameterDescriptor> Fields { get; }
@@ -223,6 +241,14 @@ namespace AbilityKit.Ability.Editor.Utilities
             new Dictionary<string, TriggerTypeDescriptor>(StringComparer.Ordinal);
         private readonly Dictionary<string, ITriggerAuthoringConditionCompiler> _conditionCompilers =
             new Dictionary<string, ITriggerAuthoringConditionCompiler>(StringComparer.Ordinal);
+        private readonly List<TriggerAuthoringDiagnostic> _extensionErrors = new List<TriggerAuthoringDiagnostic>();
+        internal IReadOnlyList<TriggerAuthoringDiagnostic> ExtensionErrors => _extensionErrors;
+
+        internal void ReportExtensionError(string id, string message)
+        {
+            _extensionErrors.Add(new TriggerAuthoringDiagnostic("TRG3004", TriggerAuthoringDiagnosticSeverity.Error,
+                "project.extensionIds", $"触发器作者化扩展 '{id}'：{message}"));
+        }
 
         public void Register(TriggerTypeDescriptor descriptor)
         {
@@ -279,8 +305,6 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
             var catalog = new TriggerTypeDescriptorCatalog();
             RegisterCompleteProjectTypes(catalog);
-            // Compatibility for standalone validation callers that predate project-scoped extensions.
-            RegisterLegacyMobaConditions(catalog);
             RegisterCombatActions(catalog);
             RegisterBuffAndShieldActions(catalog);
             RegisterResourceActions(catalog);
@@ -336,26 +360,6 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
             catalog.Register(Condition(type, displayName, "Condition/Compare",
                 Required("left", TriggerValueType.Number), Required("right", TriggerValueType.Number)));
-        }
-
-        private static void RegisterLegacyMobaConditions(TriggerTypeDescriptorCatalog catalog)
-        {
-            catalog.Register(Condition("has_buff", "拥有增益效果", "Condition/Combat",
-                Required("buff_id", TriggerValueType.Integer),
-                Optional("check_stack", TriggerValueType.Boolean),
-                Choice("target_mode", false, Option(0, "目标"), Option(1, "来源")),
-                ObjectParameter("options", false,
-                    Optional("check_stack", TriggerValueType.Boolean),
-                    Choice("target_mode", false, Option(0, "目标"), Option(1, "来源"))),
-                ObjectParameter("target", false,
-                    Choice("mode", false, Option(0, "目标"), Option(1, "来源")),
-                    Choice("target_mode", false, Option(0, "目标"), Option(1, "来源")))));
-            catalog.Register(Condition("health_percent", "生命值百分比", "Condition/Combat",
-                Required("threshold", TriggerValueType.Number),
-                Choice("compare_type", false, Option(0, "小于"), Option(1, "大于"))));
-            catalog.Register(Condition("owner_matches_payload_source", "所有者匹配事件来源", "Condition/Context"));
-            catalog.Register(Condition("owner_matches_payload_target", "所有者匹配事件目标", "Condition/Context"));
-            catalog.Register(Condition("target_is_flying_projectile", "目标是飞行投射物", "Condition/Context"));
         }
 
         private static void RegisterNumericVariableComparison(
@@ -619,6 +623,11 @@ namespace AbilityKit.Ability.Editor.Utilities
                 Optional("half_angle_deg", TriggerValueType.Number),
                 Optional("width", TriggerValueType.Number),
                 Optional("length", TriggerValueType.Number),
+                Optional("initial_width", TriggerValueType.Number),
+                Optional("initial_length", TriggerValueType.Number),
+                Optional("rectangle_growth_frames", TriggerValueType.Integer),
+                Optional("rotation_yaw_deg", TriggerValueType.Number),
+                Optional("rotation_frames", TriggerValueType.Integer),
                 Optional("initial_radius", TriggerValueType.Number),
                 Optional("radius_growth_per_frame", TriggerValueType.Number),
                 Optional("anchor_at_origin", TriggerValueType.Boolean),
@@ -1015,7 +1024,8 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
             context = context ?? new TriggerAuthoringValidationContext();
             var catalog = context.Types ?? TriggerTypeDescriptorCatalog.CreateProjectDefaults();
-            var diagnostics = new List<TriggerAuthoringDiagnostic>();
+            var diagnostics = new List<TriggerAuthoringDiagnostic>(catalog.ExtensionErrors);
+            if (diagnostics.Count != 0) return diagnostics;
             if (module == null)
             {
                 AddError(diagnostics, "TRG1000", "module", "模块为空。");
@@ -2092,7 +2102,12 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (parameter.Type != TriggerValueType.None && !IsTypeCompatible(parameter.Type, value.Type))
                 AddError(diagnostics, "TRG1301", path + ".type", $"值类型应为 {parameter.Type}，当前为 {value.Type}。");
             if ((parameter.AllowedSources & ToMask(value.Source)) == 0)
-                AddError(diagnostics, "TRG1302", path + ".source", $"不允许使用值来源 {value.Source}。");
+            {
+                if (parameter.InvalidSourceDiagnostic is { } sourceDiagnostic)
+                    AddError(diagnostics, sourceDiagnostic.Code, path, sourceDiagnostic.Message);
+                else
+                    AddError(diagnostics, "TRG1302", path + ".source", $"不允许使用值来源 {value.Source}。");
+            }
             if (value.Source == TriggerValueSource.Constant && value.Type == TriggerValueType.Object)
             {
                 ValidateObjectFields(

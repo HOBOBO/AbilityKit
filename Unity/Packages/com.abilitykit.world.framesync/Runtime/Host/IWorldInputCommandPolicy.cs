@@ -38,7 +38,9 @@ namespace AbilityKit.Ability.Host
         /// </summary>
         public bool Enabled { get; set; }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 仅当开关开启且能力在允许名单中时放行；不读取命令内容或修改模拟状态。
+        /// </summary>
         public bool TryAuthorize(string capability, in PlayerInputCommand command, out string error)
         {
             error = !Enabled ? "Optional input commands are disabled." :

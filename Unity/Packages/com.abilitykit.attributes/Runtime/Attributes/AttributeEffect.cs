@@ -4,9 +4,9 @@ using AbilityKit.Modifiers;
 
 namespace AbilityKit.Attributes
 {
-    // ============================================================================
-    // 属性效果
-    // ============================================================================
+    /*
+     * 属性效果
+     */
 
     /// <summary>
     /// 属性效果。
@@ -14,7 +14,9 @@ namespace AbilityKit.Attributes
     /// </summary>
     public sealed class AttributeEffect
     {
-        /// <summary>效果条目</summary>
+        /// <summary>
+        /// 效果条目
+        /// </summary>
         public readonly Entry[] Entries;
 
         #region 构造方法
@@ -37,12 +39,19 @@ namespace AbilityKit.Attributes
         [Serializable]
         public readonly struct Entry
         {
-            /// <summary>属性 ID</summary>
+            /// <summary>
+            /// 属性 ID
+            /// </summary>
             public readonly AttributeId Attribute;
 
-            /// <summary>修改器数据</summary>
+            /// <summary>
+            /// 修改器数据
+            /// </summary>
             public readonly ModifierData ModifierData;
 
+            /// <summary>
+            /// 将目标属性标识和待应用的修饰数据配成一个效果条目。
+            /// </summary>
             public Entry(AttributeId attribute, ModifierData modifierData)
             {
                 Attribute = attribute;

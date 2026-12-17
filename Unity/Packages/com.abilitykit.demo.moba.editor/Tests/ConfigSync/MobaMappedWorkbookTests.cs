@@ -427,6 +427,51 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
         private static MobaMappedWorkbook Load(string root, string tableId) => new MobaMappedWorkbook(root,
             MobaMappedWorkbook.LoadCatalog(root).Tables.Single(table => table.Id == tableId));
 
+        [TestCase("passive_skills", "被动技能", new[] { "TriggerIds" })]
+        [TestCase("buffs", "Buff", new[] { "TriggerIds", "OnAddEffects", "OnRemoveEffects", "OnIntervalEffects" })]
+        [TestCase("projectiles", "投射物", new[] { "OnSpawnTriggerIds", "OnHitEffectId", "OnArrivalTriggerIds", "OnExitTriggerIds" })]
+        [TestCase("aoes", "区域", new[] { "OnDelayTriggerIds", "OnEnterTriggerIds", "OnCrossTriggerIds", "OnExitTriggerIds", "OnIntervalTriggerIds" })]
+        public void TriggerReferenceFields_MatchProductionWorkbook(string tableId, string sheet, string[] columns)
+        {
+            var root = MobaEditorRepository.FindContaining(MobaMappedWorkbook.MappingPath);
+            Assert.That(root, Is.Not.Null);
+            var book = Load(root, tableId);
+            Assert.That(book.SheetName, Is.EqualTo(sheet));
+            Assert.That(book.Rows, Is.Not.Empty);
+            var editable = book.Definition.Fields.Where(field => field.Editable).ToArray();
+            Assert.That(editable.Select(field => field.Column), Is.EqualTo(columns));
+            foreach (var field in editable)
+            {
+                var binding = MobaWorkbookTriggerPicker.ResolveField(tableId, field.Column);
+                Assert.That(binding.HasValue, Is.True, field.Column);
+                Assert.That(binding.Value.Replace, Is.EqualTo(field.Column == "OnHitEffectId"), field.Column);
+                Assert.That(field.Type, Is.EqualTo(binding.Value.Replace ? "int" : MobaMappedWorkbook.IntegerListType), field.Column);
+            }
+        }
+
+        [TestCase("projectiles", "32040101", "OnHitEffectId", "30040211", 30050212, "30050212")]
+        [TestCase("aoes", "42050201", "OnDelayTriggerIds", "30050212", 30040211, "30050212,30040211")]
+        public void StageReferenceChoice_ChangesOnlyTheProductionRowDraft(string tableId, string key, string column,
+            string original, int selectedId, string expected)
+        {
+            var root = MobaEditorRepository.FindContaining(MobaMappedWorkbook.MappingPath);
+            Assert.That(root, Is.Not.Null);
+            var book = Load(root, tableId);
+            var row = book.Rows.Single(candidate => candidate.Key == key);
+            var draft = (string[])row.Values.Clone();
+            var index = MobaHudWorkbook.FieldIndex(book.Definition, column);
+            Assert.That(row.ProtectedCells[index], Is.False);
+            Assert.That(draft[index], Is.EqualTo(original));
+
+            var binding = MobaWorkbookTriggerPicker.ResolveField(tableId, column).Value;
+            Assert.That(MobaWorkbookTriggerPicker.TryApply(binding, draft[index], selectedId, out draft[index]), Is.True);
+            Assert.That(draft[index], Is.EqualTo(expected));
+            Assert.That(MobaWorkbookTriggerPicker.TryApply(binding, draft[index], selectedId, out var duplicate), Is.False);
+            Assert.That(duplicate, Is.EqualTo(expected));
+            Assert.That(row.Values[index], Is.EqualTo(original));
+            Assert.That(Load(root, tableId).Rows.Single(candidate => candidate.Key == key).Values[index], Is.EqualTo(original));
+        }
+
         private static void Set(MobaMappedWorkbook book, string[] values, string column, string value) =>
             values[MobaHudWorkbook.FieldIndex(book.Definition, column)] = value;
 

@@ -14,11 +14,23 @@ namespace AbilityKit.Pipeline
         private AbilityConditionalBranch<TCtx>? _currentBranch;
         private int _currentBranchIndex = -1;
 
+        /// <summary>
+        /// 返回分支列表的实时只读视图；候选按登记顺序评估。
+        /// </summary>
         public IReadOnlyList<AbilityConditionalBranch<TCtx>> Branches => _branches;
 
+        /// <summary>
+        /// 返回当前选中的分支索引；尚未选中时为负一。
+        /// </summary>
         public int CurrentBranchIndex => _currentBranchIndex;
+        /// <summary>
+        /// 返回与配置分支逐项对应的最近检查结果；未检查的项为未知。
+        /// </summary>
         public IReadOnlyList<EPipelineDebugConditionResult> BranchResults => _branchResults;
 
+        /// <summary>
+        /// 设置已选分支和评估结果，不重新执行条件或子阶段；负一表示不选中，结果数须等于分支数。
+        /// </summary>
         public void SetBranchProgress(int index, IReadOnlyList<EPipelineDebugConditionResult> results)
         {
             if (index < -1 || index >= _branches.Count) throw new System.ArgumentOutOfRangeException(nameof(index));
@@ -67,7 +79,9 @@ namespace AbilityKit.Pipeline
             _branchResults.Add(EPipelineDebugConditionResult.Unknown);
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 清除旧分支状态并选择首个满足条件的分支；无匹配时按已配置策略处理。
+        /// </summary>
         public override void Execute(TCtx context)
         {
             IsComplete = false;
@@ -81,7 +95,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 待选时重新评估分支，执行中仅持续检查配置为连续检查的当前条件，并推进有效子阶段。
+        /// </summary>
         public override void OnUpdate(TCtx context, float deltaTime)
         {
             if (IsComplete) return;
@@ -191,7 +207,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 为新运行构建分支列表并实例化各子阶段；条件对象沿用定义中的引用。
+        /// </summary>
         public override IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             var phase = new AbilityConditionalPhase<TCtx>(PhaseId)
@@ -208,7 +226,9 @@ namespace AbilityKit.Pipeline
             return phase;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 重置子阶段、选中分支和分支评估结果。
+        /// </summary>
         public override void Reset()
         {
             base.Reset();

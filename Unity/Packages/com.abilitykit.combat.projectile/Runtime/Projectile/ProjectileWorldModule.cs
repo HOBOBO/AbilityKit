@@ -1,6 +1,7 @@
 using System;
 using AbilityKit.Ability.World.DI;
-using AbilityKit.Ability.World;
+using AbilityKit.Ability.World.Services;
+using AbilityKit.Combat.Collision;
 
 namespace AbilityKit.Combat.Projectile
 {
@@ -16,30 +17,15 @@ namespace AbilityKit.Combat.Projectile
         {
             if (builder == null) throw new ArgumentNullException(nameof(builder));
 
-            builder.TryRegisterType<IProjectileService, ProjectileService>(WorldLifetime.Scoped);
+            builder.TryRegister(typeof(IProjectileService), typeof(ProjectileService), WorldLifetime.Scoped, resolver =>
+            {
+                resolver.TryResolve<AreaSweepCatalog>(out var sweepCatalog);
+                return new ProjectileService(resolver.Resolve<ICollisionService>(), sweepCatalog);
+            });
             builder.TryRegisterServiceAlias<IProjectileGameplay, IProjectileService>();
             builder.TryRegisterServiceAlias<IProjectileNotifications, IProjectileService>();
             builder.TryRegisterServiceAlias<IProjectileFrameDriver, IProjectileService>();
             builder.TryRegisterServiceAlias<IProjectileRollbackState, IProjectileService>();
-        }
-    }
-
-    public sealed class ProjectileSystemsModule : IWorldModule, IEntitasSystemsInstaller
-    {
-        public void Configure(WorldContainerBuilder builder)
-        {
-            if (builder == null) throw new ArgumentNullException(nameof(builder));
-            builder.AddModule(new ProjectileWorldModule());
-        }
-
-        public void Install(global::Entitas.IContexts contexts, global::Entitas.Systems systems, IWorldResolver services)
-        {
-            if (contexts == null) throw new ArgumentNullException(nameof(contexts));
-            if (systems == null) throw new ArgumentNullException(nameof(systems));
-            if (services == null) throw new ArgumentNullException(nameof(services));
-
-            // 即使未使用 AutoSystemInstaller，也确保 ProjectileTickSystem 已安装。
-            systems.Add(new ProjectileTickSystem(contexts, services));
         }
     }
 }

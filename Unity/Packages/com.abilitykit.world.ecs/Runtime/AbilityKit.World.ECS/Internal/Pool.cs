@@ -6,25 +6,37 @@ namespace AbilityKit.World.ECS
     /// 轻量级对象池。
     /// 用于减少频繁的分配/销毁开销。
     /// </summary>
-    /// <typeparam name="T">对象类型，必须有默认构造函数。</typeparam>
+    /// <typeparam name="T">对象工厂返回的引用类型。</typeparam>
     public class Pool<T> where T : class
     {
-        /// <summary>对象工厂。</summary>
+        /// <summary>
+        /// 获取池为空及预热时使用的对象工厂。
+        /// </summary>
         public Func<T> Factory { get; }
 
-        /// <summary>归还时的回调。</summary>
+        /// <summary>
+        /// 获取对象归还时、入池容量检查前执行的可选清理回调。
+        /// </summary>
         public Action<T> OnRelease { get; }
 
-        /// <summary>销毁对象时的回调。</summary>
+        /// <summary>
+        /// 获取对象超过池容量而被弃置时执行的可选回调。
+        /// </summary>
         public Action<T> OnDestroy { get; }
 
-        /// <summary>默认容量。</summary>
+        /// <summary>
+        /// 获取构造池时预先创建的对象数。
+        /// </summary>
         public int DefaultCapacity { get; }
 
-        /// <summary>最大容量。</summary>
+        /// <summary>
+        /// 获取归还时使用的保留容量阈值；并发归还时检查与入栈不是同一原子操作。
+        /// </summary>
         public int MaxSize { get; }
 
-        /// <summary>当前池中对象数量。</summary>
+        /// <summary>
+        /// 获取当前栈内对象数，不包含已借出的对象。
+        /// </summary>
         public int Count => _stack.Count;
 
         private readonly System.Collections.Concurrent.ConcurrentStack<T> _stack;
@@ -61,14 +73,18 @@ namespace AbilityKit.World.ECS
             MaxSize = maxSize;
             _stack = new System.Collections.Concurrent.ConcurrentStack<T>();
 
-            // 预热池
+            /*
+             * 预热池
+             */
             for (int i = 0; i < defaultCapacity; i++)
             {
                 _stack.Push(factory());
             }
         }
 
-        /// <summary>获取对象。</summary>
+        /// <summary>
+        /// 优先弹出一个池内对象；池为空时直接调用工厂创建。
+        /// </summary>
         public T Get()
         {
             if (_stack.TryPop(out var item))
@@ -78,7 +94,9 @@ namespace AbilityKit.World.ECS
             return Factory();
         }
 
-        /// <summary>归还对象。</summary>
+        /// <summary>
+        /// 忽略空引用；先运行归还回调，再按空闲容量决定入池或调用弃置回调。
+        /// </summary>
         public void Release(T item)
         {
             if (item == null) return;

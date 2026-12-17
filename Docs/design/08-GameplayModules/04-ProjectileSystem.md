@@ -79,7 +79,7 @@
 | 生命周期事件 | `ProjectileSpawnEvent`、`ProjectileHitEvent`、`ProjectileExitEvent`、`ProjectileTickEvent` | [`ProjectileEvents.cs`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Runtime/ProjectileEvents.cs#L5) |
 | 命中策略 | `IProjectileHitPolicy` | [`IProjectileHitPolicy.cs`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Policies/IProjectileHitPolicy.cs#L3) |
 | 命中过滤 | `IProjectileHitFilter` | [`IProjectileHitFilter.cs`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Filters/IProjectileHitFilter.cs#L5) |
-| Tick 入口 | `ProjectileTickSystem` | [`ProjectileTickSystem.cs`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Systems/ProjectileTickSystem.cs#L9) |
+| Tick 入口 | `ProjectileTickSystem` | [`ProjectileTickSystem.cs`](../../../Unity/Packages/com.abilitykit.combat.projectile.entitas/Runtime/Systems/ProjectileTickSystem.cs#L9) |
 | MOBA 发射服务 | `MobaProjectileService` | [`MobaProjectileService.cs`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/MobaProjectileService.cs#L22) |
 | MOBA 来源上下文 | `ProjectileSourceContext` | [`ProjectileSourceContext.cs`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/ProjectileSourceContext.cs#L6) |
 | MOBA 链接服务 | `MobaProjectileLinkService` | [`MobaProjectileLinkService.cs`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/MobaProjectileLinkService.cs#L10) |
@@ -93,7 +93,7 @@
 
 1. **运行时内核**：[`ProjectileWorld`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Runtime/ProjectileWorld.cs#L16) 持有对象池、活动列表和碰撞世界引用，负责推进每个投射物。
 2. **服务编排层**：[`ProjectileService`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Services/ProjectileService.cs#L11) 负责对外 API、发射调度、事件收集、区域协同和回滚接口。
-3. **系统驱动层**：[`ProjectileTickSystem`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Systems/ProjectileTickSystem.cs#L9) 将投射物推进挂接到逻辑世界执行序列中。
+3. **系统驱动层**：[`ProjectileTickSystem`](../../../Unity/Packages/com.abilitykit.combat.projectile.entitas/Runtime/Systems/ProjectileTickSystem.cs#L9) 将投射物推进挂接到逻辑世界执行序列中。
 4. **Demo 绑定层**：MOBA 场景通过 [`MobaProjectileService`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/MobaProjectileService.cs#L22)、[`MobaProjectileLinkService`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/MobaProjectileLinkService.cs#L10) 和 [`MobaProjectileEventSnapshotService`](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Projectile/MobaProjectileEventSnapshotService.cs#L13) 把投射物纳入技能、表现、溯源与同步体系。
 
 ```mermaid
@@ -196,7 +196,7 @@ Spawn 的通知帧固定为 0，参数 SpawnFrame 仍进入物理状态；需要
 
 ### 5.2 每帧推进
 
-[`ProjectileTickSystem`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Systems/ProjectileTickSystem.cs#L25) 每帧调用 [`ProjectileService.Tick()`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Services/ProjectileService.cs#L67)。服务层先推进发射计划和区域，再推进投射物世界。
+[`ProjectileTickSystem`](../../../Unity/Packages/com.abilitykit.combat.projectile.entitas/Runtime/Systems/ProjectileTickSystem.cs#L25) 每帧调用 [`ProjectileService.Tick()`](../../../Unity/Packages/com.abilitykit.combat.projectile/Runtime/Projectile/Services/ProjectileService.cs#L67)。服务层先推进发射计划和区域，再推进投射物世界。
 
 ```mermaid
 flowchart TD
@@ -211,7 +211,7 @@ flowchart TD
     H --> I["collect hit tick exit events"]
 ```
 
-宿主必须保证 Tick 的唯一驱动者。ProjectileWorldModule 仅注册服务；ProjectileSystemsModule 会另安装 TickSystem，与自动发现不能重复安装。TickSystem 优先使用 IFrameTime；fallback 的本地递增帧不是已纳入恢复的权威时钟。服务固定依次执行 schedules、Area、Projectile；业务消费通知后创建的 Area 等到下一次正常物理帧检测，不补跑本帧。
+宿主必须保证 Tick 的唯一驱动者。ProjectileWorldModule 仅注册服务；独立的 Entitas 适配程序集提供 ProjectileSystemsModule 和 TickSystem；前者会另安装 TickSystem，与自动发现不能重复安装。TickSystem 优先使用 IFrameTime；fallback 的本地递增帧不是已纳入恢复的权威时钟。服务固定依次执行 schedules、Area、Projectile；业务消费通知后创建的 Area 等到下一次正常物理帧检测，不补跑本帧。
 
 ### 5.3 单个投射物推进
 
@@ -426,6 +426,24 @@ MOBA filter 在发射时复制规则和冻结目标身份，借助可选值快�
 下列历史批准记录保留其日期与范围，不能据此为新增机制或全部内容配置授权。
 
 ## 区域清理及生成失败补偿
+
+### 矩形外扩与弹体格挡（2026-12-16 已确认）
+
+用户要求先补外扩类型、再补 `Block`，并保留扩展空间。矩形首版使用独立的初始宽长、最终宽长和增长帧数，沿现有中心或前向锚点线性增长；复用 Area 步进和普通 Enter，不与跨帧扫掠组合。圆形半径增长语义不变。增长进度随物理区域检查点恢复，不由业务元数据、表现或另一个时钟推进。
+
+普通弹体继续使用现有碰撞响应仲裁，`Block` 在普通命中前终止飞行，退出携带独立格挡原因及碰撞体，沿原顺序消费和清理。已有通用退出回调仍执行，可按原因区分；不新增动态盾牌配置或外扩波遮挡规则。
+
+### 矩形端点旋转扫掠
+
+用户确认首版采用近端支点、地面矩形和帧间角扫掠。支点可固定或随已有跟随位置平移；起始朝向、签名角度和固定步数决定姿态。区域仍拥有计时与生命周期，固定步及相同快照数据供两条同步链使用。通过对帧间角度分段并为中间姿态加保守包络补入 `Enter` 候选，真实终点重叠独立维护 `Stay` / `Exit`。已接受角色资格随旋转进度恢复，不依赖表现或英雄身份。胶囊、骨骼挂点、扫掠与外扩组合和移动目标的连续碰撞不在首版范围。
+
+后续确认以端点旋转验证程序集外扩展：`AreaWorld` 保留固定步、跟随采样、形状查询和资格仲裁；独立 `AbilityKit.Combat.Projectile.AreaSweeps` 只为该步提供末姿态及中间查询。宿主显式安装冻结的世界能力表，扩展不直接持有世界或事件出口。Area v8 保存扩展键、版本、能力配置及由核心推进的逻辑步数；端点旋转可以从这些值重建，不引入独立状态机。v7 的专用旋转条目转成同一扩展配置，缺失能力或版本不匹配时不修改活动世界。此证据只覆盖当前查询扩展切片，不表示已经开放自定义轨迹或任意 MOBA 作者化。
+
+### 区域形状能力（2026-12-16 已确认）
+
+用户回复「按建议的下一批继续」，确认取消非圆形 Area 的隐式球形回退。区域生成和恢复统一要求扇形、矩形、环形使用 `IShapeOverlapCollisionWorld`；跨帧扫掠仍只支持矩形，并额外要求 `IColliderBoundsSource`。圆形继续使用球体重叠。MOBA 生成动作在创建区域执行上下文前向实际投射物服务预检，不支持时不生成或替换区域。
+
+帧同步的服务预检与状态同步的本地候选导入均在写入区域前拒绝缺少能力的目标。静态快照解析、通知顺序、认领逻辑和载荷版本不变。现有载荷未记录历史查询后端，已知使用球形回退的旧检查点应重建，不能把历史重叠集合当作按形状查询的结果。
 
 ### 到达目标后挂起（2026-11-13 已批准）
 

@@ -237,9 +237,35 @@ namespace AbilityKit.Demo.Moba.Services
         }
     }
 
+    internal enum MobaTriggerPlanRunStatus
+    {
+        Failed,
+        Executed,
+        PredicateMiss,
+        StoppedBeforeActions,
+        ActionRejected
+    }
+
+    /// <summary>
+    /// 分开记录调用方的成功结果和计划实际经过的分支；谓词跳过可按原调用契约返回成功。
+    /// </summary>
+    internal readonly struct MobaTriggerPlanRunResult
+    {
+        internal readonly bool Succeeded;
+        internal readonly MobaTriggerPlanRunStatus Status;
+        internal readonly string Reason;
+
+        internal MobaTriggerPlanRunResult(bool succeeded, MobaTriggerPlanRunStatus status, string reason = null)
+        {
+            Succeeded = succeeded;
+            Status = status;
+            Reason = reason;
+        }
+    }
+
     internal sealed class MobaTriggerPlanExecutionRunner
     {
-        public bool Execute(
+        internal MobaTriggerPlanRunResult Execute(
             TriggerPlan<object> plan,
             ITriggerPlanExecutable executionRoot,
             bool hasExecutionRoot,
@@ -256,22 +282,24 @@ namespace AbilityKit.Demo.Moba.Services
                 : PlannedTrigger<object, IWorldResolver>.EvaluatePredicate(in plan, in args, in execCtx);
             if (control.StopPropagation || control.Cancel)
             {
-                return ok;
+                return new MobaTriggerPlanRunResult(ok, MobaTriggerPlanRunStatus.StoppedBeforeActions);
             }
 
             if (!ok)
             {
-                return predicateMissIsSuccess;
+                return new MobaTriggerPlanRunResult(predicateMissIsSuccess, MobaTriggerPlanRunStatus.PredicateMiss);
             }
 
-            if (planned == null)
+            var rootResult = planned == null ? executionRoot.Execute(args, in execCtx) : TriggerPlanExecutionResult.None;
+            if (planned != null) planned.Execute(args, execCtx);
+            if (control.IsActionRejected)
             {
-                var result = executionRoot.Execute(args, in execCtx);
-                return result.IsSuccess && !control.IsActionRejected;
+                return new MobaTriggerPlanRunResult(false, MobaTriggerPlanRunStatus.ActionRejected, control.ActionRejectReason);
             }
 
-            planned.Execute(args, execCtx);
-            return !control.IsActionRejected;
+            return rootResult.IsSuccess
+                ? new MobaTriggerPlanRunResult(true, MobaTriggerPlanRunStatus.Executed)
+                : new MobaTriggerPlanRunResult(false, MobaTriggerPlanRunStatus.Failed, rootResult.Reason);
         }
     }
 }

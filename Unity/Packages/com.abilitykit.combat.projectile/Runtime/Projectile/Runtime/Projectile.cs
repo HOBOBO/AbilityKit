@@ -5,6 +5,9 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Combat.Projectile
 {
+    /// <summary>
+    /// 由投射物世界管理并回收的活动弹体，保存定点运动、命中历史与事件调度状态。
+    /// </summary>
     internal sealed class Projectile : IPoolable
     {
         internal const int HitColliderBufferCapacity = 9;
@@ -24,7 +27,9 @@ namespace AbilityKit.Combat.Projectile
 
         public int SpawnFrame;
 
-        // 运动学状态全部定点化：逐帧积分路径跨平台位一致。
+        /*
+         * 运动学状态以定点数保存，帧推进时不对运行态反复做浮点往返转换。
+         */
         public FixedVec3 SpawnPosition;
         public FixedVec3 Position;
         public FixedVec3 Direction;

@@ -64,6 +64,13 @@ namespace AbilityKit.Ability.Editor.Utilities
                 return result;
             }
 
+            if (project.ExtensionIds.Count > 0)
+            {
+                var types = TriggerTypeDescriptorCatalog.CreateForProject(project);
+                result.Diagnostics.AddRange(types.ExtensionErrors);
+                if (types.ExtensionErrors.Count > 0) return result;
+            }
+
             if (project.EventCatalog == null)
                 AddError(result, "TRG3001", "project.eventCatalog", "必须分配事件目录。");
             if (project.GlobalBlackboardCatalog == null)

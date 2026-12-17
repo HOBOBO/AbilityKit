@@ -58,6 +58,7 @@ namespace AbilityKit.Game.Flow
         private readonly MobaPlayerLoadout[] _assembly;
         private readonly long _configRevision;
         private LocalStateSyncMotionCollisionCut _motionCollision;
+        private LocalStateSyncCharacterHfsmCut _characterHfsm;
         internal LocalStateSyncProjectileCut Flight { get; }
         internal int RoleCount => _rows.Length;
         internal int ActiveMotionCount => _motion.ActiveMotionCount;
@@ -173,6 +174,9 @@ namespace AbilityKit.Game.Flow
                 _economies[index] = (registry.GetEntityVersion(row.ActorId), hp.Current.RawValue,
                     actor.resourceContainer.Value.Map[ResourceType.Mana].Current.RawValue, states, initialized);
             }
+            _characterHfsm = LocalStateSyncCharacterHfsmCut.Capture(services, stamp.Tick, _rows.Select(row => row.ActorId));
+            _characterHfsm.Validate(services, _rows.Select(row => row.ActorId).ToArray(),
+                _economies.Select(value => value.Version).ToArray(), _contexts, _activeRunner);
             ValidateSettledReceipts(registry);
             _motionCollision?.Validate(services);
 
@@ -464,6 +468,9 @@ namespace AbilityKit.Game.Flow
             ValidateSettledReceipts(registry);
             _motionCollision?.Validate(services);
             if (_finiteExecution) PreflightExecution(services);
+            if (_characterHfsm == null) throw new InvalidOperationException("候选缺少同次 Character HFSM 恢复域。");
+            _characterHfsm.Validate(services, _rows.Select(row => row.ActorId).ToArray(),
+                _economies.Select(value => value.Version).ToArray(), _contexts, _activeRunner);
         }
 
         internal void Restore(IWorldResolver services, in LocalStateSyncCastScope scope, int tick)
@@ -530,6 +537,7 @@ namespace AbilityKit.Game.Flow
             ValidatePassiveSubscriptions(services);
             services.Resolve<MobaSkillCastRuntimeService>().RestoreRollbackSnapshot(in _casts);
             services.Resolve<MobaSkillEconomyService>().RestoreRollbackSnapshot(in _economy);
+            _characterHfsm?.Restore(services);
             if (_activeRunner != null)
             {
                 var coordinator = services.Resolve<SkillCastCoordinator>();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Minions;
 using AbilityKit.Demo.Moba.Services;
@@ -16,6 +17,11 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 
         public const string AttackerActorId = "attacker_actor_id";
         public const string TargetActorId = "target_actor_id";
+        internal const string SummonActorId = "summon_actor_id";
+        internal const string SummonId = "summon_id";
+        internal const string OwnerActorId = "owner_actor_id";
+        internal const string RootOwnerActorId = "root_owner_actor_id";
+        internal const string Reason = "reason";
         public const string DamageValue = "damage_value";
         public const string BaseDamage = "base_damage";
         public const string DamageRate = "damage_rate";
@@ -241,6 +247,15 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         nameof(MobaBattlePayloadFields.UnitActorId))]
     [GeneratePayloadFieldIds(
         typeof(MobaBattlePayloadFields),
+        "SupportsSummonField",
+        false,
+        nameof(MobaBattlePayloadFields.SummonActorId),
+        nameof(MobaBattlePayloadFields.SummonId),
+        nameof(MobaBattlePayloadFields.OwnerActorId),
+        nameof(MobaBattlePayloadFields.RootOwnerActorId),
+        nameof(MobaBattlePayloadFields.Reason))]
+    [GeneratePayloadFieldIds(
+        typeof(MobaBattlePayloadFields),
         "SupportsProjectileHitField",
         false,
         nameof(MobaBattlePayloadFields.ProjectileDistanceTravelled),
@@ -279,6 +294,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         IPayloadDoubleAccessor<UnitDieEventPayload>,
         IPayloadIntAccessor<UnitEventPayload>,
         IPayloadDoubleAccessor<UnitEventPayload>,
+        IPayloadIntAccessor<SummonEventPayload>,
         IPayloadIntAccessor<ProjectileHitArgs>,
         IPayloadDoubleAccessor<ProjectileHitArgs>
     {
@@ -624,6 +640,24 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 
             value = 0d;
             return false;
+        }
+
+        /// <summary>
+        /// 按现有字段 ID 读取召唤物事件中的原始整数；不推导所有者或重解释原因。
+        /// </summary>
+        public bool TryGet(in SummonEventPayload args, int fieldId, out int value)
+        {
+            value = 0;
+            if (args == null) return false;
+
+            if (fieldId == SummonActorIdId) value = args.SummonActorId;
+            else if (fieldId == SummonIdId) value = args.SummonId;
+            else if (fieldId == OwnerActorIdId) value = args.OwnerActorId;
+            else if (fieldId == RootOwnerActorIdId) value = args.RootOwnerActorId;
+            else if (fieldId == ReasonId) value = args.Reason;
+            else return false;
+
+            return true;
         }
 
         public bool TryGet(in ProjectileHitArgs args, int fieldId, out int value)

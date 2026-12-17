@@ -3,6 +3,7 @@ using AbilityKit.Ability.Share.ECS.Entitas;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Projectile;
+using AbilityKit.Combat.Projectile.AreaSweeps;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Gameplay;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
@@ -80,6 +81,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                 payloads.RegisterDoubleAccessor<Events.Unit.UnitDieEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitDieField);
                 payloads.RegisterIntAccessor<Events.Unit.UnitEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitEventField);
                 payloads.RegisterDoubleAccessor<Events.Unit.UnitEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitEventField);
+                payloads.RegisterIntAccessor<Events.Summon.SummonEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsSummonField);
                 Func<int, bool> projectileHitFieldPredicate = fieldId =>
                     MobaBattlePayloadAccessor.SupportsProjectileHitField(fieldId) ||
                     MobaBattlePayloadFields.IsRegisteredSkillParameterField(fieldId);
@@ -138,6 +140,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             });
 
             builder.AddModule(new EntitasEcsWorldModule());
+            builder.RegisterInstance(new AreaSweepCatalog(new EndpointRotationSweepExtension()));
             builder.AddModule(new ProjectileWorldModule());
             builder.AddModule(new MobaServicesAutoModule());
         }

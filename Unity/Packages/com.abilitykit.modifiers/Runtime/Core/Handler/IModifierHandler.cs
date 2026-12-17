@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修改器处理器接口
-    // ============================================================================
+    /*
+     * 修改器处理器接口
+     */
 
     /// <summary>
     /// 修改器处理器接口。
@@ -28,7 +28,7 @@ namespace AbilityKit.Modifiers
     /// var boolResult = boolHandler.Apply(false, modifier, context);
     ///
     /// // 自定义
-    /// public class MyHandler : IModifierHandler<MyType> { ... }
+    /// public class MyHandler : IModifierHandler&lt;MyType&gt; { ... }
     /// ```
     /// </summary>
     /// <typeparam name="TValue">被修改的值的类型</typeparam>
@@ -55,9 +55,9 @@ namespace AbilityKit.Modifiers
         TValue Combine(in Span<TValue> values);
     }
 
-    // ============================================================================
-    // 修改器处理器基类
-    // ============================================================================
+    /*
+     * 修改器处理器基类
+     */
 
     /// <summary>
     /// 修改器处理器基类。
@@ -76,11 +76,15 @@ namespace AbilityKit.Modifiers
 
             if (op != null)
             {
-                // 使用 IModifierOperator 进行计算
+                /*
+                 * 使用 IModifierOperator 进行计算
+                 */
                 return ApplyOperator(currentValue, op, value);
             }
 
-            // 自定义操作
+            /*
+             * 自定义操作
+             */
             return ApplyCustom(currentValue, modifier, context);
         }
 

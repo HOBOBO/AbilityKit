@@ -16,6 +16,8 @@ namespace AbilityKit.Demo.Moba.Services
     [WorldService(typeof(MobaUnitDeathSubscriber))]
     public sealed class MobaUnitDeathSubscriber : IWorldDeinitializable
     {
+        private static readonly MobaBoundTriggerEvent<UnitDieEventPayload> DieEvent = new(MobaUnitTriggering.Events.Die);
+
         private readonly AbilityKit.Triggering.Eventing.IEventBus _eventBus;
         private readonly MobaEntityManager _entities;
         private readonly IFrameTime _frameTime;
@@ -115,7 +117,6 @@ namespace AbilityKit.Demo.Moba.Services
 
         private void PublishDie(in MobaHealthChangeResult result)
         {
-            var eventId = MobaUnitTriggering.Events.Die;
             var origin = result.Origin;
             var payload = new UnitDieEventPayload(
                 actorId: result.TargetActorId,
@@ -126,14 +127,7 @@ namespace AbilityKit.Demo.Moba.Services
                 damageValue: result.AppliedValue,
                 origin: in origin);
             if (_eventBus == null) return;
-            var eid = AbilityKit.Demo.Moba.Services.TriggeringIdUtil.GetEventEid(eventId);
-            _eventBus.Publish(new EventKey<UnitDieEventPayload>(eid), in payload);
-            var objectKey = new EventKey<object>(eid);
-            if (_eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = payload;
-                _eventBus.Publish(objectKey, in boxed);
-            }
+            DieEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
         }
 
         internal void NotifyRespawned(int actorId)

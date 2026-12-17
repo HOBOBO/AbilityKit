@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修改器二进制编解码器
-    // ============================================================================
+    /*
+     * 修改器二进制编解码器
+     */
 
     /// <summary>
     /// 修改器快照数据（紧凑格式）。
@@ -31,39 +31,61 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ModifierSnapshotData
     {
-        /// <summary>二进制大小（固定 32 字节）</summary>
+        /// <summary>
+        /// 二进制大小（固定 32 字节）
+        /// </summary>
         public const int BinarySize = 32;
 
         #region 序列化字段
 
-        /// <summary>修改目标键</summary>
+        /// <summary>
+        /// 修改目标键
+        /// </summary>
         public uint KeyPacked;
 
-        /// <summary>操作类型</summary>
+        /// <summary>
+        /// 操作类型
+        /// </summary>
         public ModifierOp Op;
 
-        /// <summary>优先级</summary>
+        /// <summary>
+        /// 优先级
+        /// </summary>
         public short Priority;
 
-        /// <summary>来源标识</summary>
+        /// <summary>
+        /// 来源标识
+        /// </summary>
         public int SourceId;
 
-        /// <summary>数值类型</summary>
+        /// <summary>
+        /// 数值类型
+        /// </summary>
         public MagnitudeSourceType MagnitudeType;
 
-        /// <summary>基础值</summary>
+        /// <summary>
+        /// 基础值
+        /// </summary>
         public float BaseValue;
 
-        /// <summary>系数</summary>
+        /// <summary>
+        /// 系数
+        /// </summary>
         public float Coefficient;
 
-        /// <summary>衰减参数</summary>
+        /// <summary>
+        /// 衰减参数
+        /// </summary>
         public float DecayParams;
 
-        /// <summary>曲线数据索引</summary>
+        /// <summary>
+        /// 曲线数据索引
+        /// </summary>
         public int CurveDataIndex;
 
-        /// <summary>来源名称索引</summary>
+        /// <summary>
+        /// 来源名称索引
+        /// </summary>
         public short SourceNameIndex;
 
         #endregion
@@ -128,45 +150,67 @@ namespace AbilityKit.Modifiers
 
             int offset = 0;
 
-            // Key: 4 字节
+            /*
+             * Key: 4 字节
+             */
             LittleEndian.Write(buffer.Slice(offset, 4), KeyPacked);
             offset += 4;
 
-            // Op: 1 字节
+            /*
+             * Op: 1 字节
+             */
             buffer[offset++] = (byte)Op;
 
-            // Priority: 2 字节
+            /*
+             * Priority: 2 字节
+             */
             LittleEndian.Write(buffer.Slice(offset, 2), (ushort)Priority);
             offset += 2;
 
-            // SourceId: 4 字节
+            /*
+             * SourceId: 4 字节
+             */
             LittleEndian.Write(buffer.Slice(offset, 4), (uint)SourceId);
             offset += 4;
 
-            // MagnitudeType: 1 字节
+            /*
+             * MagnitudeType: 1 字节
+             */
             buffer[offset++] = (byte)MagnitudeType;
 
-            // BaseValue: 4 字节
+            /*
+             * BaseValue: 4 字节
+             */
             LittleEndian.WriteFloat(buffer.Slice(offset, 4), BaseValue);
             offset += 4;
 
-            // Coefficient: 4 字节
+            /*
+             * Coefficient: 4 字节
+             */
             LittleEndian.WriteFloat(buffer.Slice(offset, 4), Coefficient);
             offset += 4;
 
-            // DecayParams: 4 字节
+            /*
+             * DecayParams: 4 字节
+             */
             LittleEndian.WriteFloat(buffer.Slice(offset, 4), DecayParams);
             offset += 4;
 
-            // CurveDataIndex: 4 字节
+            /*
+             * CurveDataIndex: 4 字节
+             */
             LittleEndian.Write(buffer.Slice(offset, 4), (uint)CurveDataIndex);
             offset += 4;
 
-            // SourceNameIndex: 2 字节
+            /*
+             * SourceNameIndex: 2 字节
+             */
             LittleEndian.Write(buffer.Slice(offset, 2), (ushort)SourceNameIndex);
             offset += 2;
 
-            // 保留 2 字节对齐
+            /*
+             * 保留 2 字节对齐
+             */
             offset += 2;
 
             return offset;
@@ -185,45 +229,67 @@ namespace AbilityKit.Modifiers
             int offset = 0;
             var data = new ModifierSnapshotData();
 
-            // Key: 4 字节
+            /*
+             * Key: 4 字节
+             */
             data.KeyPacked = LittleEndian.ReadUInt32(buffer.Slice(offset, 4));
             offset += 4;
 
-            // Op: 1 字节
+            /*
+             * Op: 1 字节
+             */
             data.Op = (ModifierOp)buffer[offset++];
 
-            // Priority: 2 字节
+            /*
+             * Priority: 2 字节
+             */
             data.Priority = (short)LittleEndian.ReadUInt16(buffer.Slice(offset, 2));
             offset += 2;
 
-            // SourceId: 4 字节
+            /*
+             * SourceId: 4 字节
+             */
             data.SourceId = (int)LittleEndian.ReadUInt32(buffer.Slice(offset, 4));
             offset += 4;
 
-            // MagnitudeType: 1 字节
+            /*
+             * MagnitudeType: 1 字节
+             */
             data.MagnitudeType = (MagnitudeSourceType)buffer[offset++];
 
-            // BaseValue: 4 字节
+            /*
+             * BaseValue: 4 字节
+             */
             data.BaseValue = LittleEndian.ReadFloat(buffer.Slice(offset, 4));
             offset += 4;
 
-            // Coefficient: 4 字节
+            /*
+             * Coefficient: 4 字节
+             */
             data.Coefficient = LittleEndian.ReadFloat(buffer.Slice(offset, 4));
             offset += 4;
 
-            // DecayParams: 4 字节
+            /*
+             * DecayParams: 4 字节
+             */
             data.DecayParams = LittleEndian.ReadFloat(buffer.Slice(offset, 4));
             offset += 4;
 
-            // CurveDataIndex: 4 字节
+            /*
+             * CurveDataIndex: 4 字节
+             */
             data.CurveDataIndex = (int)LittleEndian.ReadUInt32(buffer.Slice(offset, 4));
             offset += 4;
 
-            // SourceNameIndex: 2 字节
+            /*
+             * SourceNameIndex: 2 字节
+             */
             data.SourceNameIndex = (short)LittleEndian.ReadUInt16(buffer.Slice(offset, 2));
             offset += 2;
 
-            // 跳过 2 字节对齐
+            /*
+             * 跳过 2 字节对齐
+             */
             offset += 2;
 
             return data;
@@ -277,9 +343,9 @@ namespace AbilityKit.Modifiers
         #endregion
     }
 
-    // ============================================================================
-    // 小端字节序工具
-    // ============================================================================
+    /*
+     * 小端字节序工具
+     */
 
     /// <summary>
     /// 小端字节序读写工具。

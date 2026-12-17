@@ -24,6 +24,9 @@ namespace AbilityKit.Attributes.Core
 
         private int _nextHandle;
 
+        /// <summary>
+        /// 保存可复用的修饰器槽位；空闲时使用下一空闲槽索引串起空闲链。
+        /// </summary>
         private struct ModifierSlot
         {
             public int Handle;
@@ -38,6 +41,9 @@ namespace AbilityKit.Attributes.Core
         private int[] _handleToSlotIndex = new int[0];
         private ModifierData[] _activeModifierScratch = new ModifierData[0];
 
+        /// <summary>
+        /// 绑定组、有效属性标识和上下文并初始化修饰器句柄状态；基础值由组的存储槽提供。
+        /// </summary>
         public AttributeInstance(AttributeGroup group, AttributeId id, AttributeContext ctx)
         {
             if (group == null) throw new ArgumentNullException(nameof(group));
@@ -55,8 +61,14 @@ namespace AbilityKit.Attributes.Core
             _modifierFreeHead = -1;
         }
 
+        /// <summary>
+        /// 返回实例绑定的属性标识。
+        /// </summary>
         public AttributeId Id => _id;
 
+        /// <summary>
+        /// 获取或写入组内存储的基础值；差值绝对值小于 0.00001 时忽略写入，否则标记待重算。
+        /// </summary>
         public float BaseValue
         {
             get => _group.GetSlotRef(_rawId).BaseValue;
@@ -69,6 +81,9 @@ namespace AbilityKit.Attributes.Core
             }
         }
 
+        /// <summary>
+        /// 返回公式和约束处理后的值；缓存失效时先按当前上下文计算修饰结果，再求公式并应用约束。
+        /// </summary>
         public float Value
         {
             get
@@ -83,6 +98,9 @@ namespace AbilityKit.Attributes.Core
             }
         }
 
+        /// <summary>
+        /// 重算后新旧值的差值绝对值大于 0.00001 时同步发送属性标识和新旧值；静默求值仅保留依赖失效。
+        /// </summary>
         public event Action<AttributeId, float, float> Changed;
 
         #region 修改器管理
@@ -236,14 +254,20 @@ namespace AbilityKit.Attributes.Core
 
             var modifierData = GetActiveModifierDataForRecompute();
 
-            // 使用完整 AttributeContext 计算，支持等级曲线、属性引用、时间衰减和管道来源。
+            /*
+             * 使用完整 AttributeContext 计算，支持等级曲线、属性引用、时间衰减和管道来源。
+             */
             var modifierResult = _calculator.Calculate(modifierData, slot.BaseValue, _ctx);
 
-            // 调用公式计算（通过 Context 获取 Registry）
+            /*
+             * 调用公式计算（通过 Context 获取 Registry）
+             */
             var formula = _ctx.Registry.GetFormula(_id);
             var v = formula.Evaluate(_ctx, _id, slot.BaseValue, modifierResult);
 
-            // 应用约束
+            /*
+             * 应用约束
+             */
             var constraint = _ctx.Registry.GetConstraint(_id);
             if (constraint != null)
             {

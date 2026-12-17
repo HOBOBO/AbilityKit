@@ -6,8 +6,14 @@ using Newtonsoft.Json;
 
 namespace AbilityKit.Core.Recording.Core
 {
+    /// <summary>
+    /// 使用 UTF-8 JSON 保存容器，事件字节负载以 Base64 文本表示。
+    /// </summary>
     public sealed class JsonRecordContainerSerializer : IRecordContainerSerializer
     {
+        /// <summary>
+        /// 生成带缩进的 JSON 字节；不额外按轨道或帧排序，空容器引用编码成 JSON 空值。
+        /// </summary>
         public byte[] Serialize(RecordContainer container)
         {
             var dto = ToDto(container);
@@ -15,6 +21,9 @@ namespace AbilityKit.Core.Recording.Core
             return Encoding.UTF8.GetBytes(json);
         }
 
+        /// <summary>
+        /// 从 UTF-8 JSON 重建轨道；无数据或 JSON 空值返回空引用，解析和 Base64 错误向外传播。
+        /// </summary>
         public RecordContainer Deserialize(byte[] data)
         {
             if (data == null || data.Length == 0) return null;
@@ -122,6 +131,9 @@ namespace AbilityKit.Core.Recording.Core
             return container;
         }
 
+        /// <summary>
+        /// 容器的 JSON 中间表示，以列表存放轨道条目。
+        /// </summary>
         [Serializable]
         private sealed class RecordContainerDto
         {
@@ -129,6 +141,9 @@ namespace AbilityKit.Core.Recording.Core
             public List<RecordTrackDto> Tracks;
         }
 
+        /// <summary>
+        /// 单条轨道的 JSON 中间表示，携带格式描述及展开的事件列表。
+        /// </summary>
         [Serializable]
         private sealed class RecordTrackDto
         {
@@ -138,6 +153,9 @@ namespace AbilityKit.Core.Recording.Core
             public List<RecordEventDto> Events;
         }
 
+        /// <summary>
+        /// 轨道事件的 JSON 中间表示，字节负载由 Base64 字符串携带。
+        /// </summary>
         [Serializable]
         private sealed class RecordEventDto
         {

@@ -9,8 +9,7 @@ using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
     /// <summary>
-    /// 随机顺序节点：开始时洗牌，按随机序执行顺序语义（任一子节点失败立Failure
-    /// 全部成功Success——修BTCore 实现中途中断语义缺失的问题�?
+    /// 使用节点专属确定性随机流洗牌子节点，再依次执行；遇到失败即停止，全部成功才成功。
     /// </summary>
     public class RandomSequenceNode : CompositeNode, NodeStateful
     {
@@ -19,20 +18,32 @@ namespace AbilityKit.BehaviorTree.Nodes
         private readonly List<int> _order = new();
         private int _childCount;
 
+        /// <summary>
+        /// 保存节点专属随机流及子节点数量，供启动和中止后的洗牌使用。
+        /// </summary>
         protected override void OnCompositeInit(in NodeInitContext context)
         {
             _random = context.Random;
             _childCount = context.ChildCount;
         }
 
+        /// <summary>
+        /// 新一轮开始时重新洗牌全部子节点。
+        /// </summary>
         public override void OnStart(AbilityKit.BehaviorTree.Execution.ExecutionContext context)
         {
             Shuffle();
         }
 
+        /// <summary>
+        /// 返回未完成列表的末项；列表为空时返回零，但不会派发。
+        /// </summary>
         protected internal override int CurrentChildIndex
             => _order.Count > 0 ? _order[_order.Count - 1] : 0;
 
+        /// <summary>
+        /// 移除刚结束的子节点。成功时按剩余数量返回运行中或成功，非成功结果直接保留。
+        /// </summary>
         protected internal override void OnChildExecuted(int childIndex, NodeState childState)
         {
             if (_order.Count > 0) _order.RemoveAt(_order.Count - 1);
@@ -41,9 +52,15 @@ namespace AbilityKit.BehaviorTree.Nodes
                 : childState;
         }
 
+        /// <summary>
+        /// 还有待执行的子节点且当前未失败时允许派发。
+        /// </summary>
         protected internal override bool CanExecute()
             => _order.Count > 0 && State != NodeState.Failure;
 
+        /// <summary>
+        /// 重新洗牌全部子节点并标记为运行中，不按传入的分支索引定位。
+        /// </summary>
         protected internal override void OnConditionalAbort(int childIndex)
         {
             Shuffle();
@@ -65,6 +82,9 @@ namespace AbilityKit.BehaviorTree.Nodes
             }
         }
 
+        /// <summary>
+        /// 按内部列表顺序保存剩余子节点的相对索引，恢复后仍从末项派发。
+        /// </summary>
         public string CaptureState()
         {
             var builder = new StringBuilder();
@@ -76,6 +96,9 @@ namespace AbilityKit.BehaviorTree.Nodes
             return builder.ToString();
         }
 
+        /// <summary>
+        /// 清空现有列表，按载荷中的逗号分隔索引重建剩余子节点；空载荷视为耗尽，不重新洗牌。
+        /// </summary>
         public void RestoreState(string payload)
         {
             _order.Clear();

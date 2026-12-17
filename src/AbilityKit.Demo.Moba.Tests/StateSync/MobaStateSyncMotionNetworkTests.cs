@@ -59,7 +59,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
                 row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, actor.modelId.Value, 0);
         }).ToArray();
         var envelope = new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId,
-            scope.Stream, 1, 0, anchor, 1, ownerId, 1, bytes);
+            scope.Stream, 1, 0, anchor, 1, ownerId, 1, cut.WriteCharacterNetwork(settings.Fingerprint, 2));
         var raw = new GatewayStateSyncSnapshot(scope.WorldId, anchor, 0, true, projected, 1,
             usesFixedBaseline: true, stateStreamGeneration: scope.Stream, snapshotId: 1,
             playerSkillBaseline: baselineBytes, skillRecovery: envelope);
@@ -135,7 +135,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         byte[] Capture(EntitasWorld world, int tick)
         {
             var next = new LocalStateSyncCastStamp(in scope, tick, tick);
-            return LocalStateSyncBattleRosterCut.CaptureFiniteMotion(world, in next, Rows(world), settings.Mask).WriteMotionNetwork(settings.Fingerprint);
+            return LocalStateSyncBattleRosterCut.CaptureFiniteMotion(world, in next, Rows(world), settings.Mask).WriteCharacterNetwork(settings.Fingerprint, 2);
         }
 
         void Step(EntitasWorld world, int tick)

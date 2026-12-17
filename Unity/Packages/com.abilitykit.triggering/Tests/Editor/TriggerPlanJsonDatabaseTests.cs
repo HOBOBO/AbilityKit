@@ -22,6 +22,41 @@ namespace AbilityKit.Triggering.Tests
         private const string RuntimeRevisionSource = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":4100,\"EventName\":\"test:revision\"}]}";
 
         [Test]
+        public void RuntimeDocument_DoesNotShareMutableArgumentsOrMaterializedBlackboards()
+        {
+            var json = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":1,\"Actions\":[{\"ActionId\":2," +
+                "\"Args\":{\"amount\":{\"Kind\":\"Const\",\"ConstValue\":4}}}]}],\"Blackboards\":[" +
+                "{\"BoardId\":1,\"Scope\":\"global\",\"Keys\":[{\"KeyId\":2,\"Type\":\"Int\",\"IntValue\":4}]}," +
+                "{\"BoardId\":3,\"Scope\":\"owner\",\"Keys\":[{\"KeyId\":2,\"Type\":\"Int\",\"IntValue\":5}]}]}";
+            var first = new TriggerPlanJsonDatabase();
+            var second = new TriggerPlanJsonDatabase();
+            first.LoadFromJson(json, "first", null, out var document);
+            second.LoadFromJson(json, "second", document, out var reused);
+            Assert.That(reused, Is.SameAs(document));
+            first.Records[0].Plan.Actions[0].Args.Clear();
+            Assert.That(second.Records[0].Plan.Actions[0].Args.ContainsKey("amount"), Is.True);
+
+            var globalFirst = new DictionaryBlackboardResolver();
+            var globalSecond = new DictionaryBlackboardResolver();
+            var ownerFirst = new OwnerBlackboardStore(globalFirst);
+            var ownerSecond = new OwnerBlackboardStore(globalSecond);
+            first.InitializeBlackboards(globalFirst);
+            second.InitializeBlackboards(globalSecond);
+            first.ConfigureOwnerBlackboards(ownerFirst);
+            second.ConfigureOwnerBlackboards(ownerSecond);
+            Assert.That(globalFirst.TryResolve(1, out var firstGlobal), Is.True);
+            Assert.That(globalSecond.TryResolve(1, out var secondGlobal), Is.True);
+            Assert.That(ownerFirst.GetOrCreate(7).TryResolve(3, out var firstOwner), Is.True);
+            Assert.That(ownerSecond.GetOrCreate(7).TryResolve(3, out var secondOwner), Is.True);
+            firstGlobal.SetInt(2, 99);
+            firstOwner.SetInt(2, 99);
+            Assert.That(secondGlobal.TryGetInt(2, out var globalValue), Is.True);
+            Assert.That(secondOwner.TryGetInt(2, out var ownerValue), Is.True);
+            Assert.That(globalValue, Is.EqualTo(4));
+            Assert.That(ownerValue, Is.EqualTo(5));
+        }
+
+        [Test]
         public void RuntimeDocument_ReusesOnlyStaticTextAndPreservesRecordOrderAndIsolation()
         {
             var json = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":1,\"Priority\":2,\"ExecutionRoot\":{\"Kind\":\"Sequence\",\"Children\":[]}}," +

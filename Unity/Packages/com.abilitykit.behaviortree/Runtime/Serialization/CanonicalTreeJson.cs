@@ -11,17 +11,27 @@ namespace AbilityKit.BehaviorTree.Serialization
     using AbilityKit.BehaviorTree.Definition;
     using AbilityKit.BehaviorTree.Execution;
 
+    /// <summary>
+    /// 集中管理运行定义与快照的 JSON 格式；定义使用缩进输出，快照使用紧凑输出。
+    /// 使用驼峰成员名，不改写字典键名或节点属性名，并用专用转换器保留属性类型和定点数原始编码。
+    /// </summary>
     internal static class CanonicalTreeJson
     {
         private static readonly JsonSerializerSettings DefinitionSettings = CreateSettings(true);
         private static readonly JsonSerializerSettings SnapshotSettings = CreateSettings(false);
 
+        /// <summary>
+        /// 序列化非空运行定义，不在写出前执行定义校验。
+        /// </summary>
         public static string Save(TreeDefinition definition)
         {
             if (definition == null) throw new ArgumentNullException(nameof(definition));
             return JsonConvert.SerializeObject(definition, DefinitionSettings);
         }
 
+        /// <summary>
+        /// 拒绝带创作数据标记的根对象，反序列化后只检查运行定义的基本数据形状。
+        /// </summary>
         public static TreeDefinition Load(string json)
         {
             if (string.IsNullOrWhiteSpace(json))
@@ -45,9 +55,15 @@ namespace AbilityKit.BehaviorTree.Serialization
             return definition;
         }
 
+        /// <summary>
+        /// 按快照设置序列化数据，不访问运行中的树或执行快照校验。
+        /// </summary>
         public static string SaveSnapshot(TreeRuntimeSnapshot snapshot)
             => JsonConvert.SerializeObject(snapshot, SnapshotSettings);
 
+        /// <summary>
+        /// 反序列化快照；未生成对象时失败，不在解析阶段迁移版本。
+        /// </summary>
         public static TreeRuntimeSnapshot LoadSnapshot(string json)
         {
             var snapshot = JsonConvert.DeserializeObject<TreeRuntimeSnapshot>(json, SnapshotSettings);
@@ -101,8 +117,14 @@ namespace AbilityKit.BehaviorTree.Serialization
             };
         }
 
+        /// <summary>
+        /// 在带有类型标记的 JSON 对象与节点属性值之间转换，定点数使用原始整数编码。
+        /// </summary>
         private sealed class PropertyValueConverter : JsonConverter<PropertyValue>
         {
+            /// <summary>
+            /// 写出类型名及对应的值载荷；空引用写作 JSON 空值。
+            /// </summary>
             public override void WriteJson(JsonWriter writer, PropertyValue? value, JsonSerializer serializer)
             {
                 if (value == null)
@@ -126,6 +148,10 @@ namespace AbilityKit.BehaviorTree.Serialization
                 token.WriteTo(writer);
             }
 
+            /// <summary>
+            /// 从类型标记选择值读取方式；拒绝缺少类型标记或不受支持类型的对象。
+            /// 缺少值字段时使用对应类型的默认值。
+            /// </summary>
             public override PropertyValue? ReadJson(
                 JsonReader reader,
                 Type objectType,
@@ -156,8 +182,14 @@ namespace AbilityKit.BehaviorTree.Serialization
             }
         }
 
+        /// <summary>
+        /// 将属性容器映射为以原属性名为键的 JSON 对象，不对键名进行大小写转换。
+        /// </summary>
         private sealed class PropertyBagConverter : JsonConverter<PropertyBag>
         {
+            /// <summary>
+            /// 按属性容器的枚举顺序写出原键名，并委托序列化器转换各属性值。
+            /// </summary>
             public override void WriteJson(JsonWriter writer, PropertyBag? value, JsonSerializer serializer)
             {
                 if (value == null)
@@ -175,6 +207,9 @@ namespace AbilityKit.BehaviorTree.Serialization
                 writer.WriteEndObject();
             }
 
+            /// <summary>
+            /// 读取 JSON 对象中的属性值；复用已有容器时同名有效项覆盖，空值项不写入。
+            /// </summary>
             public override PropertyBag? ReadJson(
                 JsonReader reader,
                 Type objectType,

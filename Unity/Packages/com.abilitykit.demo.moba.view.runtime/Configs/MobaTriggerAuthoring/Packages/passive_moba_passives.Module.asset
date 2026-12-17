@@ -39858,7 +39858,7 @@ MonoBehaviour:
       Data: true
     - Name: EntryMode
       Entry: 3
-      Data: 1
+      Data: 0
     - Name: Event
       Entry: 1
       Data: unit.die

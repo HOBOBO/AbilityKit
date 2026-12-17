@@ -47,6 +47,8 @@ namespace AbilityKit.Game.Flow
             if (firstSlot == secondSlot) throw new InvalidOperationException("技能恢复需要两个不同槽位。");
             var baseline = new LocalStateSyncCommittedBaseline(in delivery, in committed, in scope, configs);
             var proof = baseline.Proof;
+            if (MobaSkillRecoveryMotionCodec.ReadVersion(proof.CopySection()) != MobaSkillRecoveryCharacterCodec.Version)
+                throw new InvalidOperationException("网络预测需要同次 Character HFSM 域；旧版基线不授予技能预测资格。");
             var stamp = new LocalStateSyncCastStamp(in scope, committed.Frame, delivery.SnapshotId);
             var roster = ReadNetwork(proof.CopySection(), fingerprint, in stamp, baseline.Rows, networkProjection: true);
             if (roster.Flight.NetworkMask != mask) throw new InvalidOperationException("技能恢复碰撞范围与显式装配不匹配。");
@@ -68,6 +70,21 @@ namespace AbilityKit.Game.Flow
 
         internal byte[] WriteNetwork(string fingerprint)
             => MobaSkillRecoveryCodec.Encode(CreateNetworkBaseline(fingerprint, finiteMotion: false));
+
+        /// <summary>
+        /// 同次角色域封装既有领域基线，保持其独立版本；总预算由 v5 编解码器统一检查。
+        /// </summary>
+        internal byte[] WriteCharacterNetwork(string fingerprint, int baselineVersion)
+        {
+            if (_characterHfsm == null) throw new InvalidOperationException("Character HFSM domain is not ready.");
+            var baseline = baselineVersion switch {
+                1 => WriteNetwork(fingerprint), 2 => WriteMotionNetwork(fingerprint),
+                3 => WriteExecutionNetwork(fingerprint), 4 => WriteMovementNetwork(fingerprint),
+                _ => throw new ArgumentException("Unsupported character baseline version.") };
+            var value = new MobaSkillRecoveryPayloadV5 { Version = MobaSkillRecoveryCharacterCodec.Version,
+                Baseline = baseline, Characters = _characterHfsm.CopyValues() };
+            return MobaSkillRecoveryCharacterCodec.Encode(in value);
+        }
 
         private MobaSkillRecoveryPayload CreateNetworkBaseline(string fingerprint, bool finiteMotion, bool finiteSkill = false, bool movement = false)
         {
@@ -109,6 +126,12 @@ namespace AbilityKit.Game.Flow
             in LocalStateSyncCastStamp stamp, GatewayStateSyncActorSnapshot[] committedRows, bool networkProjection = false)
         {
             var version = MobaSkillRecoveryMotionCodec.ReadVersion(bytes);
+            var characters = version == 5 ? MobaSkillRecoveryCharacterCodec.Decode(bytes) : (MobaSkillRecoveryPayloadV5?)null;
+            if (characters is { } characterDomain)
+            {
+                bytes = characterDomain.Baseline;
+                version = MobaSkillRecoveryMotionCodec.ReadVersion(bytes);
+            }
             var movement = version == 4 ? MobaSkillRecoveryMovementCodec.Decode(bytes) : (MobaSkillRecoveryPayloadV4?)null;
             var execution = movement is { } completeMovement ? MobaSkillRecoveryMovementCodec.ProjectExecution(in completeMovement) : version == 3 ? MobaSkillRecoveryExecutionCodec.Decode(bytes) : (MobaSkillRecoveryPayloadV3?)null;
             var finite = execution?.Motion ?? (version == 2 ? MobaSkillRecoveryMotionCodec.Decode(bytes) : (MobaSkillRecoveryPayloadV2?)null);
@@ -132,7 +155,10 @@ namespace AbilityKit.Game.Flow
                         row.VelocityX, row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, flight.Physics.TemplateId, sourceActorId);
                 }).ToArray();
             }
-            return new LocalStateSyncBattleRosterCut(in payload, in stamp, committedRows, finite, execution, movement?.Motion.Baseline.Roles);
+            var cut = new LocalStateSyncBattleRosterCut(in payload, in stamp, committedRows, finite, execution, movement?.Motion.Baseline.Roles);
+            if (characters is { } characterValues)
+                cut._characterHfsm = new LocalStateSyncCharacterHfsmCut(stamp.Tick, characterValues.Characters);
+            return cut;
         }
 
         private LocalStateSyncBattleRosterCut(in MobaSkillRecoveryPayload payload, in LocalStateSyncCastStamp stamp,

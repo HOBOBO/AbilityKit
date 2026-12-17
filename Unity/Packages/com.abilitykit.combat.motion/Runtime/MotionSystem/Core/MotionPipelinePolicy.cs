@@ -3,27 +3,37 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Combat.MotionSystem.Core
 {
+    /// <summary>
+    /// 保存管线的跨组抑制映射；由组内胜出的覆盖型来源触发，叠加来源不会触发映射。
+    /// </summary>
     public sealed class MotionPipelinePolicy
     {
         private Dictionary<int, int[]> _suppressedByGroup;
 
+        /// <summary>
+        /// 创建不含任何抑制规则的策略。
+        /// </summary>
         public MotionPipelinePolicy()
         {
             _suppressedByGroup = new Dictionary<int, int[]>(8);
         }
 
+        /// <summary>
+        /// 创建默认抑制规则：技能与路径跟随抑制基础移动，控制抑制基础移动、技能与路径跟随。
+        /// </summary>
         public static MotionPipelinePolicy CreateDefault()
         {
             var p = new MotionPipelinePolicy();
-            // 主动技能位移运行期间应接管常规移动。
             p.SetSuppressedGroups(MotionGroups.Ability, MotionGroups.Locomotion);
-            // 寻路跟随运行期间接管常规移动（AI 导航时压制直线摇杆输入）。
             p.SetSuppressedGroups(MotionGroups.Path, MotionGroups.Locomotion);
-            // 硬控位移会压制主动移动，但允许被动位移来源继续叠加。
             p.SetSuppressedGroups(MotionGroups.Control, MotionGroups.Locomotion, MotionGroups.Ability, MotionGroups.Path);
             return p;
         }
 
+        /// <summary>
+        /// 设置指定组的完整目标列表；保留顺序和重复项，并复制输入数组。
+        /// 传入空引用或空数组时删除该组的规则。
+        /// </summary>
         public void SetSuppressedGroups(int suppressorGroupId, params int[] suppressedGroupIds)
         {
             if (suppressedGroupIds == null || suppressedGroupIds.Length == 0)
@@ -37,6 +47,10 @@ namespace AbilityKit.Combat.MotionSystem.Core
             _suppressedByGroup[suppressorGroupId] = copy;
         }
 
+        /// <summary>
+        /// 查询指定组的抑制目标列表；未找到时输出空引用。
+        /// 返回的是策略内部数组，不是副本；仅用于读取，改规则应调用设置方法。
+        /// </summary>
         public bool TryGetSuppressedGroups(int suppressorGroupId, out int[] suppressedGroupIds)
         {
             return _suppressedByGroup.TryGetValue(suppressorGroupId, out suppressedGroupIds);

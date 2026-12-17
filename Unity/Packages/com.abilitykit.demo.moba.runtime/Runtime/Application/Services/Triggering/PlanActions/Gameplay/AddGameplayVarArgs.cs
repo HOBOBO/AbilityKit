@@ -1,6 +1,7 @@
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.AddGameplayVar)]
+    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.AddGameplayVar,
+        AuthoringDisplayName = "增加玩法变量", AuthoringCategory = "Action/Gameplay")]
     public readonly struct AddGameplayVarArgs
     {
         public readonly int KeyId;

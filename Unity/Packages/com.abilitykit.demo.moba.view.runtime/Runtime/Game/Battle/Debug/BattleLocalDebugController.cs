@@ -173,11 +173,12 @@ namespace AbilityKit.Game.Flow
             Context.Plan.HostMode == BattleHostMode.GatewayRemote && Context.Plan.World.EnableGmTools &&
             Context.CanSubmitGameplayInput;
 
-        internal bool CanReplaceHero => IsAvailable || (CanSubmitNetworkGm && Context.Plan.UsesStateSyncAuthority);
+        internal bool CanReplaceHero => IsAvailable || (CanSubmitNetworkGm &&
+            (Context.Plan.UsesStateSyncAuthority || (Context.Plan.UsesSettledFrames && Context.LocalActorId > 0)));
 
         internal string HeroReplacementUnavailableReason => CanReplaceHero ? string.Empty :
             CanSubmitNetworkGm && !Context.Plan.UsesStateSyncAuthority
-                ? "当前帧同步预测会话不支持战斗中切英雄；可在大厅选角，或使用状态同步测试。"
+                ? "帧同步换英雄需要训练用结算会话和已绑定的角色。"
                 : "GM 工具未启用，或战斗会话尚不可提交。";
 
         public bool HasSession

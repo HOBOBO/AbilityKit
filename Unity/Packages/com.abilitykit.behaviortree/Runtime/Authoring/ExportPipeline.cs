@@ -11,21 +11,54 @@ using AbilityKit.BehaviorTree.Serialization;
 
 namespace AbilityKit.BehaviorTree.Authoring
 {
+    /// <summary>
+    /// 表示一棵树在某个导出目标上的处理结果，或没有目标时的跳过结果。
+    /// </summary>
     public enum ExportStatus
     {
+        /// <summary>
+        /// 目标 JSON 文件已创建或因内容变化而重写。
+        /// </summary>
         Exported = 0,
+        /// <summary>
+        /// 目标文件内容与待导出内容一致，本次未重写。
+        /// </summary>
         Unchanged = 1,
+        /// <summary>
+        /// 源文件读取、构建校验或目标写入失败，原因由报告条目携带。
+        /// </summary>
         Error = 2,
+        /// <summary>
+        /// 未配置输出目录，跳过该树的构建导出和文件写入。
+        /// </summary>
         SkippedNoTargets = 3,
     }
 
+    /// <summary>
+    /// 记录一棵树的某个导出目标及其结果；未配置目标时也可以记录单条跳过结果。
+    /// </summary>
     public sealed class ExportReportEntry
     {
+        /// <summary>
+        /// 报告关联的树标识；清单级错误使用占位标识。
+        /// </summary>
         public string TreeId { get; }
+        /// <summary>
+        /// 调用方配置的目标目录；没有具体目标时使用占位值，不一定是完整路径。
+        /// </summary>
         public string Target { get; }
+        /// <summary>
+        /// 该条目的导出结果类别。
+        /// </summary>
         public ExportStatus Status { get; }
+        /// <summary>
+        /// 补充信息：成功写入时记录文件路径，失败时记录原因，未变化时可以为空。
+        /// </summary>
         public string Message { get; }
 
+        /// <summary>
+        /// 组装导出报告条目；空消息归一为空字符串。
+        /// </summary>
         public ExportReportEntry(string treeId, string target, ExportStatus status, string message)
         {
             TreeId = treeId;
@@ -35,8 +68,20 @@ namespace AbilityKit.BehaviorTree.Authoring
         }
     }
 
+    /// <summary>
+    /// 将行为树导出至指定目录，按树与目标记录结果；批次不提供整体事务或回滚。
+    /// </summary>
     public static class ExportPipeline
     {
+        /// <summary>
+        /// 为每棵树生成一次运行时定义 JSON，并写到各目标。内容相同则保留原文件，校验失败则不写该树的目标文件。
+        /// </summary>
+        /// <param name="trees">待导出的树；键用于命名输出文件，值是创作文档。</param>
+        /// <param name="exportTargetDirectories">目标目录列表；为空时为每棵树返回跳过记录。</param>
+        /// <param name="registry">构建校验所用的节点注册中心。</param>
+        /// <param name="repositoryRoot">解析相对目标目录的基准；空值使用当前工作目录。</param>
+        /// <param name="resolverTrees">可选的子树解析文档集合，按文档内部树标识索引；未提供时使用待导出的树。</param>
+        /// <returns>按输入树和目标顺序生成的结果；单个目标的读写失败不回滚已写入的其他文件。</returns>
         public static List<ExportReportEntry> ExportAll(
             IEnumerable<KeyValuePair<string, AuthoringSourceDocument>> trees,
             IReadOnlyList<string> exportTargetDirectories,
@@ -126,6 +171,10 @@ namespace AbilityKit.BehaviorTree.Authoring
             }
         }
 
+        /// <summary>
+        /// 将绝对目录规范化，或以指定仓库根目录为基准解析相对目录；不创建目录，也不限制结果必须位于根目录内。
+        /// </summary>
+        /// <exception cref="ArgumentException">目标目录为空或只含空白。</exception>
         public static string ResolveDirectory(string target, string repositoryRoot)
         {
             if (string.IsNullOrWhiteSpace(target))
@@ -135,6 +184,10 @@ namespace AbilityKit.BehaviorTree.Authoring
                 : Path.GetFullPath(Path.Combine(repositoryRoot, target));
         }
 
+        /// <summary>
+        /// 按清单读取源 JSON，校验源文件内的树标识与清单匹配，再批量构建和导出。
+        /// 缺失、无法加载或标识不匹配的源文件按配置目标记录错误；其余文档继续处理，并组成子树解析范围。
+        /// </summary>
         public static List<ExportReportEntry> ExportProject(
             ProjectManifest manifest,
             NodeRegistry registry,
@@ -205,6 +258,9 @@ namespace AbilityKit.BehaviorTree.Authoring
             return report;
         }
 
+        /// <summary>
+        /// 从文档树标识建立子树解析索引；跳过空标识并保留首次遇到的同名定义。解析成功时返回定义的独立副本。
+        /// </summary>
         private sealed class DocumentTreeDefinitionResolver : TreeDefinitionResolver
         {
             private readonly Dictionary<string, TreeDefinition> _definitions =
@@ -236,6 +292,9 @@ namespace AbilityKit.BehaviorTree.Authoring
             }
         }
 
+        /// <summary>
+        /// 按序号比较检查树标识是否为空白或重复，返回所有发现的错误，不执行导出。
+        /// </summary>
         public static List<string> ValidateUniqueTreeIds(IEnumerable<string> treeIds)
         {
             var errors = new List<string>();
@@ -255,6 +314,9 @@ namespace AbilityKit.BehaviorTree.Authoring
             return errors;
         }
 
+        /// <summary>
+        /// 对文本的 UTF-8 字节计算 SHA-256，返回带连字符的十六进制字符串；空引用按空字符串处理。
+        /// </summary>
         public static string HashContent(string content)
         {
             using var sha = SHA256.Create();

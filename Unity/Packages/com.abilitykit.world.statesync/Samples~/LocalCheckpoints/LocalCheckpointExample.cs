@@ -29,6 +29,9 @@ namespace AbilityKit.Ability.StateSync.Samples
             return !checkpoints.TryRestore(10) && frames.Count == 2 && frames[0] == 11 && frames[1] == 12;
         }
 
+        /// <summary>
+        /// 示例中的最小可恢复实体，仅捕获并恢复一个位置值。
+        /// </summary>
         private sealed class ExampleActor : IRollbackable
         {
             internal Vec3 Position;

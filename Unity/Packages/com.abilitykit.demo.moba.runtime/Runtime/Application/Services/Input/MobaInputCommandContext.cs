@@ -18,7 +18,8 @@ namespace AbilityKit.Demo.Moba.Services
         Predicted,
         Received,
         Replay,
-        Settled
+        Settled,
+        SettlingAuthority
     }
 
     /// <summary>
@@ -36,7 +37,8 @@ namespace AbilityKit.Demo.Moba.Services
         /// </summary>
         public bool IsReplay => ExecutionKind == MobaInputExecutionKind.Replay;
         internal MobaInputExecutionKind ExecutionKind { get; }
-        internal bool IsAuthority => ExecutionKind == MobaInputExecutionKind.Authority;
+        internal bool IsAuthority => ExecutionKind is MobaInputExecutionKind.Authority or MobaInputExecutionKind.SettlingAuthority;
+        internal bool IsSettlingAuthority => ExecutionKind == MobaInputExecutionKind.SettlingAuthority;
         internal bool IsSettled => ExecutionKind == MobaInputExecutionKind.Settled;
         internal IReadOnlyList<AbilityKit.Ability.Host.PlayerInputCommand> PreviousPredictionExecutions { get; set; }
 
@@ -46,10 +48,14 @@ namespace AbilityKit.Demo.Moba.Services
             foreach (var previous in PreviousPredictionExecutions)
             {
                 if (previous.Frame.Value != command.Frame.Value || previous.Player.Value != command.Player.Value ||
-                    previous.OpCode != command.OpCode || previous.Payload?.Length != command.Payload?.Length) continue;
+                    previous.OpCode != command.OpCode) continue;
+                var oldPayload = previous.Payload;
+                if (AbilityKit.Protocol.Moba.Generated.GatewayFrameSync.MobaFrameActorScope.HasScope(oldPayload) &&
+                    !AbilityKit.Protocol.Moba.Generated.GatewayFrameSync.MobaFrameActorScope.TryRead(oldPayload, out _, out oldPayload)) continue;
+                if (oldPayload?.Length != command.Payload?.Length) continue;
                 var equal = true;
                 for (var i = 0; i < (command.Payload?.Length ?? 0); i++)
-                    if (previous.Payload[i] != command.Payload[i]) { equal = false; break; }
+                    if (oldPayload[i] != command.Payload[i]) { equal = false; break; }
                 if (equal) return true;
             }
             return false;

@@ -1,3 +1,4 @@
+using AbilityKit.Ability.FrameSync;
 using AbilityKit.Combat.Collision;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
@@ -151,6 +152,48 @@ public sealed class MobaProjectileCollisionRuleTests
             new ProjectileCollisionRuleDTO { Role = (ProjectileCollisionRole)99 },
         }});
         Assert.False(invalid.TryResolveRuntimeSettings(out _, out _, out _, out _));
+    }
+
+    [Fact]
+    public void Block_reports_the_front_collider_without_hitting_the_actor_behind_and_replays()
+    {
+        var collision = new GridCollisionWorld();
+        using var registry = new MobaActorRegistry();
+        var contexts = new Contexts();
+        Actor(contexts, registry, 1, 90, Team.Team1, EntityMainType.Unit, UnitSubType.Hero);
+        var shape = ColliderShape.CreateSphere(Vec3.Zero, .1f);
+        var target = collision.Add(new Transform3(new Vec3(4, 0, 0), Quat.Identity, Vec3.One), shape, 1);
+        var blocker = collision.Add(new Transform3(new Vec3(2, 0, 0), Quat.Identity, Vec3.One), shape, 1);
+        Actor(contexts, registry, 2, target.Value, Team.Team2, EntityMainType.Unit, UnitSubType.Hero);
+        Actor(contexts, registry, 3, blocker.Value, Team.Team2, EntityMainType.Unit, UnitSubType.Minion);
+        var filter = new MobaProjectileCollisionFilter(registry, rules: new[] {
+            Rule(ProjectileCollisionRole.OtherActor, ProjectileCollisionResponse.Block, subtype: UnitSubType.Minion),
+        });
+        var world = new ProjectileWorld(collision);
+        world.SetHitFilterResolver(new MobaProjectileCollisionFilterResolver(registry));
+        var id = world.Spawn(new ProjectileSpawnParams(1, 987, 0, 1, 0, Vec3.Zero, Vec3.Right,
+            20, 0, 0, 0, 90, 100, 1 << 1, ColliderId.Invalid, hitFilter: filter));
+        var checkpoint = world.ExportRollback(new FrameIndex(0));
+
+        var expected = CheckBlock(world);
+        var candidate = new ProjectileWorld(collision);
+        candidate.SetHitFilterResolver(new MobaProjectileCollisionFilterResolver(registry));
+        candidate.ImportRollback(new FrameIndex(0), checkpoint);
+        Assert.Equal(expected, CheckBlock(candidate));
+
+        ProjectileExitEvent CheckBlock(ProjectileWorld simulation)
+        {
+            var hits = new List<ProjectileHitEvent>();
+            var exits = new List<ProjectileExitEvent>();
+            simulation.Tick(1, .25f, hits, exits, null);
+            Assert.Empty(hits);
+            var exit = Assert.Single(exits);
+            Assert.Equal(id, exit.Projectile);
+            Assert.Equal(ProjectileExitReason.Blocked, exit.Reason);
+            Assert.Equal(blocker, exit.BlockerCollider);
+            Assert.Equal(0, simulation.ActiveCount);
+            return exit;
+        }
     }
 
     [Fact]

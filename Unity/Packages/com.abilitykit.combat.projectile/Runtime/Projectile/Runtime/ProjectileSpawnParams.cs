@@ -2,22 +2,62 @@ using AbilityKit.Core.Mathematics;
 
 namespace AbilityKit.Combat.Projectile
 {
-    public enum ProjectileMaxDistanceResponse { Exit = 0, SuspendAtDestination = 1, ReturnToSource = 2 }
+    /// <summary>
+    /// 定义出程距离预算耗尽时，世界对弹体执行的状态转换。
+    /// </summary>
+    public enum ProjectileMaxDistanceResponse
+    {
+        /// <summary>
+        /// 移除弹体，并以距离耗尽为原因记录退出。
+        /// </summary>
+        Exit = 0,
 
+        /// <summary>
+        /// 保留弹体，在落点暂停并记录到达事件。
+        /// </summary>
+        SuspendAtDestination = 1,
+
+        /// <summary>
+        /// 记录出程到达帧，并切换为返程，不发出到达事件。
+        /// </summary>
+        ReturnToSource = 2
+    }
+
+    /// <summary>
+    /// 决定是否在碰撞体过滤之外，按角色身份记录已接受的命中。
+    /// </summary>
     public enum ProjectileHitIdentityPolicy
     {
+        /// <summary>
+        /// 不额外按角色去重；弹射策略仍维护自己的角色命中历史。
+        /// </summary>
         Collider = 0,
-        /// <summary>Accept each resolved actor at most once during this projectile's lifetime.</summary>
+        /// <summary>
+        /// 整段生命周期内，同一个可解析的角色至多接受一次命中。
+        /// </summary>
         OncePerActor = 1,
-        /// <summary>Each resolved actor can be contacted once outbound and once returning.</summary>
+        /// <summary>
+        /// 分别记录出程与返程命中的角色，同一角色每一程至多接受一次命中。
+        /// </summary>
         OncePerActorPerLeg = 2,
     }
 
+    /// <summary>
+    /// 用于创建内置或已注册命中策略的标识，也是回滚恢复时重建策略的依据。
+    /// </summary>
     public enum ProjectileHitPolicyKind
     {
+        /// <summary>
+        /// 接受一次命中即退出。
+        /// </summary>
         ExitOnHit = 0,
+        /// <summary>
+        /// 允许继续推进，直到穿透命中预算用尽。
+        /// </summary>
         Pierce = 1,
-        /// <summary>Retarget after each hit until the configured maximum number of hit targets is reached.</summary>
+        /// <summary>
+        /// 命中后可重新选择未命中的目标，直到命中预算耗尽或无法续接目标。
+        /// </summary>
         Bounce = 2,
     }
 
@@ -29,54 +69,150 @@ namespace AbilityKit.Combat.Projectile
     /// </remarks>
     public readonly struct ProjectileSpawnParams
     {
+        /// <summary>
+        /// 所属方标识，传给命中过滤器和弹射选目标逻辑。
+        /// </summary>
         public readonly int OwnerId;
+        /// <summary>
+        /// 发射使用的投射物模板标识，用于事件和状态关联。
+        /// </summary>
         public readonly int TemplateId;
+        /// <summary>
+        /// 直接发射角色的标识，返程优先查询该角色。
+        /// </summary>
         public readonly int LauncherActorId;
+        /// <summary>
+        /// 发射链根角色的标识，直接发射者不可用时可作为返程目标。
+        /// </summary>
         public readonly int RootActorId;
+        /// <summary>
+        /// 出生帧，用于计算定时返程和命中帧差。
+        /// </summary>
         public readonly int SpawnFrame;
 
+        /// <summary>
+        /// 弹体的出生世界位置，生成时转换到定点运动状态。
+        /// </summary>
         public readonly Vec3 Position;
+        /// <summary>
+        /// 初始运动方向，生成时按给定分量转为定点，不额外归一化。
+        /// </summary>
         public readonly Vec3 Direction;
+        /// <summary>
+        /// 基础推进速度；返程速度未设为正值时仍沿用此值。
+        /// </summary>
         public readonly float Speed;
+        /// <summary>
+        /// 正值指定追踪角色；返程逻辑优先于此追踪目标。
+        /// </summary>
         public readonly int TrackingTargetActorId;
+        /// <summary>
+        /// 追踪弧线的基础弧高，公开构造将负值修正为零。
+        /// </summary>
         public readonly float TrackingArcHeight;
+        /// <summary>
+        /// 追踪弧高随段起点到目标的水平距离增加的系数。
+        /// </summary>
         public readonly float TrackingArcHeightPerUnit;
+        /// <summary>
+        /// 正值指定追踪弧时长；未指定时按水平距离和速度推导。
+        /// </summary>
         public readonly float TrackingArcDurationSeconds;
+        /// <summary>
+        /// 弹射换目标时交给目标提供者的搜索半径。
+        /// </summary>
         public readonly float BounceSearchRadius;
 
+        /// <summary>
+        /// 相对出生帧的定时返程阈值；非正值关闭，不能和距离返程并用。
+        /// </summary>
         public readonly int ReturnAfterFrames;
+        /// <summary>
+        /// 正值指定返程推进速度；非正值沿用基础速度。
+        /// </summary>
         public readonly float ReturnSpeed;
+        /// <summary>
+        /// 返程停靠距离；非负时检查到达，负值跳过该检查。
+        /// </summary>
         public readonly float ReturnStopDistance;
 
+        /// <summary>
+        /// 存活帧预算；非正值在生成时转换为最大整数预算。
+        /// </summary>
         public readonly int LifetimeFrames;
+        /// <summary>
+        /// 出程距离预算；普通退出模式下，仅正值启用距离限制。
+        /// </summary>
         public readonly float MaxDistance;
+        /// <summary>
+        /// 出程耗尽后的处理方式；到点暂停和距离返程要求正的有限预算。
+        /// </summary>
         public readonly ProjectileMaxDistanceResponse MaxDistanceResponse;
 
+        /// <summary>
+        /// 碰撞查询使用的层掩码。
+        /// </summary>
         public readonly int CollisionLayerMask;
+        /// <summary>
+        /// 每次扫掠预先排除的碰撞体；零值不指定排除项。
+        /// </summary>
         public readonly ColliderId IgnoreCollider;
+        /// <summary>
+        /// 碰撞盒的半尺寸；全零时使用射线扫掠。
+        /// </summary>
         public readonly Vec3 CollisionHalfExtents;
 
+        /// <summary>
+        /// 可选的策略实例，优先于按种类和参数创建的策略。
+        /// </summary>
         public readonly IProjectileHitPolicy HitPolicy;
+        /// <summary>
+        /// 生成时的剩余命中预算；默认弹射策略可用配置预算替换历史默认值一。
+        /// </summary>
         public readonly int HitsRemaining;
 
+        /// <summary>
+        /// 策略种类，用于默认策略构造、弹射分支和回滚恢复。
+        /// </summary>
         public readonly ProjectileHitPolicyKind HitPolicyKind;
         /// <summary>
         /// 对弹射表示最多命中的不同目标数（包含首个目标），对穿透表示最大命中次数。
         /// </summary>
         public readonly int HitPolicyParam;
 
+        /// <summary>
+        /// 周期通知的帧间隔；非正值关闭周期通知。
+        /// </summary>
         public readonly int TickIntervalFrames;
 
+        /// <summary>
+        /// 可选的命中过滤器，未直接提供时按键解析或使用默认过滤器。
+        /// </summary>
         public readonly IProjectileHitFilter HitFilter;
         /// <summary>
         /// 可选的稳定标识，用于在另一世界导入时重新解析过滤器。
         /// </summary>
         public readonly int HitFilterKey;
+        /// <summary>
+        /// 同一最近命中碰撞体再次允许命中的等待帧数；非正值关闭。
+        /// </summary>
         public readonly int HitCooldownFrames;
+        /// <summary>
+        /// 命中角色去重方式；启用按角色去重时世界必须配置身份提供者。
+        /// </summary>
         public readonly ProjectileHitIdentityPolicy HitIdentityPolicy;
 
+        /// <summary>
+        /// 生成后是否先保持暂停，等待外部恢复运动。
+        /// </summary>
         public readonly bool StartSuspended;
+        /// <summary>
+        /// 发射阵型中的槽位索引，公开构造将负值修正为零。
+        /// </summary>
         public readonly int PatternSlotIndex;
+        /// <summary>
+        /// 发射阵型的槽位总数，公开构造将非正值修正为一。
+        /// </summary>
         public readonly int PatternSlotCount;
 
         /// <summary>

@@ -130,6 +130,7 @@ namespace AbilityKit.Game.Test.UnitTest
             private int _predictedHud, _motionPose, _expiredHud;
             private int _sampledFrame = -1;
             private readonly System.Collections.Generic.Dictionary<string, int> _clockSamples = new();
+            private readonly System.Collections.Generic.List<(object Creation, CandidateCreationDiagnostics Services)> _creationReports = new();
             private object? _sampledReplay;
             private string _updateStamp = string.Empty;
             private DateTime _nextCast;
@@ -147,6 +148,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
             internal bool Tick()
             {
+                FlushCandidateDiagnostics();
                 PollNetwork();
                 /*
                  * EditorApplication.update 可能在同一渲染帧内运行多次。
@@ -235,6 +237,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     }
                     var recoveryTiming = session.LastRecoveryTiming;
                     var restoreTiming = session.LastRestoreTiming;
+                    var networkTiming = _recovery.NetworkPredictionRecovery;
                     var proof = _recovery.CommittedSkillRecovery;
                     _localHud = Math.Max(_localHud, icons.Count(icon => icon.gameObject.activeInHierarchy && icon.TargetActorId == _context.LocalActorId));
                     _remoteHud = Math.Max(_remoteHud, icons.Count(icon => icon.gameObject.activeInHierarchy && icon.TargetActorId != _context.LocalActorId));
@@ -255,6 +258,13 @@ namespace AbilityKit.Game.Test.UnitTest
                             recoveryTiming.Value.Release } : null,
                         restore = restoreTiming.HasValue ? new { restoreTiming.Value.WorldCreate,
                             restoreTiming.Value.Assemble, restoreTiming.Value.Import, restoreTiming.Value.AllocatedBytes } : null,
+                        networkRecovery = networkTiming.HasValue ? new { networkTiming.Value.SnapshotId,
+                            networkTiming.Value.Tick, networkTiming.Value.StartedSeconds, networkTiming.Value.CompletedSeconds,
+                            networkTiming.Value.Decode, networkTiming.Value.Adopt, networkTiming.Value.Total,
+                            networkTiming.Value.AllocatedBytes, networkTiming.Value.Gc0, networkTiming.Value.Gc1,
+                            networkTiming.Value.Gc2, result = networkTiming.Value.Result?.ToString() } : null,
+                        commit = new { timing.Value.ReceivedSeconds, timing.Value.CommittedSeconds,
+                            timing.Value.IntervalTicks, timing.Value.ArrivalIntervalSeconds },
                         stopwatchFrequency = System.Diagnostics.Stopwatch.Frequency,
                         localHud = icons.Count(icon => icon.gameObject.activeInHierarchy && icon.TargetActorId == _context.LocalActorId),
                         remoteHud = icons.Count(icon => icon.gameObject.activeInHierarchy && icon.TargetActorId != _context.LocalActorId),
@@ -300,6 +310,11 @@ namespace AbilityKit.Game.Test.UnitTest
             private EntitasWorld CreateCandidate()
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
+                var startedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+                var gc0 = GC.CollectionCount(0);
+                var gc1 = GC.CollectionCount(1);
+                var gc2 = GC.CollectionCount(2);
                 var source = _context.Plan.LaunchSpec;
                 var players = source.Players.Select(player => new MobaPlayerLoadout(player.PlayerId, player.TeamId,
                     player.HeroId, player.AttributeTemplateId, player.Level, player.BasicAttackSkillId, player.SkillIds,
@@ -322,27 +337,46 @@ namespace AbilityKit.Game.Test.UnitTest
                 recipe.ConfigDescriptions = _configDescriptions;
                 recipe.TriggerDocuments = _triggerDocuments;
                 options.Modules.Add(recipe);
-                options.Modules.Add(new CandidateCreationDiagnostics(_options.ResultPath, name));
+                var diagnostics = new CandidateCreationDiagnostics();
+                options.Modules.Add(diagnostics);
                 new MobaBattleWorldBlueprint().Configure(options);
                 var configureMs = watch.Elapsed.TotalMilliseconds;
                 var world = new EntitasWorld(options);
                 var constructMs = watch.Elapsed.TotalMilliseconds;
+                var initialized = false;
                 try
                 {
                     world.Initialize();
-                    File.AppendAllText(_options.ResultPath + ".creation.jsonl", JsonConvert.SerializeObject(new {
-                        name, servicesMs, configureMs = configureMs - servicesMs,
-                        constructMs = constructMs - configureMs, initializeMs = watch.Elapsed.TotalMilliseconds - constructMs,
-                        triggerDocumentHits = _triggerDocuments.Hits,
-                        descriptionHits = _configDescriptions.Hits, descriptionFallbacks = _configDescriptions.Fallbacks,
-                        retainedDescriptions = _configDescriptions.HasRetainedVersion,
-                        configVerificationMs = _configDescriptions.LastVerificationTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
-                        configDecodeMs = _configDescriptions.LastDecodeTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
-                        configLoadMs = _configDescriptions.LastLoadTicks * 1000d / System.Diagnostics.Stopwatch.Frequency
-                    }) + Environment.NewLine);
+                    initialized = true;
                     return world;
                 }
-                catch { world.Dispose(); throw; }
+                finally
+                {
+                    /* 停表后暂存纯值，下一次观测时统一写盘；候选恢复路径内不做诊断文件 I/O。 */
+                    watch.Stop();
+                    var completedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                    var collections0 = GC.CollectionCount(0) - gc0;
+                    var collections1 = GC.CollectionCount(1) - gc1;
+                    var collections2 = GC.CollectionCount(2) - gc2;
+                    try
+                    {
+                        _creationReports.Add((new {
+                            name, servicesMs, configureMs = configureMs - servicesMs,
+                            constructMs = constructMs - configureMs, initializeMs = watch.Elapsed.TotalMilliseconds - constructMs,
+                            initialized, startedTicks, completedTicks, totalMs = watch.Elapsed.TotalMilliseconds,
+                            allocatedBytes, gc0 = collections0, gc1 = collections1, gc2 = collections2,
+                            triggerDocumentHits = _triggerDocuments.Hits,
+                            descriptionHits = _configDescriptions.Hits, descriptionFallbacks = _configDescriptions.Fallbacks,
+                            retainedDescriptions = _configDescriptions.HasRetainedVersion,
+                            configVerificationMs = _configDescriptions.LastVerificationTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
+                            configDecodeMs = _configDescriptions.LastDecodeTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
+                            configLoadMs = _configDescriptions.LastLoadTicks * 1000d / System.Diagnostics.Stopwatch.Frequency
+                        }, diagnostics));
+                    }
+                    catch { if (initialized) world.Dispose(); throw; }
+                    finally { if (!initialized) world.Dispose(); }
+                }
             }
 
             private void PollNetwork()
@@ -375,15 +409,29 @@ namespace AbilityKit.Game.Test.UnitTest
                 }) + Environment.NewLine);
             }
 
-            public void Dispose() { _configDescriptions.Dispose(); _triggerDocuments.Dispose(); }
+            private void FlushCandidateDiagnostics()
+            {
+                foreach (var report in _creationReports)
+                {
+                    var row = Newtonsoft.Json.Linq.JObject.FromObject(report.Creation);
+                    report.Services.Flush(_options.ResultPath, (string)row["name"]!);
+                    File.AppendAllText(_options.ResultPath + ".creation.jsonl", row.ToString(Formatting.None) + Environment.NewLine);
+                }
+                _creationReports.Clear();
+            }
+
+            public void Dispose()
+            {
+                try { FlushCandidateDiagnostics(); }
+                finally { _configDescriptions.Dispose(); _triggerDocuments.Dispose(); }
+            }
 
             /// <summary>
             /// 只测量候选初始化的服务创建，不共享配置、实体或恢复结果，也不改变领域准入。
             /// </summary>
             private sealed class CandidateCreationDiagnostics : IWorldModule, IWorldModuleInfo
             {
-                private readonly string _path, _world;
-                internal CandidateCreationDiagnostics(string path, string world) { _path = path; _world = world; }
+                private readonly System.Collections.Generic.List<object> _samples = new();
                 public string Id => "moba.test.candidate-creation-diagnostics";
                 public int Order => 1;
                 public Type[] DependsOn => new[] { typeof(MobaFiniteExecutionScenarioRecipe) };
@@ -400,12 +448,33 @@ namespace AbilityKit.Game.Test.UnitTest
                     builder.Register<T>(original.Lifetime, services =>
                     {
                         var watch = System.Diagnostics.Stopwatch.StartNew();
-                        var result = (T)original.Factory(services);
-                        File.AppendAllText(_path + ".services.jsonl", JsonConvert.SerializeObject(new {
-                            world = _world, service = typeof(T).Name, milliseconds = watch.Elapsed.TotalMilliseconds
-                        }) + Environment.NewLine);
-                        return result;
+                        var allocated = GC.GetAllocatedBytesForCurrentThread();
+                        var succeeded = false;
+                        try
+                        {
+                            var result = (T)original.Factory(services);
+                            succeeded = true;
+                            return result;
+                        }
+                        finally
+                        {
+                            watch.Stop();
+                            _samples.Add(new { service = typeof(T).Name, succeeded,
+                                milliseconds = watch.Elapsed.TotalMilliseconds,
+                                allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocated });
+                        }
                     });
+                }
+
+                internal void Flush(string path, string world)
+                {
+                    foreach (var sample in _samples)
+                    {
+                        var row = Newtonsoft.Json.Linq.JObject.FromObject(sample);
+                        row["world"] = world;
+                        File.AppendAllText(path + ".services.jsonl", row.ToString(Formatting.None) + Environment.NewLine);
+                    }
+                    _samples.Clear();
                 }
             }
             private sealed class NetworkControl

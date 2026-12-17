@@ -20,6 +20,7 @@
     "AbilityKit.Demo.Moba.View.Runtime",
     "AbilityKit.Game.UnitTests",
     "AbilityKit.Ability.Editor",
+    "AbilityKit.Ability.Explain",
     "AbilityKit.Demo.Moba.Share",
     "AbilityKit.Pipeline",
     "AbilityKit.World.DI",

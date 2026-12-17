@@ -153,17 +153,28 @@ namespace AbilityKit.HFSM
 
 		public TStateId ActiveStateName => ActiveState.name;
 
+		/// <summary>
+		/// 当前是否持有活动子状态；退出后清除，并不表示历史上是否调用过初始化。
+		/// </summary>
 		public bool IsInitialized => activeState != null;
 
-		/// <summary>Compatibility alias for <see cref="IsInitialized"/>.</summary>
+		/// <summary>
+		/// 保留的活动状态查询入口，与 <see cref="IsInitialized"/> 返回相同结果。
+		/// </summary>
 		public bool IsActive => IsInitialized;
 
 		public TStateId PendingStateName => pendingTransition.targetState;
+		/// <summary>
+		/// 返回挂起的普通转换所指向的已注册状态；没有挂起转换或挂起的是退出转换时返回空引用。
+		/// </summary>
 		public StateBase<TStateId> PendingState =>
 			pendingTransition.isPending && !pendingTransition.isExitTransition
 				? GetState(PendingStateName)
 				: null;
 		public bool HasPendingTransition => pendingTransition.isPending;
+		/// <summary>
+		/// 指示正等待离开本机，而不是等待切换到本机内的目标状态。
+		/// </summary>
 		public bool IsPendingExitTransition =>
 			pendingTransition.isPending && pendingTransition.isExitTransition;
 
@@ -491,8 +502,9 @@ namespace AbilityKit.HFSM
 				startState = (activeState.name, true);
 			}
 
-			// Exiting cancels delayed transitions. An interrupted composite may report cancellation
-			// from OnExit and must not be allowed to enter another state while the machine is stopping.
+			/*
+			 * 先清除挂起转换，再调用活动子状态的退出钩子，避免钩子报告取消时继续原转换。
+			 */
 			pendingTransition.Clear();
 			activeState.OnExit();
 			// By setting the activeState to null, the state's onExit method won't be called
@@ -516,8 +528,8 @@ namespace AbilityKit.HFSM
 		}
 
 		/// <summary>
-		/// Restores the machine's structural runtime state without invoking lifecycle callbacks.
-		/// Intended for deterministic rollback systems that restore child state separately.
+		/// 恢复机器的启动状态和活动位置，并清除挂起转换；不调用进入或退出钩子，也不恢复子状态自身的载荷。
+		/// 先校验启动状态，再更新机器位置；活动状态不存在时抛出异常，先前对启动状态和挂起转换的修改不会撤销。
 		/// </summary>
 		public void RestoreRuntimeState(bool hasActiveState, TStateId activeStateName, TStateId rememberedStartStateName)
 		{
@@ -852,6 +864,9 @@ namespace AbilityKit.HFSM
 			(activeState as IActionable<TEvent>)?.OnAction<TData>(trigger, data);
 		}
 
+		/// <summary>
+		/// 查询活动子状态是否提供指定动作，不派发动作；没有活动状态时抛出状态机异常。
+		/// </summary>
 		public virtual bool HasAction(TEvent trigger)
 		{
 			EnsureIsInitializedFor("Checking actions of the active state");

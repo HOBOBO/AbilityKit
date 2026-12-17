@@ -102,6 +102,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             if (table == Buffs)
                 node.Actions.Add(ExplainAction.Navigate("预览 Buff 表现", Route("buff_preview", id.ToString())));
+            if (table is Passives or Buffs or Projectiles or Areas)
+                node.Actions.Add(ExplainAction.Navigate("编辑 Trigger 引用", Route("trigger_workbook", id.ToString(), table.Substring(Luban.Length))));
             if (Workbooks.TryGetValue(table, out var workbook))
             {
                 if (table == Luban + MobaTargetQueryWorkbook.TableId)
@@ -125,21 +127,36 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             if (string.IsNullOrEmpty(phaseId)) return null;
             var asset = AssetDatabase.LoadAssetAtPath<SkillFlowSO>(MobaSkillPipelineExporter.FlowAsset);
-            var flow = asset?.dataList?.FirstOrDefault(item => item != null && item.Id == flowId);
-            return FindTimeline(flow?.Phases, phaseId);
+            var flows = asset?.dataList?.Where(item => item != null && item.Id == flowId).Take(2).ToArray();
+            if (flows?.Length != 1) return null;
+            var phases = FindPhases(flows[0].Phases, phaseId).Take(2).ToArray();
+            return phases.Length == 1 ? phases[0] as SkillTimelinePhaseDef : null;
         }
 
-        private static SkillTimelinePhaseDef FindTimeline(IEnumerable<SkillPhaseDef> phases, string id)
+        private static IEnumerable<SkillPhaseDef> FindPhases(IEnumerable<SkillPhaseDef> phases, string id)
         {
-            if (phases == null) return null;
+            if (phases == null) yield break;
             foreach (var phase in phases)
             {
-                if (phase is SkillTimelinePhaseDef timeline && phase.PhaseId == id) return timeline;
-                var nested = phase is SkillCompositePhaseDef composite ? FindTimeline(composite.Children, id) :
-                    phase is SkillRepeatPhaseDef repeat ? FindTimeline(new[] { repeat.Phase }, id) : null;
-                if (nested != null) return nested;
+                if (phase == null) continue;
+                if (phase.PhaseId == id) yield return phase;
+                IEnumerable<SkillPhaseDef> children = phase is SkillCompositePhaseDef composite ? composite.Children :
+                    phase is SkillRepeatPhaseDef repeat ? new[] { repeat.Phase } : null;
+                foreach (var nested in FindPhases(children, id)) yield return nested;
             }
-            return null;
+        }
+
+        internal static ExplainAction FindAuthoredTimelinePointAction(int flowId, string phaseId, int triggerId, int atMs)
+        {
+            var phase = FindAuthoredTimeline(flowId, phaseId);
+            if (phase?.MobaLogicTimeline == null) return null;
+            var source = MobaSkillFlowTimelineBinding.SourcePathForLogic(AssetDatabase.GetAssetPath(phase.MobaLogicTimeline));
+            if (source == null) return null;
+            var text = AssetDatabase.LoadAssetAtPath<TextAsset>(source);
+            if (text == null) return null;
+            var draft = NBC.ActionEditor.Json.Deserialize(typeof(NBC.ActionEditor.Asset), text.text) as NBC.ActionEditor.Asset;
+            draft?.Init();
+            return FindTimelinePoint(draft, triggerId, atMs) == null ? null : TimelinePointAction(source, triggerId, atMs);
         }
 
         internal static void BindPrefab(ExplainNode node, ExplainResolveResult result, string resource)
@@ -179,6 +196,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 {
                     case "workbook": OpenWorkbook(value); break;
                     case "mapped_workbooks": MobaMappedWorkbookWindow.Open(); break;
+                    case "trigger_workbook": MobaMappedWorkbookWindow.OpenTable(extra["phase"], value); break;
                     case "target_query": MobaMappedWorkbookWindow.OpenTable(MobaTargetQueryWorkbook.TableId, value); break;
                     case "motion_group": MobaMappedWorkbookWindow.OpenTable(MobaMotionGroupPreview.TableId, value); break;
                     case "flow":
@@ -421,9 +439,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal static (MobaConfigDatabase Config, TriggerPlanJsonDatabase Triggers) ReadPublishedValidationInputs()
         {
             var loader = new ResourcesTextAssetLoader();
+            return (ReadPublishedConfig(loader), ReadPublishedTriggerPlans(loader));
+        }
+
+        internal static MobaConfigDatabase ReadPublishedConfig(ResourcesTextAssetLoader loader = null)
+        {
+            loader ??= new ResourcesTextAssetLoader();
             var database = new MobaConfigDatabase(textAssetLoader: loader);
             new LubanGroupsMobaConfigLoadProfile(loader).Load(database);
-            return (database, ReadPublishedTriggerPlans(loader));
+            return database;
         }
 
         internal static TriggerPlanJsonDatabase ReadPublishedTriggerPlans(ResourcesTextAssetLoader loader = null) =>

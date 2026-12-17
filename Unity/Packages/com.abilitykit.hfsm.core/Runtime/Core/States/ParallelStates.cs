@@ -193,6 +193,9 @@ namespace AbilityKit.HFSM
 			}
 		}
 
+		/// <summary>
+		/// 按子状态顺序查询，遇到首个支持指定动作的子状态即返回真；不会广播执行该动作。
+		/// </summary>
 		public bool HasAction(TEvent trigger)
 		{
 			foreach (var state in states)

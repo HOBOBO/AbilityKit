@@ -31,6 +31,18 @@ namespace AbilityKit.Ability.Editor.Utilities
             return FindValue(null, node, string.Empty, false, null, null, aliases);
         }
 
+        /// <summary>
+        /// 按优先级解析计划编译所用的参数路径；仅允许从常量对象读取嵌套字段。
+        /// </summary>
+        internal static TriggerAuthoringArgumentValueMatch FindRuntimeValue(
+            ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            TriggerNodeData node,
+            string nodePath,
+            params string[] aliases)
+        {
+            return FindValue(diagnostics, node, nodePath, true, null, null, aliases);
+        }
+
         public static TriggerAuthoringArgumentValueMatch FindValue(
             ICollection<TriggerAuthoringDiagnostic> diagnostics,
             TriggerNodeData node,

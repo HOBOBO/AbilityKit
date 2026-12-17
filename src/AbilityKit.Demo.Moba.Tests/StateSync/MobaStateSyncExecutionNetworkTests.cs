@@ -40,8 +40,8 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         for (var tick = 1; tick <= anchor; tick++) Step(source, tick);
         var stamp = new LocalStateSyncCastStamp(in scope, anchor, 1);
         var rows = Rows(source);
-        var bytes = LocalStateSyncBattleRosterCut.CaptureFiniteExecution(source, in stamp, rows, settings.Mask)
-            .WriteExecutionNetwork(settings.Fingerprint);
+        var captured = LocalStateSyncBattleRosterCut.CaptureFiniteExecution(source, in stamp, rows, settings.Mask);
+        var bytes = captured.WriteExecutionNetwork(settings.Fingerprint);
         Assert.Equal(3, MobaSkillRecoveryMotionCodec.ReadVersion(bytes));
         var payload = MobaSkillRecoveryExecutionCodec.Decode(bytes);
         if (anchor == 4)
@@ -68,7 +68,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
                 row.VelocityX, row.VelocityZ, row.Hp, row.HpMax, row.TeamId, row.Kind, actor.modelId.Value, 0);
         }).ToArray();
         var envelope = new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId,
-            scope.Stream, 1, 0, anchor, 1, ownerId, 1, bytes);
+            scope.Stream, 1, 0, anchor, 1, ownerId, 1, captured.WriteCharacterNetwork(settings.Fingerprint, 3));
         var raw = new GatewayStateSyncSnapshot(scope.WorldId, anchor, 0, true, projected, 1,
             usesFixedBaseline: true, stateStreamGeneration: scope.Stream, snapshotId: 1,
             playerSkillBaseline: baselineBytes, skillRecovery: envelope);
@@ -152,7 +152,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         {
             var next = new LocalStateSyncCastStamp(in scope, tick, tick);
             return LocalStateSyncBattleRosterCut.CaptureFiniteExecution(world, in next, Rows(world), settings.Mask)
-                .WriteExecutionNetwork(settings.Fingerprint);
+                .WriteCharacterNetwork(settings.Fingerprint, 3);
         }
         void Step(EntitasWorld world, int tick)
         {

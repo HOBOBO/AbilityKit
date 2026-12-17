@@ -19,6 +19,7 @@ using AbilityKit.Demo.Moba.Console.Battle.Config;
 using AbilityKit.Demo.Moba.Console.Bootstrap;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Events.Summon;
+using AbilityKit.Demo.Moba.Gameplay;
 using AbilityKit.Demo.Moba.Input;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Area;
@@ -90,7 +91,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
         var stamp = new LocalStateSyncCastStamp(in scope, anchorTick, 1);
         var captured = LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, rows, settings.Mask);
         var bytes = captured.WriteNetwork(settings.Fingerprint);
-        var decoded = LocalStateSyncBattleRosterCut.ReadNetwork(bytes, settings.Fingerprint, in stamp, rows);
+        var decoded = LocalStateSyncBattleRosterCut.ReadNetwork(captured.WriteCharacterNetwork(settings.Fingerprint, 1), settings.Fingerprint, in stamp, rows);
         Assert.Equal(bytes, decoded.WriteNetwork(settings.Fingerprint));
         var baselineBytes = MobaStateSyncPlayerBaselineCapture.Capture(services, 1, 1, Array.Empty<byte>());
         var bindings = MobaStateSyncPlayerBaselineCodec.Decode(baselineBytes).Players.ToDictionary(value => value.ActorId);
@@ -105,7 +106,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             settings.Mask, networkProjection: true);
         Assert.Equal(bytes, networkCapture.WriteNetwork(settings.Fingerprint));
         var envelope = new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId, scope.Stream,
-            stamp.Revision, 0, anchorTick, 1, ownerId, scope.EntityVersion, bytes);
+            stamp.Revision, 0, anchorTick, 1, ownerId, scope.EntityVersion, captured.WriteCharacterNetwork(settings.Fingerprint, 1));
         var raw = new GatewayStateSyncSnapshot(scope.WorldId, anchorTick, 0, true, projectedRows, 1,
             usesFixedBaseline: true, stateStreamGeneration: scope.Stream, snapshotId: stamp.Revision,
             playerSkillBaseline: baselineBytes, skillRecovery: envelope);
@@ -1046,6 +1047,25 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
     }
 
     [Fact]
+    public void Configured_time_limit_ends_game_as_draw_in_the_state_sync_authority_world()
+    {
+        using var authority = BattleWorld.Build("gameplay-time-expired-authority", gameplayId: 2);
+        var gameplay = authority.Services.Resolve<MobaGameplayService>();
+        Assert.Equal(MobaGameplayPhase.Running, gameplay.Phase);
+        Assert.True(gameplay.CurrentGameplay.DefaultDurationMs > 0);
+        gameplay.Tick(gameplay.CurrentGameplay.DefaultDurationMs / 1000f - Delta);
+        Assert.False(gameplay.TimeExpired);
+
+        var time = Assert.IsType<FrameTime>(authority.Services.Resolve<IFrameTime>());
+        time.StepTo(new FrameIndex(time.Frame.Value + 1), Delta);
+        authority.Tick(Delta);
+
+        Assert.True(gameplay.TimeExpired);
+        Assert.Equal(MobaGameplayPhase.Ended, gameplay.Phase);
+        Assert.Equal(0, gameplay.LastResult.WinTeamId);
+    }
+
+    [Fact]
     public void Hero_takedown_applies_the_published_passive_in_the_state_sync_authority_world()
     {
         using var authority = BattleWorld.Build("jinx-takedown-authority", includeOpponent: true,
@@ -1073,6 +1093,8 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
     [InlineData(false, true, false, "")]
     [InlineData(false, true, true, "")]
     [InlineData(false, true, false, "active")]
+    [InlineData(false, true, false, "growing")]
+    [InlineData(false, true, false, "rotating")]
     [InlineData(false, false, false, "missing-physical")]
     [InlineData(false, false, false, "missing-retain")]
     [InlineData(false, false, false, "wrong-group")]
@@ -1189,6 +1211,32 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
         Assert.Same(published, session.PublishedWorld);
         var candidate = Assert.IsType<EntitasWorld>(published.ProjectionWorld);
         AssertMotion(candidate);
+        if (areaCase is "growing" or "rotating")
+        {
+            var frame = new FrameIndex(5);
+            var authorityArea = ReadArea(authority);
+            var candidateArea = ReadArea(candidate);
+            if (areaCase == "growing")
+            {
+                Assert.Equal(8, candidateArea.GrowthDurationFrames);
+                Assert.InRange(candidateArea.GrowthElapsedFrames, 1, 7);
+                Assert.Equal(authorityArea.GrowthElapsedFrames, candidateArea.GrowthElapsedFrames);
+            }
+            else
+            {
+                Assert.Equal("abilitykit.area.endpoint-rotation", candidateArea.SweepKey);
+                Assert.Equal(1, candidateArea.SweepVersion);
+                Assert.Equal(authorityArea.SweepPayload, candidateArea.SweepPayload);
+                Assert.InRange(candidateArea.SweepElapsedFrames, 1, 7);
+                Assert.Equal(authorityArea.SweepElapsedFrames, candidateArea.SweepElapsedFrames);
+                Assert.Equal(authorityArea.SweepClaims, candidateArea.SweepClaims);
+                Assert.NotEmpty(candidateArea.SweepClaims!);
+            }
+            Assert.Equal(authorityArea.Overlaps.Length, candidateArea.Overlaps.Length);
+
+            AreaSnapshotItem ReadArea(EntitasWorld world) => Assert.Single(ProjectileRollbackProvider.ReadAreaSnapshot(
+                world.Services.Resolve<IProjectileService>().ExportRollback(frame), frame).Items);
+        }
         if (areaCase == "active")
         {
             Assert.True(candidate.Services.Resolve<MobaAreaRuntimeService>().TryGetArea(areaId.Value, out var info));
@@ -1291,12 +1339,19 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             var cast = skills.Create(new MobaSkillCastRuntimeCreateRequest(951550, 1, 1, 1, owner, target, center, Vec3.Forward, root.ContextId));
             var source = contexts.Create(new MobaExecutionContextCreateRequest(MobaExecutionKind.AreaSpawn, template, owner, 0,
                 parentContextId: root.ContextId, rootContextId: root.ContextId, ownerContextId: root.ContextId, frame: 1));
+            var growing = areaCase == "growing";
+            var rotating = areaCase == "rotating";
+            var kind = growing || rotating ? OverlapShapeKind.Rectangle : OverlapShapeKind.Circle;
             var physical = new AreaSpawnParams(owner, center, 8, 5, MobaCollisionLayers.UnitMask, 1,
-                rootContextId: root.ContextId, groupKey: group, claimTargetsWithinGroup: true);
+                kind, width: 16, length: 16, anchorAtOrigin: rotating,
+                rootContextId: root.ContextId, groupKey: group, claimTargetsWithinGroup: true,
+                rectangleGrowth: growing ? new AreaRectangleGrowth(2, 2, 8) : default,
+                rotationSweep: rotating ? new AreaRotationSweep(120, 8) : default);
             var area = projectiles.SpawnArea(in physical, 1);
             Assert.True(projectiles.TryAcceptAreaEnter(area, target));
             authority.Services.Resolve<MobaAreaRuntimeService>().RegisterSpawn(area, template, owner, in center, 8,
-                MobaCollisionLayers.UnitMask, 10, 1, 0, source.ContextId, root.ContextId, root.ContextId, cast.Handle,
+                MobaCollisionLayers.UnitMask, 10, 1, 0, source.ContextId, root.ContextId, root.ContextId,
+                (int)kind, Vec3.Forward, 0, 16, 16, cast.Handle,
                 groupKey: areaCase == "wrong-group" ? group + 1 : group, claimTargetsWithinGroup: true);
             Assert.True(skills.MarkPipelineEnded(cast.RuntimeId, MobaSkillRuntimeEndReason.PipelineCompleted));
             return area;
@@ -2593,6 +2648,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
     {
         var deliveryTick = AnchorTick + replayTicks;
         using var authority = new BattleWorld("cast-authority");
+        authority.Step();
         var start = authority.Read();
         var scope = authority.CreateScope();
         var domains = new List<TrackedWorld>();
@@ -2600,9 +2656,9 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             in scope, () => CreateCandidate(scope, domains, timing: domains.Count == 1 ? timing : null));
         Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettled(), 1, 0));
         var first = new SkillInputEvent(FirstSlot, SkillInputPhase.Press,
-            aimPos: new Vec3(0, 0, 5), aimDir: new Vec3(0, 0, 1), targetFrame: 1, inputSequence: 1);
+            aimPos: new Vec3(0, 0, 5), aimDir: new Vec3(0, 0, 1), targetFrame: 2, inputSequence: 1);
         authority.Step(firstInputAccepted ? first : null);
-        Assert.True(session.Advance(1, first));
+        Assert.True(session.Advance(2, first));
         while (authority.Tick < AnchorTick)
         {
             authority.Step();
@@ -3017,17 +3073,20 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             int flightSpeed = 0, bool includeOpponent = false, ContinuousProcessDTO? intervalFixture = null,
             BattleLoadout? opponentLoadout = null, int opponentDistance = 6, bool empty = false, bool firstHit = false,
             int networkRecipeSpeed = 0, int networkRecipeLifetime = 800,
-            int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0) =>
+            int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0,
+            int gameplayId = 1) =>
             Build(id, includeOpponent, out _, empty, windup, loadout, movement, flightSpeed, intervalFixture, opponentLoadout, opponentDistance, firstHit,
-                networkRecipeSpeed, networkRecipeLifetime, motionRecipeSpeed, motionRecipeDuration, motionTwoSources, executionRecipe);
+                networkRecipeSpeed, networkRecipeLifetime, motionRecipeSpeed, motionRecipeDuration, motionTwoSources, executionRecipe, gameplayId);
 
         internal static EntitasWorld Build(string id, bool includeOpponent, out MobaPlayerLoadout[] captureLoadouts,
             bool empty = false, bool windup = false, BattleLoadout? loadout = null, bool movement = false,
             int flightSpeed = 0, ContinuousProcessDTO? intervalFixture = null, BattleLoadout? opponentLoadout = null,
             int opponentDistance = 6, bool firstHit = false, int networkRecipeSpeed = 0, int networkRecipeLifetime = 800,
-            int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0)
+            int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0,
+            int gameplayId = 1)
         {
             var config = BattleStartConfig.CreateDefault();
+            config.GameplayId = gameplayId;
             config.TickRate = 32;
             config.SyncMode = AbilityKit.Demo.Moba.Share.SyncMode.SnapshotAuthority;
             var player = config.Players[0];
@@ -3271,7 +3330,8 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             var hp = _actor.resourceContainer.Value.Map[ResourceType.Hp];
             return new LocalStateSyncBattleCastCut(Tick, new MobaActorStateImport(_actorId, owner.Position.X, owner.Position.Y,
                 owner.Position.Z, 0f, hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)_actor.team.Value, 1, _heroId, Owner),
-                windup?.Economy ?? CaptureObservation().Economy, windup);
+                windup?.Economy ?? CaptureObservation().Economy, windup,
+                characterHfsm: Tick == 0 ? null : LocalStateSyncCharacterHfsmCut.Capture(_world.Services, Tick, new[] { _actorId }));
         }
 
         private static void InstallWindupFixture(MobaConfigDatabase configs, int skillId, ContinuousProcessDTO? intervalFixture,

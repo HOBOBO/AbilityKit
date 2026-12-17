@@ -4,10 +4,19 @@ using System.IO;
 
 namespace AbilityKit.Core.Recording.FrameRecord
 {
+    /// <summary>
+    /// 按基础二进制布局读取帧记录文件，将二进制负载转换为 Base64 文本。
+    /// </summary>
     public static class FrameRecordBinaryReader
     {
-        private const uint Magic = 0x52464B41; // 'AKFR'
+        /*
+         * 基础二进制文件标识，按小端存储时对应 ASCII 文本 AKFR。
+         */
+        private const uint Magic = 0x52464B41;
 
+        /// <summary>
+        /// 解析路径并读取基础二进制记录；标识不匹配或版本非正时拒绝，文件读取错误向外传播。
+        /// </summary>
         public static FrameRecordFile Load(string path)
         {
             var resolved = RecordPathResolver.Resolve(path);

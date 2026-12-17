@@ -499,6 +499,9 @@ namespace AbilityKit.Ability.Host.Network
             };
         }
 
+        /// <summary>
+        /// 将网络宿主的异步请求交回连接管理器，原样传递会话、载荷及取消信号。
+        /// </summary>
         private sealed class HostRequestAdapter : IAsyncServerRequestHandler
         {
             private readonly HostNetworkConnectionManager _owner;

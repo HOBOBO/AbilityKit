@@ -35,7 +35,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 AssetDatabase.CreateAsset(asset, OutputAssetPath);
             }
 
-            var result = TriggerAuthoringSourceSync.Import(asset, sourcePath, force: true);
+            var result = TriggerAuthoringSourceSync.Import(asset, sourcePath);
             if (!result.Success)
             {
                 EditorUtility.DisplayDialog(

@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using AbilityKit.Ability.Editor.Utilities;
+using AbilityKit.Ability.Editor.Windows;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Triggering.Runtime.Config.Plans;
 using Newtonsoft.Json.Linq;
 using Sirenix.Utilities.Editor;
 using UnityEditor;
@@ -130,6 +133,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     DrawStageGroup(ref _showTriggerFields, $"Trigger · {triggers.Sum(field => field.arraySize)} 条引用", () =>
                     {
                         foreach (var field in triggers) DrawTriggerField(field);
+                        if (GUILayout.Button(new GUIContent("新建调用规则…", FlowTriggerDraftTooltip)))
+                            ShowNewFlowTriggerMenu();
                     });
                 if (basic.Length > 0)
                     DrawStageGroup(ref _showBasicFields, "基础参数", () =>
@@ -363,7 +368,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void DrawTriggerPicker(SerializedProperty field)
         {
-            if (GUILayout.Button("+ 选择已发布 Trigger"))
+            if (GUILayout.Button(new GUIContent("+ 选择已发布 Trigger", "阶段只接受 Global 规则。新规则推荐仅供调用。")))
             {
                 var owner = _selected;
                 var path = field.propertyPath;
@@ -383,16 +388,60 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
         }
 
-        private void ShowPublishedTriggerPicker(Rect anchor, Action<int> select, Func<JObject, bool> include = null)
+        private const string FlowTriggerDraftTooltip = "在生产模块中新建 Global / 仅供调用规则，无需选择订阅事件。不自动绑定或发布。";
+
+        private void ShowNewFlowTriggerMenu()
+        {
+            if (!CanEdit) return;
+            var menu = new GenericMenu();
+            var modules = MobaExplainWorkbenchTools.ReadTriggerModules()
+                .Select(item => item.Asset)
+                .Where(asset => asset?.Module != null && TriggerAuthoringMobaMigration.IsProductionModule(asset))
+                .OrderBy(asset => asset.Module.DisplayName, StringComparer.Ordinal)
+                .ToArray();
+            if (modules.Length == 0) menu.AddDisabledItem(new GUIContent("未找到 MOBA 生产模块"));
+            foreach (var module in modules)
+            {
+                var name = string.IsNullOrWhiteSpace(module.Module.DisplayName) ? module.Module.ModuleId : module.Module.DisplayName;
+                menu.AddItem(new GUIContent($"新建到模块/{name}"), false, () => Run(() =>
+                {
+                    if (this == null || !CanEdit) return;
+                    if (!TriggerAuthoringMobaMigration.IsProductionModule(module))
+                        throw new InvalidOperationException("所选 Trigger 模块不在 MOBA 生产范围内。");
+                    TriggerAuthoringWorkspaceWindow.OpenNewGlobalCallableRule(module, () =>
+                    {
+                        if (this == null) return;
+                        Run(() =>
+                        {
+                            _content.Refresh();
+                            _stageTriggerSources = null;
+                            Focus();
+                            Repaint();
+                        });
+                    }, new GUIContent("返回技能 Flow"), () => EditorGUILayout.HelpBox(
+                        "此草稿供 Flow / Timeline 显式调用：Global / 仅供调用，不订阅事件。配置规则后按正常流程保存、发布，再回到调用位置填入或选择此 ID。当前尚未绑定。",
+                        MessageType.Info));
+                }));
+            }
+            menu.ShowAsContext();
+        }
+
+        internal static bool IsFlowTriggerChoice(JObject row)
+        {
+            var raw = (row["Scope"] ?? row["scope"])?.ToString();
+            return raw == null || Enum.TryParse(raw, ignoreCase: true, out TriggerPlanScope scope) && scope == TriggerPlanScope.Global;
+        }
+
+        private void ShowPublishedTriggerPicker(Rect anchor, Action<int> select)
         {
             var sources = StageTriggerSources();
-            var entries = _content.Rows(Triggers).Where(row => include == null || include(row))
+            var entries = _content.Rows(Triggers).Where(IsFlowTriggerChoice)
                 .Select(row => (Id: PublishedTriggerId(row), Row: row)).Where(entry => entry.Id > 0).OrderBy(entry => entry.Id)
                 .Select(entry => new MobaBattleScenarioConfigEntry(entry.Id,
                     sources.TryGetValue(entry.Id, out var source) && !string.IsNullOrWhiteSpace(source.Name)
                         ? source.Name : entry.Row.Value<string>("Name") ?? entry.Row.Value<string>("name"),
                     MobaBattleScenarioConfigKind.Effect, "已发布 Trigger")).ToArray();
-            new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择 Trigger", entries,
+            new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择已发布的 Global Trigger", entries,
                 entry => Run(() => select(entry.Id))).Show(anchor);
         }
     }

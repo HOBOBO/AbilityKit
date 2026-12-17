@@ -4,6 +4,9 @@ using System.Linq;
 
 namespace AbilityKit.Context
 {
+    /// <summary>
+    /// 管理本地有界受管快照历史、类型登记和保留句柄。
+    /// </summary>
     public sealed partial class SnapshotStorage
     {
         private readonly Dictionary<Type, ContextSnapshotType> _types = new Dictionary<Type, ContextSnapshotType>();
@@ -16,6 +19,9 @@ namespace AbilityKit.Context
         private readonly int _maxRecords;
         private readonly int _maxRecordsPerEntity;
 
+        /// <summary>
+        /// 设置受管历史的全局及单实体上限，两者都必须为正数。
+        /// </summary>
         public SnapshotStorage(int maxRecords = 4096, int maxRecordsPerEntity = 16)
         {
             if (maxRecords <= 0) throw new ArgumentOutOfRangeException(nameof(maxRecords));
@@ -24,9 +30,18 @@ namespace AbilityKit.Context
             _maxRecordsPerEntity = maxRecordsPerEntity;
         }
 
+        /// <summary>
+        /// 返回本存储实例的身份；不同实例间不可互用快照引用。
+        /// </summary>
         public Guid StorageId { get; } = Guid.NewGuid();
+        /// <summary>
+        /// 返回尚未裁剪或移除的受管历史记录数，不包含旧式快照。
+        /// </summary>
         public int HistoryCount { get { lock (_lock) return _history.Count; } }
 
+        /// <summary>
+        /// 为具体不可变载荷类型登记标识、模式版本和用途；完全相同的重复登记复用描述，冲突抛出异常。
+        /// </summary>
         public ContextSnapshotType RegisterType<T>(string typeId, int schemaVersion,
             ContextSnapshotPurpose purpose = ContextSnapshotPurpose.Observation) where T : IImmutableContextSnapshot
         {
@@ -49,11 +64,17 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 按类型标识的序号顺序返回登记描述的数组副本。
+        /// </summary>
         public IReadOnlyList<ContextSnapshotType> GetSnapshotTypes()
         {
             lock (_lock) return _types.Values.OrderBy(t => t.TypeId, StringComparer.Ordinal).ToArray();
         }
 
+        /// <summary>
+        /// 保存受管快照并返回本地引用；容量全被保留时抛出异常。
+        /// </summary>
         public ContextSnapshotReference SaveManaged<T>(T snapshot, in ContextSnapshotCapture capture)
             where T : IImmutableContextSnapshot
         {
@@ -62,6 +83,10 @@ namespace AbilityKit.Context
             return reference;
         }
 
+        /// <summary>
+        /// 校验已登记的具体载荷和采集元数据后保存，更新最新视图，并按保存顺序裁剪超额且未保留的旧记录。
+        /// 若单实体或全局上限内均无可裁剪记录，则不写入并返回假；无效输入仍抛出异常。
+        /// </summary>
         public bool TrySaveManaged<T>(T snapshot, in ContextSnapshotCapture capture, out ContextSnapshotReference reference)
             where T : IImmutableContextSnapshot
         {
@@ -79,7 +104,9 @@ namespace AbilityKit.Context
                     throw new InvalidOperationException("Register the concrete snapshot payload type before saving.");
                 if (_nextSnapshotId == long.MaxValue) throw new InvalidOperationException("Snapshot ID space exhausted.");
                 _historyByEntity.TryGetValue(snapshot.EntityId, out var entityHistory);
-                // Retention is bounded: reject before changing anything if capacity is entirely retained.
+                /*
+                 * 若必须腾出容量但所有候选均被保留，分配编号和写入前就拒绝本次保存。
+                 */
                 if (entityHistory != null && entityHistory.Count >= _maxRecordsPerEntity && entityHistory.All(IsRetained))
                     return false;
                 if (_history.Count >= _maxRecords && _saveOrder.All(IsRetained))
@@ -106,6 +133,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 验证引用和实体代次并尝试读取记录；区分尚未分配的快照编号与已不可用的编号。
+        /// </summary>
         public ContextSnapshotQueryStatus Query(in ContextSnapshotReference reference, out ContextSnapshotRecord record)
         {
             lock (_lock)
@@ -122,6 +152,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 校验快照引用和载荷类型，再读取字段；失败时保存相应状态而不是用默认值表示成功。
+        /// </summary>
         public ContextSnapshotValue<TValue> ReadSnapshot<TSnapshot, TValue>(in ContextSnapshotReference reference, string key)
             where TSnapshot : IImmutableContextSnapshot
         {
@@ -134,6 +167,9 @@ namespace AbilityKit.Context
             return new ContextSnapshotValue<TValue>(ContextSnapshotQueryStatus.Found, record, value);
         }
 
+        /// <summary>
+        /// 按保存顺序返回指定实体代次的历史副本，已移除记录不再出现。
+        /// </summary>
         public IReadOnlyList<ContextSnapshotRecord> GetHistory(long entityId, long generation)
         {
             lock (_lock)
@@ -142,6 +178,9 @@ namespace AbilityKit.Context
                     : Array.Empty<ContextSnapshotRecord>();
         }
 
+        /// <summary>
+        /// 从最近保存的记录向前查找指定代次和载荷类型；类别为空引用时不按类别过滤。
+        /// </summary>
         public bool TryGetLatest<T>(long entityId, long generation, string kind, out ContextSnapshotRecord record)
             where T : IImmutableContextSnapshot
         {
@@ -161,6 +200,10 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 取得阻止自动容量淘汰和按帧裁剪的保留句柄；引用不可用时抛出异常。
+        /// 调用方须释放句柄；显式移除仍可删除被保留的记录。
+        /// </summary>
         public IDisposable Retain(in ContextSnapshotReference reference)
         {
             lock (_lock)
@@ -173,6 +216,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 裁剪帧号严格小于边界且未被保留的记录，并返回裁剪数量。
+        /// </summary>
         public int PruneBeforeFrame(int firstRetainedFrame)
         {
             if (firstRetainedFrame < 0) throw new ArgumentOutOfRangeException(nameof(firstRetainedFrame));
@@ -184,6 +230,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 精确删除引用指向的记录，即使它已被保留；无效或不存在时返回假。
+        /// </summary>
         public bool RemoveSnapshot(in ContextSnapshotReference reference)
         {
             lock (_lock)
@@ -249,9 +298,14 @@ namespace AbilityKit.Context
             _saveOrder.Clear();
             _orderNodes.Clear();
             _retained.Clear();
-            // IDs never rewind, so outstanding references and leases cannot alias new records.
+            /*
+             * 清空后不回退编号，避免旧引用或保留句柄误指向后来保存的记录。
+             */
         }
 
+        /// <summary>
+        /// 持有单条受管快照的保留计数；释放至多减少一次计数。
+        /// </summary>
         private sealed class Retention : IDisposable
         {
             private readonly SnapshotStorage _storage;

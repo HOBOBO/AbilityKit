@@ -17,7 +17,9 @@ namespace AbilityKit.Pipeline
         /// </summary>
         public AbilitySequencePhase(AbilityPipelinePhaseId phaseId) : base(phaseId) { }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 按配置顺序构建新的运行阶段，不携带当前推进游标。
+        /// </summary>
         public override IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             var phase = new AbilitySequencePhase<TCtx>(PhaseId);

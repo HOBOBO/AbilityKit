@@ -46,6 +46,8 @@
     <ProjectReference Include="..\AbilityKit.Behavior\AbilityKit.Behavior.csproj" />
     <ProjectReference Include="..\AbilityKit.BehaviorTree\AbilityKit.BehaviorTree.csproj" />
     <ProjectReference Include="..\AbilityKit.Combat.Projectile\AbilityKit.Combat.Projectile.csproj" />
+    <ProjectReference Include="..\AbilityKit.Combat.Projectile.AreaSweeps\AbilityKit.Combat.Projectile.AreaSweeps.csproj" />
+    <ProjectReference Include="..\AbilityKit.Combat.Projectile.Entitas\AbilityKit.Combat.Projectile.Entitas.csproj" />
     <ProjectReference Include="..\AbilityKit.Host\AbilityKit.Host.csproj" />
     <ProjectReference Include="..\AbilityKit.Combat.Motion\AbilityKit.Combat.Motion.csproj" />
     <ProjectReference Include="..\AbilityKit.Ability.Config\AbilityKit.Ability.Config.csproj" />

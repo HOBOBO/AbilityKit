@@ -8,18 +8,30 @@ using UnityEngine;
 
 namespace AbilityKit.Record.MemoryPack
 {
+    /// <summary>
+    /// 为帧记录提供可选的 MemoryPack 文件格式；读写时通过反射寻找序列化入口，不回退到默认格式。
+    /// </summary>
     public sealed class FrameRecordMemoryPackCodec : IFrameRecordCodec
     {
-        private const uint Magic = 0x524C4D50; // 'PMLR'
+        /*
+         * 文件标识按小端存储时对应 ASCII 文本 PMLR，用于区分其他帧记录格式。
+         */
+        private const uint Magic = 0x524C4D50;
         private const int Version = 1;
 
         private static readonly Type SerializerType = FindSerializerType();
 
+        /// <summary>
+        /// 创建将记录缓存在内存中的写入器；实际序列化在首次释放时发生。
+        /// </summary>
         public IFrameRecordWriter CreateWriter(string outputPath, FrameRecordMeta meta)
         {
             return new Writer(outputPath, meta);
         }
 
+        /// <summary>
+        /// 读取并检查标识及版本；负载长度非正时返回空记录，找不到序列化入口或读取失败时向外抛错。
+        /// </summary>
         public FrameRecordFile Load(string path)
         {
             var resolved = ResolvePath(path);
@@ -41,6 +53,9 @@ namespace AbilityKit.Record.MemoryPack
             }
         }
 
+        /// <summary>
+        /// 在内存中累计输入、哈希和快照，释放时写入文件头及序列化负载，不生成索引。
+        /// </summary>
         private sealed class Writer : IFrameRecordWriter
         {
             private readonly string _outputPath;

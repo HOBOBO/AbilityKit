@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修饰器缓存
-    // ============================================================================
+    /*
+     * 修饰器缓存
+     */
 
     /// <summary>
     /// 修饰器缓存。
@@ -31,10 +31,14 @@ namespace AbilityKit.Modifiers
 
         #region 构造函数
 
-        /// <summary>创建空缓存</summary>
+        /// <summary>
+        /// 创建空缓存
+        /// </summary>
         public static readonly ModifierCache Empty = new ModifierCache(-1, 0, 0f, 0f, default, false);
 
-        /// <summary>是否为空</summary>
+        /// <summary>
+        /// 是否为空
+        /// </summary>
         public bool IsEmpty => _lastCount == -1;
 
         private ModifierCache(
@@ -74,21 +78,28 @@ namespace AbilityKit.Modifiers
         {
             result = default;
 
-            // Context data (level, attributes, elapsed time and custom values) cannot be
-            // represented by the cache key. Only fixed magnitudes are cacheable.
+            /*
+             * 缓存键无法表示等级、属性、已过时间和自定义上下文数据，因此只缓存固定量值。
+             */
             if (ContainsContextDependent(modifiers))
                 return false;
 
-            // 快速检查：修改器数量和基础值
+            /*
+             * 快速检查：修改器数量和基础值
+             */
             if (modifiers.Length != _lastCount || _lastBaseValue != baseValue)
                 return false;
 
-            // 始终检查哈希（数据标识变化一定是新输入）
+            /*
+             * 始终检查哈希（数据标识变化一定是新输入）
+             */
             int hash = ComputeHash(modifiers);
             if (hash != _lastHash)
                 return false;
 
-            // 时变修饰器：额外检查时间
+            /*
+             * 时变修饰器：额外检查时间
+             */
             if (_isTimeVarying)
             {
                 if (context != null && context.CurrentTime != _lastContextTime)
@@ -229,9 +240,9 @@ namespace AbilityKit.Modifiers
         #endregion
     }
 
-    // ============================================================================
-    // 修饰器计算核心
-    // ============================================================================
+    /*
+     * 修饰器计算核心
+     */
 
     /// <summary>
     /// 修饰器计算核心。
@@ -246,10 +257,14 @@ namespace AbilityKit.Modifiers
     {
         private readonly IComposerStrategy _strategy;
 
-        /// <summary>使用默认合成策略创建计算核心</summary>
+        /// <summary>
+        /// 使用默认合成策略创建计算核心
+        /// </summary>
         public static ModifierComputeCore Default => new ModifierComputeCore(null);
 
-        /// <summary>使用指定合成策略创建计算核心</summary>
+        /// <summary>
+        /// 使用指定合成策略创建计算核心
+        /// </summary>
         public ModifierComputeCore(IComposerStrategy strategy)
         {
             _strategy = strategy;
@@ -272,22 +287,31 @@ namespace AbilityKit.Modifiers
             if (count == 0)
                 return ModifierResult.Empty(baseValue);
 
-            // 使用 OperatorComposer 进行组合计算（传递策略）
+            /*
+             * 使用 OperatorComposer 进行组合计算（传递策略）
+             */
             var result = OperatorComposer.Compose(modifiers, baseValue, level, context, _strategy);
 
-            // 来源追踪：计算每个修改器对最终值的贡献
+            /*
+             * 来源追踪：计算每个修改器对最终值的贡献
+             */
             if (recorder != null)
             {
-                // 预计算用于贡献计算的基准值
-                float addBase = baseValue;  // Add 操作的基准值就是 baseValue
-                float percentBase = baseValue + result.AddSum;  // PercentAdd 操作的基准值包含 Add
+                /*
+                 * 预计算用于贡献计算的基准值
+                 * 普通加成以原始基值为基准，百分比加成则以计入普通加成后的值为基准。
+                 */
+                float addBase = baseValue;
+                float percentBase = baseValue + result.AddSum;
 
                 for (int i = 0; i < count; i++)
                 {
                     var mod = modifiers[i];
                     float modValue = mod.GetMagnitude(level, context);
 
-                    // 计算贡献量
+                    /*
+                     * 计算贡献量
+                     */
                     float contribution = mod.Op switch
                     {
                         ModifierOp.Add => modValue,
@@ -306,7 +330,9 @@ namespace AbilityKit.Modifiers
                         SourceNameIndex = mod.SourceNameIndex
                     });
 
-                    // 更新 PercentAdd 的基准值（用于后续 PercentAdd 操作）
+                    /*
+                     * 更新 PercentAdd 的基准值（用于后续 PercentAdd 操作）
+                     */
                     if (mod.Op == ModifierOp.PercentAdd)
                     {
                         percentBase += contribution;

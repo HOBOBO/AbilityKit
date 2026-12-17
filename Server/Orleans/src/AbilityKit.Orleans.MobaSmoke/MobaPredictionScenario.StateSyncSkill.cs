@@ -406,7 +406,7 @@ internal sealed partial class MobaPredictionScenario
                             RunnerCount = session.Observation.RunnerCount, BuffCount = session.Observation.BuffCount,
                             AuthorityExecution = UsesFiniteExecution ? JsonSerializer.SerializeToElement(Execution(proof.CopySection()),
                                 new JsonSerializerOptions { IncludeFields = true }) : (JsonElement?)null,
-                            AuthorityMotion = UsesFiniteMotion ? JsonSerializer.SerializeToElement(MobaSkillRecoveryMotionCodec.Decode(proof.CopySection()),
+                            AuthorityMotion = UsesFiniteMotion ? JsonSerializer.SerializeToElement(MobaSkillRecoveryMotionCodec.Decode(MobaSkillRecoveryCharacterCodec.Decode(proof.CopySection()).Baseline),
                                 new JsonSerializerOptions { IncludeFields = true }) : (JsonElement?)null,
                             PredictedMotion = UsesFiniteMotion && session.PublishedWorld is LocalStateSyncBattleCastWorld published
                                 ? ObserveMotion((EntitasWorld)published.ProjectionWorld) : null,
@@ -556,6 +556,7 @@ internal sealed partial class MobaPredictionScenario
 
         MobaSkillRecoveryPayloadV3 Execution(byte[] bytes)
         {
+            bytes = MobaSkillRecoveryCharacterCodec.Decode(bytes).Baseline;
             if (!UsesMovementBatch) return MobaSkillRecoveryExecutionCodec.Decode(bytes);
             var complete = MobaSkillRecoveryMovementCodec.Decode(bytes);
             return MobaSkillRecoveryMovementCodec.ProjectExecution(in complete);
@@ -574,7 +575,7 @@ internal sealed partial class MobaPredictionScenario
         bool HasAuthoritativeActivity(GatewayStateSyncSnapshot snapshot) => UsesFiniteExecution
             ? snapshot.SkillRecovery is { } executionProof && Execution(executionProof.CopySection()).Continuous.Length > 0
             : UsesFiniteMotion
-            ? snapshot.SkillRecovery is { } proof && MobaSkillRecoveryMotionCodec.Decode(proof.CopySection()).Sources.Length > 0
+            ? snapshot.SkillRecovery is { } proof && MobaSkillRecoveryMotionCodec.Decode(MobaSkillRecoveryCharacterCodec.Decode(proof.CopySection()).Baseline).Sources.Length > 0
             : snapshot.Actors.Any(actor => actor.Kind == (int)SpawnEntityKind.Projectile);
 
         object ObserveMotion(EntitasWorld world)

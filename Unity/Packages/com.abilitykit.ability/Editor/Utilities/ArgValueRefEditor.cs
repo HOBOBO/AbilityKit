@@ -61,6 +61,8 @@ namespace AbilityKit.Ability.Editor.Utilities
     {
         public TriggerAuthoringModuleData Module;
         public TriggerDefinitionData Trigger;
+        public TriggerAuthoringProjectAsset Project;
+        public IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> DirectFieldIdContracts;
         public TriggerEventDescriptorCatalog Events;
         public TriggerGlobalBlackboardDescriptorCatalog GlobalBlackboard;
         public IReadOnlyList<TriggerAuthoringTemplateParameterData> TemplateParameters;
@@ -75,6 +77,20 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (Trigger == null || Events == null) return null;
             Events.TryResolve(Trigger.Event, out var definition);
             return definition;
+        }
+
+        internal TriggerAuthoringPayloadFieldId[] ResolveFieldIds()
+        {
+            if (Trigger == null) return System.Array.Empty<TriggerAuthoringPayloadFieldId>();
+            if (Trigger.EntryMode == TriggerEntryMode.Callable)
+                return TriggerAuthoringPayloadFieldId.Intersect(DirectFieldIdContracts);
+
+            var contracts = new List<IReadOnlyList<TriggerAuthoringPayloadFieldId>>
+            {
+                TriggerAuthoringExtensionRegistry.GetEventFieldIds(Project, Trigger.Event, ResolveEventDefinition())
+            };
+            if (DirectFieldIdContracts != null) contracts.AddRange(DirectFieldIdContracts);
+            return TriggerAuthoringPayloadFieldId.Intersect(contracts);
         }
     }
 
@@ -235,11 +251,6 @@ namespace AbilityKit.Ability.Editor.Utilities
                 case "num_var_gt": return "数值变量大于";
                 case "num_var_lt": return "数值变量小于";
                 case "num_var_eq": return "数值变量等于";
-                case "has_buff": return "拥有增益效果";
-                case "health_percent": return "生命值百分比";
-                case "owner_matches_payload_source": return "所有者匹配事件来源";
-                case "owner_matches_payload_target": return "所有者匹配事件目标";
-                case "target_is_flying_projectile": return "目标是飞行投射物";
                 case "debug_log": return "输出调试日志";
                 case "set_var": return "设置变量";
                 case "set_num_var": return "设置数值变量";
@@ -507,6 +518,12 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (value == null) throw new System.ArgumentNullException(nameof(value));
             context = context ?? new TriggerAuthoringValueRefEditorContext();
 
+            if (parameter?.SemanticId == TriggerAuthoringPayloadFieldId.SemanticId)
+            {
+                DrawPayloadFieldId(value, context);
+                return;
+            }
+
             var allowed = parameter != null ? parameter.AllowedSources : TriggerValueSourceMask.All;
             DrawSource(value, allowed);
             var expectedType = parameter != null ? parameter.Type : TriggerValueType.None;
@@ -540,6 +557,37 @@ namespace AbilityKit.Ability.Editor.Utilities
                 default:
                     value.Path = EditorGUILayout.TextField("路径", value.Path);
                     break;
+            }
+        }
+
+        private static void DrawPayloadFieldId(TriggerValueRefData value, TriggerAuthoringValueRefEditorContext context)
+        {
+            var options = context.ResolveFieldIds();
+            var isConstant = value.Source == TriggerValueSource.Constant && value.Type == TriggerValueType.Integer;
+            var current = isConstant ? "当前字段 ID：" + value.IntegerValue : "当前值：" + value.Source;
+            if (options.Length == 0)
+            {
+                EditorGUILayout.LabelField(current);
+                EditorGUILayout.HelpBox("没有可确认的公共整数字段；保留当前值。", MessageType.Info);
+                return;
+            }
+
+            var labels = new string[options.Length + 1];
+            labels[0] = current + "（保留）";
+            var selected = 0;
+            for (var index = 0; index < options.Length; index++)
+            {
+                var option = options[index];
+                labels[index + 1] = option.Path + " · " + option.Meaning;
+                if (isConstant && option.Id == value.IntegerValue) selected = index + 1;
+            }
+            var next = EditorGUILayout.Popup("载荷字段 ID", selected, labels);
+            if (next > 0 && next != selected)
+            {
+                value.Source = TriggerValueSource.Constant;
+                value.Type = TriggerValueType.Integer;
+                value.IntegerValue = options[next - 1].Id;
+                value.Path = string.Empty;
             }
         }
 

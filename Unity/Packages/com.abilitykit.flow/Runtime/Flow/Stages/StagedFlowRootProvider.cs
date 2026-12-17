@@ -7,11 +7,17 @@ using AbilityKit.Ability.Flow.Pooling;
 
 namespace AbilityKit.Ability.Flow.Stages
 {
+    /// <summary>
+    /// 按默认阶段顺序组装执行段和收尾段；每阶段先加入扩展，再加入主体节点。
+    /// </summary>
     public sealed class StagedFlowRootProvider<TArgs> : IFlowRootProvider<TArgs>
     {
         private readonly IStagedFlowProvider<TArgs> _core;
         private readonly IReadOnlyList<IFlowStageContributor<TArgs>> _contributors;
 
+        /// <summary>
+        /// 保存非空主体提供器；过滤空贡献者并按排序键升序保存，同值保留输入顺序。
+        /// </summary>
         public StagedFlowRootProvider(IStagedFlowProvider<TArgs> core, IReadOnlyList<IFlowStageContributor<TArgs>> contributors)
         {
             _core = core ?? throw new ArgumentNullException(nameof(core));
@@ -21,6 +27,9 @@ namespace AbilityKit.Ability.Flow.Stages
                 .ToArray();
         }
 
+        /// <summary>
+        /// 分别按默认顺序构建执行与收尾节点，再封装为带收尾逻辑的根节点。
+        /// </summary>
         public IFlowNode CreateRoot(TArgs args)
         {
             var tryNode = BuildStages(FlowStages.DefaultTryOrder, args);

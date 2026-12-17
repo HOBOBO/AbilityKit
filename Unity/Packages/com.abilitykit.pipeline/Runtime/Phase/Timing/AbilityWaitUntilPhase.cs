@@ -31,7 +31,9 @@ namespace AbilityKit.Pipeline
             _completeOnTimeout = completeOnTimeout;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 进入时立即检查条件，满足则不等待下一次推进。
+        /// </summary>
         protected override void OnExecute(TCtx context)
         {
             if (_predicate.Invoke(context))
@@ -40,7 +42,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 收到基类推进回调时再次检查条件，满足则完成。
+        /// </summary>
         protected override void OnTick(TCtx context, float deltaTime)
         {
             if (_predicate.Invoke(context))
@@ -49,7 +53,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 未完成且未暂停时优先检查条件；负时长不累计超时，禁用超时完成时会在超时后重置阶段继续等待。
+        /// </summary>
         public override void OnUpdate(TCtx context, float deltaTime)
         {
             if (IsComplete || context.IsPaused)
@@ -71,7 +77,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 创建新的等待阶段，复用条件委托和超时配置，不携带经过时间。
+        /// </summary>
         public IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             return new AbilityWaitUntilPhase<TCtx>(PhaseId, _predicate, Duration, _completeOnTimeout);

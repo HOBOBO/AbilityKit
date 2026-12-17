@@ -293,3 +293,12 @@ messages:
     minimumSchemaVersion: 4
     maximumSchemaVersion: 4
     maximumPayloadBytes: 524288
+  - id: skill-recovery-character.push
+    displayName: 技能恢复角色状态机 · 推送
+    opCode: 4027
+    direction: s2c
+    kind: push
+    payloadType: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV5
+    minimumSchemaVersion: 5
+    maximumSchemaVersion: 5
+    maximumPayloadBytes: 524288

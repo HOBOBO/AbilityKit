@@ -344,7 +344,8 @@ namespace AbilityKit.Demo.Moba.Services
                 var permissionError = "Optional GM input policy is not installed.";
                 if (context.Services == null ||
                     !context.Services.TryResolve<IWorldInputCommandPolicy>(out var policy) || policy == null ||
-                    !policy.TryAuthorize(contract.RequiredCapability, in command, out permissionError))
+                    !policy.TryAuthorize(context.IsSettlingAuthority && command.OpCode == MobaOpCodes.Input.DebugReplaceHero
+                        ? MobaGmCapabilities.SettledHeroReplacement : contract.RequiredCapability, in command, out permissionError))
                 {
                     result = MobaInputCommandResult.Rejected(command, MobaInputCommandFailureCode.AuthorityRejected, permissionError);
                     return false;
@@ -822,7 +823,7 @@ namespace AbilityKit.Demo.Moba.Services
             {
                 result = MobaInputCommandResult.Rejected(
                     command,
-                    MobaInputCommandFailureCode.HandlerRejected,
+                    context.IsSettlingAuthority ? MobaInputCommandFailureCode.GmOperationRejected : MobaInputCommandFailureCode.HandlerRejected,
                     loadoutError,
                     previousActorId);
                 return false;
@@ -833,13 +834,15 @@ namespace AbilityKit.Demo.Moba.Services
                 frame,
                 previousActorId,
                 previousActor,
-                in loadout);
+                in loadout,
+                context.IsSettlingAuthority || context.IsSettled);
             if (!replacement.TryReplace(in replacementRequest, out var replacementResult) ||
                 !replacementResult.Success)
             {
                 result = MobaInputCommandResult.Rejected(
                     command,
-                    MobaInputCommandFailureCode.HandlerRejected,
+                    context.IsSettlingAuthority && replacementResult.FailureStage == MobaHeroReplacementFailureStage.Validation
+                        ? MobaInputCommandFailureCode.GmOperationRejected : MobaInputCommandFailureCode.HandlerRejected,
                     string.IsNullOrEmpty(replacementResult.Error)
                         ? $"hero replacement failed at {replacementResult.FailureStage}"
                         : replacementResult.Error,

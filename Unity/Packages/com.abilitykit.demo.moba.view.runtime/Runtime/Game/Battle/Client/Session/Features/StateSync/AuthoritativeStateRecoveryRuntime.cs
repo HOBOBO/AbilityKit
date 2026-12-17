@@ -820,6 +820,17 @@ namespace AbilityKit.Game.Flow
         {
             var session = HostedBattleCast;
             if (session == null || !TryResolveCommittedCastOwner(session, in snapshot, in materialized, out _)) return;
+            var measuredBinding = _localBinding;
+            var measure = session.MeasureRecovery;
+            var startedSeconds = measure ? _timingClock.NowSeconds : 0;
+            var started = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            var decoded = started;
+            var decodedSection = false;
+            var allocated = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
+            var gc0 = measure ? GC.CollectionCount(0) : 0;
+            var gc1 = measure ? GC.CollectionCount(1) : 0;
+            var gc2 = measure ? GC.CollectionCount(2) : 0;
+            LocalStateSyncCastResult? result = null;
             try
             {
                 var scope = session.Scope;
@@ -832,10 +843,12 @@ namespace AbilityKit.Game.Flow
                     in scope, configs, _localBinding?.NetworkFingerprint, session.ProjectileMask, _localBinding.FirstSlot, _localBinding.SecondSlot);
                 var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
                     in value.Stamp, value.Cut, value.Cut.Observe());
+                if (measure) decoded = System.Diagnostics.Stopwatch.GetTimestamp();
+                decodedSection = true;
                 var binding = _localBinding;
                 var allowPrediction = binding.NetworkInputFailure == null &&
                     (binding.Clock == null || binding.Clock.Evaluate(_timingClock.NowSeconds, session.ClockTick).Available);
-                session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: allowPrediction,
+                result = session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: allowPrediction,
                     withdrawPreviousOnFailure: true, allowPrediction: allowPrediction);
                 return;
             }
@@ -846,6 +859,26 @@ namespace AbilityKit.Game.Flow
             catch (ArgumentException failure)
             {
                 Log.Warning("网络技能恢复值不合法：" + failure.Message);
+            }
+            finally
+            {
+                /*
+                 * 仅保存本绑定最近一次已提交截面的测量，不参与准入或恢复。
+                 * 导入或释放可以重入换代/新提交，旧尝试不得覆盖新提交的诊断。
+                 * 当前线程分配量与进程级 GC 次数分列，不能据此归因全部 GC 成本。
+                 */
+                if (measure && ReferenceEquals(measuredBinding, _localBinding) &&
+                    _operation.IsCurrent(measuredBinding.Scope.Generation) &&
+                    CommittedTiming is { } committed && committed.SnapshotId == snapshot.SnapshotId &&
+                    committed.Stream == snapshot.StateStreamGeneration)
+                {
+                    var completed = System.Diagnostics.Stopwatch.GetTimestamp();
+                    measuredBinding.LastNetworkRecovery = (snapshot.SnapshotId, snapshot.Frame, startedSeconds,
+                        _timingClock.NowSeconds, (decodedSection ? decoded : completed) - started,
+                        decodedSection ? completed - decoded : 0, completed - started,
+                        GC.GetAllocatedBytesForCurrentThread() - allocated,
+                        GC.CollectionCount(0) - gc0, GC.CollectionCount(1) - gc1, GC.CollectionCount(2) - gc2, result);
+                }
             }
             AdoptHostedAuthorityOnly(in snapshot, in materialized);
         }
@@ -1615,6 +1648,10 @@ namespace AbilityKit.Game.Flow
             /* 仅保存最近一次非空批次的消费点事实，不保留命令或参与准入。 */
             internal (int Tick, long Sequence, int Count, bool AuthorityOnly, bool HadPrediction,
                 bool CommandBarrier, LocalStateSyncPredictionClock.Decision Clock)? LastNetworkInput;
+            /* 最近一次网络候选交付的纯值诊断；计时不包括此前权威导入及之后的表现处理。 */
+            internal (long SnapshotId, int Tick, double StartedSeconds, double CompletedSeconds,
+                long Decode, long Adopt, long Total, long AllocatedBytes, int Gc0, int Gc1, int Gc2,
+                LocalStateSyncCastResult? Result)? LastNetworkRecovery;
             internal string NetworkFingerprint { get; private set; }
             internal int FirstSlot { get; private set; }
             internal int SecondSlot { get; private set; }
@@ -1686,6 +1723,7 @@ namespace AbilityKit.Game.Flow
                 ReadNetworkInput = null;
                 SendNetworkInput = null;
                 LastNetworkInput = null;
+                LastNetworkRecovery = null;
                 NetworkFingerprint = null;
                 _hasBaseline = _hasPrediction = null;
                 Exception failure = null;

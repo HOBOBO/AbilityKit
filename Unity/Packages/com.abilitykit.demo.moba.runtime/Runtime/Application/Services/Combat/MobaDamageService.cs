@@ -315,13 +315,7 @@ namespace AbilityKit.Demo.Moba.Services
         {
             if (_eventBus == null || !result.Succeeded) return;
             var triggerEvent = DamagePipelineEvents.Bound.HealthCommitted;
-            _eventBus.Publish(triggerEvent.Key, in result);
-            var objectKey = triggerEvent.ObjectKey;
-            if (_eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = result;
-                _eventBus.Publish(objectKey, in boxed);
-            }
+            triggerEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in result);
         }
 
         private static bool IsFinitePositive(float value)

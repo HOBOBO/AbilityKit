@@ -125,14 +125,20 @@ namespace AbilityKit.Ability.Host.Network
             Connections.Tick();
         }
 
-        /// <summary>Returns the current host diagnostics snapshot.</summary>
+        /// <summary>
+        /// 获取连接管理器的网络诊断快照；停止后保留最后一次诊断数据。
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">当前宿主已释放。</exception>
         public NetworkHostDiagnostics GetDiagnostics()
         {
             ThrowIfDisposed();
             return Connections.GetDiagnostics();
         }
 
-        /// <summary>Returns transport-neutral snapshots for all active Sessions.</summary>
+        /// <summary>
+        /// 获取当前会话的传输无关明细；未启动或停止完成后返回空集合。
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">当前宿主已释放。</exception>
         public IReadOnlyList<NetworkHostSessionSnapshot> GetSessionSnapshots()
         {
             ThrowIfDisposed();

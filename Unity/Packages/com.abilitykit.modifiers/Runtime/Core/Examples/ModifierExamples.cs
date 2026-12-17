@@ -4,9 +4,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers.Examples
 {
-    // ============================================================================
-    // 标签修改器示例
-    // ============================================================================
+    /*
+     * 标签修改器示例
+     */
 
     /// <summary>
     /// 标签修改器目标接口。
@@ -14,19 +14,29 @@ namespace AbilityKit.Modifiers.Examples
     /// </summary>
     public interface ITagModifierTarget
     {
-        /// <summary>添加标签</summary>
+        /// <summary>
+        /// 添加标签
+        /// </summary>
         void AddTag(string tag, int sourceId);
 
-        /// <summary>移除标签</summary>
+        /// <summary>
+        /// 移除标签
+        /// </summary>
         void RemoveTag(string tag, int sourceId);
 
-        /// <summary>是否拥有标签</summary>
+        /// <summary>
+        /// 是否拥有标签
+        /// </summary>
         bool HasTag(string tag);
 
-        /// <summary>获取所有标签（用于调试）</summary>
+        /// <summary>
+        /// 获取所有标签（用于调试）
+        /// </summary>
         IReadOnlyCollection<string> GetTags();
 
-        /// <summary>获取标签来源映射（用于调试）</summary>
+        /// <summary>
+        /// 获取标签来源映射（用于调试）
+        /// </summary>
         IReadOnlyDictionary<string, int> GetTagSources();
     }
 
@@ -59,6 +69,9 @@ namespace AbilityKit.Modifiers.Examples
     {
         private readonly ITagModifierTarget _target;
 
+        /// <summary>
+        /// 绑定用于附加和移除标签的示例目标。
+        /// </summary>
         public TagModifierHandler(ITagModifierTarget target)
         {
             _target = target;
@@ -85,14 +98,20 @@ namespace AbilityKit.Modifiers.Examples
             return baseValue;
         }
 
+        /// <summary>
+        /// 按序号而非区域性规则比较标签文本。
+        /// </summary>
         public int Compare(string a, string b) => string.Compare(a, b, StringComparison.Ordinal);
 
+        /// <summary>
+        /// 取第一个标签文本；没有候选时返回空字符串。
+        /// </summary>
         public string Combine(in Span<string> values) => values.Length > 0 ? values[0] : string.Empty;
     }
 
-    // ============================================================================
-    // 状态修改器示例
-    // ============================================================================
+    /*
+     * 状态修改器示例
+     */
 
     /// <summary>
     /// 状态修改器目标接口。
@@ -100,16 +119,24 @@ namespace AbilityKit.Modifiers.Examples
     /// </summary>
     public interface IStateModifierTarget
     {
-        /// <summary>获取状态值</summary>
+        /// <summary>
+        /// 获取状态值
+        /// </summary>
         object GetState(string stateKey);
 
-        /// <summary>设置状态值</summary>
+        /// <summary>
+        /// 设置状态值
+        /// </summary>
         void SetState(string stateKey, object value);
 
-        /// <summary>保存原始状态（用于还原）</summary>
+        /// <summary>
+        /// 保存原始状态（用于还原）
+        /// </summary>
         void SaveOriginal(string stateKey, int sourceId, object originalValue);
 
-        /// <summary>还原原始状态</summary>
+        /// <summary>
+        /// 还原原始状态
+        /// </summary>
         void RestoreOriginal(string stateKey, int sourceId);
     }
 
@@ -118,10 +145,22 @@ namespace AbilityKit.Modifiers.Examples
     /// </summary>
     public readonly struct StateModifyResult
     {
+        /// <summary>
+        /// 指示示例状态修改是否成功。
+        /// </summary>
         public readonly bool Success;
+        /// <summary>
+        /// 保存失败原因；成功结果不携带错误说明。
+        /// </summary>
         public readonly string Error;
+        /// <summary>
+        /// 保存替换前的状态值，供调用方在需要时恢复。
+        /// </summary>
         public readonly object OriginalValue;
 
+        /// <summary>
+        /// 保存状态修改结果、错误和原值，不额外校验三者的组合。
+        /// </summary>
         public StateModifyResult(bool success, string error, object originalValue)
         {
             Success = success;
@@ -129,9 +168,15 @@ namespace AbilityKit.Modifiers.Examples
             OriginalValue = originalValue;
         }
 
+        /// <summary>
+        /// 构造成功结果并携带可选的原状态值。
+        /// </summary>
         public static StateModifyResult Succeeded(object originalValue = null)
             => new(true, null, originalValue);
 
+        /// <summary>
+        /// 构造失败结果并保留传入的失败原因。
+        /// </summary>
         public static StateModifyResult Failed(string error)
             => new(false, error, null);
     }
@@ -159,27 +204,40 @@ namespace AbilityKit.Modifiers.Examples
     {
         private readonly IStateModifierTarget _target;
 
+        /// <summary>
+        /// 绑定读取、保存和写入状态的示例目标。
+        /// </summary>
         public StateModifierHandler(IStateModifierTarget target)
         {
             _target = target;
         }
 
+        /// <summary>
+        /// 以载荷字符串作为状态键，保存并返回原状态，再按当前上下文求值并写入；空键直接返回传入值。
+        /// </summary>
         public object Apply(object baseValue, in ModifierData modifier, IModifierContext context)
         {
             var stateKey = modifier.CustomData.StringValue;
             if (string.IsNullOrEmpty(stateKey)) return baseValue;
 
-            // 保存原始值
+            /*
+             * 保存原始值
+             */
             var originalValue = _target?.GetState(stateKey);
             _target?.SaveOriginal(stateKey, modifier.SourceId, originalValue);
 
-            // 设置新值
+            /*
+             * 设置新值
+             */
             var newValue = modifier.GetMagnitude(context?.Level ?? 1f, context);
             _target?.SetState(stateKey, newValue);
 
             return originalValue;
         }
 
+        /// <summary>
+        /// 相等返回零，空值低于非空值；两个不同的非空对象不提供通用排序。
+        /// </summary>
         public int Compare(object a, object b)
         {
             if (a == null && b == null) return 0;
@@ -188,12 +246,15 @@ namespace AbilityKit.Modifiers.Examples
             return a.Equals(b) ? 0 : 1;
         }
 
+        /// <summary>
+        /// 取最后一个候选状态；没有候选时返回空引用。
+        /// </summary>
         public object Combine(in Span<object> values) => values.Length > 0 ? values[^1] : null;
     }
 
-    // ============================================================================
-    // 技能 ID 修改器示例
-    // ============================================================================
+    /*
+     * 技能 ID 修改器示例
+     */
 
     /// <summary>
     /// 技能 ID 修改器处理器。
@@ -212,6 +273,9 @@ namespace AbilityKit.Modifiers.Examples
     /// </summary>
     public struct SkillIdModifierHandler : IModifierHandler<int>
     {
+        /// <summary>
+        /// 仅当运算是覆盖且载荷为整数类型时返回新技能编号，否则保留原值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Apply(int baseValue, in ModifierData modifier, IModifierContext context)
         {
@@ -222,16 +286,22 @@ namespace AbilityKit.Modifiers.Examples
             return baseValue;
         }
 
+        /// <summary>
+        /// 按技能编号的整数大小比较。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Compare(int a, int b) => a.CompareTo(b);
 
+        /// <summary>
+        /// 取第一个候选技能编号；没有候选时返回零。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Combine(in Span<int> values) => values.Length > 0 ? values[0] : 0;
     }
 
-    // ============================================================================
-    // 预制体修改器示例
-    // ============================================================================
+    /*
+     * 预制体修改器示例
+     */
 
     /// <summary>
     /// 预制体修改器处理器。
@@ -250,6 +320,9 @@ namespace AbilityKit.Modifiers.Examples
     /// </summary>
     public struct PrefabModifierHandler : IModifierHandler<string>
     {
+        /// <summary>
+        /// 仅接受覆盖运算中的非空路径；不检查资源是否存在。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string Apply(string baseValue, in ModifierData modifier, IModifierContext context)
         {
@@ -264,9 +337,15 @@ namespace AbilityKit.Modifiers.Examples
             return baseValue;
         }
 
+        /// <summary>
+        /// 按序号比较路径，不解析资源地址。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Compare(string a, string b) => string.Compare(a, b, StringComparison.Ordinal);
 
+        /// <summary>
+        /// 取第一个候选路径；没有候选时返回空字符串。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string Combine(in Span<string> values) => values.Length > 0 ? values[0] : string.Empty;
     }

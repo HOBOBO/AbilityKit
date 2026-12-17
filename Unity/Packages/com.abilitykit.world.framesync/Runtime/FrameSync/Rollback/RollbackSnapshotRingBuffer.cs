@@ -3,6 +3,9 @@ using AbilityKit.Core.Buffers;
 
 namespace AbilityKit.Ability.FrameSync.Rollback
 {
+    /// <summary>
+    /// 按帧号模容量保存回滚检查点；同槽覆盖旧数据，缓冲区持有独立载荷副本。
+    /// </summary>
     public sealed class RollbackSnapshotRingBuffer
     {
         private readonly object _sync = new object();
@@ -12,6 +15,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         private readonly PooledBufferOwner<WorldRollbackSnapshotEntry>[] _entryOwners;
         private readonly bool[] _has;
 
+        /// <summary>
+        /// 创建固定槽数的快照缓冲区；容量必须大于零。
+        /// </summary>
         public RollbackSnapshotRingBuffer(int capacity)
         {
             if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -22,15 +28,22 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             _has = new bool[_capacity];
         }
 
+        /// <summary>
+        /// 获取可保留的快照槽数，而非已记录数量。
+        /// </summary>
         public int Capacity => _capacity;
 
+        /// <summary>
+        /// 写入快照并复制条目及载荷；调用方可在返回后修改原数据。
+        /// </summary>
         public void Store(in WorldRollbackSnapshot snapshot)
         {
             Store(snapshot.Frame, snapshot.Entries, snapshot.Version);
         }
 
-        /// <summary>Stores a deep-copy of <paramref name="entries"/>. Lets the internal capture→store path
-        /// pass the pooled capture list directly (as a span) without an intermediate ToArray allocation.</summary>
+        /// <summary>
+        /// 深拷贝条目及载荷后写入帧槽；允许从借用的连续条目直接存储，避免中间数组。
+        /// </summary>
         public void Store(FrameIndex frame, ReadOnlySpan<WorldRollbackSnapshotEntry> entries, int version)
         {
             var ownedEntries = CloneEntriesToOwner(entries);
@@ -57,6 +70,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             previousOwner?.Dispose();
         }
 
+        /// <summary>
+        /// 读取仍保留的目标帧，返回独立的条目及载荷副本；未命中时输出默认值。
+        /// </summary>
         public bool TryGet(FrameIndex frame, out WorldRollbackSnapshot snapshot)
         {
             lock (_sync)
@@ -76,6 +92,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             return false;
         }
 
+        /// <summary>
+        /// 使全部记录失效并归还池化条目存储；此前返回的副本不受影响。
+        /// </summary>
         public void Clear()
         {
             lock (_sync)

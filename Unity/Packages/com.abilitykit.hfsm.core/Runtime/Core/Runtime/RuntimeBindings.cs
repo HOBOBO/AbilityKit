@@ -9,6 +9,10 @@ using AbilityKit.HFSM.Definition;
 namespace AbilityKit.HFSM.Runtime
 {
 
+    /// <summary>
+    /// 为状态行为、条件、转换动作和状态动作维护显式工厂，键按序号比较。
+    /// 构建运行时时解析工厂；缺少必要绑定或工厂返回空引用会失败。
+    /// </summary>
     public sealed class RuntimeBindings<TOwner>
     {
         private readonly Dictionary<string, Func<IRuntimeState<TOwner>>> _stateFactories =
@@ -23,6 +27,9 @@ namespace AbilityKit.HFSM.Runtime
         private readonly Dictionary<string, Func<IStateLifecycleAction<TOwner>>> _stateActionFactories =
             new Dictionary<string, Func<IStateLifecycleAction<TOwner>>>(StringComparer.Ordinal);
 
+        /// <summary>
+        /// 登记状态行为工厂并返回当前注册表；不接受空白键、空工厂或同类重复键。
+        /// </summary>
         public RuntimeBindings<TOwner> RegisterState(
             string key,
             Func<IRuntimeState<TOwner>> factory)
@@ -31,6 +38,9 @@ namespace AbilityKit.HFSM.Runtime
             return this;
         }
 
+        /// <summary>
+        /// 登记转换条件工厂并返回当前注册表；不接受空白键、空工厂或同类重复键。
+        /// </summary>
         public RuntimeBindings<TOwner> RegisterCondition(
             string key,
             Func<ITransitionCondition<TOwner>> factory)
@@ -39,6 +49,9 @@ namespace AbilityKit.HFSM.Runtime
             return this;
         }
 
+        /// <summary>
+        /// 登记转换动作工厂并返回当前注册表；不接受空白键、空工厂或同类重复键。
+        /// </summary>
         public RuntimeBindings<TOwner> RegisterAction(
             string key,
             Func<ITransitionAction<TOwner>> factory)
@@ -47,6 +60,9 @@ namespace AbilityKit.HFSM.Runtime
             return this;
         }
 
+        /// <summary>
+        /// 登记状态进入或退出动作工厂并返回当前注册表；不接受空白键、空工厂或同类重复键。
+        /// </summary>
         public RuntimeBindings<TOwner> RegisterStateAction(
             string key,
             Func<IStateLifecycleAction<TOwner>> factory)
@@ -98,6 +114,9 @@ namespace AbilityKit.HFSM.Runtime
             return instance;
         }
 
+        /// <summary>
+        /// 空状态键使用的无操作行为，保留基类默认退出许可。
+        /// </summary>
         private sealed class NoOpState : RuntimeStateBase<TOwner>
         {
         }

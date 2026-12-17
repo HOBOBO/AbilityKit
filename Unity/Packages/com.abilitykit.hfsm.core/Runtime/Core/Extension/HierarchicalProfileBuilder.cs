@@ -8,11 +8,17 @@ using System.Collections.Generic;
 namespace AbilityKit.HFSM.Extension
 {
 
+    /// <summary>
+    /// 将分层配置构建并初始化为旧版字符串状态机；不生成确定性运行时定义。
+    /// </summary>
     public sealed class HierarchicalProfileBuilder<TBlackboard, TAction>
     {
         private readonly Func<TBlackboard, TAction, IActionBehaviour> _actionFactory;
         private readonly Func<TBlackboard, string, bool> _conditionEvaluator;
 
+        /// <summary>
+        /// 保存非空动作工厂和条件求值器；后续构建使用调用方提供的黑板。
+        /// </summary>
         public HierarchicalProfileBuilder(
             Func<TBlackboard, TAction, IActionBehaviour> actionFactory,
             Func<TBlackboard, string, bool> conditionEvaluator)
@@ -21,6 +27,10 @@ namespace AbilityKit.HFSM.Extension
             _conditionEvaluator = conditionEvaluator ?? throw new ArgumentNullException(nameof(conditionEvaluator));
         }
 
+        /// <summary>
+        /// 递归构建并初始化根状态机，使起始状态在返回前进入；无效状态或转换引用会导致构建失败。
+        /// 转换按优先级降序注册，同值按配置顺序注册。
+        /// </summary>
         public StateMachine<string> Build(
             IActionTimeSource timeSource,
             TBlackboard blackboard,

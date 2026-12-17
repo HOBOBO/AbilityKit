@@ -21,13 +21,19 @@ namespace AbilityKit.Context
         private long _nextFlowId = 1;
         private long _nextGeneration = 1;
 
+        /// <summary>
+        /// 标识当前注册表实例，用于拒绝跨注册表的实时实体引用。
+        /// </summary>
         public Guid RegistryId { get; } = Guid.NewGuid();
 
         /// <summary>
-        /// Receives event observer failures without changing the result of the state operation.
+        /// 报告事件观察者的异常；诊断回调自身抛出的异常也被隔离，不改变状态操作结果。
         /// </summary>
         public Action<ContextEvent, Exception> EventHandlerException { get; set; }
 
+        /// <summary>
+        /// 保存实体代次、流程归属及当前属性对象，由注册表维护。
+        /// </summary>
         private sealed class EntityData
         {
             public long Id { get; }
@@ -46,6 +52,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 追加全局观察者；允许重复订阅。通知在内部锁外同步发出。
+        /// </summary>
         public void Subscribe(ContextEventHandler handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
@@ -53,6 +62,9 @@ namespace AbilityKit.Context
                 _globalHandlers.Add(handler);
         }
 
+        /// <summary>
+        /// 移除首次匹配的全局订阅；不会取消已复制到当前通知列表的回调。
+        /// </summary>
         public void Unsubscribe(ContextEventHandler handler)
         {
             if (handler == null) return;
@@ -60,6 +72,9 @@ namespace AbilityKit.Context
                 _globalHandlers.Remove(handler);
         }
 
+        /// <summary>
+        /// 为给定实体编号追加订阅，无需实体已登记；相同回调可以重复添加。
+        /// </summary>
         public void Subscribe(long entityId, ContextEventHandler handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
@@ -75,6 +90,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 移除该编号下首次匹配的订阅；空回调或未知编号不执行操作。
+        /// </summary>
         public void Unsubscribe(long entityId, ContextEventHandler handler)
         {
             if (handler == null) return;
@@ -85,11 +103,17 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 立即登记不关联流程的实体并发出创建通知，再返回属性构建器。
+        /// </summary>
         public EntityBuilder Create()
         {
             return CreateInFlow(0);
         }
 
+        /// <summary>
+        /// 在指定流程下立即创建实体；零表示无流程，非零编号不存在时抛出参数异常。
+        /// </summary>
         public EntityBuilder CreateInFlow(long flowId)
         {
             ContextEvent evt;
@@ -113,7 +137,9 @@ namespace AbilityKit.Context
             return new EntityBuilder(this, id);
         }
 
-        /// <summary>Restores a persisted identity without replacing an existing entity.</summary>
+        /// <summary>
+        /// 按持久化编号登记不关联流程的新实体并分配本地代次；不会替换已存在的实体。
+        /// </summary>
         public EntityBuilder RestoreEntity(long entityId)
         {
             if (entityId <= 0L || entityId == long.MaxValue)
@@ -181,12 +207,18 @@ namespace AbilityKit.Context
             return true;
         }
 
+        /// <summary>
+        /// 检查数字编号是否已登记；需要排除编号重用时应使用带代次的引用查询。
+        /// </summary>
         public bool Exists(long entityId)
         {
             lock (_lock)
                 return _entities.ContainsKey(entityId);
         }
 
+        /// <summary>
+        /// 消耗并返回下一个实体编号，不登记实体，也不发出创建通知。
+        /// </summary>
         public long GenerateId()
         {
             lock (_lock)
@@ -202,6 +234,9 @@ namespace AbilityKit.Context
                 throw new InvalidOperationException("Context entity identity space is exhausted.");
         }
 
+        /// <summary>
+        /// 捕获当前实体的注册表编号和代次；实体不存在时返回假及默认引用。
+        /// </summary>
         public bool TryGetReference(long entityId, out ContextEntityReference reference)
         {
             lock (_lock)
@@ -216,6 +251,9 @@ namespace AbilityKit.Context
             return false;
         }
 
+        /// <summary>
+        /// 校验带代次的引用是否仍指向本注册表内的同一实体，不读取属性。
+        /// </summary>
         public ContextEntityQueryStatus Query(in ContextEntityReference reference)
         {
             lock (_lock) return QueryEntity(reference);
@@ -242,17 +280,26 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回下一次分配使用的实体编号，不包含本地代次。
+        /// </summary>
         public long NextEntityId
         {
             get { lock (_lock) return _nextEntityId; }
         }
 
+        /// <summary>
+        /// 返回当前已登记实体编号的升序副本。
+        /// </summary>
         public long[] GetRollbackEntityIds()
         {
             lock (_lock)
                 return _entities.Keys.OrderBy(id => id).ToArray();
         }
 
+        /// <summary>
+        /// 检查已确认实体仍存在且编号均小于目标游标；不移除实体，也不写入游标。
+        /// </summary>
         public void ValidateRollbackEntityCursor(long nextEntityId, IReadOnlyCollection<long> confirmedIds)
         {
             if (nextEntityId < 1 || confirmedIds == null)
@@ -269,6 +316,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 先校验目标游标，再通过常规销毁路径移除未确认实体，最后在没有编号冲突时重置分配游标；不会回退代次。
+        /// </summary>
         public void RestoreRollbackEntityCursor(long nextEntityId, IReadOnlyCollection<long> confirmedIds)
         {
             var confirmed = new HashSet<long>(confirmedIds ?? throw new ArgumentNullException(nameof(confirmedIds)));
@@ -285,8 +335,9 @@ namespace AbilityKit.Context
             }
         }
 
-        /// <summary>Captures local entity structure for recovery compensation, preserving identities
-        /// and property references. No simulation or flow mutation may interleave with recovery.</summary>
+        /// <summary>
+        /// 捕获本地实体结构和属性引用，调用返回的委托可补偿结构变动；恢复过程不得交错执行模拟或流程修改。
+        /// </summary>
         public Action CaptureLocalRollbackStructure()
         {
             lock (_lock)
@@ -315,8 +366,9 @@ namespace AbilityKit.Context
             }
         }
 
-        /// <summary>Silent local structure restore. Missing IDs must have been declared reconstructible
-        /// by the owning domain; surviving entities retain their local generation and properties.</summary>
+        /// <summary>
+        /// 静默恢复本地实体集合；存续实例保留代次与属性，缺失编号只从所属域声明可重建的集合中补建。
+        /// </summary>
         public void RestoreLocalRollbackEntities(long nextEntityId, IReadOnlyCollection<long> targetIds,
             IReadOnlyCollection<long> reconstructibleIds)
         {
@@ -343,6 +395,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 创建流程并设置为运行，返回使用指定释放阶段的作用域。
+        /// </summary>
         public FlowContextScope BeginFlow(string name = null, long ownerEntityId = 0, long parentFlowId = 0, FlowContextPhase disposePhase = FlowContextPhase.Completed)
         {
             var flowId = CreateFlow(name, ownerEntityId, parentFlowId);
@@ -350,6 +405,9 @@ namespace AbilityKit.Context
             return new FlowContextScope(this, flowId, disposePhase);
         }
 
+        /// <summary>
+        /// 登记一个处于已创建阶段的流程；父编号非零时须已登记，所有者编号仅作为元数据保存。
+        /// </summary>
         public long CreateFlow(string name = null, long ownerEntityId = 0, long parentFlowId = 0)
         {
             ContextEvent evt;
@@ -372,6 +430,9 @@ namespace AbilityKit.Context
             return flowId;
         }
 
+        /// <summary>
+        /// 为已登记流程设置阶段；阶段未变时不通知，编号不存在时返回假，不校验阶段迁移顺序。
+        /// </summary>
         public bool SetFlowPhase(long flowId, FlowContextPhase phase)
         {
             ContextEvent evt;
@@ -391,6 +452,9 @@ namespace AbilityKit.Context
             return true;
         }
 
+        /// <summary>
+        /// 读取流程元数据的副本；不存在时返回假及默认值。
+        /// </summary>
         public bool TryGetFlow(long flowId, out FlowContextInfo info)
         {
             lock (_lock)
@@ -406,6 +470,9 @@ namespace AbilityKit.Context
             return false;
         }
 
+        /// <summary>
+        /// 返回已登记流程元数据的列表副本；只查活跃项时保留已创建与运行阶段。
+        /// </summary>
         public IEnumerable<FlowContextInfo> GetFlows(bool activeOnly = false)
         {
             lock (_lock)
@@ -418,6 +485,9 @@ namespace AbilityKit.Context
         }
 
 
+        /// <summary>
+        /// 复制指定流程的实体编号；流程不存在时返回空序列。
+        /// </summary>
         public IEnumerable<long> GetEntitiesInFlow(long flowId)
         {
             lock (_lock)
@@ -428,12 +498,18 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回当前实体所属流程编号；实体不存在或未关联流程时返回零。
+        /// </summary>
         public long GetEntityFlow(long entityId)
         {
             lock (_lock)
                 return _entities.TryGetValue(entityId, out var entity) ? entity.FlowId : 0;
         }
 
+        /// <summary>
+        /// 写入给定类型的属性并更新索引；可覆盖已有值，但通知的旧值固定为空。实体不存在时不写入。
+        /// </summary>
         public void Add<T>(long entityId, T property) where T : class, IProperty
         {
             if (property == null) throw new ArgumentNullException(nameof(property));
@@ -452,6 +528,9 @@ namespace AbilityKit.Context
             RaiseEvent(evt.Value);
         }
 
+        /// <summary>
+        /// 读取实体当前存放的属性对象引用；实体、类型或属性缺失时返回空引用。
+        /// </summary>
         public T Get<T>(long entityId) where T : class, IProperty
         {
             lock (_lock)
@@ -467,11 +546,17 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 读取当前属性对象；未取得属性时返回调用方提供的回退值。
+        /// </summary>
         public T Get<T>(long entityId, T defaultValue) where T : class, IProperty
         {
             return Get<T>(entityId) ?? defaultValue;
         }
 
+        /// <summary>
+        /// 检查实体是否已挂载指定类型属性，不注册未知类型。
+        /// </summary>
         public bool Has<T>(long entityId) where T : class, IProperty
         {
             lock (_lock)
@@ -484,6 +569,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 移除已挂载的属性和索引并通知旧值；没有可移除的属性时返回假。
+        /// </summary>
         public bool Remove<T>(long entityId) where T : class, IProperty
         {
             var type = PropertyTypeRegistry.Instance.Get<T>();
@@ -507,6 +595,9 @@ namespace AbilityKit.Context
             return true;
         }
 
+        /// <summary>
+        /// 写入或替换现有实体的属性并通知新旧值。实体不存在时不写入；空属性不被接受。
+        /// </summary>
         public void Set<T>(long entityId, T property) where T : class, IProperty
         {
             if (property == null) throw new ArgumentNullException(nameof(property));
@@ -526,6 +617,9 @@ namespace AbilityKit.Context
             RaiseEvent(evt.Value);
         }
 
+        /// <summary>
+        /// 返回带该类型属性的实体编号副本；未注册或没有匹配项时返回空序列，不保证排序。
+        /// </summary>
         public IEnumerable<long> GetEntitiesWith<T>() where T : class, IProperty
         {
             var type = PropertyTypeRegistry.Instance.Get<T>();
@@ -608,11 +702,17 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 创建绑定到当前注册表的查询构建器。
+        /// </summary>
         public QueryBuilder Query()
         {
             return new QueryBuilder(this);
         }
 
+        /// <summary>
+        /// 逐个销毁现有实体，再清空流程和属性索引，重置实体与流程编号游标但不重置本地代次。
+        /// </summary>
         public void Clear()
         {
             foreach (var id in GetAllEntityIds().ToList())
@@ -627,6 +727,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回当前已登记实体数。
+        /// </summary>
         public int Count
         {
             get
@@ -636,6 +739,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回已登记流程数，包含处于终态的流程。
+        /// </summary>
         public int FlowCount
         {
             get
@@ -645,6 +751,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回实体已挂载属性的类型编号副本；实体不存在时返回空序列。
+        /// </summary>
         public IEnumerable<int> GetPropertyTypes(long entityId)
         {
             lock (_lock)
@@ -712,13 +821,18 @@ namespace AbilityKit.Context
                     }
                     catch
                     {
-                        // Diagnostics observers must not affect context state or lifecycle.
+                        /*
+                         * 即使错误报告回调再次失败，也不干扰状态操作和其余观察者。
+                         */
                     }
                 }
             }
         }
     }
 
+    /// <summary>
+    /// 为已经登记的实体提供逐项追加属性的链式入口，不提供事务提交。
+    /// </summary>
     public sealed class EntityBuilder
     {
         private readonly ContextRegistry _registry;
@@ -730,14 +844,23 @@ namespace AbilityKit.Context
             _entityId = entityId;
         }
 
+        /// <summary>
+        /// 返回绑定的实体编号；不重新检查实体是否存在。
+        /// </summary>
         public long EntityId => _entityId;
 
+        /// <summary>
+        /// 立即向已有实体写入单项属性，并返回当前构建器。
+        /// </summary>
         public EntityBuilder With<T>(T property) where T : class, IProperty
         {
             _registry.Add(_entityId, property);
             return this;
         }
 
+        /// <summary>
+        /// 按参数顺序写入两项属性；后一项失败不会撤销前一项。
+        /// </summary>
         public EntityBuilder With<T1, T2>(T1 prop1, T2 prop2)
             where T1 : class, IProperty
             where T2 : class, IProperty
@@ -747,6 +870,9 @@ namespace AbilityKit.Context
             return this;
         }
 
+        /// <summary>
+        /// 按参数顺序写入三项属性；中途失败时已写入的属性不会回滚。
+        /// </summary>
         public EntityBuilder With<T1, T2, T3>(T1 prop1, T2 prop2, T3 prop3)
             where T1 : class, IProperty
             where T2 : class, IProperty
@@ -758,6 +884,9 @@ namespace AbilityKit.Context
             return this;
         }
 
+        /// <summary>
+        /// 返回此前已登记的实体编号，不执行新的创建或提交。
+        /// </summary>
         public long Build() => _entityId;
     }
 }

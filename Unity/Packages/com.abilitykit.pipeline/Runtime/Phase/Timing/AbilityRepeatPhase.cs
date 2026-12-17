@@ -41,6 +41,9 @@ namespace AbilityKit.Pipeline
         private IAbilityPipelinePhase<TCtx>? _repeatPhase;
         private IReadOnlyList<IAbilityPipelinePhase<TCtx>> _children = Array.Empty<IAbilityPipelinePhase<TCtx>>();
 
+        /// <summary>
+        /// 返回配置的重复子阶段列表；使用动作或未绑定子阶段时为空。
+        /// </summary>
         public override IReadOnlyList<IAbilityPipelinePhase<TCtx>> SubPhases => _children;
         
         /// <summary>
@@ -53,10 +56,22 @@ namespace AbilityKit.Pipeline
         /// </summary>
         private IAbilityPipelinePhase<TCtx>? _currentSubPhase;
 
+        /// <summary>
+        /// 返回本轮间隔已累计的秒数。
+        /// </summary>
         public float IntervalTimer => _intervalTimer;
+        /// <summary>
+        /// 指示是否正在等待下一轮开始前的间隔。
+        /// </summary>
         public bool IsWaitingInterval => _isWaitingInterval;
+        /// <summary>
+        /// 指示是否持有正在推进的子阶段实例。
+        /// </summary>
         public bool HasCurrentSubPhase => _currentSubPhase != null;
 
+        /// <summary>
+        /// 写入重复轮次、间隔计时及子阶段占用状态，不执行动作或启动子阶段。要求轮次和间隔非负、间隔有限，且占用子阶段时已配置子阶段。
+        /// </summary>
         public void SetRepeatProgress(int repeatIndex, float intervalTimer, bool isWaitingInterval,
             bool hasCurrentSubPhase)
         {
@@ -109,7 +124,9 @@ namespace AbilityKit.Pipeline
             return this;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 进入时清零轮次与间隔，并丢弃上一轮的活动子阶段引用。
+        /// </summary>
         protected override void OnEnter(TCtx context)
         {
             base.OnEnter(context);
@@ -119,13 +136,17 @@ namespace AbilityKit.Pipeline
             _currentSubPhase = null;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 在开始执行时尝试启动第一轮重复。
+        /// </summary>
         protected override void OnExecute(TCtx context)
         {
             ExecuteRepeat(context);
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 优先推进活动子阶段；没有活动子阶段时推进间隔，并在时间满足后启动下一轮。
+        /// </summary>
         protected override void OnTick(TCtx context, float deltaTime)
         {
             if (_currentSubPhase != null)
@@ -213,7 +234,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 创建新的重复阶段并复制次数、间隔和时长配置；按子阶段实例化规则创建子阶段，或沿用动作委托。
+        /// </summary>
         public IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             var phase = new AbilityRepeatPhase<TCtx>(PhaseId, RepeatCount)

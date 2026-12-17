@@ -434,6 +434,9 @@ namespace AbilityKit.Combat.Projectile
                 returnHitActorIds: Array.Empty<int>());
     }
 
+    /// <summary>
+    /// 实现投射物服务的本地直线飞行值与截面之间的转换，不导入或推进世界。
+    /// </summary>
     public sealed partial class ProjectileService
     {
         /// <summary>

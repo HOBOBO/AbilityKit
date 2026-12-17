@@ -9,7 +9,7 @@ namespace AbilityKit.Dataflow
     public interface IDataflowSlot
     {
         /// <summary>
-        /// 槽位名称（唯一标识）
+        /// 槽位名称；默认上下文同时使用值类型区分同名槽位。
         /// </summary>
         string Name { get; }
 
@@ -25,7 +25,13 @@ namespace AbilityKit.Dataflow
     /// <typeparam name="T">数据类型</typeparam>
     public class DataflowSlot<T> : IDataflowSlot
     {
+        /// <summary>
+        /// 返回构造时提供的非空白名称，不修改大小写。
+        /// </summary>
         public string Name { get; }
+        /// <summary>
+        /// 返回槽位的 CLR 值类型；默认上下文以名称和此类型共同定位存储。
+        /// </summary>
         public Type ValueType => typeof(T);
 
         private readonly Func<T> _defaultFactory;
@@ -64,7 +70,7 @@ namespace AbilityKit.Dataflow
         }
 
         /// <summary>
-        /// 获取默认值
+        /// 构造时配置了工厂则每次调用工厂，否则返回类型默认值；不把结果写回上下文。
         /// </summary>
         public T GetDefault()
         {
@@ -80,6 +86,9 @@ namespace AbilityKit.Dataflow
             return slot.Name;
         }
 
+        /// <summary>
+        /// 返回槽位名称，不附加类型信息。
+        /// </summary>
         public override string ToString() => Name;
     }
 

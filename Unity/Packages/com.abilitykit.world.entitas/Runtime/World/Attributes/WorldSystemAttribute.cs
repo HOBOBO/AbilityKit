@@ -35,13 +35,19 @@ namespace AbilityKit.Ability.World
     /// </summary>
     public enum WorldSystemPhase
     {
-        /// <summary>预执行阶段，在主循环之前运行</summary>
+        /// <summary>
+        /// 预执行阶段，在同一轮系统执行的主阶段之前运行。
+        /// </summary>
         PreExecute = 0,
 
-        /// <summary>主执行阶段，默认执行阶段</summary>
+        /// <summary>
+        /// 主执行阶段，也是未显式指定阶段时的默认值。
+        /// </summary>
         Execute = 1,
 
-        /// <summary>后执行阶段，在主循环之后运行</summary>
+        /// <summary>
+        /// 后执行阶段，在同一轮系统执行的主阶段之后运行。
+        /// </summary>
         PostExecute = 2,
     }
 }

@@ -4,6 +4,9 @@ using AbilityKit.Core.Mathematics;
 
 namespace AbilityKit.Combat.Projectile
 {
+    /// <summary>
+    /// 使用固定种子围绕世界竖轴散射；每次构建都从同一随机序列起点开始，不使用世界随机数。
+    /// </summary>
     public sealed class ScatterPattern : IProjectileSpawnPattern
     {
         private readonly int _count;
@@ -14,6 +17,9 @@ namespace AbilityKit.Combat.Projectile
         internal float MaxAngleDeg => _maxAngleDeg;
         internal uint Seed => _seed;
 
+        /// <summary>
+        /// 设置单轮生成数、最大偏航角（度）和随机种子；数量限制在一到一千零二十四之间，角度取绝对值。
+        /// </summary>
         public ScatterPattern(int count, float maxAngleDeg, int seed)
         {
             _count = MathUtil.Clamp(count, 1, 1024);
@@ -21,6 +27,10 @@ namespace AbilityKit.Combat.Projectile
             _seed = (uint)seed;
         }
 
+        /// <summary>
+        /// 追加偏航后的生成参数，保留基准参数的槽位信息；单枚或角度近零时直接追加原始参数。
+        /// 传入空结果列表引用时无操作。
+        /// </summary>
         public void Build(in ProjectileSpawnParams baseSpawn, List<ProjectileSpawnParams> results)
         {
             if (results == null) return;
@@ -31,7 +41,9 @@ namespace AbilityKit.Combat.Projectile
                 return;
             }
 
-            // 围绕 Vec3.Up 轴（偏航）做确定性散射；如需俯仰散射，后续在这里扩展。
+            /*
+             * 每次构建都重新从配置种子开始取样；种子为零时用一替代，避免异或移位状态一直为零。
+             */
             var rng = new XorShift32(_seed == 0 ? 1u : _seed);
 
             for (int i = 0; i < _count; i++)
@@ -46,6 +58,9 @@ namespace AbilityKit.Combat.Projectile
             }
         }
 
+        /// <summary>
+        /// 为散射角度生成局部随机序列，状态仅在当次模式构建期间存在。
+        /// </summary>
         private struct XorShift32
         {
             private uint _state;
@@ -67,7 +82,9 @@ namespace AbilityKit.Combat.Projectile
 
             public float NextFloat01()
             {
-                // 24 位尾数精度。
+                /*
+                 * 取低二十四位并除以该位宽的最大值，将样本映射到含端点的零到一。
+                 */
                 return (NextUInt() & 0x00FFFFFFu) / 16777215f;
             }
         }

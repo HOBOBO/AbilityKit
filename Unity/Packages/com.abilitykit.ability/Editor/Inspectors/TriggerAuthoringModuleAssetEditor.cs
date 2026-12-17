@@ -301,6 +301,14 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private int _diagnosticsRevision = -1;
         private int _legacyFieldsRevision;
         private bool _legacyFieldsNavigationOnly;
+        private int _directFieldContractRuleId;
+        private IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> _directFieldContracts;
+
+        internal void SetDirectFieldIdContracts(int ruleId, IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> contracts)
+        {
+            _directFieldContractRuleId = ruleId;
+            _directFieldContracts = contracts;
+        }
 
         public TriggerAuthoringModuleDrawer(TriggerAuthoringModuleAsset asset)
         {
@@ -1189,11 +1197,11 @@ namespace AbilityKit.Ability.Editor.Inspectors
         internal bool IsRuleSelected(int triggerId) =>
             _selectedTriggerIndex >= 0 && _selectedTriggerIndex == FindUniqueRuleIndex(_asset, triggerId);
 
-        internal void FocusRule(int index)
+        internal void FocusRule(int index, bool showOverview = false)
         {
             SelectTrigger(index);
             _workspaceMode = TriggerWorkspaceMode.RuleEditor;
-            _selectedEditorTab = TriggerEditorTab.RuleTree;
+            _selectedEditorTab = showOverview ? TriggerEditorTab.Overview : TriggerEditorTab.RuleTree;
             _showModuleSettings = false;
             _focusedDiagnosticTargetMatches = null;
             RequestRepaint();
@@ -1306,9 +1314,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 menu.AddSeparator(string.Empty);
                 menu.AddItem(new GUIContent("重构/修改 TriggerId..."), false, () => BeginRefactorTriggerId(trigger));
                 menu.AddItem(new GUIContent("重构/查看 TriggerId 引用"), false, () =>
-                    ShowReferences(
-                        TriggerAuthoringTriggerIdRefactor.FindReferences(_asset, trigger.Id),
-                        "TriggerId: " + trigger.Id));
+                    ShowTriggerIdReferences(trigger.Id));
             }
             menu.AddSeparator(string.Empty);
             menu.AddItem(new GUIContent(TriggerAuthoringEditorIntegration.T("delete")), false, DeleteSelectedTrigger);
@@ -1709,10 +1715,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 EditorGUILayout.IntField(trigger.Id, GUILayout.Width(88f));
             if (GUILayout.Button(new GUIContent("修改 ID...", "项目级重构 TriggerId，并同步更新所有受管引用"), EditorStyles.miniButton, GUILayout.Width(72f)))
                 BeginRefactorTriggerId(trigger);
-            if (GUILayout.Button(new GUIContent("引用", "查看项目内对此 TriggerId 的引用"), EditorStyles.miniButton, GUILayout.Width(42f)))
-                ShowReferences(
-                    TriggerAuthoringTriggerIdRefactor.FindReferences(_asset, trigger.Id),
-                    "TriggerId: " + trigger.Id);
+            if (GUILayout.Button(new GUIContent("引用", "查看模块内引用，以及项目扩展提供的只读外部调用方"), EditorStyles.miniButton, GUILayout.Width(42f)))
+                ShowTriggerIdReferences(trigger.Id);
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
             if (TryEditField(trigger.Name, EditorGUILayout.TextField("显示名称", trigger.Name), out var name))
@@ -1787,7 +1791,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             {
                 using (new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(effectiveSelectedTrigger.Event)))
                 {
-                    if (GUILayout.Button(new GUIContent("+ 规则", "添加一条监听当前事件的新规则"), EditorStyles.miniButton, GUILayout.Width(62f)))
+                    if (GUILayout.Button(new GUIContent("+ 规则", "沿用当前事件和作用域；不复制条件或动作"), EditorStyles.miniButton, GUILayout.Width(62f)))
                         AddRuleForEvent(effectiveSelectedTrigger);
                 }
             }
@@ -1966,7 +1970,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
             RequestRepaint();
         }
 
-        private void AddRuleForEvent(TriggerDefinitionData source)
+        internal TriggerDefinitionData AddRuleForEvent(TriggerDefinitionData source)
         {
             var triggers = _asset.Module.Triggers ?? (_asset.Module.Triggers = new List<TriggerDefinitionData>());
             var insertIndex = triggers.Count;
@@ -1980,18 +1984,20 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 }
             }
 
+            var created = CreateTrigger();
+            created.Name = "新建事件规则";
+            created.Event = source.Event;
+            created.Scope = source.Scope;
+            created.GroupPath = source.GroupPath;
             Edit("添加同事件规则", () =>
             {
-                var created = CreateTrigger();
-                created.Name = "新建事件规则";
-                created.Event = source.Event;
-                created.GroupPath = source.GroupPath;
                 triggers.Insert(insertIndex, created);
                 _selectedTriggerIndex = insertIndex;
                 ResetNodeNavigation();
             });
             _selectedEditorTab = TriggerEditorTab.Overview;
             RequestRepaint();
+            return created;
         }
 
         private void DrawTriggerSettings(TriggerDefinitionData trigger)
@@ -4755,6 +4761,9 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 new TriggerAuthoringValueRefEditorContext
                 {
                     Module = _asset != null ? _asset.Module : null,
+                    Project = _asset != null ? _asset.Project : null,
+                    DirectFieldIdContracts = _activeTemplatePreview == null && trigger?.Id == _directFieldContractRuleId &&
+                        trigger.EntryMode == TriggerEntryMode.Callable ? _directFieldContracts : null,
                     Trigger = _activeTemplatePreview != null
                         ? TriggerAuthoringTemplateDefinition.Get(_activeTemplatePreview)
                         : trigger,
@@ -5445,7 +5454,8 @@ namespace AbilityKit.Ability.Editor.Inspectors
                     var definition = definitions[i];
                     if (definition == null) continue;
                     var family = definition.MatchMode == TriggerEventMatchMode.Prefix ? "事件族" : definition.Category;
-                    var label = family + "/" + (string.IsNullOrWhiteSpace(definition.DisplayName) ? definition.Id : definition.DisplayName);
+                    var label = family + "/" + (string.IsNullOrWhiteSpace(definition.DisplayName) || definition.DisplayName == definition.Id
+                        ? definition.Id : $"{definition.DisplayName} · {definition.Id}");
                     var captured = definition;
                     menu.AddItem(new GUIContent(label), string.Equals(trigger.Event, definition.Id, StringComparison.Ordinal), () =>
                         Edit("选择触发器事件", () => trigger.Event = captured.Id));
@@ -5511,12 +5521,29 @@ namespace AbilityKit.Ability.Editor.Inspectors
                 : _asset.Module.ActionGroups;
         }
 
-        private void AddTrigger()
+        private void AddTrigger() => AppendTrigger(CreateTrigger());
+
+        /// <summary>
+        /// 为直接调用方添加可撤销的全局调用规则；不编辑调用方、Source JSON 或发布物。
+        /// </summary>
+        internal int AddGlobalCallableDraft()
+        {
+            var draft = CreateTrigger();
+            if (draft.Id <= 0) throw new InvalidOperationException("没有可分配的 Trigger ID。");
+            draft.Name = "新建调用规则";
+            draft.Scope = "global";
+            draft.EntryMode = TriggerEntryMode.Callable;
+            draft.GroupPath = string.Empty;
+            AppendTrigger(draft);
+            return draft.Id;
+        }
+
+        private void AppendTrigger(TriggerDefinitionData trigger)
         {
             Edit("添加触发器", () =>
             {
                 var triggers = _asset.Module.Triggers ?? (_asset.Module.Triggers = new List<TriggerDefinitionData>());
-                triggers.Add(CreateTrigger());
+                triggers.Add(trigger);
                 _selectedTriggerIndex = triggers.Count - 1;
                 _triggerPageIndex = int.MaxValue;
             });
@@ -5562,7 +5589,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
                         " 处 TriggerId 引用。请先更换引用或转为本地副本。",
                         "查看引用",
                         "取消"))
-                    ShowReferences(references, "TriggerId: " + trigger.Id);
+                    ShowTriggerIdReferences(trigger.Id);
                 return false;
             }
             if (!EditorUtility.DisplayDialog(
@@ -6638,6 +6665,16 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private static void ShowReferences(List<TriggerAuthoringReference> references, string title)
         {
             TriggerAuthoringReferenceWindow.Show(references, title);
+        }
+
+        private void ShowTriggerIdReferences(int triggerId)
+        {
+            var internalReferences = TriggerAuthoringTriggerIdRefactor.FindReferences(_asset, triggerId);
+            var index = FindUniqueRuleIndex(_asset, triggerId);
+            var rule = index < 0 ? null : ResolveEffectiveTrigger(_asset.Module.Triggers[index]);
+            var external = TriggerAuthoringExtensionRegistry.FindExternalTriggerReferences(_asset.Project, triggerId, rule);
+            TriggerAuthoringReferenceWindow.Show(internalReferences, "TriggerId: " + triggerId,
+                external.Available ? external.Locations : null, external.Errors, external.Review);
         }
 
         private string ResolveSourcePath()

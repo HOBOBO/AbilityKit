@@ -232,13 +232,21 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 originKind: 3,
                 BattleDiagnosticTriggerAnalysisStage.Plan,
                 BattleDiagnosticTriggerAnalysisResult.Passed);
+            var skippedPlan = new BattleDiagnosticTriggerAnalysisPayload(
+                7001,
+                contextKind: 2,
+                originKind: 3,
+                BattleDiagnosticTriggerAnalysisStage.Plan,
+                BattleDiagnosticTriggerAnalysisResult.Skipped,
+                failureKey: "predicateMiss");
 
             store.TryAppend(TriggerEvent(_scope, 20, 1, in conditionMiss));
             store.TryAppend(TriggerEvent(_scope, 21, 2, in executedPlan));
+            store.TryAppend(TriggerEvent(_scope, 22, 3, in skippedPlan));
             store.TryAppend(Event(
                 _scope,
-                22,
-                3,
+                23,
+                4,
                 BattleDiagnosticEventChannel.DamageAndHeal,
                 kind: BattleDiagnosticEventKind.Damage));
 
@@ -251,7 +259,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 filter,
                 new BattleDiagnosticPageRequest(0, 0, 10)));
 
-            Assert.That(result.Items.Select(item => item.Sequence), Is.EqualTo(new long[] { 2, 3 }));
+            Assert.That(result.Items.Select(item => item.Sequence), Is.EqualTo(new long[] { 2, 3, 4 }));
         }
 
         [Test]

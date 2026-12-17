@@ -27,19 +27,29 @@ namespace AbilityKit.Ability.World
             Services = services ?? throw new ArgumentNullException(nameof(services));
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// 获取构造时关联的世界实例标识。
+        /// </summary>
         public WorldId Id { get; }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// 获取构造时传入的世界类型标识。
+        /// </summary>
         public string WorldType { get; }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// 获取供该世界系统使用的非空服务解析器。
+        /// </summary>
         public IWorldResolver Services { get; }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// 获取构造时传入的 Entitas 上下文集合引用，不创建副本。
+        /// </summary>
         public global::Entitas.IContexts Contexts { get; }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// 获取构造时传入的 Entitas 系统容器；读取属性不会推进生命周期。
+        /// </summary>
         public global::Entitas.Systems Systems { get; }
     }
 }

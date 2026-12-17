@@ -1,7 +1,9 @@
 using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Mathematics;
+using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Pipeline;
 using AbilityKit.Triggering.Eventing;
 using System.IO;
@@ -157,6 +159,64 @@ public sealed class SkillAwaitEventRollbackTests
         restored.Tick(0f);
         Assert.Equal(EAbilityPipelineState.Completed, restored.State);
         Assert.Equal(1, completed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Owner_summon_wait_observes_object_channel_after_typed_callbacks(bool restoreBeforePublish)
+    {
+        const int ownerActorId = 41;
+        var events = new EventBus();
+        var name = MobaSummonTriggering.Events.SpawnedByOwner(ownerActorId);
+        var triggerEvent = new MobaBoundTriggerEvent<SummonEventPayload>(name);
+        var registry = new MobaEventSubscriptionRegistry();
+        Assert.True(registry.TryGetArgsType(name, out var declaredType));
+        Assert.Equal(typeof(SummonEventPayload), declaredType);
+        var pipeline = new SkillCastPipeline();
+        pipeline.AddPhase(new SkillAwaitEventPhase(new AbilityPipelinePhaseId("wait"),
+            new SkillAwaitEventPhaseDTO { EventId = name, TimeoutMs = 1000 }));
+        var config = new TestConfig();
+        var aim = Vec3.Zero;
+        var direction = Vec3.Forward;
+        var request = new SkillCastRequest(ownerActorId, 1, 1, 0, in aim, in direction, null, events, null, null);
+        var context = new SkillPipelineContext();
+        context.Initialize(null, in request);
+        var run = pipeline.Start(config, context);
+        run.Tick(0f);
+
+        if (restoreBeforePublish)
+        {
+            var savedContext = context.CaptureRollbackState();
+            var checkpoint = PipelineRollbackStateCodec.Serialize(SkillPipelineRollback.Capture(run, config));
+            SkillPipelineRollback.Detach(run);
+            Assert.False(events.HasSubscribers(triggerEvent.ObjectKey));
+            var restoredContext = new SkillPipelineContext();
+            restoredContext.Initialize(null, in request);
+            restoredContext.RestoreRollbackState(in savedContext);
+            run = SkillPipelineRollback.Restore(pipeline, config, restoredContext,
+                PipelineRollbackStateCodec.Deserialize(checkpoint));
+        }
+
+        var wait = Assert.IsType<SkillAwaitEventPhase>(Assert.Single(run.Phases));
+        Assert.True(events.HasSubscribers(triggerEvent.ObjectKey));
+        Assert.False(events.HasSubscribers(triggerEvent.Key));
+        var payload = new SummonEventPayload { OwnerActorId = ownerActorId, RootOwnerActorId = ownerActorId };
+        events.Publish(triggerEvent.Key, in payload);
+        run.Tick(0f);
+        Assert.Equal(EAbilityPipelineState.Executing, run.State);
+
+        var receivedDuringTypedCallback = -1;
+        using var typedObserver = events.Subscribe(triggerEvent.Key,
+            _ => receivedDuringTypedCallback = wait.CaptureRollbackState().Integers[0]);
+        triggerEvent.PublishTypedThenObjectIfSubscribed(events, in payload);
+
+        Assert.Equal(0, receivedDuringTypedCallback);
+        Assert.Equal(1, wait.CaptureRollbackState().Integers[0]);
+        Assert.Equal(EAbilityPipelineState.Executing, run.State);
+        run.Tick(0f);
+        Assert.Equal(EAbilityPipelineState.Completed, run.State);
+        Assert.False(events.HasSubscribers(triggerEvent.ObjectKey));
     }
 
     [Fact]

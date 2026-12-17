@@ -6,6 +6,9 @@ using AbilityKit.Ability.World.Services;
 
 namespace AbilityKit.Combat.Projectile
 {
+    /// <summary>
+    /// 将 Entitas 的执行阶段接到核心包的投射物帧驱动端口，不查询或更新投射物实体组件。
+    /// </summary>
     [WorldSystem(WorldSystemOrder.CoreBase + 2000 + WorldSystemOrder.Normal, Phase = WorldSystemPhase.Execute)]
     public sealed class ProjectileTickSystem : WorldSystemBase
     {
@@ -14,6 +17,9 @@ namespace AbilityKit.Combat.Projectile
         private readonly IFrameTime _frameTime;
         private int _fallbackFrame;
 
+        /// <summary>
+        /// 从当前世界解析帧驱动和时钟；优先解析专用驱动端口，未注册时使用聚合服务接口。
+        /// </summary>
         public ProjectileTickSystem(global::Entitas.IContexts contexts, IWorldResolver services)
             : base(contexts, services)
         {
@@ -24,6 +30,9 @@ namespace AbilityKit.Combat.Projectile
             services.TryResolve<IFrameTime>(out _frameTime);
         }
 
+        /// <summary>
+        /// 在当前执行阶段推进一次投射物服务；优先使用世界帧时间，未提供时将本地递增帧号与世界时钟步长配对。
+        /// </summary>
         protected override void OnExecute()
         {
             if (_projectiles == null) return;

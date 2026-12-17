@@ -840,11 +840,6 @@ namespace AbilityKit.Demo.Moba.Services
             return PlanExecutor.ValidatePlanScope(triggerId, TriggerPlanScope.Global);
         }
 
-        private bool TryExecutePlanByTriggerId(int triggerId, object args)
-        {
-            return PlanExecutor.Execute(triggerId, args);
-        }
-
         public void Execute(int effectId, IAbilityPipelineContext context, EffectExecuteMode mode = EffectExecuteMode.InternalOnly)
         {
             ExecuteWithResult(effectId, context, mode);
@@ -898,7 +893,7 @@ namespace AbilityKit.Demo.Moba.Services
                 conditionContext = CreateConditionContext(in activeExecutionContext);
                 var conditionResult = EvaluateTriggerConditions(effectId, in conditionContext);
                 var conditionsPassed = conditionResult.Passed;
-                var planExecuted = conditionsPassed && TryExecutePlanByTriggerId(effectId, wrappedContext);
+                var planExecuted = conditionsPassed && PlanExecutor.Execute(effectId, wrappedContext).Succeeded;
                 if (conditionsPassed) CollectTriggerAnalysisPlan(effectId, in conditionContext, planExecuted, detailCode: 1);
                 if (!planExecuted)
                 {
@@ -1059,10 +1054,21 @@ namespace AbilityKit.Demo.Moba.Services
                 conditionContext = CreateConditionContext(in activeExecutionContext);
                 var conditionResult = EvaluateTriggerConditions(triggerId, in conditionContext);
                 var conditionsPassed = conditionResult.Passed;
-                var planExecuted = conditionsPassed && (predicateMissIsSuccess
-                    ? TryExecutePlanByTriggerId(triggerId, payload)
-                    : PlanExecutor.ExecuteRulePlan(triggerId, payload));
-                if (conditionsPassed) CollectTriggerAnalysisPlan(triggerId, in conditionContext, planExecuted, predicateMissIsSuccess ? 1 : 2);
+                var planExecuted = false;
+                if (conditionsPassed)
+                {
+                    if (predicateMissIsSuccess)
+                    {
+                        var result = PlanExecutor.Execute(triggerId, payload);
+                        planExecuted = result.Succeeded;
+                        CollectDirectPlanAnalysis(triggerId, in conditionContext, in result);
+                    }
+                    else
+                    {
+                        planExecuted = PlanExecutor.ExecuteRulePlan(triggerId, payload);
+                        CollectTriggerAnalysisPlan(triggerId, in conditionContext, planExecuted, detailCode: 2);
+                    }
+                }
                 if (!planExecuted)
                 {
                     var hasFrameTime = _services != null && _services.TryResolve<IFrameTime>(out var frameTime) && frameTime != null;
@@ -1113,6 +1119,25 @@ namespace AbilityKit.Demo.Moba.Services
                 0,
                 failureKey: result.FailureKey,
                 reason: result.Reason);
+        }
+
+        private void CollectDirectPlanAnalysis(int triggerId, in MobaTriggerConditionContext conditionContext,
+            in MobaTriggerPlanRunResult run)
+        {
+            if (_triggerAnalysisHook == null || !_triggerAnalysisHook.IsEnabled) return;
+
+            var (result, key, reason) = run.Status switch
+            {
+                MobaTriggerPlanRunStatus.Executed => (MobaTriggerAnalysisResult.Passed, string.Empty, string.Empty),
+                MobaTriggerPlanRunStatus.PredicateMiss => (MobaTriggerAnalysisResult.Skipped, "predicateMiss", "Plan predicate did not match; actions were not run."),
+                MobaTriggerPlanRunStatus.StoppedBeforeActions => (MobaTriggerAnalysisResult.Blocked, "stoppedBeforeActions", "Execution control stopped the plan before actions."),
+                MobaTriggerPlanRunStatus.ActionRejected => (MobaTriggerAnalysisResult.Failed, "actionRejected",
+                    string.IsNullOrEmpty(run.Reason) ? "A plan action was rejected." : run.Reason),
+                _ => (MobaTriggerAnalysisResult.Failed, "planReturnedFalse",
+                    string.IsNullOrEmpty(run.Reason) ? "Trigger plan executor returned false." : run.Reason)
+            };
+            CollectTriggerAnalysis(triggerId, in conditionContext, MobaTriggerAnalysisStage.Plan, result,
+                detailCode: 1, failureKey: key, reason: reason);
         }
 
         private void CollectTriggerAnalysisPlan(

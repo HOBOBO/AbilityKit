@@ -248,16 +248,7 @@ namespace AbilityKit.Demo.Moba.Systems.Area
             try
             {
                 if (_eventBus != null)
-                {
-                    _eventBus.Publish(triggerEvent.Key, in payload);
-                    var objectKey = triggerEvent.ObjectKey;
-                    if (_eventBus.HasSubscribers(objectKey))
-                    {
-                        object boxed = payload;
-                        _eventBus.Publish(objectKey, in boxed);
-                    }
-
-                }
+                    triggerEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
 
                 _stageTriggers?.ExecuteAreaStage(payload);
             }

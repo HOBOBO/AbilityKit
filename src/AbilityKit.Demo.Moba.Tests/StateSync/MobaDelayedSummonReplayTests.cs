@@ -105,9 +105,15 @@ public sealed class MobaDelayedSummonReplayTests(ITestOutputHelper output)
                 new PlayerInputCommand(new FrameIndex(inputFrame), new PlayerId("player_1"), MobaOpCodes.Input.SkillInput, payload),
             };
             var events = new List<SpawnRecord>();
-            using var subscription = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>().Subscribe(
+            var eventBus = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+            using var subscription = eventBus.Subscribe(
                 new EventKey<SummonEventPayload>(TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.Spawned)),
                 e => { if (e.OwnerActorId == caster) events.Add(new SpawnRecord(battle.Context.LastFrame, e.SummonActorId)); });
+            var ownerEventId = TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.SpawnedByOwner(caster));
+            var ownerTyped = new List<SummonEventPayload>();
+            var ownerUntyped = new List<object>();
+            using var ownerTypedSubscription = eventBus.Subscribe(new EventKey<SummonEventPayload>(ownerEventId), ownerTyped.Add);
+            using var ownerUntypedSubscription = eventBus.Subscribe(new EventKey<object>(ownerEventId), ownerUntyped.Add);
 
             if (checkpointRunningCast)
             {
@@ -145,6 +151,8 @@ public sealed class MobaDelayedSummonReplayTests(ITestOutputHelper output)
                 Assert.True(battle.TryRestoreSimulationFrame(coordinator, checkpoint, out var restored), restored.ToString());
                 Assert.Equal(Hash(checkpointState), Hash(coordinator.Capture(checkpoint)));
                 events.Clear();
+                ownerTyped.Clear();
+                ownerUntyped.Clear();
                 var actual = Advance(true);
                 Assert.Equal(baseline.Spawns, actual.Spawns);
                 Assert.Equal(baseline.Pending, actual.Pending);
@@ -309,6 +317,10 @@ public sealed class MobaDelayedSummonReplayTests(ITestOutputHelper output)
                 }
                 finally { if (isReplay) replay.EndReplay(); }
                 Assert.True(checkedActiveRestore, $"A real accepted delayed summon must execute. events={events.Count}, active={summons.ActiveCount}, ordinals={summons.CaptureRollbackState().NextOrdinals.Length}");
+                Assert.Equal(events.Select(entry => entry.ActorId), ownerTyped.Select(payload => payload.SummonActorId));
+                Assert.Equal(ownerTyped.Count, ownerUntyped.Count);
+                for (var index = 0; index < ownerTyped.Count; index++)
+                    Assert.Same(ownerTyped[index], ownerUntyped[index]);
                 return new RunResult(events.ToArray(), observed.ToArray(), observedRequests, coordinator.Capture(end));
             }
 

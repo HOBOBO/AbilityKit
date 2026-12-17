@@ -396,7 +396,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
                 }
                 Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryMovementCodec.Decode(MemoryPack.MemoryPackSerializer.Serialize(malformed)));
             }
-            roster = LocalStateSyncBattleRosterCut.ReadNetwork(bytes, settings.Fingerprint, in stamp, rows);
+            roster = LocalStateSyncBattleRosterCut.ReadNetwork(roster.WriteCharacterNetwork(settings.Fingerprint, 4), settings.Fingerprint, in stamp, rows);
             Assert.True(roster.SupportsLocalMovementInput);
         }
         Assert.True(registry.TryGet(ownerId, out var owner));

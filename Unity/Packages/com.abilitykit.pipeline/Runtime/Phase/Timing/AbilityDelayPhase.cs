@@ -39,7 +39,9 @@ namespace AbilityKit.Pipeline
         {
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 创建使用相同时长的新延迟阶段，不携带累计时间。
+        /// </summary>
         public IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             return new AbilityDelayPhase<TCtx>(PhaseId, DelayTime);

@@ -3,28 +3,38 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修改器生命周期状态
-    // ============================================================================
+    /*
+     * 修改器生命周期状态
+     */
 
     /// <summary>
     /// 修改器生命周期状态
     /// </summary>
     public enum ModifierLifecycleState : byte
     {
-        /// <summary>未激活</summary>
+        /// <summary>
+        /// 未激活
+        /// </summary>
         Inactive = 0,
 
-        /// <summary>激活中</summary>
+        /// <summary>
+        /// 激活中
+        /// </summary>
         Active = 1,
 
-        /// <summary>即将过期（可用于触发预警事件）</summary>
+        /// <summary>
+        /// 即将过期（可用于触发预警事件）
+        /// </summary>
         Expiring = 2,
 
-        /// <summary>已过期</summary>
+        /// <summary>
+        /// 已过期
+        /// </summary>
         Expired = 3,
 
-        /// <summary>已移除</summary>
+        /// <summary>
+        /// 已移除
+        /// </summary>
         Removed = 4,
     }
 
@@ -34,16 +44,24 @@ namespace AbilityKit.Modifiers
     [Serializable]
     public struct ModifierLifecycle
     {
-        /// <summary>生效开始帧</summary>
+        /// <summary>
+        /// 生效开始帧
+        /// </summary>
         public int StartFrame;
 
-        /// <summary>持续帧数（0 表示永久）</summary>
+        /// <summary>
+        /// 持续帧数（0 表示永久）
+        /// </summary>
         public int DurationFrames;
 
-        /// <summary>当前状态</summary>
+        /// <summary>
+        /// 当前状态
+        /// </summary>
         public ModifierLifecycleState State;
 
-        /// <summary>是否永久有效</summary>
+        /// <summary>
+        /// 是否永久有效
+        /// </summary>
         public bool IsPermanent => DurationFrames == 0;
 
         /// <summary>
@@ -102,9 +120,9 @@ namespace AbilityKit.Modifiers
             => new() { StartFrame = startFrame, DurationFrames = durationFrames, State = ModifierLifecycleState.Active };
     }
 
-    // ============================================================================
-    // 修改器上下文数据（纯数据，传参用）
-    // ============================================================================
+    /*
+     * 修改器上下文数据（纯数据，传参用）
+     */
 
     /// <summary>
     /// 修改器上下文数据（纯值类型，用于计算）。
@@ -112,25 +130,39 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ModifierContextData
     {
-        /// <summary>当前等级</summary>
+        /// <summary>
+        /// 当前等级
+        /// </summary>
         public float Level;
 
-        /// <summary>当前帧</summary>
+        /// <summary>
+        /// 当前帧
+        /// </summary>
         public int CurrentFrame;
 
-        /// <summary>当前时间戳（毫秒）</summary>
+        /// <summary>
+        /// 当前时间戳（毫秒）
+        /// </summary>
         public int CurrentTimeMs;
 
-        /// <summary>增量时间（毫秒）</summary>
+        /// <summary>
+        /// 增量时间（毫秒）
+        /// </summary>
         public int DeltaTimeMs;
 
-        /// <summary>修改器生效已过帧数</summary>
+        /// <summary>
+        /// 修改器生效已过帧数
+        /// </summary>
         public int ElapsedFrames;
 
-        /// <summary>修改器生效已过时间（毫秒）</summary>
+        /// <summary>
+        /// 修改器生效已过时间（毫秒）
+        /// </summary>
         public int ElapsedTimeMs;
 
-        /// <summary>元数据</summary>
+        /// <summary>
+        /// 元数据
+        /// </summary>
         public ModifierMetadata Metadata;
 
         /// <summary>
@@ -143,7 +175,9 @@ namespace AbilityKit.Modifiers
         /// </summary>
         public float[] GetCurveData(int index) => null;
 
-        /// <summary>创建空上下文</summary>
+        /// <summary>
+        /// 创建空上下文
+        /// </summary>
         public static ModifierContextData Empty => default;
     }
 }

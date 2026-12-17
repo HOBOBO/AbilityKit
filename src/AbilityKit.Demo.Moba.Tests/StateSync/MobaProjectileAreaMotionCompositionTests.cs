@@ -1076,22 +1076,28 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
         Assert.Single(seen, e => e.AreaId == original.AreaId && e.EventId == "area.spawn");
     }
 
-    [Fact]
-    public void Area_live_checkpoint_restores_remaining_lifetime_overlap_delay_and_retained_identity()
+    [Theory]
+    [InlineData("")]
+    [InlineData("growing")]
+    [InlineData("rotating")]
+    public void Area_live_checkpoint_restores_remaining_lifetime_overlap_delay_and_retained_identity(string areaCase)
     {
         using var b = new Battle(1001, "area-live-retained");
         b.Spawn("target", 2, 101, 106);
         b.Setup.Tick(2);
         var seen = new List<AreaEventArgs>();
         using var listener = b.ObserveAreas(seen);
-        b.SpawnRetainedTestArea(lifetime: 8, delay: 4);
+        b.SpawnRetainedTestArea(lifetime: 8, delay: 4, areaCase: areaCase);
         b.Setup.Tick(1);
         var original = Assert.Single(b.Areas(1));
         b.VerifyReplay(2, output, restored: () => b.AssertAreaMembership(original));
         b.AssertAreaMembership(original);
-        Assert.Single(seen, e => e.EventId == "area.enter");
+        var enters = seen.Where(evt => evt.EventId == "area.enter").ToArray();
+        Assert.Equal(areaCase == "rotating" ? 3 : 1, enters.Length);
+        Assert.All(enters, evt => Assert.Equal(enters[0].Collider, evt.Collider));
         Assert.DoesNotContain(seen, e => e.EventId == "area.delay");
         b.VerifyReplay(1, output, restored: () => b.AssertAreaMembership(original));
+        Assert.Equal(enters.Length, seen.Count(evt => evt.EventId == "area.enter"));
         Assert.Equal(3, seen.Count(e => e.EventId == "area.delay"));
         b.AssertAreaMembership(original);
         b.AssertNoPendingAreaEvents();
@@ -2210,9 +2216,11 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
             return area;
         }
 
-        public AreaId SpawnRetainedTestArea(int lifetime, int delay)
+        public AreaId SpawnRetainedTestArea(int lifetime, int delay, string areaCase = "")
         {
-            var point = new Vec3(100, 0, 106);
+            var rotating = areaCase == "rotating";
+            var growing = areaCase == "growing";
+            var point = rotating ? new Vec3(99, 0, 105) : new Vec3(100, 0, 106);
             var contexts = Services.Resolve<MobaExecutionContextRegistry>();
             var root = contexts.Create(new MobaExecutionContextCreateRequest(
                 MobaExecutionKind.SkillCast, 10010101, Caster, 0, frame: Frame));
@@ -2222,10 +2230,15 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
             var source = contexts.Create(new MobaExecutionContextCreateRequest(
                 MobaExecutionKind.AreaSpawn, 1, Caster, 0, parentContextId: root.ContextId,
                 rootContextId: root.ContextId, ownerContextId: root.ContextId, frame: Frame));
-            var p = new AreaSpawnParams(Caster, point, 4, lifetime, 1, 1);
+            var kind = growing || rotating ? OverlapShapeKind.Rectangle : OverlapShapeKind.Circle;
+            var p = new AreaSpawnParams(Caster, point, 4, lifetime, 1, 1, kind,
+                width: rotating ? .2f : 8, length: 8, anchorAtOrigin: rotating,
+                rectangleGrowth: growing ? new AreaRectangleGrowth(4, 4, 5) : default,
+                rotationSweep: rotating ? new AreaRotationSweep(120, 5) : default);
             var area = Services.Resolve<IProjectileService>().SpawnArea(in p, Frame);
             Services.Resolve<MobaAreaRuntimeService>().RegisterSpawn(area, 1, Caster, in point,
-                4, 1, 10, Frame, delay, source.ContextId, root.ContextId, root.ContextId, skill.Handle);
+                4, 1, 10, Frame, delay, source.ContextId, root.ContextId, root.ContextId,
+                (int)kind, Vec3.Forward, 0, p.Width, p.Length, skill.Handle);
             Assert.True(skills.MarkPipelineEnded(skill.RuntimeId, MobaSkillRuntimeEndReason.PipelineCompleted));
             return area;
         }

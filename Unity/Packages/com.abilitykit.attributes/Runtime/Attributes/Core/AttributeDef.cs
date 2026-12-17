@@ -15,27 +15,44 @@ namespace AbilityKit.Attributes.Core
     /// </summary>
     public sealed class AttributeDef
     {
-        /// <summary>属性 ID（持有名称）</summary>
+        /// <summary>
+        /// 属性 ID（持有名称）
+        /// </summary>
         public AttributeId Id;
 
-        /// <summary>属性名称</summary>
+        /// <summary>
+        /// 属性名称
+        /// </summary>
         public string Name;
 
-        /// <summary>所属组</summary>
+        /// <summary>
+        /// 所属组
+        /// </summary>
         public string Group;
 
-        /// <summary>默认基础值</summary>
+        /// <summary>
+        /// 默认基础值
+        /// </summary>
         public float DefaultBaseValue;
 
-        /// <summary>计算公式</summary>
+        /// <summary>
+        /// 计算公式
+        /// </summary>
         public IAttributeFormula Formula;
 
-        /// <summary>值约束</summary>
+        /// <summary>
+        /// 值约束
+        /// </summary>
         public IAttributeConstraint Constraint;
 
-        /// <summary>直接依赖的其他属性</summary>
+        /// <summary>
+        /// 直接依赖的其他属性
+        /// </summary>
         public AttributeId[] DependsOn;
 
+        /// <summary>
+        /// 保存属性名称、组、默认基础值、可选公式和约束；依赖数组按引用保留，真正的注册与依赖校验由注册表负责。
+        /// </summary>
         public AttributeDef(string name, string group = null, float defaultBaseValue = 0f, IAttributeFormula formula = null, IAttributeConstraint constraint = null, params AttributeId[] dependsOn)
         {
             Name = name ?? throw new ArgumentNullException(nameof(name));

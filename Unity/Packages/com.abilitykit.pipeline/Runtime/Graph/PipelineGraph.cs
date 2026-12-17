@@ -124,6 +124,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
+        /// <summary>
+        /// 图上的无条件分支判定，进入时检查并始终返回真。
+        /// </summary>
         private sealed class AlwaysConditionNode : IAbilityConditionNode
         {
             public static readonly AlwaysConditionNode Instance = new AlwaysConditionNode();

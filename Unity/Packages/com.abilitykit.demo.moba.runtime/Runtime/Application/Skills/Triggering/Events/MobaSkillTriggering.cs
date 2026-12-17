@@ -88,14 +88,7 @@ namespace AbilityKit.Demo.Moba.Services
                 }
 
                 var triggerEvent = boundEvent ?? new MobaBoundTriggerEvent<SkillCastContext>(eventId);
-                var objectKey = triggerEvent.ObjectKey;
-
-                planBus.Publish(triggerEvent.Key, ctx);
-                if (planBus.HasSubscribers(objectKey))
-                {
-                    object boxed = ctx;
-                    planBus.Publish(objectKey, in boxed);
-                }
+                triggerEvent.PublishTypedThenObjectIfSubscribed(planBus, in ctx);
             }
             catch (System.Exception ex)
             {

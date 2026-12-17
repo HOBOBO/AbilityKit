@@ -6,6 +6,10 @@ using AbilityKit.Core.Logging;
 
 namespace AbilityKit.Ability.FrameSync.Rollback
 {
+    /// <summary>
+    /// 管理帧同步检查点的捕获、保存和恢复准入，先完成提供器预检，再按结构和字段两个阶段恢复。
+    /// 不负责重演输入；调用方应在世界模拟边界调用，不能用协调器内部的锁替代世界串行执行。
+    /// </summary>
     public sealed class RollbackCoordinator
     {
         private static readonly ObjectPool<List<WorldRollbackSnapshotEntry>> s_entriesListPool = Pools.GetPool(
@@ -23,8 +27,14 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         private FrameIndex? _restoreFloor;
         private int _restoreDepth;
 
+        /// <summary>
+        /// 已发布的操作结果会在调用线程同步通知订阅者；订阅者异常独立记录，不改变操作结果。
+        /// </summary>
         public event Action<RollbackOperationResult> OperationCompleted;
 
+        /// <summary>
+        /// 读取最近一次已发布的操作结果；首次发布前为默认结构体。
+        /// </summary>
         public RollbackOperationResult LastOperationResult
         {
             get
@@ -36,6 +46,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             }
         }
 
+        /// <summary>
+        /// 绑定非空的提供器注册表与历史，并封存注册表以锁定恢复顺序。
+        /// </summary>
         public RollbackCoordinator(RollbackRegistry registry, RollbackSnapshotRingBuffer buffer)
         {
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -77,16 +90,22 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             }
         }
 
+        /// <summary>
+        /// 捕获指定帧的检查点并保存到历史，返回是否写入成功。
+        /// </summary>
         public bool CaptureAndStore(FrameIndex frame)
         {
             return TryCaptureAndStore(frame, out _);
         }
 
+        /// <summary>
+        /// 捕获并写入指定帧，成功时依次发布捕获与保存结果；输出最终的保存结果或失败信息。
+        /// </summary>
         public bool TryCaptureAndStore(FrameIndex frame, out RollbackOperationResult result)
         {
-            // Capture directly into the pooled list and hand it to the ring buffer as a span, avoiding
-            // Capture's ToArray: the buffer deep-copies regardless, so the intermediate owned array is waste
-            // on this hot (per-capture) path. Public Capture still ToArrays for external callers.
+            /*
+             * 捕获使用池化列表和数组，缓冲区会复制条目及载荷，因此不必先构造一个独立快照。
+             */
             var providers = _registry.Providers;
             var entries = s_entriesListPool.Get();
             if (entries.Capacity < providers.Count) entries.Capacity = providers.Count;
@@ -98,8 +117,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
                 entries.CopyTo(rentedEntries, 0);
                 var entrySpan = new ReadOnlySpan<WorldRollbackSnapshotEntry>(rentedEntries, 0, entries.Count);
 
-                // Preserve the Capture result publication (cheap struct) that the public Capture() emits,
-                // so observers see the same Capture+Store sequence without an owned intermediate array.
+                /*
+                 * 无需构造独立快照，但仍应让观察者看到与分开调用时一致的捕获、保存通知顺序。
+                 */
                 Publish(RollbackOperationResult.Success(
                     RollbackOperationKind.Capture,
                     frame,
@@ -136,6 +156,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             }
         }
 
+        /// <summary>
+        /// 将调用方提供的检查点复制到历史并发布保存结果，不在此阶段预检提供器。
+        /// </summary>
         public void StoreSnapshot(in WorldRollbackSnapshot snapshot)
         {
             _buffer.Store(snapshot);
@@ -146,6 +169,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
                 CountPayloadBytes(snapshot.Entries)));
         }
 
+        /// <summary>
+        /// 导出指定帧的各提供器条目并返回独立的条目数组，不写入历史；导出异常向上传播。
+        /// </summary>
         public WorldRollbackSnapshot Capture(FrameIndex frame)
         {
             var providers = _registry.Providers;
@@ -156,7 +182,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             {
                 FillEntries(frame, providers, entries);
 
-                // Public contract returns a detached, owned array (the snapshot outlives the pooled list).
+                /*
+                 * 条目数组必须脱离池化列表，才能在列表归还后交给调用方。
+                 */
                 var arr = entries.ToArray();
                 Publish(RollbackOperationResult.Success(
                     RollbackOperationKind.Capture,
@@ -194,11 +222,17 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             }
         }
 
+        /// <summary>
+        /// 尝试恢复历史中指定帧的检查点，不丢弃未来历史。
+        /// </summary>
         public bool TryRestore(FrameIndex frame)
         {
             return TryRestore(frame, out _);
         }
 
+        /// <summary>
+        /// 尝试恢复指定历史帧，并输出和发布诊断结果；先检查恢复下界。
+        /// </summary>
         public bool TryRestore(FrameIndex frame, out RollbackOperationResult result) =>
             TryRestore(frame, discardFuture: false, out result);
 
@@ -234,6 +268,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             return restored;
         }
 
+        /// <summary>
+        /// 尝试导入调用方提供的检查点，仍检查恢复下界并发布结果，不写入历史。
+        /// </summary>
         public bool TryRestore(in WorldRollbackSnapshot snapshot, out RollbackOperationResult result)
         {
             var restored = RestoreWithAdmission(snapshot, out result);
@@ -241,6 +278,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             return restored;
         }
 
+        /// <summary>
+        /// 导入调用方提供的检查点；失败时抛出 InvalidOperationException，不发布操作结果。
+        /// </summary>
         public void Restore(in WorldRollbackSnapshot snapshot)
         {
             if (RestoreWithAdmission(snapshot, out var result)) return;
@@ -253,6 +293,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             throw new InvalidOperationException(result.Message);
         }
 
+        /// <summary>
+        /// 清空快照缓冲区并发布清理结果；不会重置已生效的恢复下界或还原世界状态。
+        /// </summary>
         public void ClearHistory()
         {
             lock (_restoreSync) _buffer.Clear();
@@ -325,8 +368,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
                 return true;
             }
 
-            // Pooled provider buffer: restore runs on every authoritative mispredict, so avoid a
-            // fresh array per call. Returned in finally (cleared — it holds provider references).
+            /*
+             * 复用提供器数组存储导入序列；归还时清除数组引用，避免池继续持有提供器。
+             */
             var providers = System.Buffers.ArrayPool<IRollbackStateProvider>.Shared.Rent(entries.Length);
             try
             {

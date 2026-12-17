@@ -30,7 +30,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public override ResolveCastAreaArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx) =>
             new ResolveCastAreaArgs(ReadInt(args, ctx, 0, "terminal_trigger_id"), ReadInt(args, ctx, 0, "maturation_ms"), ReadBool(args, ctx, false, "pending_only"), ReadBool(args, ctx, false, "owned_area"));
         public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error) =>
-            RequireAny(args, "terminal trigger", out error, "terminal_trigger_id");
+            RequireNumericValue(args, "terminal trigger", out error, "terminal_trigger_id");
     }
 
     [PlanActionModule(order: MobaPlanActionModuleOrders.ResolveCastArea)]

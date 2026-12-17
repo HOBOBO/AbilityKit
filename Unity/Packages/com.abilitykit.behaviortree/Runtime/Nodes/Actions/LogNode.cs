@@ -6,21 +6,35 @@ using AbilityKit.BehaviorTree.Execution;
 using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
-    /// <summary>日志动作：经 Core Log 输出（非 UnityEngine.Debug），立即 Success</summary>
+    /// <summary>
+    /// 通过框架日志服务输出带节点标识的消息，输出后返回成功。
+    /// </summary>
     public class LogNode : ActionNodeBase
     {
+        /// <summary>
+        /// 配置要输出的消息正文；未配置时为空字符串。
+        /// </summary>
         public const string MessageProperty = "message";
-        public const string LevelProperty = "level";             // 0=Trace 1=Info 2=Warning 3=Error
+        /// <summary>
+        /// 配置日志级别：0 为跟踪、2 为警告、3 为错误，其余值为信息。
+        /// </summary>
+        public const string LevelProperty = "level";
 
         private string _message = "";
         private int _level = 1;
 
+        /// <summary>
+        /// 读取消息与日志级别，缺失时使用空正文和信息级别。
+        /// </summary>
         public override void OnInit(in NodeInitContext context)
         {
             _message = context.Properties.GetString(MessageProperty, "");
             _level = context.Properties.GetInt32(LevelProperty, 1);
         }
 
+        /// <summary>
+        /// 输出带当前节点标识前缀的消息，然后返回成功。
+        /// </summary>
         public override NodeState OnTick(AbilityKit.BehaviorTree.Execution.ExecutionContext context)
         {
             var line = $"[BT:{NodeId}] {_message}";

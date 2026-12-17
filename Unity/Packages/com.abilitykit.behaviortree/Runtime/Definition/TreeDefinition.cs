@@ -4,16 +4,41 @@ using AbilityKit.Deterministic;
 
 namespace AbilityKit.BehaviorTree.Definition
 {
+    /// <summary>
+    /// 描述可校验、展开并实例化的行为树配置，不包含节点的运行状态。
+    /// </summary>
     public sealed class TreeDefinition
     {
+        /// <summary>
+        /// 当前树定义采用的格式版本，与运行时快照版本独立。
+        /// </summary>
         public const int CurrentFormatVersion = 1;
 
+        /// <summary>
+        /// 树定义的标识，用于定义查找、展开和节点来源追踪。
+        /// </summary>
         public string TreeId { get; set; } = "";
+        /// <summary>
+        /// 此定义的格式版本，默认使用当前格式。
+        /// </summary>
         public int FormatVersion { get; set; } = CurrentFormatVersion;
+        /// <summary>
+        /// 作为遍历和执行入口的节点标识。
+        /// </summary>
         public string RootNodeId { get; set; } = "";
+        /// <summary>
+        /// 本树声明的节点集合；子节点关系由各节点的子节点标识列表指定。
+        /// </summary>
         public List<NodeDefinition> Nodes { get; set; } = new();
+        /// <summary>
+        /// 本树声明的黑板键及初始值。
+        /// </summary>
         public BlackboardSchema Blackboard { get; set; } = new();
 
+        /// <summary>
+        /// 按定义中的节点、子节点、绑定和黑板键顺序折叠内容，并按属性字典的枚举顺序折叠属性。
+        /// 结果用于运行时快照兼容性校验；定义重排可能改变哈希。
+        /// </summary>
         public long ComputeDefinitionHash()
         {
             var hash = DeterministicHash.Combine(DeterministicHash.OffsetBasis, (long)FormatVersion);
@@ -63,6 +88,10 @@ namespace AbilityKit.BehaviorTree.Definition
             return hash;
         }
 
+        /// <summary>
+        /// 复制节点、属性、子节点列表、子树绑定及黑板键和初始值。
+        /// 对副本中可变配置的修改不会回写源定义。
+        /// </summary>
         public TreeDefinition DeepClone()
         {
             var clone = new TreeDefinition

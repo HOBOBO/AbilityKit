@@ -23,12 +23,27 @@ namespace AbilityKit.Ability.Flow
         private Action<FlowStatus> _onFinished;
         private Action<FlowStatus, FlowStatus> _onStatusChanged;
 
+        /// <summary>
+        /// 同步发布运行中处理的异常；该事件回调抛出的异常不会阻断流程收尾。
+        /// </summary>
         public event Action<Exception> UnhandledException;
 
+        /// <summary>
+        /// 同步接收异常报告的可选委托；独立于异常事件派发，委托异常被隔离。
+        /// </summary>
         public Action<Exception> ExceptionHandler { get; set; }
+        /// <summary>
+        /// 指定下一次启动时接收运行与节点生命周期通知的观察器。
+        /// </summary>
         public IFlowObserver Observer { get; set; }
+        /// <summary>
+        /// 指定下一次启动时使用的追踪记录器；不改变节点的推进入口。
+        /// </summary>
         public IFlowTraceRecorder TraceRecorder { get; set; }
 
+        /// <summary>
+        /// 每轮唤醒处理允许的零增量推进次数，默认一百二十八；非正值不限制，超限时中断运行并报告失败。
+        /// </summary>
         public int MaxPumpIterationsPerWake { get; set; } = 128;
 
         private FlowWakeUp? _wakeUp;
@@ -43,14 +58,26 @@ namespace AbilityKit.Ability.Flow
             _disposed = true;
         }
 
+        /// <summary>
+        /// 绑定调用方提供的上下文供串行推进使用；释放运行器时会清空该上下文。
+        /// </summary>
         public FlowRunner(FlowContext ctx)
             : this()
         {
             ResetForRent(ctx);
         }
 
+        /// <summary>
+        /// 返回当前绑定的上下文；运行器释放后不得继续依赖此引用。
+        /// </summary>
         public FlowContext Context => _ctx;
+        /// <summary>
+        /// 返回运行器最近保存的状态；无活动节点时也可保留终态。
+        /// </summary>
         public FlowStatus Status => _status;
+        /// <summary>
+        /// 返回当前或最近一次运行的诊断对象；尚未启动或已释放时可能为空引用。
+        /// </summary>
         public FlowRuntimeDiagnostics Diagnostics => _diagnostics;
 
         /// <summary>
@@ -255,7 +282,7 @@ namespace AbilityKit.Ability.Flow
         private void HandleUnhandledException(Exception ex)
         {
             /*
-             * 各上报渠道隔离；二次异常不能盖过原始错误或阻断收尾。
+             * 诊断报告、异常处理委托和异常事件分别尝试；上报时抛出的异常不阻断收尾。
              */
             try
             {

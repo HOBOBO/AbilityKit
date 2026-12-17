@@ -165,7 +165,11 @@ namespace AbilityKit.Game.Flow
             {
                 var settled = context.SettledFrames;
                 if (settled == null) { FailRecovery("Settled recovery session is unavailable."); return; }
-                if (settled.Fault != null) { FailRecovery(settled.Fault); return; }
+                if (settled.Fault != null)
+                {
+                    FailRecovery($"无法按权威结算记录恢复，不能跳过缺失帧。请重新进入训练局。{settled.Fault}");
+                    return;
+                }
                 if (!transport.IsAuthenticated) return;
                 _recoveryPhase = RecoveryPhase.CatchingUp;
                 _catchUpTargetFrame = settled.RecoveryTarget;

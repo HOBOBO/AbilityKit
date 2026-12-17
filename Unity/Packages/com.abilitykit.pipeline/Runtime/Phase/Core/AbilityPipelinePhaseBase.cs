@@ -93,6 +93,9 @@ namespace AbilityKit.Pipeline
             IsComplete = false;
         }
 
+        /// <summary>
+        /// 直接设置完成标记，不调用阶段完成回调。
+        /// </summary>
         public void SetComplete(bool isComplete) => IsComplete = isComplete;
 
         /// <summary>
@@ -187,6 +190,9 @@ namespace AbilityKit.Pipeline
         /// </summary>
         protected float _elapsedTime;
 
+        /// <summary>
+        /// 获取或设置已累计的执行秒数；拒绝非有限值或负值，设置时不触发推进。
+        /// </summary>
         public float ElapsedTime
         {
             get => _elapsedTime;
@@ -210,14 +216,18 @@ namespace AbilityKit.Pipeline
         /// <param name="phaseName">阶段名称。</param>
         protected AbilityDurationalPhaseBase(string phaseName) : base(phaseName) { }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 进入持续阶段时清零累计时间。
+        /// </summary>
         protected override void OnEnter(TCtx context)
         {
             base.OnEnter(context);
             _elapsedTime = 0f;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 仅在未完成且未暂停时累计秒数并调用推进回调，再检查是否达到持续时长。
+        /// </summary>
         public override void OnUpdate(TCtx context, float deltaTime)
         {
             if (IsComplete || context.IsPaused)
@@ -248,7 +258,9 @@ namespace AbilityKit.Pipeline
             Complete(context);
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 重置阶段状态，同时清零累计时间。
+        /// </summary>
         public override void Reset()
         {
             base.Reset();

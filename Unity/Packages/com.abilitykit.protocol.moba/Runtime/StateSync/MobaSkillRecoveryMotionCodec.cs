@@ -26,7 +26,7 @@ namespace AbilityKit.Protocol.Moba.StateSync
             {
                 if (!reader.TryReadObjectHeader(out var members)) throw new ArgumentException("Missing recovery root.");
                 var version = reader.ReadUnmanaged<int>();
-                if ((version == 1 && members == 19) || (version == Version && members == 7) || ((version == 3 || version == 4) && members == 13)) return version;
+                if ((version == 1 && members == 19) || (version == Version && members == 7) || ((version == 3 || version == 4) && members == 13) || (version == 5 && members == 3)) return version;
                 throw new ArgumentException("Unsupported recovery version or layout.");
             }
             finally { reader.Dispose(); }

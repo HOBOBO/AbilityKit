@@ -9,7 +9,6 @@ using AbilityKit.Demo.Moba.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
-using AbilityKit.Triggering.Runtime.Config.Plans;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -336,6 +335,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     "暂停预览并重读磁盘导出；保留当前阶段的检查帧，不保存或发布。"));
             }
             links.Add(MobaWorkbenchStyle.ActionButton(() => JumpToDiagnostic(_flowId, stage.Path), "阶段参数"));
+            var newTrigger = MobaWorkbenchStyle.ActionButton(ShowNewFlowTriggerMenu, "新建调用规则…", FlowTriggerDraftTooltip);
+            newTrigger.SetEnabled(CanEdit);
+            links.Add(newTrigger);
             card.Add(links);
 
             SkillTimelinePhaseDTO configured = null;
@@ -690,13 +692,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 }
                 ApplyInlineTimelineChanges(ruler);
                 Repaint();
-            }, IsInlineTriggerChoice);
-        }
-
-        internal static bool IsInlineTriggerChoice(JObject row)
-        {
-            var raw = (row["Scope"] ?? row["scope"])?.ToString();
-            return raw == null || Enum.TryParse(raw, ignoreCase: true, out TriggerPlanScope scope) && scope == TriggerPlanScope.Global;
+            });
         }
 
         private static int InlinePointLimit(int duration, int recovery) => recovery < 0 ? duration : Math.Min(duration, recovery);

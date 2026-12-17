@@ -14,6 +14,9 @@ namespace AbilityKit.Attributes.Core
     /// </summary>
     public sealed class AttributeGroup
     {
+        /// <summary>
+        /// 按属性编号保存基础值、最近求值结果和待重算标记。
+        /// </summary>
         internal struct AttributeSlot
         {
             public float BaseValue;
@@ -27,20 +30,35 @@ namespace AbilityKit.Attributes.Core
         private AttributeInstance[] _byId = new AttributeInstance[64];
         private AttributeSlot[] _slots = new AttributeSlot[64];
 
+        /// <summary>
+        /// 创建绑定到指定上下文的空组，由上下文为按需创建的属性提供注册定义。
+        /// </summary>
         public AttributeGroup(string name, AttributeContext ctx)
         {
             _name = name;
             _ctx = ctx;
         }
 
+        /// <summary>
+        /// 返回构造时指定的组名，不从注册表推断。
+        /// </summary>
         public string Name => _name;
 
+        /// <summary>
+        /// 返回按注册编号索引的已创建属性实例的实时只读视图。
+        /// </summary>
         public IReadOnlyDictionary<int, AttributeInstance> Attributes => _attrs;
 
+        /// <summary>
+        /// 同步转发组内实例的属性标识、旧值和新值；静默重算不会触发此通知。
+        /// </summary>
         public event Action<AttributeId, float, float> AttributeChanged;
 
         #region 属性获取
 
+        /// <summary>
+        /// 重用本组已存在的实例，否则使用上下文注册表中的默认基础值创建；无效标识抛出参数异常。
+        /// </summary>
         public AttributeInstance GetOrCreate(AttributeId id)
         {
             if (!id.IsValid) throw new ArgumentException("Invalid AttributeId", nameof(id));
@@ -71,6 +89,9 @@ namespace AbilityKit.Attributes.Core
             return inst;
         }
 
+        /// <summary>
+        /// 仅查询本组已创建的实例，不隐式创建；无效标识返回假。
+        /// </summary>
         public bool TryGet(AttributeId id, out AttributeInstance inst)
         {
             inst = null;
@@ -85,6 +106,9 @@ namespace AbilityKit.Attributes.Core
             return _attrs.TryGetValue(id.Id, out inst) && inst != null;
         }
 
+        /// <summary>
+        /// 取得或创建本组属性，再读取实时值；缓存已失效时会同步重算。
+        /// </summary>
         public float GetValue(AttributeId id)
         {
             return GetOrCreate(id).Value;
@@ -96,6 +120,9 @@ namespace AbilityKit.Attributes.Core
         /// </summary>
         public float GetValueSilently(AttributeId id) => _ctx.GetValueSilently(this, id);
 
+        /// <summary>
+        /// 取得或创建本组属性并写入基础值；派生结果在后续读取时按需重算。
+        /// </summary>
         public void SetBase(AttributeId id, float baseValue)
         {
             GetOrCreate(id).BaseValue = baseValue;

@@ -2,9 +2,9 @@ using System;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修改器计算结果（通用版本）
-    // ============================================================================
+    /*
+     * 修改器计算结果（通用版本）
+     */
 
     /// <summary>
     /// 修改器计算结果（通用版本）。
@@ -13,19 +13,29 @@ namespace AbilityKit.Modifiers
     /// <typeparam name="T">值类型</typeparam>
     public struct ModifierResult<T>
     {
-        /// <summary>基础值（未经任何修改的原始值）</summary>
+        /// <summary>
+        /// 基础值（未经任何修改的原始值）
+        /// </summary>
         public T BaseValue;
 
-        /// <summary>计算后的最终值</summary>
+        /// <summary>
+        /// 计算后的最终值
+        /// </summary>
         public T FinalValue;
 
-        /// <summary>生效的修改器数量</summary>
+        /// <summary>
+        /// 生效的修改器数量
+        /// </summary>
         public int Count;
 
-        /// <summary>是否有生效的修改器</summary>
+        /// <summary>
+        /// 是否有生效的修改器
+        /// </summary>
         public bool HasModifiers => Count > 0;
 
-        /// <summary>创建空结果</summary>
+        /// <summary>
+        /// 创建空结果
+        /// </summary>
         public static ModifierResult<T> Empty(T baseValue)
             => new()
             {
@@ -35,44 +45,37 @@ namespace AbilityKit.Modifiers
             };
     }
 
-    // ============================================================================
-    // 修改器计算结果（float 版本 - 零 GC）
-    // ============================================================================
-
     /// <summary>
-    /// 修改器计算结果（float 版本）。
-    ///
-    /// 计算公式（按优先级从高到低）：
-    /// 1. Override → 直接使用覆盖值，忽略其他所有修改
-    /// 2. PercentAdd → Base × PercentProduct
-    /// 3. Mul → Base × MulProduct
-    /// 4. Add → Base + AddSum
-    ///
-    /// 最终公式（无 Override）：
-    /// FinalValue = (BaseValue + AddSum) × PercentProduct × MulProduct
-    ///
-    /// 设计原则：
-    /// - 零 GC：所有字段均为值类型，无 Nullable<T> 装箱
-    /// - 高性能：使用 byte flag 替代 float?，减少条件分支开销
-    /// - 可预测：Override 优先级始终最高
+    /// 保存浮点基值、各组累计量及覆盖标志。
+    /// 有覆盖时直接使用覆盖值；否则先将普通加成加到基值，再乘百分比加成和乘法的累计倍率。
     /// </summary>
     public struct ModifierResult
     {
         #region 核心字段
 
-        /// <summary>基础值（未经任何修改的原始值）</summary>
+        /// <summary>
+        /// 基础值（未经任何修改的原始值）
+        /// </summary>
         public float BaseValue;
 
-        /// <summary>加法修改器之和</summary>
+        /// <summary>
+        /// 加法修改器之和
+        /// </summary>
         public float AddSum;
 
-        /// <summary>百分比加成修改器之积（每个元素为 1 + value）</summary>
+        /// <summary>
+        /// 百分比加成修改器之积（每个元素为 1 + value）
+        /// </summary>
         public float PercentProduct;
 
-        /// <summary>乘法修改器之积</summary>
+        /// <summary>
+        /// 乘法修改器之积
+        /// </summary>
         public float MulProduct;
 
-        /// <summary>覆盖值（如果有 Override 操作）</summary>
+        /// <summary>
+        /// 覆盖值（如果有 Override 操作）
+        /// </summary>
         public float OverrideValue;
 
         /// <summary>
@@ -82,7 +85,9 @@ namespace AbilityKit.Modifiers
         /// </summary>
         public byte OverrideFlag;
 
-        /// <summary>生效的修改器数量</summary>
+        /// <summary>
+        /// 生效的修改器数量
+        /// </summary>
         public int Count;
 
         #endregion
@@ -98,10 +103,14 @@ namespace AbilityKit.Modifiers
             ? OverrideValue 
             : (BaseValue + AddSum) * PercentProduct * MulProduct;
 
-        /// <summary>是否有覆盖操作</summary>
+        /// <summary>
+        /// 是否有覆盖操作
+        /// </summary>
         public bool HasOverride => OverrideFlag != 0;
 
-        /// <summary>是否有生效的修改器</summary>
+        /// <summary>
+        /// 是否有生效的修改器
+        /// </summary>
         public bool HasModifiers => Count > 0;
 
         #endregion
@@ -135,7 +144,9 @@ namespace AbilityKit.Modifiers
 
         #region 工厂方法
 
-        /// <summary>创建空结果（只有基础值）</summary>
+        /// <summary>
+        /// 创建空结果（只有基础值）
+        /// </summary>
         public static ModifierResult Empty(float baseValue)
             => new()
             {
@@ -148,7 +159,9 @@ namespace AbilityKit.Modifiers
                 Count = 0
             };
 
-        /// <summary>创建带 Override 的结果</summary>
+        /// <summary>
+        /// 创建带 Override 的结果
+        /// </summary>
         public static ModifierResult WithOverride(float baseValue, float overrideValue)
             => new()
             {
@@ -161,7 +174,9 @@ namespace AbilityKit.Modifiers
                 Count = 1
             };
 
-        /// <summary>创建带加法和乘法的结果</summary>
+        /// <summary>
+        /// 创建带加法和乘法的结果
+        /// </summary>
         public static ModifierResult WithAddMul(float baseValue, float addSum, float percentProduct, float mulProduct, int count = 1)
             => new()
             {
@@ -231,6 +246,9 @@ namespace AbilityKit.Modifiers
 
         #region 调试
 
+        /// <summary>
+        /// 为调试显示覆盖值、无修饰的基值或各运算组的汇总结果。
+        /// </summary>
         public override string ToString()
         {
             if (HasOverride)
@@ -243,9 +261,9 @@ namespace AbilityKit.Modifiers
         #endregion
     }
 
-    // ============================================================================
-    // 修改器来源条目
-    // ============================================================================
+    /*
+     * 修改器来源条目
+     */
 
     /// <summary>
     /// 修改器来源条目。
@@ -253,19 +271,29 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ModifierSourceEntry
     {
-        /// <summary>操作类型</summary>
+        /// <summary>
+        /// 操作类型
+        /// </summary>
         public ModifierOp Op;
 
-        /// <summary>原始数值</summary>
+        /// <summary>
+        /// 原始数值
+        /// </summary>
         public float Value;
 
-        /// <summary>对最终值的贡献量</summary>
+        /// <summary>
+        /// 对最终值的贡献量
+        /// </summary>
         public float Contribution;
 
-        /// <summary>来源标识（业务层自行映射到名称）</summary>
+        /// <summary>
+        /// 来源标识（业务层自行映射到名称）
+        /// </summary>
         public int SourceId;
 
-        /// <summary>来源名称索引（用于调试显示）</summary>
+        /// <summary>
+        /// 来源名称索引（用于调试显示）
+        /// </summary>
         public short SourceNameIndex;
 
         /// <summary>
@@ -274,9 +302,9 @@ namespace AbilityKit.Modifiers
         public string GetSourceName() => ModifierMetadataRegistry.GetName(SourceNameIndex);
     }
 
-    // ============================================================================
-    // 修改器来源记录器接口
-    // ============================================================================
+    /*
+     * 修改器来源记录器接口
+     */
 
     /// <summary>
     /// 修改器来源记录器接口。
@@ -284,16 +312,24 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public interface IModifierRecorder
     {
-        /// <summary>开始记录</summary>
+        /// <summary>
+        /// 开始记录
+        /// </summary>
         void Begin(int capacityHint);
 
-        /// <summary>记录一个来源</summary>
+        /// <summary>
+        /// 记录一个来源
+        /// </summary>
         void Record(in ModifierSourceEntry entry);
 
-        /// <summary>获取已记录的来源数量</summary>
+        /// <summary>
+        /// 获取已记录的来源数量
+        /// </summary>
         int Count { get; }
 
-        /// <summary>获取指定索引的来源</summary>
+        /// <summary>
+        /// 获取指定索引的来源
+        /// </summary>
         ref readonly ModifierSourceEntry GetEntry(int index);
     }
 
@@ -308,12 +344,18 @@ namespace AbilityKit.Modifiers
         private ModifierSourceEntry[] _entries;
         private int _count;
 
+        /// <summary>
+        /// 分配指定容量的条目缓冲区；默认容纳八个条目。
+        /// </summary>
         public DefaultRecorder(int capacity = 8)
         {
             _entries = new ModifierSourceEntry[capacity];
             _count = 0;
         }
 
+        /// <summary>
+        /// 开始新一轮记录，按容量提示扩充缓冲区并重置计数。
+        /// </summary>
         public void Begin(int capacityHint)
         {
             if (capacityHint > _entries.Length)
@@ -321,6 +363,9 @@ namespace AbilityKit.Modifiers
             _count = 0;
         }
 
+        /// <summary>
+        /// 缓冲区尚有空位时写入来源条目；容量用尽后只增加计数，不扩容。
+        /// </summary>
         public void Record(in ModifierSourceEntry entry)
         {
             if (_count < _entries.Length)
@@ -328,8 +373,14 @@ namespace AbilityKit.Modifiers
             _count++;
         }
 
+        /// <summary>
+        /// 返回本轮收到的条目数，可能大于实际写入缓冲区的条目数。
+        /// </summary>
         public int Count => _count;
 
+        /// <summary>
+        /// 返回缓冲区指定槽位的只读引用；索引须由调用方限制在实际写入的范围内。
+        /// </summary>
         public ref readonly ModifierSourceEntry GetEntry(int index)
             => ref _entries[index];
     }
@@ -339,11 +390,26 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct NullRecorder : IModifierRecorder
     {
+        /// <summary>
+        /// 返回不保留任何来源数据的空记录器。
+        /// </summary>
         public static NullRecorder Default => default;
 
+        /// <summary>
+        /// 忽略容量提示，不分配缓冲区。
+        /// </summary>
         public void Begin(int capacityHint) { }
+        /// <summary>
+        /// 忽略传入的来源条目。
+        /// </summary>
         public void Record(in ModifierSourceEntry entry) { }
+        /// <summary>
+        /// 始终返回零，因为没有保留任何条目。
+        /// </summary>
         public int Count => 0;
+        /// <summary>
+        /// 没有可读取的条目，任意索引都抛出 <see cref="IndexOutOfRangeException"/>。
+        /// </summary>
         public ref readonly ModifierSourceEntry GetEntry(int index) => throw new IndexOutOfRangeException();
     }
 }

@@ -4,9 +4,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 操作组合策略接口
-    // ============================================================================
+    /*
+     * 操作组合策略接口
+     */
 
     /// <summary>
     /// 操作组合策略接口。
@@ -42,9 +42,9 @@ namespace AbilityKit.Modifiers
         string Name { get; }
     }
 
-    // ============================================================================
-    // 操作组合器
-    // ============================================================================
+    /*
+     * 操作组合器
+     */
 
     /// <summary>
     /// 操作组合器。
@@ -78,6 +78,9 @@ namespace AbilityKit.Modifiers
         /// </summary>
         public static readonly IComposerStrategy DefaultStrategy = new DefaultComposerStrategy();
 
+        /// <summary>
+        /// 按默认运算分组和优先级计算修饰结果，并处理覆盖运算。
+        /// </summary>
         private class DefaultComposerStrategy : IComposerStrategy
         {
             public string Name => "Default";
@@ -94,7 +97,9 @@ namespace AbilityKit.Modifiers
                 if (count == 0)
                     return ModifierResult.Empty(baseValue);
 
-                // 按 Priority 分组累积
+                /*
+                 * 按 Priority 分组累积
+                 */
                 float addSum = 0f;
                 float percentProduct = 1f;
                 float mulProduct = 1f;
@@ -110,7 +115,9 @@ namespace AbilityKit.Modifiers
                     var op = ModifierOperatorRegistry.Get(modifier.Op);
                     if (op == null) continue;
 
-                    // Override 操作（Priority 0）：终止操作，直接替换
+                    /*
+                     * Override 操作（Priority 0）：终止操作，直接替换
+                     */
                     if (op.IsTerminal)
                     {
                         overrideValue = modValue;
@@ -119,26 +126,30 @@ namespace AbilityKit.Modifiers
                         break;
                     }
 
-                    // 按 Priority 累积到对应分组
+                    /*
+                     * 按运算优先级将普通加成、百分比加成和乘法分别归入累计组。
+                     */
                     switch (op.Priority)
                     {
-                        case 10: // Add
+                        case 10:
                             addSum += modValue;
                             appliedCount++;
                             break;
 
-                        case 15: // PercentAdd
+                        case 15:
                             percentProduct *= (1f + modValue);
                             appliedCount++;
                             break;
 
-                        case 20: // Mul
+                        case 20:
                             mulProduct *= modValue;
                             appliedCount++;
                             break;
 
                         default:
-                            // 自定义 Priority：按 IsAdditive 决定分组
+                            /*
+                             * 自定义 Priority：按 IsAdditive 决定分组
+                             */
                             if (op.IsAdditive)
                                 addSum += modValue;
                             else
@@ -272,14 +283,16 @@ namespace AbilityKit.Modifiers
         #region 优先级排序
 
         /// <summary>
-        /// 按修改器优先级和操作优先级进行稳定排序
+        /// 在原跨度内按运算分组排序，同组按修饰优先级降序、来源编号升序排列；三者相同时保留输入次序。
         /// </summary>
         public static void SortByPriority(Span<ModifierData> modifiers)
         {
             int count = modifiers.Length;
             if (count <= 1) return;
 
-            // 插入排序（对小数据量高效，且稳定）
+            /*
+             * 采用原地插入排序；只有排序键严格靠后的项目才右移。
+             */
             for (int i = 1; i < count; i++)
             {
                 var key = modifiers[i];
@@ -292,7 +305,6 @@ namespace AbilityKit.Modifiers
                     int prevOpPriority = GetOperatorPriority(modifiers[j].Op);
                     int prevPriority = modifiers[j].Priority;
 
-                    // Operation groups remain fixed; within a group, larger priority wins.
                     if (prevOpPriority > keyOpPriority ||
                         (prevOpPriority == keyOpPriority &&
                          (prevPriority < keyPriority ||
@@ -324,9 +336,9 @@ namespace AbilityKit.Modifiers
         #endregion
     }
 
-    // ============================================================================
-    // 扩展方法
-    // ============================================================================
+    /*
+     * 扩展方法
+     */
 
     /// <summary>
     /// OperatorComposer 的扩展方法

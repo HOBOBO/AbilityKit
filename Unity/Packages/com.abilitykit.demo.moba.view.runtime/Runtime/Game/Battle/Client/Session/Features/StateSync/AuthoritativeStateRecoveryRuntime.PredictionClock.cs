@@ -117,6 +117,14 @@ namespace AbilityKit.Game.Flow
             _localBinding?.LastNetworkInput;
 
         /// <summary>
+        /// 显式开启 MeasureRecovery 后保存最近一次网络候选交付的阶段计时。
+        /// 与快照入口的时间差仅覆盖宿主内处理，不代表传输队列等待或端到端延迟。
+        /// </summary>
+        internal (long SnapshotId, int Tick, double StartedSeconds, double CompletedSeconds,
+            long Decode, long Adopt, long Total, long AllocatedBytes, int Gc0, int Gc1, int Gc2,
+            LocalStateSyncCastResult? Result)? NetworkPredictionRecovery => _localBinding?.LastNetworkRecovery;
+
+        /// <summary>
         /// RTT 采样与当前预测绑定同生共死，使用正式战斗连接的原请求通道。
         /// 房间准备时钟可能已停止，不能作为战斗阶段的持续采样源。
         /// </summary>

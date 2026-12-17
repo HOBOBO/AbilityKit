@@ -33,12 +33,16 @@ namespace AbilityKit.Demo.Moba.Components
     public static class ActorLifecycleRequests
     {
         public static bool RequestDespawn(global::ActorEntity entity, int frame, ActorDespawnReason reason, int sourceActorId = 0, long sourceContextId = 0L)
+            => RequestDespawn(entity, frame, frame, reason, sourceActorId, sourceContextId);
+
+        internal static bool RequestDespawn(global::ActorEntity entity, int frame, int minConfirmedFrame,
+            ActorDespawnReason reason, int sourceActorId, long sourceContextId = 0L)
         {
             if (entity == null) return false;
 
             if (!entity.hasActorDespawnRequest)
             {
-                entity.AddActorDespawnRequest(frame, frame, reason, sourceActorId, sourceContextId);
+                entity.AddActorDespawnRequest(frame, minConfirmedFrame, reason, sourceActorId, sourceContextId);
                 return true;
             }
 
@@ -58,7 +62,7 @@ namespace AbilityKit.Demo.Moba.Components
 
             entity.ReplaceActorDespawnRequest(
                 existing.RequestFrame <= frame ? existing.RequestFrame : frame,
-                existing.MinConfirmedFrame >= frame ? existing.MinConfirmedFrame : frame,
+                existing.MinConfirmedFrame >= minConfirmedFrame ? existing.MinConfirmedFrame : minConfirmedFrame,
                 selectedReason,
                 selectedSourceActorId,
                 selectedSourceContextId);

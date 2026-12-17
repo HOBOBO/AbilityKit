@@ -8,42 +8,121 @@ using AbilityKit.BehaviorTree.Execution;
 using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
-    /// <summary>Stable built-in node type ids used in runtime JSON.</summary>
+    /// <summary>
+    /// 行为树运行时定义使用的内置节点类型标识；这些标识用于匹配已有 JSON 和注册工厂。
+    /// </summary>
     public static class BuiltInNodeTypes
     {
+        /// <summary>
+        /// 按声明顺序逐个执行、遇失败停止的组合类型标识。
+        /// </summary>
         public const string Sequence = "builtin.sequence";
+        /// <summary>
+        /// 按声明顺序逐个尝试、遇成功停止的组合类型标识。
+        /// </summary>
         public const string Selector = "builtin.selector";
+        /// <summary>
+        /// 将子节点派发至独立运行栈的组合类型标识。
+        /// </summary>
         public const string Parallel = "builtin.parallel";
+        /// <summary>
+        /// 按洗牌顺序尝试子节点的选择类型标识。
+        /// </summary>
         public const string RandomSelector = "builtin.randomSelector";
+        /// <summary>
+        /// 按洗牌顺序执行子节点的顺序类型标识。
+        /// </summary>
         public const string RandomSequence = "builtin.randomSequence";
 
+        /// <summary>
+        /// 交换子节点成功与失败结果的装饰类型标识。
+        /// </summary>
         public const string Inverter = "builtin.inverter";
+        /// <summary>
+        /// 将子节点完成结果改为成功的装饰类型标识。
+        /// </summary>
         public const string ForceSuccess = "builtin.forceSuccess";
+        /// <summary>
+        /// 将子节点完成结果改为失败的装饰类型标识。
+        /// </summary>
         public const string ForceFailure = "builtin.forceFailure";
+        /// <summary>
+        /// 按次数重复子节点的装饰类型标识。
+        /// </summary>
         public const string Repeater = "builtin.repeater";
+        /// <summary>
+        /// 子节点失败后按配置重新尝试的装饰类型标识。
+        /// </summary>
         public const string Retry = "builtin.retry";
+        /// <summary>
+        /// 根据截止时间限制子节点执行的装饰类型标识。
+        /// </summary>
         public const string Timeout = "builtin.timeout";
+        /// <summary>
+        /// 根据冷却窗口限制子节点重新执行的装饰类型标识。
+        /// </summary>
         public const string Cooldown = "builtin.cooldown";
+        /// <summary>
+        /// 记录首次子节点完成并在后续返回固定结果的装饰类型标识。
+        /// </summary>
         public const string Once = "builtin.once";
+        /// <summary>
+        /// 重复执行子节点直至成功的装饰类型标识。
+        /// </summary>
         public const string UntilSuccess = "builtin.untilSuccess";
+        /// <summary>
+        /// 重复执行子节点直至失败的装饰类型标识。
+        /// </summary>
         public const string UntilFailure = "builtin.untilFailure";
 
+        /// <summary>
+        /// 比较黑板值与常量或另一黑板值的条件类型标识。
+        /// </summary>
         public const string BlackboardCompare = "builtin.blackboardCompare";
+        /// <summary>
+        /// 根据确定性随机流作出概率判断的条件类型标识。
+        /// </summary>
         public const string Probability = "builtin.probability";
+        /// <summary>
+        /// 查询黑板键是否声明的条件类型标识。
+        /// </summary>
         public const string BlackboardHasKey = "builtin.blackboardHasKey";
 
+        /// <summary>
+        /// 按宿主时间或帧号等待的动作类型标识。
+        /// </summary>
         public const string Wait = "builtin.wait";
+        /// <summary>
+        /// 将常量或另一黑板键值写入目标键的动作类型标识。
+        /// </summary>
         public const string SetBlackboard = "builtin.setBlackboard";
+        /// <summary>
+        /// 通过框架日志服务输出消息的动作类型标识。
+        /// </summary>
         public const string Log = "builtin.log";
+        /// <summary>
+        /// 固定返回成功的动作类型标识。
+        /// </summary>
         public const string Succeed = "builtin.succeed";
+        /// <summary>
+        /// 固定返回失败的动作类型标识。
+        /// </summary>
         public const string Fail = "builtin.fail";
+        /// <summary>
+        /// 运行前由编译器展开的子树引用类型标识。
+        /// </summary>
         public const string Subtree = "builtin.subtree";
     }
 
-    /// <summary>Registers built-in behavior tree node descriptors.</summary>
+    /// <summary>
+    /// 提供内置节点的描述、配置字段与实例工厂注册入口。
+    /// </summary>
     public static class BuiltInNodes
     {
-        /// <summary>Registers all built-in descriptors into the supplied registry.</summary>
+        /// <summary>
+        /// 将全部内置描述写入指定注册中心；同标识的现有描述会被替换。
+        /// </summary>
+        /// <exception cref="ArgumentNullException">注册中心为空。</exception>
         public static void RegisterAll(NodeRegistry registry)
         {
             if (registry == null) throw new ArgumentNullException(nameof(registry));

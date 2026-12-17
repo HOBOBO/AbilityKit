@@ -21,6 +21,7 @@ using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Predicates;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Triggering.Registry;
+using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Continuous;
@@ -42,6 +43,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
 
         [TestCase(0d, "TRG2026")]
         [TestCase(-1d, "TRG2026")]
+        [TestCase(2147483648d, "TRG2026")]
         [TestCase(1.5d, "TRG1301")]
         [TestCase(double.NaN, "TRG1301")]
         public void QueryExistencePredicate_RejectsInvalidTemplateIdsDuringExport(double queryId, string diagnostic)
@@ -242,7 +244,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 MobaTriggerAuthoringTestIds.TargetCollectionDamage),
             new FixtureCase(
                 "moba-health-percent-damage-skill.trigger.json",
-                MobaTriggerAuthoringTestIds.HealthPercentDamage),
+                MobaTriggerAuthoringTestIds.HealthPercentDamage,
+                TriggerPlanScope.OwnerBound, "damage.attack.before_calc"),
             new FixtureCase(
                 "moba-self-buff-skill.trigger.json",
                 MobaTriggerAuthoringTestIds.SelfBuff),
@@ -263,7 +266,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 MobaTriggerAuthoringTestIds.PersistentArea),
             new FixtureCase(
                 "moba-overheal-to-shield-skill.trigger.json",
-                MobaTriggerAuthoringTestIds.OverhealToShield)
+                MobaTriggerAuthoringTestIds.OverhealToShield,
+                TriggerPlanScope.OwnerBound, "heal.apply.after")
         };
 
         [Test]
@@ -324,8 +328,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
         public void Owner_team_relation_conditions_export_from_authoring_model()
         {
             var database = MobaTriggerSkillFixtureCompiler.Compile(
-                "moba-self-buff-skill.trigger.json",
-                MobaTriggerAuthoringTestIds.SelfBuff,
+                "moba-health-percent-damage-skill.trigger.json",
+                MobaTriggerAuthoringTestIds.HealthPercentDamage,
                 module => module.Triggers[0].Condition = new TriggerNodeData
                 {
                     Kind = TriggerNodeKind.Condition,
@@ -347,7 +351,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
 
             Assert.That(database, Is.Not.Null);
             Assert.That(database.TryGetExecutionRootByTriggerId(
-                MobaTriggerAuthoringTestIds.SelfBuff, out _), Is.True);
+                MobaTriggerAuthoringTestIds.HealthPercentDamage, out _), Is.True);
         }
 
         [Test]
@@ -407,9 +411,12 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
         }
 
         [TestCaseSource(nameof(FixtureCases))]
-        public void SourceFixture_ExportsThroughMobaExtension(FixtureCase fixture)
+        public void SourceFixture_ExportsForItsRuntimeEntryPoint(FixtureCase fixture)
         {
-            MobaTriggerSkillFixtureCompiler.Compile(fixture.FileName, fixture.TriggerId);
+            var database = MobaTriggerSkillFixtureCompiler.Compile(fixture.FileName, fixture.TriggerId);
+            Assert.That(database.TryGetRecordByTriggerId(fixture.TriggerId, out var record), Is.True);
+            Assert.That(record.Scope, Is.EqualTo(fixture.ExpectedScope));
+            Assert.That(record.EventName ?? string.Empty, Is.EqualTo(fixture.ExpectedEventName));
         }
 
         [Test]
@@ -461,13 +468,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             SetActorHp(harness, targetId, maxHp * 0.4f);
 
             using var scope = BindOwnerTrigger(harness, MobaTriggerAuthoringTestIds.HealthPercentDamage, casterId);
-            var damage = harness.World.Services.Resolve<MobaCombatEffectService>();
-            var result = damage.DealDamage(CreateAttack(casterId, targetId));
-
-            Assert.That(result, Is.Not.Null);
-            Assert.That(result.Value, Is.EqualTo(26f).Within(0.001f),
-                "40% current HP means 60% missing HP; coefficient 0.5 adds 30% to 20 base damage.");
-            Assert.That(harness.GetActorHp(targetId), Is.EqualTo(maxHp * 0.4f - 26f).Within(0.001f));
+            AssertDamageStages(harness, CreateAttack(casterId, targetId), expectedRawDamage: 26f);
             Assert.That(harness.World.Services.Resolve<MobaTriggerPlanSubscriptionService>()
                 .TryGetLastEvaluation(scope.OwnerKey, MobaTriggerAuthoringTestIds.HealthPercentDamage, out var evaluation), Is.True);
             Assert.That(evaluation.PlanPassed, Is.True);
@@ -486,12 +487,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             SetActorHp(harness, targetId, maxHp * 0.75f);
 
             using var scope = BindOwnerTrigger(harness, MobaTriggerAuthoringTestIds.HealthPercentDamage, casterId);
-            var result = harness.World.Services.Resolve<MobaCombatEffectService>()
-                .DealDamage(CreateAttack(casterId, targetId));
-
-            Assert.That(result, Is.Not.Null);
-            Assert.That(result.Value, Is.EqualTo(20f).Within(0.001f));
-            Assert.That(harness.GetActorHp(targetId), Is.EqualTo(maxHp * 0.75f - 20f).Within(0.001f));
+            AssertDamageStages(harness, CreateAttack(casterId, targetId), expectedRawDamage: 20f);
             var subscriptions = harness.World.Services.Resolve<MobaTriggerPlanSubscriptionService>();
             Assert.That(subscriptions.TryGetLastEvaluation(
                 scope.OwnerKey, MobaTriggerAuthoringTestIds.HealthPercentDamage, out var evaluation), Is.True);
@@ -929,6 +925,32 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             return harness;
         }
 
+        private static void AssertDamageStages(MobaSkillConfigTestHarness harness, AttackInfo attack, float expectedRawDamage)
+        {
+            var hpBefore = harness.GetActorHp(attack.TargetActorId);
+            (float Raw, float Mitigated)? calculation = null;
+            var events = harness.World.Services.Resolve<IEventBus>();
+            using var subscription = events.Subscribe(
+                new EventKey<AttackCalcInfo>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.BeforeApply)),
+                calc =>
+                {
+                    if (ReferenceEquals(calc.Attack, attack))
+                        calculation = (calc.RawDamage.Value, calc.MitigatedDamage.Value);
+                });
+
+            var result = harness.World.Services.Resolve<MobaCombatEffectService>().DealDamage(attack);
+
+            Assert.That(calculation.HasValue, Is.True, "The attack must reach the before-apply calculation event.");
+            var (rawDamage, mitigatedDamage) = calculation.Value;
+            Assert.That(rawDamage, Is.EqualTo(expectedRawDamage).Within(0.001f),
+                "The health-percent rule changes raw damage before armor mitigation.");
+            Assert.That(mitigatedDamage, Is.GreaterThan(0f).And.LessThan(rawDamage),
+                "The armored fixture target must mitigate this physical attack.");
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Value, Is.EqualTo(mitigatedDamage).Within(0.001f));
+            Assert.That(hpBefore - harness.GetActorHp(attack.TargetActorId), Is.EqualTo(mitigatedDamage).Within(0.001f));
+        }
+
         private static AttackInfo CreateAttack(int casterId, int targetId)
         {
             var attack = new AttackInfo
@@ -1103,14 +1125,19 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
 
         public readonly struct FixtureCase
         {
-            public FixtureCase(string fileName, int triggerId)
+            public FixtureCase(string fileName, int triggerId,
+                TriggerPlanScope expectedScope = TriggerPlanScope.Global, string expectedEventName = "")
             {
                 FileName = fileName;
                 TriggerId = triggerId;
+                ExpectedScope = expectedScope;
+                ExpectedEventName = expectedEventName;
             }
 
             public string FileName { get; }
             public int TriggerId { get; }
+            public TriggerPlanScope ExpectedScope { get; }
+            public string ExpectedEventName { get; }
 
             public override string ToString()
             {

@@ -108,17 +108,50 @@ namespace AbilityKit.Ability.Editor.Windows
             if (index < 0) return false;
             var window = GetWorkspaceWindow();
             window.SelectModule(module, false);
-            window._moduleDrawer.FocusRule(index);
-            window._focusedCatalogDiagnostic = null;
-            window._workspacePage = WorkspacePage.Editor;
-            window._linkedRuleId = triggerId;
-            window._linkedRuleContinuation = continuationLabel == null ? null : continuation;
-            window._linkedRuleContinuationLabel = continuationLabel;
-            window._drawLinkedRulePanel = drawLinkedRulePanel;
-            window.Show();
-            window.Focus();
-            window.Repaint();
+            window.PresentRule(index, triggerId, continuation, continuationLabel, drawLinkedRulePanel);
             return true;
+        }
+
+        internal static bool TryOpenRuleWithDirectFieldIds(TriggerAuthoringModuleAsset module, int triggerId,
+            IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> contracts)
+        {
+            var index = TriggerAuthoringModuleDrawer.FindUniqueRuleIndex(module, triggerId);
+            if (index < 0 || module.Module.Triggers[index].EntryMode != TriggerEntryMode.Callable) return false;
+            var window = GetWorkspaceWindow();
+            window.SelectModule(module, false);
+            window.PresentRule(index, triggerId, null, null, null);
+            window._moduleDrawer.SetDirectFieldIdContracts(triggerId, contracts);
+            return true;
+        }
+
+        /// <summary>
+        /// 在已选择的模块中新建调用规则并打开概览，不保存或发布配置。
+        /// </summary>
+        internal static void OpenNewGlobalCallableRule(TriggerAuthoringModuleAsset module,
+            Action continuation, GUIContent continuationLabel, Action drawLinkedRulePanel)
+        {
+            if (module?.Module == null) throw new ArgumentException("未选择可编辑的 Trigger 模块。", nameof(module));
+            var window = GetWorkspaceWindow();
+            window.SelectModule(module, false);
+            var id = window._moduleDrawer.AddGlobalCallableDraft();
+            window.PresentRule(TriggerAuthoringModuleDrawer.FindUniqueRuleIndex(module, id), id,
+                continuation, continuationLabel, drawLinkedRulePanel, showOverview: true);
+        }
+
+        private void PresentRule(int index, int triggerId, Action continuation, GUIContent continuationLabel,
+            Action drawLinkedRulePanel, bool showOverview = false)
+        {
+            _moduleDrawer.FocusRule(index, showOverview);
+            _focusedCatalogDiagnostic = null;
+            _workspacePage = WorkspacePage.Editor;
+            _moduleDrawer.SetDirectFieldIdContracts(triggerId, null);
+            _linkedRuleId = triggerId;
+            _linkedRuleContinuation = continuationLabel == null ? null : continuation;
+            _linkedRuleContinuationLabel = continuationLabel;
+            _drawLinkedRulePanel = drawLinkedRulePanel;
+            Show();
+            Focus();
+            Repaint();
         }
 
         /// <summary>

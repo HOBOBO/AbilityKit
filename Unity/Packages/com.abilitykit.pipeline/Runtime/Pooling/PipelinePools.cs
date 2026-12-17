@@ -128,6 +128,9 @@ namespace AbilityKit.Pipeline.Pooling
             return RunPhaseListPoolKey<TCtx>.Value;
         }
 
+        /// <summary>
+        /// 按上下文类型区分阶段列表复用池，为每个封闭泛型缓存池键。
+        /// </summary>
         private static class RunPhaseListPoolKey<TCtx>
         {
             public static readonly PoolKey Value = new PoolKey("Pipeline.RunPhaseList." + typeof(TCtx).FullName);

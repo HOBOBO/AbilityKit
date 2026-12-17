@@ -222,14 +222,19 @@ namespace AbilityKit.Game.Flow
                 context.BattleCapture?.RecordInputCommand(in command, accepted);
                 return accepted;
             }
-            context.BattleCapture?.RecordInputCommand(in command, true);
-            context.Session.SubmitInput(new SubmitInputRequest(worldId, command));
+            var input = command;
+            if (context.Plan.UsesSettledFrames && context.Plan.World.EnableGmTools && context.LocalActorId > 0)
+                input = new PlayerInputCommand(command.Frame, command.Player, command.OpCode,
+                    AbilityKit.Protocol.Moba.Generated.GatewayFrameSync.MobaFrameActorScope.Write(context.LocalActorId, command.Payload));
+            context.BattleCapture?.RecordInputCommand(in input, true);
+            context.Session.SubmitInput(new SubmitInputRequest(worldId, input));
+            if (context.Plan.UsesSettledFrames && command.OpCode == MobaOpCodes.Input.DebugReplaceHero) return true;
             LocalInputQueue.Enqueue(new LocalPlayerInputEvent(
-                command.Frame,
+                input.Frame,
                 playerId,
-                command.OpCode,
-                command.Payload,
-                canRetargetIfStale: command.OpCode == MobaOpCodes.Input.Move));
+                input.OpCode,
+                input.Payload,
+                canRetargetIfStale: input.OpCode == MobaOpCodes.Input.Move));
             return true;
         }
 

@@ -9,6 +9,9 @@ namespace AbilityKit.Pipeline
     {
         private readonly IAbilityConditionNode _condition;
 
+        /// <summary>
+        /// 返回执行时用于判定是否允许管线继续的条件对象。
+        /// </summary>
         public IAbilityConditionNode Condition => _condition;
 
         /// <summary>
@@ -26,7 +29,9 @@ namespace AbilityKit.Pipeline
             _condition = condition ?? throw new System.ArgumentNullException(nameof(condition));
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 同步检查条件；不满足时设置上下文的中止标记。
+        /// </summary>
         protected override void OnInstantExecute(TCtx context)
         {
             if (!_condition.Evaluate(context))
@@ -35,7 +40,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 创建新的门控运行阶段，沿用原条件对象。
+        /// </summary>
         public IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             return new AbilityGatePhase<TCtx>(PhaseId, _condition);

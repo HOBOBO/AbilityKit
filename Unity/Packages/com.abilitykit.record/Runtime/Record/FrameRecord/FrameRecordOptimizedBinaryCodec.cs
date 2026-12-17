@@ -3,13 +3,22 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Core.Recording.FrameRecord
 {
+    /// <summary>
+    /// 适配使用列式缓冲、差值编码和可选压缩的帧记录格式，不是基础二进制格式的自动识别器。
+    /// </summary>
     public sealed class FrameRecordOptimizedBinaryCodec : IFrameRecordCodec
     {
+        /// <summary>
+        /// 创建默认开启压缩的优化二进制写入器；释放时写入文件。
+        /// </summary>
         public IFrameRecordWriter CreateWriter(string outputPath, FrameRecordMeta meta)
         {
             return new FrameRecordOptimizedBinaryWriter(outputPath, meta);
         }
 
+        /// <summary>
+        /// 读取受支持的优化二进制版本并转换为统一模型，二进制负载转成 Base64，不生成分块索引。
+        /// </summary>
         public FrameRecordFile Load(string path)
         {
             return ToRecordFile(FrameRecordOptimizedBinaryReader.Load(path));

@@ -5,8 +5,8 @@ using AbilityKit.Ability.FrameSync;
 namespace AbilityKit.Ability.FrameSync.Rollback
 {
     /// <summary>
-    /// In-process journal of serialized inverse commands. A snapshot stores only a checkpoint into
-    /// this journal; command payloads remain in the journal until their rollback window is trimmed.
+    /// 在当前进程保存序列化的逆命令；检查点只记录日志位置，不复制命令载荷。
+    /// 命令数据留存在日志中直至被逆执行、裁剪或清空。
     /// </summary>
     public sealed class CommandRollbackLog
     {
@@ -17,23 +17,38 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         private bool _isProcessingRollback;
         private bool _isFaulted;
 
+        /// <summary>
+        /// 创建空日志；非正初始容量按六十四处理，容量只是预分配大小。
+        /// </summary>
         public CommandRollbackLog(int capacity = 64)
         {
             _entries = new List<RollbackCommandRecord>(capacity > 0 ? capacity : 64);
         }
 
+        /// <summary>
+        /// 获取当前保留的命令数量，不包含已撤销或裁剪的命令。
+        /// </summary>
         public int Count => _entries.Count;
 
+        /// <summary>
+        /// 获取当前日志代次，用于拒绝清空前的检查点。
+        /// </summary>
         public int Epoch => _epoch;
 
+        /// <summary>
+        /// 获取下一次记录将使用的序号；成功撤销后回到检查点的序号。
+        /// </summary>
         public long NextOrder => _nextOrder;
 
         /// <summary>
-        /// True when a handler threw after rollback execution had started. The world may be only
-        /// partially restored; callers must rebuild it and clear the journal before reuse.
+        /// 逆执行开始后发生异常时为真；世界可能仅部分恢复。
+        /// 应重建受影响世界，再清空日志开启新的代次。
         /// </summary>
         public bool IsFaulted => _isFaulted;
 
+        /// <summary>
+        /// 捕获当前代次及下一序号；日志处于故障状态时拒绝捕获。
+        /// </summary>
         public CommandJournalCheckpoint CreateCheckpoint()
         {
             EnsureUsable();
@@ -43,6 +58,10 @@ namespace AbilityKit.Ability.FrameSync.Rollback
                 _nextOrder);
         }
 
+        /// <summary>
+        /// 为已执行的命令记录逆操作，复制其载荷并分配本代次的下一序号。
+        /// 预检或逆执行期间不能记录，且载荷版本不能为负。
+        /// </summary>
         public void Record(
             FrameIndex frame,
             int commandType,
@@ -74,13 +93,16 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             _nextOrder++;
         }
 
+        /// <summary>
+        /// 按当前列表位置读取记录，不将索引解释为帧号或命令序号。
+        /// </summary>
         public RollbackCommandRecord GetRecord(int index)
         {
             return _entries[index];
         }
 
         /// <summary>
-        /// Validates the complete rollback suffix without executing a command.
+        /// 预检检查点之后的全部逆命令并返回数量，不执行命令或移除日志条目。
         /// </summary>
         public int PrepareRollback(
             in CommandJournalCheckpoint checkpoint,
@@ -107,7 +129,7 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         }
 
         /// <summary>
-        /// Validates and executes the journal suffix in strict reverse order.
+        /// 先预检全部后缀，再按命令序号倒序撤销并移除条目；返回撤销数，成功后恢复序号游标。
         /// </summary>
         public int RollbackTo(
             in CommandJournalCheckpoint checkpoint,
@@ -155,8 +177,8 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         }
 
         /// <summary>
-        /// Drops commands older than the retained frame. Checkpoints crossing the removed range
-        /// become invalid and are rejected instead of producing a partial rollback.
+        /// 裁掉指定帧之前的记录并上移可恢复序号下界。
+        /// 跨越裁剪边界的旧检查点会被拒绝，不允许静默进行部分恢复。
         /// </summary>
         public void TrimBefore(FrameIndex frame)
         {
@@ -176,7 +198,7 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         }
 
         /// <summary>
-        /// Starts a new journal epoch. All checkpoints from the previous epoch become invalid.
+        /// 清空记录、故障状态和序号，开启新代次；回滚处理期间不允许清空。
         /// </summary>
         public void Clear()
         {

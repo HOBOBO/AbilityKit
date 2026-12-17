@@ -40,7 +40,7 @@ namespace AbilityKit.Ability.Editor.Tests
         public void Run_PropagatesUnknownRuntimeConditionToPotentialActions()
         {
             var action = Action("give_damage");
-            var module = Module(Condition("has_buff"), action);
+            var module = Module(Condition("test_runtime_predicate"), action);
             TriggerAuthoringNodeIdentity.EnsureModule(module);
 
             var result = TriggerAuthoringDryRun.Run(

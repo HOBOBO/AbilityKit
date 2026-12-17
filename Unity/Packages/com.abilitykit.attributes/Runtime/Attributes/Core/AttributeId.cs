@@ -13,10 +13,14 @@ namespace AbilityKit.Attributes.Core
     /// </summary>
     public readonly struct AttributeId : IEquatable<AttributeId>, IComparable<AttributeId>
     {
-        /// <summary>内部 ID</summary>
+        /// <summary>
+        /// 内部 ID
+        /// </summary>
         internal readonly int Id;
 
-        /// <summary>属性名称（持有以避免查询 Registry）</summary>
+        /// <summary>
+        /// 属性名称（持有以避免查询 Registry）
+        /// </summary>
         internal readonly string _name;
 
         internal AttributeId(int id, string name = null)
@@ -46,7 +50,9 @@ namespace AbilityKit.Attributes.Core
         /// </summary>
         public bool IsValid => Id != 0;
 
-        /// <summary>运行时注册 ID，用于构造属性修饰器键。</summary>
+        /// <summary>
+        /// 运行时注册 ID，用于构造属性修饰器键。
+        /// </summary>
         public int RawId => Id;
 
         /// <summary>
@@ -69,18 +75,39 @@ namespace AbilityKit.Attributes.Core
         /// </summary>
         public string Group => IsValid ? AttributeRegistry.DefaultRegistry.GetGroup(this) : string.Empty;
 
+        /// <summary>
+        /// 仅以注册编号判等，不比较名称或所属注册表。
+        /// </summary>
         public bool Equals(AttributeId other) => Id == other.Id;
 
+        /// <summary>
+        /// 仅当对象是属性标识且编号相同时返回真。
+        /// </summary>
         public override bool Equals(object obj) => obj is AttributeId other && Equals(other);
 
+        /// <summary>
+        /// 直接使用注册编号作为哈希值。
+        /// </summary>
         public override int GetHashCode() => Id;
 
+        /// <summary>
+        /// 按注册编号升序比较，不按显示名称排序。
+        /// </summary>
         public int CompareTo(AttributeId other) => Id.CompareTo(other.Id);
 
+        /// <summary>
+        /// 判断两个标识是否有相同的注册编号。
+        /// </summary>
         public static bool operator ==(AttributeId a, AttributeId b) => a.Id == b.Id;
 
+        /// <summary>
+        /// 判断两个标识的注册编号是否不同。
+        /// </summary>
         public static bool operator !=(AttributeId a, AttributeId b) => a.Id != b.Id;
 
+        /// <summary>
+        /// 返回属性名用于展示；名称为空引用时返回空字符串。
+        /// </summary>
         public override string ToString() => Name ?? string.Empty;
     }
 }

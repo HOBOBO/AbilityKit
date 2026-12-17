@@ -180,6 +180,9 @@ public sealed class MobaExecutionContextRegistryTests
             new MobaTriggerExecutionGateway(),
             contexts);
         var tickContextId = contexts.NextContextId;
+        stages.Execute(new[] { 0 }, 4001, 1, 2, buffContextId, MobaBuffTriggering.Stages.Add, runtime);
+        Assert.Equal(tickContextId, contexts.NextContextId);
+
         stages.Execute(
             new[] { 0 },
             4001,
@@ -214,6 +217,18 @@ public sealed class MobaExecutionContextRegistryTests
         Assert.Equal(buffContextId, remove.ParentContextId);
         Assert.True(remove.IsEnded);
         Assert.Equal((int)MobaExecutionEndReason.Expired, remove.EndReason);
+    }
+
+    [Theory]
+    [InlineData(MobaBuffTriggering.Stages.Add, MobaExecutionKind.BuffApply)]
+    [InlineData(MobaBuffTriggering.Stages.ApplyOrRefresh, MobaExecutionKind.BuffApply)]
+    [InlineData(MobaBuffTriggering.Stages.Interval, MobaExecutionKind.BuffTick)]
+    [InlineData(MobaBuffTriggering.Stages.Remove, MobaExecutionKind.BuffRemove)]
+    public void Buff_stage_payload_reports_existing_lineage_kind(string stage, MobaExecutionKind expectedKind)
+    {
+        var payload = new BuffTriggerContext { Stage = stage };
+
+        Assert.Equal(expectedKind, payload.LineageContext.OriginKind);
     }
 
     [Fact]

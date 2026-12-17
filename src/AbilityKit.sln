@@ -85,6 +85,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Protocol.Moba", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.Projectile", "AbilityKit.Combat.Projectile\AbilityKit.Combat.Projectile.csproj", "{A1000043-0043-0043-0043-000000000043}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.Projectile.Entitas", "AbilityKit.Combat.Projectile.Entitas\AbilityKit.Combat.Projectile.Entitas.csproj", "{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Combat.Projectile.AreaSweeps", "AbilityKit.Combat.Projectile.AreaSweeps\AbilityKit.Combat.Projectile.AreaSweeps.csproj", "{7C584E97-106F-48F1-906E-78BD1570DFD8}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.Ability.Explain", "AbilityKit.Ability.Explain\AbilityKit.Ability.Explain.csproj", "{A1000044-0044-0044-0044-000000000044}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AbilityKit.World.StateSync", "AbilityKit.World.StateSync\AbilityKit.World.StateSync.csproj", "{A1000045-0045-0045-0045-000000000045}"
@@ -837,6 +841,30 @@ Global
 		{A1000043-0043-0043-0043-000000000043}.Release|x64.Build.0 = Release|Any CPU
 		{A1000043-0043-0043-0043-000000000043}.Release|x86.ActiveCfg = Release|Any CPU
 		{A1000043-0043-0043-0043-000000000043}.Release|x86.Build.0 = Release|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Debug|x64.Build.0 = Debug|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Debug|x86.Build.0 = Debug|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Release|x64.ActiveCfg = Release|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Release|x64.Build.0 = Release|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Release|x86.ActiveCfg = Release|Any CPU
+		{786F09D3-F7A2-4A9C-AF75-3886AB75D2FB}.Release|x86.Build.0 = Release|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Debug|x64.Build.0 = Debug|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Debug|x86.Build.0 = Debug|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Release|x64.ActiveCfg = Release|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Release|x64.Build.0 = Release|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Release|x86.ActiveCfg = Release|Any CPU
+		{7C584E97-106F-48F1-906E-78BD1570DFD8}.Release|x86.Build.0 = Release|Any CPU
 		{A1000044-0044-0044-0044-000000000044}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{A1000044-0044-0044-0044-000000000044}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A1000044-0044-0044-0044-000000000044}.Debug|x64.ActiveCfg = Debug|Any CPU

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Ability.Explain.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
+using AbilityKit.Game.Editor;
 using UnityEditor;
 using UnityEngine;
 
@@ -439,6 +440,18 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         }
                         else _draft[index] = EditorGUILayout.TextField(label, _draft[index]);
                     }
+                    var binding = MobaWorkbookTriggerPicker.ResolveField(_book.Definition.Id, field.Column);
+                    if (binding.HasValue)
+                    {
+                        using (new EditorGUI.DisabledScope(!field.Editable || _row.ProtectedCells[index] || EditorApplication.isPlayingOrWillChangePlaymode))
+                            if (GUILayout.Button(MobaWorkbookTriggerPicker.PickerLabel(binding.Value), EditorStyles.miniButton))
+                                ShowTriggerPicker(GUILayoutUtility.GetLastRect(), index, binding.Value);
+                    }
+                    var entry = BattleTriggerAnalysisIndex.TableEntry(_book.Definition.Id, field.Column);
+                    if (binding.HasValue && (binding.Value.Stage != MobaWorkbookTriggerPicker.BuffStage.None ||
+                            entry != BattleTriggerAnalysisIndex.EntryKind.Unknown) &&
+                        int.TryParse(_row.Key, out var stageOwnerId) && !EditorApplication.isPlayingOrWillChangePlaymode)
+                        DrawTriggerReferences(binding.Value, stageOwnerId, _draft[index]);
                     if (_hudPanel != null)
                         foreach (var issue in _book.HudIssues(_row, _draft, _hudPanel.HasSprite).Where(issue => issue.Column == field.Column))
                             EditorGUILayout.HelpBox(issue.Message, issue.Blocking ? MessageType.Error : MessageType.Warning);
@@ -462,6 +475,62 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         DrawQueryPreview();
                     }
                 }
+            }
+        }
+
+        private void DrawTriggerReferences(MobaWorkbookTriggerPicker.FieldBinding binding, int ownerId, string text)
+        {
+            int[] rules;
+            try { rules = MobaMappedWorkbook.ParseIntegerList(text); }
+            catch (Exception error) when (error is FormatException || error is OverflowException)
+            {
+                EditorGUILayout.HelpBox("请填写逗号分隔的触发器配置 ID。", MessageType.Error);
+                return;
+            }
+            if (binding.Replace && rules.Length > 1)
+            {
+                EditorGUILayout.HelpBox("此字段只接受一个触发器配置 ID。", MessageType.Error);
+                return;
+            }
+
+            var buffStage = binding.Stage != MobaWorkbookTriggerPicker.BuffStage.None;
+            foreach (var group in rules.GroupBy(id => id))
+            {
+                if (!buffStage && group.Key <= 0) continue;
+                var label = buffStage ? $"校验并查看触发器 #{group.Key}…" : $"查看触发器 #{group.Key}…";
+                if (!GUILayout.Button(label, EditorStyles.miniButton)) continue;
+                try
+                {
+                    if (buffStage)
+                        MobaWorkbookTriggerPicker.ShowBuffStageRule(binding, ownerId, group.Key, group.Count() > 1);
+                    else
+                        MobaExplainWorkbenchTools.Navigate(MobaExplainWorkbenchTools.TriggerSourceAction(group.Key, null).NavigateTo);
+                }
+                catch (Exception error)
+                {
+                    SetMessage("无法查看触发器：" + error.Message, MessageType.Warning);
+                }
+            }
+        }
+
+        private void ShowTriggerPicker(Rect anchor, int index, MobaWorkbookTriggerPicker.FieldBinding binding)
+        {
+            var draft = _draft;
+            var current = draft[index];
+            try
+            {
+                PopupWindow.Show(anchor, new MobaWorkbookTriggerPicker(binding, current, id =>
+                {
+                    if (this == null || !ReferenceEquals(_draft, draft) || _mustReload || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    if (draft[index] == current && MobaWorkbookTriggerPicker.TryApply(binding, current, id, out var value))
+                        draft[index] = value;
+                    else SetMessage("未修改 Trigger 引用；请核对当前字段后重新选择。", MessageType.Warning);
+                    Repaint();
+                }));
+            }
+            catch (Exception error)
+            {
+                SetMessage("无法打开 Trigger 选择器：" + error.Message, MessageType.Warning);
             }
         }
 

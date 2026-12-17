@@ -10,6 +10,9 @@ namespace AbilityKit.Context
     public sealed class PropertyTypeRegistry
     {
         private static PropertyTypeRegistry? _instance;
+        /// <summary>
+        /// 返回惰性创建的全局注册表；类型编号按注册顺序分配，不作为跨进程稳定标识。
+        /// </summary>
         public static PropertyTypeRegistry Instance => _instance ??= new PropertyTypeRegistry();
 
         private readonly Dictionary<int, PropertyType> _types = new();
@@ -78,7 +81,13 @@ namespace AbilityKit.Context
     /// </summary>
     public sealed class PropertyType
     {
+        /// <summary>
+        /// 返回进程内属性类型编号。
+        /// </summary>
         public int Id { get; }
+        /// <summary>
+        /// 返回注册时提供的 CLR 类型。
+        /// </summary>
         public Type CSharpType { get; }
 
         internal PropertyType(int id, Type csharpType)
@@ -87,6 +96,9 @@ namespace AbilityKit.Context
             CSharpType = csharpType;
         }
 
+        /// <summary>
+        /// 返回类型的简单名称用于展示，不包含命名空间。
+        /// </summary>
         public override string ToString() => CSharpType.Name;
     }
 }

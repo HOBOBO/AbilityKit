@@ -589,6 +589,22 @@ namespace AbilityKit.Protocol.Generated
                 1d,
                 null),
             new ProtocolMessageMetadata(
+                "abilitykit.moba.battle",
+                "skill-recovery-character.push",
+                4027u,
+                ProtocolDirection.ServerToClient,
+                ProtocolPacketKind.Push,
+                "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV5",
+                "memorypack",
+                ProtocolReliability.Reliable,
+                null,
+                "moba.protocol.yaml",
+                5,
+                5,
+                524288,
+                1d,
+                null),
+            new ProtocolMessageMetadata(
                 "abilitykit.room",
                 "guest-login.request",
                 100u,
@@ -1684,6 +1700,7 @@ namespace AbilityKit.Protocol.Generated
             public const uint abilitykit_moba_battle_state_input_batch_request = 2007u;
             public const uint abilitykit_moba_battle_state_input_batch_response = 2007u;
             public const uint abilitykit_moba_battle_skill_recovery_execution_movement_push = 4026u;
+            public const uint abilitykit_moba_battle_skill_recovery_character_push = 4027u;
             public const uint abilitykit_room_guest_login_request = 100u;
             public const uint abilitykit_room_guest_login_response = 100u;
             public const uint abilitykit_room_account_login_request = 111u;
@@ -1791,6 +1808,7 @@ namespace AbilityKit.Protocol.Generated
                 ["abilitykit.moba.battle/state-input-batch.request"] = "moba.protocol.yaml",
                 ["abilitykit.moba.battle/state-input-batch.response"] = "moba.protocol.yaml",
                 ["abilitykit.moba.battle/skill-recovery-execution-movement.push"] = "moba.protocol.yaml",
+                ["abilitykit.moba.battle/skill-recovery-character.push"] = "moba.protocol.yaml",
                 ["abilitykit.room/guest-login.request"] = "room.protocol.yaml",
                 ["abilitykit.room/guest-login.response"] = "room.protocol.yaml",
                 ["abilitykit.room/account-login.request"] = "room.protocol.yaml",

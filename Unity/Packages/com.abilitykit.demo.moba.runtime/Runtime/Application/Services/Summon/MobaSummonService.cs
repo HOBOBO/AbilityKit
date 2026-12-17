@@ -13,7 +13,6 @@ using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Effect;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Services.Observability;
@@ -1213,7 +1212,8 @@ namespace AbilityKit.Demo.Moba.Services
 
         private void PublishSummonEvent(string eventId, int rootOwnerActorId, int ownerActorId, int summonActorId, int summonId, int reason, in SummonSourceContext sourceContext)
         {
-            if (_eventBus == null) return;
+            var eventBus = _eventBus;
+            if (eventBus == null) return;
             if (string.IsNullOrEmpty(eventId)) return;
 
             var payload = new SummonEventPayload
@@ -1226,14 +1226,8 @@ namespace AbilityKit.Demo.Moba.Services
                 SourceContext = sourceContext,
             };
 
-            var eid = TriggeringIdUtil.GetEventEid(eventId);
-            _eventBus.Publish(new EventKey<SummonEventPayload>(eid), in payload);
-            var objectKey = new EventKey<object>(eid);
-            if (_eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = payload;
-                _eventBus.Publish(objectKey, in boxed);
-            }
+            new MobaBoundTriggerEvent<SummonEventPayload>(eventId)
+                .PublishTypedThenObjectIfSubscribed(eventBus, in payload);
         }
 
         private SummonSourceContext CreateSpawnSourceContext(int casterActorId, int summonActorId, int summonId, in SummonSourceContext sourceContext, out long createdContextId)

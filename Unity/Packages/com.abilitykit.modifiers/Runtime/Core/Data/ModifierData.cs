@@ -2,9 +2,9 @@ using System;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修改器数据（重构版）
-    // ============================================================================
+    /*
+     * 修改器数据（重构版）
+     */
 
     /// <summary>
     /// 修改器数据。
@@ -33,19 +33,29 @@ namespace AbilityKit.Modifiers
     {
         #region 核心字段
 
-        /// <summary>修改目标键</summary>
+        /// <summary>
+        /// 修改目标键
+        /// </summary>
         public ModifierKey Key;
 
-        /// <summary>操作类型</summary>
+        /// <summary>
+        /// 操作类型
+        /// </summary>
         public ModifierOp Op;
 
-        /// <summary>优先级（同一操作内数字越大越先计算）</summary>
+        /// <summary>
+        /// 优先级（同一操作内数字越大越先计算）
+        /// </summary>
         public int Priority;
 
-        /// <summary>来源标识（业务层定义，用于溯源和批量移除）</summary>
+        /// <summary>
+        /// 来源标识（业务层定义，用于溯源和批量移除）
+        /// </summary>
         public int SourceId;
 
-        /// <summary>来源名称索引（用于调试显示，-1 表示无名称）</summary>
+        /// <summary>
+        /// 来源名称索引（用于调试显示，-1 表示无名称）
+        /// </summary>
         public short SourceNameIndex;
 
         #endregion
@@ -88,7 +98,9 @@ namespace AbilityKit.Modifiers
 
         #region 工厂方法 - 数值修改
 
-        /// <summary>创建加法修改器（固定值）</summary>
+        /// <summary>
+        /// 创建加法修改器（固定值）
+        /// </summary>
         public static ModifierData Add(
             ModifierKey key,
             float value,
@@ -106,7 +118,9 @@ namespace AbilityKit.Modifiers
                 Metadata = ModifierMetadata.Empty
             };
 
-        /// <summary>创建加法修改器（自定义数值来源）</summary>
+        /// <summary>
+        /// 创建加法修改器（自定义数值来源）
+        /// </summary>
         public static ModifierData Add(
             ModifierKey key,
             in MagnitudeSource magnitude,
@@ -124,7 +138,9 @@ namespace AbilityKit.Modifiers
                 Metadata = ModifierMetadata.Empty
             };
 
-        /// <summary>创建乘法修改器（固定值）</summary>
+        /// <summary>
+        /// 创建乘法修改器（固定值）
+        /// </summary>
         public static ModifierData Mul(
             ModifierKey key,
             float value,
@@ -142,7 +158,9 @@ namespace AbilityKit.Modifiers
                 Metadata = ModifierMetadata.Empty
             };
 
-        /// <summary>创建乘法修改器（自定义数值来源）</summary>
+        /// <summary>
+        /// 创建乘法修改器（自定义数值来源）
+        /// </summary>
         public static ModifierData Mul(
             ModifierKey key,
             in MagnitudeSource magnitude,
@@ -160,7 +178,9 @@ namespace AbilityKit.Modifiers
                 Metadata = ModifierMetadata.Empty
             };
 
-        /// <summary>创建覆盖修改器（固定值）</summary>
+        /// <summary>
+        /// 创建覆盖修改器（固定值）
+        /// </summary>
         public static ModifierData Override(
             ModifierKey key,
             float value,
@@ -177,7 +197,9 @@ namespace AbilityKit.Modifiers
                 Metadata = ModifierMetadata.Empty
             };
 
-        /// <summary>创建覆盖修改器（自定义数值来源）</summary>
+        /// <summary>
+        /// 创建覆盖修改器（自定义数值来源）
+        /// </summary>
         public static ModifierData Override(
             ModifierKey key,
             in MagnitudeSource magnitude,
@@ -194,7 +216,9 @@ namespace AbilityKit.Modifiers
                 Metadata = ModifierMetadata.Empty
             };
 
-        /// <summary>创建百分比加成修改器</summary>
+        /// <summary>
+        /// 创建百分比加成修改器
+        /// </summary>
         public static ModifierData PercentAdd(
             ModifierKey key,
             float percentValue,
@@ -395,17 +419,29 @@ namespace AbilityKit.Modifiers
 
         #region IEquatable
 
+        /// <summary>
+        /// 以键、运算、优先级和来源标识判断相等；不比较数值与生命周期。
+        /// </summary>
         public bool Equals(ModifierData other)
             => Key == other.Key
             && Op == other.Op
             && Priority == other.Priority
             && SourceId == other.SourceId;
 
+        /// <summary>
+        /// 仅与同类型对象比较，采用键、运算、优先级和来源标识判等。
+        /// </summary>
         public override bool Equals(object obj) => obj is ModifierData other && Equals(other);
+        /// <summary>
+        /// 根据参与相等比较的四个字段生成哈希。
+        /// </summary>
         public override int GetHashCode() => HashCode.Combine(Key, Op, Priority, SourceId);
 
         #endregion
 
+        /// <summary>
+        /// 输出包含键、运算、基础量值、优先级和来源的调试文本。
+        /// </summary>
         public override string ToString()
             => $"ModifierData({Key}, {Op} {Magnitude.BaseValue}, Prio={Priority}, Src={SourceId})";
     }

@@ -9,9 +9,14 @@ namespace AbilityKit.Combat.MotionSystem.Core
     /// </summary>
     public interface IMotionCollisionPolicySource
     {
-        /// <summary>是否携带了有效碰撞策略。为 false 时 solver 回退到 actor 默认约束。</summary>
+        /// <summary>
+        /// 为真时可读取来源的碰撞覆盖策略；没有选中任何有效覆盖时，求解器使用角色默认碰撞约束。
+        /// </summary>
         bool HasCollisionPolicy { get; }
 
+        /// <summary>
+        /// 来源处于活动状态且被管线选中时，可透传给求解器的碰撞约束。
+        /// </summary>
         MotionCollisionConstraints CollisionPolicy { get; }
     }
 
@@ -21,8 +26,14 @@ namespace AbilityKit.Combat.MotionSystem.Core
     /// </summary>
     public interface IMotionCompletionCollisionPolicySource
     {
+        /// <summary>
+        /// 为真时，管线可在选中已完成来源时读取其结束碰撞策略。
+        /// </summary>
         bool HasCompletionCollisionPolicy { get; }
 
+        /// <summary>
+        /// 已完成来源被选中时透传给求解器的碰撞约束，与来源活动期间的策略独立。
+        /// </summary>
         MotionCollisionConstraints CompletionCollisionPolicy { get; }
     }
 }

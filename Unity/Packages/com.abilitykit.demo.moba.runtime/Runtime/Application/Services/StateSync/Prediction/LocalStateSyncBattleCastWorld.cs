@@ -71,19 +71,22 @@ namespace AbilityKit.Game.Flow
         private readonly LocalStateSyncCastStamp? _settledStamp;
         internal readonly LocalStateSyncWindupCut Windup;
         internal readonly LocalStateSyncBattleRosterCut Roster;
+        private readonly LocalStateSyncCharacterHfsmCut _characterHfsm;
 
         private LocalStateSyncBattleCastCoverage(LocalStateSyncCastStamp? settledStamp, LocalStateSyncWindupCut windup,
-            LocalStateSyncBattleRosterCut roster = null)
+            LocalStateSyncBattleRosterCut roster = null, LocalStateSyncCharacterHfsmCut characterHfsm = null)
         {
             _settledStamp = settledStamp;
             Windup = windup;
             Roster = roster;
+            _characterHfsm = characterHfsm;
         }
 
         /// <summary>
         /// 离线供给方已确认同一刻没有在途施法，且配方排除了未来调度和其他未覆盖依赖。
         /// </summary>
-        internal static LocalStateSyncBattleCastCoverage Settled(in LocalStateSyncCastStamp stamp) => new(stamp, null);
+        internal static LocalStateSyncBattleCastCoverage Settled(in LocalStateSyncCastStamp stamp,
+            LocalStateSyncCharacterHfsmCut characterHfsm = null) => new(stamp, null, characterHfsm: characterHfsm);
 
         internal static LocalStateSyncBattleCastCoverage InFlight(LocalStateSyncWindupCut windup) =>
             new(null, windup ?? throw new ArgumentNullException(nameof(windup)));
@@ -117,7 +120,7 @@ namespace AbilityKit.Game.Flow
             var projectileCovered = projectileMask == 0 ? projectile == null :
                 projectile != null && windup == null && !movementEnabled && projectile.Matches(in stamp, projectileMask, rows);
             return (new LocalStateSyncBattleCastCut(stamp.Tick, actor, windup?.Economy ?? economy, windup,
-                    projectileCovered ? projectile : null),
+                    projectileCovered ? projectile : null, characterHfsm: _characterHfsm),
                 castCovered && !movementEnabled && projectileCovered, false, false);
         }
     }
@@ -134,10 +137,12 @@ namespace AbilityKit.Game.Flow
 
         internal readonly LocalStateSyncProjectileCut Projectile;
         internal readonly LocalStateSyncBattleRosterCut Roster;
+        internal readonly LocalStateSyncCharacterHfsmCut CharacterHfsm;
 
         internal LocalStateSyncBattleCastCut(int tick, MobaActorStateImport actor, LocalStateSyncCastEconomy economy,
             LocalStateSyncWindupCut windup = null,
-            LocalStateSyncProjectileCut projectile = null, LocalStateSyncBattleRosterCut roster = null)
+            LocalStateSyncProjectileCut projectile = null, LocalStateSyncBattleRosterCut roster = null,
+            LocalStateSyncCharacterHfsmCut characterHfsm = null)
         {
             Tick = tick;
             Actor = actor;
@@ -145,6 +150,7 @@ namespace AbilityKit.Game.Flow
             Windup = windup;
             Projectile = projectile;
             Roster = roster;
+            CharacterHfsm = characterHfsm;
         }
 
         internal LocalStateSyncBattleCastObservation Observe() => new LocalStateSyncBattleCastObservation(
@@ -161,7 +167,7 @@ namespace AbilityKit.Game.Flow
                 throw new InvalidOperationException("名单与弹体必须封存于同次组合截面。");
             var units = new List<ILocalStateSyncBattleRecoveryUnit>(4)
             {
-                Roster is { } roster ? (ILocalStateSyncBattleRecoveryUnit)roster : new SingleActorBaseline(Economy),
+                Roster is { } roster ? (ILocalStateSyncBattleRecoveryUnit)roster : new SingleActorBaseline(Economy, CharacterHfsm, Windup),
             };
             if (Windup != null) units.Add(Windup);
             if (Projectile != null) units.Add(Projectile);
@@ -171,12 +177,26 @@ namespace AbilityKit.Game.Flow
         private sealed class SingleActorBaseline : ILocalStateSyncBattleRecoveryUnit
         {
             private readonly LocalStateSyncCastEconomy _economy;
-            internal SingleActorBaseline(LocalStateSyncCastEconomy economy) => _economy = economy;
+            private readonly LocalStateSyncCharacterHfsmCut _hfsm;
+            private readonly LocalStateSyncWindupCut _windup;
+            internal SingleActorBaseline(LocalStateSyncCastEconomy economy, LocalStateSyncCharacterHfsmCut hfsm, LocalStateSyncWindupCut windup)
+            { _economy = economy; _hfsm = hfsm; _windup = windup; }
 
             public LocalStateSyncRecoveryState Owns => LocalStateSyncRecoveryState.ActorBaseline | LocalStateSyncRecoveryState.NarrowBaseline;
             public LocalStateSyncRecoveryState Requires => LocalStateSyncRecoveryState.None;
-            public void Preflight(LocalStateSyncBattleCastWorld.RecoveryContext target) => target.ValidateSingleActor(_economy);
-            public void Import(LocalStateSyncBattleCastWorld.RecoveryContext target) => target.ImportSingleActor(_economy);
+            public void Preflight(LocalStateSyncBattleCastWorld.RecoveryContext target)
+            {
+                target.ValidateSingleActor(_economy);
+                if (_hfsm == null) return;
+                if (_windup != null) _windup.ValidateCharacter(_hfsm, target.World.Services, target.Scope.ActorId, target.Scope.EntityVersion);
+                else _hfsm.Validate(target.World.Services, new[] { target.Scope.ActorId }, new[] { target.Scope.EntityVersion },
+                    Array.Empty<MobaExecutionContextNode>(), null);
+            }
+            public void Import(LocalStateSyncBattleCastWorld.RecoveryContext target)
+            {
+                target.ImportSingleActor(_economy);
+                _hfsm?.Restore(target.World.Services);
+            }
         }
     }
 

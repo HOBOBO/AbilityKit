@@ -16,11 +16,24 @@ namespace AbilityKit.Core.Snapshots.Routing
     {
         private readonly Dictionary<int, IRoute> _routes = new Dictionary<int, IRoute>();
 
+        /// <summary>
+        /// 收到非空信封时同步触发，即使信封不携带快照。
+        /// </summary>
         public event Action<ISnapshotEnvelope> FrameReceived;
+
+        /// <summary>
+        /// 信封携带快照时同步触发，先于类型化路由派发。
+        /// </summary>
         public event Action<ISnapshotEnvelope, WorldStateSnapshot> SnapshotReceived;
-        /// <summary>当收到未注册路由的 OpCode 快照时触发（用于诊断 OpCode 漂移）。</summary>
+
+        /// <summary>
+        /// 快照的操作码没有对应路由时触发；解码失败不会触发此事件。
+        /// </summary>
         public event Action<int> NoRouteForOpCode;
 
+        /// <summary>
+        /// 尝试从原始快照读取类型化载荷；返回假时不派发载荷。
+        /// </summary>
         public delegate bool TryDecode<T>(in WorldStateSnapshot snap, out T value);
 
         void ISnapshotDecoderRegistry.RegisterDecoder<T>(int opCode, ISnapshotDecoderRegistry.TryDecode<T> decoder)
@@ -29,6 +42,10 @@ namespace AbilityKit.Core.Snapshots.Routing
             Register<T>(opCode, (in WorldStateSnapshot snap, out T value) => decoder(in snap, out value));
         }
 
+        /// <summary>
+        /// 为操作码设置解码器；允许替换同载荷类型的解码器并保留订阅。
+        /// </summary>
+        /// <exception cref="InvalidOperationException">操作码已绑定到不同载荷类型。</exception>
         public void Register<T>(int opCode, TryDecode<T> decoder)
         {
             if (decoder == null) throw new ArgumentNullException(nameof(decoder));
@@ -50,6 +67,10 @@ namespace AbilityKit.Core.Snapshots.Routing
         /// <summary>
         /// 为已注册的路由追加类型化回调；相同回调可独立注册多次，按注册顺序执行。
         /// </summary>
+        /// <remarks>
+        /// 回调异常记录到日志；派发直接遍历订阅列表，不应在回调中修改该列表。
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">路由未注册或载荷类型不匹配。</exception>
         /// <returns>仅撤销本次注册的令牌，可重复释放。</returns>
         public IDisposable Subscribe<T>(int opCode, Action<ISnapshotEnvelope, T> handler)
         {
@@ -72,11 +93,19 @@ namespace AbilityKit.Core.Snapshots.Routing
                 static entry => entry.Route.Remove(entry));
         }
 
+        /// <summary>
+        /// 提供对称的释放入口；不清除已注册的路由或订阅。
+        /// </summary>
         public void Dispose()
         {
-            // 没有需要清理的外部订阅；保留该方法以保持生命周期对称。
         }
 
+        /// <summary>
+        /// 在调用线程依次通知信封事件、快照事件和类型化订阅；忽略空信封。
+        /// </summary>
+        /// <remarks>
+        /// 事件和解码器抛出的异常传给调用方，类型化订阅抛出的异常单独记录。
+        /// </remarks>
         public void Feed(ISnapshotEnvelope envelope)
         {
             if (envelope == null) return;
@@ -102,12 +131,18 @@ namespace AbilityKit.Core.Snapshots.Routing
             }
         }
 
+        /// <summary>
+        /// 隐藏具体载荷类型，使不同类型的路由可按操作码存入同一张表。
+        /// </summary>
         private interface IRoute
         {
             Type PayloadType { get; }
             void Dispatch(ISnapshotEnvelope envelope, in WorldStateSnapshot snap);
         }
 
+        /// <summary>
+        /// 为同一载荷类型保存解码器和有序订阅；没有订阅时跳过解码。
+        /// </summary>
         private sealed class Route<T> : IRoute
         {
             private readonly List<HandlerRegistration<T>> _handlers = new List<HandlerRegistration<T>>(4);

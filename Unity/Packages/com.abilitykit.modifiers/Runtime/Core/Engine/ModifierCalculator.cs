@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修饰器计算器
-    // ============================================================================
+    /*
+     * 修饰器计算器
+     */
 
     /// <summary>
     /// 通用修改器计算器。
@@ -34,7 +34,9 @@ namespace AbilityKit.Modifiers
 
         #region 属性
 
-        /// <summary>是否启用缓存</summary>
+        /// <summary>
+        /// 是否启用缓存
+        /// </summary>
         public bool EnableCache
         {
             get => _enableCache;
@@ -45,10 +47,14 @@ namespace AbilityKit.Modifiers
 
         #region 构造函数
 
-        /// <summary>使用默认合成策略创建计算器</summary>
+        /// <summary>
+        /// 使用默认合成策略创建计算器
+        /// </summary>
         public ModifierCalculator() { }
 
-        /// <summary>使用指定合成策略创建计算器</summary>
+        /// <summary>
+        /// 使用指定合成策略创建计算器
+        /// </summary>
         public ModifierCalculator(IComposerStrategy strategy)
         {
             _computeCore = new ModifierComputeCore(strategy);
@@ -141,7 +147,9 @@ namespace AbilityKit.Modifiers
             context ??= new SimpleModifierContext(1f, null);
             var level = context.Level;
 
-            // 尝试从缓存获取
+            /*
+             * 尝试从缓存获取
+             */
             if (_enableCache && (recorder == null || recorder is NullRecorder))
             {
                 if (_cache.TryGet(modifiers, baseValue, context, out var cachedResult))
@@ -150,10 +158,14 @@ namespace AbilityKit.Modifiers
                 }
             }
 
-            // 执行计算
+            /*
+             * 执行计算
+             */
             var result = _computeCore.Compute(modifiers, baseValue, level, context, recorder);
 
-            // 更新缓存
+            /*
+             * 更新缓存
+             */
             if (_enableCache && (recorder == null || recorder is NullRecorder))
             {
                 _cache = _cache.Store(modifiers, baseValue, context, result);
@@ -203,9 +215,9 @@ namespace AbilityKit.Modifiers
         #endregion
     }
 
-    // ============================================================================
-    // 简单上下文
-    // ============================================================================
+    /*
+     * 简单上下文
+     */
 
     /// <summary>
     /// 简单修改器上下文。

@@ -28,6 +28,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             set => Volatile.Write(ref s_override, value);
         }
 
+        /// <summary>
+        /// 按文件扩展名分派到优化二进制或 JSON 编解码器，不读取文件头来猜测格式。
+        /// </summary>
         private sealed class DefaultFrameRecordCodec : IFrameRecordCodec
         {
             private readonly FrameRecordOptimizedBinaryCodec _bin = new FrameRecordOptimizedBinaryCodec();

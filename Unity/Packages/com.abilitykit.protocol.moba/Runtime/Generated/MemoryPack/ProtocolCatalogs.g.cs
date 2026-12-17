@@ -594,6 +594,22 @@ namespace AbilityKit.Protocol.Generated
                         null,
                         "技能恢复执行与移动状态 · 推送"
                     ),
+                    new ProtocolMessageDefinition(
+                        "skill-recovery-character.push",
+                        4027u,
+                        ProtocolDirection.ServerToClient,
+                        ProtocolPacketKind.Push,
+                        "AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV5",
+                        "memorypack",
+                        ProtocolReliability.Reliable,
+                        null,
+                        5,
+                        5,
+                        524288,
+                        1d,
+                        null,
+                        "技能恢复角色状态机 · 推送"
+                    ),
                 }),
         };
 

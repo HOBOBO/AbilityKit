@@ -6,6 +6,10 @@ using Newtonsoft.Json;
 
 namespace AbilityKit.Core.Recording.FrameRecord
 {
+    /// <summary>
+    /// 在内存中按追加顺序保存各轨道，释放时生成 JSON 与可选分块索引。
+    /// 需要索引准确时，调用方须使每条轨道按帧号非递减追加；写入器不重排条目。
+    /// </summary>
     public sealed class FrameRecordJsonWriter : IFrameRecordWriter
     {
         private const int DefaultIndexChunkFrames = 300;
@@ -17,12 +21,18 @@ namespace AbilityKit.Core.Recording.FrameRecord
         private readonly List<FrameRecordSnapshotFrame> _snapshots = new List<FrameRecordSnapshotFrame>(256);
         private bool _disposed;
 
+        /// <summary>
+        /// 解析并保存目标路径和元数据引用，空路径使用 battle_record.json；此时不创建文件。
+        /// </summary>
         public FrameRecordJsonWriter(string outputPath, FrameRecordMeta meta)
         {
             _outputPath = RecordPathResolver.Resolve(string.IsNullOrEmpty(outputPath) ? "battle_record.json" : outputPath);
             _meta = meta;
         }
 
+        /// <summary>
+        /// 将输入负载立即转换为 Base64 后追加；已释放时无操作。
+        /// </summary>
         public void Append(in PlayerInputCommand cmd)
         {
             if (_disposed) return;
@@ -39,6 +49,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             });
         }
 
+        /// <summary>
+        /// 追加指定帧、版本的哈希采样；已释放时无操作。
+        /// </summary>
         public void AppendStateHash(int frame, int version, uint hash)
         {
             if (_disposed) return;
@@ -51,6 +64,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             });
         }
 
+        /// <summary>
+        /// 将快照负载立即转换为 Base64 后追加；已释放时无操作。
+        /// </summary>
         public void AppendSnapshot(int frame, int opCode, byte[] payload)
         {
             if (_disposed) return;
@@ -64,6 +80,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             });
         }
 
+        /// <summary>
+        /// 首次释放时按三百帧构建分块索引并覆盖目标文件；失败向外传播，重复释放不重试。
+        /// </summary>
         public void Dispose()
         {
             if (_disposed) return;

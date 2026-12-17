@@ -8,16 +8,37 @@ using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
     /// <summary>
-    /// 写黑板动作：把常量或另一 key 的值写入目key（类型按 schema 校验），立即 Success
+    /// 将常量或另一黑板键的当前值写入已声明的目标键；类型由目标键声明决定。
     /// </summary>
     public class SetBlackboardNode : ActionNodeBase
     {
+        /// <summary>
+        /// 配置要写入的目标黑板键名。
+        /// </summary>
         public const string KeyProperty = "key";
-        public const string ValueKindProperty = "valueKind";     // 0=常量, 1=copyFrom
+        /// <summary>
+        /// 配置值来源；1 表示读取来源黑板键，其他值使用常量。
+        /// </summary>
+        public const string ValueKindProperty = "valueKind";
+        /// <summary>
+        /// 配置来源黑板键名；复制模式下必须已声明且类型与目标一致。
+        /// </summary>
         public const string FromKeyProperty = "fromKey";
+        /// <summary>
+        /// 目标为布尔类型时使用的常量字段，默认值为假。
+        /// </summary>
         public const string ConstBoolProperty = "constBool";
+        /// <summary>
+        /// 目标为六十四位整数时使用的常量字段，默认值为零。
+        /// </summary>
         public const string ConstInt64Property = "constInt64";
+        /// <summary>
+        /// 目标为定点数时使用的常量字段，默认值为定点零值。
+        /// </summary>
         public const string ConstFixed64Property = "constFixed64";
+        /// <summary>
+        /// 目标为字符串时使用的常量字段，默认值为空字符串。
+        /// </summary>
         public const string ConstStringProperty = "constString";
 
         private string _key = "";
@@ -26,6 +47,10 @@ namespace AbilityKit.BehaviorTree.Nodes
         private AbilityKit.BehaviorTree.Definition.ValueType _type;
         private PropertyReader _properties;
 
+        /// <summary>
+        /// 解析目标键并确定写入类型；复制模式还会验证来源键存在且类型一致。
+        /// </summary>
+        /// <exception cref="InvalidOperationException">目标键为空或未声明，或复制来源键未声明或类型不匹配。</exception>
         public override void OnInit(in NodeInitContext context)
         {
             _key = context.Properties.GetString(KeyProperty, "");
@@ -47,6 +72,9 @@ namespace AbilityKit.BehaviorTree.Nodes
             }
         }
 
+        /// <summary>
+        /// 复制来源键的当前值，或按目标类型读取配置常量；写入后返回成功。
+        /// </summary>
         public override NodeState OnTick(AbilityKit.BehaviorTree.Execution.ExecutionContext context)
         {
             var blackboard = context.Blackboard;

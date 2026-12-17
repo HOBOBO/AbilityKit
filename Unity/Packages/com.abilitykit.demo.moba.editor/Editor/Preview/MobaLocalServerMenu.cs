@@ -102,10 +102,13 @@ namespace AbilityKit.Game.Editor
             var serverDirectory = Path.Combine(root, "Server", "Orleans");
             var script = Path.Combine(root, StartScript);
 
-            if (!EditorUtility.DisplayDialog(Title,
+            var startChoice = EditorUtility.DisplayDialogComplex(Title,
                     "使用 dev 配置后台构建并启动 Host 和网关，需要 .NET 10 SDK。仅监听本机回环地址；如果端口已占用，不会结束现有进程。服务器不会随 Unity 自动退出。" +
+                    "\n本地 GM 启用后，状态同步和结算帧同步训练均可在战斗中切英雄；帧同步不回滚到换角前。" +
                     (enableKcp ? "\n同时启用战斗 KCP：127.0.0.1:4000（UDP）。" : string.Empty),
-                    "启动", "取消")) return;
+                    "启动并启用 GM", "取消", "启动（不启用 GM）");
+            if (startChoice == 1) return;
+            var enableGm = startChoice == 0;
 
             var logs = Path.Combine(root, "local", "Logs", "moba-local-server",
                 DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -114,9 +117,10 @@ namespace AbilityKit.Game.Editor
             {
                 Directory.CreateDirectory(logs);
                 Debug.Log($"正在后台启动 MOBA 本地服务器。启动日志目录：{logs}");
-                var exitCode = await Task.Run(() => Run(script, serverDirectory, logs, enableKcp));
+                var exitCode = await Task.Run(() => Run(script, serverDirectory, logs, enableKcp, enableGm));
                 var message = exitCode == 0
                     ? "启动器已通过网关 HTTP 健康端点及游戏 TCP 检查。联机地址以 dev 配置为准（默认 127.0.0.1:4000）。" +
+                      (enableGm ? "\n已启用本地 MOBA GM。" : "\n未启用本地 MOBA GM。") +
                       (enableKcp ? "\n已配置 KCP；实际可用性以战斗订阅成功为准。" : string.Empty)
                     : $"服务器未通过启动检查（退出码 {exitCode}）。请查看日志，核对 SDK、端口及启动错误。";
                 ShowResult(message, logs);
@@ -147,16 +151,16 @@ namespace AbilityKit.Game.Editor
                 EditorUtility.RevealInFinder(logs);
         }
 
-        private static int Run(string script, string serverDirectory, string logs, bool enableKcp)
+        private static int Run(string script, string serverDirectory, string logs, bool enableKcp, bool enableGm)
         {
             var result = RunProcess(script, serverDirectory,
-                $"-Profile dev -NoCleanup -LoopbackOnly -HiddenWindows -LogRoot \"{logs}\"", enableKcp);
+                $"-Profile dev -NoCleanup -LoopbackOnly -HiddenWindows -LogRoot \"{logs}\"", enableKcp, enableGm);
             File.WriteAllText(Path.Combine(logs, "launcher.log"), result.Output + Environment.NewLine + result.Errors, Encoding.UTF8);
             return result.ExitCode;
         }
 
         private static (int ExitCode, string Output, string Errors) RunProcess(string script, string serverDirectory, string arguments,
-            bool enableKcp = false)
+            bool enableKcp = false, bool? enableGm = null)
         {
             var encoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
             var info = new ProcessStartInfo
@@ -171,6 +175,8 @@ namespace AbilityKit.Game.Editor
                 StandardOutputEncoding = encoding,
                 StandardErrorEncoding = encoding
             };
+            if (enableGm.HasValue)
+                info.EnvironmentVariables["AbilityKit__Moba__Gm__Enabled"] = enableGm.Value ? "true" : "false";
             if (enableKcp)
             {
                 info.EnvironmentVariables["AbilityKit__Gateway__Kcp__Enabled"] = "true";

@@ -1,5 +1,115 @@
 # MOBA 触发器编辑
 
+## 新增或修改触发规则
+
+先决定**谁调用、何时调用**，再选模块和编辑入口。技能主时间轴上的打点由 Flow／Timeline 编排；Trigger 负责该打点或事件发生后执行的规则，不另建一套时间轴。已有事件和动作能组合完成时只改内容；需要新机制时先走[机制准入](MobaMechanismGovernance.md#规范内实现与待确认机制)。
+
+| 从哪里进入 | 怎么选 | 可对照的生产样例 |
+| --- | --- | --- |
+| Flow／Timeline 显式触发；投射物、区域或 Buff 阶段按 Effect ID 调用 | 用直接效果，不额外挂同一个事件订阅。引用位置决定 Scope；样例为 `Global + Callable`。 | 维迦 Q 的发射规则 `30040201` 和投射物命中效果 `30040211`。跑[双目标命中](../src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/veigar/veigar-q-two-targets.battlescenario)，断言正好两次命中和伤害、第三目标不掉血。区域生命周期可对照[古拉加斯 Q 自然到期](../src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/gragas/gragas-q-natural-expiry.battlescenario)，不加二次施法输入，验证到期结算及范围外不受伤。 |
+| 被动、Buff 或 Continuous 在存续期监听已发布事件 | 通过所属对象的 `TriggerIds` 绑定 `OwnerBound + Event`。从[事件目录](#moba-项目事件目录)核对真实发布点、载荷角色和订阅寿命。 | 维迦被动 `30040001` 监听 `damage.apply.after`，获得成长 Buff；Buff 添加阶段再直接调用 `30040021` 播放表现，不另挂表现订阅。[成长场景](../src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/SkillPresentation/veigar/veigar-passive-growth.battlescenario)断言伤害和 Buff 各一次，不验 Unity 特效。 |
+| 全局玩法监听已有事件，或计数器直接回调 | 不借用所有者订阅。全局监听和可调用规则不是一回事，具体按[作用域契约](#作用域契约)核对。 | 玩法规则 `900001` 监听 `gameplay.time_expired`；不要照搬成 `Callable`。 |
+
+在 [Trigger Authoring Workspace](#发布) 打开生产模块。可按 ID 从[技能规则](../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Sources/moba-skills.trigger.json)、[被动规则](../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Sources/moba-passives.trigger.json)及 [Buff 规则](../Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Sources/moba-buffs.trigger.json)追到定义。规则所在模块仅用于组织内容，不能反推调用方式。新增规则时至少记下：**调用方及引用字段 → 规则 ID／Scope／入口 → 读取的载荷和状态 → 正向、反向或边界断言**。优先沿用能覆盖改动的现有场景；缺少断言时补最小场景，不只凭能播或能命中判定成功。
+
+**从调用位置开始新建。** 在技能 Flow 工作台的「主时间轴」或阶段的「Trigger」区域选择「新建调用规则…」，再选择生产模块。工作区会打开规则概览，预设 `Global + Callable`，不需要订阅事件；草稿不会自动绑定到阶段，也不会自动保存或发布。编写并按正常流程发布规则后，点「返回技能 Flow」，在阶段或内联打点的选择器中选取已发布的 `Global` 规则；绑定 ActionEditor 的阶段则在对应源时间轴上填入规则 ID。新增事件规则走不同入口：在工作区选「事件触发」并从项目事件目录选择事件；若从已有事件分组点「+ 规则」，会沿用当前事件和作用域，但不复制条件或动作。
+
+**从被动或 Buff 维护绑定。** 在技能说明点「编辑 Trigger 引用」，或从「MOBA 生产配置表」选择对应表和行。`TriggerIds` 的选择器仅列出已发布、带事件的 `OwnerBound` 规则；确认前可查看项目事件目录中的载荷类型及字段。Buff 的 `OnAddEffects`、`OnRemoveEffects`、`OnIntervalEffects` 填的都是触发器配置 ID：使用「选择已发布的阶段触发器」添加 `Global` 规则，新规则推荐 `Callable`。点「校验并查看触发器」检查 ID 是否有效、是否在同阶段重复、已发布规则是否存在且允许直调；能唯一定位时打开规则编辑源。若该规则也订阅事件，会提示直调传入的是 Buff 阶段上下文，不是订阅载荷。此检查不运行规则，也不证明条件、动作或周期配置可用。选择只向当前行的草稿添加 ID，不自动保存源表、改写规则或发布。
+
+**从投射物或区域维护阶段效果。** 在技能说明点「编辑 Trigger 引用」，定位到 `J-投射物表.xlsx` 的「投射物」或「区域」子表对应行。选择器列出已发布的 `Global` 规则，推荐 `Callable`；提示的是当前字段的直调载荷，而不是规则订阅事件的载荷。维迦 Q 投射物 `32040101` 的 `OnHitEffectId` 是单值，确认会替换草稿中的 ID；生成、到达、退场及区域的五个回调字段是列表，确认会追加并防止重复。命中提供单目标；投射物的其他三个阶段和区域延时不提供单目标。区域进入、穿越、离开和周期按目标派发；古拉加斯 Q 区域 `42050201` 的自然结算走延时字段，不是到期事件。到达不等于命中，生产配置要求 `SuspendAtDestination`。选择器不接入生产表未定义的 `OnHitTriggerIds`、`OnTickTriggerIds`，不自动保存、导出或发布。
+
+**直调实演验收。** `NewProjectileRule_RunsFromCopiedProductionBinding` 用作者化入口建立并编译新规则，保存到生产工作簿的副本，再从保存行读取 ID，覆盖隔离本地战斗中的一条投射物配置。它不执行 Luban 全量导出，也不代表编辑器已支持未发布规则绑定或试跑。以维迦 Q 的真实命中为起点，按规则 ID、根上下文和目标定位：计划完成显示 `Plan / Passed`，计划谓词不匹配显示 `Plan / Skipped`（`predicateMiss`），动作拒绝显示 `Plan / Failed`（`actionRejected`）并附首个拒绝原因。计划通过仍不代替伤害、Buff 或延迟动作的结果断言。这里更新的是阶段直调诊断；谓词不匹配仍按原调用契约返回成功，不改变 Timeline、Flow RulePlan 或所有者订阅的结果契约。
+
+**新增规则 ID 要同步维护调用方；改已有规则的节点或参数不需要重登记。** 工作区「引用」分别列出模块内引用和只读外部调用方。后者与战斗诊断共用发布引用索引：投射物和区域阶段显示按 ID 直调，被动 `TriggerIds` 显示所有者订阅，技能 Flow 区分 `RulePlan` 门禁、`Timeline` 效果直调和 `Window` 回调。直调和门禁从实际调用点确定有效载荷，被动从已发布规则的事件映射确定；未核对的入口或事件显示未知。类型已知不代表全部字段可读，也不代表已验证运行结果。可从工作簿已开放的投射物、区域阶段或被动监听字段查看对应规则，技能门禁沿用 Flow 的「查看规则／编辑规则」。维迦 Q 的 `30040201` 仅在唯一匹配时才导航到 ActionEditor 打点；否则定位发布字段，发布字段不可核对时只显示引用。发布后重新打开「引用」以刷新结果。作者资产仅用于定位；索引不穷举动态或未发布调用方，空结果不能作为安全改号或删除的依据。复用已有事件和动作不需要修改生成清单或追加 C# 订阅。
+
+| 本次改动 | 用哪条发布路线 |
+| --- | --- |
+| 只改现有 Trigger 规则，引用仍能由当前已发布目录解析 | 在工作区编辑模块就保存并导出 Source；直接编辑生产 Source 就先导入模块。二选一，不从旧副本覆盖新改动。按[触发器发布](#发布)发布并检查 Unity／Console 两端，再重跑同一场景。有实演记录时可用「预检发布并重跑原用例」；「只重跑已发布」不会验证草稿。 |
+| 改了 Flow／Timeline 或 Luban 配置，包括在其中新增规则引用 | 从变更的权威源开始，按[技能管线发布](MobaSkillPipeline.md#发布顺序)同步受影响产物。新增跨资源 ID 时，按[分阶段发布](MobaSkillPipeline.md#新-id-或互相引用资产的分阶段发布)处理前置依赖；不能只发布 Trigger，也不能把 `--apply-prerequisites` 当成完整验收。 |
+| 只改 `.battlescenario` 断言 | 用当前已发布配置重跑已保存场景，不重新发布配置。若存在尚未发布的业务改动，结果只代表旧配置。 |
+
+**最小验收：**对同一份已保存场景先建立基线，发布后再运行，用输入、正向结果和反向或边界结果对照。Console 使用[现有 Runner 的 `--case` 批次入口](design/09-ImplementationExamples/MOBA/31-MobaBattleScenarioSkillAcceptanceWorkflow.md#批次保留历史并与-admin-共用)，结果放 `local/Logs/`；有表现改动再按该工作流在 Unity 核对消费，不用 Console 断言代替 Unity 验收。配置或发布失败先返回对应源头；若发布无差异但行为仍不符，先查实际引用、Scope、载荷及独立目录覆盖，再查运行时实现。已在跑的对局不作为新发布配置的验收对象。
+
+2026-12-14 核对了样例引用，并用 Console Runner 跑通上述三个技能场景（3/3，使用当时的已发布配置）；未执行重新发布或 Unity 编辑器验证。日志：`local/Logs/moba-scenario-runs/20261214-092714-trigger-authoring-workflow/runner.log`。
+
+### 开发触发器原语
+
+已有原语的组合只改内容。新增原语须先通过机制准入；接入时优先复用现有声明与装配，不为每个节点修改共享执行器。
+
+| 原语 | 已有统一入口 | 仍需分开处理的职责 |
+| --- | --- | --- |
+| 事件 | `MobaTriggerEvent` 声明供编辑器目录和生成的运行时类型映射消费 | 生产者明确发布时点、实际载荷与订阅通道；阶段直调不由事件映射代替。 |
+| 无参数条件 | `MobaPlanPredicateFunctions.ParameterlessPredicates` 每项声明一个 `predicate:<节点类型>` 键、显示名和求值委托；编辑器注册与计划函数注册共用该声明 | 需要参数选择、值转换或特殊计划节点的条件保留专用编译逻辑；已有运行时键引用 `CombatPredicateContracts`。 |
+| 位置参数条件 | `PositionalConditionCompiler` 从同一份声明生成编辑器字段描述，并按声明顺序编译一到两个参数位；声明可附带字段校验和「至少填写一项」约束。 | 显式指定函数键、字段顺序、引用选择器和约束；运行时谓词自行判断业务状态。 |
+| 行为 | `[PlanActionModule]` 生成运行时清单；标量动作可在 `[GenerateMobaPlanActionSchema]` 同时声明 `AuthoringDisplayName` 和 `AuthoringCategory`，从同一份 Args 生成 Schema 与编辑器目录，不再逐项注册。试点为 `blink`、`add_gameplay_var`、`schedule_hero_respawn`。 | 未声明展示信息时仅生成运行时 Schema；特殊字段布局或引用选择器继续显式描述。运行时默认值、范围和兼容别名不因生成目录而改变。 |
+
+位置参数接线不绑定某个领域：`has_query_target` 声明一个必填的查询模板引用；`source_target_tag_rules` 声明来源、目标两个可选的标签规则组引用，并要求至少填一个。查询模板和标签规则组字段只提供常量来源，编辑器仍使用对应配置的引用选择器。作者化校验和导出对动态 ID 沿用字段级诊断 `TRG2026`、`TRG2025`；编译仍检查正整数范围。未填的位置沿用零值占位，参数不会因省略或作者数据中的顺序而移位。
+
+带参数的编辑器条件可用 `ConditionArgument` 复用字段描述、正式名与别名顺序、必填性、参数编译和数值常量读取。单字段失败可在该字段报告；多个字段共用诊断时，由编译器在参数组报告。`has_buff` 保留嵌套别名和来源／目标函数选择；`health_percent` 保留比较方向校验和生命值载荷缩放比较；`payload_actor_type` 保留参与者选择、实体枚举约束和组级诊断 `TRG2027`。编辑器选项只用于展示，不自动成为编译限制；需要额外校验或特殊计划节点时，由专用编译器显式处理。这条路径不新增 Source Generator，也不改变运行时谓词或计划格式。
+
+MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`health_percent` 以及上述无参数条件的编辑器描述和 Runtime Plan 编译器只由该扩展提供；编辑、校验和导出须使用带项目的上下文，框架默认目录和导出器不再兜底。声明的扩展找不到、存在重复实现或节点注册失败时，作者化校验与计划导出以 `TRG3004` 阻断，不使用部分注册结果。框架的标准示例和功能展示只使用通用节点，不要求启用 MOBA 扩展。此边界仅针对编辑器作者化，旧 Source JSON 转换入口和运行时计划消费不受影响。
+
+迁移已有简单标量行为时，在 `MobaTriggerAuthoringExtension.RegisterActions` 传入生成 Schema、显示名和分类即可，不再抄写参数表。第一个非空别名是编辑器展示并导出的正式参数名，迁移时应核对它与旧作者化名称一致；后续别名不作为新的编辑器字段。若同时替换手写 Schema，还要核对原解析默认值、数值精度及校验行为；不要在去重时顺带增加范围限制。该路径仅适用于启用 MOBA 编辑器扩展的项目，不改变通用目录或运行时计划格式。
+
+| 作者化需求 | 接入方式 |
+| --- | --- |
+| 展示参数与运行时一致 | 使用 `ActionFromSchema`，不要重抄参数表。 |
+| 仅展示顺序不同 | 用 `displayAfter` 和 `displayFields` 移动指定字段；例如 `advance_gameplay_counter` 将缩放和偏移放在 `hfsm_parameter_id` 后。其他字段相对顺序不变。 |
+| 运行时有可选字段，但现有编辑器并未开放 | 用 `hiddenOptionalFields` 写明正式字段名；例如 `set_hfsm_parameter` 只隐藏 `toggle` 和 `alternate_value`，继续显示原来的四项。隐藏只影响编辑器描述，不移除运行时字段；不能隐藏必填字段，不能对隐藏字段排序。 |
+| 值表示、复合参数或校验行为不同 | 保留显式实现，先确认是否要改变契约。`debug_log` 的文本消息经导出转换为运行时字符串表 ID；仅检查存在性的手写校验不能直接替换成生成器的必填数值校验。 |
+
+`end_game.win_team_from_event` 在 MOBA 编辑器中使用布尔字段。积分与建筑结算显式选择 `true`，超时规则省略该字段；省略或 `false` 时仍使用 `win_team_id`，不从事件取胜方。布尔字段仍按普通参数导出为数值 `1/0`，运行时计划格式不变。
+
+`execute_trigger.trigger_id`（保留已有别名 `triggerId`）、`resolve_cast_area.terminal_trigger_id` 和 `consume_buff_qualification.hit_trigger_id` 都是必填数值参数。启动校验接受数值常量和数值引用；缺参、文本（包括解析为文本的字符串表 ID）或其他非数值类型会报 `moba.trigger.plan.action_args_invalid`。此处只检查参数类型，不新增 ID 取值范围限制，也不改变执行时的解析与派发。
+
+`set_gameplay_var.key_id` 和 `start_cooldown.cooldown_ms` 同样使用必填数值校验，保留现有别名。默认技能提交规则的 `cooldown_ms` 读取 `skill.cooldown_ms`；`skill_id` 和 `skill_slot` 仍可由当前技能载荷补齐。`set_gameplay_var.value` 仍可省略并默认为 `0`；`scope_payload_field_id` 指定从载荷读取作用域的字段，不是 Actor ID。
+
+`set_gameplay_var` 的标量参数由 Args 声明生成解析和校验，编辑器通过 `ActionFromSchema` 展示参数；`scope_payload_field_id` 使用字段 ID 选择器，不开放普通数值输入。`start_cooldown` 继续手写解析，以显式处理技能身份的载荷兜底。
+
+目录构建会拒绝未知或重复的展示字段。`MobaTriggerAuthoringContractTests` 从运行时模块清单核对生成的标量 Schema 是否显式进入 MOBA 目录，以及可见字段是否使用正式名称；不靠通用目录兜底蒙混通过。迁移已有动作还应对照旧作者化描述、导出 JSON 和运行时解析结果，区分纯接入调整与配置契约变更。
+
+批量迁移以参数契约等价为准：核对名称、顺序、类型、必填性及编辑器选项，不通过添加别名或改运行时默认值来迁就编辑器。`MobaTriggerAuthoringContractTests.SchemaBackedAction_PreservesAuthoringShapeAndRuntimePlan` 对照迁移前的描述符，验证同一份草稿导出一致，并由运行时加载和生成 Schema 校验。
+
+**核对规则读取的载荷字段。** 在规则工作区点「引用」，查看当前草稿的条件、动作和分支中显式选用的 Payload 字段。当前覆盖投射物命中、生成、到达、周期、退场，区域延时结束、进入、穿越、离开、周期，伤害事件的被动订阅，以及技能 `RulePlan`、`Timeline` 和 `Window`。核对既看数值访问器，也看字段在该阶段是否可用：`projectile_exit_reason` 只在投射物退场直调中可读；`area_residence_ms` 和 `area_residence_ratio` 依赖停留采样，不能从上述区域阶段直调读取，也不能把区域离开当成施法区域结算。不可读时显示节点和参数路径；事件映射不明、混用未核对入口或字段依赖运行配置时显示未知。即使已索引入口支持读取，也不证明所有动态调用或实际取值有效。重新打开「引用」可刷新；这项检查不参与发布，不展开外部节点组或子规则，也不分析表达式和隐式读取。
+
+`Timeline` 效果经过 `EffectContextWrapper`，数值访问器解包后读取 `SkillPipelineContext`；`Window` 的开启、周期、关闭回调则直接使用 `SkillPipelineContext`，不是独立的窗口事件载荷。只有 `Channel` 窗口且 `ChannelIntervalMs > 0` 时才核对 `TickTriggerIds` 的载荷；其他窗口的残留周期引用以及非对应阶段类型的字段只保留定位，不判为可用调用入口。窗口中断不等同于执行关闭回调。
+
+#### 载荷字段 ID 的来源
+
+字段 ID 是供运行时访问器使用的键。以 `scope_payload_field_id` 为例，计划保存 `target_actor_id` 的字段 ID；执行动作时，再用该 ID 从本次载荷取出目标 Actor ID。现有 Payload 值来源导出 `PayloadField` 读取引用，不能用它替代字段 ID 常量。
+
+| 入口 | 字段依据与当前缺口 |
+| --- | --- |
+| 事件订阅 | 从规则选中的事件以及 `MobaTriggerEvent` 声明获取载荷类型；编辑器用事件目录，运行时用生成的事件映射。目录展示字段不等于运行时保证可读；开放字段 ID 前，须核对正式路径和对应整数字段读取契约。 |
+| 阶段直调 | 以调用方规则引用所在的配置字段、阶段及它实际传入的载荷为准，不读被调用规则的 `EventName`。例如 Buff `32010404.OnRemoveEffects` 调用 `Global + Callable` 规则 `30010420`，由 `BuffStageEffectExecutor` 传入 `BuffTriggerContext`；`target_actor_id` 对应已发布常量 `247416154`。 |
+| 未绑定、动态调用或多入口 | `BattleTriggerAnalysisIndex` 能定位部分已发布配置引用，但不证明已枚举所有调用方；配置选规则时展示的阶段提示也不是可机器校验的字段契约。不能用命中的第一条引用或订阅事件来猜直调载荷。 |
+
+**当前选择器：**通用编辑器按参数语义展示字段并沿用 `payload:` 字段 ID 生成规则；MOBA 注册已核对的玩法生命周期整数项、`damage.apply.after` 的目标 Actor，以及 Buff 移除直调的目标 Actor。要修改 Buff 移除规则中使用字段 ID 的动作参数，先从工作簿 `OnRemoveEffects` 下「校验并查看触发器」打开规则，再选「按移除载荷编辑参数」，核对对话框列出的调用入口完整后继续。已发布索引用于拒绝未绑定或含其他已知入口的规则，不能代替作者核对动态调用；普通工作区打开 `Callable` 时不借用事件目录。
+
+多个已声明入口只提供共同支持且同义的字段；未绑定、来源不全或无公共字段时保留原值，不清空或自动重映射。选中的 `target_actor_id` 仍导出为 `Const(247416154)`；不改变运行时动作、载荷、计划格式、派发或发布流程。
+
+### 先规范逻辑层，再改善发布体验
+
+下一批先以示例的真实战斗路径为准，明确规则怎么装配、事件怎么派发、领域怎么调用。发布继续使用现有入口；等调用约定稳定后，再用这些约定补规则引用和验收场景导航。性能细查不作为本阶段前置条件。
+
+| 顺序 | 当前源码落点与首批核对内容 |
+| --- | --- |
+| 1. 构建与装配 | `PlanTriggeringStage` 初始化动作、执行启动校验、注册非玩法的全局事件计划；玩法注册和所有者安装另有各自入口。先核对同一生效记录如何取得计划和执行根、由谁注册并持有句柄，明确新规则应复用哪条装配路径。既有目录规则覆盖聚合的语义不变。 |
+| 2. 派发 | 区分向 EventBus 发布事实与按 ID 调用阶段效果。所有者事件通过 Runner 和所有者门禁，不能改成全局订阅；领域在同一阶段同时有事件通知和直接效果时，核查用途、派发次数与次序，不因名称相近直接去重。 |
+| 3. 调用 | 投射物／区域／Buff 阶段的直调走 `MobaTriggerExecutionGateway`；Timeline 的 `ExecuteWithResult` 与 Flow RulePlan 的 `ExecuteRulePlan` 有不同的调用结果契约。先锁定未命中、执行失败与中断分别如何反馈给上层，再收敛可证明等价的取计划、作用域检查或上下文准备；不要用一个 `bool` 抹平差异，也不加新的兼容入口。 |
+
+首批用维迦 Q 命中→被动成长→Buff 阶段表现串起显式直调和所有者订阅，再用古拉加斯 Q 自然到期覆盖区域阶段。复用现有场景和定向测试，核对**构建用的是哪条生效记录、谁持有订阅、同一事件执行几次、跳过或失败如何返回**。先固定现有行为；任何改变时序、所有权或结果含义的方案先走机制准入。若后续修改共享世界执行链，分别验证帧同步与状态同步；发布和编辑器体验排在这之后。
+
+#### 维迦样例的代码调用链
+
+| 环节 | 现有实现与扩展落点 |
+| --- | --- |
+| 发射与命中 | `SkillTimelinePhase` 对打点调用 `ExecuteWithResult`；仅 `Failed` 且该打点设了 `AbortOnFailure` 才因效果结果中止 Timeline。模拟投射物命中时先由 `MobaProjectileStageTriggerExecutor` 发布命中事实，再由 `MobaStageTriggerService` 传递带目标和原施法来源的 `ProjectileHitArgs`，先直调 `OnHitEffectId`，再直调 `OnHitTriggerIds`。两者都是按 ID 执行，不等同于命中事件订阅；同一个规则不要重复填入两个引用。 |
+| 结算与被动 | `DamagePipelineService` 提交伤害后发布 `damage.apply.after`，载荷是带攻击者和受击者的 `DamageResult`。被动 `TriggerIds` 由 `MobaPassiveSkillLifecycleService` 写入 `OngoingTriggerPlans`，再由 reconcile 安装或释放。`MobaTriggerPlanSubscriptionService` 按 ownerKey 持有句柄，先经过门禁和来源解析，再用所有者黑板求值；执行时再次检查门禁，动作成功后才完成所有者门禁。伤害参与者不是订阅所有者，规则条件需要显式区分两者。 |
+| Buff 阶段与表现 | `BuffLifecycleNotifier` 在新增 Buff 时先发出应用通知等观察输出，再按 `OnAddEffects` 直调。`BuffStageEffectExecutor` 准备阶段上下文、冻结来源并传递 `BuffTriggerContext`；由 `PlayPresentationPlanActionModule` 产生表现请求，不调用 Unity 实例。阶段直调不向 Buff 或投射物返回 Timeline 的中止结果。阶段上下文、来源快照、载荷谱系共用 `MobaBuffTriggering.Stages` 的执行类型映射，添加沿用 `BuffApply`，周期和移除保留各自类型。 |
+
+**新增玩法事件规则：** 将有事件的 `Global` 规则引用到当前玩法的 `TriggerIds`。普通全局事件和玩法事件共用[事件计划装配](design/08-GameplayModules/02-TriggeringSystem.md#64-moba-计划绑定与释放)：有执行根时，只执行同一条生效记录的根；没有根才使用扁平计划。不需要为了通过玩法校验在树外重复声明动作。有时限的玩法仍需在 `gameplay.time_expired` 的有效动作中声明 `end_game`；树内需要调度时使用已有的显式调度节点，而不是给动作叶子挂扁平调度。切换玩法仍由玩法服务退订旧规则；不影响 `OwnerBound` 门禁或阶段直调。
+
 2026-11-24 已批准的数值扩展：`magnitude_terms` 是有序 JSON 数组字符串，与旧 Base/Secondary 来源字段互斥。每项声明 `type`（0 Fixed、2 Attribute、6 SkillLevelParameter、7 HeroLevelSkillParameter）、`value` / `attribute` / `parameter`、可选 `coefficient`、属性项的 `coefficient_parameter` 及 `source_role`。例如 `[{"type":6,"parameter":"damage"},{"type":2,"attribute":4,"coefficient_parameter":"physicalAttackRatio","source_role":1},{"type":2,"attribute":5,"coefficient_parameter":"magicAttackRatio","source_role":1}]`。各项先按声明顺序求和，所得单一数值再进入已有生命项、倍率和一次标准伤害事务。技能参数读取原 Cast 的冻结表；属性按既有实时语义求值。整体冻结可沿用 `magnitude_evaluation=1` 与 `magnitude_capture`，不增加逐项持久状态；旧公式配置继续有效。
 
 `spawn_summon` 可配置 `birth_attributes` JSON 数组字符串，每项为 `{"attribute":2,"magnitude_terms":[{"type":6,"parameter":"summonHealth"}]}`；同一属性不得重复。动作在创建前求得全部值，召唤领域按“模板 → 继承 → 显式覆盖 → 资源初始化”应用；Trigger 不直接写 Actor。`duration_skill_level_parameter` 从原 Cast 读取毫秒值，与固定 `duration_ms` 互斥。没有新字段时保持旧召唤路径。恢复读取既有实例属性、资源及寿命，不重新执行出生覆盖或历史召唤动作。
@@ -32,6 +142,11 @@
 - 配置、编辑器和诊断保留可读名称；C# 固定事件复用所属领域的名称定义和类型化绑定，不在战斗发布点写裸事件名。事件 ID 延用 `StableStringId.Get("event:" + name)`；已发布名称不是可随意重命名的显示文案。
 - 伤害、投射物、区域、施法与治疗的固定发布入口复用稳定 ID；伤害扩展阶段在阶段表首次验核时绑定。Buff 的 `buff.apply.<effectId>` 和 `buff.remove.<effectId>` 随 `BuffMO` 构造预绑定，保留原配置顺序和重复项，配置替换后用新实例的绑定。
 - 区域事件仍保留载荷中的名称，`area.tick` 是正式发布名，`area.stay` 仅沿用阶段路由兼容，不额外发布。施法的字符串发布入口继续支持扩展事件；内建生命周期和普攻发射通过已绑定事件进入相同派发路径。
+- 新增事实默认只发布生产者的类型化通道。已有的区域、Buff、施法、`health.change.committed`、实体生命周期、`unit.die` 和召唤物生命周期使用 `MobaBoundTriggerEvent.PublishTypedThenObjectIfSubscribed`：先发类型化事件，再检查同 ID 的 `object` 订阅。不要套用于通道载荷不同的治疗前置阶段、提前检查订阅的伤害管线阶段，或仅发类型化事实的投射物入口。
+- 清理 `object` 通道不能只查全局规则。`unit.spawn`、`unit.despawn` 和 `unit.die` 的全局规则仍走该通道；技能 `AwaitEvent` 初次订阅与回滚重绑也都按配置的事件名订阅 `object`，不受全局通道表限制，包含 `unit.respawn` 和召唤物的所有者事件。迁移时需先明确这些消费者的新通道与顺序，再移除旧发布。
+- `AwaitEvent` 的迁移边界：对同载荷双发的立即派发，等待在类型化回调结束后才过滤、捕获，后续 Pipeline 阶段仍由更新推进。召唤物所有者事件的定向用例覆盖了首次订阅和回滚重绑：同 ID 的纯类型化发布不会唤醒等待，双发时类型化回调中也看不到本次接收标记。不能直接按目录载荷类型切换订阅；迁移验收需按实际生产者核对通道、过滤／捕获字段和顺序，治疗前置的两种载荷尤其不能当作同一契约。
+- 2026-12-15 用户确认只补齐 `SummonEventPayload` 的五个既有整数字段：`summon_actor_id`、`summon_id`、`owner_actor_id`、`root_owner_actor_id`、`reason`。世界装配注册一个类型化访问器，`AwaitEvent` 通过原有对象载荷适配读取相同字段和值。过滤未命中不写黑板，必填捕获仍按既有规则处理。派发顺序、全局规则校验和 `object` 通道退役均不在本批范围。
+- 事件发布不代替阶段直调。调用方先判断领域资格并准备上下文，计划再判断谓词、执行动作。以区域为例：先发布事实，再显式直调阶段，最后清理本次事件上下文。不要通过订阅同一事实来补跑已直调的那条规则，也不要把条件未命中当成动作失败。
 
 ### MOBA 项目事件目录
 
@@ -46,7 +161,11 @@
 
 运行时仍从 `MobaTriggerEvent` 声明生成映射，精确优先、最长前缀兜底。匹配到前缀只说明能选择载荷类型，不证明该事件有生产者。`PrefixBoundEvents` 供项目盘点和回归用，不改变编辑器目录资产、配置校验、订阅通道或触发顺序。其他总线的内部通知不纳入此目录。
 
+普通全局规则与玩法规则默认订阅生产者的类型通道；已有装箱通道在 `MobaTriggerEventCatalog.ResolveGlobalChannelType` 显式声明，不按载荷是结构体还是类推断。新增事件用真实发布入口验证命中次数和解绑，不为兼容全局规则新增双发。有 `ExecutionRoot` 的规则按树叶校验动作参数、载荷引用和区域有效时序，不再校验该规则中不会执行的扁平动作。
+
 ### 热路径使用与验收
+
+下文保留性能排查和已落地变更的记录。当前优先规范[触发规则的新增和验收](#新增或修改触发规则)，暂不继续追逐分配细节。
 
 - 先按下文的作用域契约选择入口：显式调用的效果不要再挂成所有者订阅；事件订阅要核对生产者、实际载荷和订阅生命周期。不要用扩大订阅范围、共享临时黑板或跳过条件求值的方式减少配置工作。
 - 固定事件沿用生产者的稳定 ID 和类型化绑定；动态事件族有明确配置生命周期时，在装配时绑定，如 `BuffMO` 的 EffectId 事件。不要在命中、区域 Tick 等高频路径重新拼接已知名称，也不要把所有扩展事件强行改成固定事件。优化前后必须保持载荷、派发次数、优先级和同优先级顺序不变。
@@ -203,7 +322,24 @@
 
 - 当前发布清单将 Triggering 列为首发候选；仓库源码仅有解析器一个生产调用点，包外样例与消费探针未引用。受检 415 个仓库跟踪二进制和 Unity 脚本程序集仅 Triggering 自身命中方法名；不排除仓库外 Git 源码安装、私有制品或动态拼接反射名。
 - Triggering **206/206**、扁平调度 **71/71**、MOBA 定向 **29/29**、Console 冒烟 **33/33**。本地帧同步 **7/7**、双模式契约 **4/4**；状态同步 **159/167**，与前轮逐项对照，结果和 8 项失败消息一致。未跑 Unity 或正式发布消费验证。证据：`local/Logs/dotnet/20261214-070946-triggering-named-args-retirement/`。
-- **下一步**：拆测 `give_damage` 的 Schema 解析和参数引用求值，分别定位剩余分配；暂不调整回退语义、溯源或持续行为投影。
+
+#### 伤害动作的求值与解析分配（2026-12-14）
+
+用透传退役后的当前源码做本地插桩，复测古拉加斯 Q 自然到期第 181 帧的单次 `give_damage`，不含伤害执行和下游事件。关闭战斗诊断和 profiler，13 次采样的执行线程分配如下；父子测点按同线程同帧对齐，排他项扣除非重叠子区间。
+
+| 测点 | 分配 B／次 | 归因 |
+| --- | ---: | --- |
+| 具名参数求值与包装 | 3,816 | 字典构造 2,288；包装 24；两次 `Expr` 共 1,504 |
+| 常量及字典写入 | 0 | 9 个 `Const`；数值结果转常量、写入字典均未额外分配；本次未进入黑板值读取 |
+| 入口 Schema | 4,200 | 13 次均为此值，处在前轮 3,048–4,200 B 的区间上沿；不解释为前轮到本轮的回归 |
+| 其中：目标读取 | 936 | 未进一步归因 |
+| 其中：伤害量读取 | 1,840 | `ReadSource` 合计 1,656；其余 184；没有进入 terms 或曲线解析 |
+| 其中：伤害 Schema 直接枚举转换 | 264 | 不包含目标或伤害量读取内部的转换 |
+| 其中：伤害 Schema 其余 | 1,160 | 扣除上述三个子区间；未进一步归因 |
+
+- `ReadSource` 在热路径拼接字段名并传递 `params` 别名数组；其测点也包含实际读取和转换，不能把 1,656 B 全算成可省分配。`Expr` 路径使用编译缓存，调用点仍创建捕获事件参数和执行上下文的变量解析委托；1,504 B 是整个 `Expr` 分支的分配，不等于委托开销，也不能据此断言发生了重复编译。
+- **18 次**运行均通过场景断言且指纹一致；5 份诊断的 **54 条**动作顺序一致，profiler 无丢失。只验证 .NET 本地源码副本，未改正式运行时或配置，未跑 Unity 或同步会话／恢复回归。证据：`local/Logs/dotnet/20261214-091859-moba-give-damage/verified-summary.log`。
+- **留档，暂缓**：候选是对照 `ReadSource` 的固定字段名与别名复用，再独立拆测表达式的缓存查询、闭包／委托和变量解析。保留原求值时机、字典所有权、溯源与持续行为投影。本项不作为作者化流程的完成条件。
 
 ## 运行时规则叠加
 
@@ -265,6 +401,12 @@
 恢复证据需区分同帧快照往返、从命令前检查点重演同一移动命令，以及回退已活动 Motion 来源。已批准首批由联合生命周期 v4 保存同一存活 Motion Continuous 所有的 FixedDelta 来源精确原始时间及冻结值，并静默恢复。其他来源、已销毁实例、外部 Pipeline 来源及跨名单恢复仍不支持。完整酒桶 R 重演仍暴露恢复 SkillLoadout 通知后的被动间隔对账问题，这是独立待定契约，不证明 Motion 状态恢复失败。见 `local/docs/Moba受管位移精确恢复验收.2026-11-17.md`、`local/docs/Moba投射物区域位移组合验收.2026-11-17.md` 及[被动重绑定方案](../plans/MobaPassiveContinuousRollbackRebindDecision.2026-11-17.md)。
 
 ## 发布
+
+`spawn_area` 的线性矩形外扩：设 `shape_kind=2`、最终 `width`/`length`，并同时提供 `initial_width`、`initial_length`、`rectangle_growth_frames`。可令其中一轴不变；不与区域穿越触发器或 `spawn_area_batch` 合用。
+
+要让矩形从脚下或指定落点只向前延伸，设 `anchor_at_origin=true`（`spawn_area` 默认值）。生成位置加上配置偏移后是矩形的**底边中点**，而不是几何中心；长度沿地面上的形状朝向增长，宽度仍向左右展开。朝向由瞄准方向和 `forward_yaw_deg` 决定。若要固定同一落点，不启用跟随。完全在底边后的碰撞体不会被外扩覆盖，跨过底边的碰撞体仍按普通重叠检测处理。传 `anchor_at_origin=false` 则以生成点为中心，向前后同时增长。
+
+要像挥棍一样绕端点转动，用固定尺寸的 `spawn_area` 矩形（`shape_kind=2`、`anchor_at_origin=true`、显式正值 `width` / `length`），再设 `rotation_yaw_deg` 和 `rotation_frames`。例如相对瞄准方向从 `-60°` 挥到 `+60°`：`forward_yaw_deg=-60`、`rotation_yaw_deg=120`、`rotation_frames=6`。要走完整一挥，区域存续至少覆盖启用等待、一次初始检测和六步旋转；存续更长时会停在终止姿态。帧间掠过的目标走区域 `Enter`，同一角色每个区域只接受一次。不能同时使用矩形外扩、区域穿越触发器或 `spawn_area_batch`。
 
 `spawn_area`、`spawn_area_batch` 及其别名 `spawn_area_pattern` 接受可选 `claim_unit_sub_type_mask`。第 n-1 位选择正数 `UnitSubType` n，仅允许已定义子类型。零保留旧版仅英雄组认领。该值冻结于每个区域，并随生命周期检查点恢复，旧载荷默认零。Enter/Cross 中，敌方和子类型资格先于既有共享原 Cast、组、目标认领，不新建认领表。`claim_targets_within_group` 为 false 时此参数无效，见已批准的[区域资格方案](../plans/MobaAreaGroupQualificationDecision.2026-11-14.md)。
 

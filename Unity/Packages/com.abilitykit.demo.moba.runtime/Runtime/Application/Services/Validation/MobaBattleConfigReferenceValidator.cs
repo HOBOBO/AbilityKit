@@ -840,18 +840,14 @@ namespace AbilityKit.Demo.Moba.Services
             for (var recordIndex = 0; recordIndex < records.Count; recordIndex++)
             {
                 var record = records[recordIndex];
-                var actions = record.Plan.Actions;
-                if (actions == null) continue;
-
-                for (var actionIndex = 0; actionIndex < actions.Length; actionIndex++)
+                foreach (var (action, actionPath) in MobaEffectiveTriggerActions.Enumerate(record, $"trigger.{record.TriggerId}.plan"))
                 {
-                    var action = actions[actionIndex];
                     if (!action.Id.Equals(spawnAreaId)) continue;
 
                     ValidateSpawnAreaEffectiveTiming(
                         in action,
                         record.TriggerId,
-                        actionIndex,
+                        actionPath,
                         resolveArea,
                         report);
                 }
@@ -861,7 +857,7 @@ namespace AbilityKit.Demo.Moba.Services
         private static void ValidateSpawnAreaEffectiveTiming(
             in ActionCallPlan action,
             int triggerId,
-            int actionIndex,
+            string actionPath,
             Func<int, AoeMO> resolveArea,
             MobaRuntimeValidationReport report)
         {
@@ -912,12 +908,12 @@ namespace AbilityKit.Demo.Moba.Services
                 : area.DurationMs;
             if (effectiveDurationMs >= area.DelayMs) return;
 
-            var path = $"trigger.{triggerId}.plan.actions[{actionIndex}].args.duration_ms";
+            var path = actionPath + ".args.duration_ms";
             report.Error(
                 Source,
                 path,
                 "spawn_area effective duration expires before its delayed trigger can execute. "
-                + $"triggerId={triggerId}, actionIndex={actionIndex}, areaId={areaId}, "
+                + $"triggerId={triggerId}, areaId={areaId}, "
                 + $"configDurationMs={area.DurationMs}, "
                 + $"overrideDurationMs={(hasDurationOverride ? durationOverrideMs : 0)}, "
                 + $"effectiveDurationMs={effectiveDurationMs}, delayMs={area.DelayMs}",

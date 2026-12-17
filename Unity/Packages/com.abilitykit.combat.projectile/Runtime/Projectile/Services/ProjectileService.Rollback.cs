@@ -74,7 +74,7 @@ namespace AbilityKit.Combat.Projectile
         }
 
         /// <summary>
-        /// 在空候选中按候选自己的碰撞体 ID 恢复成员，不重新触发区域通知。
+        /// 在满足区域碰撞能力要求的空候选中，按候选自己的碰撞体 ID 恢复成员，不重新触发区域通知。
         /// </summary>
         public void RestoreLocalAreaCut(FrameIndex frame, LocalAreaCut cut, IReadOnlyDictionary<int, int> colliderByActor)
         {
@@ -119,10 +119,25 @@ namespace AbilityKit.Combat.Projectile
             /// 空截面没有弹体 ID；该事实独立于发射输入是否终结。
             /// </summary>
             public ProjectileId? ActiveId => State.Items.Length == 0 ? (ProjectileId?)null : new ProjectileId(State.Items[0].Id);
+            /// <summary>
+            /// 截面中活动弹体的所属方标识；空截面返回零。
+            /// </summary>
             public int OwnerId => ActiveId.HasValue ? State.Items[0].OwnerId : 0;
+            /// <summary>
+            /// 截面中活动弹体的模板标识；空截面返回零。
+            /// </summary>
             public int TemplateId => ActiveId.HasValue ? State.Items[0].TemplateId : 0;
+            /// <summary>
+            /// 捕获时剩余的存活帧数；空截面返回零。
+            /// </summary>
             public int LifetimeFramesLeft => ActiveId.HasValue ? State.Items[0].LifetimeFramesLeft : 0;
+            /// <summary>
+            /// 捕获时剩余距离预算的定点原始整数；空截面返回零。
+            /// </summary>
             public long DistanceLeftRaw => ActiveId.HasValue ? State.Items[0].DistanceLeftRaw : 0;
+            /// <summary>
+            /// 活动弹体是否使用非默认过滤器键；为真时恢复需要调用方提供过滤器实例。
+            /// </summary>
             public bool RequiresFilter => ActiveId.HasValue && State.Items[0].HitFilterKey != 0;
         }
 
@@ -310,12 +325,14 @@ namespace AbilityKit.Combat.Projectile
 
         void IRollbackStatePreflightProvider.ValidateImport(FrameIndex frame, byte[] payload)
         {
-            var snapshot = ReadRollbackSnapshot(frame, payload, out var physical, out _);
-            ValidateDependencies(in snapshot, in physical);
+            var snapshot = ReadRollbackSnapshot(frame, payload, out var physical, out var areas);
+            ValidateDependencies(in snapshot, in physical, in areas);
         }
 
-        private void ValidateDependencies(in ProjectileServiceRollbackPayload snapshot, in ProjectileWorldSnapshotPayload physical)
+        private void ValidateDependencies(in ProjectileServiceRollbackPayload snapshot, in ProjectileWorldSnapshotPayload physical,
+            in AreaWorldSnapshot areas)
         {
+            _areas.ValidateRollbackDependencies(in areas);
             _world.ValidateRollbackDependencies(in physical);
             foreach (var s in snapshot.Schedules)
             {
@@ -329,7 +346,7 @@ namespace AbilityKit.Combat.Projectile
 
         /// <summary>
         /// 静默替换物理及任务名单、顺序、游标和分配器；恢复过程不发射或重放通知。
-        /// 解析、策略构造与过滤器重绑在写入服务前完成；不提供跨 Provider 事务。
+        /// 解析、碰撞能力校验、策略构造与过滤器重绑在写入服务前完成；不提供跨 Provider 事务。
         /// 空载荷维持清空语义；非空载荷只接受具备任务状态的版本 2。
         /// </summary>
         public void ImportRollback(FrameIndex frame, byte[] payload)
@@ -344,7 +361,7 @@ namespace AbilityKit.Combat.Projectile
             else
             {
                 var snapshot = ReadRollbackSnapshot(frame, payload, out var physical, out var areas);
-                ValidateDependencies(in snapshot, in physical);
+                ValidateDependencies(in snapshot, in physical, in areas);
                 var restored = new ScheduledEmit[snapshot.Schedules.Length];
                 /*
                  * 策略先准备，禁止通过 GetPattern 或 Build 猜回任务。

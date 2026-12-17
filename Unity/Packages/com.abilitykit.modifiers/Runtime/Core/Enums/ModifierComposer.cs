@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 修饰器组合类型
-    // ============================================================================
+    /*
+     * 修饰器组合类型
+     */
 
     /// <summary>
     /// 修饰器组合类型
@@ -28,9 +28,9 @@ namespace AbilityKit.Modifiers
         Conditional = 2,
     }
 
-    // ============================================================================
-    // 修饰器组合器接口
-    // ============================================================================
+    /*
+     * 修饰器组合器接口
+     */
 
     /// <summary>
     /// 修饰器组合器接口。
@@ -42,7 +42,9 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public interface IModifierComposer
     {
-        /// <summary>组合类型</summary>
+        /// <summary>
+        /// 组合类型
+        /// </summary>
         ModifierCompositionType CompositionType { get; }
 
         /// <summary>
@@ -56,9 +58,9 @@ namespace AbilityKit.Modifiers
         float GetMaxBaseValue();
     }
 
-    // ============================================================================
-    // 链式组合器
-    // ============================================================================
+    /*
+     * 链式组合器
+     */
 
     /// <summary>
     /// 链式组合器。
@@ -68,20 +70,33 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ChainComposer : IModifierComposer
     {
-        /// <summary>修饰器数组</summary>
+        /// <summary>
+        /// 修饰器数组
+        /// </summary>
         private readonly IMagnitudeModifier[] _modifiers;
 
-        /// <summary>修饰器数量</summary>
+        /// <summary>
+        /// 修饰器数量
+        /// </summary>
         public byte Count { get; private set; }
 
+        /// <summary>
+        /// 标识结果依次传给下一项的串行组合方式。
+        /// </summary>
         public ModifierCompositionType CompositionType => ModifierCompositionType.Chain;
 
+        /// <summary>
+        /// 按输入顺序保留修饰器数组的引用；项数须可用一个字节表示。
+        /// </summary>
         public ChainComposer(params IMagnitudeModifier[] modifiers)
         {
             _modifiers = modifiers;
             Count = (byte)modifiers.Length;
         }
 
+        /// <summary>
+        /// 依次将上一步结果传给下一项；没有修饰器时保留基值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Compose(float baseValue, IModifierContext context)
         {
@@ -96,6 +111,9 @@ namespace AbilityKit.Modifiers
             return result;
         }
 
+        /// <summary>
+        /// 返回各子项基础量值之和；不是运行结果的上界。
+        /// </summary>
         public float GetMaxBaseValue()
         {
             if (_modifiers == null || Count == 0)
@@ -109,12 +127,15 @@ namespace AbilityKit.Modifiers
             return sum;
         }
 
+        /// <summary>
+        /// 返回传入数组中指定索引的子修饰器。
+        /// </summary>
         public IMagnitudeModifier this[int index] => _modifiers[index];
     }
 
-    // ============================================================================
-    // 并行组合器
-    // ============================================================================
+    /*
+     * 并行组合器
+     */
 
     /// <summary>
     /// 并行组合器。
@@ -128,20 +149,33 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ParallelComposer : IModifierComposer
     {
-        /// <summary>修饰器数组</summary>
+        /// <summary>
+        /// 修饰器数组
+        /// </summary>
         private readonly IMagnitudeModifier[] _modifiers;
 
-        /// <summary>修饰器数量</summary>
+        /// <summary>
+        /// 修饰器数量
+        /// </summary>
         public byte Count { get; private set; }
 
+        /// <summary>
+        /// 标识将各项独立计算的结果相加的组合方式。
+        /// </summary>
         public ModifierCompositionType CompositionType => ModifierCompositionType.Parallel;
 
+        /// <summary>
+        /// 保留用于累加的修饰器数组引用；项数须可用一个字节表示。
+        /// </summary>
         public ParallelComposer(params IMagnitudeModifier[] modifiers)
         {
             _modifiers = modifiers;
             Count = (byte)modifiers.Length;
         }
 
+        /// <summary>
+        /// 各项以零作为输入独立求值，再依次累加到基值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Compose(float baseValue, IModifierContext context)
         {
@@ -156,6 +190,9 @@ namespace AbilityKit.Modifiers
             return result;
         }
 
+        /// <summary>
+        /// 返回各子项基础量值之和，空组合返回零。
+        /// </summary>
         public float GetMaxBaseValue()
         {
             if (_modifiers == null || Count == 0)
@@ -169,12 +206,15 @@ namespace AbilityKit.Modifiers
             return sum;
         }
 
+        /// <summary>
+        /// 按原数组顺序访问指定索引的子修饰器。
+        /// </summary>
         public IMagnitudeModifier this[int index] => _modifiers[index];
     }
 
-    // ============================================================================
-    // 条件组合器
-    // ============================================================================
+    /*
+     * 条件组合器
+     */
 
     /// <summary>
     /// 条件选择器
@@ -186,9 +226,18 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ConditionalModifier
     {
+        /// <summary>
+        /// 判定该分支是否适用于当前计算上下文的回调。
+        /// </summary>
         public ModifierCondition Condition { get; private set; }
+        /// <summary>
+        /// 条件成立时用于转换输入的子修饰器。
+        /// </summary>
         public IMagnitudeModifier Modifier { get; private set; }
 
+        /// <summary>
+        /// 配对判定回调与修饰器；计算时会直接调用两者，调用方须提供有效实例。
+        /// </summary>
         public ConditionalModifier(ModifierCondition condition, IMagnitudeModifier modifier)
         {
             Condition = condition;
@@ -207,23 +256,38 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct ConditionalComposer : IModifierComposer
     {
-        /// <summary>默认修饰器（无条件）</summary>
+        /// <summary>
+        /// 默认修饰器（无条件）
+        /// </summary>
         public IMagnitudeModifier DefaultModifier { get; private set; }
 
-        /// <summary>条件修饰器对</summary>
+        /// <summary>
+        /// 条件修饰器对
+        /// </summary>
         public ConditionalModifier[] Conditions { get; private set; }
 
-        /// <summary>条件数量</summary>
+        /// <summary>
+        /// 条件数量
+        /// </summary>
         public byte Count => (byte)(Conditions?.Length ?? 0);
 
+        /// <summary>
+        /// 标识按首个匹配条件选择分支的组合方式。
+        /// </summary>
         public ModifierCompositionType CompositionType => ModifierCompositionType.Conditional;
 
+        /// <summary>
+        /// 以传入顺序保存条件数组，未匹配时使用可选的默认修饰器。
+        /// </summary>
         public ConditionalComposer(IMagnitudeModifier defaultModifier, params ConditionalModifier[] conditions)
         {
             DefaultModifier = defaultModifier;
             Conditions = conditions;
         }
 
+        /// <summary>
+        /// 执行第一个成立的条件对应的修饰器；未命中时使用默认项，默认项为空时保留基值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Compose(float baseValue, IModifierContext context)
         {
@@ -239,6 +303,9 @@ namespace AbilityKit.Modifiers
             return DefaultModifier?.Modify(context, baseValue) ?? baseValue;
         }
 
+        /// <summary>
+        /// 返回默认项和各分支基础量值中的最大值；空项按零计，不执行条件回调。
+        /// </summary>
         public float GetMaxBaseValue()
         {
             float max = DefaultModifier?.GetBaseValue() ?? 0f;
@@ -256,9 +323,9 @@ namespace AbilityKit.Modifiers
         }
     }
 
-    // ============================================================================
-    // 修饰器组合器工厂
-    // ============================================================================
+    /*
+     * 修饰器组合器工厂
+     */
 
     /// <summary>
     /// 修饰器组合器工厂

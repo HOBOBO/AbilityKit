@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Demo.Moba.Services.LogicWorld;
+using AbilityKit.Protocol.Moba;
+using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using AbilityKit.Protocol.Moba.StateSync;
 
 namespace AbilityKit.Demo.Moba.Services
@@ -145,6 +147,9 @@ namespace AbilityKit.Demo.Moba.Services
                 if (disposition == MobaFrameInputDisposition.Unknown)
                     throw new InvalidOperationException($"Unproven input outcome at frame {Frame.Value}, ordinal {ordinal}: {command}.");
                 var executed = disposition == MobaFrameInputDisposition.Executed ? inputs[ordinal] : default;
+                if (executed.OpCode == MobaOpCodes.Input.DebugReplaceHero)
+                    executed = new PlayerInputCommand(executed.Frame, executed.Player, executed.OpCode,
+                        MobaFrameActorScope.WriteReplacementResult(executed.Payload, command.ActorId));
                 _outcomes.Add(new MobaFrameInputOutcome(ordinal, disposition, executed));
             });
             _ordinal = inputs.Count;

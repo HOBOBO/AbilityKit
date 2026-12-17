@@ -104,19 +104,44 @@ namespace AbilityKit.Ability.Host
         void Commit();
     }
 
+    /// <summary>
+    /// 权威结构切换。只能从已确认前缀向前执行；帧末检查点成为新的恢复下界。
+    /// </summary>
+    public interface IWorldSettledRestoreBoundary : IWorldSettledFrameUpdate
+    {
+        /// <summary>
+        /// 校验本地推进后形成的结构与权威记录一致；失败时不得提交消费进度。
+        /// </summary>
+        void ValidateCompletedFrame();
+    }
+
+    /// <summary>
+    /// 定义世界接收单帧输入的服务入口；提交输入本身不代表世界已推进或权威帧已确认。
+    /// </summary>
     public interface IWorldInputSink : IService
     {
+        /// <summary>
+        /// 将指定模拟帧及该帧的输入名单交给世界，由上层负责安排随后推进。
+        /// </summary>
         void Submit(FrameIndex frame, IReadOnlyList<PlayerInputCommand> inputs);
     }
 
     /// <summary>
-    /// Optional input boundary for rollback replay. The replay lifecycle lets a world distinguish
-    /// a retransmitted network command from a deterministic re-execution of recorded input.
+    /// 可选的回滚重演入口，用于区分历史输入的确定性重演和新收到的网络命令。
     /// </summary>
     public interface IWorldInputReplaySink : IWorldInputSink
     {
+        /// <summary>
+        /// 通知世界即将从恢复帧之后重演至指定末帧，便于建立重演上下文。
+        /// </summary>
         void BeginReplay(FrameIndex restoredFrame, FrameIndex replayToFrame);
+        /// <summary>
+        /// 为当前重演帧提交历史输入，世界步进仍由驱动负责。
+        /// </summary>
         void Replay(FrameIndex frame, IReadOnlyList<PlayerInputCommand> inputs);
+        /// <summary>
+        /// 结束本轮重演，允许输入接收端退出重演上下文。
+        /// </summary>
         void EndReplay();
     }
 

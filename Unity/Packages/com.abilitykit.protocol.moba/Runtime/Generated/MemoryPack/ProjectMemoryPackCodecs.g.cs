@@ -52,6 +52,7 @@ namespace AbilityKit.Protocol.Generated
             registry.TryRegister("abilitykit.moba.battle", "state-input-batch.request", Decode<AbilityKit.Protocol.Moba.MobaStateSyncInputBatchRequest>);
             registry.TryRegister("abilitykit.moba.battle", "state-input-batch.response", Decode<AbilityKit.Protocol.Moba.MobaStateSyncInputBatchResponse>);
             registry.TryRegister("abilitykit.moba.battle", "skill-recovery-execution-movement.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV4>);
+            registry.TryRegister("abilitykit.moba.battle", "skill-recovery-character.push", Decode<AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryPayloadV5>);
         }
 
         private static object? Decode<T>(ArraySegment<byte> payload)

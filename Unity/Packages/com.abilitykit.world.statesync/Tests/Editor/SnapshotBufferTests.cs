@@ -4,8 +4,14 @@ using NUnit.Framework;
 
 namespace AbilityKit.World.StateSync.Editor.Tests
 {
+    /// <summary>
+    /// 验证状态同步包中快照缓冲区的隔离及淘汰行为。
+    /// </summary>
     public sealed class SnapshotBufferTests
     {
+        /// <summary>
+        /// 验证写入和读取副本不共享可变状态，并检查乱序写入后仍保留最新帧。
+        /// </summary>
         [Test]
         public void StateSyncPackage_BufferOwnsCopiesAndKeepsLatestFrames()
         {

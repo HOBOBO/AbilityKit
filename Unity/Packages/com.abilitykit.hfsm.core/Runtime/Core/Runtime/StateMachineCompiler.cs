@@ -422,6 +422,9 @@ namespace AbilityKit.HFSM.Runtime
             return result;
         }
 
+        /// <summary>
+        /// 保存按子行为顺序解析出的单个并行参与者的载荷版本和内容。
+        /// </summary>
         private readonly struct ParallelSnapshotEntry
         {
             public ParallelSnapshotEntry(int version, string payload)

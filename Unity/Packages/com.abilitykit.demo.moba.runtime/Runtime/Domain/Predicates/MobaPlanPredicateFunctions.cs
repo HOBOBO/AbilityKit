@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Triggering;
@@ -25,6 +26,45 @@ namespace AbilityKit.Demo.Moba.Predicates
         public static readonly FunctionId TargetIsFlyingProjectileFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.TargetIsFlyingProjectile));
         public static readonly FunctionId SourceTargetTagRulesFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.SourceTargetTagRules));
 
+        /// <summary>
+        /// 无参数条件的函数键、作者化元数据和执行委托。编辑器与运行时消费同一声明。
+        /// 需要参数转换或特殊计划节点的条件仍使用独立编译逻辑。
+        /// </summary>
+        internal static IReadOnlyList<ParameterlessPredicate> ParameterlessPredicates { get; } = Array.AsReadOnly(new ParameterlessPredicate[]
+        {
+            new(CombatPredicateContracts.Function.OwnerMatchesPayloadSource, "所有者匹配事件来源", OwnerMatchesPayloadSource),
+            new(CombatPredicateContracts.Function.OwnerMatchesPayloadTarget, "所有者匹配事件目标", OwnerMatchesPayloadTarget),
+            new(CombatPredicateContracts.Function.OwnerSameTeamAsPayloadSource, "所有者与事件来源同队", OwnerSameTeamAsPayloadSource),
+            new(CombatPredicateContracts.Function.OwnerEnemyToPayloadTarget, "所有者与事件目标敌对", OwnerEnemyToPayloadTarget),
+            new(CombatPredicateContracts.Function.TargetIsFlyingProjectile, "目标是飞行投射物", TargetIsFlyingProjectile),
+        });
+
+        /// <summary>
+        /// 无参数函数的键以 predicate: 开头，后缀即作者化节点类型。
+        /// </summary>
+        internal readonly struct ParameterlessPredicate
+        {
+            private const string FunctionPrefix = "predicate:";
+
+            internal readonly string FunctionKey;
+            internal readonly string NodeType;
+            internal readonly string DisplayName;
+            internal readonly FunctionId Id;
+            internal readonly Predicate2<object, IWorldResolver> Evaluate;
+
+            internal ParameterlessPredicate(string functionKey, string displayName, Predicate2<object, IWorldResolver> evaluate)
+            {
+                if (string.IsNullOrEmpty(functionKey) || !functionKey.StartsWith(FunctionPrefix, StringComparison.Ordinal) || functionKey.Length == FunctionPrefix.Length)
+                    throw new ArgumentException("A parameterless predicate requires a non-empty 'predicate:' function key.", nameof(functionKey));
+
+                FunctionKey = functionKey;
+                NodeType = functionKey.Substring(FunctionPrefix.Length);
+                DisplayName = displayName;
+                Id = new FunctionId(StableStringId.Get(functionKey));
+                Evaluate = evaluate;
+            }
+        }
+
         public static void Register(FunctionRegistry functions)
         {
             if (functions == null) return;
@@ -32,15 +72,12 @@ namespace AbilityKit.Demo.Moba.Predicates
             functions.Register<Predicate2<object, IWorldResolver>>(HasQueryTargetFunctionId, HasQueryTarget, isDeterministic: true);
             functions.Register<Predicate2<object, IWorldResolver>>(HasBuffFunctionId, HasBuff, isDeterministic: true);
             functions.Register<Predicate2<object, IWorldResolver>>(HasBuffOwnerFunctionId, HasBuffOwner, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(OwnerMatchesPayloadSourceFunctionId, OwnerMatchesPayloadSource, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(OwnerMatchesPayloadTargetFunctionId, OwnerMatchesPayloadTarget, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(OwnerSameTeamAsPayloadSourceFunctionId, OwnerSameTeamAsPayloadSource, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(OwnerEnemyToPayloadTargetFunctionId, OwnerEnemyToPayloadTarget, isDeterministic: true);
+            foreach (var predicate in ParameterlessPredicates)
+                functions.Register(predicate.Id, predicate.Evaluate, isDeterministic: true);
             functions.Register<Predicate2<object, IWorldResolver>>(PayloadActorTypeFunctionId,
                 (payload, args, ctx) => PayloadActorType(payload, args, ctx, false), isDeterministic: true);
             functions.Register<Predicate2<object, IWorldResolver>>(PayloadSourceActorTypeFunctionId,
                 (payload, args, ctx) => PayloadActorType(payload, args, ctx, true), isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(TargetIsFlyingProjectileFunctionId, TargetIsFlyingProjectile, isDeterministic: true);
             functions.Register<Predicate2<object, IWorldResolver>>(SourceTargetTagRulesFunctionId, SourceTargetTagRules, isDeterministic: true);
         }
 

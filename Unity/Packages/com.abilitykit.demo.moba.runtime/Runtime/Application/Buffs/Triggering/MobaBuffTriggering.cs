@@ -85,6 +85,17 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Triggering
 
             public static bool IsRemove(string stage) => stage == Remove;
             public static bool IsInterval(string stage) => stage == Interval;
+
+            /// <summary>
+            /// 返回阶段上下文、持久来源和载荷谱系共用的执行类型。
+            /// 添加和刷新沿用 BuffApply；移除和周期阶段有独立类型。
+            /// </summary>
+            internal static MobaExecutionKind ResolveExecutionKind(string stage)
+            {
+                if (IsRemove(stage)) return MobaExecutionKind.BuffRemove;
+                if (IsInterval(stage)) return MobaExecutionKind.BuffTick;
+                return MobaExecutionKind.BuffApply;
+            }
         }
     }
 }

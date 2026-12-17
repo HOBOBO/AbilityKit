@@ -3,6 +3,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// blink Action 的强类型参数。
     /// </summary>
+    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.Blink,
+        AuthoringDisplayName = "闪现", AuthoringCategory = "Action/Motion")]
     public readonly struct BlinkArgs
     {
         /// <summary>
@@ -38,8 +40,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         /// <summary>
         /// 构造瞬时位移请求；途中穿墙与终点修正独立配置。
         /// </summary>
-        public BlinkArgs(float distance, int directionMode = 0, int priority = 15,
-            bool applyToCaster = true, bool passThroughWalls = false, bool projectToNearestFree = false)
+        public BlinkArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0d, false, "distance", "dist")] float distance,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, false, "direction_mode", "directionmode", "dir_mode")] int directionMode = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 15d, false, "priority")] int priority = 15,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 1d, false, "apply_to_caster", "applytocaster")] bool applyToCaster = true,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "pass_through_walls", "passthroughwalls", "pass_walls", "passwalls")] bool passThroughWalls = false,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "project_to_nearest_free")] bool projectToNearestFree = false)
         {
             Distance = distance;
             DirectionMode = directionMode;

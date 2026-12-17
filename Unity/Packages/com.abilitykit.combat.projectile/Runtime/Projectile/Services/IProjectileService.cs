@@ -1,11 +1,41 @@
 using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.Services;
+using AbilityKit.Core.Mathematics;
 
 namespace AbilityKit.Combat.Projectile
 {
+    /// <summary>
+    /// 可选的区域生成预检端口，供调用方在创建业务状态前检查绑定的碰撞世界。
+    /// </summary>
+    public interface IAreaSpawnPreflight
+    {
+        /// <summary>
+        /// 检查指定形状和扫掠组合能否由服务生成，不创建区域、不分配标识或产生通知。
+        /// 返回假时提供拒绝原因；返回真仅代表碰撞能力符合要求。
+        /// </summary>
+        bool TryValidateAreaSpawn(OverlapShapeKind shapeKind, bool boundarySweep, out string rejection);
+    }
+
+    /// <summary>
+    /// 可选的扩展装配预检端口，不分配区域标识或产生通知。
+    /// </summary>
+    public interface IAreaSweepSpawnPreflight
+    {
+        /// <summary>
+        /// 检查实际世界是否能解析配置及查询形状。
+        /// </summary>
+        bool TryValidateAreaSweep(AreaSweepDefinition definition, in OverlapShapeQuery shape, out string rejection);
+    }
+
+    /// <summary>
+    /// 提供弹体在出程终点暂停时产生的到达通知；到达不等同于退出。
+    /// </summary>
     public interface IProjectileArrivalEventSource
     {
+        /// <summary>
+        /// 将待处理的到达通知追加到结果列表并清空源队列；传入空引用时不消费。
+        /// </summary>
         void DrainArrivalEvents(List<ProjectileArrivalEvent> results);
     }
 
@@ -22,7 +52,7 @@ namespace AbilityKit.Combat.Projectile
     public interface IProjectileGameplay : IService
     {
         /// <summary>
-        /// 当前仍由物理世界持有的弹体数量。
+        /// 当前仍由投射物世界持有的活动弹体数量，包含暂停中的弹体。
         /// </summary>
         int ActiveCount { get; }
 
@@ -52,7 +82,7 @@ namespace AbilityKit.Combat.Projectile
         bool TrySetPosition(ProjectileId id, in AbilityKit.Core.Mathematics.Vec3 position);
 
         /// <summary>
-        /// 解除弹体暂停，由下一个正常步进继续模拟。
+        /// 解除弹体暂停，由下一个正常步进继续模拟；不存在或已记录出程到达帧时返回假。
         /// </summary>
         bool ResumeSimulation(ProjectileId id);
 
@@ -79,6 +109,7 @@ namespace AbilityKit.Combat.Projectile
         /// <summary>
         /// 创建区域并排入出生通知；空间检测由正常步进执行。
         /// </summary>
+        /// <exception cref="System.InvalidOperationException">绑定的碰撞世界不支持所需的形状查询或跨帧扫掠。</exception>
         AreaId SpawnArea(in AreaSpawnParams p, int frame);
 
         /// <summary>
@@ -196,11 +227,18 @@ namespace AbilityKit.Combat.Projectile
     }
 
     /// <summary>
-    /// Inspects live areas and removes failed spawns without emitting gameplay events.
+    /// 提供区域恢复所需的存活检查与失败生成的静默补偿，不代替玩法移除入口。
     /// </summary>
     public interface IAreaRollbackService : IService
     {
+        /// <summary>
+        /// 查询指定区域是否仍在活动列表中；已消费进入资格的区域仍可能存在。
+        /// </summary>
         bool IsAreaActive(AreaId id);
+
+        /// <summary>
+        /// 静默撤销仍存在的区域及其尚未消费的出生通知；不产生到期通知，找不到时返回假。
+        /// </summary>
         bool CancelArea(AreaId id);
     }
 }

@@ -24,9 +24,9 @@ namespace AbilityKit.Ability.Editor.Tests
         }
 
         [Test]
-        public void GoldenExamples_ValidateCleanAgainstMobaCatalogs()
+        public void GoldenExamples_ValidateWithoutGameplayExtension()
         {
-            var context = CreateMobaContext();
+            var context = CreateSampleContext();
             var modules = TriggerAuthoringGoldenExamples.BuildAll();
 
             Assert.That(modules.Count, Is.EqualTo(3));
@@ -43,7 +43,7 @@ namespace AbilityKit.Ability.Editor.Tests
         [Test]
         public void GoldenExamples_RuntimeExportSucceeds()
         {
-            var context = CreateMobaContext();
+            var context = CreateSampleContext();
             var modules = TriggerAuthoringGoldenExamples.BuildAll();
 
             foreach (var module in modules)
@@ -68,7 +68,6 @@ namespace AbilityKit.Ability.Editor.Tests
             eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
             blackboardCatalog.Keys = TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys();
             project.SetCatalogs(eventCatalog, blackboardCatalog, templateCatalog);
-            project.SetExtensionIds(new[] { "abilitykit.demo.moba" });
             _tracked.Add(project);
             _tracked.Add(eventCatalog);
             _tracked.Add(blackboardCatalog);
@@ -138,11 +137,11 @@ namespace AbilityKit.Ability.Editor.Tests
             Assert.That(missingRefs.Count, Is.EqualTo(0));
         }
 
-        private static TriggerAuthoringValidationContext CreateMobaContext()
+        private static TriggerAuthoringValidationContext CreateSampleContext()
         {
             return new TriggerAuthoringValidationContext
             {
-                Types = TriggerTypeDescriptorCatalog.CreateProjectDefaults(),
+                Types = TriggerTypeDescriptorCatalog.CreateForProject(null),
                 Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents()),
                 GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
                     TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())

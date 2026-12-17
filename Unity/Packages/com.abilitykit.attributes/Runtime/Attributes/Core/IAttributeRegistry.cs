@@ -15,7 +15,9 @@ namespace AbilityKit.Attributes.Core
     /// </summary>
     public interface IAttributeRegistry
     {
-        /// <summary>注册表是否已冻结</summary>
+        /// <summary>
+        /// 注册表是否已冻结
+        /// </summary>
         bool IsFrozen { get; }
 
         /// <summary>

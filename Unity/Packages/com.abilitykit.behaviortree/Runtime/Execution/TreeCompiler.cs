@@ -8,17 +8,34 @@ using ValueType = AbilityKit.BehaviorTree.Definition.ValueType;
 
 namespace AbilityKit.BehaviorTree.Execution
 {
-    /// <summary>按 treeId 解析行为树定义。</summary>
+    /// <summary>
+    /// 按树标识解析子树引用所需的定义，由宿主提供树定义来源。
+    /// </summary>
     public interface TreeDefinitionResolver
     {
+        /// <summary>
+        /// 尝试按标识解析树定义；无法解析时返回 <see langword="false"/>。
+        /// </summary>
         bool TryResolve(string treeId, out TreeDefinition definition);
     }
 
+    /// <summary>
+    /// 标识一次子树引用展开后生成的实例。同一个被引用定义可出现多个实例。
+    /// </summary>
     public sealed class SubtreeInstance
     {
+        /// <summary>
+        /// 子树内联根节点在最终运行定义中的标识。
+        /// </summary>
         public string InlinedRootNodeId { get; }
+        /// <summary>
+        /// 此实例引用的源树定义标识。
+        /// </summary>
         public string ReferencedTreeId { get; }
 
+        /// <summary>
+        /// 将展开后的根节点标识与其被引用树的标识关联起来。
+        /// </summary>
         public SubtreeInstance(string inlinedRootNodeId, string referencedTreeId)
         {
             InlinedRootNodeId = inlinedRootNodeId;
@@ -26,13 +43,31 @@ namespace AbilityKit.BehaviorTree.Execution
         }
     }
 
+    /// <summary>
+    /// 封装子树展开得到的运行定义、节点来源映射和引用实例列表。
+    /// </summary>
     public sealed class ExpansionResult
     {
+        /// <summary>
+        /// 将可达子树引用内联并处理黑板作用域后的树定义。
+        /// </summary>
         public TreeDefinition Definition { get; }
+        /// <summary>
+        /// 按展开后的节点标识查询节点所属源树的标识。
+        /// </summary>
         public IReadOnlyDictionary<string, string> NodeSourceTree { get; }
+        /// <summary>
+        /// 按展开后的节点标识查询该节点在源树中的原始标识。
+        /// </summary>
         public IReadOnlyDictionary<string, string> NodeSourceNode { get; }
+        /// <summary>
+        /// 此次展开生成的子树实例记录，包含嵌套引用。
+        /// </summary>
         public IReadOnlyList<SubtreeInstance> SubtreeInstances { get; }
 
+        /// <summary>
+        /// 组合展开结果与来源数据；直接保存传入的定义和集合，不创建副本。
+        /// </summary>
         public ExpansionResult(
             TreeDefinition definition,
             Dictionary<string, string> nodeSourceTree,
@@ -46,11 +81,23 @@ namespace AbilityKit.BehaviorTree.Execution
         }
     }
 
+    /// <summary>
+    /// 表示某个子树引用展开失败，包含引用节点位置及内部错误。
+    /// </summary>
     public sealed class SubtreeExpansionException : InvalidOperationException
     {
+        /// <summary>
+        /// 声明失败引用节点的源树标识。
+        /// </summary>
         public string SourceTreeId { get; }
+        /// <summary>
+        /// 失败引用节点在源树中的原始标识。
+        /// </summary>
         public string ReferenceNodeId { get; }
 
+        /// <summary>
+        /// 用声明引用的树及节点标识包装展开失败，并保留内部异常。
+        /// </summary>
         public SubtreeExpansionException(string sourceTreeId, string referenceNodeId, Exception inner)
             : base($"行为树 '{sourceTreeId}' 的子树节点 '{referenceNodeId}' 展开失败：{inner.Message}", inner)
         {
@@ -59,16 +106,23 @@ namespace AbilityKit.BehaviorTree.Execution
         }
     }
 
-    /// <summary>把子树引用递归展开为单棵运行时树，并处理实例级黑板作用域。</summary>
+    /// <summary>
+    /// 递归内联子树引用，为各引用实例分配节点标识并处理黑板键作用域。
+    /// </summary>
     public static class TreeCompiler
     {
-        /// <summary>兼容旧调用；仅支持共享黑板、不需要键重写的子树。</summary>
+        /// <summary>
+        /// 兼容旧调用，只适用于共享黑板且不需要绑定配置或改写键引用的定义。
+        /// </summary>
         public static ExpansionResult ExpandReferences(
             TreeDefinition definition,
             TreeDefinitionResolver resolver)
             => ExpandReferencesCore(definition, resolver, null);
 
-        /// <summary>展开子树，并依据节点属性 Schema 安全重写黑板键引用。</summary>
+        /// <summary>
+        /// 递归展开子树引用，并通过节点注册信息只改写声明为黑板引用的属性。
+        /// 黑板绑定与局部键在展开时映射到同一个运行时黑板。
+        /// </summary>
         public static ExpansionResult ExpandReferences(
             TreeDefinition definition,
             TreeDefinitionResolver resolver,

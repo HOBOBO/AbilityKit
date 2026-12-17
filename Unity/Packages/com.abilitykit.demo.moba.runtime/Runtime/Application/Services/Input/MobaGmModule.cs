@@ -22,6 +22,10 @@ namespace AbilityKit.Demo.Moba.Services
         /// </summary>
         public const string Lifecycle = "moba.gm.lifecycle";
         /// <summary>
+        /// 允许在训练用结算时间线上换英雄，不授权预测创建或其它生命周期命令。
+        /// </summary>
+        public const string SettledHeroReplacement = "moba.gm.settled-hero-replacement";
+        /// <summary>
         /// 清除当前存活英雄的技能自身冷却，不包含共享、全局冷却和充能。
         /// </summary>
         public const string Cooldowns = "moba.gm.cooldowns";

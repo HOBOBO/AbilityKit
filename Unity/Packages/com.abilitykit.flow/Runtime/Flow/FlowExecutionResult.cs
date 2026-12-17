@@ -7,6 +7,9 @@ namespace AbilityKit.Ability.Flow
     /// </summary>
     public readonly struct FlowExecutionResult
     {
+        /// <summary>
+        /// 保存执行状态、已推进步数与可选捕获异常，不触发执行或清理。
+        /// </summary>
         public FlowExecutionResult(FlowStatus status, int steps, Exception? exception)
         {
             Status = status;

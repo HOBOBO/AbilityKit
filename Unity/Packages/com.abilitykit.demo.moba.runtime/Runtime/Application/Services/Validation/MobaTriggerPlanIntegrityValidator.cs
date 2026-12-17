@@ -92,7 +92,7 @@ namespace AbilityKit.Demo.Moba.Services
 
             ValidateScopeAndEvent(record, eventRegistry, path, businessId, report);
             var argsType = ResolveEventArgsType(record, eventRegistry);
-            ValidatePlan(database, record.Plan, argsType, payloadRegistry, path + ".plan", businessId, report);
+            ValidatePlan(database, record, argsType, payloadRegistry, path + ".plan", businessId, report);
         }
 
         private static void ValidateScopeAndEvent(TriggerPlanJsonDatabase.Record record, MobaEventSubscriptionRegistry eventRegistry, string path, string businessId, MobaRuntimeValidationReport report)
@@ -144,17 +144,18 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static void ValidatePlan(
             TriggerPlanJsonDatabase database,
-            TriggerPlan<object> plan,
+            TriggerPlanJsonDatabase.Record record,
             Type argsType,
             IPayloadAccessorRegistry payloadRegistry,
             string path,
             string businessId,
             MobaRuntimeValidationReport report)
         {
+            var plan = record.Plan;
             ValidateNumericRef(plan.PredicateArg0, argsType, payloadRegistry, path + ".predicate.arg0", businessId, report);
             ValidateNumericRef(plan.PredicateArg1, argsType, payloadRegistry, path + ".predicate.arg1", businessId, report);
             ValidatePredicateExpr(plan.PredicateExpr, argsType, payloadRegistry, path + ".predicateExpr", businessId, report);
-            ValidateActions(database, plan.Actions, argsType, payloadRegistry, path + ".actions", businessId, report);
+            ValidateActions(database, record, argsType, payloadRegistry, path, businessId, report);
         }
 
         private static void ValidatePredicateExpr(
@@ -178,23 +179,21 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static void ValidateActions(
             TriggerPlanJsonDatabase database,
-            ActionCallPlan[] actions,
+            TriggerPlanJsonDatabase.Record record,
             Type argsType,
             IPayloadAccessorRegistry payloadRegistry,
             string path,
             string businessId,
             MobaRuntimeValidationReport report)
         {
-            if (actions == null || actions.Length == 0)
+            if (record.ExecutionRoot == null && (record.Plan.Actions == null || record.Plan.Actions.Length == 0))
             {
-                report.Warning(SourceName, path, "trigger plan has no direct actions; this is valid only when ExecutionRoot supplies executable behavior.", businessId, code: "moba.trigger.plan.no_actions", category: MobaRuntimeValidationCategory.Config);
+                report.Warning(SourceName, path + ".actions", "trigger plan has no direct actions; this is valid only when ExecutionRoot supplies executable behavior.", businessId, code: "moba.trigger.plan.no_actions", category: MobaRuntimeValidationCategory.Config);
                 return;
             }
 
-            for (int i = 0; i < actions.Length; i++)
+            foreach (var (action, actionPath) in MobaEffectiveTriggerActions.Enumerate(record, path))
             {
-                var action = actions[i];
-                var actionPath = $"{path}[{i}]";
                 if (action.Id.Value == 0)
                 {
                     report.Error(SourceName, actionPath + ".id", "action id must be non-zero.", businessId, code: "moba.trigger.plan.action_id_missing", category: MobaRuntimeValidationCategory.Config);

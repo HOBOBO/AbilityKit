@@ -9,6 +9,9 @@ namespace AbilityKit.Dataflow
     /// </summary>
     public class DataflowContext : IDataflowContext
     {
+        /// <summary>
+        /// 以槽位名称和 CLR 值类型作为字典键；名称使用序号比较，不以槽位对象的引用区分。
+        /// </summary>
         private readonly struct SlotKey : IEquatable<SlotKey>
         {
             public SlotKey(string name, Type valueType)
@@ -55,29 +58,39 @@ namespace AbilityKit.Dataflow
         /// </summary>
         private bool _isAborted;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 返回当前请求源对象；未设置或重置后为空引用。
+        /// </summary>
         public object Source => _source;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 获取或设置中断标志；管线在处理器执行边界检查该标志。
+        /// </summary>
         public bool IsAborted
         {
             get => _isAborted;
             set => _isAborted = value;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 保存源对象的引用，允许传入空引用。
+        /// </summary>
         public void SetSource(object source)
         {
             _source = source;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 设置中断标志，不会强制打断正在运行的处理器。
+        /// </summary>
         public void Abort()
         {
             _isAborted = true;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 读取槽位，未写入时使用该槽位的默认规则；已写入空值不触发回退。
+        /// </summary>
         public T GetData<T>(DataflowSlot<T> slot)
         {
             if (slot == null)
@@ -92,7 +105,9 @@ namespace AbilityKit.Dataflow
             return slot.GetDefault();
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 读取槽位，未写入时返回本次提供的回退值，不调用槽位默认工厂。
+        /// </summary>
         public T GetData<T>(DataflowSlot<T> slot, T defaultValue)
         {
             if (slot == null)
@@ -107,7 +122,9 @@ namespace AbilityKit.Dataflow
             return defaultValue;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 按名称和类型写入或覆盖槽位；显式写入的空值仍视为已写入。
+        /// </summary>
         public void SetData<T>(DataflowSlot<T> slot, T value)
         {
             if (slot == null)
@@ -117,7 +134,9 @@ namespace AbilityKit.Dataflow
             _data[GetKey(slot)] = value;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 仅尝试读取已写入的槽位，不回退到槽位默认值；存储的空值也算命中。
+        /// </summary>
         public bool TryGetData<T>(DataflowSlot<T> slot, out T value)
         {
             if (slot == null)
@@ -134,7 +153,9 @@ namespace AbilityKit.Dataflow
             return false;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 检查名称和类型对应的槽位是否已写入；空槽位参数返回假。
+        /// </summary>
         public bool ContainsData<T>(DataflowSlot<T> slot)
         {
             if (slot == null)
@@ -144,14 +165,16 @@ namespace AbilityKit.Dataflow
             return _data.ContainsKey(GetKey(slot));
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 调用重置入口，默认清空所有槽位、源对象和中断标志。
+        /// </summary>
         public void Clear()
         {
             Reset();
         }
 
         /// <summary>
-        /// 重置上下文状态（用于对象池回收）
+        /// 清空槽位和源对象，并恢复未中断状态，供上下文复用。
         /// </summary>
         public virtual void Reset()
         {

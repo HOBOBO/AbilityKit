@@ -11,16 +11,26 @@ using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Execution
 {
     /// <summary>
-    /// 行为树运行时：扁平化前序索引 + 运行+ 条件重评估（语义移植BTCore 已验证模型）    /// 全量确定性改造——节点随机流由种子派生并纳入快照，时钟由宿主tick 注入    /// 生命周期：Create（校实例Init> Enable -> Update* -> Restart / Dispose    /// </summary>
+    /// 管理单棵行为树的节点实例、执行栈与条件重评估。
+    /// 创建时校验定义并初始化节点；启用后由宿主传入帧号和定点时间推进。
+    /// 节点随机流由树种子和节点标识派生，并随运行时快照保存。
+    /// </summary>
     public sealed class TreeRuntime : TreeDebugView, TreeDebugDeltaView, IDisposable
     {
+        /// <summary>
+        /// 已完成条件的重评估记录，保存基线状态、中止范围和可选的黑板依赖版本。
+        /// </summary>
         private sealed class ConditionalReevaluate
         {
             public int Index;
             public NodeState State;
-            /// <summary>记录挂靠的中止组合节点（AbortType != None�?/summary>
+            /// <summary>
+            /// 处理此条件中止的组合节点扁平索引；未挂靠时为 -1。
+            /// </summary>
             public int CompositeIndex;
-            /// <summary>条件在中止组合节点下所属分支的相对子序号（LowerPriority 低优先级判定用）</summary>
+            /// <summary>
+            /// 条件在挂靠组合节点下所属分支的相对子序号，用于比较执行分支的优先级。
+            /// </summary>
             public int BranchIndex;
             public readonly string[]? Dependencies;
             public readonly ulong[]? DependencyVersions;
@@ -81,24 +91,36 @@ namespace AbilityKit.BehaviorTree.Execution
         private readonly TreeTopology _topology;
         private readonly List<LifecycleExceptionRecord> _lifecycleExceptions = new();
 
-        // 定义序节点实例与随机流（id 键控；扁平序Enable 时建立）
+        /*
+         * 节点实例和随机流以运行时节点标识存取；构造时再按拓扑绑定执行顺序。
+         */
         private readonly Dictionary<string, NodeBase> _nodesById = new(StringComparer.Ordinal);
         private readonly Dictionary<string, DeterministicRandom> _randomsById = new(StringComparer.Ordinal);
 
-        // 扁平化结构（Enable 时构建，Restart 不重建）
+        /*
+         * 前序索引及父子关系在实例构造时绑定；重新启用或重启不重建拓扑。
+         */
         private NodeBase[] _flatNodes = Array.Empty<NodeBase>();
         private NodeDefinition[] _flatDefinitions = Array.Empty<NodeDefinition>();
         private int[] _parentIndex = Array.Empty<int>();
-        private int[][] _childrenIndex = Array.Empty<int[]>();       // Leaves have no children.
+        /*
+         * 叶节点的子节点索引列表为空。
+         */
+        private int[][] _childrenIndex = Array.Empty<int[]>();
         private int[] _relativeChildIndex = Array.Empty<int>();
         private int[] _parentCompositeIndex = Array.Empty<int>();
-        private int[][] _childConditionalIndex = Array.Empty<int[]>(); // 组合节点有效
+        /*
+         * 仅组合节点记录直接条件子节点的索引。
+         */
+        private int[][] _childConditionalIndex = Array.Empty<int[]>();
         private readonly TreeDebugProjection _debugProjection = new TreeDebugProjection();
 
         private readonly List<ConditionalReevaluate> _conditionalReevaluates = new();
         private readonly Dictionary<int, ConditionalReevaluate> _index2ConditionalReevaluate = new();
 
-        // 运行栈列表；每栈为自底向顶的扁平索引序列
+        /*
+         * 每条运行栈用自底向顶的扁平索引表示执行路径；并行分支可拥有独立运行栈。
+         */
         private readonly List<List<int>> _runStacks = new();
 
         private bool _enabled;
@@ -121,28 +143,64 @@ namespace AbilityKit.BehaviorTree.Execution
 
 
 
-        /// <summary>当前运行定义的只读语义副本；修改返回对象不会影响运行中的实例</summary>
+        /// <summary>
+        /// 获取当前运行定义的深副本；修改返回对象不会影响当前树实例。
+        /// </summary>
         public TreeDefinition Definition => _definition.DeepClone();
+        /// <summary>
+        /// 获取节点读写的当前实例黑板；返回的是运行中的对象，而非快照。
+        /// </summary>
         public AbilityKit.BehaviorTree.Blackboard.Blackboard Blackboard => _context.Blackboard;
+        /// <summary>
+        /// 树是否已启用。未启用时调用推进方法不会执行节点。
+        /// </summary>
         public bool IsEnabled => _enabled;
+        /// <summary>
+        /// 树整体的执行状态，可用于区分根节点完成和运行时故障。
+        /// </summary>
         public NodeState TreeState => _treeState;
+        /// <summary>
+        /// 当前根节点自身的执行状态；没有根节点时返回未激活。
+        /// </summary>
         public NodeState RootNodeState => _flatNodes.Length > 0 ? _flatNodes[0].State : NodeState.Inactive;
-        /// <summary>树是否因生命周期回调异常而停止。</summary>
+        /// <summary>
+        /// 树是否因运行异常进入故障状态，而不是正常执行失败。
+        /// </summary>
         public bool IsFaulted => _treeState == NodeState.Faulted;
-        /// <summary>最近一次令树进入 Faulted 状态的原始异常；重新 Enable 时清空。</summary>
+        /// <summary>
+        /// 最近一次使树进入故障状态的原始异常；再次启用时清除。
+        /// </summary>
         public Exception? LastFaultException => _lastFaultException;
+        /// <summary>
+        /// 已实例化并绑定到执行拓扑的节点数。
+        /// </summary>
         public int NodeCount => _flatNodes.Length;
+        /// <summary>
+        /// 当前运行定义的前序拓扑；从中取得的节点定义应视为只读。
+        /// </summary>
         public TreeTopology Topology => _topology;
+        /// <summary>
+        /// 当前实例记录的生命周期回调异常列表；后续发生的异常会追加到此视图。
+        /// </summary>
         public IReadOnlyList<LifecycleExceptionRecord> LifecycleExceptions => _lifecycleExceptions;
+        /// <summary>
+        /// 最后记录的一次生命周期回调异常；没有记录时为空。
+        /// </summary>
         public LifecycleExceptionRecord? LastLifecycleException =>
             _lifecycleExceptions.Count == 0 ? null : _lifecycleExceptions[_lifecycleExceptions.Count - 1];
-        /// <summary>子树展开后的节点来源树（nodeId -> treeId）；未用子树引用时为 null</summary>
+        /// <summary>
+        /// 子树展开后的节点标识到源树标识的映射；未从展开结果创建时为空。
+        /// </summary>
         public IReadOnlyDictionary<string, string>? NodeSourceTree => _nodeSourceTree;
 
-        /// <summary>子树展开后的节点来源 id（运nodeId -> authoring nodeId�?/summary>
+        /// <summary>
+        /// 子树展开后的节点标识到源定义原始节点标识的映射；未从展开结果创建时为空。
+        /// </summary>
         public IReadOnlyDictionary<string, string>? NodeSourceNode => _nodeSourceNode;
 
-        /// <summary>子树实例（内联根 -> 被引treeId�?/summary>
+        /// <summary>
+        /// 子树展开产生的实例记录，关联内联根标识与被引用树标识。
+        /// </summary>
         public IReadOnlyList<SubtreeInstance> SubtreeInstances => _subtreeInstances;
 
         private TreeRuntime(TreeDefinition definition, NodeRegistry registry, ServiceResolver services, TreeRunOptions? options)
@@ -201,6 +259,10 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
+        /// <summary>
+        /// 校验并实例化树，初始化节点及其随机流，但不启动根节点。
+        /// 提供子树解析器时先展开引用，再使用展开后的定义创建实例。
+        /// </summary>
         public static TreeRuntime Create(
             TreeDefinition definition,
             NodeRegistry registry,
@@ -216,7 +278,9 @@ namespace AbilityKit.BehaviorTree.Execution
             return new TreeRuntime(definition, registry, services, options);
         }
 
-        /// <summary>从已经完成子树展开的构建结果创建运行时，避免重复编译并保留节点来源信息。</summary>
+        /// <summary>
+        /// 从已有展开结果创建尚未启用的实例，保留来源映射而不重复展开引用。
+        /// </summary>
         public static TreeRuntime Create(
             ExpansionResult expansion,
             NodeRegistry registry,
@@ -234,6 +298,10 @@ namespace AbilityKit.BehaviorTree.Execution
             return runtime;
         }
 
+        /// <summary>
+        /// 以释放原因为仍在运行的节点执行停止回调，并解除调试注册。
+        /// 可重复调用；即使停止异常需要向外抛出，实例也会标记为已释放。
+        /// </summary>
         public void Dispose()
         {
             if (_disposed) return;
@@ -264,10 +332,11 @@ namespace AbilityKit.BehaviorTree.Execution
             return unchecked(treeSeed ^ (hash * 0x9E3779B97F4A7C15UL));
         }
 
-        // ------------------------------------------------------------------
-        // 启用与推        // ------------------------------------------------------------------
 
-        /// <summary>构建执行拓扑并启动根节点。可重复调用（先重置全部运行态）</summary>
+        /// <summary>
+        /// 使用宿主提供的初始帧号和时间重置执行状态并启动根节点。
+        /// 若已启用，先禁用旧执行路径；此操作不重新创建拓扑、黑板或随机流。
+        /// </summary>
         public void Enable(int frame = 0, Fixed64? time = null)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(TreeRuntime));
@@ -297,7 +366,10 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
-        /// <summary>终止当前执行路径；所有运行节点按叶到根收到一OnStop</summary>
+        /// <summary>
+        /// 禁用树，按各栈自顶向下停止仍在栈中的节点并清空执行路径。
+        /// 跨栈重复出现的节点只接收一次停止回调；未启用时无操作。
+        /// </summary>
         public void Disable()
             => DisableCore(NodeStopReason.Disabled);
 
@@ -392,7 +464,9 @@ namespace AbilityKit.BehaviorTree.Execution
             }
             catch (Exception)
             {
-                // The triggering exception remains authoritative; stop failures are recorded separately.
+                /*
+                 * 停止失败会单独记录，不能覆盖最初触发树故障的异常。
+                 */
             }
 
             _enabled = false;
@@ -446,7 +520,10 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
-        /// <summary>推进一tick。frame/time 由宿主注入，节点内禁止其他时间源</summary>
+        /// <summary>
+        /// 用宿主传入的帧号和定点时间推进一次树，先重评估条件，再推进运行栈。
+        /// 树未启用时不执行任何节点。
+        /// </summary>
         public void Update(int frame, Fixed64 time)
         {
             if (!_enabled) return;
@@ -465,8 +542,10 @@ namespace AbilityKit.BehaviorTree.Execution
                     _preIndex = -1;
                     _preState = NodeState.Inactive;
 
-                    // A Running result stops additional same-frame advancement.
-                    // Parallel branch stacks can be removed while this loop runs.
+                    /*
+                     * 节点返回运行中时，此栈不在同一帧继续向前推进。
+                     * 处理过程中并行分支栈可能被移除，因此循环需要重新检查栈索引。
+                     */
                     while (_preState != NodeState.Running && i < _runStacks.Count && stack.Count > 0)
                     {
                         if (TryPreemptDecorators(i)) break;
@@ -490,7 +569,10 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
-        /// <summary>根节点完成后重新进入（响应式决策循环）。未启用时无操作</summary>
+        /// <summary>
+        /// 停止当前运行路径并重新进入根节点，不重建实例、黑板或随机流。
+        /// 可在根节点完成后开始新一轮执行；树未启用时无操作。
+        /// </summary>
         public void Restart()
         {
             if (!_enabled) return;
@@ -523,12 +605,12 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
+        /// <summary>
+        /// 尝试将运行时节点标识转换为前序扁平索引；找不到时返回失败。
+        /// </summary>
         public bool TryGetNodeIndex(string nodeId, out int flatIndex)
             => _topology.TryGetNodeIndex(nodeId, out flatIndex);
 
-        // ------------------------------------------------------------------
-        // 核心执行（语义移植自 BTCore：运行栈 + 条件重评估）
-        // ------------------------------------------------------------------
 
         private void PushNode(int index, int stackIndex)
         {
@@ -593,7 +675,9 @@ namespace AbilityKit.BehaviorTree.Execution
         {
             var node = (ParentNodeBase)_flatNodes[index];
 
-            // Running parallel nodes do not advance twice in the same tick.
+            /*
+             * 并行节点仍在运行时，不在同一帧重复推进它的子节点。
+             */
             if (node.CanRunParallel() && node.OverrideState(NodeState.Running) == NodeState.Running)
             {
                 return preState;
@@ -611,7 +695,9 @@ namespace AbilityKit.BehaviorTree.Execution
                     node.OnChildStart();
                 }
 
-                // 可重复执行的装饰节点（Repeater/UntilSuccess 等）防同帧死循环
+                /*
+                 * 重复执行型装饰节点可能选择同一个子节点；将重复执行留到下一帧以避免同帧循环。
+                 */
                 var curIndex = childIndex;
                 if (curIndex == preIndex)
                 {
@@ -619,7 +705,9 @@ namespace AbilityKit.BehaviorTree.Execution
                     break;
                 }
 
-                // Entry gates such as cooldown can complete before starting a child.
+                /*
+                 * 冷却等入口门控可以在启动子节点前直接给出本次结果。
+                 */
                 if (node is DecoratorNode gate && gate.TryTickOverride(_context, out var overridden))
                 {
                     preState = PopNode(index, stackIndex, overridden);
@@ -630,7 +718,9 @@ namespace AbilityKit.BehaviorTree.Execution
                 childState = preState = RunNode(_childrenIndex[index][childIndex], stackIndex, preState);
             }
 
-            // A completed child can make CanExecute false; return the last child state.
+            /*
+             * 子节点完成后，父节点可能不再允许派发子节点；此时返回最后一个子节点的结果。
+             */
             return preState;
         }
 
@@ -657,7 +747,9 @@ namespace AbilityKit.BehaviorTree.Execution
             var parentIndex = _parentIndex[index];
             if (parentIndex != -1)
             {
-                // Completed condition nodes attach to the nearest aborting composite for reevaluation.
+                /*
+                 * 已完成的条件挂到最近允许中止的组合祖先，由后续推进重新评估。
+                 */
                 if (node is ConditionNodeBase)
                 {
                     var abortComposite = FindAbortComposite(index, out var branchIndex);
@@ -698,11 +790,15 @@ namespace AbilityKit.BehaviorTree.Execution
 
             if (node is CompositeNode)
             {
-                // 组合节点出栈（完成）：其子树的条件重评估记录随之失效
+                /*
+                 * 组合节点出栈后不再处理所属子树的条件中止，移除相应的重评估记录。
+                 */
                 RemoveChildConditionalReevaluate(index);
             }
 
-            // Parallel branch exit cascades to descendant branch stacks.
+            /*
+             * 并行节点退出时，需要连带停止其后代分支的执行栈。
+             */
             if (popChildren)
             {
                 for (var i = _runStacks.Count - 1; i > stackIndex; i--)
@@ -762,25 +858,33 @@ namespace AbilityKit.BehaviorTree.Execution
                     AbortType.Both => true,
                     _ => false,
                 };
-                record.State = curState;   // LowerPriority 翻假只更新基线、不中断
+                /*
+                 * 低优先级模式下，条件由成功变为非成功只更新基线，不触发中止。
+                 */
+                record.State = curState;
 
                 if (!shouldAbort) continue;
 
                 var runningBranch = FindRunningBranchUnder(record.CompositeIndex);
                 if (runningBranch == -1) continue;
-                // LowerPriority aborts only lower-priority running branches.
-                // Self/Both abort the currently running descendant branch.
+                /*
+                 * 低优先级模式只中止顺序上排在该条件所属分支之后的运行分支。
+                 * 自身或两者模式在此处不做分支优先级比较。
+                 */
                 if (composite.AbortType == AbortType.LowerPriority && runningBranch <= record.BranchIndex) continue;
 
-                // Abort the running sibling branch and rewind the composite to the condition branch.
+                /*
+                 * 清除当前运行分支，由组合节点将执行游标调整到该条件所属分支。
+                 */
                 AbortRunningBranch(record.CompositeIndex);
                 composite.OnConditionalAbort(record.BranchIndex);
             }
         }
 
         /// <summary>
-        /// 从条件节点沿"最近组合祖链向上，找到第一AbortType != None 的组合节点；
-        /// 返回其扁平索引，并给出条件在该组合下所属分支的相对子序�?       /// </summary>
+        /// 沿最近的组合祖先链查找首个启用条件中止的组合节点。
+        /// 同时返回条件所属直接分支的相对子序号；没有匹配时返回 -1。
+        /// </summary>
         private int FindAbortComposite(int conditionIndex, out int branchIndex)
         {
             var composite = _parentCompositeIndex[conditionIndex];
@@ -799,7 +903,9 @@ namespace AbilityKit.BehaviorTree.Execution
             return -1;
         }
 
-        /// <summary>找到当前正在该组合节点下执行的分支（相对子序号）；无-1</summary>
+        /// <summary>
+        /// 查找当前执行路径在该组合节点下对应的分支相对子序号；没有匹配时返回 -1。
+        /// </summary>
         private int FindRunningBranchUnder(int compositeIndex)
         {
             for (var j = _runStacks.Count - 1; j >= 0; j--)
@@ -813,7 +919,9 @@ namespace AbilityKit.BehaviorTree.Execution
             return -1;
         }
 
-        /// <summary>把该组合节点之上的运行分支自顶向下弹出（Stop 沿途），组合节点保留在栈上</summary>
+        /// <summary>
+        /// 自栈顶逐个停止并弹出该组合节点上方的运行分支节点，保留组合节点本身。
+        /// </summary>
         private void AbortRunningBranch(int compositeIndex)
         {
             if (_flatNodes[compositeIndex] is CompositeNode composite && composite.CanRunParallel())
@@ -858,7 +966,9 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
-        /// <summary>装饰器抢占：自栈顶向下找到第一个触TryTickOverride 的装饰器并中止其子树</summary>
+        /// <summary>
+        /// 从栈顶向下查找首个产生覆盖结果的装饰器，并抢占其正在运行的子树。
+        /// </summary>
         private bool TryPreemptDecorators(int stackIndex)
         {
             var stack = _runStacks[stackIndex];
@@ -918,9 +1028,11 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
-        // ------------------------------------------------------------------
-        // 快照与回        // ------------------------------------------------------------------
 
+        /// <summary>
+        /// 捕获已启用树的节点状态、随机流、运行栈、条件记录和黑板值。
+        /// 快照不保存宿主帧号与时间；未启用时抛出 <see cref="InvalidOperationException"/>。
+        /// </summary>
         public TreeRuntimeSnapshot CaptureState()
         {
             if (!_enabled)
@@ -984,6 +1096,10 @@ namespace AbilityKit.BehaviorTree.Execution
             ValidateRestoreSnapshot(RuntimeSnapshotMigrationRegistry.Global.MigrateToCurrent(snapshot));
         }
 
+        /// <summary>
+        /// 将快照迁移至当前版本并验证定义、拓扑和黑板后，恢复已启用实例的运行状态。
+        /// 不调用节点启动或停止回调。应用失败时尝试还原原状态，并保留原始恢复异常。
+        /// </summary>
         public void RestoreState(TreeRuntimeSnapshot snapshot)
         {
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
@@ -1001,7 +1117,12 @@ namespace AbilityKit.BehaviorTree.Execution
             catch
             {
                 try { ApplyValidatedSnapshot(previous); }
-                catch (Exception) { /* Preserve the restore failure; rollback is best effort for faulty custom nodes. */ }
+                catch (Exception)
+                {
+                    /*
+                     * 自定义节点可能再次抛出异常，因此回滚只尽力执行，不能覆盖原始恢复异常。
+                     */
+                }
                 throw;
             }
             MarkRuntimeChanged();
@@ -1148,9 +1269,9 @@ namespace AbilityKit.BehaviorTree.Execution
             }
         }
 
-        // ------------------------------------------------------------------
-        // TreeDebugView（供编辑器拉取运行时调试状态）
-        // ------------------------------------------------------------------
+        /*
+         * 以下显式接口成员供调试观察端读取树实例状态。
+         */
 
         string TreeDebugView.TreeId => _definition.TreeId;
         string TreeDebugView.DisplayName => _options.DebugName ?? _definition.TreeId;
@@ -1160,7 +1281,9 @@ namespace AbilityKit.BehaviorTree.Execution
 
         int TreeDebugView.LastFrame => _lastFrame;
 
-        /// <summary>只读观察用途；观察端不得修改定义（实例节点已按它初始化�?/summary>
+        /// <summary>
+        /// 为观察端提供树定义深副本，避免观察端修改正在执行的配置。
+        /// </summary>
         TreeDefinition TreeDebugView.TreeDefinition => _definition.DeepClone();
 
         IReadOnlyDictionary<string, string>? TreeDebugView.NodeSourceTree => _nodeSourceTree;

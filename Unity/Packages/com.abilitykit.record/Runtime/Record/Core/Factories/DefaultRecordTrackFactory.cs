@@ -2,8 +2,14 @@ using System;
 
 namespace AbilityKit.Core.Recording.Core
 {
+    /// <summary>
+    /// 复用容器中的事件轨道，写入端可按配置补建缺失的默认轨道。
+    /// </summary>
     public sealed class DefaultRecordTrackFactory : IRecordTrackWriterFactory, IRecordTrackReaderFactory
     {
+        /// <summary>
+        /// 返回现有轨道的写入器或为已启用的缺失默认轨道创建写入器；缺少事件集合时一并初始化。
+        /// </summary>
         public bool TryCreateWriter(RecordContainer container, RecordTrackId trackId, RecordProfile profile, out IEventTrackWriter writer)
         {
             writer = null;
@@ -24,6 +30,9 @@ namespace AbilityKit.Core.Recording.Core
             return true;
         }
 
+        /// <summary>
+        /// 仅打开已有轨道的已有事件集合，查不到时返回假，不改变容器。
+        /// </summary>
         public bool TryCreateReader(RecordContainer container, RecordTrackId trackId, out IEventTrackReader reader)
         {
             reader = null;
@@ -39,7 +48,9 @@ namespace AbilityKit.Core.Recording.Core
 
         private static RecordTrack CreateDefaultTrack(RecordTrackId trackId, RecordProfile profile)
         {
-            // By convention we only auto-create the three default tracks.
+            /*
+             * 仅允许按配置自动创建三条约定的默认轨道；自定义轨道应预先加入容器。
+             */
             var inputsId = RecordTrackId.FromName(RecordTrackNames.Inputs);
             var hashId = RecordTrackId.FromName(RecordTrackNames.StateHash);
             var snapsId = RecordTrackId.FromName(RecordTrackNames.Snapshots);

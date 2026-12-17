@@ -9,16 +9,42 @@ using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
     /// <summary>
-    /// 比较黑板值与常量或另一黑板值，比较类型由左key schema 决定    /// </summary>
+    /// 比较黑板值与常量或另一黑板值，由左侧键的声明决定比较类型。
+    /// 布尔与字符串只支持相等或不等，字符串采用序号比较。
+    /// </summary>
     public class BlackboardCompareNode : ConditionNodeBase, ConditionDependencyProvider
     {
+        /// <summary>
+        /// 配置左操作数的黑板键；该键必须已声明，并决定操作数类型。
+        /// </summary>
         public const string LeftKeyProperty = "leftKey";
+        /// <summary>
+        /// 配置比较运算：0 到 5 依次表示等于、不等于、小于、小于等于、大于、大于等于。
+        /// </summary>
         public const string OpProperty = "op";
-        public const string RightKindProperty = "rightKind";   // 0=常量, 1=key
+        /// <summary>
+        /// 配置右操作数来源；1 表示另一黑板键，其他值表示常量。
+        /// </summary>
+        public const string RightKindProperty = "rightKind";
+        /// <summary>
+        /// 配置右操作数的键名；从黑板读取时要求类型与左键相同。
+        /// </summary>
         public const string RightKeyProperty = "rightKey";
+        /// <summary>
+        /// 左键为布尔类型时使用的右侧常量字段，默认值为假。
+        /// </summary>
         public const string RightBoolProperty = "rightBool";
+        /// <summary>
+        /// 左键为六十四位整数时使用的右侧常量字段，默认值为零。
+        /// </summary>
         public const string RightInt64Property = "rightInt64";
+        /// <summary>
+        /// 左键为定点数时使用的定点常量字段；读取时保留原始整数编码用于比较。
+        /// </summary>
         public const string RightFixed64RawProperty = "rightFixed64Raw";
+        /// <summary>
+        /// 左键为字符串时使用的右侧常量字段，默认值为空字符串。
+        /// </summary>
         public const string RightStringProperty = "rightString";
 
         private string _leftKey = "";
@@ -32,8 +58,15 @@ namespace AbilityKit.BehaviorTree.Nodes
         private string _rightString = "";
         private string[] _blackboardDependencies = Array.Empty<string>();
 
+        /// <summary>
+        /// 返回重评估所需的键名；常量比较只登记左键，键间比较同时登记右键。
+        /// </summary>
         public IReadOnlyList<string> BlackboardDependencies => _blackboardDependencies;
 
+        /// <summary>
+        /// 校验键声明、操作数类型和运算符，登记依赖并缓存常量。
+        /// </summary>
+        /// <exception cref="InvalidOperationException">键名、类型或运算符不符合比较规则。</exception>
         public override void OnInit(in NodeInitContext context)
         {
             _leftKey = context.Properties.GetString(LeftKeyProperty, "");
@@ -60,7 +93,9 @@ namespace AbilityKit.BehaviorTree.Nodes
             }
             else
             {
-                // 常量按左 key schema 类型读取对应字段
+                /*
+                 * 仅使用与左键声明类型对应的常量字段，避免各类型之间隐式转换。
+                 */
                 switch (_type)
                 {
                     case AbilityKit.BehaviorTree.Definition.ValueType.Bool:
@@ -84,6 +119,9 @@ namespace AbilityKit.BehaviorTree.Nodes
 
         private static AbilityKit.BehaviorTree.Blackboard.Blackboard _contextBlackboard(in NodeInitContext context) => context.Context.Blackboard;
 
+        /// <summary>
+        /// 读取参与比较的黑板值并应用配置的运算。定点数比较原始编码，字符串按序号比较。
+        /// </summary>
         protected override bool Validate(AbilityKit.BehaviorTree.Execution.ExecutionContext context)
         {
             var blackboard = context.Blackboard;

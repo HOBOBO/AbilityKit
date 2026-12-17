@@ -3,9 +3,9 @@ using AbilityKit.Modifiers;
 
 namespace AbilityKit.Attributes.Formula
 {
-    // ============================================================================
-    // 默认属性公式
-    // ============================================================================
+    /*
+     * 默认属性公式
+     */
 
     /// <summary>
     /// 默认属性公式。
@@ -13,7 +13,9 @@ namespace AbilityKit.Attributes.Formula
     /// </summary>
     public sealed class DefaultAttributeFormula : IAttributeFormula
     {
-        /// <summary>单例实例</summary>
+        /// <summary>
+        /// 单例实例
+        /// </summary>
         public static readonly DefaultAttributeFormula Instance = new();
 
         private DefaultAttributeFormula() { }

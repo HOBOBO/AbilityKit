@@ -198,11 +198,22 @@
       "dependencies": {
         "com.abilitykit.core": "0.1.0",
         "com.abilitykit.world.di": "0.1.0",
-        "com.abilitykit.world.entitas": "0.1.0",
         "com.abilitykit.world.framesync": "0.1.0",
         "com.abilitykit.combat.collision.abstractions": "0.1.0",
         "com.abilitykit.deterministic": "0.1.0",
         "com.cysharp.memorypack": "1.10.0"
+      }
+    },
+    "com.abilitykit.combat.projectile.entitas": {
+      "version": "file:com.abilitykit.combat.projectile.entitas",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {
+        "com.abilitykit.combat.projectile": "0.1.0",
+        "com.abilitykit.core": "0.1.0",
+        "com.abilitykit.world.di": "0.1.0",
+        "com.abilitykit.world.entitas": "0.1.0",
+        "com.abilitykit.world.framesync": "0.1.0"
       }
     },
     "com.abilitykit.combat.skilllibrary": {
@@ -394,6 +405,7 @@
         "com.abilitykit.coordinator": "0.1.0",
         "com.abilitykit.combat.entitymanager": "0.1.0",
         "com.abilitykit.combat.projectile": "0.1.0",
+        "com.abilitykit.combat.projectile.entitas": "0.1.0",
         "com.abilitykit.combat.damage": "0.1.0",
         "com.abilitykit.combat.targeting": "0.1.0",
         "com.abilitykit.combat.collision.abstractions": "0.1.0",

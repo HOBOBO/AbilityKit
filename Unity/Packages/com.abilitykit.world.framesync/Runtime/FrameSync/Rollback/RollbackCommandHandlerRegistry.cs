@@ -3,6 +3,9 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Ability.FrameSync.Rollback
 {
+    /// <summary>
+    /// 保存命令类型与逆操作处理器的映射；恢复前必须封存，避免执行期间映射改变。
+    /// </summary>
     public sealed class RollbackCommandHandlerRegistry
     {
         private readonly Dictionary<int, IRollbackCommandHandler> _handlers =
@@ -10,8 +13,14 @@ namespace AbilityKit.Ability.FrameSync.Rollback
 
         private bool _sealed;
 
+        /// <summary>
+        /// 获取当前映射是否已封存。
+        /// </summary>
         public bool IsSealed => _sealed;
 
+        /// <summary>
+        /// 添加非空处理器；封存后不可登记，同类型只允许重复登记同一实例。
+        /// </summary>
         public void Register(IRollbackCommandHandler handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
@@ -32,11 +41,17 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             _handlers.Add(handler.CommandType, handler);
         }
 
+        /// <summary>
+        /// 封存映射以允许恢复，可重复调用，不解除现有登记。
+        /// </summary>
         public void Seal()
         {
             _sealed = true;
         }
 
+        /// <summary>
+        /// 查找类型对应的处理器；不检查封存状态或载荷版本。
+        /// </summary>
         public bool TryGet(int commandType, out IRollbackCommandHandler handler)
         {
             return _handlers.TryGetValue(commandType, out handler);

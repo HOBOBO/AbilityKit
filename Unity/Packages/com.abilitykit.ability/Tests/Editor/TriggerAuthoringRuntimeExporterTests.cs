@@ -372,7 +372,7 @@ namespace AbilityKit.Ability.Editor.Tests
             var node = new TriggerNodeData
             {
                 Kind = TriggerNodeKind.Condition,
-                Type = "has_buff",
+                Type = "test_nested_condition",
                 Arguments =
                 {
                     Arg("options", new TriggerValueRefData
@@ -614,117 +614,29 @@ namespace AbilityKit.Ability.Editor.Tests
             Assert.That(result.Diagnostics.Exists(item => item.Code == "TRG2081"), Is.True, result.BuildMessage());
         }
 
-        [Test]
-        public void Build_CompilesCompositeObjectConditionArguments()
+        [TestCase("has_buff")]
+        [TestCase("health_percent")]
+        [TestCase("owner_matches_payload_source")]
+        [TestCase("owner_matches_payload_target")]
+        [TestCase("target_is_flying_projectile")]
+        public void Build_RejectsMobaConditionWithoutProjectExtension(string type)
         {
+            Assert.That(TriggerTypeDescriptorCatalog.CreateProjectDefaults().TryGet(TriggerNodeKind.Condition, type, out _), Is.False);
+            Assert.That(TriggerTypeDescriptorCatalog.CreateForProject(null).TryGet(TriggerNodeKind.Condition, type, out _), Is.False);
+
             var module = CreateModule(DebugLog("condition"));
-            module.Triggers[0].Condition = new TriggerNodeData
-            {
-                Kind = TriggerNodeKind.Condition,
-                Type = "has_buff",
-                Arguments =
-                {
-                    Arg("buff_id", Ref(TriggerValueSource.Payload, TriggerValueType.Integer, "buff_id")),
-                    Arg("options", new TriggerValueRefData
-                    {
-                        Source = TriggerValueSource.Constant,
-                        Type = TriggerValueType.Object,
-                        Fields =
-                        {
-                            Arg("check_stack", new TriggerValueRefData
-                            {
-                                Source = TriggerValueSource.Constant,
-                                Type = TriggerValueType.Boolean,
-                                BooleanValue = true
-                            })
-                        }
-                    }),
-                    Arg("target", new TriggerValueRefData
-                    {
-                        Source = TriggerValueSource.Constant,
-                        Type = TriggerValueType.Object,
-                        Fields =
-                        {
-                            Arg("mode", ConstInt(1))
-                        }
-                    })
-                }
-            };
+            module.Triggers[0].Condition = new TriggerNodeData { Kind = TriggerNodeKind.Condition, Type = type };
+            const string path = "module.triggers[0].condition.type";
 
-            var result = TriggerAuthoringRuntimeExporter.Build(module);
+            var validated = TriggerAuthoringRuntimeExporter.Build(module);
+            Assert.That(validated.Success, Is.False);
+            Assert.That(validated.Diagnostics.Exists(item => item.Code == "TRG1203" && item.Path == path), Is.True,
+                validated.BuildMessage());
 
-            Assert.That(result.Success, Is.True, result.BuildMessage());
-            var node = result.Database.Triggers[0].Predicate.Nodes[0];
-            Assert.That(node.Kind, Is.EqualTo("Function"));
-            Assert.That(node.FunctionId, Is.EqualTo(RuntimeStableStringId.Get("predicate:has_buff_owner")));
-            Assert.That(node.Left.Kind, Is.EqualTo("PayloadField"));
-            Assert.That(node.Right.ConstValue, Is.EqualTo(1d));
-
-            var database = new TriggerPlanJsonDatabase();
-            Assert.DoesNotThrow(() => database.LoadFromJson(TriggerAuthoringRuntimeExporter.Serialize(result.Database), "composite-condition"));
-        }
-
-        [Test]
-        public void Build_RejectsCompositeConditionTargetModeWhenNotConstant()
-        {
-            var module = CreateModule(DebugLog("condition"));
-            module.Triggers[0].Condition = new TriggerNodeData
-            {
-                Kind = TriggerNodeKind.Condition,
-                Type = "has_buff",
-                Arguments =
-                {
-                    Arg("buff_id", ConstInt(11)),
-                    Arg("target", new TriggerValueRefData
-                    {
-                        Source = TriggerValueSource.Constant,
-                        Type = TriggerValueType.Object,
-                        Fields =
-                        {
-                            Arg("mode", Ref(TriggerValueSource.Context, TriggerValueType.Integer, "target.mode"))
-                        }
-                    })
-                }
-            };
-
-            var result = TriggerAuthoringRuntimeExporter.Build(module);
-
-            Assert.That(result.Success, Is.False);
-            Assert.That(result.Diagnostics.Exists(item =>
-                item.Code == "TRG2021" &&
-                item.Path == "module.triggers[0].condition.arguments.target.fields.mode"), Is.True, result.BuildMessage());
-        }
-
-        [Test]
-        public void Build_RejectsCompositeConditionObjectUnsupportedSource()
-        {
-            var module = CreateModule(DebugLog("condition"));
-            module.Triggers[0].Condition = new TriggerNodeData
-            {
-                Kind = TriggerNodeKind.Condition,
-                Type = "has_buff",
-                Arguments =
-                {
-                    Arg("buff_id", ConstInt(11)),
-                    Arg("target", new TriggerValueRefData
-                    {
-                        Source = TriggerValueSource.Payload,
-                        Type = TriggerValueType.Object,
-                        Path = "target",
-                        Fields =
-                        {
-                            Arg("mode", ConstInt(1))
-                        }
-                    })
-                }
-            };
-
-            var result = TriggerAuthoringRuntimeExporter.Build(module);
-
-            Assert.That(result.Success, Is.False);
-            Assert.That(result.Diagnostics.Exists(item =>
-                item.Code == "TRG2080" &&
-                item.Path == "module.triggers[0].condition.arguments.target.source"), Is.True, result.BuildMessage());
+            var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, null, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(prevalidated.Success, Is.False);
+            Assert.That(prevalidated.Diagnostics.Exists(item => item.Code == "TRG2020" && item.Path == path), Is.True,
+                prevalidated.BuildMessage());
         }
 
         [Test]

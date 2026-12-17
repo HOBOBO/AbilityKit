@@ -5,14 +5,14 @@ using AbilityKit.Ability.World.Abstractions;
 namespace AbilityKit.Ability.FrameSync.Rollback
 {
     /// <summary>
-    /// world.framesync 自带的客户端预测 runner。由 Shooter demo
-    /// (<c>ShooterClientFrameSyncController</c>) 和 MOBA test harness
-    /// (<c>ClientPredictionTestHarness</c>) 使用。
-    /// 规范预测栈 <c>ClientPredictionDriverModule</c> 也间接依赖同包的
-    /// <c>ClientPredictionReconciler</c>。
+    /// 串联本地输入、世界步进、检查点捕获和摘要对账的轻量预测驱动。
+    /// 对账发现差异时尝试恢复指定帧，并从下一帧重演至当前预测末帧。
     /// </summary>
     public sealed class ClientPredictionRunner
     {
+        /// <summary>
+        /// 接收回滚请求、恢复失败和重演完成诊断的可选同步回调。
+        /// </summary>
         public Action<string> Log;
 
         private readonly IWorld _world;
@@ -24,6 +24,10 @@ namespace AbilityKit.Ability.FrameSync.Rollback
         private float _fixedDelta;
         private Func<FrameIndex, WorldStateHash> _computeHash;
 
+        /// <summary>
+        /// 绑定世界、输入和历史，并向对账器追加回滚回调。
+        /// 本类型不主动退订；调用方应一起管理驱动与对账器的生命周期。
+        /// </summary>
         public ClientPredictionRunner(IWorld world, IWorldInputSink inputSink, RollbackCoordinator rollback, InputHistoryRingBuffer inputs, ClientPredictionReconciler reconciler)
         {
             _world = world ?? throw new ArgumentNullException(nameof(world));
@@ -35,8 +39,15 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             _reconciler.OnRollbackRequested += HandleRollbackRequested;
         }
 
+        /// <summary>
+        /// 获取最近一次完成预测步进及摘要记录的帧，重置后为零。
+        /// </summary>
         public FrameIndex PredictedFrame { get; private set; }
 
+        /// <summary>
+        /// 按目标帧提交并保留输入，以秒为单位推进世界，再尝试存入检查点并记录摘要。
+        /// 输入数组不复制；步长和摘要函数供后续重演复用。检查点存储失败不会阻止本方法继续计算摘要。
+        /// </summary>
         public void TickPredicted(FrameIndex nextFrame, float fixedDelta, PlayerInputCommand[] inputs, Func<FrameIndex, WorldStateHash> computeHash)
         {
             if (computeHash == null) throw new ArgumentNullException(nameof(computeHash));
@@ -59,6 +70,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             PredictedFrame = nextFrame;
         }
 
+        /// <summary>
+        /// 提交权威摘要触发同步对账；返回值只表示检测到差异，不表示恢复成功。
+        /// </summary>
         public bool OnAuthoritativeStateHash(FrameIndex frame, WorldStateHash authoritative)
         {
             return _reconciler.OnAuthoritativeHash(frame, authoritative);
@@ -120,6 +134,9 @@ namespace AbilityKit.Ability.FrameSync.Rollback
             Log?.Invoke($"Rollback replay finished. toFrame={end.Value}");
         }
 
+        /// <summary>
+        /// 重置预测帧并清空输入、检查点和摘要历史；不会重建世界、解除对账回调或擦除恢复下界。
+        /// </summary>
         public void Reset()
         {
             PredictedFrame = new FrameIndex(0);

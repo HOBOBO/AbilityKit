@@ -1,17 +1,54 @@
 using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Collision;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Deterministic;
 using MemoryPack;
+using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.StateMachine;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
+using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Triggering.Runtime;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.StateMachine;
 
 public sealed class ProjectileControlTests
 {
+    [Fact]
+    public void Moba_area_spawn_rejects_unsupported_shape_before_allocating_an_execution_context()
+    {
+        using var collision = new NoHitCollisionWorld();
+        using var projectiles = new ProjectileService(collision);
+        using var contexts = new MobaExecutionContextRegistry();
+        using var areas = new MobaAreaRuntimeService();
+        var parent = contexts.Create(new MobaExecutionContextCreateRequest(MobaExecutionKind.SkillCast, 17, 1, 2, frame: 1));
+        var origin = new MobaGameplayOrigin(1, 2, parent.Kind, 17, parent.ContextId, 0, parent.RootContextId, parent.OwnerContextId);
+        var combat = new MobaCombatExecutionContext(null, default, origin, default, default, 1);
+        var core = new MobaPlanActionInput(combat, default, 1, 2, Vec3.Zero, Vec3.Forward, true, true);
+        var effect = new MobaEffectActionInput(in core);
+        var input = new MobaSummonActionInput(in effect, in core, null);
+        Assert.Equal(parent.ContextId, input.BuildOrigin(1, 2, MobaExecutionKind.AreaSpawn, 31).EffectiveParentContextId);
+        var args = new SpawnAreaArgs(31, 0, 2, 10, 0, 0, 0, 0, 0, 0, shapeKind: (int)OverlapShapeKind.Ring, innerRadius: 1);
+        var aoe = new AoeMO(new AoeDTO { Id = 31 });
+        var control = new ExecutionControl();
+        var ctx = new ExecCtx<IWorldResolver>(null, null, null, null, null, null, null, null, null, default, control);
+        var frame = new FrameIndex(1);
+        var before = projectiles.ExportRollback(frame);
+
+        Assert.False(SpawnAreaPlanActionModule.SpawnOneArea(new SpawnAreaPlanActionModule(), projectiles, areas, contexts,
+            args, aoe, input, ctx, Vec3.Zero, Vec3.Forward, 2, 2, 10, -1, 0, 0, frame.Value, out var runtimeAreaId));
+        Assert.Contains("IShapeOverlapCollisionWorld", control.ActionRejectReason);
+        Assert.Equal(0, runtimeAreaId);
+        Assert.Equal(parent.ContextId, Assert.Single(contexts.CaptureLifecycleSnapshot()).ContextId);
+        Assert.Equal(before, projectiles.ExportRollback(frame));
+        Assert.Equal(0, projectiles.PendingNotificationCount);
+    }
+
     [Fact]
     public void YingZhengProjectileProfile_LoadsThroughTheSharedStateMachineProtocol()
     {
@@ -90,8 +127,10 @@ public sealed class ProjectileControlTests
         return snapshot.Items[0];
     }
 
-    private sealed class NoHitCollisionWorld : ICollisionWorld
+    private sealed class NoHitCollisionWorld : ICollisionWorld, ICollisionService
     {
+        public ICollisionWorld World => this;
+        public void Dispose() { }
         public ColliderId Add(in Transform3 transform, in ColliderShape localShape, int layerId) => new(1);
         public bool Remove(ColliderId id) => true;
         public bool UpdateTransform(ColliderId id, in Transform3 transform) => true;

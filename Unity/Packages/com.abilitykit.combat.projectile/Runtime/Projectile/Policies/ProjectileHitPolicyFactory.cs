@@ -4,14 +4,8 @@ using System.Collections.Generic;
 namespace AbilityKit.Combat.Projectile
 {
     /// <summary>
-    /// 投射物命中策略注册表。
-    ///
-    /// 约定与 targeting 的 <c>TargetRuleRegistry</c>、PlanAction 的 <c>PlanActionModuleAttribute</c> 一致：
-    /// 框架包只提供注册表与两个内置策略，新增命中策略在项目侧通过
-    /// <see cref="ProjectileHitPolicyAttribute"/> 或 <see cref="RegisterFactory"/> 注册，
-    /// 不需要修改框架包。
-    ///
-    /// 未注册的 kind 会显式失败，避免错误配置静默变成退出命中行为。
+    /// 按数字种类创建投射物命中策略；内置命中退出、穿透和弹射，项目侧可另行注册扩展。
+    /// 弹射策略只提供命中预算，目标筛选和改向由投射物世界负责。找不到种类或工厂返回空策略时显式失败。
     /// </summary>
     public static class ProjectileHitPolicyFactory
     {
@@ -24,7 +18,9 @@ namespace AbilityKit.Combat.Projectile
         private static readonly Dictionary<int, PierceHitPolicy> BounceCache = new Dictionary<int, PierceHitPolicy>(16);
         private static readonly IProjectileHitPolicy InfinitePierce = new InfinitePierceHitPolicy();
 
-        /// <summary>已注册的命中策略种类数量。</summary>
+        /// <summary>
+        /// 当前构造入口表里的种类数，不包括内置策略以及仅保留标记类型的种类。
+        /// </summary>
         public static int RegisteredKindCount
         {
             get { lock (SyncRoot) return Factories.Count; }
@@ -45,7 +41,7 @@ namespace AbilityKit.Combat.Projectile
         }
 
         /// <summary>
-        /// 注销自定义构造入口；内置策略（ExitOnHit / Pierce）不可注销。
+        /// 移除自定义构造入口，不能移除内置种类；已登记的标记类型仍可作为后备构造来源。
         /// </summary>
         public static bool UnregisterFactory(int kind)
         {
@@ -89,7 +85,7 @@ namespace AbilityKit.Combat.Projectile
         }
 
         /// <summary>
-        /// 显式注册一个命中策略类型（无需反射扫描）。
+        /// 显式登记策略类型，无需扫描程序集；要求类型可实例化且具有公开无参构造。
         /// </summary>
         public static void RegisterType(int kind, Type policyType)
         {
@@ -103,18 +99,22 @@ namespace AbilityKit.Combat.Projectile
         }
 
         /// <summary>
-        /// 按 kind 创建命中策略。param 为配置里的 hit policy 参数（如穿透次数）。
-        /// 未注册的 kind 或返回空策略的工厂会显式失败，避免配置错误静默改变玩法。
+        /// 按种类和参数获取策略；退出策略共享实例，负穿透参数使用无限穿透，弹射参数最少按一次命中处理。
+        /// 未注册的种类或返回空策略的工厂会显式失败。
         /// </summary>
         public static IProjectileHitPolicy Create(ProjectileHitPolicyKind kind, int param)
         {
             return Create((int)kind, param);
         }
 
-        /// <inheritdoc cref="Create(ProjectileHitPolicyKind,int)"/>
+        /// <summary>
+        /// 按整数种类获取策略。显式工厂接收配置参数，按标记类型构造时只调用无参构造。
+        /// </summary>
         public static IProjectileHitPolicy Create(int kind, int param)
         {
-            // 内置策略优先，保证 Pierce 的缓存与无限穿透单例行为不变。
+            /*
+             * 内置种类优先使用对应分支；有限穿透和弹射各自按预算缓存，负穿透参数返回无限穿透单例。
+             */
             if (kind == (int)ProjectileHitPolicyKind.Pierce)
                 return CreatePierce(param);
             if (kind == (int)ProjectileHitPolicyKind.ExitOnHit)
@@ -160,6 +160,9 @@ namespace AbilityKit.Combat.Projectile
             }
         }
 
+        /// <summary>
+        /// 检查种类是否可由内置分支、已注册工厂或标记类型解析；不调用构造入口。
+        /// </summary>
         internal static void ValidateRegisteredKind(ProjectileHitPolicyKind kind)
         {
             if (IsBuiltInKind((int)kind)) return;
@@ -202,6 +205,9 @@ namespace AbilityKit.Combat.Projectile
             }
         }
 
+        /// <summary>
+        /// 将策略类型的公开无参构造适配为工厂委托，配置参数不参与实例化。
+        /// </summary>
         private sealed class ActivatorFactory
         {
             private readonly Type _type;
@@ -215,6 +221,9 @@ namespace AbilityKit.Combat.Projectile
             }
         }
 
+        /// <summary>
+        /// 无限穿透策略，不扣除剩余预算，也不因策略判断而退出。
+        /// </summary>
         private sealed class InfinitePierceHitPolicy : IProjectileHitPolicy
         {
             public bool ShouldExitOnHit(in ProjectileHitEvent hit, ref int hitsRemaining)

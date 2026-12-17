@@ -94,6 +94,11 @@ namespace AbilityKit.Game.Test.UnitTest
         private static Vector3 _skillBaselinePosition;
         private static float _maxSkillDisplacement;
         private static bool _skillValidated;
+        private static bool _frameReplacementRequested;
+        private static int _replacementFrame;
+        private static int _replacementActorId;
+        private static DateTime _replacementPresentationDeadline;
+        private static bool VerifyFrameReplacement => Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_FRAME_REPLACEMENT_SMOKE") == "1";
         private static Vector3 _skillLastPosition;
         private static Vector3 _skillLastRuntimePosition;
         private static int _skillLastObservedFrame;
@@ -477,6 +482,12 @@ namespace AbilityKit.Game.Test.UnitTest
                     {
                         return;
                     }
+                    if (VerifyFrameReplacement && _options.RunMode == ClientRunMode.ColdRestartSource)
+                    {
+                        if (ObserveFrameReplacement(RequireBattleContext(entry), allowSubmit: true))
+                            BeginColdRestartCheckpoint(entry, $"replacement actor {_replacementActorId} confirmed at frame {_replacementFrame}");
+                        return;
+                    }
                     SetStage(ClientStage.SkillReady, "movement synchronized; waiting for skill probe barrier");
                     return;
 
@@ -539,20 +550,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     if (!ObserveSkillSettle(RequireBattleContext(entry))) return;
                     if (_options!.RunMode == ClientRunMode.ColdRestartSource)
                     {
-                        _memberWaitStartedUtc = DateTime.UtcNow;
-                        _memberFrameAtWaitStart = RequireBattleContext(entry).LastFrame;
-                        if (_options.Role == ClientRole.Owner)
-                        {
-                            SetStage(
-                                ClientStage.WaitingForProcessTermination,
-                                "skill settled; coordinator may terminate this Unity process for cold restart");
-                        }
-                        else
-                        {
-                            SetStage(
-                                ClientStage.WaitingForColdReconnect,
-                                "skill settled; staying online while the owner Unity process is restarted");
-                        }
+                        BeginColdRestartCheckpoint(entry, "skill settled");
                         return;
                     }
                     if (_options.Role == ClientRole.Owner)
@@ -762,6 +760,16 @@ namespace AbilityKit.Game.Test.UnitTest
                     {
                         throw new InvalidOperationException(
                             "Cold recovery completed without observing the production input-freeze/catch-up phase.");
+                    }
+                    if (VerifyFrameReplacement && !ObserveFrameReplacement(coldContext, allowSubmit: false))
+                    {
+                        if (_replacementFrame <= 0 || _replacementActorId <= 0)
+                            throw new InvalidOperationException("Cold recovery did not restore the replacement binding and rollback floor.");
+                        if (_replacementPresentationDeadline == default)
+                            _replacementPresentationDeadline = DateTime.UtcNow.AddSeconds(20);
+                        if (DateTime.UtcNow >= _replacementPresentationDeadline)
+                            throw new InvalidOperationException($"Cold recovery did not publish the replacement to the HUD. actor={_replacementActorId}, boundary={_replacementFrame}, presentationFrame={coldContext.LastFrame}.");
+                        return;
                     }
                     _pausedAtFrame = -1;
                     _resumedAtFrame = coldConfirmed;
@@ -1342,6 +1350,48 @@ namespace AbilityKit.Game.Test.UnitTest
             return foundOwner;
         }
 
+        private static void BeginColdRestartCheckpoint(GameEntry entry, string detail)
+        {
+            _memberWaitStartedUtc = DateTime.UtcNow;
+            _memberFrameAtWaitStart = RequireBattleContext(entry).LastFrame;
+            if (_options!.Role == ClientRole.Owner)
+                SetStage(ClientStage.WaitingForProcessTermination, detail + "; coordinator may terminate this Unity process for cold restart");
+            else
+                SetStage(ClientStage.WaitingForColdReconnect, detail + "; staying online while the owner Unity process is restarted");
+        }
+
+        private static bool ObserveFrameReplacement(BattleContext context, bool allowSubmit)
+        {
+            const int ReplacementHero = 3007;
+            var snapshot = _controller?.CurrentSnapshot;
+            if (!context.Plan.UsesSettledFrames || snapshot?.Players == null ||
+                !context.TryGetRuntimeWorld(out var world) ||
+                !world.Services.TryResolve<MobaAuthorityFrameService>(out var frames) || frames == null)
+                throw new InvalidOperationException("Frame replacement probe requires the settled MOBA battle.");
+
+            var ownerId = new PlayerId(_options!.Role == ClientRole.Owner
+                ? context.ResolveLocalControlPlayerId()
+                : snapshot.Players.First(player => player.AccountId == snapshot.OwnerAccountId).PlayerId.ToString(CultureInfo.InvariantCulture));
+            if (frames.TryGetRestoreFloor(out var floor) && floor.Value > 0 &&
+                TryGetConfirmedFrame(context, out var confirmed) && confirmed > floor.Value &&
+                world.Services.TryResolve<MobaPlayerActorMapService>(out var map) && map.TryGetActorId(ownerId, out var actorId))
+            {
+                _replacementFrame = floor.Value;
+                _replacementActorId = actorId;
+                return (_options.Role != ClientRole.Owner || context.LocalActorId == actorId) &&
+                    context.BuildEffectivePlayerLoadouts().Any(loadout =>
+                    loadout.PlayerId.Value == ownerId.Value && loadout.HeroId == ReplacementHero);
+            }
+
+            if (allowSubmit && !_frameReplacementRequested && _options.Role == ClientRole.Owner)
+            {
+                var debug = new BattleLocalDebugController(() => context, () => BattleFlowDebugProvider.CurrentHud);
+                if (!debug.TryReplaceHero(ReplacementHero, out var reason)) throw new InvalidOperationException(reason);
+                _frameReplacementRequested = true;
+            }
+            return false;
+        }
+
         private static bool TryGetSkillTargetState(
             BattleContext context,
             out int actorId,
@@ -1601,6 +1651,8 @@ namespace AbilityKit.Game.Test.UnitTest
             state.movementSampleCount = _movementSampleCount;
             state.maxBackwardMovement = _maxBackwardMovement;
             state.skillValidated = _skillValidated;
+            state.replacementFrame = _replacementFrame;
+            state.replacementActorId = _replacementActorId;
             state.pauseResumeValidated = _pauseResumeValidated;
             state.pausedAtFrame = _pausedAtFrame;
             state.resumedAtFrame = _resumedAtFrame;
@@ -1842,6 +1894,10 @@ namespace AbilityKit.Game.Test.UnitTest
             _skillBaselinePosition = default;
             _maxSkillDisplacement = 0f;
             _skillValidated = false;
+            _frameReplacementRequested = false;
+            _replacementFrame = 0;
+            _replacementActorId = 0;
+            _replacementPresentationDeadline = default;
             _skillTargetActorId = 0;
             _skillTargetBaselineHp = 0f;
             _skillTargetMinimumHp = 0f;
@@ -2142,6 +2198,8 @@ namespace AbilityKit.Game.Test.UnitTest
             public int movementSampleCount;
             public float maxBackwardMovement;
             public bool skillValidated;
+            public int replacementFrame;
+            public int replacementActorId;
             public float maxSkillDisplacement;
             public bool pauseResumeValidated;
             public int pausedAtFrame;

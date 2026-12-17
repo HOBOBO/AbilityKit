@@ -11,10 +11,17 @@ using ValueType = AbilityKit.BehaviorTree.Definition.ValueType;
 
 namespace AbilityKit.BehaviorTree.Authoring
 {
+    /// <summary>
+    /// 读写创作文档和项目清单的 JSON；运行时定义与快照由运行时 JSON 入口处理。
+    /// </summary>
     public static class AuthoringJson
     {
         private static readonly JsonSerializerSettings Settings = CreateSettings();
 
+        /// <summary>
+        /// 将传入文档的格式标识与版本写成当前值，再序列化文档；会修改该文档的这两个字段，不校验树能否运行。
+        /// </summary>
+        /// <exception cref="ArgumentNullException">文档为空。</exception>
         public static string Save(AuthoringSourceDocument document)
         {
             if (document == null) throw new ArgumentNullException(nameof(document));
@@ -23,6 +30,10 @@ namespace AbilityKit.BehaviorTree.Authoring
             return JsonConvert.SerializeObject(document, Settings);
         }
 
+        /// <summary>
+        /// 读取创作文档，仅接受当前格式标识及当前或兼容版本。
+        /// 对缺少独立元数据的节点补录旧式内嵌名称和注释，加载成功后返回标记为当前版本的文档，不执行树构建校验。
+        /// </summary>
         public static AuthoringSourceDocument Load(string json)
         {
             if (string.IsNullOrWhiteSpace(json))
@@ -64,9 +75,16 @@ namespace AbilityKit.BehaviorTree.Authoring
             return document;
         }
 
+        /// <summary>
+        /// 序列化项目清单，不访问清单声明的目录或源文件。
+        /// </summary>
         public static string SaveProjectManifest(ProjectManifest manifest)
             => JsonConvert.SerializeObject(manifest, Settings);
 
+        /// <summary>
+        /// 解析项目清单数据；不校验目录是否存在或树标识是否重复。
+        /// </summary>
+        /// <exception cref="InvalidOperationException">JSON 未生成清单对象。</exception>
         public static ProjectManifest LoadProjectManifest(string json)
         {
             var manifest = JsonConvert.DeserializeObject<ProjectManifest>(json, Settings);
@@ -96,8 +114,14 @@ namespace AbilityKit.BehaviorTree.Authoring
             };
         }
 
+        /// <summary>
+        /// 以带类型标记的 JSON 对象保存属性值；定点数使用原始整数编码。
+        /// </summary>
         private sealed class PropertyValueConverter : JsonConverter<PropertyValue>
         {
+            /// <summary>
+            /// 写出属性类型和与类型匹配的值载荷；空引用写成 JSON 空值。
+            /// </summary>
             public override void WriteJson(JsonWriter writer, PropertyValue? value, JsonSerializer serializer)
             {
                 if (value == null)
@@ -121,6 +145,9 @@ namespace AbilityKit.BehaviorTree.Authoring
                 token.WriteTo(writer);
             }
 
+            /// <summary>
+            /// 按类型标记读取属性值；拒绝不支持的类型，缺少值字段时使用对应类型的默认值。
+            /// </summary>
             public override PropertyValue? ReadJson(
                 JsonReader reader,
                 Type objectType,
@@ -151,8 +178,14 @@ namespace AbilityKit.BehaviorTree.Authoring
             }
         }
 
+        /// <summary>
+        /// 将属性集合读写为按原始属性键命名的 JSON 对象。
+        /// </summary>
         private sealed class PropertyBagConverter : JsonConverter<PropertyBag>
         {
+            /// <summary>
+            /// 按属性集合的枚举顺序写入键名，并交由序列化器处理每个属性值。
+            /// </summary>
             public override void WriteJson(JsonWriter writer, PropertyBag? value, JsonSerializer serializer)
             {
                 if (value == null)
@@ -170,6 +203,9 @@ namespace AbilityKit.BehaviorTree.Authoring
                 writer.WriteEndObject();
             }
 
+            /// <summary>
+            /// 按原键名读入非空属性值；复用已有容器时，同名有效项覆盖而空值项不写入。
+            /// </summary>
             public override PropertyBag? ReadJson(
                 JsonReader reader,
                 Type objectType,

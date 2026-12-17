@@ -7,9 +7,9 @@ using AbilityKit.Modifiers;
 
 namespace AbilityKit.Attributes.Formula
 {
-    // ============================================================================
-    // 表达式属性公式
-    // ============================================================================
+    /*
+     * 表达式属性公式
+     */
 
     /// <summary>
     /// 表达式属性公式。
@@ -37,11 +37,17 @@ namespace AbilityKit.Attributes.Formula
         private AttributeId[] _deps = Array.Empty<AttributeId>();
         private int _maxStackDepth;
 
+        /// <summary>
+        /// 保存表达式文本，不立即解析；空引用抛出 <see cref="ArgumentNullException"/>。
+        /// </summary>
         public AttributeExpressionFormula(string expr)
         {
             _expr = expr ?? throw new ArgumentNullException(nameof(expr));
         }
 
+        /// <summary>
+        /// 按需解析并返回表达式引用的属性标识，不包含内置变量。
+        /// </summary>
         public IEnumerable<AttributeId> GetDependencies()
         {
             EnsureParsed(self: default);
@@ -231,6 +237,9 @@ namespace AbilityKit.Attributes.Formula
             }
         }
 
+        /// <summary>
+        /// 标识由基值或修饰结果提供的内置操作数。
+        /// </summary>
         private enum BuiltinVar
         {
             Base = 0,
@@ -240,6 +249,9 @@ namespace AbilityKit.Attributes.Formula
             HasOverride = 5,
         }
 
+        /// <summary>
+        /// 标识表达式求值器支持的栈指令。
+        /// </summary>
         private enum OpCode
         {
             Const = 0,
@@ -258,6 +270,9 @@ namespace AbilityKit.Attributes.Formula
             FuncClamp = 33,
         }
 
+        /// <summary>
+        /// 保存一条栈指令及其常量、属性标识或内置变量操作数。
+        /// </summary>
         private readonly struct Instruction
         {
             public readonly OpCode Op;
@@ -279,6 +294,9 @@ namespace AbilityKit.Attributes.Formula
             public static Instruction Op1(OpCode op) => new Instruction(op, 0f, default, default);
         }
 
+        /// <summary>
+        /// 将解析产生的指令序列和属性依赖一起返回给公式实例。
+        /// </summary>
         private readonly struct Parsed
         {
             public readonly Instruction[] Program;
@@ -291,8 +309,14 @@ namespace AbilityKit.Attributes.Formula
             }
         }
 
+        /// <summary>
+        /// 将表达式文本转换为求值指令，并记录使用到的属性标识。
+        /// </summary>
         private static class Parser
         {
+            /// <summary>
+            /// 区分词法分析得到的数值、名称、符号及输入结束标记。
+            /// </summary>
             private enum TokenKind
             {
                 End = 0,
@@ -307,6 +331,9 @@ namespace AbilityKit.Attributes.Formula
                 Comma,
             }
 
+            /// <summary>
+            /// 保存词法单元的种类以及原始文本或数值载荷。
+            /// </summary>
             private readonly struct Token
             {
                 public readonly TokenKind Kind;
@@ -321,6 +348,9 @@ namespace AbilityKit.Attributes.Formula
                 }
             }
 
+            /// <summary>
+            /// 区分解析过程中暂存的左括号、运算符与函数。
+            /// </summary>
             private enum StackItemKind
             {
                 Op,
@@ -328,6 +358,9 @@ namespace AbilityKit.Attributes.Formula
                 LParen,
             }
 
+            /// <summary>
+            /// 保存等待输出的运算项；记录运算符是否为一元形式。
+            /// </summary>
             private readonly struct StackItem
             {
                 public readonly StackItemKind Kind;

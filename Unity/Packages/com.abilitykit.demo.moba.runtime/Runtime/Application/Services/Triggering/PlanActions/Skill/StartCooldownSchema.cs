@@ -40,9 +40,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
         public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
         {
-            if (!RequireAny(args, "cooldown_ms", out error, "cooldown_ms", "cooldownms", "duration_ms", "durationms")) return false;
-            error = null;
-            return true;
+            return RequireNumericValue(args, "cooldown_ms", out error, "cooldown_ms", "cooldownms", "duration_ms", "durationms");
         }
 
     }

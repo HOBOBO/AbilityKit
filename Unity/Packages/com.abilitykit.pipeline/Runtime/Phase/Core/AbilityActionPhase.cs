@@ -26,13 +26,17 @@ namespace AbilityKit.Pipeline
             _action = action ?? throw new ArgumentNullException(nameof(action));
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 同步调用构造时提供的动作委托。
+        /// </summary>
         protected override void OnInstantExecute(TCtx context)
         {
             _action.Invoke(context);
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 创建新的瞬时动作阶段，沿用同一个动作委托。
+        /// </summary>
         public IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             return new AbilityActionPhase<TCtx>(PhaseId, _action);

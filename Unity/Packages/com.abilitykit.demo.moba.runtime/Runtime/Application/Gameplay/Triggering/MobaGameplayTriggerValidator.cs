@@ -9,6 +9,7 @@ using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
+using EActionScheduleMode = AbilityKit.Triggering.Runtime.Config.EActionScheduleMode;
 
 namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 {
@@ -141,33 +142,21 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                     AddError(report, path, "invalid or duplicate trigger id", triggerId.ToString());
                     continue;
                 }
-                if (!_TryGetRecord(db, triggerId, out var record))
+                if (!db.TryGetRecordByTriggerId(triggerId, out var record))
                 {
                     AddError(report, path, "trigger id not found in trigger database", triggerId.ToString());
                     continue;
                 }
 
-                ValidateRecord(record, eventRegistry, path, report);
-                if (record.EventName == GameplayTriggerEvents.TimeExpired &&
-                    record.Plan.Actions != null)
-                {
-                    foreach (var action in record.Plan.Actions)
-                    {
-                        if (action.Id.Value == TriggeringConstants.EndGameId.Value)
-                            hasTimeExpiredRule = true;
-                    }
-                }
+                var hasEndGame = ValidateRecord(record, eventRegistry, path, report);
+                if (record.EventName == GameplayTriggerEvents.TimeExpired && hasEndGame)
+                    hasTimeExpiredRule = true;
             }
             if (gameplay.DefaultDurationMs > 0 && !hasTimeExpiredRule)
                 AddError(report, $"gameplay[{gameplay.Id}]", "timed gameplay requires gameplay.time_expired trigger with end_game action", gameplay.Id.ToString());
         }
 
-        private static bool _TryGetRecord(TriggerPlanJsonDatabase db, int triggerId, out TriggerPlanJsonDatabase.Record record)
-        {
-            return db.TryGetRecordByTriggerId(triggerId, out record);
-        }
-
-        private static void ValidateRecord(
+        private static bool ValidateRecord(
             TriggerPlanJsonDatabase.Record record,
             MobaEventSubscriptionRegistry eventRegistry,
             string path,
@@ -175,7 +164,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         {
             var businessId = record.TriggerId == 0 ? null : record.TriggerId.ToString();
             ValidateEvent(record, eventRegistry, path, report, businessId);
-            ValidatePlan(record.Plan, path, report, businessId);
+            return ValidatePlan(record, path, report, businessId);
         }
 
         private static void Report(MobaRuntimeValidationReport report)
@@ -224,17 +213,29 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             }
         }
 
-        private static void ValidatePlan(TriggerPlan<object> plan, string path, MobaRuntimeValidationReport report, string businessId)
+        private static bool ValidatePlan(TriggerPlanJsonDatabase.Record record, string path, MobaRuntimeValidationReport report, string businessId)
         {
-            if (plan.Actions == null || plan.Actions.Length == 0)
-            {
-                AddError(report, path, "gameplay trigger has no actions", businessId);
-            }
-
+            var plan = record.Plan;
             ValidatePayloadRef(plan.PredicateArg0, path + ".predicate.arg0", report, businessId);
             ValidatePayloadRef(plan.PredicateArg1, path + ".predicate.arg1", report, businessId);
             ValidatePredicateExpr(plan.PredicateExpr, path + ".predicate", report, businessId);
-            ValidateActions(plan.Actions, path, report, businessId);
+
+            var hasEndGame = false;
+            var hasActions = false;
+            foreach (var (action, actionPath) in MobaEffectiveTriggerActions.Enumerate(record, path))
+            {
+                hasActions = true;
+                if (record.ExecutionRoot != null && action.Schedule.Mode != EActionScheduleMode.Immediate)
+                    AddError(report, actionPath, "execution tree action must use an explicit scheduled node, not flat action scheduling", businessId);
+                ValidateAction(action, actionPath, report, businessId);
+                hasEndGame |= action.Id.Value == TriggeringConstants.EndGameId.Value;
+            }
+            if (!hasActions)
+                AddError(report, path, record.ExecutionRoot == null
+                    ? "gameplay trigger has no actions"
+                    : "gameplay execution root has no actions", businessId);
+
+            return hasEndGame;
         }
 
         private static void ValidatePredicateExpr(PredicateExprPlan expr, string path, MobaRuntimeValidationReport report, string businessId)
@@ -257,41 +258,23 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             }
         }
 
-        private static void ValidateActions(ActionCallPlan[] actions, string path, MobaRuntimeValidationReport report, string businessId)
+        private static void ValidateAction(ActionCallPlan action, string path, MobaRuntimeValidationReport report, string businessId)
         {
-            if (actions == null)
+            if (!ActionSchemaRegistry.TryGet(action.Id, out var schema) || schema == null)
             {
-                return;
+                AddError(report, path, $"action schema is not registered. actionId={action.Id.Value}", businessId);
+            }
+            else if (!schema.TryValidateArgs(ToArgsArray(action), out var error))
+            {
+                AddError(report, path, $"action args invalid. actionId={action.Id.Value}, error={error}", businessId);
             }
 
-            for (int i = 0; i < actions.Length; i++)
+            ValidatePayloadRef(action.Arg0, path + ".arg0", report, businessId);
+            ValidatePayloadRef(action.Arg1, path + ".arg1", report, businessId);
+            if (action.Args != null)
             {
-                var action = actions[i];
-                var actionPath = $"{path}.actions[{i}]";
-
-                if (!ActionSchemaRegistry.TryGet(action.Id, out var schema) || schema == null)
-                {
-                    AddError(report, actionPath, $"action schema is not registered. actionId={action.Id.Value}", businessId);
-                }
-                else
-                {
-                    var args = ToArgsArray(action);
-                    var span = new ReadOnlySpan<KeyValuePair<string, ActionArgValue>>(args);
-                    if (!schema.TryValidateArgs(span, out var error))
-                    {
-                        AddError(report, actionPath, $"action args invalid. actionId={action.Id.Value}, error={error}", businessId);
-                    }
-                }
-
-                ValidatePayloadRef(action.Arg0, actionPath + ".arg0", report, businessId);
-                ValidatePayloadRef(action.Arg1, actionPath + ".arg1", report, businessId);
-                if (action.Args != null)
-                {
-                    foreach (var pair in action.Args)
-                    {
-                        ValidatePayloadRef(pair.Value.Ref, actionPath + "." + pair.Key, report, businessId);
-                    }
-                }
+                foreach (var pair in action.Args)
+                    ValidatePayloadRef(pair.Value.Ref, path + "." + pair.Key, report, businessId);
             }
         }
 

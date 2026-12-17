@@ -27,6 +27,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
             if (schemaAttributeType == null || argAttributeType == null) return;
 
             var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            var authoring = new List<SchemaModel>();
+            var authoringNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var argsType in receiver.Types)
             {
                 if (!seen.Add(argsType)) continue;
@@ -45,7 +47,18 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 }
 
                 context.AddSource(model.HintName, GenerateSource(model));
+                if (model.AuthoringDisplayName == null) continue;
+                if (authoringNames.Add(model.ActionName))
+                    authoring.Add(model);
+                else
+                    context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidPlanActionSchemaRule,
+                        argsType.Locations.FirstOrDefault(), argsType.ToDisplayString(),
+                        $"duplicate authoring action '{model.ActionName}'"));
             }
+
+            if (schemaAttributeType.Locations.Any(location => location.IsInSource) &&
+                schemaAttributeType.GetMembers("AuthoringDisplayName").Length > 0)
+                context.AddSource("MobaGeneratedPlanActionAuthoringCatalog.g.cs", GenerateAuthoringSource(authoring));
         }
 
         private static bool TryBuildModel(
@@ -110,9 +123,64 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 parameters.Add(arg);
             }
 
-            model = new SchemaModel(argsType, schemaName, actionName!, parameters);
+            var displayName = schemaAttribute.NamedArguments.FirstOrDefault(item => item.Key == "AuthoringDisplayName");
+            var category = schemaAttribute.NamedArguments.FirstOrDefault(item => item.Key == "AuthoringCategory");
+            var authoringDisplayName = displayName.Value.Value as string;
+            var authoringCategory = category.Value.Value as string;
+            if (displayName.Key != null || category.Key != null)
+            {
+                if (string.IsNullOrWhiteSpace(authoringDisplayName) || string.IsNullOrWhiteSpace(authoringCategory))
+                {
+                    error = "authoring requires both a display name and a category";
+                    return false;
+                }
+                if (parameters.Any(parameter => parameter.Kind == 4))
+                {
+                    error = "enum arguments require an explicit authoring descriptor";
+                    return false;
+                }
+                if (parameters.Select(parameter => parameter.Aliases[0]).Distinct(StringComparer.OrdinalIgnoreCase).Count() != parameters.Count)
+                {
+                    error = "authoring parameter names must be unique";
+                    return false;
+                }
+            }
+
+            model = new SchemaModel(argsType, schemaName, actionName!, parameters, authoringDisplayName, authoringCategory);
             return true;
         }
+
+        /// <summary>
+        /// 同一份参数模型生成纯数据目录，不引用 Unity 或触发器编辑器程序集。
+        /// </summary>
+        private static string GenerateAuthoringSource(IEnumerable<SchemaModel> models)
+        {
+            var source = new StringBuilder();
+            source.AppendLine("namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions");
+            source.AppendLine("{");
+            source.AppendLine("    internal static class MobaGeneratedPlanActionAuthoringCatalog");
+            source.AppendLine("    {");
+            source.AppendLine("        internal static global::System.Collections.Generic.IEnumerable<(string Name, string DisplayName, string Category, (string Name, MobaPlanActionArgKind Kind, bool Required)[] Parameters)> Enumerate()");
+            source.AppendLine("        {");
+            foreach (var model in models.OrderBy(model => model.ActionName, StringComparer.Ordinal))
+            {
+                source.Append("            yield return (").Append(Quote(model.ActionName)).Append(", ")
+                    .Append(Quote(model.AuthoringDisplayName!)).Append(", ").Append(Quote(model.AuthoringCategory!))
+                    .AppendLine(", new (string, MobaPlanActionArgKind, bool)[]");
+                source.AppendLine("            {");
+                foreach (var parameter in model.Args)
+                    source.Append("                (").Append(Quote(parameter.Aliases[0])).Append(", (MobaPlanActionArgKind)")
+                        .Append(parameter.Kind).Append(", ").Append(parameter.Required ? "true" : "false").AppendLine("),");
+                source.AppendLine("            });");
+            }
+            source.AppendLine("            yield break;");
+            source.AppendLine("        }");
+            source.AppendLine("    }");
+            source.AppendLine("}");
+            return source.ToString();
+        }
+
+        private static string Quote(string value) => Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, quote: true);
 
         private static bool TryBuildArg(
             IParameterSymbol parameter,
@@ -278,13 +346,16 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         private sealed class SchemaModel
         {
-            public SchemaModel(INamedTypeSymbol argsType, string schemaName, string actionName, IReadOnlyList<ArgModel> args)
+            public SchemaModel(INamedTypeSymbol argsType, string schemaName, string actionName, IReadOnlyList<ArgModel> args,
+                string? authoringDisplayName, string? authoringCategory)
             {
                 ArgsType = argsType;
                 ArgsTypeName = argsType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 SchemaName = schemaName;
                 ActionName = actionName;
                 Args = args;
+                AuthoringDisplayName = authoringDisplayName;
+                AuthoringCategory = authoringCategory;
                 HintName = argsType.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat).Replace('.', '_') + ".PlanActionSchema.g.cs";
             }
 
@@ -293,6 +364,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
             public string SchemaName { get; }
             public string ActionName { get; }
             public IReadOnlyList<ArgModel> Args { get; }
+            public string? AuthoringDisplayName { get; }
+            public string? AuthoringCategory { get; }
             public string HintName { get; }
         }
 

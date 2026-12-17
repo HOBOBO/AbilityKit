@@ -90,7 +90,7 @@ namespace AbilityKit.Demo.Moba.Services
             return true;
         }
 
-        public bool Execute(int triggerId, object args)
+        internal MobaTriggerPlanRunResult Execute(int triggerId, object args)
         {
             return ExecuteInternal(triggerId, args, predicateMissIsSuccess: true);
         }
@@ -108,15 +108,15 @@ namespace AbilityKit.Demo.Moba.Services
                 return currentEffects.ExecuteRulePlan(triggerId, args);
             }
 
-            return ExecuteInternal(triggerId, args, predicateMissIsSuccess: false);
+            return ExecuteInternal(triggerId, args, predicateMissIsSuccess: false).Succeeded;
         }
 
-        private bool ExecuteInternal(int triggerId, object args, bool predicateMissIsSuccess)
+        private MobaTriggerPlanRunResult ExecuteInternal(int triggerId, object args, bool predicateMissIsSuccess)
         {
             if (triggerId <= 0 || _planDb == null || !_planDb.TryGetRecordByTriggerId(triggerId, out var record))
             {
                 Log.Warning($"[MobaTriggerPlanExecutor] Rule plan not found. triggerId={triggerId}, hasPlanDb={_planDb != null}");
-                return false;
+                return default;
             }
 
             _dependencies.ValidateForExecution(nameof(MobaTriggerPlanExecutor), triggerId);
@@ -152,7 +152,7 @@ namespace AbilityKit.Demo.Moba.Services
                     "trigger.plan.execute",
                     MobaBattleExceptionSeverity.Critical,
                     detail: $"triggerId={triggerId}");
-                return false;
+                return default;
             }
             finally
             {

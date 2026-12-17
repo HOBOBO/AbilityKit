@@ -142,7 +142,9 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                         options.Modules.Add(new MobaGmModule(new WorldInputCommandSwitch(true,
                             _stateSyncTerminals != null
                                 ? new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor, MobaGmCapabilities.Lifecycle }
-                                : new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor })));
+                                : string.Equals(initParams.SyncOptions?.SyncTemplateId, ServerGameplayDescriptors.MobaSettledFrameSyncTemplate, StringComparison.Ordinal)
+                                    ? new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor, MobaGmCapabilities.SettledHeroReplacement }
+                                    : new[] { MobaGmCapabilities.Cooldowns, MobaGmCapabilities.EditActor })));
                 });
             if (_battleWorld == null)
             {
@@ -422,8 +424,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                     : settings.Version == 2
                     ? LocalStateSyncBattleRosterCut.CaptureFiniteMotion(world, in stamp, rows, settings.Mask, networkProjection: true)
                     : LocalStateSyncBattleRosterCut.CaptureWithFlight(world, in stamp, rows, settings.Mask, networkProjection: true);
-                var bytes = settings.Version == 4 ? cut.WriteMovementNetwork(settings.Fingerprint) : settings.Version == 3 ? cut.WriteExecutionNetwork(settings.Fingerprint) :
-                    settings.Version == 2 ? cut.WriteMotionNetwork(settings.Fingerprint) : cut.WriteNetwork(settings.Fingerprint);
+                var bytes = cut.WriteCharacterNetwork(settings.Fingerprint, settings.Version);
                 sample = new MobaCommittedSkillSample(_battleId, _worldId, tick, playerId, actorId, version,
                     sourceConnectionGeneration, inputGeneration, through, bytes);
                 SkillRecoveryUnavailableReason = string.Empty;

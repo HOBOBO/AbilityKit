@@ -9,11 +9,8 @@ using AbilityKit.HFSM.Visualization;
 namespace AbilityKit.HFSM.Runtime
 {
     /// <summary>
-    /// Projects a deterministic <see cref="StateMachineRuntime{TOwner}"/> onto the editor
-    /// visualization model <see cref="FsmSnapshot"/>: static structure comes from the definition,
-    /// live state from <see cref="RuntimeSnapshot"/>, and transition history / enter counts from the
-    /// runtime's <see cref="IRuntimeObserver"/> events. Kept in Core so it stays Unity-free and
-    /// directly testable in .NET.
+    /// 将确定性运行时投影到可视化快照：静态结构来自定义，活动状态来自运行时快照，历史及进入计数来自观察事件。
+    /// 该适配不依赖 Unity，可在 .NET 中使用。
     /// </summary>
     /// <remarks>
     /// Path convention (shared with <see cref="StateMachineRuntime{TOwner}.GetActivePath"/>):
@@ -64,7 +61,9 @@ namespace AbilityKit.HFSM.Runtime
             }
             catch (InvalidOperationException)
             {
-                // An uninitialized or faulted runtime has no live state; the static structure still renders.
+                /*
+                 * 运行时尚未启动或已故障时没有可用活动状态，仍保留静态结构供展示。
+                 */
             }
 
             var now = Seconds(_timeRaw());
@@ -299,7 +298,9 @@ namespace AbilityKit.HFSM.Runtime
             }
         }
 
-        /// <summary>Walks the active state chain from the root machine (mirrors GetActivePath).</summary>
+        /// <summary>
+        /// 从根机器沿活动状态的子机器链收集路径，采用与运行时活动路径查询相同的层级关系。
+        /// </summary>
         private HashSet<string> ResolveActiveMachines(
             Dictionary<string, string> activeStateIdByMachine,
             out List<string> activePaths)

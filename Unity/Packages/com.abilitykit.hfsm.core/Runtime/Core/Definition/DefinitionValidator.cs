@@ -6,8 +6,14 @@ using System.Collections.Generic;
 namespace AbilityKit.HFSM.Definition
 {
 
+    /// <summary>
+    /// 校验状态机定义的版本、引用、条件字段和层级结构，不解析运行时工厂绑定。
+    /// </summary>
     public static class DefinitionValidator
     {
+        /// <summary>
+        /// 收集定义校验问题并返回结果，不修改传入定义；空引用作为无效定义报告。
+        /// </summary>
         public static ValidationResult Validate(StateMachineDefinition? definition)
         {
             var issues = new List<ValidationIssue>();
@@ -92,6 +98,9 @@ namespace AbilityKit.HFSM.Definition
             return new ValidationResult(issues);
         }
 
+        /// <summary>
+        /// 执行定义校验，发现问题时抛出携带问题列表的定义异常。
+        /// </summary>
         public static void ValidateOrThrow(StateMachineDefinition? definition)
         {
             var result = Validate(definition);

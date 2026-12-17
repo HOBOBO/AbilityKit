@@ -1734,10 +1734,11 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         [TestCase("{}", true)]
         [TestCase("{\"Scope\":0}", true)]
         [TestCase("{\"Scope\":\"Global\"}", true)]
+        [TestCase("{\"Scope\":0,\"EventId\":23}", true)]
         [TestCase("{\"Scope\":1}", false)]
         [TestCase("{\"scope\":\"OwnerBound\"}", false)]
-        public void FlowWorkbench_InlineTriggerPickerFollowsGlobalScope(string json, bool expected) =>
-            Assert.That(MobaSkillFlowWorkbench.IsInlineTriggerChoice(JObject.Parse(json)), Is.EqualTo(expected));
+        public void FlowWorkbench_TriggerPickerFollowsGlobalScope(string json, bool expected) =>
+            Assert.That(MobaSkillFlowWorkbench.IsFlowTriggerChoice(JObject.Parse(json)), Is.EqualTo(expected));
 
         [Test]
         public void FlowWorkbench_RulerDragPreviewsThenCommitsWithOneUndo()

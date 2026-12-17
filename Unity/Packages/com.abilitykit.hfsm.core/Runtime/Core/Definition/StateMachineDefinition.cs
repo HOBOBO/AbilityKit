@@ -7,27 +7,44 @@ using AbilityKit.Deterministic;
 namespace AbilityKit.HFSM.Definition
 {
     /// <summary>
-    /// Unity-independent HFSM runtime definition. Editor-only layout and CLR type names do not
-    /// belong in this model. Runtime snapshots are bound to <see cref="ComputeDefinitionHash"/>.
+    /// 不依赖 Unity 的可序列化状态机定义，不存放编辑器布局或 CLR 类型名称。
+    /// 运行时快照使用语义哈希校验定义是否匹配。
     /// </summary>
     public sealed class StateMachineDefinition
     {
+        /// <summary>
+        /// 运行时校验当前接受的定义格式版本。
+        /// </summary>
         public const int CurrentFormatVersion = 2;
 
+        /// <summary>
+        /// 参与定义语义哈希的标识，不替代根机器标识。
+        /// </summary>
         public string DefinitionId { get; set; } = string.Empty;
 
+        /// <summary>
+        /// 定义格式版本；新建定义默认采用当前版本。
+        /// </summary>
         public int FormatVersion { get; set; } = CurrentFormatVersion;
 
+        /// <summary>
+        /// 根机器标识，初始化从此机器进入。
+        /// </summary>
         public string RootMachineId { get; set; } = string.Empty;
 
+        /// <summary>
+        /// 状态机定义内的机器列表，包含根机器和嵌套机器。
+        /// </summary>
         public List<MachineDefinition> Machines { get; set; } = new List<MachineDefinition>();
 
+        /// <summary>
+        /// 参数声明列表；参数值的存储和驱动由宿主负责。
+        /// </summary>
         public List<StateMachineParameterDefinition> Parameters { get; set; } =
             new List<StateMachineParameterDefinition>();
 
         /// <summary>
-        /// Computes a stable semantic hash. Display names, comments and source list ordering are
-        /// intentionally excluded; transition ordering is defined by priority and transition id.
+        /// 计算定义的稳定语义哈希。机器、状态、转换与参数按各自规则排序后参与计算；状态动作和并行行为的顺序保留。
         /// </summary>
         public long ComputeDefinitionHash()
         {
@@ -179,15 +196,30 @@ namespace AbilityKit.HFSM.Definition
         Int = 2,
     }
 
+    /// <summary>
+    /// 描述由宿主管理的状态机参数及其有效值类型、默认值与操作信息。
+    /// </summary>
     public sealed class StateMachineParameterDefinition
     {
+        /// <summary>
+        /// 参数的正整数标识，在当前定义内唯一。
+        /// </summary>
         public int Id { get; set; }
+        /// <summary>
+        /// 声明的参数名称，不可为空白并参与定义哈希。
+        /// </summary>
         public string Name { get; set; } = string.Empty;
         /// <summary>
         /// 不声明类型时沿用旧浮点参数契约。
         /// </summary>
         public StateMachineParameterType Type { get; set; }
+        /// <summary>
+        /// 以单精度数值保存声明默认值；必须能用声明的参数类型表示。
+        /// </summary>
         public float DefaultValue { get; set; }
+        /// <summary>
+        /// 调用方使用的操作编号列表；定义校验要求编号非负且不重复。
+        /// </summary>
         public List<int> SupportedOperations { get; set; } = new List<int>();
 
         /// <summary>

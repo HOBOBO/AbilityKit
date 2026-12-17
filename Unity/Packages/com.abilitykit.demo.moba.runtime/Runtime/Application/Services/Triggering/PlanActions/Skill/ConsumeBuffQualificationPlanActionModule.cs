@@ -23,7 +23,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public override ConsumeBuffQualificationArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx) =>
             new ConsumeBuffQualificationArgs(ReadInt(args, ctx, 0, "hit_trigger_id"));
         public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error) =>
-            RequireAny(args, "hit trigger", out error, "hit_trigger_id");
+            RequireNumericValue(args, "hit trigger", out error, "hit_trigger_id");
     }
 
     /// <summary>Explicit contact callback; does not subscribe to HP damage results.</summary>

@@ -36,7 +36,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args,
             out string error)
         {
-            return RequireAny(args, "trigger_id", out error, "trigger_id", "triggerId");
+            return RequireNumericValue(args, "trigger_id", out error, "trigger_id", "triggerId");
         }
     }
 

@@ -30,6 +30,8 @@
     "AbilityKit.Ability.Behavior",
     "AbilityKit.ActionSchema",
     "AbilityKit.Combat.Projectile",
+    "AbilityKit.Combat.Projectile.AreaSweeps",
+    "AbilityKit.Combat.Projectile.Entitas",
     "AbilityKit.Combat.Damage",
     "AbilityKit.Combat.EntityManager",
     "AbilityKit.Combat.Targeting",

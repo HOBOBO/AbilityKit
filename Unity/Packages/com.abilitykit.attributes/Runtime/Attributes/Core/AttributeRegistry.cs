@@ -16,6 +16,9 @@ namespace AbilityKit.Attributes.Core
     /// </summary>
     public sealed class AttributeRegistry : IAttributeRegistry
     {
+        /// <summary>
+        /// 保存注册编号所对应的名称和当前属性定义。
+        /// </summary>
         private sealed class Node
         {
             public string Name;
@@ -47,12 +50,18 @@ namespace AbilityKit.Attributes.Core
 
         bool IAttributeRegistry.IsFrozen => _frozen;
 
+        /// <summary>
+        /// 构建依赖反向索引并校验自依赖及循环，成功后禁止注册或替换定义；已注册名称仍可请求。
+        /// </summary>
         public void Freeze()
         {
             BuildDependencyGraphOrThrow();
             _frozen = true;
         }
 
+        /// <summary>
+        /// 返回冻结时建立的直接依赖方列表，用于在源属性变化后标记派生缓存；无匹配时返回空引用。
+        /// </summary>
         public IReadOnlyList<AttributeId> GetDependents(AttributeId id)
         {
             if (!id.IsValid) return null;
@@ -60,6 +69,9 @@ namespace AbilityKit.Attributes.Core
             return null;
         }
 
+        /// <summary>
+        /// 先枚举显式声明的直接依赖，再枚举公式提供的依赖；不在此去重或递归展开。
+        /// </summary>
         public IEnumerable<AttributeId> GetDependencies(AttributeId id)
         {
             var def = GetDef(id);
@@ -199,6 +211,9 @@ namespace AbilityKit.Attributes.Core
             return deps;
         }
 
+        /// <summary>
+        /// 按序号比较名称；未冻结时同名注册复用编号并替换定义，新名称分配新编号。冻结后拒绝两种注册。
+        /// </summary>
         public AttributeId Register(AttributeDef def)
         {
             if (def == null) throw new ArgumentNullException(nameof(def));
@@ -223,11 +238,17 @@ namespace AbilityKit.Attributes.Core
             return def.Id;
         }
 
+        /// <summary>
+        /// 按名称请求标识；名称未注册且注册表未冻结时创建默认定义。
+        /// </summary>
         public AttributeId Request(string name)
         {
             return Request(name, out _);
         }
 
+        /// <summary>
+        /// 按名称返回已有编号，或在未冻结时创建默认定义并标记为新建；冻结后请求未知名称会抛出异常。
+        /// </summary>
         public AttributeId Request(string name, out bool created)
         {
             created = false;
@@ -248,6 +269,9 @@ namespace AbilityKit.Attributes.Core
             return Register(def);
         }
 
+        /// <summary>
+        /// 仅查询已注册名称，无效或未知名称返回假，不分配新编号。
+        /// </summary>
         public bool TryGet(string name, out AttributeId id)
         {
             id = default;
@@ -260,6 +284,9 @@ namespace AbilityKit.Attributes.Core
             return false;
         }
 
+        /// <summary>
+        /// 按编号查找当前注册表登记的名称；未命中返回空字符串，不使用标识携带的名称。
+        /// </summary>
         public string GetName(AttributeId id)
         {
             if (!id.IsValid) return string.Empty;
@@ -267,6 +294,9 @@ namespace AbilityKit.Attributes.Core
             return _nodes[id.Id].Name ?? string.Empty;
         }
 
+        /// <summary>
+        /// 返回编号对应的已注册定义；无效或未知编号返回空引用。
+        /// </summary>
         public AttributeDef GetDef(AttributeId id)
         {
             if (!id.IsValid) return null;
@@ -274,24 +304,36 @@ namespace AbilityKit.Attributes.Core
             return _nodes[id.Id].Def;
         }
 
+        /// <summary>
+        /// 返回登记的公式；未配置或编号未命中时使用默认属性公式。
+        /// </summary>
         public IAttributeFormula GetFormula(AttributeId id)
         {
             var def = GetDef(id);
             return def?.Formula ?? DefaultAttributeFormula.Instance;
         }
 
+        /// <summary>
+        /// 返回登记的值约束，未配置或编号未命中时返回空引用。
+        /// </summary>
         public IAttributeConstraint GetConstraint(AttributeId id)
         {
             var def = GetDef(id);
             return def?.Constraint;
         }
 
+        /// <summary>
+        /// 返回登记的默认基础值；没有对应定义时返回零。
+        /// </summary>
         public float GetDefaultBaseValue(AttributeId id)
         {
             var def = GetDef(id);
             return def != null ? def.DefaultBaseValue : 0f;
         }
 
+        /// <summary>
+        /// 返回登记的组名；未指定组或未找到定义时返回空引用。
+        /// </summary>
         public string GetGroup(AttributeId id)
         {
             var def = GetDef(id);

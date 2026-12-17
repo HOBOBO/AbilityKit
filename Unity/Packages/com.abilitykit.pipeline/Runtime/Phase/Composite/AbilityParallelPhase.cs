@@ -12,8 +12,14 @@ namespace AbilityKit.Pipeline
         private readonly List<int> _activePhases = new List<int>(8);
         private int _debugExecutingPhaseIndex = -1;
 
+        /// <summary>
+        /// 返回当前待推进子阶段索引的实时只读视图。
+        /// </summary>
         public IReadOnlyList<int> ActivePhaseIndices => _activePhases;
 
+        /// <summary>
+        /// 校验全部索引均有效且无重复后，按给定顺序替换活动列表，不调用子阶段。
+        /// </summary>
         public void SetActivePhases(IReadOnlyList<int> indices)
         {
             if (indices == null) throw new System.ArgumentNullException(nameof(indices));
@@ -38,7 +44,9 @@ namespace AbilityKit.Pipeline
         {
         }
     
-        /// <inheritdoc />
+        /// <summary>
+        /// 按配置顺序启动满足执行条件的子阶段，只保留尚未完成的索引；无待推进项时结束本阶段。
+        /// </summary>
         public override void Execute(TCtx context)
         {
             IsComplete = false;
@@ -71,7 +79,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 按活动列表的逆序推进并移除已完成项；最后一项完成后结束本阶段。
+        /// </summary>
         public override void OnUpdate(TCtx context, float deltaTime)
         {
             if (IsComplete)
@@ -96,7 +106,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 创建新的并行运行阶段，并按子阶段实例化规则复制配置，不复制活动列表。
+        /// </summary>
         public override IAbilityPipelinePhase<TCtx> CreateRunPhase()
         {
             var phase = new AbilityParallelPhase<TCtx>(PhaseId);
@@ -104,7 +116,9 @@ namespace AbilityKit.Pipeline
             return phase;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 重置复合阶段及其子阶段，并清除活动索引和当前执行标记。
+        /// </summary>
         public override void Reset()
         {
             base.Reset();

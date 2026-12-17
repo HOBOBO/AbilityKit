@@ -12,19 +12,29 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public enum ModifierOp : byte
     {
-        /// <summary>加法：Base + Value</summary>
+        /// <summary>
+        /// 加法：Base + Value
+        /// </summary>
         Add = 0,
 
-        /// <summary>乘法：Base × Value</summary>
+        /// <summary>
+        /// 乘法：Base × Value
+        /// </summary>
         Mul = 1,
 
-        /// <summary>覆盖：直接替换为 Value</summary>
+        /// <summary>
+        /// 覆盖：直接替换为 Value
+        /// </summary>
         Override = 2,
 
-        /// <summary>百分比加成：Base × (1 + Value)。Value=0.2 表示 +20%</summary>
+        /// <summary>
+        /// 百分比加成：Base × (1 + Value)。Value=0.2 表示 +20%
+        /// </summary>
         PercentAdd = 3,
 
-        /// <summary>自定义操作开始标识（业务层可扩展）</summary>
+        /// <summary>
+        /// 自定义操作开始标识（业务层可扩展）
+        /// </summary>
         Custom = 100,
     }
 
@@ -33,23 +43,33 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public static class ModifierOpExtensions
     {
-        /// <summary>是否为加法类操作</summary>
+        /// <summary>
+        /// 是否为加法类操作
+        /// </summary>
         public static bool IsAdditive(this ModifierOp op)
             => op == ModifierOp.Add || op == ModifierOp.PercentAdd;
 
-        /// <summary>是否为乘法类操作</summary>
+        /// <summary>
+        /// 是否为乘法类操作
+        /// </summary>
         public static bool IsMultiplicative(this ModifierOp op)
             => op == ModifierOp.Mul;
 
-        /// <summary>是否为覆盖操作</summary>
+        /// <summary>
+        /// 是否为覆盖操作
+        /// </summary>
         public static bool IsOverride(this ModifierOp op)
             => op == ModifierOp.Override;
 
-        /// <summary>是否为内置操作</summary>
+        /// <summary>
+        /// 是否为内置操作
+        /// </summary>
         public static bool IsBuiltin(this ModifierOp op)
             => op < ModifierOp.Custom;
 
-        /// <summary>获取操作符号</summary>
+        /// <summary>
+        /// 获取操作符号
+        /// </summary>
         public static string GetSymbol(this ModifierOp op) => op switch
         {
             ModifierOp.Add => "+",

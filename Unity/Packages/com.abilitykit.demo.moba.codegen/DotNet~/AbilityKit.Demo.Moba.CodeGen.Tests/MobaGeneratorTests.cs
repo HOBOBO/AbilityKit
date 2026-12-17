@@ -130,8 +130,10 @@ public sealed class MobaGeneratorTests
         Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
-    [Fact]
-    public void PlanActionSchema_GeneratesParsingAndValidation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PlanActionSchema_GeneratesParsingValidationAndOptInAuthoring(bool completeAuthoring)
     {
         const string source = """
             using System;
@@ -139,7 +141,11 @@ public sealed class MobaGeneratorTests
             {
                 public enum MobaPlanActionArgKind { Int, Float, Bool, BoolNonZero, Enum }
                 [AttributeUsage(AttributeTargets.Struct)] public sealed class GenerateMobaPlanActionSchemaAttribute : Attribute
-                { public GenerateMobaPlanActionSchemaAttribute(string actionName) { } }
+                {
+                    public GenerateMobaPlanActionSchemaAttribute(string actionName) { }
+                    public string AuthoringDisplayName { get; set; }
+                    public string AuthoringCategory { get; set; }
+                }
                 [AttributeUsage(AttributeTargets.Parameter)] public sealed class MobaPlanActionArgAttribute : Attribute
                 {
                     public MobaPlanActionArgAttribute(MobaPlanActionArgKind kind, double defaultValue, bool required, params string[] aliases) { }
@@ -152,16 +158,57 @@ public sealed class MobaGeneratorTests
                 [GenerateMobaPlanActionSchema("sample")]
                 public readonly struct SampleArgs
                 {
-                    public SampleArgs([MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "value", Min = 1d)] int value) { }
+                    public SampleArgs([MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "value", "legacy_value", Min = 1d)] int value) { }
                 }
                 public sealed partial class SampleSchema { }
+                [GenerateMobaPlanActionSchema("authorable", AuthoringDisplayName = "Authorable"__CATEGORY__)]
+                public readonly struct AuthorableArgs
+                {
+                    public AuthorableArgs([MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "key", "legacy_key")] int key,
+                        [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "enabled")] bool enabled) { }
+                }
+                public sealed partial class AuthorableSchema { }
             }
             """;
 
-        var result = Run(new MobaPlanActionSchemaGenerator(), source);
-        Assert.Contains("ReadInt(namedArgs, ctx, 0, \"value\")", result.GeneratedText, StringComparison.Ordinal);
+        var input = source.Replace("__CATEGORY__", completeAuthoring ? ", AuthoringCategory = \"Action/Test\"" : "", StringComparison.Ordinal);
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        var catalog = Assert.Single(result.GeneratedSources, generated => generated.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs");
+        CompileReference("AuthoringCatalogTest", input + "\n" + catalog.SourceText + """
+
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                internal static class AuthoringCatalogConsumer
+                {
+                    internal static string[] FieldNames()
+                    {
+                        var names = new System.Collections.Generic.List<string>();
+                        foreach (var entry in MobaGeneratedPlanActionAuthoringCatalog.Enumerate())
+                            foreach (var parameter in entry.Parameters)
+                                names.Add(parameter.Name);
+                        return names.ToArray();
+                    }
+                }
+            }
+            """);
+        Assert.Contains("ReadInt(namedArgs, ctx, 0, \"value\", \"legacy_value\")", result.GeneratedText, StringComparison.Ordinal);
         Assert.Contains("RequireNumericValue", result.GeneratedText, StringComparison.Ordinal);
         Assert.Contains("ValidateNumericRange", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("yield return (\"sample\"", result.GeneratedText, StringComparison.Ordinal);
+        if (!completeAuthoring)
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId &&
+                diagnostic.GetMessage().Contains("both a display name and a category", StringComparison.Ordinal));
+            Assert.DoesNotContain("yield return (\"authorable\"", result.GeneratedText, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("yield return (\"authorable\", \"Authorable\", \"Action/Test\"", result.GeneratedText, StringComparison.Ordinal);
+        var key = result.GeneratedText.IndexOf("(\"key\", (MobaPlanActionArgKind)0, true)", StringComparison.Ordinal);
+        var enabled = result.GeneratedText.IndexOf("(\"enabled\", (MobaPlanActionArgKind)2, false)", StringComparison.Ordinal);
+        Assert.True(key >= 0 && enabled > key);
+        Assert.Contains("ReadInt(namedArgs, ctx, 0, \"key\", \"legacy_key\")", result.GeneratedText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -292,8 +339,9 @@ public sealed class MobaGeneratorTests
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { generator }, parseOptions: ParseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics);
         var runResult = driver.GetRunResult();
-        var generated = string.Join("\n", runResult.Results.SelectMany(result => result.GeneratedSources).Select(source => source.SourceText.ToString()));
-        return new GeneratorResult(generated, diagnostics.Concat(runResult.Diagnostics).ToArray());
+        var generated = runResult.Results.SelectMany(result => result.GeneratedSources).ToArray();
+        return new GeneratorResult(string.Join("\n", generated.Select(source => source.SourceText.ToString())),
+            diagnostics.Concat(runResult.Diagnostics).ToArray(), generated);
     }
 
     private static MetadataReference CompileReference(string assemblyName, string source)
@@ -310,5 +358,6 @@ public sealed class MobaGeneratorTests
         return MetadataReference.CreateFromImage(stream.ToArray());
     }
 
-    private sealed record GeneratorResult(string GeneratedText, IReadOnlyList<Diagnostic> Diagnostics);
+    private sealed record GeneratorResult(string GeneratedText, IReadOnlyList<Diagnostic> Diagnostics,
+        IReadOnlyList<GeneratedSourceResult> GeneratedSources);
 }

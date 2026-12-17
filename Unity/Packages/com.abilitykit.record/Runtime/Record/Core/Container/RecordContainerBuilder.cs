@@ -3,17 +3,26 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Core.Recording.Core
 {
+    /// <summary>
+    /// 按录制配置创建默认轨道的容器构建器。
+    /// </summary>
     public sealed class RecordContainerBuilder
     {
         private readonly RecordProfile _profile;
         private readonly RecordIdRegistry _registry;
 
+        /// <summary>
+        /// 保存配置和可选名称注册表；配置为空时使用默认配置。
+        /// </summary>
         public RecordContainerBuilder(RecordProfile profile, RecordIdRegistry registry = null)
         {
             _profile = profile ?? new RecordProfile();
             _registry = registry;
         }
 
+        /// <summary>
+        /// 创建新容器及空元数据字典，仅加入配置启用的默认轨道；重复构建不复用轨道。
+        /// </summary>
         public RecordContainer Build()
         {
             var c = new RecordContainer

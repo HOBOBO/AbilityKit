@@ -5,9 +5,14 @@ using AbilityKit.Deterministic;
 
 namespace AbilityKit.Combat.Projectile
 {
+    /// <summary>
+    /// 实现投射物世界的单帧推进、返程和出程到达转换。
+    /// </summary>
     public sealed partial class ProjectileWorld
     {
-        // 处理单个弹体的帧状态；活动列表遍历与对象池回收仍由 Tick 负责。
+        /*
+         * 更新单个弹体并返回是否应移除；活动列表遍历和回收由外层推进方法负责。
+         */
         private bool TickProjectile(int index, int frame, Fixed64 fixedDeltaSeconds, List<ProjectileHitEvent> hitEvents, List<ProjectileExitEvent> exitEvents, List<ProjectileTickEvent> tickEvents, List<ProjectileArrivalEvent> arrivalEvents)
         {
             var p = _active[index];
@@ -24,7 +29,9 @@ namespace AbilityKit.Combat.Projectile
                 return true;
             }
 
-            // 返回发射者逻辑（服务器权威）。MaxDistance 只约束出程，回程由 ReturnArrived/Lifetime 结束。
+            /*
+             * 定时返程按当前帧与出生帧之差启动，并清除出程距离预算；返程仍可因碰撞、寿命或目标不可用而退出。
+             */
             if (!p.IsReturning && p.ReturnAfterFrames > 0 && frame - p.SpawnFrame >= p.ReturnAfterFrames)
             {
                 p.IsReturning = true;
@@ -85,8 +92,9 @@ namespace AbilityKit.Combat.Projectile
                         p.TrackingArcDuration = to.Magnitude / p.Speed;
                     }
                     p.TrackingArcEndY = targetPos.Y.ToFixed();
-                    // Freeze one distance-scaled arc height for this segment. Target motion
-                    // changes the endpoint, but does not make the arc height oscillate per tick.
+                    /*
+                     * 在追踪段开始时确定距离缩放后的弧高；目标移动更新终点高度，不在每帧重算该段弧高。
+                     */
                     if (p.TrackingArcElapsed <= Fixed64.Zero && p.TrackingArcHeightPerUnit > Fixed64.Zero)
                         p.TrackingArcHeight = p.TrackingArcBaseHeight + to.Magnitude * p.TrackingArcHeightPerUnit;
                 }
@@ -166,7 +174,9 @@ namespace AbilityKit.Combat.Projectile
             p.LifetimeFramesLeft--;
             p.ElapsedSeconds += fixedDeltaSeconds;
 
-            // 移动后发送周期性 Tick 事件。
+            /*
+             * 按移动后的落点记录到期的周期通知，再结算本帧距离和到达响应。
+             */
             EmitTickIfDue(p, frame, tickEvents);
 
             var travelled = (p.Position - sweep.ArcSweepStart).Magnitude;

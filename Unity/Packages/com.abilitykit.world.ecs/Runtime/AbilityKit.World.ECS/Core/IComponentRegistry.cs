@@ -9,22 +9,34 @@ namespace AbilityKit.World.ECS
     /// </summary>
     public interface IComponentRegistry
     {
-        /// <summary>获取类型的注册ID（首次访问时自动注册）。</summary>
+        /// <summary>
+        /// 获取类型的注册ID（首次访问时自动注册）。
+        /// </summary>
         int GetId<T>();
 
-        /// <summary>获取类型的注册ID（反射版本）。</summary>
+        /// <summary>
+        /// 获取类型的注册ID（反射版本）。
+        /// </summary>
         int GetId(Type type);
 
-        /// <summary>尝试通过ID获取类型。</summary>
+        /// <summary>
+        /// 尝试通过ID获取类型。
+        /// </summary>
         bool TryGetType(int typeId, out Type type);
 
-        /// <summary>通过ID获取类型（未注册抛出异常）。</summary>
+        /// <summary>
+        /// 通过ID获取类型（未注册抛出异常）。
+        /// </summary>
         Type GetType(int typeId);
 
-        /// <summary>已注册类型数量。</summary>
+        /// <summary>
+        /// 已注册类型数量。
+        /// </summary>
         int Count { get; }
 
-        /// <summary>获取所有已注册类型的快照。</summary>
+        /// <summary>
+        /// 获取所有已注册类型的快照。
+        /// </summary>
         IReadOnlyList<Type> GetAllTypes();
     }
 }

@@ -5,9 +5,15 @@ using AbilityKit.Ability.Host;
 
 namespace AbilityKit.Core.Recording.FrameRecord
 {
+    /// <summary>
+    /// 将输入、状态哈希和快照按轨道暂存在内存，释放时写入基础二进制文件。
+    /// </summary>
     public sealed class FrameRecordBinaryWriter : IFrameRecordWriter
     {
-        private const uint Magic = 0x52464B41; // 'AKFR'
+        /*
+         * 基础二进制文件标识，按小端存储时对应 ASCII 文本 AKFR。
+         */
+        private const uint Magic = 0x52464B41;
         private const int Version = 1;
 
         private readonly string _outputPath;
@@ -19,6 +25,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
 
         private bool _disposed;
 
+        /// <summary>
+        /// 待写入的单帧输入条目，负载保存为原始字节。
+        /// </summary>
         private sealed class InputFrame
         {
             public int Frame;
@@ -27,6 +36,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             public byte[] Payload;
         }
 
+        /// <summary>
+        /// 待写入的单帧快照条目，负载保存为原始字节。
+        /// </summary>
         private sealed class SnapshotFrame
         {
             public int Frame;
@@ -34,12 +46,18 @@ namespace AbilityKit.Core.Recording.FrameRecord
             public byte[] Payload;
         }
 
+        /// <summary>
+        /// 解析并保存输出路径和元数据引用，空路径使用 battle_record.bin；此时不创建文件。
+        /// </summary>
         public FrameRecordBinaryWriter(string outputPath, FrameRecordMeta meta)
         {
             _outputPath = RecordPathResolver.Resolve(string.IsNullOrEmpty(outputPath) ? "battle_record.bin" : outputPath);
             _meta = meta;
         }
 
+        /// <summary>
+        /// 追加输入并复制非空负载；已释放时无操作。
+        /// </summary>
         public void Append(in PlayerInputCommand cmd)
         {
             if (_disposed) return;
@@ -54,6 +72,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             });
         }
 
+        /// <summary>
+        /// 追加指定帧的采样版本和哈希原始值；已释放时无操作。
+        /// </summary>
         public void AppendStateHash(int frame, int version, uint hash)
         {
             if (_disposed) return;
@@ -66,6 +87,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             });
         }
 
+        /// <summary>
+        /// 追加快照并复制非空负载；已释放时无操作。
+        /// </summary>
         public void AppendSnapshot(int frame, int opCode, byte[] payload)
         {
             if (_disposed) return;
@@ -78,6 +102,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             });
         }
 
+        /// <summary>
+        /// 创建父目录并覆盖目标文件，按各轨道的追加顺序写入；失败向外传播，重复释放不重试。
+        /// </summary>
         public void Dispose()
         {
             if (_disposed) return;

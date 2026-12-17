@@ -1986,16 +1986,16 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 1
+      Data: 3
     - Name: IntegerValue
       Entry: 3
-      Data: 1
+      Data: 0
     - Name: NumberValue
       Entry: 4
       Data: 0
     - Name: BooleanValue
       Entry: 5
-      Data: false
+      Data: true
     - Name: StringValue
       Entry: 6
       Data: 
@@ -2853,16 +2853,16 @@ MonoBehaviour:
       Data: 0
     - Name: Type
       Entry: 3
-      Data: 1
+      Data: 3
     - Name: IntegerValue
       Entry: 3
-      Data: 1
+      Data: 0
     - Name: NumberValue
       Entry: 4
       Data: 0
     - Name: BooleanValue
       Entry: 5
-      Data: false
+      Data: true
     - Name: StringValue
       Entry: 6
       Data: 
@@ -3278,4 +3278,4 @@ MonoBehaviour:
     - gameplay
     - migrated
   _sourceJsonPath: Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Sources/moba-gameplay.trigger.json
-  _lastSynchronizedHash: 765d2331cfeb2b223d4198ed6d83ef0b271b33ae35c4ad3c546a61eeb2153773
+  _lastSynchronizedHash: bc7b6306dc38b19165ee79f4e888e271cdd4e3c7eb82f058af79e3001c88ad02

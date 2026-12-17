@@ -397,7 +397,7 @@ namespace AbilityKit.Game.Editor
                 var source = !hasPlan ? (_configError == null ? "当前发布中未找到" : "发布配置不可用")
                     : record.EventId == 0 ? "无订阅键" : $"{record.Scope} · {record.EventName} · 事件 #{record.EventId}";
                 var references = _index.References(id);
-                if (_focusedPlan == 0 && !Matches(terms, id.ToString(), source) && !references.Any(path => Matches(terms, path))) continue;
+                if (_focusedPlan == 0 && !Matches(terms, id.ToString(), source) && !references.Any(location => Matches(terms, location.Label))) continue;
                 _index.Observed.TryGetValue(id, out var observed);
                 var evidence = observed != null ? $"阶段观测 {observed.ObservedCount} 次 / {observed.Cases.Count} 例"
                     : _availableCases > 0 ? "已读归档未观测到" : "无已读归档证据";
@@ -416,7 +416,9 @@ namespace AbilityKit.Game.Editor
                 }
                 EditorGUILayout.LabelField("已索引的直接配置引用", EditorStyles.miniBoldLabel);
                 if (references.Count == 0) EditorGUILayout.LabelField("未在已索引字段中发现引用。", EditorStyles.miniLabel);
-                foreach (var path in references) EditorGUILayout.LabelField(path, EditorStyles.wordWrappedMiniLabel);
+                foreach (var location in references)
+                    EditorGUILayout.LabelField(location.Label + "\n" + BattleTriggerAnalysisIndex.DescribeEntry(location.Entry, record),
+                        EditorStyles.wordWrappedMiniLabel);
                 if (observed == null) continue;
                 EditorGUILayout.LabelField($"已保留事件 {observed.RecordCount} 条（含聚合）", EditorStyles.miniBoldLabel);
                 foreach (var issue in observed.Issues.OrderBy(item => item.Key))

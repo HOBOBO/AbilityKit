@@ -10,8 +10,8 @@ using AbilityKit.HFSM.Visualization;
 namespace AbilityKit.HFSM.Runtime
 {
     /// <summary>
-    /// Deterministic hierarchical state-machine runtime. The compiled runtime owns copies of all
-    /// semantic definition values, so later authoring-model mutations cannot change execution.
+    /// 串行驱动确定性分层状态机，逻辑时钟与宿主由调用方提供。
+    /// 构造时复制定义语义并编译，后续修改作者化定义不会改变本运行时。
     /// </summary>
     public sealed class StateMachineRuntime<TOwner> : IVisualizationProvider
     {
@@ -28,6 +28,9 @@ namespace AbilityKit.HFSM.Runtime
         private int _currentFrame;
         private long _currentTimeRaw;
 
+        /// <summary>
+        /// 校验并复制定义，通过显式工厂绑定建立各状态与转换实例；定义或绑定无效时构造失败。
+        /// </summary>
         public StateMachineRuntime(
             TOwner owner,
             StateMachineDefinition definition,
@@ -44,30 +47,50 @@ namespace AbilityKit.HFSM.Runtime
             _root = _machines[_definition.RootMachineId];
         }
 
+        /// <summary>
+        /// 返回编译时计算的定义语义哈希，作为快照匹配依据。
+        /// </summary>
         public long DefinitionHash => _definitionHash;
 
+        /// <summary>
+        /// 指示根机器的初始化标记；判断能否继续推进还应考虑故障状态。
+        /// </summary>
         public bool IsInitialized => _initialized;
 
+        /// <summary>
+        /// 指示运行时是否处于故障状态；恢复有效快照可以清除此标记。
+        /// </summary>
         public bool IsFaulted => _faulted;
 
+        /// <summary>
+        /// 返回最近一次记录的逻辑帧，停止后不会在此属性中自动清零。
+        /// </summary>
         public int CurrentFrame => _currentFrame;
 
+        /// <summary>
+        /// 返回最近一次记录的固定时间，停止后不会在此属性中自动清零。
+        /// </summary>
         public Fixed64 CurrentTime => Fixed64.FromRaw(_currentTimeRaw);
 
+        /// <summary>
+        /// 追加非空观察器；已有的相同观察器不会重复注册，通知使用分派开始时的列表快照。
+        /// </summary>
         public void AddObserver(IRuntimeObserver observer)
         {
             if (observer == null) throw new ArgumentNullException(nameof(observer));
             if (!_observers.Contains(observer)) _observers.Add(observer);
         }
 
+        /// <summary>
+        /// 移除观察器，返回是否确实移除；空引用或未注册观察器返回假。
+        /// </summary>
         public bool RemoveObserver(IRuntimeObserver observer)
         {
             return observer != null && _observers.Remove(observer);
         }
 
         /// <summary>
-        /// Lazily created editor-visualization bridge. It subscribes itself as an observer, so
-        /// transition history and enter counts are captured from the runtime's own event stream.
+        /// 按需创建可视化桥接并订阅运行时观察事件；从订阅时起统计进入次数和转换历史。
         /// </summary>
         private HfsmRuntimeVisualization Visualization
         {
@@ -105,6 +128,10 @@ namespace AbilityKit.HFSM.Runtime
         IEnumerable<StateTransitionRecord> IVisualizationProvider.GetHistory(int maxCount)
             => Visualization.GetHistory(maxCount);
 
+        /// <summary>
+        /// 用非负帧与固定时间进入根机器，初始化的时间增量为零。
+        /// 重复初始化或故障时拒绝执行；进入过程抛出异常时标记故障。
+        /// </summary>
         public void Initialize(int frame, Fixed64 time)
         {
             EnsureNotFaulted();
@@ -127,6 +154,9 @@ namespace AbilityKit.HFSM.Runtime
             }
         }
 
+        /// <summary>
+        /// 推进一个严格递增的逻辑帧，固定时间不得回退；状态或转换执行抛出异常时标记故障并重新抛出。
+        /// </summary>
         public void Tick(int frame, Fixed64 time)
         {
             EnsureOperational();
@@ -136,11 +166,8 @@ namespace AbilityKit.HFSM.Runtime
         }
 
         /// <summary>
-        /// Re-evaluates the active hierarchy without advancing simulation time.
-        /// This is used when a gameplay action changes a condition parameter after
-        /// the regular frame tick has already run. It preserves deterministic frame
-        /// ownership while allowing state-owned entry/exit actions to become
-        /// observable in the same frame.
+        /// 使用当前帧与零时间增量重新推进活动层级，包括状态推进回调，不只是检查条件。
+        /// 可用于常规帧推进后同帧应用新的条件值，不改变当前帧或时间。
         /// </summary>
         public void ReevaluateCurrentFrame()
         {
@@ -170,8 +197,7 @@ namespace AbilityKit.HFSM.Runtime
         }
 
         /// <summary>
-        /// Dispatches a trigger from the root toward the active leaf. Returns true when a
-        /// transition accepted the trigger, including when it became pending.
+        /// 从根机器向活动叶子分派非空白触发键；转换接收触发即返回真，包括转换进入挂起状态。
         /// </summary>
         public bool Trigger(string triggerId)
         {
@@ -236,6 +262,9 @@ namespace AbilityKit.HFSM.Runtime
             }
         }
 
+        /// <summary>
+        /// 使用当前时钟和零增量退出活动层级并清除初始化标记；退出过程失败会标记故障并抛出异常。
+        /// </summary>
         public void Shutdown()
         {
             EnsureOperational();
@@ -256,6 +285,9 @@ namespace AbilityKit.HFSM.Runtime
             }
         }
 
+        /// <summary>
+        /// 返回从根到活动叶子的机器及状态路径快照，元素形如机器标识加斜杠加状态标识；未初始化时返回空列表。
+        /// </summary>
         public IReadOnlyList<string> GetActivePath()
         {
             if (!_initialized) return Array.Empty<string>();
@@ -273,6 +305,9 @@ namespace AbilityKit.HFSM.Runtime
             return path.AsReadOnly();
         }
 
+        /// <summary>
+        /// 捕获时钟、各机器的结构位置和参与状态的私有载荷；不捕获宿主，故障时拒绝捕获。
+        /// </summary>
         public RuntimeSnapshot CaptureSnapshot()
         {
             EnsureNotFaulted();
@@ -319,8 +354,8 @@ namespace AbilityKit.HFSM.Runtime
         }
 
         /// <summary>
-        /// Restores runtime structure without enter/exit callbacks. All structural and participant
-        /// payload validation runs before mutation. A participant throwing during Restore faults the runtime.
+        /// 先校验全部结构和参与者载荷，再恢复结构与私有状态，不执行状态进入或退出回调。
+        /// 实际导入失败会标记故障，已执行的载荷导入不保证自动撤销。
         /// </summary>
         public void RestoreSnapshot(RuntimeSnapshot snapshot)
         {
@@ -378,8 +413,9 @@ namespace AbilityKit.HFSM.Runtime
                 }
                 else
                 {
-                    // Preserve AbilityKit.HFSM's delayed-exit frame semantics: the source state gets its
-                    // final logic step before approval is checked, and the target is not ticked yet.
+                    /*
+                     * 延迟退出时，来源状态先完成本帧逻辑，再检查退出许可；本帧不会推进目标状态。
+                     */
                     state.Behavior.OnTick(_owner, in context);
                     if (state.ChildMachine != null) TickMachine(state.ChildMachine, in context);
 
@@ -835,7 +871,9 @@ namespace AbilityKit.HFSM.Runtime
                 }
                 catch
                 {
-                    // Diagnostics must not affect deterministic simulation.
+                    /*
+                     * 观察异常不能中断模拟或后续观察器的通知。
+                     */
                 }
             }
         }
@@ -855,6 +893,9 @@ namespace AbilityKit.HFSM.Runtime
 
         private static string StateKey(string machineId, string stateId) => machineId + "\0" + stateId;
 
+        /// <summary>
+        /// 保存已经校验的状态载荷及其对应的恢复参与者。
+        /// </summary>
         private sealed class StatePayloadRestore
         {
             public StatePayloadRestore(
@@ -869,6 +910,9 @@ namespace AbilityKit.HFSM.Runtime
             public StateRuntimeSnapshot Snapshot { get; }
         }
 
+        /// <summary>
+        /// 保存通过恢复预检的机器数据索引与待恢复的状态载荷集合。
+        /// </summary>
         private sealed class SnapshotRestorePlan
         {
             public SnapshotRestorePlan(

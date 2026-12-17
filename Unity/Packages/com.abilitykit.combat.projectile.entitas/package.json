@@ -1,0 +1,15 @@
+{
+  "name": "com.abilitykit.combat.projectile.entitas",
+  "version": "0.1.0",
+  "displayName": "AbilityKit Combat Projectile Entitas Adapter",
+  "unity": "2022.3",
+  "description": "Entitas installation and simulation step adapter for AbilityKit projectiles.",
+  "author": { "name": "AbilityKit" },
+  "dependencies": {
+    "com.abilitykit.combat.projectile": "0.1.0",
+    "com.abilitykit.core": "0.1.0",
+    "com.abilitykit.world.di": "0.1.0",
+    "com.abilitykit.world.entitas": "0.1.0",
+    "com.abilitykit.world.framesync": "0.1.0"
+  }
+}

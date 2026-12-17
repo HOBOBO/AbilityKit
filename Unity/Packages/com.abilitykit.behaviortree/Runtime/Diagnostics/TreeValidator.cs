@@ -10,8 +10,14 @@ namespace AbilityKit.BehaviorTree.Diagnostics
     using AbilityKit.BehaviorTree.Execution;
     using AbilityKit.BehaviorTree.Registry;
 
+    /// <summary>
+    /// 根据树定义和已注册的节点描述检查可执行结构、属性及黑板声明，不实例化节点或解析跨树引用。
+    /// </summary>
     public static class TreeValidator
     {
+        /// <summary>
+        /// 执行定义校验，只返回错误级别的消息文本；需要诊断码或定位信息时使用 <see cref="ValidateDiagnostics"/>。
+        /// </summary>
         public static List<string> Validate(TreeDefinition definition, NodeRegistry registry)
         {
             var diagnostics = ValidateDiagnostics(definition, registry);
@@ -26,6 +32,10 @@ namespace AbilityKit.BehaviorTree.Diagnostics
             return errors;
         }
 
+        /// <summary>
+        /// 返回格式版本、节点连接、属性及黑板契约校验的结构化诊断。
+        /// 校验范围为传入的单棵定义；子树解析、展开和节点初始化由其他构建阶段负责。
+        /// </summary>
         public static List<ValidationDiagnostic> ValidateDiagnostics(TreeDefinition definition, NodeRegistry registry)
         {
             var diagnostics = new List<ValidationDiagnostic>();

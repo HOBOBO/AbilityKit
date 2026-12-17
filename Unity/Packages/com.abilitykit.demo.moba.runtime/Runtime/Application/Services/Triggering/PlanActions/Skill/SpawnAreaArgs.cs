@@ -1,5 +1,7 @@
 using AbilityKit.Triggering.Runtime.Plan;
 
+using AbilityKit.Combat.Projectile;
+
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
     public readonly struct SpawnAreaArgs
@@ -25,6 +27,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly float Length;
         public readonly float InitialRadius;
         public readonly float RadiusGrowthPerFrame;
+        public readonly AreaRectangleGrowth RectangleGrowth;
+        /// <summary>
+        /// 矩形绕近端支点的旋转扫掠配置。
+        /// </summary>
+        public readonly AreaRotationSweep RotationSweep;
         public readonly float InnerRadius;
         public readonly bool AnchorAtOrigin;
         public readonly int GroupKey;
@@ -65,7 +72,9 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             float forwardYawDeg = 0f,
             bool captureCastFrame = false,
             int claimUnitSubTypeMask = 0,
-            bool replaceEventArea = false)
+            bool replaceEventArea = false,
+            AreaRectangleGrowth rectangleGrowth = default,
+            AreaRotationSweep rotationSweep = default)
         {
             AreaId = areaId;
             PositionMode = positionMode;
@@ -88,6 +97,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             Length = length;
             InitialRadius = initialRadius;
             RadiusGrowthPerFrame = radiusGrowthPerFrame;
+            RectangleGrowth = rectangleGrowth;
+            RotationSweep = rotationSweep;
             InnerRadius = innerRadius;
             AnchorAtOrigin = anchorAtOrigin;
             GroupKey = groupKey;

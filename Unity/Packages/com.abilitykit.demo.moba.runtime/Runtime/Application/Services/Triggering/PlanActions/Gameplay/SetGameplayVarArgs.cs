@@ -2,13 +2,17 @@ using AbilityKit.Demo.Moba.Gameplay;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.SetGameplayVar)]
     public readonly struct SetGameplayVarArgs
     {
         public readonly int KeyId;
         public readonly double Value;
         public readonly int ScopePayloadFieldId;
 
-        public SetGameplayVarArgs(int keyId, double value, int scopePayloadFieldId = 0)
+        public SetGameplayVarArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "key_id", "keyid", "id")] int keyId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0d, false, "value", "amount")] double value,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, false, "scope_payload_field_id", "scopePayloadFieldId", "scope_field_id", "field_id")] int scopePayloadFieldId = 0)
         {
             KeyId = keyId;
             Value = value;

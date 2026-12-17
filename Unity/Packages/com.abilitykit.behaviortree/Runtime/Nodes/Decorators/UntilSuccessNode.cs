@@ -6,11 +6,19 @@ using AbilityKit.BehaviorTree.Execution;
 using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
-    /// <summary>直到成功：子节点 Failure 时下tick 重试，Success 时以 Success 完成</summary>
+    /// <summary>
+    /// 子节点失败后在后续推进中重试，直到收到成功并以成功结束。
+    /// </summary>
     public class UntilSuccessNode : DecoratorNode
     {
+        /// <summary>
+        /// 未收到成功结果时允许继续派发子节点。
+        /// </summary>
         protected internal override bool CanExecute() => State != NodeState.Success;
 
+        /// <summary>
+        /// 记录子节点退出时的结果，供后续派发判断使用。
+        /// </summary>
         protected internal override void OnChildExecuted(int childIndex, NodeState childState)
             => State = childState;
     }

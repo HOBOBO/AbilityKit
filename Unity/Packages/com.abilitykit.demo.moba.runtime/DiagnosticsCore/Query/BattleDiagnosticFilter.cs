@@ -54,7 +54,9 @@ namespace AbilityKit.Demo.Moba.Diagnostics
                 case BattleDiagnosticTriggerAnalysisStage.Execution:
                     return trigger.Result == BattleDiagnosticTriggerAnalysisResult.Passed ||
                            trigger.Result == BattleDiagnosticTriggerAnalysisResult.Failed ||
-                           trigger.Result == BattleDiagnosticTriggerAnalysisResult.Blocked;
+                           trigger.Result == BattleDiagnosticTriggerAnalysisResult.Blocked ||
+                           (trigger.Stage == BattleDiagnosticTriggerAnalysisStage.Plan &&
+                            trigger.Result == BattleDiagnosticTriggerAnalysisResult.Skipped);
                 default:
                     return false;
             }

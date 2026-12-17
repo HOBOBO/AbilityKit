@@ -80,8 +80,14 @@ namespace AbilityKit.Combat.Projectile
         public int? NextStayFrame { get; }
     }
 
+    /// <summary>
+    /// 活动投射物的只读浮点视图，用于玩法查询，不用于精确恢复定点状态。
+    /// </summary>
     public readonly struct ProjectileRuntimeState
     {
+        /// <summary>
+        /// 用给定姿态、来源和进度构造查询视图，不推进弹体。
+        /// </summary>
         public ProjectileRuntimeState(
             ProjectileId id,
             in Vec3 position,
@@ -112,22 +118,64 @@ namespace AbilityKit.Combat.Projectile
             LinearTravelDistance = linearTravelDistance;
         }
 
+        /// <summary>
+        /// 距离耗尽后进入到点暂停或距离返程的帧；未经历该转换时为负一。
+        /// </summary>
         public int ArrivedFrame { get; }
+        /// <summary>
+        /// 是否记录了出程到达帧；不表示返程已经结束。
+        /// </summary>
         public bool HasArrived => ArrivedFrame >= 0;
+        /// <summary>
+        /// 活动投射物的世界内标识。
+        /// </summary>
         public ProjectileId Id { get; }
+        /// <summary>
+        /// 查询时的世界位置，由活动弹体的定点位置转换而来。
+        /// </summary>
         public Vec3 Position { get; }
+        /// <summary>
+        /// 查询时的当前运动方向。
+        /// </summary>
         public Vec3 Direction { get; }
+        /// <summary>
+        /// 直接发射该投射物的角色标识。
+        /// </summary>
         public int LauncherActorId { get; }
+        /// <summary>
+        /// 发射链根角色的标识。
+        /// </summary>
         public int RootActorId { get; }
+        /// <summary>
+        /// 弹体在一次发射阵型中的槽位索引。
+        /// </summary>
         public int PatternSlotIndex { get; }
+        /// <summary>
+        /// 此次发射阵型的槽位总数。
+        /// </summary>
         public int PatternSlotCount { get; }
+        /// <summary>
+        /// 是否暂停运动与寿命消耗；暂停期间仍可产生周期通知。
+        /// </summary>
         public bool IsSuspended { get; }
+        /// <summary>
+        /// 出生时的世界位置，不随外部改写当前位置而更新。
+        /// </summary>
         public Vec3 SpawnPosition { get; }
+        /// <summary>
+        /// 已计入运行状态的累计路程，按每次帧推进的首尾位移长度累加。
+        /// </summary>
         public float DistanceTravelled { get; }
+        /// <summary>
+        /// 生成参数记录的出生帧。
+        /// </summary>
         public int SpawnFrame { get; }
+        /// <summary>
+        /// 已计入运行状态的模拟秒数，不含暂停或无正向移动量的帧。
+        /// </summary>
         public float ElapsedSeconds { get; }
         /// <summary>
-        /// ??????????????????????????????
+        /// 仅在非追踪、非弹射、无定时返程且按距离直接退出，并仍有正距离预算时，提供累计路程与剩余预算之和；其他情况为零。
         /// </summary>
         public float LinearTravelDistance { get; }
     }

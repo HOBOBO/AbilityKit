@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Unity/Packages/com.abilitykit.combat.projectile/AreaSweeps/**/*.cs" />
+    <ProjectReference Include="../AbilityKit.Core/AbilityKit.Core.csproj" />
+    <ProjectReference Include="../AbilityKit.Combat.Collision.Abstractions/AbilityKit.Combat.Collision.Abstractions.csproj" />
+    <ProjectReference Include="../AbilityKit.Combat.Projectile/AbilityKit.Combat.Projectile.csproj" />
+  </ItemGroup>
+</Project>

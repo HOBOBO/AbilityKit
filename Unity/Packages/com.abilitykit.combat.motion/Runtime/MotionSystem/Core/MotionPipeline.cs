@@ -7,6 +7,10 @@ using AbilityKit.Core.Mathematics;
 
 namespace AbilityKit.Combat.MotionSystem.Core
 {
+    /// <summary>
+    /// 管理实体运动来源的分组仲裁、单步推进和碰撞求解。
+    /// 步长由调用方提供；来源引用及其领域生命周期仍由调用方管理。
+    /// </summary>
     public sealed class MotionPipeline : IDisposable
     {
         private List<IMotionSource> _sources;
@@ -14,8 +18,10 @@ namespace AbilityKit.Combat.MotionSystem.Core
         private List<int> _suppressedGroups;
         private bool _disposed;
 
-        // 主导源碰撞策略的 group 优先级（高→低）：硬控 > 主动技能 > 寻路 > 基础移动。
-        // 固定数组序保证选取确定性（不依赖字典迭代序）。
+        /*
+         * 碰撞覆盖按控制、技能、路径跟随、基础移动、被动位移的组优先序选择。
+         * 以固定组顺序检查，避免依赖仲裁字典的枚举顺序。
+         */
         private static readonly int[] PolicyGroupPrecedence =
         {
             MotionGroups.Control,
@@ -25,6 +31,9 @@ namespace AbilityKit.Combat.MotionSystem.Core
             MotionGroups.PassiveDisplacement,
         };
 
+        /// <summary>
+        /// 租用来源表与仲裁工作区，创建尚无运动来源的管线。
+        /// </summary>
         public MotionPipeline()
         {
             _sources = MotionPipelinePool.RentSourceList();
@@ -32,14 +41,28 @@ namespace AbilityKit.Combat.MotionSystem.Core
             _suppressedGroups = MotionPipelinePool.RentIntList();
         }
 
+        /// <summary>
+        /// 负责把期望位移转换为实际位移的求解器；未设置或设为空时使用直通求解器。
+        /// </summary>
         public IMotionSolver Solver { get; set; } = NoMotionSolver.Instance;
+        /// <summary>
+        /// 可选的命中及来源结束通知接收器；为空时不发送通知。
+        /// </summary>
         public IMotionEventSink Events { get; set; }
 
+        /// <summary>
+        /// 可选的组间抑制规则；为空时仍执行同组仲裁，但不应用跨组抑制。
+        /// </summary>
         public MotionPipelinePolicy Policy { get; set; }
 
+        /// <summary>
+        /// 当前保存的来源数，包含尚未清理的非活动来源；释放后为零。
+        /// </summary>
         public int SourceCount => _sources?.Count ?? 0;
 
-        /// <summary>Reference membership only; does not activate, reorder or replace a source.</summary>
+        /// <summary>
+        /// 查询来源是否在当前列表中，使用列表的默认相等比较，不推进、重排或替换来源。
+        /// </summary>
         public bool ContainsSource(IMotionSource source)
         {
             EnsureNotDisposed();
@@ -106,6 +129,9 @@ namespace AbilityKit.Combat.MotionSystem.Core
             for (var i = 0; i < order.Count; i++) _sources.Add(order[i]);
         }
 
+        /// <summary>
+        /// 按对象引用身份校验恢复名单，避免来源自定义相等比较改变成员判断。
+        /// </summary>
         private sealed class SourceReferenceComparer : IEqualityComparer<IMotionSource>
         {
             internal static readonly SourceReferenceComparer Instance = new SourceReferenceComparer();
@@ -115,6 +141,10 @@ namespace AbilityKit.Combat.MotionSystem.Core
             public int GetHashCode(IMotionSource obj) => RuntimeHelpers.GetHashCode(obj);
         }
 
+        /// <summary>
+        /// 添加来源，再按优先级降序排序；相同优先级不保证插入顺序，也不检查重复引用。
+        /// </summary>
+        /// <exception cref="ArgumentNullException">来源为空。</exception>
         public void AddSource(IMotionSource source)
         {
             EnsureNotDisposed();
@@ -123,6 +153,9 @@ namespace AbilityKit.Combat.MotionSystem.Core
             _sources.Sort((a, b) => b.Priority.CompareTo(a.Priority));
         }
 
+        /// <summary>
+        /// 从列表移除首个按默认相等规则匹配的来源；为空或未找到时返回假，不调用取消或归池。
+        /// </summary>
         public bool RemoveSource(IMotionSource source)
         {
             EnsureNotDisposed();
@@ -130,12 +163,18 @@ namespace AbilityKit.Combat.MotionSystem.Core
             return _sources.Remove(source);
         }
 
+        /// <summary>
+        /// 清空来源列表，不发送完成通知，也不取消或归还来源。
+        /// </summary>
         public void ClearSources()
         {
             EnsureNotDisposed();
             _sources.Clear();
         }
 
+        /// <summary>
+        /// 清理来源与仲裁工作区，重置求解器、通知接收器及抑制策略；不归还管线或来源。
+        /// </summary>
         public void Reset()
         {
             EnsureNotDisposed();
@@ -147,6 +186,11 @@ namespace AbilityKit.Combat.MotionSystem.Core
             Policy = null;
         }
 
+        /// <summary>
+        /// 推进一次运动：清理非活动来源，按组仲裁，累加期望位移，再求解并更新位置、速度和时间。
+        /// 同组非叠加来源中，优先使用最高优先级；相同时选择当前来源列表中位置靠后的项。
+        /// 在来源由活动变为非活动时同步发送结束通知，在应用求解结果后发送命中通知。
+        /// </summary>
         public MotionSolveResult Tick(int id, ref MotionState state, float dt, ref MotionOutput output)
         {
             EnsureNotDisposed();
@@ -235,7 +279,10 @@ namespace AbilityKit.Combat.MotionSystem.Core
                 }
             }
 
-            // 选主导贡献源的碰撞策略（按 group 优先级，命中可选 IMotionCollisionPolicySource 才透传）。
+            /*
+             * 从未被抑制的组中按优先序寻找可用的覆盖策略。
+             * 同组按当前列表正序检查；非叠加来源必须是组内仲裁胜出项。
+             */
             output.HasDominantCollisionPolicy = false;
             for (int pi = 0; pi < PolicyGroupPrecedence.Length; pi++)
             {
@@ -287,7 +334,9 @@ namespace AbilityKit.Combat.MotionSystem.Core
 
             state.Position = new Vec3(state.Position.X + result.AppliedDelta.X, state.Position.Y + result.AppliedDelta.Y, state.Position.Z + result.AppliedDelta.Z);
             state.Velocity = output.NewVelocity;
-            // state.Time 是公共状态字段（快照/调试读），IEEE 加法位一致；源级计时（FixedDelta/Trajectory）已是 raw 定点。
+            /*
+             * 公共时间字段按传入秒数累加；需要定点计时的来源仍维护各自的定点进度。
+             */
             state.Time += dt;
 
             if (result.Hit.Hit)
@@ -339,6 +388,10 @@ namespace AbilityKit.Combat.MotionSystem.Core
             return false;
         }
 
+        /// <summary>
+        /// 幂等释放内部集合并断开求解器、事件和规则引用，不调用来源取消。
+        /// 释放后的管线不能再次推进或归还至管线池。
+        /// </summary>
         public void Dispose()
         {
             if (_disposed) return;

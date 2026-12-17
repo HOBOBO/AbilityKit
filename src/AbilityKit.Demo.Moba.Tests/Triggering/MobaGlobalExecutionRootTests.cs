@@ -1,7 +1,18 @@
 using System.Reflection;
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.World.DI;
+using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Eventing;
-using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages;
+using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Events.Unit;
+using AbilityKit.Demo.Moba.Gameplay.Triggering;
+using AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile;
+using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
+using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Triggering.Eventing;
+using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan;
@@ -14,26 +25,144 @@ namespace AbilityKit.Demo.Moba.Tests.Triggering;
 public sealed class MobaGlobalExecutionRootTests
 {
     [Theory]
-    [InlineData(71001, 72001)]
-    [InlineData(71002, 72002)]
-    public void Global_event_runs_published_tree_with_original_typed_payload(int triggerId, int eventId)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_event_runs_published_tree_on_existing_payload_channel(bool useBoxedChannel)
     {
+        const int triggerId = 71001;
+        const int eventId = 72001;
         using var harness = new TriggeringTestHarness<IWorldResolver>();
         var root = new RecordingRoot();
         var plan = new TriggerPlan<object>(phase: 0, priority: 65, triggerId: triggerId);
-        var record = new TriggerPlanJsonDatabase.Record(triggerId, "test.global.tree", eventId,
+        var eventName = useBoxedChannel ? MobaUnitTriggering.Events.Die : "test.global.tree";
+        var record = new TriggerPlanJsonDatabase.Record(triggerId, eventName, eventId,
             TriggerPlanScope.Global, in plan, root);
-        var register = typeof(PlanTriggeringStage).GetMethod("RegisterGlobalExecutionRoot",
-            BindingFlags.Static | BindingFlags.NonPublic)!;
-        register.Invoke(null, new object[] { harness.Runner, typeof(TestPayload), record });
+        using var registration = MobaGlobalEventPlanRegistration.Register(harness.Runner,
+            useBoxedChannel ? typeof(UnitDieEventPayload) : typeof(TestPayload), in record);
 
-        var payload = new TestPayload();
-        harness.Publish(new EventKey<TestPayload>(eventId + 100), payload);
-        Assert.Equal(0, root.Count);
-        harness.Publish(new EventKey<TestPayload>(eventId), payload);
+        if (useBoxedChannel)
+        {
+            var death = new UnitDieEventPayload(10, 20, 0, 0, 0, 1f);
+            harness.Publish(new EventKey<UnitDieEventPayload>(eventId), death);
+            Assert.Equal(0, root.Count);
+            object payload = death;
+            harness.Publish(new EventKey<object>(eventId), payload);
+            Assert.Same(payload, root.Payload);
+        }
+        else
+        {
+            var payload = new TestPayload();
+            harness.Publish(new EventKey<object>(eventId), payload);
+            Assert.Equal(0, root.Count);
+            harness.Publish(new EventKey<TestPayload>(eventId), payload);
+            Assert.Same(payload, root.Payload);
+        }
         Assert.Equal(1, root.Count);
-        Assert.Same(payload, root.Payload);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Projectile_hit_producer_runs_global_rule_once_and_stops_after_disposal(bool useTree)
+    {
+        const int triggerId = 71002;
+        var eventName = ProjectileTriggering.Events.Hit;
+        var eventId = TriggeringIdUtil.GetEventEid(eventName);
+        using var harness = new TriggeringTestHarness<IWorldResolver>();
+        var builder = new WorldContainerBuilder();
+        builder.RegisterInstance<IEventBus>(harness.EventBus);
+        using var scope = builder.Build().CreateScope();
+        var system = new MobaProjectileSyncSystem(new global::Contexts(), scope);
+        system.Initialize();
+
+        var root = new RecordingRoot();
+        var flatCount = 0;
+        var action = new ActionCallPlan(new ActionId(72002));
+        harness.RegisterAction<NamedAction0<ProjectileHitEvent, object, IWorldResolver>>(action.Id,
+            (_, _, _) => flatCount++);
+        var plan = new TriggerPlan<object>(0, 0, triggerId, actions: new[] { action });
+        var record = new TriggerPlanJsonDatabase.Record(triggerId, eventName, eventId,
+            TriggerPlanScope.Global, in plan, useTree ? root : null);
+        Assert.True(new MobaEventSubscriptionRegistry().TryGetArgsType(eventName, out var argsType));
+        using (MobaGlobalEventPlanRegistration.Register(harness.Runner, argsType, in record))
+            MobaProjectileStageTriggerExecutor.ExecuteHit(system, default, hitActorId: 10);
+        MobaProjectileStageTriggerExecutor.ExecuteHit(system, default, hitActorId: 10);
+
+        Assert.Equal(useTree ? 1 : 0, root.Count);
+        Assert.Equal(useTree ? 0 : 1, flatCount);
+        if (useTree) Assert.IsType<ProjectileHitEvent>(root.Payload);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Gameplay_binds_only_effective_tree_and_unbinds_it_when_switching_to_flat_plan(bool alsoHasFlatActions)
+    {
+        const int firstTrigger = 71011;
+        const int secondTrigger = 71012;
+        var durationEvent = GameplayTriggerEvents.GetKey(GameplayTriggerEvents.TimeExpired);
+        var staleEvent = GameplayTriggerEvents.GetKey(GameplayTriggerEvents.Tick);
+        var secondEvent = GameplayTriggerEvents.GetKey(GameplayTriggerEvents.Started);
+        var endGame = new ActionCallPlan(TriggeringConstants.EndGameId);
+        ActionSchemaRegistry.Register<EndGameArgs, IWorldResolver>(EndGameSchema.Instance);
+
+        var db = new TriggerPlanJsonDatabase();
+        var flat = new[] { endGame };
+        var stalePlan = new TriggerPlan<object>(0, 0, firstTrigger, actions: flat);
+        db.AddRecord(new TriggerPlanJsonDatabase.Record(firstTrigger, GameplayTriggerEvents.Tick,
+            staleEvent.IntId, TriggerPlanScope.Global, in stalePlan));
+        var effectivePlan = new TriggerPlan<object>(0, 0, firstTrigger, actions: alsoHasFlatActions ? flat : null);
+        var root = new SequenceTriggerPlanExecutable(new[] { new ActionCallTriggerPlanExecutable(endGame) });
+        var overrides = new TriggerPlanJsonDatabase();
+        overrides.AddRecord(new TriggerPlanJsonDatabase.Record(firstTrigger, GameplayTriggerEvents.TimeExpired,
+            durationEvent.IntId, TriggerPlanScope.Global, in effectivePlan, root));
+        db.MergeFrom(overrides, replaceExisting: true);
+        var secondPlan = new TriggerPlan<object>(0, 0, secondTrigger, actions: flat);
+        db.AddRecord(new TriggerPlanJsonDatabase.Record(secondTrigger, GameplayTriggerEvents.Started,
+            secondEvent.IntId, TriggerPlanScope.Global, in secondPlan));
+
+        using var harness = new TriggeringTestHarness<IWorldResolver>();
+        var treePayloads = new List<object>();
+        var flatPayloads = new List<GameplayLifecycleEventArgs>();
+        harness.RegisterAction<NamedAction0<object, object, IWorldResolver>>(endGame.Id, (payload, _, _) => treePayloads.Add(payload));
+        harness.RegisterAction<NamedAction0<GameplayLifecycleEventArgs, object, IWorldResolver>>(endGame.Id, (payload, _, _) => flatPayloads.Add(payload));
+        var service = new MobaGameplayTriggerBindingService();
+        SetDependency(service, "_triggerDb", db);
+        SetDependency(service, "_runner", harness.Runner);
+        SetDependency(service, "_eventRegistry", new MobaEventSubscriptionRegistry());
+
+        try
+        {
+            var first = new GameplayMO(new GameplayDTO { Id = 1, DefaultDurationMs = 1000, TriggerIds = new[] { firstTrigger } });
+            Assert.True(service.Bind(first), service.LastFailureReason);
+            var payload = new GameplayLifecycleEventArgs(10, 1, 0, "time_expired");
+            harness.Publish(staleEvent, payload);
+            Assert.Empty(treePayloads);
+            Assert.Empty(flatPayloads);
+            harness.Publish(durationEvent, payload);
+            Assert.Same(payload, Assert.Single(treePayloads));
+            Assert.Empty(flatPayloads);
+
+            var second = new GameplayMO(new GameplayDTO { Id = 2, TriggerIds = new[] { secondTrigger } });
+            Assert.True(service.Bind(second), service.LastFailureReason);
+            Assert.Equal(second.Id, service.BoundGameplayId);
+            harness.Publish(durationEvent, payload);
+            harness.Publish(secondEvent, payload);
+            Assert.Single(treePayloads);
+            Assert.Same(payload, Assert.Single(flatPayloads));
+
+            service.Unbind();
+            harness.Publish(secondEvent, payload);
+            Assert.Single(flatPayloads);
+        }
+        finally
+        {
+            service.Dispose();
+        }
+    }
+
+    private static void SetDependency(MobaGameplayTriggerBindingService service, string field, object value) =>
+        typeof(MobaGameplayTriggerBindingService).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, value);
 
     private sealed class TestPayload { }
 

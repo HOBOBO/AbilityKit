@@ -5,6 +5,79 @@ using MemoryPack;
 namespace AbilityKit.Protocol.Moba.Generated.GatewayFrameSync
 {
     /// <summary>
+    /// GM 训练用结算帧的可选角色绑定载体。普通载荷仍从 MemoryPack 对象头开始。
+    /// </summary>
+    public static class MobaFrameActorScope
+    {
+        private const byte Marker = 250;
+        private const byte ReplacementResultMarker = 249;
+        private const int HeaderSize = 1 + sizeof(int);
+
+        /// <summary>
+        /// 判断载荷是否声明了角色绑定，不代表载荷已通过校验。
+        /// </summary>
+        public static bool HasScope(byte[] payload) => payload != null && payload.Length > 0 && payload[0] == Marker;
+
+        /// <summary>
+        /// 给已有命令载荷绑定其提交时的 Actor，不改变命令操作码。
+        /// </summary>
+        public static byte[] Write(int actorId, byte[] payload)
+        {
+            if (actorId <= 0) throw new ArgumentOutOfRangeException(nameof(actorId));
+            if (payload == null || payload.Length == 0 || HasScope(payload)) throw new ArgumentException(nameof(payload));
+            var bytes = new byte[HeaderSize + payload.Length];
+            bytes[0] = Marker;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(1), actorId);
+            payload.CopyTo(bytes, HeaderSize);
+            return bytes;
+        }
+
+        /// <summary>
+        /// 读取角色绑定及原始载荷；拒绝缺省身份、空载荷和嵌套载体。
+        /// </summary>
+        public static bool TryRead(byte[] scoped, out int actorId, out byte[] payload)
+        {
+            actorId = 0;
+            payload = null;
+            if (!HasScope(scoped) || scoped.Length <= HeaderSize || scoped[HeaderSize] == Marker) return false;
+            actorId = BinaryPrimitives.ReadInt32LittleEndian(scoped.AsSpan(1));
+            if (actorId <= 0) return false;
+            payload = scoped.AsSpan(HeaderSize).ToArray();
+            return true;
+        }
+
+        /// <summary>
+        /// 结算记录附带服务端已执行的角色绑定，用来核对帧末结构，不用于受理客户端请求。
+        /// </summary>
+        public static byte[] WriteReplacementResult(byte[] request, int newActorId)
+        {
+            if (!TryRead(request, out var oldActorId, out _) || newActorId <= 0 || newActorId == oldActorId)
+                throw new ArgumentException("Invalid settled hero replacement.");
+            var bytes = new byte[request.Length + sizeof(int)];
+            request.AsSpan(0, HeaderSize).CopyTo(bytes);
+            bytes[0] = ReplacementResultMarker;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(HeaderSize), newActorId);
+            request.AsSpan(HeaderSize).CopyTo(bytes.AsSpan(HeaderSize + sizeof(int)));
+            return bytes;
+        }
+
+        /// <summary>
+        /// 读取权威换角执行结果中的前后角色身份及原命令载荷。
+        /// </summary>
+        public static bool TryReadReplacementResult(byte[] bytes, out int oldActorId, out int newActorId, out byte[] payload)
+        {
+            oldActorId = newActorId = 0;
+            payload = null;
+            if (bytes == null || bytes.Length <= HeaderSize + sizeof(int) || bytes[0] != ReplacementResultMarker) return false;
+            oldActorId = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1));
+            newActorId = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(HeaderSize));
+            if (oldActorId <= 0 || newActorId <= 0 || oldActorId == newActorId) return false;
+            payload = bytes.AsSpan(HeaderSize + sizeof(int)).ToArray();
+            return true;
+        }
+    }
+
+    /// <summary>
     /// 与结算订阅配套的 MOBA 输入提交与指标查询操作码。
     /// </summary>
     public static class OpCodes

@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 数值型修改器处理器
-    // ============================================================================
+    /*
+     * 数值型修改器处理器
+     */
 
     /// <summary>
     /// 数值型修改器处理器。
@@ -55,9 +55,9 @@ namespace AbilityKit.Modifiers
         }
     }
 
-    // ============================================================================
-    // 整数型修改器处理器
-    // ============================================================================
+    /*
+     * 整数型修改器处理器
+     */
 
     /// <summary>
     /// 整数型修改器处理器。
@@ -70,7 +70,9 @@ namespace AbilityKit.Modifiers
         /// </summary>
         protected override int ApplyOperator(int currentValue, IModifierOperator op, float modifierValue)
         {
-            // IModifierOperator 返回 float，需要转换
+            /*
+             * IModifierOperator 返回 float，需要转换
+             */
             float result = op.Apply(currentValue, modifierValue);
             return (int)result;
         }
@@ -101,9 +103,9 @@ namespace AbilityKit.Modifiers
         }
     }
 
-    // ============================================================================
-    // 布尔型修改器处理器
-    // ============================================================================
+    /*
+     * 布尔型修改器处理器
+     */
 
     /// <summary>
     /// 布尔型修改器处理器。
@@ -115,6 +117,9 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public class BooleanModifierHandler : IModifierHandler<bool>
     {
+        /// <summary>
+        /// 用非零整数载荷表示真；覆盖替换原值，加法执行异或，其余运算保留原值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public virtual bool Apply(bool currentValue, in ModifierData modifier, IModifierContext context)
         {
@@ -128,12 +133,18 @@ namespace AbilityKit.Modifiers
             };
         }
 
+        /// <summary>
+        /// 比较布尔值，假小于真。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public virtual int Compare(bool a, bool b)
         {
             return (a ? 1 : 0).CompareTo(b ? 1 : 0);
         }
 
+        /// <summary>
+        /// 任一候选为真时返回真；空输入返回假。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public virtual bool Combine(in Span<bool> values)
         {
@@ -145,9 +156,9 @@ namespace AbilityKit.Modifiers
         }
     }
 
-    // ============================================================================
-    // 枚举型修改器处理器
-    // ============================================================================
+    /*
+     * 枚举型修改器处理器
+     */
 
     /// <summary>
     /// 枚举型修改器处理器。
@@ -157,6 +168,9 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public class EnumModifierHandler<TEnum> : IModifierHandler<TEnum> where TEnum : struct, Enum
     {
+        /// <summary>
+        /// 仅解析覆盖运算携带的枚举文本，解析失败时返回原值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public virtual TEnum Apply(TEnum currentValue, in ModifierData modifier, IModifierContext context)
         {
@@ -170,12 +184,18 @@ namespace AbilityKit.Modifiers
             return currentValue;
         }
 
+        /// <summary>
+        /// 按拆箱后的整数值比较；此实现要求枚举底层类型为 <see cref="int"/>。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public virtual int Compare(TEnum a, TEnum b)
         {
             return ((int)(object)a).CompareTo((int)(object)b);
         }
 
+        /// <summary>
+        /// 返回首项，不合并标志位；没有候选时返回枚举默认值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public virtual TEnum Combine(in Span<TEnum> values)
         {

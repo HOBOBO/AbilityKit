@@ -5,6 +5,12 @@ using AbilityKit.Core.Collections;
 
 namespace AbilityKit.Ability.Host
 {
+    /// <summary>
+    /// 将收到的帧包按帧号分别汇集为输入和快照信封，不负责去重、推进时钟或恢复世界。
+    /// </summary>
+    /// <remarks>
+    /// 实例只按帧号分组，不按世界区分；调用方应为不同世界分别聚合，并串行访问实例。
+    /// </remarks>
     public sealed class RemoteFrameAggregator
     {
         private readonly Dictionary<int, List<PlayerInputCommand>> _inputsByFrame = new Dictionary<int, List<PlayerInputCommand>>(256);
@@ -12,6 +18,10 @@ namespace AbilityKit.Ability.Host
         private readonly SortedIntSet _inputFrames = new SortedIntSet(256);
         private readonly SortedIntSet _snapshotFrames = new SortedIntSet(256);
 
+        /// <summary>
+        /// 追加帧包中的输入和可用快照信封，忽略空包和负帧号。
+        /// 同帧数据按追加顺序保留，输入在包内仍按原顺序排列。
+        /// </summary>
         public void AddPacket(FramePacket packet)
         {
             if (packet == null) return;
@@ -47,6 +57,9 @@ namespace AbilityKit.Ability.Host
             }
         }
 
+        /// <summary>
+        /// 将指定帧已汇集的输入复制到数组；无输入时返回空数组，不移除缓存。
+        /// </summary>
         public RemoteInputFrame BuildInputFrame(FrameIndex frame)
         {
             var f = frame.Value;
@@ -58,6 +71,9 @@ namespace AbilityKit.Ability.Host
             return new RemoteInputFrame(frame, Array.Empty<PlayerInputCommand>());
         }
 
+        /// <summary>
+        /// 为指定帧构造快照信封数组；无信封时返回空数组，不移除缓存或深拷贝信封。
+        /// </summary>
         public RemoteSnapshotFrame BuildSnapshotFrame(FrameIndex frame)
         {
             var f = frame.Value;
@@ -69,12 +85,18 @@ namespace AbilityKit.Ability.Host
             return new RemoteSnapshotFrame(frame, Array.Empty<ISnapshotEnvelope>());
         }
 
+        /// <summary>
+        /// 移除帧号严格小于保留边界的输入和快照分组，不限制后续追加的帧号。
+        /// </summary>
         public void TrimBefore(int minFrameInclusive)
         {
             TrimDictionaryBefore(_inputsByFrame, _inputFrames, minFrameInclusive);
             TrimDictionaryBefore(_envelopesByFrame, _snapshotFrames, minFrameInclusive);
         }
 
+        /// <summary>
+        /// 清空所有输入与快照分组及其帧号索引，以便重新聚合。
+        /// </summary>
         public void Clear()
         {
             _inputsByFrame.Clear();

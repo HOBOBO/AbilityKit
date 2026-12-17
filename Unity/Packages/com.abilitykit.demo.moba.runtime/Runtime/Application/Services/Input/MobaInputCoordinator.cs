@@ -8,6 +8,8 @@ using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Demo.Moba.Services.EntityManager;
 using AbilityKit.Demo.Moba.Services.LogicWorld;
 using AbilityKit.Protocol.Moba.StateSync;
+using AbilityKit.Protocol.Moba;
+using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using AbilityKit.Demo.Moba.Diagnostics;
 
 namespace AbilityKit.Demo.Moba.Services
@@ -35,6 +37,8 @@ namespace AbilityKit.Demo.Moba.Services
         private long _nextDiagnosticCommandId;
         private bool _replayActive;
         private bool _clientBound;
+        private bool _settledTimelineBound;
+        private HashSet<PlayerId> _authorityReplacedPlayers;
 
         /// <summary>
         /// 开始捕获权威输入。调用方须在世界通过帧完成检查后提交捕获。
@@ -47,7 +51,7 @@ namespace AbilityKit.Demo.Moba.Services
 
             return new MobaAuthorityFrameCapture(frame, _actionAcks,
                 (inputs, before, after) => TrySubmitWithContext(frame, inputs,
-                    CreateContext(MobaInputExecutionKind.Authority), before, after));
+                    CreateContext(MobaInputExecutionKind.SettlingAuthority), before, after));
         }
 
         /// <summary>
@@ -115,13 +119,56 @@ namespace AbilityKit.Demo.Moba.Services
             if (!_clientBound || _actionAcks == null)
                 throw new InvalidOperationException("Settled timeline requires a ready client coordinator.");
             _actionAcks.BindSettledTimeline();
+            _settledTimelineBound = true;
         }
 
         IWorldSettledFrameUpdate IWorldSettledTimelineSink.PrepareSettledFrame(WorldSettledInputFrame frame)
         {
             if (!(frame.Metadata is MobaSettledFrameMetadata metadata) || frame.ExecutedInputs.Count > metadata.CommandCount)
                 throw new InvalidOperationException("Invalid MOBA settled frame metadata.");
-            return _actionAcks.PrepareSettledFrame(frame.Frame, metadata);
+            var update = _actionAcks.PrepareSettledFrame(frame.Frame, metadata);
+            List<int> retired = null;
+            Dictionary<PlayerId, int> bindings = null;
+            foreach (var command in frame.ExecutedInputs)
+            {
+                if (command.OpCode == MobaOpCodes.Input.DebugReplaceHero)
+                {
+                    if (!MobaFrameActorScope.TryReadReplacementResult(command.Payload, out var oldActor, out var newActor, out _))
+                        throw new InvalidOperationException("Missing authoritative hero replacement binding.");
+                    (retired ??= new List<int>()).Add(oldActor);
+                    (bindings ??= new Dictionary<PlayerId, int>())[command.Player] = newActor;
+                }
+            }
+            return retired == null ? update : new SettledHeroReplacementBoundary(update, this, retired, bindings);
+        }
+
+        private sealed class SettledHeroReplacementBoundary : IWorldSettledRestoreBoundary
+        {
+            private readonly IWorldSettledFrameUpdate _authority;
+            private readonly MobaInputCoordinator _owner;
+            private readonly List<int> _retired;
+            private readonly Dictionary<PlayerId, int> _bindings;
+
+            internal SettledHeroReplacementBoundary(IWorldSettledFrameUpdate authority, MobaInputCoordinator owner,
+                List<int> retired, Dictionary<PlayerId, int> bindings)
+            {
+                _authority = authority;
+                _owner = owner;
+                _retired = retired;
+                _bindings = bindings;
+            }
+            public bool InvalidatesPrediction => true;
+            public void ValidateCompletedFrame()
+            {
+                foreach (var oldActor in _retired)
+                    if (_owner._entities.TryGetActorEntity(oldActor, out _))
+                        throw new InvalidOperationException($"Replaced actor {oldActor} was not retired in its settled frame.");
+                foreach (var binding in _bindings)
+                    if (!_owner._playerActorMap.TryGetActorId(binding.Key, out var actor) || actor != binding.Value ||
+                        !_owner._entities.TryGetActorEntity(actor, out _))
+                        throw new InvalidOperationException($"Local hero binding differs from the settled binding for {binding.Key}.");
+            }
+            public void Commit() => _authority.Commit();
         }
 
         void IWorldClientInputSink.SubmitPredicted(FrameIndex frame, IReadOnlyList<PlayerInputCommand> inputs) =>
@@ -225,7 +272,8 @@ namespace AbilityKit.Demo.Moba.Services
         protected override bool Dispatch(MobaInputCommandContext context, FrameIndex frame, PlayerInputCommand command, out MobaInputCommandResult result)
         {
             context.DiagnosticCommandId = NextDiagnosticCommandId();
-            if (!_contracts.TryValidateCommand(context, frame, command, out result))
+            if (!TryResolveFrameActorScope(context, ref command, out var expectedActor, out result) ||
+                !_contracts.TryValidateCommand(context, frame, command, out result))
             {
                 result = result.WithDiagnosticCommandId(context.DiagnosticCommandId);
                 CollectInputCommand(frame, in result);
@@ -233,9 +281,54 @@ namespace AbilityKit.Demo.Moba.Services
             }
 
             var handled = _handlers.TryHandle(context, frame, command, out result);
+            if (handled && result.Succeeded && expectedActor > 0 && expectedActor != result.ActorId)
+                throw new InvalidOperationException($"Executed hero replacement differs from authority: local={result.ActorId}, authoritative={expectedActor}.");
+            if (handled && result.Succeeded && context.IsSettlingAuthority && command.OpCode == MobaOpCodes.Input.DebugReplaceHero)
+                (_authorityReplacedPlayers ??= new HashSet<PlayerId>()).Add(command.Player);
             result = result.WithDiagnosticCommandId(context.DiagnosticCommandId);
             CollectInputCommand(frame, in result);
             return handled;
+        }
+
+        private bool TryResolveFrameActorScope(MobaInputCommandContext context, ref PlayerInputCommand command,
+            out int expectedActor, out MobaInputCommandResult result)
+        {
+            expectedActor = 0;
+            result = default;
+            if (!context.IsSettlingAuthority && !_settledTimelineBound) return true;
+            var replacing = command.OpCode == MobaOpCodes.Input.DebugReplaceHero;
+            if (replacing && context.IsSettled)
+            {
+                if (MobaFrameActorScope.TryReadReplacementResult(command.Payload, out var before, out expectedActor, out var executed) &&
+                    _playerActorMap.TryGetActorId(command.Player, out var bound) && before == bound)
+                {
+                    command = new PlayerInputCommand(command.Frame, command.Player, command.OpCode, executed);
+                    return true;
+                }
+                throw new InvalidOperationException("Settled replacement does not bind the previous actor.");
+            }
+            if (replacing && !context.IsSettlingAuthority && !context.IsSettled)
+            {
+                result = MobaInputCommandResult.Rejected(command, MobaInputCommandFailureCode.AuthorityRejected,
+                    "Hero replacement only executes in the settled frame.");
+                return false;
+            }
+
+            if (!MobaFrameActorScope.HasScope(command.Payload))
+            {
+                if (!replacing && (!context.IsSettlingAuthority || _authorityReplacedPlayers?.Contains(command.Player) != true))
+                    return true;
+            }
+            else if (MobaFrameActorScope.TryRead(command.Payload, out var actorId, out var payload) &&
+                _playerActorMap.TryGetActorId(command.Player, out var currentActorId) && actorId == currentActorId)
+            {
+                command = new PlayerInputCommand(command.Frame, command.Player, command.OpCode, payload);
+                return true;
+            }
+
+            result = MobaInputCommandResult.Rejected(command, MobaInputCommandFailureCode.AuthorityRejected,
+                "Input does not bind the currently controlled actor.");
+            return false;
         }
 
         private long NextDiagnosticCommandId()

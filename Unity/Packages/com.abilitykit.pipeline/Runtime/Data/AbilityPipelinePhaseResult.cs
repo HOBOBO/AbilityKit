@@ -48,7 +48,9 @@ namespace AbilityKit.Pipeline
             return string.Equals(Value, other.Value, StringComparison.Ordinal);
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 仅当对象也是阶段结果标识时，才按序号比较标识文本。
+        /// </summary>
         public override bool Equals(object? obj)
         {
             return obj is AbilityPipelinePhaseResult other && Equals(other);

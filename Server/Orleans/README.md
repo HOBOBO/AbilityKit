@@ -37,6 +37,8 @@
 
 在 Windows 的仓库 Unity 工程中，可从「工具（Tools）→ AbilityKit → 示例 → MOBA → 本地服务器」启动、查看状态或停止本仓库管理的服务。启动复用 `dev` 启动器并传入 `-NoCleanup -LoopbackOnly -HiddenWindows`：只绑定本机回环，检测到占用就拒绝启动，不结束已有进程。运行日志位于 `local/Logs/moba-local-server/<本次运行>/`，其中 `launcher.log` 是构建与启动检查日志，`dev/` 下是 Host 和网关日志。服务器不会随 Unity 退出。同一仓库的双开工程共享这组服务；停止前请确认没有需要继续的对局。通过健康端点和游戏 TCP 检查不等于联机对局已验证。
 
+要在状态同步或结算帧同步训练中用左侧 HUD 切英雄，启动时选「启动并启用 GM」，客户端战斗配置也须启用 `EnableGmTools`（MOBA 示例配置已启用）。已在运行的服务器须先停止再重新启动并建房。选择「启动（不启用 GM）」不会授予服务器 GM 权限，普通部署也仍默认关闭。结算帧同步只在换角帧完成后更新角色，不回滚到换角以前；旧的非结算帧同步模式不支持战斗中换角。包含换角的训练局需要服务端和所有客户端使用相同版本，更新后请重建训练局。
+
 Admin 页面构建、开发代理与 404 排查见 [Admin Console 使用指南](../AdminConsole/README.md)。这是本地开发和验收入口，不是已鉴权的生产管理面；部署限制见 [Admin 设计](../../Docs/design/12-ServerArchitecture/03-WebAdminConsoleDesign.md#63-会话校验与部署边界)。
 
 并行开发可用端口和集群 ID 不同的 `ops-a`、`ops-b`。默认构建 Host 和 Gateway；已有对应构建配置的产物时，才加 `-NoBuild`。
@@ -187,7 +189,7 @@ $control = Join-Path (Get-Location) 'local/Logs/moba-prediction/manual/network-c
 
 ### 可选 GM 配方的两链复验
 
-正式 Host 与 MobaSmoke 宿主均支持 `AbilityKit:Moba:Gm:Enabled`，默认 `false`。仅在本地测试时通过命令行 `--AbilityKit:Moba:Gm:Enabled true` 或对应配置显式开启；启用后 FrameSync 授予位置/HP 与自身冷却能力，StateSync 另授既有生命周期能力。客户端 `EnableGmTools` 只控制发起，不授权服务器。此配置不依赖配方标签；配方测试仍有自己的显式模块装配，不能用配方成功证明正式服务器默认开关。
+正式 Host 与 MobaSmoke 宿主均支持 `AbilityKit:Moba:Gm:Enabled`，默认 `false`。仅在本地测试时通过命令行 `--AbilityKit:Moba:Gm:Enabled true` 或对应配置显式开启；启用后 FrameSync 授予位置/HP 与自身冷却能力，结算帧训练另授换角（不授其它生命周期权限），StateSync 保持既有生命周期能力。客户端 `EnableGmTools` 只控制发起，不授权服务器。此配置不依赖配方标签；配方测试仍有自己的显式模块装配，不能用配方成功证明正式服务器默认开关。
 
 冷却配方为 `src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/Smoke/gm-cooldown-network.battlescenario`，由下面同一入口的 `-PredictionScenario` 消费，使用 `-PredictionMode LateRemote` 或 `Match`。它包含施法、`gm.reset_cooldowns {}`、再次施法；修改源配方后通过原入口复跑。StateSync 分支还验证完整玩家/技能基线、两名玩家的连续换角、提前重置及再施法，以及丢弃中间推送后的完整重同步。该载体属于一般游戏状态，与 GM 开关无关；协议和客户端提交合同见 [D6 决策](../../plans/MobaScenarioGmCommandsDecision.2026-12-02.md#9-d6statesync-玩家绑定与技能状态的可恢复基线已确认实施中)。
 

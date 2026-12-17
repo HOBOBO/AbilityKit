@@ -12,7 +12,9 @@ namespace AbilityKit.Ability.World
     {
         private bool _enabled = true;
 
-        // 每系统一帧只构造一次探针名；Profiler 关闭时 Begin 直接返回 default，零开销。
+        /*
+         * 首次在启用分析器时执行才构造探针名，后续复用；禁用分析器时跳过探针调用。
+         */
         private string _profilerScopeName;
 
         /// <summary>
@@ -42,7 +44,7 @@ namespace AbilityKit.Ability.World
         public int Priority { get; set; }
 
         /// <summary>
-        /// 系统是否启用。禁用时所有生命周期回调都会被跳过。
+        /// 系统是否启用。禁用时跳过初始化、执行和清理，销毁回调仍会运行。
         /// </summary>
         public bool Enabled
         {

@@ -5,6 +5,9 @@ using AbilityKit.Pipeline.Pooling;
 
 namespace AbilityKit.Pipeline
 {
+    /// <summary>
+    /// 将管线定义实例化为单次运行，处理推进、暂停、中断以及终态资源释放。
+    /// </summary>
     public abstract partial class AbilityPipeline<TCtx>
         where TCtx : IAbilityPipelineContext
     {

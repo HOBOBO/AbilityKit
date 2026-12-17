@@ -15,11 +15,17 @@ namespace AbilityKit.World.ECS
 
         #region 生命周期事件
 
+        /// <summary>
+        /// 订阅实体创建事件；释放返回的令牌可撤销订阅。
+        /// </summary>
         public IDisposable OnEntityCreated(Action<EntityCreated> handler)
         {
             return Subscribe(handler);
         }
 
+        /// <summary>
+        /// 订阅实体销毁事件；释放返回的令牌可撤销订阅。
+        /// </summary>
         public IDisposable OnEntityDestroyed(Action<EntityDestroyed> handler)
         {
             return Subscribe(handler);
@@ -29,11 +35,17 @@ namespace AbilityKit.World.ECS
 
         #region 组件事件
 
+        /// <summary>
+        /// 订阅组件设置事件；释放返回的令牌可撤销订阅。
+        /// </summary>
         public IDisposable OnComponentSet(Action<ComponentSet> handler)
         {
             return Subscribe(handler);
         }
 
+        /// <summary>
+        /// 订阅组件移除事件；释放返回的令牌可撤销订阅。
+        /// </summary>
         public IDisposable OnComponentRemoved(Action<ComponentRemoved> handler)
         {
             return Subscribe(handler);
@@ -43,6 +55,9 @@ namespace AbilityKit.World.ECS
 
         #region 层级事件
 
+        /// <summary>
+        /// 订阅父子关系变更事件；释放返回的令牌可撤销订阅。
+        /// </summary>
         public IDisposable OnParentChanged(Action<ParentChanged> handler)
         {
             return Subscribe(handler);
@@ -52,6 +67,10 @@ namespace AbilityKit.World.ECS
 
         #region 通用事件
 
+        /// <summary>
+        /// 在锁内复制订阅列表，再在当前线程按订阅顺序执行回调。
+        /// 增删订阅不改变本次列表；回调异常向上传播并中止本次派发。
+        /// </summary>
         public void Publish<TEvent>(TEvent evt) where TEvent : struct
         {
             var type = typeof(TEvent);
@@ -70,6 +89,10 @@ namespace AbilityKit.World.ECS
             }
         }
 
+        /// <summary>
+        /// 将回调追加到事件类型的订阅列表，允许重复订阅。
+        /// 释放令牌时移除一个相等的委托；不会取消已复制到派发列表的回调。
+        /// </summary>
         public IDisposable Subscribe<TEvent>(Action<TEvent> handler) where TEvent : struct
         {
             var type = typeof(TEvent);
@@ -89,6 +112,9 @@ namespace AbilityKit.World.ECS
                 static state => state.Bus.Unsubscribe(state.Handler));
         }
 
+        /// <summary>
+        /// 读取指定事件类型当前的订阅数，包含重复添加的回调。
+        /// </summary>
         public int GetSubscriberCount<TEvent>() where TEvent : struct
         {
             var type = typeof(TEvent);
@@ -100,6 +126,9 @@ namespace AbilityKit.World.ECS
             }
         }
 
+        /// <summary>
+        /// 清空全部订阅，不中断已经获取回调列表的派发。
+        /// </summary>
         public void Clear()
         {
             lock (_lock)
@@ -124,6 +153,9 @@ namespace AbilityKit.World.ECS
 
         #region 内部类型
 
+        /// <summary>
+        /// 保存撤销订阅所需的总线和类型化回调。
+        /// </summary>
         private readonly struct EventSubscriptionState<TEvent>
             where TEvent : struct
         {

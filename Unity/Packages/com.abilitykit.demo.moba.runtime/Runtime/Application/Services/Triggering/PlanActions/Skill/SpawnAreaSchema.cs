@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
+using AbilityKit.Combat.Projectile;
+using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Triggering.Registry;
@@ -37,10 +39,33 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var halfAngleDeg = ReadFloat(namedArgs, ctx, 0f, "half_angle_deg", "halfangledeg", "sector_half_angle");
             var width = ReadFloat(namedArgs, ctx, 0f, "width", "shape_width");
             var length = ReadFloat(namedArgs, ctx, 0f, "length", "shape_length");
+            var rectangleGrowth = default(AreaRectangleGrowth);
+            if (namedArgs.ContainsKey("initial_width") || namedArgs.ContainsKey("initial_length") || namedArgs.ContainsKey("rectangle_growth_frames"))
+            {
+                if (!TryReadNumber(namedArgs, ctx, out var initialWidth, "initial_width") ||
+                    !TryReadNumber(namedArgs, ctx, out var initialLength, "initial_length") ||
+                    !TryReadNumber(namedArgs, ctx, out var growthFrames, "rectangle_growth_frames") ||
+                    !(growthFrames > 0 && growthFrames <= int.MaxValue && Math.Truncate(growthFrames) == growthFrames))
+                    throw new ArgumentException("Rectangle growth requires initial_width, initial_length and positive integer rectangle_growth_frames.");
+                rectangleGrowth = new AreaRectangleGrowth((float)initialWidth, (float)initialLength, (int)growthFrames);
+                if (!rectangleGrowth.IsSupported((OverlapShapeKind)shapeKind, width, length, boundarySweep: false))
+                    throw new ArgumentException("Rectangle growth requires a rectangle with explicit positive width and length and non-shrinking dimensions.");
+            }
             var initialRadius = ReadFloat(namedArgs, ctx, 0f, "initial_radius", "initialradius");
             var radiusGrowthPerFrame = ReadFloat(namedArgs, ctx, 0f, "radius_growth_per_frame", "radiusgrowthperframe", "growth_per_frame");
             var innerRadius = ReadFloat(namedArgs, ctx, 0f, "inner_radius", "innerradius", "ring_inner_radius");
             var anchorAtOrigin = ReadBoolNonZero(namedArgs, ctx, true, "anchor_at_origin", "anchoratorigin", "front_anchor");
+            var rotationSweep = default(AreaRotationSweep);
+            if (namedArgs.ContainsKey("rotation_yaw_deg") || namedArgs.ContainsKey("rotation_frames"))
+            {
+                if (!TryReadNumber(namedArgs, ctx, out var yaw, "rotation_yaw_deg") || !(Math.Abs(yaw) > 0 && Math.Abs(yaw) <= 360) ||
+                    !TryReadNumber(namedArgs, ctx, out var steps, "rotation_frames") ||
+                    !(steps > 0 && steps <= int.MaxValue && Math.Truncate(steps) == steps))
+                    throw new ArgumentException("Rotation sweep requires nonzero rotation_yaw_deg within ±360 and positive integer rotation_frames.");
+                rotationSweep = new AreaRotationSweep((float)yaw, (int)steps);
+                if (!rotationSweep.IsSupported((OverlapShapeKind)shapeKind, width, length, anchorAtOrigin, false, in rectangleGrowth))
+                    throw new ArgumentException("Rotation sweep requires an endpoint-anchored rectangle with explicit positive width and length and no growth.");
+            }
             var groupKey = ReadInt(namedArgs, ctx, 0, "area_group_key", "areagroupkey", "group_key", "groupkey");
             var claimTargetsWithinGroup = ReadBoolNonZero(namedArgs, ctx, false, "claim_targets_within_group", "claimtargetswithingroup", "group_target_claim");
             var claimMask = 0d;
@@ -64,7 +89,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             return new SpawnAreaArgs(areaId, positionMode, radiusOverride, durationFrames, durationMs, stayIntervalFrames, collisionLayerMaskOverride, offsetX, offsetY, offsetZ,
                 shapeKind, halfAngleDeg, width, length, initialRadius, radiusGrowthPerFrame, anchorAtOrigin,
                 groupKey, claimTargetsWithinGroup,
-                hasTargetRequest, targetRequest, resultTarget, resultCountTarget, directionOffset, lateralOffset, innerRadius, forwardYawDeg, captureCastFrame, (int)claimMask, replaceEventArea);
+                hasTargetRequest, targetRequest, resultTarget, resultCountTarget, directionOffset, lateralOffset, innerRadius, forwardYawDeg, captureCastFrame, (int)claimMask, replaceEventArea, rectangleGrowth, rotationSweep);
         }
 
         private static bool HasExplicitTargetRequest(Dictionary<string, ActionArgValue> namedArgs)

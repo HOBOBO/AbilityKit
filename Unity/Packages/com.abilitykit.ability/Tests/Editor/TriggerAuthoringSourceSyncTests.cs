@@ -124,7 +124,7 @@ namespace AbilityKit.Ability.Editor.Tests
             var document = TriggerAuthoringSourceCodec.ReadFile(samplePath);
             var context = new TriggerAuthoringValidationContext
             {
-                Types = TriggerTypeDescriptorCatalog.CreateProjectDefaults(),
+                Types = TriggerTypeDescriptorCatalog.CreateForProject(null),
                 Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents()),
                 GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
                     TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())
@@ -161,7 +161,6 @@ namespace AbilityKit.Ability.Editor.Tests
                 events.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
                 blackboard.Keys = TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys();
                 project.SetCatalogs(events, blackboard, null);
-                project.SetExtensionIds(new[] { "abilitykit.demo.moba" });
                 TriggerAuthoringProjectMembership.Assign(_asset, project);
                 var imported = TriggerAuthoringSourceSync.Import(_asset, samplePath, force: true);
                 Assert.That(imported.Success, Is.True, imported.Message);
@@ -843,12 +842,14 @@ namespace AbilityKit.Ability.Editor.Tests
         {
             var catalog = TriggerTypeDescriptorCatalog.CreateProjectDefaults();
 
-            Assert.That(catalog.TryGet(TriggerNodeKind.Condition, "has_buff", out var hasBuff), Is.True);
-            var buffId = FindParameter(hasBuff, "buff_id");
-            Assert.That(buffId, Is.Not.Null);
-            Assert.That(buffId.Type, Is.EqualTo(TriggerValueType.Integer));
-            Assert.That(buffId.Required, Is.True);
-            Assert.That(FindParameter(hasBuff, "target_mode").Options.Count, Is.EqualTo(2));
+            Assert.That(catalog.TryGet(TriggerNodeKind.Condition, "arg_gt", out var greaterThan), Is.True);
+            foreach (var name in new[] { "left", "right" })
+            {
+                var operand = FindParameter(greaterThan, name);
+                Assert.That(operand, Is.Not.Null);
+                Assert.That(operand.Type, Is.EqualTo(TriggerValueType.Number));
+                Assert.That(operand.Required, Is.True);
+            }
 
             Assert.That(catalog.TryGet(TriggerNodeKind.Action, "modify_resource", out var modifyResource), Is.True);
             var resourceType = FindParameter(modifyResource, "resource_type");

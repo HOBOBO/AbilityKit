@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using AbilityKit.Ability.Host;
+using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Components;
@@ -394,30 +395,8 @@ namespace AbilityKit.Game.Test.UnitTest
                                 !SettledEvidence.Values.Any(frame => frame.Frame > _submittedFrame &&
                                     frame.Decisions.Any(decision => decision.Accepted) && HasConfirmed(recast, frame.Frame))) return;
                         }
-                        var frameDebug = new BattleLocalDebugController(() => recast, () => BattleFlowDebugProvider.CurrentHud);
-                        if (frameDebug.TryReplaceHero(ReplacementHeroId, out var reason) || frameDebug.CanReplaceHero)
-                            throw new InvalidOperationException("FrameSync unexpectedly enabled lifecycle GM.");
-                        /*
-                         * 越权探针只验证服务端能力裁决，预留一秒避免被首次重施法的资源加载挤成过期输入。
-                         */
-                        _lifecycleFrame = BattleInputSubmitter.ResolveFrame(recast) + recast.Plan.World.TickRate;
-                        var lifecycle = BattleInputCommandFactory.CreateDebugReplaceHero(_lifecycleFrame, new PlayerId(_playerId), ReplacementHeroId);
-                        if (!new BattleInputSubmitter(recast, new PlayerId(_playerId), BattleInputSessionIdentity.ResolveWorldId(recast.Plan)).Submit(in lifecycle))
-                            throw new InvalidOperationException("Lifecycle rejection probe could not be submitted.");
-                        _stage = HeadlessStage.WaitingForLifecycleRejection;
-                        Stage("waitingForAuthoritativeLifecycleRejection." + reason);
-                        return;
                     }
                     SubmitReplacement(recast);
-                    return;
-
-                case HeadlessStage.WaitingForLifecycleRejection:
-                    if (!entry.TryGet(out BattleContext lifecycleContext) || !HasConfirmed(lifecycleContext, _lifecycleFrame) ||
-                        !HasSettledCommand(_lifecycleFrame, MobaOpCodes.Input.DebugReplaceHero, 2)) return;
-                    if (lifecycleContext.LocalActorId != _oldActorId || lifecycleContext.RuntimePlayerLoadoutRevision != 0)
-                        throw new InvalidOperationException("Rejected lifecycle GM changed the live control binding.");
-                    Finish(true, "PASS: FrameSync GM reset and subsequent skill authoritatively settled and consumed by live HUD; " +
-                        "lifecycle rejected by UI and server, binding retained. " + ReadCooldownDiagnostic(entry));
                     return;
 
                 case HeadlessStage.WaitingForReplacement:
@@ -450,15 +429,21 @@ namespace AbilityKit.Game.Test.UnitTest
                         moved == null || moved.Position.x <= _movementStartX + .1f) return;
                     moving.EndHudMove();
                     moving.SetHudMove(0f, 0f);
-                    moving.SubmitHudSkillAim(1, 0f, 1f);
+                    if (!GmFrameMode) moving.SubmitHudSkillAim(1, 0f, 1f);
                     _stage = HeadlessStage.WaitingForReplacementCast;
-                    Stage("replacementHudCastSubmitted.hero=" + TargetHeroId);
+                    Stage("replacementHudMovementVerified.hero=" + TargetHeroId);
                     return;
 
                 case HeadlessStage.WaitingForReplacementCast:
-                    if (ReadHudCooldown() <= .1f || !entry.TryGet(out BattleContext castReplacement)) return;
+                    if (!entry.TryGet(out BattleContext castReplacement)) return;
+                    if (GmFrameMode ? !HasSettledCommand(_lifecycleFrame, MobaOpCodes.Input.SkillInput, 2) : ReadHudCooldown() <= .1f) return;
                     _replacementCount++;
                     if (_replacementCount < 2) { SubmitReplacement(castReplacement); return; }
+                    if (GmFrameMode)
+                    {
+                        Finish(true, $"PASS: FrameSync two settled replacements; HUD skill bindings and movement verified; old-actor skill input rejected; restore floor={_submittedFrame}.");
+                        return;
+                    }
                     _newActorId = castReplacement.LocalActorId;
                     _baselineRevision = castReplacement.RuntimePlayerLoadoutRevision;
                     _recoveryAfterFrame = castReplacement.LastFrame;
@@ -507,6 +492,13 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 var debug = new BattleLocalDebugController(() => context, () => BattleFlowDebugProvider.CurrentHud);
                 if (!debug.TryReplaceHero(TargetHeroId, out var message)) throw new InvalidOperationException(message);
+                if (GmFrameMode)
+                {
+                    _lifecycleFrame = _submittedFrame + context.Plan.World.TickRate;
+                    var staleSkill = BattleInputCommandFactory.CreateSkillSlot(_lifecycleFrame, playerId, 1);
+                    if (!new BattleInputSubmitter(context, playerId, BattleInputSessionIdentity.ResolveWorldId(context.Plan)).Submit(in staleSkill))
+                        throw new InvalidOperationException("Could not queue the old-actor input probe.");
+                }
             }
             else if (!new BattleInputSubmitter(context, playerId, new WorldId(context.Plan.World.WorldId)).Submit(in command))
                 throw new InvalidOperationException("Hero replacement submit failed.");
@@ -630,6 +622,15 @@ namespace AbilityKit.Game.Test.UnitTest
             if (context.LocalActorId != _newActorId)
             {
                 detail = $"localActorPending(local={context.LocalActorId},new={_newActorId})";
+                return false;
+            }
+
+            if (GmFrameMode && (!context.TryGetRuntimeWorld(out var world) ||
+                !world.Services.TryResolve<MobaAuthorityFrameService>(out var clock) ||
+                !clock.TryGetRestoreFloor(out var floor) || floor.Value != _submittedFrame ||
+                !HasSettledCommand(_submittedFrame, MobaOpCodes.Input.DebugReplaceHero, 1)))
+            {
+                detail = "settledReplacementBoundaryPending";
                 return false;
             }
 
@@ -949,7 +950,6 @@ namespace AbilityKit.Game.Test.UnitTest
             WaitingForCooldown,
             WaitingForCooldownReset,
             WaitingForRecast,
-            WaitingForLifecycleRejection,
             WaitingForMovement,
             WaitingForReplacementCast,
             WaitingForFullState

@@ -14,6 +14,9 @@ namespace AbilityKit.Ability.Flow
         private readonly Stack<Dictionary<Type, object>> _scopes = new Stack<Dictionary<Type, object>>();
         private ScopeBoundary _boundary;
 
+        /// <summary>
+        /// 按泛型参数的类型写入最内层作用域，无局部层时写入根槽位；同层同类型会被覆盖。
+        /// </summary>
         public void Set<T>(T value)
         {
             if (_scopes.Count > 0)
@@ -25,6 +28,9 @@ namespace AbilityKit.Ability.Flow
             _map[typeof(T)] = value;
         }
 
+        /// <summary>
+        /// 按类型从最内层向根逐层查找；类型允许空值时，显式写入的空值也算命中并遮蔽外层值。
+        /// </summary>
         public bool TryGet<T>(out T value)
         {
             if (_scopes.Count > 0)
@@ -51,7 +57,9 @@ namespace AbilityKit.Ability.Flow
 
         private static bool Matches<T>(object stored)
         {
-            // 显式存入的 null 对引用类型槽是"存在但为 null"，必须可见（is T 对 null 恒 false）。
+            /*
+             * 空引用不会通过类型模式匹配；单独识别可空槽位中的显式空值，防止回退到外层。
+             */
             return stored is T || (stored == null && default(T) == null);
         }
 
@@ -60,12 +68,18 @@ namespace AbilityKit.Ability.Flow
             return stored == null ? default : (T)stored;
         }
 
+        /// <summary>
+        /// 按类型返回当前可见槽位值；所有层均未命中时抛出异常。
+        /// </summary>
         public T Get<T>()
         {
             if (TryGet<T>(out var v)) return v;
             throw new InvalidOperationException($"FlowContext missing value: {typeof(T).FullName}");
         }
 
+        /// <summary>
+        /// 只从当前写入层移除同类型槽位，不向外层查找，也不释放对象。
+        /// </summary>
         public void Remove<T>()
         {
             if (_scopes.Count > 0)

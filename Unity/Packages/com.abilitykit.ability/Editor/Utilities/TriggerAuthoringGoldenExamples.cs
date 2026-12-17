@@ -8,9 +8,8 @@ namespace AbilityKit.Ability.Editor.Utilities
 {
     /// <summary>
     /// Golden example 模块（一个技能 / 一个 Buff / 一个被动），设计文档 §12 P0 验收样例。
-    /// 覆盖：强类型条件（复合 + 战斗谓词 + 数值比较）、全局/局部黑板引用、Payload 引用、
-    /// 复合动作（give_damage / add_buff / heal / debug_log）、可复用条件组引用。
-    /// 参数组合与现有导出器测试中已验证的范式一致，保证校验与 Runtime 导出全绿。
+    /// 使用框架节点演示复合条件、数值比较、全局/局部黑板和 Payload 引用，
+    /// 以及顺序动作和可复用条件组，不依赖玩法扩展或项目资源 ID。
     /// </summary>
     internal static class TriggerAuthoringGoldenExamples
     {
@@ -24,7 +23,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             };
         }
 
-        /// <summary>技能：施放完成 → 伤害目标 + 日志；施法失败 → 记录原因；演示模块局部黑板与全局黑板条件。</summary>
+        /// <summary>技能：用局部和全局黑板控制施放完成后的记录；施法失败时记录原因。</summary>
         public static TriggerAuthoringModuleData BuildSkillModule()
         {
             return new TriggerAuthoringModuleData
@@ -47,7 +46,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     new TriggerDefinitionData
                     {
                         Id = 101,
-                        Name = "施放完成后造成伤害",
+                        Name = "施放完成后记录黑板条件结果",
                         Event = "skill.cast.complete",
                         Priority = 50,
                         Condition = new TriggerNodeData
@@ -68,12 +67,6 @@ namespace AbilityKit.Ability.Editor.Utilities
                             Type = "seq",
                             Children =
                             {
-                                Node(TriggerNodeKind.Action, "give_damage",
-                                    Arg("damage_value", ConstNumber(120)),
-                                    Arg("damage_type", ConstInt(1)),
-                                    Arg("reason_kind", ConstInt(1)),
-                                    Arg("target_source", ConstInt(2)),
-                                    Arg("target_actor_id", PayloadRef("target.actor_id", TriggerValueType.Integer))),
                                 Node(TriggerNodeKind.Action, "debug_log", Arg("message", ConstString("标准技能已施放")))
                             }
                         }
@@ -90,7 +83,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             };
         }
 
-        /// <summary>Buff：叠层变化 → 携带该 Buff 时给自己补一层关联 Buff；演示 Payload 条件与 IntegerList 常量。</summary>
+        /// <summary>Buff：叠层变化时用载荷字段演示数值比较。</summary>
         public static TriggerAuthoringModuleData BuildBuffModule()
         {
             return new TriggerAuthoringModuleData
@@ -103,20 +96,19 @@ namespace AbilityKit.Ability.Editor.Utilities
                     new TriggerDefinitionData
                     {
                         Id = 201,
-                        Name = "层数变化后重新应用",
+                        Name = "记录载荷中的增益效果变化",
                         Event = "buff.stack_changed",
-                        Condition = Node(TriggerNodeKind.Condition, "has_buff",
-                            Arg("buff_id", PayloadRef("buff_id", TriggerValueType.Integer)),
-                            Arg("check_stack", ConstBool(false))),
-                        Actions = Node(TriggerNodeKind.Action, "add_buff",
-                            Arg("buff_ids", ConstIntegerList(21001)),
-                            Arg("target_source", ConstInt(4)))
+                        Condition = Node(TriggerNodeKind.Condition, "arg_gt",
+                            Arg("left", PayloadRef("buff_id", TriggerValueType.Integer)),
+                            Arg("right", ConstNumber(0))),
+                        Actions = Node(TriggerNodeKind.Action, "debug_log",
+                            Arg("message", ConstString("载荷包含有效的增益效果 ID。")))
                     }
                 }
             };
         }
 
-        /// <summary>被动：受击后血量低于阈值 → 自愈；演示可复用条件组引用与上下文谓词条件。</summary>
+        /// <summary>被动：受击后血量低于阈值时记录日志，演示可复用条件组。</summary>
         public static TriggerAuthoringModuleData BuildPassiveModule()
         {
             return new TriggerAuthoringModuleData
@@ -130,10 +122,10 @@ namespace AbilityKit.Ability.Editor.Utilities
                     {
                         Id = "condition_group_low_health",
                         DisplayName = "低生命值",
-                        Description = "持有者血量低于阈值",
-                        Root = Node(TriggerNodeKind.Condition, "health_percent",
-                            Arg("threshold", ConstNumber(0.3)),
-                            Arg("compare_type", ConstInt(0)))
+                        Description = "事件目标生命值低于 100",
+                        Root = Node(TriggerNodeKind.Condition, "arg_lt",
+                            Arg("left", PayloadRef("target_hp", TriggerValueType.Number)),
+                            Arg("right", ConstNumber(100)))
                     }
                 },
                 Triggers =
@@ -141,7 +133,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     new TriggerDefinitionData
                     {
                         Id = 301,
-                        Name = "受伤后自我治疗",
+                        Name = "受伤后记录低生命值",
                         Event = "damage.apply.after",
                         Condition = new TriggerNodeData
                         {
@@ -154,11 +146,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                             Type = "seq",
                             Children =
                             {
-                                Node(TriggerNodeKind.Action, "heal",
-                                    Arg("amount", ConstNumber(100)),
-                                    Arg("target_source", ConstInt(4))),
                                 Node(TriggerNodeKind.Action, "debug_log",
-                                    Arg("message", ConstString("标准被动效果已触发治疗")))
+                                    Arg("message", ConstString("事件目标生命值低于阈值。")))
                             }
                         }
                     }
@@ -226,29 +215,9 @@ namespace AbilityKit.Ability.Editor.Utilities
             return new TriggerValueRefData { Source = TriggerValueSource.Constant, Type = TriggerValueType.Number, NumberValue = value };
         }
 
-        private static TriggerValueRefData ConstInt(long value)
-        {
-            return new TriggerValueRefData { Source = TriggerValueSource.Constant, Type = TriggerValueType.Integer, IntegerValue = value };
-        }
-
-        private static TriggerValueRefData ConstBool(bool value)
-        {
-            return new TriggerValueRefData { Source = TriggerValueSource.Constant, Type = TriggerValueType.Boolean, BooleanValue = value };
-        }
-
         private static TriggerValueRefData ConstString(string value)
         {
             return new TriggerValueRefData { Source = TriggerValueSource.Constant, Type = TriggerValueType.String, StringValue = value };
-        }
-
-        private static TriggerValueRefData ConstIntegerList(params long[] values)
-        {
-            return new TriggerValueRefData
-            {
-                Source = TriggerValueSource.Constant,
-                Type = TriggerValueType.IntegerList,
-                IntegerListValue = new List<long>(values)
-            };
         }
 
         private static TriggerValueRefData PayloadRef(string path, TriggerValueType type)

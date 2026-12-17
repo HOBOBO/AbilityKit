@@ -168,9 +168,10 @@ namespace AbilityKit.Ability.World
 
         private void OnGroupEntityRemoved(IGroup<TEntity> group, TEntity entity, int index, IComponent component)
         {
-            // Entitas UpdateEntity emits Removed/Added notifications for a replaced
-            // component even while the entity remains a member. Only actual removal
-            // owns lifecycle cleanup; replacement is handled by OnComponentReplaced.
+            /*
+             * 更新组件时，即使实体仍在分组内，Entitas 也可能发出移除和添加通知。
+             * 只有实际离开分组才执行生命周期清理；组件替换交由 OnComponentReplaced 处理。
+             */
             if (group.ContainsEntity(entity)) return;
             _pending.Remove(entity);
             Untrack(entity);

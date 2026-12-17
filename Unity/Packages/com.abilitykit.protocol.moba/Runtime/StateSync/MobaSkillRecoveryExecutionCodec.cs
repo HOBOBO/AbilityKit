@@ -76,7 +76,7 @@ namespace AbilityKit.Protocol.Moba.StateSync
 
         }
 
-        private static void Text(ref MemoryPackReader reader, int maximum)
+        internal static void Text(ref MemoryPackReader reader, int maximum)
         {
             var inspect = reader;
             var length = inspect.ReadUnmanaged<int>();

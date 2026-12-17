@@ -159,6 +159,7 @@ namespace AbilityKit.Ability.Host.Extensions.FrameSync.Spectator
                 var update = _settledSink.PrepareSettledFrame(record);
                 _settledSink.ExecuteSettledInputs(record.Frame, record.ExecutedInputs);
                 _world.Tick(_fixedDelta);
+                if (update is IWorldSettledRestoreBoundary boundary) boundary.ValidateCompletedFrame();
                 if (guard?.CanCommit == false || !source.TryConsume(record.Frame.Value, out var consumed) ||
                     !ReferenceEquals(record, consumed))
                     throw new InvalidOperationException("The spectator world cannot commit the settled record.");

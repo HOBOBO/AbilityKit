@@ -46,6 +46,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$verifyFrameReplacement = $env:ABILITYKIT_MOBA_FRAME_REPLACEMENT_SMOKE -eq '1'
+if ($verifyFrameReplacement -and (-not $ColdRestart -or $GatewayHost -notin @('127.0.0.1', 'localhost') -or $SyncTemplateId -ne 'moba-settled-frame-sync-v2')) {
+    throw 'Frame replacement smoke requires settled FrameSync, ColdRestart and a loopback GM server.'
+}
 if ($ColdRestart -and $SummonRejection) {
     throw 'Use separate runs for cold restart and summon rejection.'
 }
@@ -526,7 +530,7 @@ try {
         Write-Host "Artifacts: $runDirectory"
         return
     }
-    if (-not [bool]$initialOwnerState.skillValidated -or -not [bool]$memberState.skillValidated) {
+    if (-not $verifyFrameReplacement -and (-not [bool]$initialOwnerState.skillValidated -or -not [bool]$memberState.skillValidated)) {
         throw 'Both clients must observe the owner skill synchronization probe.'
     }
     # 热恢复或真实进程冷重启验收；member 全程在线且服务器继续模拟。
@@ -545,6 +549,19 @@ try {
     }
     elseif ([int]$ownerState.resumedAtFrame -le [int]$ownerState.pausedAtFrame) {
         throw "Owner resumed frame did not advance past the paused frame. paused=$($ownerState.pausedAtFrame), resumed=$($ownerState.resumedAtFrame)"
+    }
+    if ($verifyFrameReplacement) {
+        $frame = [int]$initialOwnerState.replacementFrame
+        $actor = [int]$initialOwnerState.replacementActorId
+        if ($frame -le 0 -or $actor -le 0 -or
+            [int]$memberState.replacementFrame -ne $frame -or [int]$ownerState.replacementFrame -ne $frame -or
+            [int]$memberState.replacementActorId -ne $actor -or [int]$ownerState.replacementActorId -ne $actor) {
+            throw 'Both clients and the cold-reconnected owner must observe the same replacement actor and restore floor.'
+        }
+        @{ success = $true; mode = 'FrameReplacementColdRestart'; replacementFrame = $frame; replacementActorId = $actor; catchUpFrames = $ownerState.catchUpFrameCount; resumedAtFrame = $ownerState.resumedAtFrame } |
+            ConvertTo-Json | Set-Content (Join-Path $runDirectory 'summary.json') -Encoding UTF8
+        Write-Host "FrameSync HUD hero replacement and cold restart passed. Actor=$actor RestoreFloor=$frame Evidence=$runDirectory" -ForegroundColor Green
+        return
     }
     foreach ($observedState in @($initialOwnerState, $memberState)) {
         if ([double]$observedState.skillTargetDamage -lt 0.01) {

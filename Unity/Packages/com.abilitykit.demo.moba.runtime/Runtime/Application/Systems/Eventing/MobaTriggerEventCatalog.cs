@@ -60,6 +60,18 @@ namespace AbilityKit.Demo.Moba.Systems
     internal static class MobaTriggerEventCatalog
     {
         /// <summary>
+        /// 全局规则默认使用声明的类型通道。这里显式保留已有生产者为全局规则发布的装箱通道，
+        /// 不改变 Owner 绑定的类型映射，也不要求生产者为新事件同时发布两个通道。
+        /// </summary>
+        internal static Type ResolveGlobalChannelType(string eventName, Type argsType) => eventName switch
+        {
+            MobaUnitTriggering.Events.Spawn or MobaUnitTriggering.Events.Despawn or MobaUnitTriggering.Events.Die
+                or DamagePipelineEvents.HealthCommitted or HealPipelineEvents.BeforeApply or HealPipelineEvents.AfterApply
+                or MobaMinionEvents.BaseDamage => typeof(object),
+            _ => argsType,
+        };
+
+        /// <summary>
         /// 由项目生产者发布、但沿用前缀绑定的固定事件。不生成精确订阅映射，
         /// 也不作为编辑器的权限或配置校验白名单。
         /// </summary>

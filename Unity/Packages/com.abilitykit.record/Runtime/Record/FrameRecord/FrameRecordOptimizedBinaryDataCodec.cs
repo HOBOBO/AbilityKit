@@ -13,28 +13,85 @@ namespace AbilityKit.Core.Recording.FrameRecord
     /// </summary>
     public sealed class FrameRecordBinaryData
     {
+        /// <summary>
+        /// 保存记录元数据；重置时清空引用。
+        /// </summary>
         public FrameRecordMeta Meta;
+        /// <summary>
+        /// 逐条保存输入的玩家标识，与其他输入列的下标对齐。
+        /// </summary>
         public string[] InputPlayers;
+        /// <summary>
+        /// 逐条保存输入所属的逻辑帧号。
+        /// </summary>
         public int[] InputFrames;
+        /// <summary>
+        /// 逐条保存输入操作码，与其他输入列的下标对齐。
+        /// </summary>
         public int[] InputOpCodes;
+        /// <summary>
+        /// 逐条保存输入原始负载，仅容量范围不代表有效条目数。
+        /// </summary>
         public byte[][] InputPayloads;
+        /// <summary>
+        /// 输入列的有效条目个数。
+        /// </summary>
         public int InputCount;
 
+        /// <summary>
+        /// 逐条保存快照原始负载，与其他快照列的下标对齐。
+        /// </summary>
         public byte[][] SnapshotPayloads;
+        /// <summary>
+        /// 逐条保存快照所属的逻辑帧号。
+        /// </summary>
         public int[] SnapshotFrames;
+        /// <summary>
+        /// 逐条保存快照操作码，与其他快照列的下标对齐。
+        /// </summary>
         public int[] SnapshotOpCodes;
+        /// <summary>
+        /// 快照列的有效条目个数。
+        /// </summary>
         public int SnapshotCount;
 
+        /// <summary>
+        /// 保留哈希负载缓冲；当前数值采样通过版本列和值列存储。
+        /// </summary>
         public byte[][] StateHashPayloads;
+        /// <summary>
+        /// 逐条保存哈希采样所属的逻辑帧号。
+        /// </summary>
         public int[] StateHashFrames;
+        /// <summary>
+        /// 逐条保存哈希采样版本，与哈希值列的下标对齐。
+        /// </summary>
         public int[] StateHashVersions;
+        /// <summary>
+        /// 逐条保存无符号哈希原值，与采样版本列的下标对齐。
+        /// </summary>
         public uint[] StateHashValues;
+        /// <summary>
+        /// 哈希采样列的有效条目个数。
+        /// </summary>
         public int StateHashCount;
 
+        /// <summary>
+        /// 文件记录覆盖的最小帧号；无记录时写入零。
+        /// </summary>
         public int StartFrame;
+        /// <summary>
+        /// 文件记录覆盖的最大帧号；无记录时写入零。
+        /// </summary>
         public int EndFrame;
+        /// <summary>
+        /// 输入编码使用的玩家标识表，未使用的槽位为空引用。
+        /// </summary>
         public string[] PlayerIdTable;
 
+        /// <summary>
+        /// 清空按计数登记的引用、玩家表和元数据并将计数归零，保留数组供复用。
+        /// </summary>
         public void Reset()
         {
             if (InputPlayers != null) Array.Clear(InputPlayers, 0, InputCount);
@@ -51,6 +108,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             EndFrame = 0;
         }
 
+        /// <summary>
+        /// 在现有容量不足时整组重建对应的列或玩家表，不复制旧内容。
+        /// </summary>
         public void EnsureCapacity(int inputs, int snapshots, int hashes, int maxPlayers)
         {
             if (InputFrames == null || InputFrames.Length < inputs)
@@ -82,6 +142,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             }
         }
 
+        /// <summary>
+        /// 在已初始化的玩家表中复用匹配槽位或填充首个空槽位；容量耗尽时扩容，返回条目下标。
+        /// </summary>
         public int RegisterPlayerId(string playerId)
         {
             for (int i = 0; i < PlayerIdTable.Length; i++)
@@ -106,8 +169,14 @@ namespace AbilityKit.Core.Recording.FrameRecord
     /// </summary>
     public sealed class FrameRecordOptimizedBinaryWriter : IFrameRecordWriter
     {
-        private const uint Magic = 0x52464B41; // 'AKFR'
-        private const int Version = 4; // 版本4，state hash track 保留真实 hash schema version
+        /*
+         * 优化二进制文件标识与基础格式共用 AKFR，不据此单独判定布局。
+         */
+        private const uint Magic = 0x52464B41;
+        /*
+         * 版本四将真实哈希方案版本写入采样轨道，而非依赖条目序号。
+         */
+        private const int Version = 4;
         private static readonly PoolKey DataPoolKey = new PoolKey("record.frame.optimized.binary.data");
 
         private readonly string _outputPath;
@@ -125,6 +194,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
 
         private bool _disposed;
 
+        /// <summary>
+        /// 解析目标路径并租用写入缓冲；空路径使用 battle_record.bin，默认使用 Deflate 快速压缩。
+        /// </summary>
         public FrameRecordOptimizedBinaryWriter(
             string outputPath,
             FrameRecordMeta meta,
@@ -149,6 +221,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             _data.EnsureCapacity(8192, 256, 256, 16);
         }
 
+        /// <summary>
+        /// 按追加顺序缓存输入并复制非空负载，同时更新覆盖帧范围；已释放时忽略。
+        /// </summary>
         public void Append(in PlayerInputCommand cmd)
         {
             if (_disposed) return;
@@ -165,6 +240,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             UpdateFrameRange(cmd.Frame.Value);
         }
 
+        /// <summary>
+        /// 缓存帧号、真实采样版本和哈希值，同时更新覆盖帧范围；已释放时忽略。
+        /// </summary>
         public void AppendStateHash(int frame, int version, uint hash)
         {
             if (_disposed) return;
@@ -179,6 +257,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
             UpdateFrameRange(frame);
         }
 
+        /// <summary>
+        /// 缓存快照并复制非空负载，同时更新覆盖帧范围；已释放时忽略。
+        /// </summary>
         public void AppendSnapshot(int frame, int opCode, byte[] payload)
         {
             if (_disposed) return;
@@ -194,6 +275,10 @@ namespace AbilityKit.Core.Recording.FrameRecord
             UpdateFrameRange(frame);
         }
 
+        /// <summary>
+        /// 首次释放时覆盖目标文件，文件头不压缩；轨道按配置压缩。
+        /// 进入文件写入阶段后，无论写入成功或失败都归还缓冲；失败向外传播且不重试。
+        /// </summary>
         public void Dispose()
         {
             if (_disposed) return;
@@ -275,11 +360,15 @@ namespace AbilityKit.Core.Recording.FrameRecord
                 int frame = data.InputFrames[i];
                 int opCode = data.InputOpCodes[i];
 
-                // 增量编码
+                /*
+                 * 根据前一条记录计算逻辑帧与操作码差值，便于以变长整数编码。
+                 */
                 WriteSignedVarInt(bw, frame - prevFrame);
                 WriteSignedVarInt(bw, opCode - prevOpCode);
 
-                // 查找 player index
+                /*
+                 * 以玩家表下标替代逐条写入玩家名称。
+                 */
                 var playerId = data.InputPlayers[i];
                 int playerIdx = 0;
                 for (int j = 0; j < playerCount; j++)
@@ -340,7 +429,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
                 WriteSignedVarInt(bw, frame - prevFrame);
                 WriteSignedVarInt(bw, version - prevVersion);
 
-                // 增量编码哈希值
+                /*
+                 * 将本条哈希与上一条的差值解释为有符号整数，以变长整数编码。
+                 */
                 int hashDelta = (int)(hash - prevHash);
                 WriteSignedVarInt(bw, hashDelta);
 
@@ -436,13 +527,19 @@ namespace AbilityKit.Core.Recording.FrameRecord
     /// </summary>
     public static class FrameRecordOptimizedBinaryReader
     {
-        private const uint Magic = 0x52464B41; // 'AKFR'
+        /*
+         * 优化二进制文件使用共同的 AKFR 标识；随后还须校验支持的版本范围。
+         */
+        private const uint Magic = 0x52464B41;
         private const int MinimumSupportedVersion = 1;
         private const int MaximumSupportedVersion = 4;
         private const int MaximumTrackEntryCount = 10_000_000;
         private const int MaximumPlayerCount = 1_000_000;
         private const int MaximumPayloadLength = 256 * 1024 * 1024;
 
+        /// <summary>
+        /// 读取版本一至四的优化二进制记录，按文件标志解压轨道；不支持的版本和无效数据向外抛错。
+        /// </summary>
         public static FrameRecordBinaryData Load(string path)
         {
             var resolved = RecordPathResolver.Resolve(path, persistentDataOnly: true);
@@ -500,7 +597,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
         {
             var count = ReadValidatedCount(br, "input");
 
-            // 读取 PlayerId 表
+            /*
+             * 先恢复输入轨道的玩家标识表，再将每条输入的索引还原为名称。
+             */
             var playerCount = ReadValidatedCount(br, "player", MaximumPlayerCount);
             var playerTable = new string[playerCount];
             for (int i = 0; i < playerCount; i++)
@@ -587,7 +686,9 @@ namespace AbilityKit.Core.Recording.FrameRecord
                 data.StateHashValues[i] = hash;
                 data.StateHashPayloads[i] = Array.Empty<byte>();
 
-                // Versions 1-3 did not persist the schema version and exposed the ordinal instead.
+                /*
+                 * 版本一至三未保存哈希方案版本，读取时沿用序号作为兼容值。
+                 */
                 if (version < 4) versionVal++;
             }
         }

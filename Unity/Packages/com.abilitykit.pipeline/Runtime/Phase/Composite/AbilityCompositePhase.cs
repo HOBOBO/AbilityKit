@@ -29,6 +29,9 @@ namespace AbilityKit.Pipeline
         /// </summary>
         protected int _currentSubPhaseIndex = 0;
 
+        /// <summary>
+        /// 获取或设置顺序推进游标；允许等于子阶段数表示走到末尾，写入不执行子阶段。
+        /// </summary>
         public int CurrentSubPhaseIndex
         {
             get => _currentSubPhaseIndex;
@@ -39,6 +42,9 @@ namespace AbilityKit.Pipeline
             }
         }
 
+        /// <summary>
+        /// 直接写入完成标记，不推进子阶段或触发完成回调。
+        /// </summary>
         public void SetComplete(bool isComplete) => IsComplete = isComplete;
 
         internal int DebugCurrentSubPhaseIndex => _currentSubPhaseIndex;

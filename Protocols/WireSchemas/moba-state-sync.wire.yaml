@@ -1228,3 +1228,83 @@ types:
       - { id: 10, name: hud, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryBuffHud, array: true, required: true }
       - { id: 11, name: continuous, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryContinuousMember, array: true, required: true }
       - { id: 12, name: receipts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryReceipt, array: true, required: true }
+
+  - name: MobaSkillRecoveryPayloadV5
+    fields:
+      - { id: 0, name: version, scalarType: int32, required: true }
+      - { id: 1, name: baseline, scalarType: uint8, array: true, required: true }
+      - { id: 2, name: characters, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryCharacter, array: true, required: true }
+  - name: MobaSkillRecoveryCharacter
+    fields:
+      - { id: 0, name: actorId, scalarType: int32, required: true }
+      - { id: 1, name: entityVersion, scalarType: int32, required: true }
+      - { id: 2, name: snapshotVersion, scalarType: int32, required: true }
+      - { id: 3, name: definitionHash, scalarType: int64, required: true }
+      - { id: 4, name: initialized, scalarType: bool, required: true }
+      - { id: 5, name: frame, scalarType: int32, required: true }
+      - { id: 6, name: timeRaw, scalarType: int64, required: true }
+      - { id: 7, name: machines, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryHfsmMachine, array: true, required: true }
+      - { id: 8, name: states, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryHfsmState, array: true, required: true }
+      - { id: 9, name: action, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryHfsmAction, required: true }
+      - { id: 10, name: facts, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryHfsmFacts, required: true }
+      - { id: 11, name: mode, type: AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryHfsmMode, required: true }
+      - { id: 12, name: bindingsFingerprint, scalarType: string, required: true }
+      - { id: 13, name: aimScope, scalarType: string, required: true }
+      - { id: 14, name: aimScopeInstanceId, scalarType: int64, required: true }
+      - { id: 15, name: nextAimScopeSequence, scalarType: uint32, required: true }
+      - { id: 16, name: hasFrozenAim, scalarType: bool, required: true }
+      - { id: 17, name: frozenAimX, scalarType: float, required: true }
+      - { id: 18, name: frozenAimY, scalarType: float, required: true }
+      - { id: 19, name: frozenAimZ, scalarType: float, required: true }
+      - { id: 20, name: frozenDirectionX, scalarType: float, required: true }
+      - { id: 21, name: frozenDirectionY, scalarType: float, required: true }
+      - { id: 22, name: frozenDirectionZ, scalarType: float, required: true }
+  - name: MobaSkillRecoveryHfsmMachine
+    fields:
+      - { id: 0, name: machineId, scalarType: string, required: true }
+      - { id: 1, name: activeStateId, scalarType: string, required: true }
+      - { id: 2, name: rememberedStateId, scalarType: string, required: true }
+      - { id: 3, name: pendingTransitionId, scalarType: string, required: true }
+      - { id: 4, name: pendingTriggerId, scalarType: string, required: true }
+      - { id: 5, name: activeSinceRaw, scalarType: int64, required: true }
+  - name: MobaSkillRecoveryHfsmState
+    fields:
+      - { id: 0, name: machineId, scalarType: string, required: true }
+      - { id: 1, name: stateId, scalarType: string, required: true }
+      - { id: 2, name: payloadVersion, scalarType: int32, required: true }
+      - { id: 3, name: payload, scalarType: string, required: true }
+  - name: MobaSkillRecoveryHfsmAction
+    fields:
+      - { id: 0, name: path, scalarType: string, required: true }
+      - { id: 1, name: instanceId, scalarType: int64, required: true }
+      - { id: 2, name: startFrame, scalarType: int32, required: true }
+      - { id: 3, name: localFrame, scalarType: int32, required: true }
+      - { id: 4, name: castInstanceId, scalarType: int64, required: true }
+      - { id: 5, name: skillId, scalarType: int32, required: true }
+  - name: MobaSkillRecoveryHfsmFacts
+    fields:
+      - { id: 0, name: alive, scalarType: bool, required: true }
+      - { id: 1, name: controlled, scalarType: bool, required: true }
+      - { id: 2, name: moving, scalarType: bool, required: true }
+      - { id: 3, name: castInstanceId, scalarType: int64, required: true }
+      - { id: 4, name: skillId, scalarType: int32, required: true }
+      - { id: 5, name: skillSlot, scalarType: int32, required: true }
+      - { id: 6, name: basicAttackSlot, scalarType: int32, required: true }
+      - { id: 7, name: aimX, scalarType: float, required: true }
+      - { id: 8, name: aimY, scalarType: float, required: true }
+      - { id: 9, name: aimZ, scalarType: float, required: true }
+      - { id: 10, name: directionX, scalarType: float, required: true }
+      - { id: 11, name: directionY, scalarType: float, required: true }
+      - { id: 12, name: directionZ, scalarType: float, required: true }
+  - name: MobaSkillRecoveryHfsmMode
+    fields:
+      - { id: 0, name: modeId, scalarType: string, required: true }
+      - { id: 1, name: instanceId, scalarType: int64, required: true }
+      - { id: 2, name: ownerInstanceId, scalarType: int64, required: true }
+      - { id: 3, name: priority, scalarType: int32, required: true }
+      - { id: 4, name: startFrame, scalarType: int32, required: true }
+      - { id: 5, name: localFrame, scalarType: int32, required: true }
+      - { id: 6, name: transitionReason, scalarType: int32, required: true }
+      - { id: 7, name: frame, scalarType: int32, required: true }
+      - { id: 8, name: nextInstanceSequence, scalarType: int64, required: true }
+      - { id: 9, name: pendingRequestCount, scalarType: int32, required: true }

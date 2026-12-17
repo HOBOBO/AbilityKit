@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Core.Logging;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
-using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan.Json;
@@ -135,9 +133,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                 return false;
             }
 
-            var registration = argsType.IsClass
-                ? _runner.RegisterPlan(record.EventId, argsType, record.Plan)
-                : _runner.RegisterPlan<object, IWorldResolver>(new EventKey<object>(record.EventId), record.Plan);
+            var registration = MobaGlobalEventPlanRegistration.Register(_runner, argsType, in record);
 
             if (registration == null)
             {

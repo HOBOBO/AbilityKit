@@ -6,15 +6,26 @@ using AbilityKit.BehaviorTree.Execution;
 using AbilityKit.BehaviorTree.Registry;
 namespace AbilityKit.BehaviorTree.Nodes
 {
-    /// <summary>强制成功：子 Failure 也返Success（Running 透传�?/summary>
+    /// <summary>
+    /// 将子节点的失败结果转换为成功，其他状态不变。
+    /// </summary>
     public class ForceSuccessNode : DecoratorNode
     {
+        /// <summary>
+        /// 尚未激活或仍在运行时允许推进子节点。
+        /// </summary>
         protected internal override bool CanExecute()
             => State is NodeState.Inactive or NodeState.Running;
 
+        /// <summary>
+        /// 记录子节点原始结果，结果转换在装饰阶段执行。
+        /// </summary>
         protected internal override void OnChildExecuted(int childIndex, NodeState childState)
             => State = childState;
 
+        /// <summary>
+        /// 仅把失败映射为成功，其余状态原样返回。
+        /// </summary>
         public override NodeState Decorate(NodeState state)
             => state == NodeState.Failure ? NodeState.Success : state;
     }

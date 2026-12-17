@@ -11,18 +11,31 @@ using AbilityKit.BehaviorTree.Registry;
 
 namespace AbilityKit.BehaviorTree.Authoring
 {
-    /// <summary>行为树从授权定义到可运行定义的统一构建结果。</summary>
+    /// <summary>
+    /// 保存行为树构建的源定义、可执行定义、子树来源映射以及分阶段诊断。
+    /// </summary>
     public sealed class BehaviorTreeBuildResult
     {
-        /// <summary>保留子树引用、可直接序列化的源定义副本。</summary>
+        /// <summary>
+        /// 用于导出的源定义副本，保留原始子树引用；不表示已通过校验。
+        /// </summary>
         public TreeDefinition SourceDefinition { get; }
-        /// <summary>完成子树展开且通过校验的运行时定义；构建失败时为空。</summary>
+        /// <summary>
+        /// 通过构建校验的定义；使用子树时已内联展开。构建有错误时为空。
+        /// </summary>
         public TreeDefinition? CompiledDefinition { get; }
-        /// <summary>包含节点来源映射的子树展开结果；源定义不含子树时为空。</summary>
+        /// <summary>
+        /// 子树展开成功时保存的结果及来源映射；展开后校验失败时仍可保留此信息。
+        /// </summary>
         public ExpansionResult? Expansion { get; }
-        /// <summary>构建各阶段产生的结构化诊断。</summary>
+        /// <summary>
+        /// 构建过程中收集的结构化诊断，包括基础、展开后和可选的实例创建检查。
+        /// </summary>
         public IReadOnlyList<ValidationDiagnostic> Diagnostics { get; }
-        /// <summary>是否已得到可创建的运行时定义。</summary>
+        /// <summary>
+        /// 已得到运行时定义且无错误诊断时为真。
+        /// 如果关闭实例创建检查，成功不代表已运行节点工厂或初始化回调。
+        /// </summary>
         public bool Success { get; }
 
         internal BehaviorTreeBuildResult(
@@ -54,14 +67,26 @@ namespace AbilityKit.BehaviorTree.Authoring
     /// </summary>
     public static class BehaviorTreeBuildPipeline
     {
-        /// <summary>存在子树引用但调用方未提供解析器。</summary>
+        /// <summary>
+        /// 源定义含子树引用，但调用方没有提供子树解析器时使用的诊断码。
+        /// </summary>
         public const string MissingResolverCode = "BT0800";
-        /// <summary>子树缺失、循环引用或黑板绑定冲突导致展开失败。</summary>
+        /// <summary>
+        /// 子树引用展开失败时使用的诊断码，例如引用缺失、循环引用或黑板绑定冲突。
+        /// </summary>
         public const string ExpansionFailedCode = "BT0801";
-        /// <summary>节点工厂或节点初始化无法创建运行时实例。</summary>
+        /// <summary>
+        /// 临时运行时实例创建失败时使用的诊断码，例如节点工厂或初始化回调抛出异常。
+        /// </summary>
         public const string RuntimeCreationFailedCode = "BT0900";
 
-        /// <summary>构建授权文档并验证其能否创建运行时。</summary>
+        /// <summary>
+        /// 从创作文档提取树定义，再执行与直接构建定义相同的检查，不使用布局或显示元数据。
+        /// </summary>
+        /// <param name="document">要构建的创作文档。</param>
+        /// <param name="registry">提供节点描述及实例工厂的注册中心。</param>
+        /// <param name="resolver">子树定义解析器；存在子树引用时必需。</param>
+        /// <param name="verifyRuntimeCreation">是否额外创建并释放临时实例，以验证节点工厂和初始化，不启用或推进树。</param>
         public static BehaviorTreeBuildResult Build(
             AuthoringSourceDocument document,
             NodeRegistry registry,
@@ -72,7 +97,14 @@ namespace AbilityKit.BehaviorTree.Authoring
             return Build(TreeExporter.ToRuntimeDefinition(document), registry, resolver, verifyRuntimeCreation);
         }
 
-        /// <summary>构建运行时定义并验证其能否创建运行时。</summary>
+        /// <summary>
+        /// 复制源定义，先校验源树，再展开子树并校验展开所得定义。
+        /// </summary>
+        /// <param name="definition">待构建的源树定义；不会被原地修改。</param>
+        /// <param name="registry">提供节点描述及实例工厂的注册中心。</param>
+        /// <param name="resolver">子树定义解析器；存在子树引用时必需。</param>
+        /// <param name="verifyRuntimeCreation">是否额外执行运行时实例创建检查，默认执行但不启动根节点。</param>
+        /// <returns>返回源定义副本、可用的编译定义及诊断；有错误时不提供编译定义。</returns>
         public static BehaviorTreeBuildResult Build(
             TreeDefinition definition,
             NodeRegistry registry,
@@ -150,7 +182,12 @@ namespace AbilityKit.BehaviorTree.Authoring
                     if (runtime != null)
                     {
                         try { runtime.Dispose(); }
-                        catch (Exception) { /* 构建校验以首次创建错误为准。 */ }
+                        catch (Exception)
+                        {
+                            /*
+                             * 临时实例只用于检查能否创建，释放异常不改变构建诊断。
+                             */
+                        }
                     }
                 }
             }

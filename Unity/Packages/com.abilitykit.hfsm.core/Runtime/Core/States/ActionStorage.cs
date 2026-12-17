@@ -90,6 +90,9 @@ namespace AbilityKit.HFSM
 		public void RunAction<TData>(TEvent trigger, TData data)
 			=> TryGetAndCastAction<Action<TData>>(trigger)?.Invoke(data);
 
+		/// <summary>
+		/// 按事件键检查是否存在登记项，不解析委托签名或执行动作。
+		/// </summary>
 		public bool HasAction(TEvent trigger) => actionsByEvent.ContainsKey(trigger);
 	}
 }

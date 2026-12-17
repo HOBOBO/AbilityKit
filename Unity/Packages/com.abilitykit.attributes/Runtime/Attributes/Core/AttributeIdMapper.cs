@@ -52,6 +52,9 @@ namespace AbilityKit.Attributes.Core
         /// </summary>
         public bool IsFrozen => _frozen;
 
+        /// <summary>
+        /// 保存属性命名前缀和注册表；前缀为空时不加前缀，注册表为空时使用默认实例。
+        /// </summary>
         protected AttributeIdMapper(string prefix, IAttributeRegistry registry = null)
         {
             _prefix = prefix ?? string.Empty;

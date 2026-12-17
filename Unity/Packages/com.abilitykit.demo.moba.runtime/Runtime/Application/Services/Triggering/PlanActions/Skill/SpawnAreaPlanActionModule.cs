@@ -255,6 +255,48 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             out int runtimeAreaId)
         {
             runtimeAreaId = 0;
+            var shapeKind = args.ShapeKind < (int)OverlapShapeKind.Circle || args.ShapeKind > (int)OverlapShapeKind.Ring
+                ? OverlapShapeKind.Circle
+                : (OverlapShapeKind)args.ShapeKind;
+            var boundarySweep = aoe.OnCrossTriggerIds.Length > 0;
+            var width = args.Width > 0f ? args.Width : radius * 2f;
+            var length = args.Length > 0f ? args.Length : radius * 2f;
+            if (!args.RectangleGrowth.IsSupported(shapeKind, width, length, boundarySweep))
+            {
+                logger.LogRejected(ctx, $"areaId={args.AreaId} has invalid rectangle growth or combines growth with boundary sweep.");
+                return false;
+            }
+            if (!args.RotationSweep.IsSupported(shapeKind, width, length, args.AnchorAtOrigin, boundarySweep, in args.RectangleGrowth))
+            {
+                logger.LogRejected(ctx, $"areaId={args.AreaId} has invalid rotation sweep or combines it with boundary sweep.");
+                return false;
+            }
+            if (projectiles is IAreaSpawnPreflight preflight)
+            {
+                if (!preflight.TryValidateAreaSpawn(shapeKind, boundarySweep, out var rejection))
+                {
+                    logger.LogRejected(ctx, $"areaId={args.AreaId} shape={shapeKind}: {rejection}");
+                    return false;
+                }
+            }
+            else if (shapeKind != OverlapShapeKind.Circle || boundarySweep)
+            {
+                logger.LogRejected(ctx, $"areaId={args.AreaId} shape={shapeKind} requires IAreaSpawnPreflight.");
+                return false;
+            }
+
+            if (args.RotationSweep.DurationFrames > 0)
+            {
+                var shape = new OverlapShapeQuery(shapeKind, in center, in forward, radius, args.HalfAngleDeg, width, length, args.AnchorAtOrigin);
+                var sweepRejection = "requires IAreaSweepSpawnPreflight.";
+                if (!(projectiles is IAreaSweepSpawnPreflight sweepPreflight) ||
+                    !sweepPreflight.TryValidateAreaSweep(args.RotationSweep.ToDefinition(), in shape, out sweepRejection))
+                {
+                    logger.LogRejected(ctx, $"areaId={args.AreaId} rotation: {sweepRejection}");
+                    return false;
+                }
+            }
+
             var origin = input.BuildOrigin(input.CasterActorId, targetActorId, MobaExecutionKind.AreaSpawn, args.AreaId);
             var skillRuntimeHandle = origin.SkillRuntimeHandle;
             logger.LogInvestigation(ctx,
@@ -293,13 +335,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             logger.LogInvestigation(ctx,
                 $"resolved area context source={sourceContextId} parent={origin.EffectiveParentContextId} root={rootContextId} owner={ownerContextId} target={targetActorId}");
 
-            var shapeKind = args.ShapeKind < (int)OverlapShapeKind.Circle || args.ShapeKind > (int)OverlapShapeKind.Ring
-                ? OverlapShapeKind.Circle
-                : (OverlapShapeKind)args.ShapeKind;
             var initialRadius = args.InitialRadius > 0f ? args.InitialRadius : radius;
             var innerRadius = args.InnerRadius > 0f ? args.InnerRadius : aoe.InnerRadius;
-            var width = args.Width > 0f ? args.Width : radius * 2f;
-            var length = args.Length > 0f ? args.Length : radius * 2f;
             var spawnParams = new AreaSpawnParams(
                 input.CasterActorId,
                 in center,
@@ -323,7 +360,9 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 groupKey: args.GroupKey,
                 claimTargetsWithinGroup: args.ClaimTargetsWithinGroup,
                 innerRadius: innerRadius,
-                boundarySweep: aoe.OnCrossTriggerIds.Length > 0);
+                boundarySweep: boundarySweep,
+                rectangleGrowth: args.RectangleGrowth,
+                rotationSweep: args.RotationSweep);
             var areaId = projectiles.SpawnArea(in spawnParams, frame);
             if (areaId.Value <= 0)
             {

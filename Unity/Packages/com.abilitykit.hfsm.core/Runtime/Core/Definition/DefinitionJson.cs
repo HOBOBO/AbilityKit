@@ -11,11 +11,14 @@ using Newtonsoft.Json.Linq;
 namespace AbilityKit.HFSM.Definition
 {
     /// <summary>
-    /// Canonical JSON codec for runtime definitions. It never persists CLR type information and
-    /// rejects schema drift instead of silently accepting misspelled or duplicate properties.
+    /// 读写规范化的运行时定义 JSON，不持久化 CLR 类型。
+    /// 读取时拒绝重复项及未知或遗漏的属性，避免定义字段拼写错误被忽略。
     /// </summary>
     public static class DefinitionJson
     {
+        /// <summary>
+        /// 校验定义后输出规范化 JSON；定义无效时抛出定义校验异常，不修改传入定义。
+        /// </summary>
         public static string Save(StateMachineDefinition definition)
         {
             if (definition == null) throw new ArgumentNullException(nameof(definition));
@@ -49,6 +52,10 @@ namespace AbilityKit.HFSM.Definition
             return output.ToString();
         }
 
+        /// <summary>
+        /// 解析并校验定义；版本一按兼容规则读取后升级到当前版本。
+        /// 结构错误附带 JSON 路径，语义校验错误附带问题列表。
+        /// </summary>
         public static StateMachineDefinition Load(string json)
         {
             if (json == null) throw new ArgumentNullException(nameof(json));

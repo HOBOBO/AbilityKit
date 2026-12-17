@@ -28,6 +28,7 @@ namespace AbilityKit.Demo.Moba.Services
         public readonly int PreviousActorId;
         public readonly global::ActorEntity PreviousActor;
         public readonly MobaPlayerLoadout Loadout;
+        internal readonly bool IsSettledBoundary;
 
         public MobaHeroReplacementRequest(
             PlayerId player,
@@ -35,12 +36,17 @@ namespace AbilityKit.Demo.Moba.Services
             int previousActorId,
             global::ActorEntity previousActor,
             in MobaPlayerLoadout loadout)
+            : this(player, frame, previousActorId, previousActor, in loadout, false) { }
+
+        internal MobaHeroReplacementRequest(PlayerId player, FrameIndex frame, int previousActorId,
+            global::ActorEntity previousActor, in MobaPlayerLoadout loadout, bool isSettledBoundary)
         {
             Player = player;
             Frame = frame;
             PreviousActorId = previousActorId;
             PreviousActor = previousActor;
             Loadout = loadout;
+            IsSettledBoundary = isSettledBoundary;
         }
     }
 
@@ -306,6 +312,7 @@ namespace AbilityKit.Demo.Moba.Services
             ActorLifecycleRequests.RequestDespawn(
                 request.PreviousActor,
                 request.Frame.Value,
+                request.IsSettledBoundary ? request.Frame.Value - 1 : request.Frame.Value,
                 ActorDespawnReason.HeroReplaced,
                 spawnResult.ActorId);
 

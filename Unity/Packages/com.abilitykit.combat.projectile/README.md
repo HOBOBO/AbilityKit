@@ -4,7 +4,7 @@
 
 ## 安装与接入
 
-在 Unity Package Manager 中从项目配置的来源安装；本地开发可选择本目录 `package.json`。本次核校版本 0.1.0、Unity 最低声明 2022.3，直接依赖 Core、World DI/Entitas/FrameSync/ECS、Collision Abstractions、Deterministic 和 MemoryPack，版本以 [`package.json`](package.json) 为准。本批没有重做干净 UPM 安装。
+在 Unity Package Manager 中从项目配置的来源安装；本地开发可选择本目录 `package.json`。Unity 最低声明 2022.3，依赖版本以 [`package.json`](package.json) 为准。核心不依赖 Entitas；旧宿主若使用 `ProjectileTickSystem` 或 `ProjectileSystemsModule`，需安装 `com.abilitykit.combat.projectile.entitas` 并引用 `AbilityKit.Combat.Projectile.Entitas`。不使用 Entitas 的宿主直接驱动 `IProjectileFrameDriver`。
 
 在世界装配处提供 ICollisionService，用 ProjectileService 接入；公开命名空间为 `AbilityKit.Combat.Projectile`。确认唯一帧推进者与通知消费者，再执行[完整调度与命中示例](Documentation~/Usage.md#完整示例与预期结果)。通知描述生命周期，伤害与表现由上层执行。
 

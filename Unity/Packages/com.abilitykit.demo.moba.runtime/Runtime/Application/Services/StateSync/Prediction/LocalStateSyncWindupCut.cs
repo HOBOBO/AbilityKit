@@ -54,6 +54,12 @@ namespace AbilityKit.Game.Flow
 
         internal bool Matches(in LocalStateSyncCastStamp stamp) => _stamp.Matches(in stamp);
 
+        /// <summary>
+        /// 角色域校验复用同刻前摇已有的上下文和 Runner，不另捕获或拼接活动身份。
+        /// </summary>
+        internal void ValidateCharacter(LocalStateSyncCharacterHfsmCut character, IWorldResolver services,
+            int actorId, int entityVersion) => character.Validate(services, new[] { actorId }, new[] { entityVersion }, _nodes, _runner);
+
         LocalStateSyncRecoveryState ILocalStateSyncBattleRecoveryUnit.Owns => LocalStateSyncRecoveryState.Windup;
         LocalStateSyncRecoveryState ILocalStateSyncBattleRecoveryUnit.Requires => LocalStateSyncRecoveryState.NarrowBaseline;
 

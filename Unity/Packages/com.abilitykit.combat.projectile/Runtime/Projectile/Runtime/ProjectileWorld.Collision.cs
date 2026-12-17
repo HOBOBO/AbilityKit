@@ -6,8 +6,14 @@ using AbilityKit.Combat.Collision;
 
 namespace AbilityKit.Combat.Projectile
 {
+    /// <summary>
+    /// 实现投射物世界的定点运动段扫掠、命中响应和弹射续接。
+    /// </summary>
     public sealed partial class ProjectileWorld
     {
+        /// <summary>
+        /// 保存一次帧扫掠的运动输入及处理后的落点，供帧推进逻辑回写。
+        /// </summary>
         private struct ProjectileSweepState
         {
             public readonly bool ArcSweepPending;
@@ -33,7 +39,9 @@ namespace AbilityKit.Combat.Projectile
             }
         }
 
-        // 按当前运动段执行碰撞扫描，并按原有顺序应用命中状态变化。
+        /*
+         * 扫掠当前运动段，在碰撞循环中应用过滤、身份去重和命中策略，并返回是否退出。
+         */
         private bool SweepProjectile(Projectile p, int frame, Fixed64 fixedDeltaSeconds,
             List<ProjectileHitEvent> hitEvents, List<ProjectileExitEvent> exitEvents, ref ProjectileSweepState state)
         {
@@ -46,14 +54,16 @@ namespace AbilityKit.Combat.Projectile
             var move = state.Move;
             var remaining = move;
 
-            // 单帧内允许多次命中（穿透），同时保持确定性上限。
+            /*
+             * 限制单帧内穿透、跳过候选等继续推进分支的处理次数，避免反复处理同一小段。
+             */
             const int maxHitsPerStep = 8;
             var hitCount = 0;
             var origin = p.Position;
 
-            // 防止同一帧内对同一个碰撞体重复触发命中回调。
-            // 这样可保留“返回过程可跨帧多次命中同一目标”的行为，
-            // 同时避免单帧内多段射线检测造成重复触发。
+            /*
+             * 同帧内排除已处理的碰撞体；下帧重新建立排除列表。是否跨帧去重，另由角色命中历史及冷却规则决定。
+             */
             var hitColliderIdsThisTick = p.HitColliderIdsThisTick;
             Array.Clear(hitColliderIdsThisTick, 0, hitColliderIdsThisTick.Length);
             var hitColliderCount = 0;
@@ -97,7 +107,9 @@ namespace AbilityKit.Combat.Projectile
                 }
                 else if (!_collisionQueries.TrySweepSkippingIgnored(origin, dir, remaining, p.CollisionLayerMask, hitColliderIdsThisTick, hitColliderCount, p.CollisionHalfExtents, out hit))
                 {
-                    // 剩余线段内没有命中。
+                    /*
+                     * 剩余直线段没有可报告的碰撞，直接使用该段末端作为落点。
+                     */
                     origin = origin + dir * remaining;
                     remaining = Fixed64.Zero;
                     break;
@@ -116,11 +128,14 @@ namespace AbilityKit.Combat.Projectile
 
                 if (collisionResponse == ProjectileCollisionResponse.Block)
                 {
-                    exitEvents?.Add(new ProjectileExitEvent(p.Id, p.OwnerId, p.TemplateId, p.LauncherActorId, p.RootActorId, ProjectileExitReason.Hit, frame, hit.Point));
+                    exitEvents?.Add(new ProjectileExitEvent(p.Id, p.OwnerId, p.TemplateId, p.LauncherActorId, p.RootActorId,
+                        ProjectileExitReason.Blocked, frame, hit.Point, hit.Collider));
                     return true;
                 }
 
-                // 命中过滤和按碰撞体冷却。
+                /*
+                 * 忽略响应和冷却中的最近命中体都不计为命中；越过接触点后继续查找候选。
+                 */
                 if (collisionResponse == ProjectileCollisionResponse.Ignore)
                 {
                     skippedDistanceThisTick += sweptDistance + EpsilonAdvance;
@@ -159,10 +174,10 @@ namespace AbilityKit.Combat.Projectile
                     continue;
                 }
 
-                // Bounce and opt-in identity policies exclude previously accepted actors.
-                // A target can own multiple colliders, and the next tracking arc starts at
-                // the previous hit point, so suppress every collider that resolves to an
-                // actor already in the bounce history before applying hit policy again.
+                /*
+                 * 弹射和按角色去重都需在执行命中策略之前检查已接受的角色。
+                 * 同一角色的多个碰撞体会共享该记录；按程去重时返程改用独立记录。
+                 */
                 var candidateActorId = 0;
                 var identityProvider = p.HitIdentityPolicy != ProjectileHitIdentityPolicy.Collider
                     ? _actorIdentityProvider : p.HitPolicyKind == ProjectileHitPolicyKind.Bounce ? _bounceTargetProvider : null;
@@ -243,7 +258,9 @@ namespace AbilityKit.Combat.Projectile
                     return true;
                 }
 
-                // 命中后继续推进到命中点之后。
+                /*
+                 * 若弹射更换目标，先重建追踪段；带弧线时在本次接触点停步，从下一帧推进新弧线。
+                 */
                 if (p.HitPolicyKind == ProjectileHitPolicyKind.Bounce)
                 {
                     if (_bounceTargetProvider == null ||
@@ -310,7 +327,9 @@ namespace AbilityKit.Combat.Projectile
                 hitCount++;
                 if (hitCount >= maxHitsPerStep || remaining <= Fixed64.Zero)
                 {
-                    // 避免无限循环，本帧停止处理。
+                    /*
+                     * 达到单帧推进上限或耗尽剩余距离后，不再处理本帧候选。
+                     */
                     remaining = Fixed64.Zero;
                     break;
                 }

@@ -12,6 +12,19 @@ namespace AbilityKit.Combat.Projectile.Tests;
 /// </summary>
 public sealed class ProjectileTickInstallationTests
 {
+    [Fact]
+    public void Entitas_driver_and_installer_live_outside_the_core_assembly()
+    {
+        var core = typeof(ProjectileWorldModule).Assembly;
+        var adapter = typeof(ProjectileTickSystem).Assembly;
+
+        Assert.Equal("AbilityKit.Combat.Projectile", core.GetName().Name);
+        Assert.Equal("AbilityKit.Combat.Projectile.Entitas", adapter.GetName().Name);
+        Assert.Same(adapter, typeof(ProjectileSystemsModule).Assembly);
+        Assert.DoesNotContain(core.GetReferencedAssemblies(), reference =>
+            reference.Name != null && reference.Name.Contains("Entitas", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(true, 42, 0.125f)]
     [InlineData(false, 1, 0.25f)]

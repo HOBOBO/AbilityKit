@@ -28,6 +28,10 @@ namespace AbilityKit.Combat.Projectile
         private readonly Dictionary<int, AreaGroup> _groups = new Dictionary<int, AreaGroup>();
         private readonly Dictionary<AreaGroupIdentity, int> _groupKeys = new Dictionary<AreaGroupIdentity, int>();
         private readonly List<ColliderBounds> _bounds = new List<ColliderBounds>(64);
+        private readonly List<ColliderId> _sweepOverlaps = new List<ColliderId>(16);
+        private readonly HashSet<ColliderId> _sweepCandidates = new HashSet<ColliderId>();
+        private readonly List<OverlapShapeQuery> _sweepQueries = new List<OverlapShapeQuery>(16);
+        private readonly AreaSweepCatalog _sweepCatalog;
 
         internal void CopyStageStates(List<AreaStageState> destination)
         {
@@ -38,13 +42,24 @@ namespace AbilityKit.Combat.Projectile
                         area.StayIntervalFrames > 0 ? area.NextStayFrame : (int?)null));
         }
 
-        public AreaWorld(ICollisionWorld collision)
+        /// <summary>
+        /// 创建区域世界并绑定用于检测的碰撞世界。
+        /// </summary>
+        /// <exception cref="ArgumentNullException">未提供碰撞世界。</exception>
+        public AreaWorld(ICollisionWorld collision, AreaSweepCatalog? sweepCatalog = null)
         {
             _collision = collision ?? throw new ArgumentNullException(nameof(collision));
+            _sweepCatalog = sweepCatalog ?? new AreaSweepCatalog();
         }
 
+        /// <summary>
+        /// 当前活动区域数量，包含等待启用或已消费进入资格的实例。
+        /// </summary>
         public int ActiveCount => _active.Count;
         internal bool IsUnused => _active.Count == 0 && _groups.Count == 0 && _nextId == 1 && _nextGroupId == 1;
+        /// <summary>
+        /// 设置跟随区域查询角色位置所使用的提供者。
+        /// </summary>
         public void SetTrackingTargetProvider(IProjectileTrackingTargetProvider provider) => _trackingTargetProvider = provider;
 
         private void Clear()
@@ -56,10 +71,50 @@ namespace AbilityKit.Combat.Projectile
             _groupKeys.Clear();
         }
 
+        private static OverlapShapeKind NormalizeSpawnShape(OverlapShapeKind shapeKind) =>
+            shapeKind == OverlapShapeKind.Sector || shapeKind == OverlapShapeKind.Rectangle || shapeKind == OverlapShapeKind.Ring
+                ? shapeKind
+                : OverlapShapeKind.Circle;
+
+        internal string? GetSpawnShapeRejection(OverlapShapeKind shapeKind, bool boundarySweep) =>
+            GetShapeRejection(NormalizeSpawnShape(shapeKind), boundarySweep);
+
+        private string? GetShapeRejection(OverlapShapeKind shapeKind, bool boundarySweep)
+        {
+            if (boundarySweep && (shapeKind != OverlapShapeKind.Rectangle || !(_collision is IColliderBoundsSource)))
+                return "Boundary sweep requires a Rectangle and authoritative collider bounds.";
+            if (shapeKind != OverlapShapeKind.Circle && !(_collision is IShapeOverlapCollisionWorld))
+                return "Non-circular Area requires IShapeOverlapCollisionWorld.";
+            return null;
+        }
+
+        /// <summary>
+        /// 创建活动区域，并在结果列表非空时追加出生通知；不在此处执行重叠检测。
+        /// </summary>
+        /// <returns>分配给新区域的标识。</returns>
+        /// <exception cref="InvalidOperationException">碰撞世界不支持该区域形状，或不满足矩形跨帧扫掠的要求。</exception>
         public AreaId Spawn(in AreaSpawnParams p, int frame, List<AreaSpawnEvent> spawnEvents)
         {
-            if (p.BoundarySweep && (p.ShapeKind != OverlapShapeKind.Rectangle || !(_collision is IColliderBoundsSource)))
-                throw new InvalidOperationException("Boundary sweep requires a Rectangle and authoritative collider bounds.");
+            var shapeKind = NormalizeSpawnShape(p.ShapeKind);
+            var rejection = GetShapeRejection(shapeKind, p.BoundarySweep);
+            if (rejection != null) throw new InvalidOperationException(rejection);
+            if (!p.RectangleGrowth.IsSupported(shapeKind, p.Width, p.Length, p.BoundarySweep))
+                throw new InvalidOperationException("Invalid Area rectangle growth configuration.");
+            if (!p.RotationSweep.IsSupported(shapeKind, p.Width, p.Length, p.AnchorAtOrigin, p.BoundarySweep, in p.RectangleGrowth))
+                throw new InvalidOperationException("Invalid Area rotation sweep configuration.");
+            if (p.SweepExtension != null && p.RotationSweep.DurationFrames != 0)
+                throw new InvalidOperationException("Area sweep extensions cannot be combined.");
+            var definition = p.SweepExtension ?? (p.RotationSweep.DurationFrames == 0 ? null :
+                AreaRotationSweep.ToDefinition(Bits(p.RotationSweep.YawDegrees), p.RotationSweep.DurationFrames));
+            var forward = p.Forward.SqrMagnitude > 0.000001f ? p.Forward.Normalized : Vec3.Forward;
+            if (p.RotationSweep.DurationFrames != 0)
+            {
+                var flat = new Vec3(p.Forward.X, 0f, p.Forward.Z);
+                forward = flat.SqrMagnitude > 0.000001f ? flat.Normalized : Vec3.Forward;
+            }
+            var initialShape = new OverlapShapeQuery(shapeKind, in p.Center, in forward, p.Radius, p.HalfAngleDeg,
+                p.Width, p.Length, p.AnchorAtOrigin, p.InnerRadius);
+            var sweep = PrepareSweep(definition, in initialShape, p.BoundarySweep, p.RectangleGrowth.DurationFrames);
             var groupId = p.ClaimTargetsWithinGroup ? GetOrCreateGroup(p.RootContextId, p.GroupKey) : 0;
             var a = Pool.Get();
             a.Id = new AreaId(_nextId++);
@@ -67,14 +122,17 @@ namespace AbilityKit.Combat.Projectile
             a.Center = p.Center;
             a.Radius = p.InitialRadius > 0f ? Math.Min(p.InitialRadius, p.Radius) : p.Radius;
             a.MaxRadius = p.Radius;
-            a.ShapeKind = p.ShapeKind == OverlapShapeKind.Sector || p.ShapeKind == OverlapShapeKind.Rectangle || p.ShapeKind == OverlapShapeKind.Ring
-                ? p.ShapeKind
-                : OverlapShapeKind.Circle;
+            a.ShapeKind = shapeKind;
             a.InnerRadius = Math.Min(p.InnerRadius, a.Radius);
-            a.Forward = p.Forward.SqrMagnitude > 0.000001f ? p.Forward.Normalized : Vec3.Forward;
+            a.Forward = forward;
             a.HalfAngleDeg = p.HalfAngleDeg;
             a.Width = p.Width;
             a.Length = p.Length;
+            a.RectangleGrowth = p.RectangleGrowth;
+            a.SweepDefinition = definition;
+            a.Sweep = sweep;
+            if (sweep != null) a.SweepClaims ??= new HashSet<int>();
+            a.GrowthElapsedFrames = 0;
             a.AnchorAtOrigin = p.AnchorAtOrigin;
             a.RadiusGrowthPerFrame = Math.Max(0f, p.RadiusGrowthPerFrame);
             a.LifetimeFramesLeft = p.LifetimeFrames;
@@ -98,6 +156,9 @@ namespace AbilityKit.Combat.Projectile
             return a.Id;
         }
 
+        /// <summary>
+        /// 主动移除活动区域并追加到期通知，不逐个追加重叠碰撞体的退出通知；不存在时返回假。
+        /// </summary>
         public bool Despawn(AreaId id, int frame, List<AreaExpireEvent> expireEvents)
         {
             for (int i = 0; i < _active.Count; i++)
@@ -113,7 +174,9 @@ namespace AbilityKit.Combat.Projectile
             return false;
         }
 
-        /// <summary>Atomically accepts at most one Enter event for an opt-in one-shot Area.</summary>
+        /// <summary>
+        /// 检查区域仍可接受进入，且只在一次性配置下关闭进入资格；此入口不检查目标身份或认领组。
+        /// </summary>
         public bool TryConsumeEnter(AreaId id)
         {
             for (int i = 0; i < _active.Count; i++)
@@ -127,6 +190,10 @@ namespace AbilityKit.Combat.Projectile
             return false;
         }
 
+        /// <summary>
+        /// 检查活动区域和正目标标识，并在分组内认领该角色；已认领的角色或已消费的区域返回假。
+        /// 旋转区域也会拒绝本次挥动已接受的角色。接受时可按配置关闭资格，不检查物理重叠，也不移除区域。
+        /// </summary>
         public bool TryAcceptEnter(AreaId id, int targetActorId)
         {
             if (targetActorId <= 0) return false;
@@ -134,14 +201,18 @@ namespace AbilityKit.Combat.Projectile
             {
                 var area = _active[i];
                 if (area == null || area.Id.Value != id.Value || area.EnterConsumed) continue;
+                var sweepClaims = area.Sweep != null ? area.SweepClaims : null;
+                if (sweepClaims != null && sweepClaims.Contains(targetActorId)) return false;
                 if (area.GroupId > 0)
                 {
-                    // A grouped Area must always resolve to a live group. Silently
-                    // accepting an orphan would bypass the cross-Area claim gate.
+                    /*
+                     * 分组区域必须能找到资格组；若组缺失，拒绝进入，避免绕过跨区域认领约束。
+                     */
                     if (!_groups.TryGetValue(area.GroupId, out var group)) return false;
                     if (group.ClaimedTargets.Contains(targetActorId)) return false;
                     group.ClaimedTargets.Add(targetActorId);
                 }
+                sweepClaims?.Add(targetActorId);
                 if (area.ConsumeOnFirstEnter) area.EnterConsumed = true;
                 return true;
             }
@@ -160,6 +231,9 @@ namespace AbilityKit.Combat.Projectile
             return id;
         }
 
+        /// <summary>
+        /// 使用根上下文和组键标识共享资格组，使不同上下文可以复用同一个键。
+        /// </summary>
         private readonly struct AreaGroupIdentity : IEquatable<AreaGroupIdentity>
         {
             private readonly long _rootContextId;
@@ -184,8 +258,7 @@ namespace AbilityKit.Combat.Projectile
         }
 
         /// <summary>
-        /// Removes an area without producing an expire event. This is reserved for
-        /// failed spawn compensation; gameplay removal must use <see cref="Despawn"/>.
+        /// 静默移除区域，不生成到期或离开通知；用于失败生成的补偿，玩法移除应使用 <see cref="Despawn"/>。
         /// </summary>
         public bool Cancel(AreaId id)
         {
@@ -200,6 +273,10 @@ namespace AbilityKit.Combat.Projectile
             return false;
         }
 
+        /// <summary>
+        /// 推进一次区域检测，结算寿命、启用、跟随与重叠历史，并向非空的分类列表追加通知。
+        /// 进入通知是候选，不自动消费进入资格；步进不回填遗漏帧。
+        /// </summary>
         public void Tick(
             int frame,
             List<AreaEnterEvent> enterEvents,
@@ -230,7 +307,9 @@ namespace AbilityKit.Combat.Projectile
 
                 if (a.LifetimeFramesLeft <= 0)
                 {
-                    // 为当前仍在范围内的目标发送退出事件。
+                    /*
+                     * 自然到期在本帧检测前结算；先为上次重叠集合记录离开，再记录到期。
+                     */
                     var prev = a.GetPrevList();
                     for (int k = 0; k < prev.Count; k++)
                     {
@@ -243,8 +322,9 @@ namespace AbilityKit.Combat.Projectile
                     continue;
                 }
 
-                // Keep the previous overlap set empty until arming. The first armed
-                // query therefore produces Enter for targets already standing inside.
+                /*
+                 * 启用前保持重叠历史为空；因此首次启用检测会为已经在区域内的碰撞体记录进入候选。
+                 */
                 if (!a.IsArmed && frame >= a.ArmFrame)
                 {
                     a.IsArmed = true;
@@ -256,8 +336,7 @@ namespace AbilityKit.Combat.Projectile
                     a.GetPrevList().Clear();
                     a.SweepReady = false;
                     a.PreviousPositions.Clear();
-                    if (a.RadiusGrowthPerFrame > 0f)
-                        a.Radius = Math.Min(a.Radius + a.RadiusGrowthPerFrame, a.MaxRadius);
+                    AdvanceGrowth(a);
                     a.LifetimeFramesLeft--;
                     continue;
                 }
@@ -274,23 +353,43 @@ namespace AbilityKit.Combat.Projectile
                     a.Center = ownerPosition + a.FollowOffset;
                 }
 
-                // 查询当前重叠目标。
+                /*
+                 * 生成及恢复已核对形状能力；只有圆形走球体重叠。
+                 */
                 var curr = a.GetCurrListAndClear();
                 var filter = new LayerFilter(a.LayerMask);
+                var prevList = a.GetPrevList();
+                var hasSweep = a.Sweep != null;
                 int count;
-                if (a.ShapeKind != OverlapShapeKind.Circle && _collision is IShapeOverlapCollisionWorld shapeWorld)
+                if (a.ShapeKind != OverlapShapeKind.Circle)
                 {
+                    a.RectangleGrowth.Evaluate(a.Width, a.Length, a.GrowthElapsedFrames, out var width, out var length);
                     var shape = new OverlapShapeQuery(
                         a.ShapeKind,
                         in a.Center,
                         in a.Forward,
                         a.Radius,
                         a.HalfAngleDeg,
-                        a.Width,
-                        a.Length,
+                        width,
+                        length,
                         a.AnchorAtOrigin,
                         a.InnerRadius);
-                    count = shapeWorld.OverlapShape(in shape, in filter, curr);
+                    if (a.Sweep != null)
+                    {
+                        _sweepQueries.Clear();
+                        _sweepCandidates.Clear();
+                        if (a.SweepReady && a.SweepElapsedFrames < int.MaxValue) a.SweepElapsedFrames++;
+                        var endpoint = a.Sweep.Evaluate(in shape, in a.PreviousCenter, a.SweepElapsedFrames, _sweepQueries);
+                        if (endpoint.Kind != shape.Kind || _sweepQueries.Count > 128 || (a.SweepElapsedFrames == 0 && _sweepQueries.Count != 0))
+                            throw new InvalidOperationException("Area sweep returned an invalid query batch.");
+                        foreach (var query in _sweepQueries)
+                            if (query.Kind != shape.Kind) throw new InvalidOperationException("Area sweep changed query kind.");
+                        CollectSweepEnters(a, frame, in filter, prevList, enterEvents);
+                        shape = endpoint;
+                        a.PreviousCenter = a.Center;
+                        a.SweepReady = true;
+                    }
+                    count = ((IShapeOverlapCollisionWorld)_collision).OverlapShape(in shape, in filter, curr);
                 }
                 else
                 {
@@ -301,8 +400,9 @@ namespace AbilityKit.Combat.Projectile
                     curr.Sort(CompareCollider);
                 }
 
-                // 对比上一帧和当前帧，生成进入/退出事件。
-                var prevList = a.GetPrevList();
+                /*
+                 * 按碰撞体标识归并两次检测的有序结果，只记录集合差；共同项继续保留重叠关系。
+                 */
                 var pi = 0;
                 var ci = 0;
 
@@ -310,17 +410,22 @@ namespace AbilityKit.Combat.Projectile
                 {
                     if (pi >= prevList.Count)
                     {
-                        // 剩余当前项都是进入目标。
+                        /*
+                         * 上次重叠已经遍历完，当前剩余项都是新增重叠；已消费的区域不再产生进入候选。
+                         */
                         for (; ci < curr.Count; ci++)
                         {
-                            if (!a.EnterConsumed) enterEvents?.Add(new AreaEnterEvent(a.Id, a.OwnerId, curr[ci], frame));
+                            if (!a.EnterConsumed && (!hasSweep || !_sweepCandidates.Contains(curr[ci])))
+                                enterEvents?.Add(new AreaEnterEvent(a.Id, a.OwnerId, curr[ci], frame));
                         }
                         break;
                     }
 
                     if (ci >= curr.Count)
                     {
-                        // 剩余上一帧项都是退出目标。
+                        /*
+                         * 当前重叠已经遍历完，上次剩余项均已离开。
+                         */
                         for (; pi < prevList.Count; pi++)
                         {
                             exitEvents?.Add(new AreaExitEvent(a.Id, a.OwnerId, prevList[pi], frame));
@@ -344,14 +449,17 @@ namespace AbilityKit.Combat.Projectile
                         continue;
                     }
 
-                    if (!a.EnterConsumed) enterEvents?.Add(new AreaEnterEvent(a.Id, a.OwnerId, cv, frame));
+                    if (!a.EnterConsumed && (!hasSweep || !_sweepCandidates.Contains(cv)))
+                        enterEvents?.Add(new AreaEnterEvent(a.Id, a.OwnerId, cv, frame));
                     ci++;
                 }
 
                 if (a.BoundarySweep)
                     CollectSweptCrossings(a, frame, curr, prevList, enterEvents);
 
-                // 按间隔发送 Stay 事件。
+                /*
+                 * 到达停留帧时遍历当前全部重叠项，包括本帧新进入者；下次触发帧从本帧起算。
+                 */
                 if (a.StayIntervalFrames > 0 && frame >= a.NextStayFrame)
                 {
                     for (int k = 0; k < curr.Count; k++)
@@ -362,12 +470,45 @@ namespace AbilityKit.Combat.Projectile
                     a.NextStayFrame = frame + a.StayIntervalFrames;
                 }
 
-                // 交换上一帧和当前帧列表，供下一帧使用。
+                /*
+                 * 交换本帧与上帧的缓冲区，保留下一次差分所需的历史并复用列表。
+                 */
                 a.SwapLists();
 
-                if (a.RadiusGrowthPerFrame > 0f)
-                    a.Radius = Math.Min(a.Radius + a.RadiusGrowthPerFrame, a.MaxRadius);
+                AdvanceGrowth(a);
                 a.LifetimeFramesLeft--;
+            }
+        }
+
+        private static void AdvanceGrowth(Area area)
+        {
+            if (area.RadiusGrowthPerFrame > 0f)
+                area.Radius = Math.Min(area.Radius + area.RadiusGrowthPerFrame, area.MaxRadius);
+            if (area.GrowthElapsedFrames < area.RectangleGrowth.DurationFrames)
+                area.GrowthElapsedFrames++;
+        }
+
+        internal IAreaSweep? PrepareSweep(AreaSweepDefinition? definition, in OverlapShapeQuery shape, bool boundarySweep, int growthDuration)
+        {
+            if (definition == null) return null;
+            if (boundarySweep || growthDuration != 0 || shape.Kind == OverlapShapeKind.Circle || !(_collision is IShapeOverlapCollisionWorld))
+                throw new InvalidOperationException("Area sweep requires a non-circular overlap shape without growth or boundary crossing.");
+            return _sweepCatalog.Create(definition, in shape);
+        }
+
+        private void CollectSweepEnters(Area area, int frame, in LayerFilter filter,
+            List<ColliderId> previous, List<AreaEnterEvent>? events)
+        {
+            if (area.EnterConsumed || events == null) return;
+            var collision = (IShapeOverlapCollisionWorld)_collision;
+            foreach (var query in _sweepQueries)
+            {
+                _sweepOverlaps.Clear();
+                collision.OverlapShape(in query, in filter, _sweepOverlaps);
+                _sweepOverlaps.Sort(CompareCollider);
+                foreach (var collider in _sweepOverlaps)
+                    if (previous.BinarySearch(collider, ColliderComparer) < 0 && _sweepCandidates.Add(collider))
+                        events.Add(new AreaEnterEvent(area.Id, area.OwnerId, collider, frame));
             }
         }
 
@@ -388,8 +529,9 @@ namespace AbilityKit.Combat.Projectile
                     var end = sample.Center - area.Center;
                     var x0 = Vec3.Dot(start, right);
                     var x1 = Vec3.Dot(end, right);
-                    // Cross the entire thickness in the normal direction, rather than
-                    // report a tangent pass along an end cap as inward/outward.
+                    /*
+                     * 只补报沿矩形右轴从一侧完整穿到另一侧的运动段，避免把擦过端部误判为内外穿越。
+                     */
                     var halfWidth = area.Width * 0.5f + sample.Radius;
                     if ((x0 < -halfWidth && x1 > halfWidth || x0 > halfWidth && x1 < -halfWidth) &&
                         SegmentIntersectsRectangle(x0, Vec3.Dot(start, area.Forward),
@@ -454,6 +596,9 @@ namespace AbilityKit.Combat.Projectile
             }
         }
 
+        /// <summary>
+        /// 区域世界内部复用的活动实例，持有运行几何、寿命、资格与相邻检测步的历史。
+        /// </summary>
         private sealed class Area : IPoolable
         {
             public AreaId Id;
@@ -468,6 +613,12 @@ namespace AbilityKit.Combat.Projectile
             public float HalfAngleDeg;
             public float Width;
             public float Length;
+            public AreaRectangleGrowth RectangleGrowth;
+            public int GrowthElapsedFrames;
+            public AreaSweepDefinition? SweepDefinition;
+            public IAreaSweep? Sweep;
+            public int SweepElapsedFrames;
+            public HashSet<int>? SweepClaims;
             public bool AnchorAtOrigin;
             public int LifetimeFramesLeft;
             public int LayerMask;
@@ -520,6 +671,12 @@ namespace AbilityKit.Combat.Projectile
                 HalfAngleDeg = 0f;
                 Width = 0f;
                 Length = 0f;
+                RectangleGrowth = default;
+                GrowthElapsedFrames = 0;
+                SweepDefinition = null;
+                Sweep = null;
+                SweepElapsedFrames = 0;
+                SweepClaims?.Clear();
                 AnchorAtOrigin = true;
                 LifetimeFramesLeft = 0;
                 LayerMask = 0;
@@ -549,6 +706,9 @@ namespace AbilityKit.Combat.Projectile
         }
     }
 
+    /// <summary>
+    /// 保存同一根上下文和组键所共享的目标认领集合；最后一个成员移除时由世界清理。
+    /// </summary>
     internal sealed class AreaGroup
     {
         public readonly long RootContextId;

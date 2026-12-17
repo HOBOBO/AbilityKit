@@ -64,7 +64,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                     var paths = entry.IsDirectory
                         ? source.GetFiles(entry.Path, string.IsNullOrEmpty(entry.Pattern) ? "**/*.json" : entry.Pattern).ToArray()
                         : new[] { entry.Path };
-                    if (entry.IsDirectory) frozen.Directories[(entry.Path, entry.Pattern ?? "**/*.json")] = paths;
+                    if (entry.IsDirectory) frozen.Directories[(entry.Path, string.IsNullOrEmpty(entry.Pattern) ? "**/*.json" : entry.Pattern)] = paths;
                     foreach (var path in paths)
                     {
                         count++;

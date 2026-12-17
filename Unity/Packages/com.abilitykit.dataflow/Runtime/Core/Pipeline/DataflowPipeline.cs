@@ -81,13 +81,19 @@ namespace AbilityKit.Dataflow
         private volatile IDataflowProcessor<TInput, TOutput>[]? _processorSnapshot;
 #nullable restore annotations
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 返回创建时指定的名称；未指定时由输入和输出类型的简单名称组成。
+        /// </summary>
         public string Name { get; }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 返回当前配置的处理器数量，不是正在执行的处理器快照长度。
+        /// </summary>
         public int ProcessorCount => _processors.Count;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 表示当前配置未包含任何处理器。
+        /// </summary>
         public bool IsEmpty => _processors.Count == 0;
 
         /// <summary>
@@ -170,7 +176,9 @@ namespace AbilityKit.Dataflow
             }
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 向配置末尾追加非空处理器并返回当前管线；已开始的执行仍使用原快照。
+        /// </summary>
         public IDataflowPipeline<TInput, TOutput> AddProcessor(IDataflowProcessor<TInput, TOutput> processor)
         {
             if (processor == null)
@@ -183,7 +191,9 @@ namespace AbilityKit.Dataflow
             return this;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 先检查批次数组及所有项目再按顺序追加；存在空项时整批不写入。
+        /// </summary>
         public IDataflowPipeline<TInput, TOutput> AddProcessors(params IDataflowProcessor<TInput, TOutput>[] processors)
         {
             if (processors == null)
@@ -205,7 +215,9 @@ namespace AbilityKit.Dataflow
             return this;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 在指定索引插入非空处理器；索引允许等于当前数量，表示追加。
+        /// </summary>
         public IDataflowPipeline<TInput, TOutput> InsertProcessor(int index, IDataflowProcessor<TInput, TOutput> processor)
         {
             if (processor == null)
@@ -223,7 +235,9 @@ namespace AbilityKit.Dataflow
             return this;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 按当前配置索引移除处理器；越界返回假，不影响已开始的执行。
+        /// </summary>
         public bool RemoveProcessor(int index)
         {
             if (index < 0 || index >= _processors.Count)
@@ -236,14 +250,18 @@ namespace AbilityKit.Dataflow
             return true;
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 清空后续执行的处理器配置；已开始的执行仍使用原快照。
+        /// </summary>
         public void Clear()
         {
             _processors.Clear();
             _processorSnapshot = Array.Empty<IDataflowProcessor<TInput, TOutput>>();
         }
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 按当前配置索引返回处理器实例；越界抛出参数范围异常。
+        /// </summary>
         public IDataflowProcessor<TInput, TOutput> GetProcessor(int index)
         {
             if (index < 0 || index >= _processors.Count)
@@ -255,7 +273,7 @@ namespace AbilityKit.Dataflow
         }
 
         /// <summary>
-        /// 复制管线
+        /// 复制当前配置的顺序和名称，但共享处理器实例，不复制其状态。
         /// </summary>
         public DataflowPipeline<TInput, TOutput> Clone()
         {
@@ -278,6 +296,9 @@ namespace AbilityKit.Dataflow
     {
         private readonly DataflowPipeline<TInput, TOutput> _pipeline;
 
+        /// <summary>
+        /// 使用指定名称创建构建器；为空引用时使用管线的默认名称规则。
+        /// </summary>
         public DataflowPipelineBuilder(string name = null)
         {
             _pipeline = new DataflowPipeline<TInput, TOutput>(name);
@@ -320,7 +341,7 @@ namespace AbilityKit.Dataflow
         }
 
         /// <summary>
-        /// 构建管线
+        /// 根据当前配置构建独立的管线列表；处理器实例仍与构建器共享。
         /// </summary>
         public DataflowPipeline<TInput, TOutput> Build()
         {

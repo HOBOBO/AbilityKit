@@ -30,6 +30,7 @@
                          "com.abilitykit.coordinator":  "0.1.0",
                          "com.abilitykit.combat.entitymanager":  "0.1.0",
                          "com.abilitykit.combat.projectile":  "0.1.0",
+                         "com.abilitykit.combat.projectile.entitas":  "0.1.0",
                          "com.abilitykit.combat.damage":  "0.1.0",
                          "com.abilitykit.combat.targeting":  "0.1.0",
                          "com.abilitykit.combat.collision.abstractions":  "0.1.0",

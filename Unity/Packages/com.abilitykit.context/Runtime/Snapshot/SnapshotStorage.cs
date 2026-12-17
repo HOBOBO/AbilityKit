@@ -10,6 +10,9 @@ namespace AbilityKit.Context
     /// </summary>
     public sealed partial class SnapshotStorage : IContextSnapshotReader
     {
+        /// <summary>
+        /// 保存最新视图的载荷、索引字段和存储时间，并记录是否关联受管历史。
+        /// </summary>
         private sealed class SnapshotRecord
         {
             public IContextSnapshot Snapshot;
@@ -28,6 +31,9 @@ namespace AbilityKit.Context
         private readonly Dictionary<long, long> _latestVersionByEntity = new Dictionary<long, long>();
         private readonly object _lock = new object();
 
+        /// <summary>
+        /// 保存或替换实体的旧式最新视图，保留载荷引用；不可变载荷或已存在受管历史的实体须使用受管入口。
+        /// </summary>
         public void Save(IContextSnapshot snapshot)
         {
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
@@ -62,6 +68,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 按实体编号获取最新视图的载荷引用；缺失时返回空引用，不校验代次。
+        /// </summary>
         public IContextSnapshot Get(long entityId)
         {
             lock (_lock)
@@ -70,6 +79,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 按实体编号读取最新视图及其元数据，缺失时输出默认记录。
+        /// </summary>
         public bool TryGetRecord(long entityId, out ContextSnapshotRecord record)
         {
             lock (_lock)
@@ -87,6 +99,9 @@ namespace AbilityKit.Context
             return false;
         }
 
+        /// <summary>
+        /// 返回按来源实体索引的最新载荷列表副本，不复制载荷，不保证顺序。
+        /// </summary>
         public IEnumerable<IContextSnapshot> GetBySource(long sourceEntityId)
         {
             lock (_lock)
@@ -98,6 +113,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回按所有者实体索引的最新载荷列表副本，不复制载荷，不保证顺序。
+        /// </summary>
         public IEnumerable<IContextSnapshot> GetByOwner(long ownerEntityId)
         {
             lock (_lock)
@@ -109,6 +127,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 通知支持可变销毁标记的最新载荷；不删除记录，也不修改受管采集标志。
+        /// </summary>
         public void MarkDestroyed(long entityId)
         {
             lock (_lock)
@@ -118,6 +139,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 移除指定实体的最新视图、受管历史及相关索引；即使记录被保留也会删除。
+        /// </summary>
         public bool Remove(long entityId)
         {
             lock (_lock)
@@ -135,8 +159,9 @@ namespace AbilityKit.Context
             }
         }
 
-        /// <summary>Compensation checkpoint for a synchronous local recovery that only prunes
-        /// snapshots. Snapshot payloads must not be mutated or saved while recovery is running.</summary>
+        /// <summary>
+        /// 捕获同步本地恢复中的快照索引，以便补偿裁剪操作；不会复制或还原载荷。恢复期间不得修改载荷或另行保存快照。
+        /// </summary>
         public Action CaptureLocalPruningCompensation()
         {
             lock (_lock)
@@ -169,6 +194,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 移除当前最新视图中编号不小于边界的实体记录，包括它们的历史。
+        /// </summary>
         public void RemoveFromEntityId(long firstEntityId)
         {
             lock (_lock)
@@ -178,6 +206,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 清空快照记录、索引和保留计数，但保留类型登记且不重用快照编号。
+        /// </summary>
         public void Clear()
         {
             lock (_lock)
@@ -191,6 +222,9 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回拥有最新视图的实体数，不是受管历史总数。
+        /// </summary>
         public int Count
         {
             get
@@ -200,12 +234,18 @@ namespace AbilityKit.Context
             }
         }
 
+        /// <summary>
+        /// 返回最新视图的业务版本；无记录时返回零。
+        /// </summary>
         public long GetLatestVersion(long entityId)
         {
             lock (_lock)
                 return _latestVersionByEntity.TryGetValue(entityId, out var version) ? version : 0;
         }
 
+        /// <summary>
+        /// 返回最新视图的采集帧；无记录时返回零。
+        /// </summary>
         public int GetLatestFrame(long entityId)
         {
             lock (_lock)
@@ -249,19 +289,40 @@ namespace AbilityKit.Context
         }
     }
 
+    /// <summary>
+    /// 为快照提供来源实体编号，供最新视图建立来源索引。
+    /// </summary>
     public interface ISourceContext
     {
+        /// <summary>
+        /// 返回来源实体编号；存储只索引正数编号。
+        /// </summary>
         long SourceEntityId { get; }
     }
 
+    /// <summary>
+    /// 为快照提供所有者编号，供最新视图建立所有者索引。
+    /// </summary>
     public interface IOwnerContext
     {
+        /// <summary>
+        /// 返回所有者实体编号；存储只索引正数编号。
+        /// </summary>
         long OwnerEntityId { get; }
     }
 
+    /// <summary>
+    /// 旧式快照的可变销毁标记，不可用于受管不可变载荷。
+    /// </summary>
     public interface IDestroyableSnapshot
     {
+        /// <summary>
+        /// 返回旧式载荷当前的销毁标志。
+        /// </summary>
         bool IsDestroyed { get; }
+        /// <summary>
+        /// 更新旧式载荷的销毁标志，不负责从存储删除记录。
+        /// </summary>
         void MarkDestroyed();
     }
 }

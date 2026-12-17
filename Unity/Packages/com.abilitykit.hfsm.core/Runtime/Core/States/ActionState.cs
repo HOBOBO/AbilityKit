@@ -68,6 +68,9 @@ namespace AbilityKit.HFSM
 		public void OnAction<TData>(TEvent trigger, TData data)
 			=> actionStorage?.RunAction<TData>(trigger, data);
 
+		/// <summary>
+		/// 查询指定事件键是否已登记动作，不创建动作存储、不调用委托，也不校验委托签名。
+		/// </summary>
 		public bool HasAction(TEvent trigger) => actionStorage?.HasAction(trigger) ?? false;
 	}
 

@@ -16,6 +16,9 @@ namespace AbilityKit.Core.Snapshots.Routing
         private readonly ISnapshotDispatcher _dispatcher;
         private readonly Dictionary<int, IRoute> _routes = new Dictionary<int, IRoute>();
 
+        /// <summary>
+        /// 借用具体派发器并立即订阅其原始快照事件，处理时向各阶段传入指定上下文。
+        /// </summary>
         public SnapshotPipeline(object ctx, FrameSnapshotDispatcher dispatcher)
         {
             _ctx = ctx;
@@ -23,6 +26,9 @@ namespace AbilityKit.Core.Snapshots.Routing
             _dispatcher.SnapshotReceived += OnSnapshot;
         }
 
+        /// <summary>
+        /// 借用外部派发接口并立即订阅其快照事件，不接管派发器生命周期。
+        /// </summary>
         public SnapshotPipeline(object ctx, ISnapshotDispatcher dispatcher)
         {
             _ctx = ctx;
@@ -30,6 +36,9 @@ namespace AbilityKit.Core.Snapshots.Routing
             _dispatcher.SnapshotReceived += OnSnapshot;
         }
 
+        /// <summary>
+        /// 解除快照事件订阅，不释放派发器；解除订阅抛出的异常只记录日志。
+        /// </summary>
         public void Dispose()
         {
             try
@@ -42,6 +51,9 @@ namespace AbilityKit.Core.Snapshots.Routing
             }
         }
 
+        /// <summary>
+        /// 尝试将原始快照解码为阶段共用的载荷；返回假时跳过该快照的全部阶段。
+        /// </summary>
         public delegate bool TryDecode<T>(in WorldStateSnapshot snap, out T value);
 
         void ISnapshotDecoderRegistry.RegisterDecoder<T>(int opCode, ISnapshotDecoderRegistry.TryDecode<T> decoder)
@@ -50,6 +62,10 @@ namespace AbilityKit.Core.Snapshots.Routing
             Register<T>(opCode, (in WorldStateSnapshot snap, out T value) => decoder(in snap, out value));
         }
 
+        /// <summary>
+        /// 设置管线独立的解码器；替换同类型解码器时保留已注册的阶段。
+        /// </summary>
+        /// <exception cref="InvalidOperationException">操作码已绑定到不同载荷类型。</exception>
         public void Register<T>(int opCode, TryDecode<T> decoder)
         {
             if (decoder == null) throw new ArgumentNullException(nameof(decoder));
@@ -71,6 +87,11 @@ namespace AbilityKit.Core.Snapshots.Routing
         /// <summary>
         /// 为已注册路由添加处理阶段，按 order 升序执行，同序阶段按注册顺序执行。
         /// </summary>
+        /// <remarks>
+        /// 阶段在快照事件所在的线程同步运行，各阶段异常分别记录；解码器异常向上传播。
+        /// 处理期间直接遍历阶段列表，回调不应修改该列表。
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">路由未注册或载荷类型不匹配。</exception>
         /// <returns>仅撤销本次注册的令牌，可重复释放。</returns>
         public IDisposable AddStage<T>(int opCode, int order, Action<object, ISnapshotEnvelope, T> handler)
         {
@@ -107,12 +128,18 @@ namespace AbilityKit.Core.Snapshots.Routing
             }
         }
 
+        /// <summary>
+        /// 擦除载荷类型，供管线按操作码查找并运行对应阶段。
+        /// </summary>
         private interface IRoute
         {
             Type PayloadType { get; }
             void Dispatch(object ctx, ISnapshotEnvelope envelope, in WorldStateSnapshot snap);
         }
 
+        /// <summary>
+        /// 保存同一载荷类型的有序阶段，单次解码的结果由这些阶段复用。
+        /// </summary>
         private sealed class Route<T> : IRoute
         {
             private readonly List<Stage<T>> _stages = new List<Stage<T>>(4);
@@ -180,6 +207,9 @@ namespace AbilityKit.Core.Snapshots.Routing
             }
         }
 
+        /// <summary>
+        /// 保存注销所需的路由和阶段身份，使同一个委托的不同注册互不影响。
+        /// </summary>
         private readonly struct StageRegistration<T>
         {
             public readonly Route<T> Route;

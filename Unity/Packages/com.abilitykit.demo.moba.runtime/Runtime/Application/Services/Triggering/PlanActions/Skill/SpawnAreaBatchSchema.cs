@@ -44,6 +44,10 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var shapeKind = ReadInt(namedArgs, ctx, 2, "shape_kind", "shapekind", "shape");
             var width = ReadFloat(namedArgs, ctx, 0f, "width", "shape_width");
             var length = ReadFloat(namedArgs, ctx, 0f, "length", "shape_length");
+            if (namedArgs.ContainsKey("initial_width") || namedArgs.ContainsKey("initial_length") || namedArgs.ContainsKey("rectangle_growth_frames"))
+                throw new ArgumentException("Rectangle growth is only supported by spawn_area.");
+            if (namedArgs.ContainsKey("rotation_yaw_deg") || namedArgs.ContainsKey("rotation_frames"))
+                throw new ArgumentException("Rotation sweep is only supported by spawn_area.");
             var initialRadius = ReadFloat(namedArgs, ctx, 0f, "initial_radius", "initialradius");
             var growth = ReadFloat(namedArgs, ctx, 0f, "radius_growth_per_frame", "radiusgrowthperframe", "growth_per_frame");
             var anchor = ReadBoolNonZero(namedArgs, ctx, false, "anchor_at_origin", "anchoratorigin", "front_anchor");

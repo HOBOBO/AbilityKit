@@ -43,7 +43,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 if (enabled && !canReplace)
                 {
                     Assert.That(debug.TryReplaceHero(1002, out var reason), Is.False);
-                    StringAssert.Contains("不支持战斗中切英雄", reason);
+                    StringAssert.Contains("需要训练用结算会话", reason);
                 }
                 context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
                 Assert.That(debug.TryResetCooldowns(out _), Is.False);

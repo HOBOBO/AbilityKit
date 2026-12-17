@@ -8,6 +8,9 @@ using System.Collections.Generic;
 namespace AbilityKit.HFSM.Extension
 {
 
+    /// <summary>
+    /// 根据行为配置递归构建运行节点；动作实例及条件求值由宿主委托提供。
+    /// </summary>
     internal static class BehaviourFactory
     {
         public static IActionBehaviour Build<TBlackboard, TAction>(

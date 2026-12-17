@@ -19,6 +19,11 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
         public Vec3 Direction;
         public ProjectileExitReason ExitReason;
 
+        /// <summary>
+        /// 格挡退出的接触碰撞体；不把格挡方当作普通命中目标。
+        /// </summary>
+        public ColliderId BlockerCollider => Raw is ProjectileExitEvent exit ? exit.BlockerCollider : default;
+
         public bool TryGetSourceActorId(out int actorId)
         {
             actorId = SourceActorId > 0 ? SourceActorId : CasterActorId;

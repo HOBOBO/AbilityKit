@@ -120,7 +120,9 @@ namespace AbilityKit.Ability.World
                 }
             }
 
-            // Add features in phase order to keep execution order stable.
+            /*
+             * 按固定阶段顺序加入系统容器，不依赖字典枚举顺序。
+             */
             for (var phase = WorldSystemPhase.PreExecute; phase <= WorldSystemPhase.PostExecute; phase++)
             {
                 if (phaseFeatures.TryGetValue(phase, out var feature) && feature != null)

@@ -213,6 +213,11 @@ namespace AbilityKit.Ability.Editor.Utilities
             context = context ?? new TriggerAuthoringValidationContext();
             context.Types = context.Types ?? TriggerTypeDescriptorCatalog.CreateProjectDefaults();
             var result = new TriggerAuthoringRuntimeCompileResult();
+            if (context.Types.ExtensionErrors.Count > 0)
+            {
+                result.Diagnostics.AddRange(context.Types.ExtensionErrors);
+                return result;
+            }
             result.Diagnostics.AddRange(prevalidatedDiagnostics ?? TriggerAuthoringValidator.Validate(module, context));
             if (TriggerAuthoringValidator.HasErrors(result.Diagnostics)) return result;
 
@@ -468,6 +473,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     extensionCompiler.Compile(new TriggerAuthoringConditionCompilerContext(
                         node,
                         path,
+                        diagnostics,
                         (required, aliases) => CompileExtensionConditionArgument(
                             compileContext,
                             node,
@@ -561,21 +567,6 @@ namespace AbilityKit.Ability.Editor.Utilities
                 case "num_var_lt":
                     CompileComparison(compileContext, node, path, context, strings, diagnostics, output, "variable", "value", CompareOp(type));
                     return;
-                case "has_buff":
-                    CompileHasBuff(compileContext, node, path, context, strings, diagnostics, output);
-                    return;
-                case "health_percent":
-                    CompileHealthPercent(node, path, diagnostics, output);
-                    return;
-                case "owner_matches_payload_source":
-                    AddFunction(output, "predicate:owner_matches_payload_source", Const(0), Const(0));
-                    return;
-                case "owner_matches_payload_target":
-                    AddFunction(output, "predicate:owner_matches_payload_target", Const(0), Const(0));
-                    return;
-                case "target_is_flying_projectile":
-                    AddFunction(output, "predicate:target_is_flying_projectile", Const(0), Const(0));
-                    return;
                 default:
                     AddError(diagnostics, "TRG2020", path + ".type", $"条件“{node.Type ?? string.Empty}”没有对应的 Runtime Plan 编译器。");
                     return;
@@ -592,14 +583,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             bool required,
             params string[] aliases)
         {
-            var match = TriggerAuthoringArgumentPathResolver.FindValue(
-                diagnostics,
-                node,
-                path,
-                true,
-                "TRG2080",
-                "仅当 Object 值为常量字段容器时，Runtime Plan 导出才能读取其字段。",
-                aliases);
+            var match = TriggerAuthoringArgumentPathResolver.FindRuntimeValue(diagnostics, node, path, aliases);
             if (match == null)
             {
                 if (required)
@@ -642,126 +626,6 @@ namespace AbilityKit.Ability.Editor.Utilities
                 CompareOp = op,
                 Left = leftRef,
                 Right = rightRef
-            });
-        }
-
-        private static void CompileHasBuff(
-            RuntimeTriggerCompileContext compileContext,
-            TriggerNodeData node,
-            string path,
-            TriggerAuthoringValidationContext context,
-            SortedDictionary<int, string> strings,
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
-            ICollection<TriggerAuthoringRuntimeBoolNodeDto> output)
-        {
-            var buffIdMatch = TriggerAuthoringArgumentPathResolver.FindValue(
-                diagnostics,
-                node,
-                path,
-                true,
-                "TRG2080",
-                            "仅当 Object 值为常量字段容器时，Runtime Plan 导出才能读取其字段。",
-                "buff_id",
-                "buff.id",
-                "buff.buff_id",
-                "options.id",
-                "options.buff_id");
-            var checkStackMatch = TriggerAuthoringArgumentPathResolver.FindValue(
-                diagnostics,
-                node,
-                path,
-                true,
-                "TRG2080",
-                            "仅当 Object 值为常量字段容器时，Runtime Plan 导出才能读取其字段。",
-                "check_stack",
-                "options.check_stack");
-            var targetModeMatch = TriggerAuthoringArgumentPathResolver.FindValue(
-                diagnostics,
-                node,
-                path,
-                true,
-                "TRG2080",
-                            "仅当 Object 值为常量字段容器时，Runtime Plan 导出才能读取其字段。",
-                "target_mode",
-                "options.target_mode",
-                "target.mode",
-                "target.target_mode");
-            var buffId = CompileValue(
-                compileContext,
-                buffIdMatch?.Value,
-                path + (buffIdMatch?.PathSuffix ?? ".arguments.buff_id"),
-                context,
-                strings,
-                diagnostics,
-                false);
-            var checkStack = checkStackMatch == null
-                ? Const(0)
-                : CompileValue(
-                    compileContext,
-                    checkStackMatch.Value,
-                    path + checkStackMatch.PathSuffix,
-                    context,
-                    strings,
-                    diagnostics,
-                    false) ?? Const(0);
-            var targetMode = targetModeMatch?.Value;
-            if (targetMode != null && (targetMode.Source != TriggerValueSource.Constant ||
-                                      targetMode.Type != TriggerValueType.Integer && targetMode.Type != TriggerValueType.Number))
-            {
-                AddError(diagnostics, "TRG2021", path + (targetModeMatch?.PathSuffix ?? ".arguments.target_mode"), "has_buff 的 target_mode 必须是常量，以便选择运行时谓词。");
-                return;
-            }
-            var owner = targetMode != null && (targetMode.Type == TriggerValueType.Integer ? targetMode.IntegerValue : targetMode.NumberValue) != 0d;
-            if (buffId != null) AddFunction(output, owner ? "predicate:has_buff_owner" : "predicate:has_buff", buffId, checkStack);
-        }
-
-        private static void CompileHealthPercent(
-            TriggerNodeData node,
-            string path,
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
-            ICollection<TriggerAuthoringRuntimeBoolNodeDto> output)
-        {
-            var threshold = FindArgument(node, "threshold")?.Value;
-            if (threshold == null || threshold.Source != TriggerValueSource.Constant ||
-                threshold.Type != TriggerValueType.Integer && threshold.Type != TriggerValueType.Number)
-            {
-                AddError(diagnostics, "TRG2022", path + ".arguments.threshold", "导出 Runtime Plan 时，health_percent 的 threshold 必须是数值常量。");
-                return;
-            }
-            var thresholdValue = threshold.Type == TriggerValueType.Integer ? threshold.IntegerValue : threshold.NumberValue;
-
-            var compareType = FindArgument(node, "compare_type")?.Value;
-            if (compareType != null && (compareType.Source != TriggerValueSource.Constant ||
-                                        compareType.Type != TriggerValueType.Integer && compareType.Type != TriggerValueType.Number))
-            {
-                AddError(diagnostics, "TRG2023", path + ".arguments.compare_type", "health_percent 的 compare_type 必须是常量。");
-                return;
-            }
-            var compareValue = compareType == null
-                ? 0d
-                : compareType.Type == TriggerValueType.Integer ? compareType.IntegerValue : compareType.NumberValue;
-            if (compareValue != 0d && compareValue != 1d)
-            {
-                AddError(diagnostics, "TRG2024", path + ".arguments.compare_type", "health_percent 的 compare_type 必须为 0（小于）或 1（大于）。");
-                return;
-            }
-
-            output.Add(new TriggerAuthoringRuntimeBoolNodeDto
-            {
-                Kind = "CompareNumeric",
-                CompareOp = compareValue == 0d ? "LessThan" : "GreaterThan",
-                Left = new TriggerAuthoringRuntimeValueRefDto
-                {
-                    Kind = "PayloadField",
-                    FieldId = RuntimeStableStringId.Get("payload:target_hp")
-                },
-                Right = new TriggerAuthoringRuntimeValueRefDto
-                {
-                    Kind = "PayloadField",
-                    FieldId = RuntimeStableStringId.Get("payload:target_max_hp"),
-                    HasScale = true,
-                    Scale = thresholdValue / 100d
-                }
             });
         }
 
@@ -2436,7 +2300,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out phase);
         }
 
-        private static bool TryParseScope(string value, out int scope)
+        internal static bool TryParseScope(string value, out int scope)
         {
             scope = 0;
             if (string.IsNullOrWhiteSpace(value) || string.Equals(value, "global", StringComparison.OrdinalIgnoreCase)) return true;

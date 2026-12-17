@@ -4,42 +4,58 @@ using System.Runtime.CompilerServices;
 
 namespace AbilityKit.Modifiers
 {
-    // ============================================================================
-    // 数值来源类型枚举（用于序列化）
-    // ============================================================================
+    /*
+     * 数值来源类型枚举（用于序列化）
+     */
 
     /// <summary>
     /// 数值来源类型枚举
     /// </summary>
     public enum MagnitudeSourceType : byte
     {
-        /// <summary>固定值</summary>
+        /// <summary>
+        /// 固定值
+        /// </summary>
         Fixed = 0,
 
-        /// <summary>等级曲线</summary>
+        /// <summary>
+        /// 等级曲线
+        /// </summary>
         Scalable = 1,
 
-        /// <summary>属性引用</summary>
+        /// <summary>
+        /// 属性引用
+        /// </summary>
         Attribute = 2,
 
-        /// <summary>时间衰减</summary>
+        /// <summary>
+        /// 时间衰减
+        /// </summary>
         TimeDecay = 3,
 
-        /// <summary>修饰器管道</summary>
+        /// <summary>
+        /// 修饰器管道
+        /// </summary>
         Pipeline = 4,
 
-        /// <summary>上下文浮点值</summary>
+        /// <summary>
+        /// 上下文浮点值
+        /// </summary>
         ContextFloat = 5,
 
-        /// <summary>当前施法运行时快照中的技能等级参数</summary>
+        /// <summary>
+        /// 当前施法运行时快照中的技能等级参数
+        /// </summary>
         SkillLevelParameter = 6,
-        /// <summary>Hero-level growth value column for the source skill.</summary>
+        /// <summary>
+        /// 按来源技能对应的英雄等级成长列取值。
+        /// </summary>
         HeroLevelSkillParameter = 7,
     }
 
-    // ============================================================================
-    // 修改器上下文接口
-    // ============================================================================
+    /*
+     * 修改器上下文接口
+     */
 
     /// <summary>
     /// 修改器上下文接口。
@@ -52,46 +68,70 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public interface IModifierContext
     {
-        /// <summary>获取属性值</summary>
+        /// <summary>
+        /// 获取属性值
+        /// </summary>
         float GetAttribute(ModifierKey key);
 
-        /// <summary>获取当前等级</summary>
+        /// <summary>
+        /// 获取当前等级
+        /// </summary>
         float Level { get; }
 
-        /// <summary>当前时间（秒）</summary>
+        /// <summary>
+        /// 当前时间（秒）
+        /// </summary>
         float CurrentTime { get; }
 
-        /// <summary>增量时间（秒）</summary>
+        /// <summary>
+        /// 增量时间（秒）
+        /// </summary>
         float DeltaTime { get; }
 
-        /// <summary>距离修改器生效的已过时间（秒）</summary>
+        /// <summary>
+        /// 距离修改器生效的已过时间（秒）
+        /// </summary>
         float ElapsedTime { get; }
 
-        /// <summary>获取数据（泛型）</summary>
+        /// <summary>
+        /// 获取数据（泛型）
+        /// </summary>
         T GetData<T>(string key) where T : class;
 
-        /// <summary>尝试获取数据</summary>
+        /// <summary>
+        /// 尝试获取数据
+        /// </summary>
         bool TryGetData<T>(string key, out T value) where T : class;
 
-        /// <summary>获取浮点数据</summary>
+        /// <summary>
+        /// 获取浮点数据
+        /// </summary>
         float GetFloat(string key);
 
-        /// <summary>尝试获取浮点数据</summary>
+        /// <summary>
+        /// 尝试获取浮点数据
+        /// </summary>
         bool TryGetFloat(string key, out float value);
 
-        /// <summary>获取整型数据</summary>
+        /// <summary>
+        /// 获取整型数据
+        /// </summary>
         int GetInt(string key);
 
-        /// <summary>尝试获取整型数据</summary>
+        /// <summary>
+        /// 尝试获取整型数据
+        /// </summary>
         bool TryGetInt(string key, out int value);
 
-        /// <summary>获取修改器元数据</summary>
+        /// <summary>
+        /// 获取修改器元数据
+        /// </summary>
         ModifierMetadata Metadata { get; }
     }
 
-    // ============================================================================
-    // 修改器元数据
-    // ============================================================================
+    /*
+     * 修改器元数据
+     */
 
     /// <summary>
     /// 修改器元数据（零 GC 版本）。
@@ -107,22 +147,34 @@ namespace AbilityKit.Modifiers
     [Serializable]
     public struct ModifierMetadata
     {
-        /// <summary>来源名称索引（-1 表示无名称）</summary>
+        /// <summary>
+        /// 来源名称索引（-1 表示无名称）
+        /// </summary>
         public short SourceNameIndex;
 
-        /// <summary>标签位掩码（支持最多 32 个标签）</summary>
+        /// <summary>
+        /// 标签位掩码（支持最多 32 个标签）
+        /// </summary>
         public uint TagsMask;
 
-        /// <summary>修改器创建时间</summary>
+        /// <summary>
+        /// 修改器创建时间
+        /// </summary>
         public float CreatedTime;
 
-        /// <summary>修改器拥有者标识</summary>
+        /// <summary>
+        /// 修改器拥有者标识
+        /// </summary>
         public int OwnerId;
 
-        /// <summary>是否为空</summary>
+        /// <summary>
+        /// 是否为空
+        /// </summary>
         public bool IsEmpty => SourceNameIndex < 0 && TagsMask == 0 && OwnerId == 0;
 
-        /// <summary>创建空元数据</summary>
+        /// <summary>
+        /// 创建空元数据
+        /// </summary>
         public static ModifierMetadata Empty => new()
         {
             SourceNameIndex = -1,
@@ -258,9 +310,9 @@ namespace AbilityKit.Modifiers
         }
     }
 
-    // ============================================================================
-    // 生命周期管理器接口
-    // ============================================================================
+    /*
+     * 生命周期管理器接口
+     */
 
     /// <summary>
     /// 修改器生命周期管理器接口。
@@ -268,16 +320,24 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public interface IModifierLifecycle
     {
-        /// <summary>修改器被添加时调用</summary>
+        /// <summary>
+        /// 修改器被添加时调用
+        /// </summary>
         void OnAdded(in ModifierData modifier, IModifierContext context);
 
-        /// <summary>每帧更新时调用（用于时变修改器）</summary>
+        /// <summary>
+        /// 每帧更新时调用（用于时变修改器）
+        /// </summary>
         float? OnUpdate(in ModifierData modifier, IModifierContext context);
 
-        /// <summary>修改器被移除时调用</summary>
+        /// <summary>
+        /// 修改器被移除时调用
+        /// </summary>
         void OnRemoved(in ModifierData modifier, IModifierContext context);
 
-        /// <summary>修改器即将过期时调用</summary>
+        /// <summary>
+        /// 修改器即将过期时调用
+        /// </summary>
         void OnExpiring(in ModifierData modifier, IModifierContext context, float remainingTime);
     }
 
@@ -286,17 +346,32 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public struct NullModifierLifecycle : IModifierLifecycle
     {
+        /// <summary>
+        /// 返回不执行生命周期操作的默认值。
+        /// </summary>
         public static NullModifierLifecycle Default => default;
 
+        /// <summary>
+        /// 忽略添加通知，不修改上下文。
+        /// </summary>
         public void OnAdded(in ModifierData modifier, IModifierContext context) { }
+        /// <summary>
+        /// 忽略更新通知，返回空值以表示不替换当前量值。
+        /// </summary>
         public float? OnUpdate(in ModifierData modifier, IModifierContext context) => null;
+        /// <summary>
+        /// 忽略移除通知，不执行清理行为。
+        /// </summary>
         public void OnRemoved(in ModifierData modifier, IModifierContext context) { }
+        /// <summary>
+        /// 忽略即将过期通知及剩余时间参数。
+        /// </summary>
         public void OnExpiring(in ModifierData modifier, IModifierContext context, float remainingTime) { }
     }
 
-    // ============================================================================
-    // 修改器操作接口
-    // ============================================================================
+    /*
+     * 修改器操作接口
+     */
 
     /// <summary>
     /// 修改器操作接口。
@@ -304,86 +379,199 @@ namespace AbilityKit.Modifiers
     /// </summary>
     public interface IModifierOperator
     {
+        /// <summary>
+        /// 指定由该运算实现处理的操作码。
+        /// </summary>
         ModifierOp OpCode { get; }
+        /// <summary>
+        /// 提供诊断和展示用运算名称。
+        /// </summary>
         string Name { get; }
+        /// <summary>
+        /// 将单个修饰量应用到基值，返回运算结果。
+        /// </summary>
         float Apply(float baseValue, float modifierValue);
+        /// <summary>
+        /// 计算相对于传入基值的贡献量，而非返回应用后的总值。
+        /// </summary>
         float CalculateContribution(float baseValue, float modifierValue);
+        /// <summary>
+        /// 提供运算的优先级元数据；具体组合策略决定如何使用。
+        /// </summary>
         int Priority { get; }
+        /// <summary>
+        /// 指示该运算是否可作为终止项替换后续结果。
+        /// </summary>
         bool IsTerminal { get; }
+        /// <summary>
+        /// 指示该运算是否属于加法型运算。
+        /// </summary>
         bool IsAdditive { get; }
     }
 
-    // ============================================================================
-    // 内置操作实现
-    // ============================================================================
+    /*
+     * 内置操作实现
+     */
 
-    /// <summary>加法操作</summary>
+    /// <summary>
+    /// 加法操作
+    /// </summary>
     public readonly struct AddOperator : IModifierOperator
     {
+        /// <summary>
+        /// 返回普通加法操作码。
+        /// </summary>
         public ModifierOp OpCode => ModifierOp.Add;
+        /// <summary>
+        /// 返回普通加法的诊断名称。
+        /// </summary>
         public string Name => "Add";
+        /// <summary>
+        /// 返回普通加法的优先级元数据十。
+        /// </summary>
         public int Priority => 10;
+        /// <summary>
+        /// 普通加法不会终止运算组合。
+        /// </summary>
         public bool IsTerminal => false;
+        /// <summary>
+        /// 普通加法标记为加法型运算。
+        /// </summary>
         public bool IsAdditive => true;
 
+        /// <summary>
+        /// 将修饰量直接加到基值上。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Apply(float baseValue, float modifierValue) => baseValue + modifierValue;
 
+        /// <summary>
+        /// 加法贡献就是修饰量本身，不依赖基值。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float CalculateContribution(float baseValue, float modifierValue) => modifierValue;
     }
 
-    /// <summary>乘法操作</summary>
+    /// <summary>
+    /// 乘法操作
+    /// </summary>
     public readonly struct MulOperator : IModifierOperator
     {
+        /// <summary>
+        /// 返回乘法操作码。
+        /// </summary>
         public ModifierOp OpCode => ModifierOp.Mul;
+        /// <summary>
+        /// 返回乘法的诊断名称。
+        /// </summary>
         public string Name => "Multiply";
+        /// <summary>
+        /// 返回乘法的优先级元数据二十。
+        /// </summary>
         public int Priority => 20;
+        /// <summary>
+        /// 普通乘法不会终止运算组合。
+        /// </summary>
         public bool IsTerminal => false;
+        /// <summary>
+        /// 普通乘法不标记为加法型运算。
+        /// </summary>
         public bool IsAdditive => false;
 
+        /// <summary>
+        /// 将基值乘以指定倍率。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Apply(float baseValue, float modifierValue) => baseValue * modifierValue;
 
+        /// <summary>
+        /// 返回基值乘以倍率与一之差，即该乘法带来的改变量。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float CalculateContribution(float baseValue, float modifierValue) => baseValue * (modifierValue - 1f);
     }
 
-    /// <summary>覆盖操作</summary>
+    /// <summary>
+    /// 覆盖操作
+    /// </summary>
     public readonly struct OverrideOperator : IModifierOperator
     {
+        /// <summary>
+        /// 返回覆盖操作码。
+        /// </summary>
         public ModifierOp OpCode => ModifierOp.Override;
+        /// <summary>
+        /// 返回覆盖运算的诊断名称。
+        /// </summary>
         public string Name => "Override";
+        /// <summary>
+        /// 返回覆盖运算的优先级元数据零。
+        /// </summary>
         public int Priority => 0;
+        /// <summary>
+        /// 将覆盖标记为终止运算。
+        /// </summary>
         public bool IsTerminal => true;
+        /// <summary>
+        /// 覆盖直接替换结果，不标记为加法型运算。
+        /// </summary>
         public bool IsAdditive => false;
 
+        /// <summary>
+        /// 以修饰量替换基值，不保留原输入。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Apply(float baseValue, float modifierValue) => modifierValue;
 
+        /// <summary>
+        /// 返回覆盖值与基值的差。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float CalculateContribution(float baseValue, float modifierValue) => modifierValue - baseValue;
     }
 
-    /// <summary>百分比加成操作</summary>
+    /// <summary>
+    /// 百分比加成操作
+    /// </summary>
     public readonly struct PercentAddOperator : IModifierOperator
     {
+        /// <summary>
+        /// 返回百分比加法操作码。
+        /// </summary>
         public ModifierOp OpCode => ModifierOp.PercentAdd;
+        /// <summary>
+        /// 返回百分比加法的诊断名称。
+        /// </summary>
         public string Name => "PercentAdd";
+        /// <summary>
+        /// 返回百分比加法的优先级元数据十五。
+        /// </summary>
         public int Priority => 15;
+        /// <summary>
+        /// 百分比加法不会终止运算组合。
+        /// </summary>
         public bool IsTerminal => false;
+        /// <summary>
+        /// 百分比加法标记为加法型运算。
+        /// </summary>
         public bool IsAdditive => true;
 
+        /// <summary>
+        /// 以一加上修饰比例作为倍率，例如比例 0.1 表示增加一成。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float Apply(float baseValue, float modifierValue) => baseValue * (1f + modifierValue);
 
+        /// <summary>
+        /// 计算基值乘以修饰比例，作为额外贡献量。
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public float CalculateContribution(float baseValue, float modifierValue) => baseValue * modifierValue;
     }
 
-    // ============================================================================
-    // 操作注册表
-    // ============================================================================
+    /*
+     * 操作注册表
+     */
 
     /// <summary>
     /// 修改器操作注册表。
@@ -418,14 +606,18 @@ namespace AbilityKit.Modifiers
             _operators[op.OpCode] = op;
         }
 
-        /// <summary>注册自定义操作</summary>
+        /// <summary>
+        /// 注册自定义操作
+        /// </summary>
         public static void Register(IModifierOperator op)
         {
             if (op == null) return;
             _operators[op.OpCode] = op;
         }
 
-        /// <summary>获取操作</summary>
+        /// <summary>
+        /// 获取操作
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static IModifierOperator Get(ModifierOp op)
         {
@@ -435,7 +627,9 @@ namespace AbilityKit.Modifiers
             return null;
         }
 
-        /// <summary>获取操作符号</summary>
+        /// <summary>
+        /// 获取操作符号
+        /// </summary>
         public static string GetSymbol(ModifierOp op)
         {
             return op switch
@@ -449,9 +643,9 @@ namespace AbilityKit.Modifiers
         }
     }
 
-    // ============================================================================
-    // 统一数值来源结构（支持修饰器组合）
-    // ============================================================================
+    /*
+     * 统一数值来源结构（支持修饰器组合）
+     */
 
     /// <summary>
     /// 统一数值来源结构。
@@ -495,47 +689,73 @@ namespace AbilityKit.Modifiers
     {
         #region 序列化字段
 
-        /// <summary>来源类型</summary>
+        /// <summary>
+        /// 来源类型
+        /// </summary>
         public MagnitudeSourceType Type;
 
-        /// <summary>基础值/初始值</summary>
+        /// <summary>
+        /// 基础值/初始值
+        /// </summary>
         public float Data0;
 
-        /// <summary>系数/持续时间/属性键</summary>
+        /// <summary>
+        /// 系数/持续时间/属性键
+        /// </summary>
         public float Data1;
 
-        /// <summary>衰减类型/曲线参数</summary>
+        /// <summary>
+        /// 衰减类型/曲线参数
+        /// </summary>
         public float Data2;
 
-        /// <summary>曲线数据</summary>
+        /// <summary>
+        /// 曲线数据
+        /// </summary>
         public float[] ArrayData;
 
-        /// <summary>修饰器管道数据</summary>
+        /// <summary>
+        /// 修饰器管道数据
+        /// </summary>
         public MagnitudePipelineData PipelineData;
 
         #endregion
 
         #region 类型安全属性
 
-        /// <summary>获取基础值（语义化属性）</summary>
+        /// <summary>
+        /// 获取基础值（语义化属性）
+        /// </summary>
         public float BaseValue => Data0;
 
-        /// <summary>获取系数</summary>
+        /// <summary>
+        /// 获取系数
+        /// </summary>
         public float Coefficient => Data1;
 
-        /// <summary>获取持续时间（TimeDecay）</summary>
+        /// <summary>
+        /// 获取持续时间（TimeDecay）
+        /// </summary>
         public float Duration => Data1;
 
-        /// <summary>获取衰减类型（TimeDecay）</summary>
+        /// <summary>
+        /// 获取衰减类型（TimeDecay）
+        /// </summary>
         public DecayType DecayType => (DecayType)Data2;
 
-        /// <summary>获取属性键（Attribute）</summary>
+        /// <summary>
+        /// 获取属性键（Attribute）
+        /// </summary>
         public ModifierKey AttributeKey => ModifierKey.FromPacked((uint)Data1);
 
-        /// <summary>获取上下文浮点 key</summary>
+        /// <summary>
+        /// 获取上下文浮点 key
+        /// </summary>
         public string ContextFloatKey => ModifierContextKeyRegistry.Get((int)Data2);
 
-        /// <summary>获取曲线数据</summary>
+        /// <summary>
+        /// 获取曲线数据
+        /// </summary>
         public float[] CurveData => ArrayData;
 
         #endregion
@@ -612,6 +832,10 @@ namespace AbilityKit.Modifiers
             return CalculateAtElapsed(context.ElapsedTime);
         }
 
+        /// <summary>
+        /// 用显式已过秒数求衰减量，并将归一化进度限制在 [0, 1]；非衰减来源或非正时长直接返回原始基值。
+        /// 到期时有效自定义曲线使用末采样值，其余衰减返回零。
+        /// </summary>
         public float CalculateAtElapsed(float elapsedSeconds)
         {
             if (Type != MagnitudeSourceType.TimeDecay || Duration <= 0f) return Data0;
@@ -632,39 +856,57 @@ namespace AbilityKit.Modifiers
 
         #region 工厂方法
 
-        /// <summary>创建固定值来源</summary>
+        /// <summary>
+        /// 创建固定值来源
+        /// </summary>
         public static MagnitudeSource Fixed(float value)
             => new() { Type = MagnitudeSourceType.Fixed, Data0 = value };
 
-        /// <summary>创建等级曲线来源</summary>
+        /// <summary>
+        /// 创建等级曲线来源
+        /// </summary>
         public static MagnitudeSource LevelCurve(float baseValue, float[] curve = null, float coefficient = 1f)
             => new() { Type = MagnitudeSourceType.Scalable, Data0 = baseValue, Data1 = coefficient, ArrayData = curve };
 
-        /// <summary>创建属性引用来源</summary>
+        /// <summary>
+        /// 创建属性引用来源
+        /// </summary>
         public static MagnitudeSource Attribute(ModifierKey attributeKey, float coefficient = 1f)
             => new() { Type = MagnitudeSourceType.Attribute, Data0 = coefficient, Data1 = attributeKey.Packed };
 
-        /// <summary>创建时间衰减来源</summary>
+        /// <summary>
+        /// 创建时间衰减来源
+        /// </summary>
         public static MagnitudeSource TimeDecay(float initialValue, float duration, DecayType decayType = DecayType.Linear)
             => new() { Type = MagnitudeSourceType.TimeDecay, Data0 = initialValue, Data1 = duration, Data2 = (int)decayType };
 
-        /// <summary>创建时间衰减来源（带系数）</summary>
+        /// <summary>
+        /// 创建时间衰减来源（带系数）
+        /// </summary>
         public static MagnitudeSource TimeDecay(float initialValue, float duration, float coefficient, DecayType decayType = DecayType.Linear)
             => new() { Type = MagnitudeSourceType.TimeDecay, Data0 = initialValue * coefficient, Data1 = duration, Data2 = (int)decayType };
 
-        /// <summary>创建时间衰减来源（自定义曲线）</summary>
+        /// <summary>
+        /// 创建时间衰减来源（自定义曲线）
+        /// </summary>
         public static MagnitudeSource TimeDecay(float initialValue, float duration, float[] customDecayCurve)
             => new() { Type = MagnitudeSourceType.TimeDecay, Data0 = initialValue, Data1 = duration, Data2 = (int)DecayType.CustomCurve, ArrayData = customDecayCurve };
 
-        /// <summary>创建上下文浮点来源</summary>
+        /// <summary>
+        /// 创建上下文浮点来源
+        /// </summary>
         public static MagnitudeSource ContextFloat(string key, float coefficient = 1f, float baseValue = 0f)
             => new() { Type = MagnitudeSourceType.ContextFloat, Data0 = baseValue, Data1 = coefficient, Data2 = ModifierContextKeyRegistry.Register(key) };
 
-        /// <summary>创建修饰器管道来源（支持复杂组合）</summary>
+        /// <summary>
+        /// 创建修饰器管道来源（支持复杂组合）
+        /// </summary>
         public static MagnitudeSource Pipeline(ModifierPipeline pipeline)
             => new() { Type = MagnitudeSourceType.Pipeline, Data0 = pipeline.GetBaseValue(), PipelineData = MagnitudePipelineData.Create(pipeline) };
 
-        /// <summary>创建修饰器管道来源（带基础值）</summary>
+        /// <summary>
+        /// 创建修饰器管道来源（带基础值）
+        /// </summary>
         public static MagnitudeSource Pipeline(float baseValue, ModifierPipeline pipeline)
             => new() { Type = MagnitudeSourceType.Pipeline, Data0 = baseValue, PipelineData = MagnitudePipelineData.Create(pipeline) };
 
@@ -672,14 +914,20 @@ namespace AbilityKit.Modifiers
 
         #region 工具方法
 
-        /// <summary>是否是空来源</summary>
+        /// <summary>
+        /// 是否是空来源
+        /// </summary>
         public bool IsEmpty => Type == MagnitudeSourceType.Fixed && Data0 == 0f;
 
-        /// <summary>复制并设置基础值</summary>
+        /// <summary>
+        /// 复制并设置基础值
+        /// </summary>
         public MagnitudeSource WithBaseValue(float value)
             => new() { Type = Type, Data0 = value, Data1 = Data1, Data2 = Data2, ArrayData = ArrayData, PipelineData = PipelineData };
 
-        /// <summary>复制并设置系数</summary>
+        /// <summary>
+        /// 复制并设置系数
+        /// </summary>
         public MagnitudeSource WithCoefficient(float coefficient)
             => new() { Type = Type, Data0 = Data0, Data1 = coefficient, Data2 = Data2, ArrayData = ArrayData, PipelineData = PipelineData };
 
@@ -695,6 +943,10 @@ namespace AbilityKit.Modifiers
         private static readonly Dictionary<string, int> _keyToIndex = new(StringComparer.Ordinal);
         private static int _keyCount;
 
+        /// <summary>
+        /// 按序号比较键名，重复键复用索引；空键或容量耗尽时返回零。
+        /// 索引按进程内注册顺序分配，不应当作跨进程稳定标识。
+        /// </summary>
         public static int Register(string key)
         {
             if (string.IsNullOrEmpty(key)) return 0;
@@ -707,15 +959,18 @@ namespace AbilityKit.Modifiers
             return index;
         }
 
+        /// <summary>
+        /// 根据进程内索引返回键名；索引无效时返回空字符串。
+        /// </summary>
         public static string Get(int index)
         {
             return index > 0 && index <= _keyCount ? _keys[index] : string.Empty;
         }
     }
 
-    // ============================================================================
-    // 修饰器管道数据（用于序列化）
-    // ============================================================================
+    /*
+     * 修饰器管道数据（用于序列化）
+     */
 
     /// <summary>
     /// 修饰器管道数据。
@@ -725,25 +980,39 @@ namespace AbilityKit.Modifiers
     [Serializable]
     public struct MagnitudePipelineData
     {
-        /// <summary>修饰器数量</summary>
+        /// <summary>
+        /// 修饰器数量
+        /// </summary>
         public byte Count;
 
-        /// <summary>修饰器0</summary>
+        /// <summary>
+        /// 修饰器0
+        /// </summary>
         public SingleModifierData Modifier0;
 
-        /// <summary>修饰器1</summary>
+        /// <summary>
+        /// 修饰器1
+        /// </summary>
         public SingleModifierData Modifier1;
 
-        /// <summary>修饰器2</summary>
+        /// <summary>
+        /// 修饰器2
+        /// </summary>
         public SingleModifierData Modifier2;
 
-        /// <summary>修饰器3</summary>
+        /// <summary>
+        /// 修饰器3
+        /// </summary>
         public SingleModifierData Modifier3;
 
-        /// <summary>是否为空</summary>
+        /// <summary>
+        /// 是否为空
+        /// </summary>
         public bool IsEmpty => Count == 0;
 
-        /// <summary>创建管道数据</summary>
+        /// <summary>
+        /// 创建管道数据
+        /// </summary>
         public static MagnitudePipelineData Create(ModifierPipeline pipeline)
         {
             if (pipeline.Count == 0)
@@ -796,22 +1065,34 @@ namespace AbilityKit.Modifiers
     [Serializable]
     public struct SingleModifierData
     {
-        /// <summary>修饰器类型</summary>
+        /// <summary>
+        /// 修饰器类型
+        /// </summary>
         public byte TypeId;
 
-        /// <summary>参数0</summary>
+        /// <summary>
+        /// 参数0
+        /// </summary>
         public float Param0;
 
-        /// <summary>参数1</summary>
+        /// <summary>
+        /// 参数1
+        /// </summary>
         public float Param1;
 
-        /// <summary>参数2</summary>
+        /// <summary>
+        /// 参数2
+        /// </summary>
         public float Param2;
 
-        /// <summary>参数3</summary>
+        /// <summary>
+        /// 参数3
+        /// </summary>
         public float Param3;
 
-        /// <summary>曲线数据</summary>
+        /// <summary>
+        /// 曲线数据
+        /// </summary>
         public float[] Curve;
 
         /// <summary>

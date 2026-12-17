@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.Ability.Config.Authoring;
 using UnityEditor;
 using UnityEngine;
@@ -15,6 +16,81 @@ namespace AbilityKit.Ability.Editor.Utilities
     {
         string Id { get; }
         void Register(TriggerAuthoringExtensionContext context);
+    }
+
+    /// <summary>
+    /// 声明已核对整数访问契约的订阅载荷字段，不从显示目录推断可读性。
+    /// </summary>
+    internal interface ITriggerAuthoringEventFieldIdProvider
+    {
+        IReadOnlyList<TriggerAuthoringPayloadFieldId> GetEventFieldIds(string eventName, TriggerEventDefinitionData definition);
+    }
+
+    /// <summary>
+    /// 存储规范字段路径及其语义；不同入口只有两者相同才可共用。
+    /// </summary>
+    internal readonly struct TriggerAuthoringPayloadFieldId
+    {
+        internal const string SemanticId = "trigger.payload-field-id";
+
+        internal TriggerAuthoringPayloadFieldId(string path, string meaning)
+        {
+            Path = path;
+            Meaning = meaning;
+        }
+
+        internal string Path { get; }
+        internal string Meaning { get; }
+        internal int Id => TriggerPlanCompilerResolvers.ResolvePayloadFieldId(Path);
+
+        internal static TriggerAuthoringPayloadFieldId[] Intersect(
+            IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> contracts)
+        {
+            if (contracts == null || contracts.Count == 0 || contracts.Any(contract => contract == null))
+                return Array.Empty<TriggerAuthoringPayloadFieldId>();
+
+            return contracts[0].Where(field => !string.IsNullOrWhiteSpace(field.Path) &&
+                    !string.IsNullOrWhiteSpace(field.Meaning) && field.Id > 0 &&
+                    contracts.All(contract => contract.Any(candidate =>
+                        string.Equals(candidate.Path, field.Path, StringComparison.Ordinal) &&
+                        string.Equals(candidate.Meaning, field.Meaning, StringComparison.Ordinal)) &&
+                        !contract.Any(candidate => string.Equals(candidate.Path, field.Path, StringComparison.Ordinal) &&
+                            !string.Equals(candidate.Meaning, field.Meaning, StringComparison.Ordinal))))
+                .GroupBy(field => field.Path, StringComparer.Ordinal).Select(group => group.First())
+                .OrderBy(field => field.Path, StringComparer.Ordinal).ToArray();
+        }
+    }
+
+    /// <summary>
+    /// 为启用了相应扩展的项目提供只读调用方线索，不参与改号或删除。
+    /// </summary>
+    internal interface ITriggerAuthoringExternalReferenceProvider
+    {
+        /// <summary>
+        /// 返回已索引的外部调用位置；传入有效规则视图时可以附加只读核对诊断。
+        /// 读取失败应抛出异常，而不是返回空结果。
+        /// </summary>
+        IReadOnlyList<TriggerAuthoringExternalReference> FindExternalTriggerReferences(int triggerId,
+            TriggerDefinitionData effectiveRule, ICollection<TriggerAuthoringDiagnostic> review);
+    }
+
+    /// <summary>
+    /// 项目扩展提供的只读调用位置；导航由扩展实现，不参与模块重构。
+    /// </summary>
+    internal sealed class TriggerAuthoringExternalReference
+    {
+        internal TriggerAuthoringExternalReference(string label, string note, string navigationLabel = null, Action navigate = null)
+        {
+            Label = label;
+            Note = note;
+            NavigationLabel = navigationLabel;
+            Navigate = navigate;
+        }
+
+        internal string Label { get; }
+        internal string Note { get; }
+        internal string NavigationLabel { get; }
+        internal Action Navigate { get; }
     }
 
     public interface ITriggerAuthoringConditionCompiler
@@ -118,6 +194,7 @@ namespace AbilityKit.Ability.Editor.Utilities
 
     public sealed class TriggerAuthoringConditionCompilerContext
     {
+        private readonly ICollection<TriggerAuthoringDiagnostic> _diagnostics;
         private readonly Func<bool, string[], TriggerAuthoringRuntimeValueRefDto> _compileArgument;
         private readonly Action<string, TriggerAuthoringRuntimeValueRefDto, TriggerAuthoringRuntimeValueRefDto> _emitFunction;
         private readonly Action<bool> _emitConstant;
@@ -127,6 +204,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         internal TriggerAuthoringConditionCompilerContext(
             TriggerNodeData node,
             string path,
+            ICollection<TriggerAuthoringDiagnostic> diagnostics,
             Func<bool, string[], TriggerAuthoringRuntimeValueRefDto> compileArgument,
             Action<string, TriggerAuthoringRuntimeValueRefDto, TriggerAuthoringRuntimeValueRefDto> emitFunction,
             Action<bool> emitConstant,
@@ -135,6 +213,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         {
             Node = node;
             Path = path ?? string.Empty;
+            _diagnostics = diagnostics;
             _compileArgument = compileArgument;
             _emitFunction = emitFunction;
             _emitConstant = emitConstant;
@@ -154,13 +233,16 @@ namespace AbilityKit.Ability.Editor.Utilities
 
         public bool HasArgument(params string[] aliases)
         {
-            return FindValue(aliases) != null;
+            return TriggerAuthoringArgumentPathResolver.FindValue(Node, aliases) != null;
         }
 
+        /// <summary>
+        /// 读取第一个匹配路径的数值常量，并按计划编译规则校验嵌套对象容器。
+        /// </summary>
         public bool TryGetConstantNumber(out double value, params string[] aliases)
         {
             value = 0d;
-            var source = FindValue(aliases);
+            var source = TriggerAuthoringArgumentPathResolver.FindRuntimeValue(_diagnostics, Node, Path, aliases)?.Value;
             if (source == null || source.Source != TriggerValueSource.Constant) return false;
             if (source.Type == TriggerValueType.Integer)
             {
@@ -197,38 +279,6 @@ namespace AbilityKit.Ability.Editor.Utilities
         public void ReportError(string code, string pathSuffix, string message)
         {
             _reportError(code, pathSuffix, message);
-        }
-
-        private TriggerValueRefData FindValue(IReadOnlyList<string> aliases)
-        {
-            if (Node?.Arguments == null || aliases == null) return null;
-            for (var i = 0; i < aliases.Count; i++)
-            {
-                var parts = (aliases[i] ?? string.Empty).Split('.');
-                IReadOnlyList<TriggerArgumentData> fields = Node.Arguments;
-                TriggerValueRefData value = null;
-                for (var part = 0; part < parts.Length; part++)
-                {
-                    value = FindField(fields, parts[part])?.Value;
-                    if (value == null) break;
-                    fields = value.Fields;
-                }
-                if (value != null) return value;
-            }
-            return null;
-        }
-
-        private static TriggerArgumentData FindField(
-            IReadOnlyList<TriggerArgumentData> fields,
-            string name)
-        {
-            if (fields == null) return null;
-            for (var i = 0; i < fields.Count; i++)
-            {
-                var field = fields[i];
-                if (field != null && string.Equals(field.Name, name, StringComparison.Ordinal)) return field;
-            }
-            return null;
         }
     }
 
@@ -491,6 +541,54 @@ namespace AbilityKit.Ability.Editor.Utilities
 
     internal static class TriggerAuthoringExtensionRegistry
     {
+        internal static IReadOnlyList<TriggerAuthoringPayloadFieldId> GetEventFieldIds(
+            TriggerAuthoringProjectAsset project, string eventName, TriggerEventDefinitionData definition)
+        {
+            if (project == null || definition == null || project.ExtensionIds.Count == 0) return null;
+            var contracts = new List<IReadOnlyList<TriggerAuthoringPayloadFieldId>>();
+            foreach (var extension in CreateExtensions())
+                if (project.ExtensionIds.Contains(extension.Id) && extension is ITriggerAuthoringEventFieldIdProvider provider)
+                {
+                    var contract = provider.GetEventFieldIds(eventName, definition);
+                    if (contract != null) contracts.Add(contract);
+                }
+            return contracts.Count == 0 ? null : TriggerAuthoringPayloadFieldId.Intersect(contracts);
+        }
+
+        internal static (bool Available, List<TriggerAuthoringExternalReference> Locations, List<string> Errors,
+            List<TriggerAuthoringDiagnostic> Review) FindExternalTriggerReferences(
+            TriggerAuthoringProjectAsset project,
+            int triggerId, TriggerDefinitionData effectiveRule = null)
+        {
+            var locations = new List<TriggerAuthoringExternalReference>();
+            var errors = new List<string>();
+            var review = new List<TriggerAuthoringDiagnostic>();
+            if (project == null || triggerId <= 0 || project.ExtensionIds.Count == 0)
+                return (false, locations, errors, review);
+
+            var enabled = new HashSet<string>(project.ExtensionIds, StringComparer.Ordinal);
+            var queried = new HashSet<string>(StringComparer.Ordinal);
+            var available = false;
+            foreach (var extension in CreateExtensions())
+            {
+                var id = extension.Id?.Trim() ?? string.Empty;
+                if (!enabled.Contains(id) || !queried.Add(id) ||
+                    !(extension is ITriggerAuthoringExternalReferenceProvider provider)) continue;
+                available = true;
+                try
+                {
+                    locations.AddRange(provider.FindExternalTriggerReferences(triggerId, effectiveRule, review));
+                }
+                catch (Exception error)
+                {
+                    errors.Add($"{id}：{error.Message}");
+                    Debug.LogException(error, project);
+                }
+            }
+
+            return (available, locations, errors, review);
+        }
+
         public static void ApplyTypes(
             TriggerAuthoringProjectAsset project,
             TriggerTypeDescriptorCatalog catalog)
@@ -553,6 +651,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 if (!enabled.Contains(id)) continue;
                 if (!applied.Add(id))
                 {
+                    types?.ReportExtensionError(id, "存在多个实现。");
                     Debug.LogError($"[TriggerAuthoring] 扩展 ID '{id}' 存在重复实现，已忽略后续实现。", project);
                     continue;
                 }
@@ -567,11 +666,17 @@ namespace AbilityKit.Ability.Editor.Utilities
                 }
                 catch (Exception ex)
                 {
+                    types?.ReportExtensionError(id, $"节点注册失败：{ex.Message}");
                     Debug.LogError(
                         $"[TriggerAuthoring] 扩展 '{id}' 注册失败：{ex}",
                         project);
                 }
             }
+
+            if (types != null)
+                foreach (var id in project.ExtensionIds)
+                    if (!applied.Contains(id))
+                        types.ReportExtensionError(id, "未找到可加载的实现。");
         }
 
         private static List<ITriggerAuthoringExtension> CreateExtensions()

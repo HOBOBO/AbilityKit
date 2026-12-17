@@ -3,36 +3,13 @@
   "version": "2.2",
   "metadata": {
     "author": "AbilityKit MOBA Tests",
-    "description": "Headless verification skill for target collection queries, bounded traversal, local Blackboard writes, and per-target combat actions."
+    "description": "Headless verification skill for target collection queries, bounded traversal, effect-scoped values, and per-target combat actions."
   },
   "module": {
     "moduleId": "ability.moba.tests.target_collection",
     "displayName": "MOBA Target Collection Test Skill",
     "kind": "Ability",
-    "blackboard": [
-      {
-        "key": "target_collection",
-        "type": "Integer",
-        "readOnly": false,
-        "description": "Execution-scoped target collection handle.",
-        "defaultValue": {
-          "source": "Constant",
-          "type": "Integer",
-          "integerValue": 0
-        }
-      },
-      {
-        "key": "current_target",
-        "type": "Integer",
-        "readOnly": false,
-        "description": "Actor id written by the bounded traversal node.",
-        "defaultValue": {
-          "source": "Constant",
-          "type": "Integer",
-          "integerValue": 0
-        }
-      }
-    ],
+    "blackboard": [],
     "conditionGroups": [],
     "actionGroups": [],
     "triggers": [
@@ -51,7 +28,7 @@
         "phase": "immediate",
         "priority": 50,
         "interruptPriority": 0,
-        "scope": "owner",
+        "scope": "global",
         "allowExternal": false,
         "schedule": {
           "mode": "transient",
@@ -81,9 +58,9 @@
                 {
                   "name": "result",
                   "value": {
-                    "source": "LocalBlackboard",
+                    "source": "Context",
                     "type": "Integer",
-                    "path": "module:target_collection"
+                    "path": "skill_runtime:effect.target_collection"
                   }
                 },
                 {
@@ -122,17 +99,17 @@
                 {
                   "name": "collection",
                   "value": {
-                    "source": "LocalBlackboard",
+                    "source": "Context",
                     "type": "Integer",
-                    "path": "module:target_collection"
+                    "path": "skill_runtime:effect.target_collection"
                   }
                 },
                 {
                   "name": "item",
                   "value": {
-                    "source": "LocalBlackboard",
+                    "source": "Context",
                     "type": "Integer",
-                    "path": "module:current_target"
+                    "path": "skill_runtime:effect.current_target"
                   }
                 },
                 {
@@ -185,9 +162,9 @@
                     {
                       "name": "target_actor_id",
                       "value": {
-                        "source": "LocalBlackboard",
+                        "source": "Context",
                         "type": "Integer",
-                        "path": "module:current_target"
+                        "path": "skill_runtime:effect.current_target"
                       }
                     },
                     {

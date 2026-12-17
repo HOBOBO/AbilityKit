@@ -98,13 +98,7 @@ namespace AbilityKit.Demo.Moba.Services.Buffs {
             int sourceActorId, int targetActorId, float durationSeconds, MobaExecutionEndReason reason, BuffRuntime runtime)
         {
             var args = CreateArgs(triggerEvent.Name, buffId, effectId, stage, sourceActorId, targetActorId, durationSeconds, reason, runtime);
-            _eventBus.Publish(triggerEvent.Key, in args);
-            var objectKey = triggerEvent.ObjectKey;
-            if (_eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = args;
-                _eventBus.Publish(objectKey, in boxed);
-            }
+            triggerEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in args);
         }
     }
 }

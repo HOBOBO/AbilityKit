@@ -1,0 +1,11 @@
+{
+  "name": "AbilityKit.Combat.Projectile.AreaSweeps",
+  "rootNamespace": "AbilityKit.Combat.Projectile.AreaSweeps",
+  "references": [
+    "AbilityKit.Core",
+    "AbilityKit.Combat.Collision.Abstractions",
+    "AbilityKit.Combat.Projectile"
+  ],
+  "autoReferenced": false,
+  "noEngineReferences": true
+}

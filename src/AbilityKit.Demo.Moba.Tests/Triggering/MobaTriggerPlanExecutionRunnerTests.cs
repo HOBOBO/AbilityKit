@@ -17,13 +17,13 @@ public sealed class MobaTriggerPlanExecutionRunnerTests
     private static readonly ActionId Delayed = new(7003);
 
     [Theory]
-    [InlineData(true, false, false, true, true)]
-    [InlineData(false, true, false, true, false)]
-    [InlineData(false, false, false, false, false)]
-    [InlineData(true, false, true, true, false)]
-    [InlineData(false, true, true, false, false)]
+    [InlineData(true, false, false, true, true, "Executed")]
+    [InlineData(false, true, false, true, false, "PredicateMiss")]
+    [InlineData(false, false, false, false, false, "PredicateMiss")]
+    [InlineData(true, false, true, true, false, "StoppedBeforeActions")]
+    [InlineData(false, true, true, false, false, "StoppedBeforeActions")]
     public void Execution_root_preserves_predicate_and_short_circuit_outcomes(bool predicateResult,
-        bool predicateMissIsSuccess, bool stopPropagation, bool expectedResult, bool expectRoot)
+        bool predicateMissIsSuccess, bool stopPropagation, bool expectedResult, bool expectRoot, string expectedStatus)
     {
         var calls = new List<string>();
         var payload = new object();
@@ -46,23 +46,34 @@ public sealed class MobaTriggerPlanExecutionRunnerTests
 
         var result = new MobaTriggerPlanExecutionRunner().Execute(plan, root, true, payload, in context, control, predicateMissIsSuccess);
 
-        Assert.Equal(expectedResult, result);
+        Assert.Equal(expectedResult, result.Succeeded);
+        Assert.Equal(expectedStatus, result.Status.ToString());
         Assert.Equal(expectRoot ? new[] { "predicate", "root" } : new[] { "predicate" }, calls);
     }
 
-    [Fact]
-    public void Execution_root_action_rejection_is_not_success()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Both_plan_paths_keep_the_first_action_rejection_reason(bool useExecutionRoot)
     {
         var control = new ExecutionControl();
         var actions = new ActionRegistry();
         actions.Register<NamedAction0<object, object, IWorldResolver>>(First,
-            (_, _, ctx) => ctx.Control.RejectAction("rejected"), isDeterministic: true);
+            (_, _, ctx) =>
+            {
+                ctx.Control.RejectAction("rejected");
+                ctx.Control.RejectAction("subsequent rejection");
+            }, isDeterministic: true);
         var context = CreateContext(new FunctionRegistry(), actions, control);
-        var root = new ActionCallTriggerPlanExecutable(new ActionCallPlan(First));
+        var action = new ActionCallPlan(First);
+        var root = useExecutionRoot ? new ActionCallTriggerPlanExecutable(action) : null;
+        var plan = new TriggerPlan<object>(0, 0, 7004, actions: [action]);
 
-        Assert.False(new MobaTriggerPlanExecutionRunner().Execute(new TriggerPlan<object>(0, 0), root, true,
-            new object(), in context, control, predicateMissIsSuccess: true));
-        Assert.Equal("rejected", control.ActionRejectReason);
+        var result = new MobaTriggerPlanExecutionRunner().Execute(plan, root, useExecutionRoot,
+            new object(), in context, control, predicateMissIsSuccess: true);
+        Assert.False(result.Succeeded);
+        Assert.Equal(MobaTriggerPlanRunStatus.ActionRejected, result.Status);
+        Assert.Equal("rejected", result.Reason);
     }
 
     [Fact]
@@ -81,7 +92,7 @@ public sealed class MobaTriggerPlanExecutionRunnerTests
         var plan = new TriggerPlan<object>(0, 0, 7005,
             actions: [new ActionCallPlan(First), new ActionCallPlan(Delayed).WithSchedule(EActionScheduleMode.Delayed, 10f)]);
 
-        Assert.True(new MobaTriggerPlanExecutionRunner().Execute(plan, null, false, payload, in context, control, predicateMissIsSuccess: false));
+        Assert.True(new MobaTriggerPlanExecutionRunner().Execute(plan, null, false, payload, in context, control, predicateMissIsSuccess: false).Succeeded);
         Assert.Equal(new[] { First }, calls);
         Assert.Equal(plan.TriggerId, scheduler.TriggerId);
         scheduler.RunDelayed();

@@ -35,6 +35,9 @@ namespace AbilityKit.Attributes.Core
             set => _registry = value;
         }
 
+        /// <summary>
+        /// 返回已创建属性组的实时只读视图，不创建快照。
+        /// </summary>
         public IReadOnlyDictionary<string, AttributeGroup> Groups => _groups;
 
         /// <summary>
@@ -42,17 +45,26 @@ namespace AbilityKit.Attributes.Core
         /// </summary>
         public float Level { get; set; } = 1f;
 
+        /// <summary>
+        /// 在属性重算产生有效变化时同步转发组名、属性标识、旧值与新值；静默求值不发送本通知。
+        /// </summary>
         public event Action<string, AttributeId, float, float> AttributeChanged;
 
         #region 时间属性
 
-        /// <summary>当前时间（秒）</summary>
+        /// <summary>
+        /// 当前时间（秒）
+        /// </summary>
         public float CurrentTime { get; set; }
 
-        /// <summary>增量时间（秒）</summary>
+        /// <summary>
+        /// 增量时间（秒）
+        /// </summary>
         public float DeltaTime { get; set; }
 
-        /// <summary>距离修改器生效的已过时间（秒）</summary>
+        /// <summary>
+        /// 距离修改器生效的已过时间（秒）
+        /// </summary>
         public float ElapsedTime { get; set; }
 
         #endregion
@@ -203,6 +215,9 @@ namespace AbilityKit.Attributes.Core
 
         #region 组管理
 
+        /// <summary>
+        /// 查找指定名称的组，缺失时创建并接入变更传播；空引用与空字符串共用同一组。
+        /// </summary>
         public AttributeGroup GetOrCreateGroup(string group)
         {
             group ??= string.Empty;

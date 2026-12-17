@@ -9,7 +9,6 @@ using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services.Observability;
@@ -23,6 +22,10 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
         IWorldInitializable,
         IService
     {
+        private static readonly MobaBoundTriggerEvent<UnitEventPayload> SpawnEvent = new(MobaUnitTriggering.Events.Spawn);
+        private static readonly MobaBoundTriggerEvent<UnitEventPayload> DespawnEvent = new(MobaUnitTriggering.Events.Despawn);
+        private static readonly MobaBoundTriggerEvent<UnitEventPayload> RespawnEvent = new(MobaUnitTriggering.Events.Respawn);
+
         private static readonly ObjectPool<List<int>> s_actorIdListPool = Pools.GetPool(
             createFunc: () => new List<int>(256),
             onRelease: list => list.Clear(),
@@ -194,7 +197,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
 
         internal void PublishSpawn(global::ActorEntity entity)
         {
-            PublishEntityEvent(entity, MobaUnitTriggering.Events.Spawn, MobaExecutionKind.UnitSpawn);
+            PublishEntityEvent(entity, SpawnEvent, MobaExecutionKind.UnitSpawn);
         }
 
         public void Unregister(int actorId)
@@ -217,7 +220,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
 
         internal void PublishDespawn(global::ActorEntity entity)
         {
-            PublishEntityEvent(entity, MobaUnitTriggering.Events.Despawn, MobaExecutionKind.UnitDespawn);
+            PublishEntityEvent(entity, DespawnEvent, MobaExecutionKind.UnitDespawn);
         }
 
         internal MobaActorRollbackCommandRuntime GetOrCreateActorRollbackCommands(
@@ -358,10 +361,10 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
         {
             if (entity == null || !entity.hasActorId) return;
             if (!_byActorId.ContainsKey(entity.actorId.Value)) return;
-            PublishEntityEvent(entity, MobaUnitTriggering.Events.Respawn, MobaExecutionKind.UnitRespawn);
+            PublishEntityEvent(entity, RespawnEvent, MobaExecutionKind.UnitRespawn);
         }
 
-        private void PublishEntityEvent(global::ActorEntity entity, string eventId, MobaExecutionKind executionKind)
+        private void PublishEntityEvent(global::ActorEntity entity, MobaBoundTriggerEvent<UnitEventPayload> triggerEvent, MobaExecutionKind executionKind)
         {
             if (entity == null || !entity.hasActorId) return;
 
@@ -372,27 +375,11 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
             var mainType = entity.hasEntityMainType ? entity.entityMainType.Value : EntityMainType.Unit;
             var unitSubType = entity.hasUnitSubType ? entity.unitSubType.Value : UnitSubType.Hero;
             var ownerPlayer = entity.hasOwnerPlayerId ? entity.ownerPlayerId.Value : default;
-            PublishUnitEvent(eventId, actorId, team, mainType, unitSubType, ownerPlayer, entity, executionKind);
-        }
-
-        private void PublishUnitEvent(string eventId, int actorId, Team team, EntityMainType mainType, UnitSubType unitSubType, PlayerId ownerPlayer, global::ActorEntity entity, MobaExecutionKind executionKind)
-        {
-            if (string.IsNullOrEmpty(eventId)) return;
-
-            var templateId = entity != null && entity.hasModelId ? entity.modelId.Value : 0;
-
+            var templateId = entity.hasModelId ? entity.modelId.Value : 0;
             var payload = new UnitEventPayload(actorId, team, mainType, unitSubType, ownerPlayer, templateId, executionKind);
 
-            var eventBus = _eventBus;
-            if (eventBus == null) return;
-            var eid = TriggeringIdUtil.GetEventEid(eventId);
-            eventBus.Publish(new EventKey<UnitEventPayload>(eid), in payload);
-            var objectKey = new EventKey<object>(eid);
-            if (eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = payload;
-                eventBus.Publish(objectKey, in boxed);
-            }
+            if (_eventBus != null)
+                triggerEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
         }
 
         public IReadOnlyCollection<int> GetTeam(Team team) => ByTeam.Get(team);

@@ -5,14 +5,25 @@ using System.Collections.Generic;
 namespace AbilityKit.HFSM.Extension
 {
 
+    /// <summary>
+    /// 在相同结构的旧版字符串状态机树上捕获或恢复运行位置及复合动作进度，不重建节点。
+    /// </summary>
     public static class StateMachineTreeSnapshotUtility
     {
+        /// <summary>
+        /// 递归捕获全部子状态，包括非活动分支；遇到不支持的状态类型或根行为时抛出异常。
+        /// </summary>
         public static StateMachineTreeSnapshot Capture(StateMachine<string> root)
         {
             if (root == null) throw new ArgumentNullException(nameof(root));
             return CaptureMachine(root, string.Empty);
         }
 
+        /// <summary>
+        /// 按状态标识逐层验证并导入到现有实例，不调用状态进入或退出钩子。
+        /// 恢复机器位置时会清除挂起转换；快照不保存该转换。
+        /// 恢复不是全树预检，失败时先前的结构或动作状态可能已被修改。
+        /// </summary>
         public static void Restore(StateMachine<string> root, StateMachineTreeSnapshot snapshot)
         {
             if (root == null) throw new ArgumentNullException(nameof(root));

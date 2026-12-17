@@ -94,6 +94,9 @@ namespace AbilityKit.HFSM
         	(state as IActionable<TEvent>)?.OnAction<TData>(trigger, data);
         }
 
+        /// <summary>
+        /// 将动作存在性查询转发给被包装状态；该状态不支持动作接口时返回假。
+        /// </summary>
         public bool HasAction(TEvent trigger)
         {
 			return (state as IActionable<TEvent>)?.HasAction(trigger) ?? false;

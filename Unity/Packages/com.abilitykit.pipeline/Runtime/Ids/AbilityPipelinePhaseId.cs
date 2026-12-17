@@ -30,7 +30,9 @@ namespace AbilityKit.Pipeline
         /// </summary>
         public override string ToString() => Value ?? string.Empty;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 仅当对象也是阶段标识时，才按区分大小写的序号规则比较标识文本。
+        /// </summary>
         public override bool Equals(object? obj)
         {
             return obj is AbilityPipelinePhaseId other && Equals(other);

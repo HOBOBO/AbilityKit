@@ -623,6 +623,11 @@ namespace AbilityKit.Game.Test.UnitTest
         public void NetworkPredictionClock_UsesCommittedBaselineAndSingleUpdateBudget(string mode)
             => RunNetworkSkillSection(mode, false, 4, true);
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NetworkPredictionClock_ZeroStepObservationDistinguishesEmptySampleAndAuthorityBarrier(bool press)
+            => RunNetworkSkillSection("valid", false, 4, true, zeroStepProbe: true, zeroStepPress: press);
+
         [TestCase("hud-v4")]
         [TestCase("hud-v3")]
         [TestCase("authority")]
@@ -635,7 +640,7 @@ namespace AbilityKit.Game.Test.UnitTest
             => RunNetworkSkillSection("valid", false, 4, false, routeMode);
 
         private void RunNetworkSkillSection(string mode, bool motion, int executionRecipe, bool clocked,
-            string routeMode = null)
+            string routeMode = null, bool zeroStepProbe = false, bool zeroStepPress = false)
         {
             const float delta = 1f / 30;
             var plan = CreateLocalProofPlan(scoped: true, playerId: "1");
@@ -656,6 +661,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 projectileMask: settings.Mask);
             fixture.Runtime.BindHostedBattleCast(session, _ => default);
             fixture.Runtime.BindNetworkSkillRecovery(session, settings.Fingerprint, 2, 3);
+            session.MeasureRecovery = clocked;
             var reads = 0;
             var sends = 0;
             if (clocked)
@@ -664,11 +670,19 @@ namespace AbilityKit.Game.Test.UnitTest
                 fixture.Runtime.BindNetworkBattleInput(session, in options, (tick, previous) =>
                 {
                     reads++;
+                    if (zeroStepProbe)
+                    {
+                        var sampled = new SkillInputEvent(2, SkillInputPhase.Press, aimDir: Vec3.Forward,
+                            targetFrame: tick, inputSequence: previous + 1, entityVersion: scope.EntityVersion);
+                        return zeroStepPress && reads == 1
+                            ? new[] { new LocalStateSyncTickCommand(in sampled, scope.EntityVersion) }
+                            : Array.Empty<LocalStateSyncTickCommand>();
+                    }
                     return reads == 1 ? new[] { new LocalStateSyncTickCommand(tick, previous + 1, scope.EntityVersion,
                         LocalStateSyncInputBarrier.UnsupportedCommand) } : Array.Empty<LocalStateSyncTickCommand>();
                 }, _ => sends++);
                 fixture.Runtime.ObserveNetworkPredictionRoundTrip(1, .25, 10, 9);
-                fixture.Runtime.ObserveNetworkPredictionRoundTrip(2, .25, 10, 10);
+                fixture.Runtime.ObserveNetworkPredictionRoundTrip(2, zeroStepProbe ? 0 : .25, 10, 10);
             }
             Step(1);
             fixture.Runtime.HandleSnapshot(Snapshot(1, 0));
@@ -709,8 +723,52 @@ namespace AbilityKit.Game.Test.UnitTest
             fixture.Runtime.HandleSnapshot(delivery);
             Assert.That(session.PublishedWorld, Is.SameAs(published));
             Assert.That(session.AuthorityTick, Is.EqualTo(4));
+            var measured = fixture.Runtime.NetworkPredictionRecovery;
+            Assert.That(measured.HasValue, Is.EqualTo(clocked), "默认关闭测量，不建立额外恢复账本");
+            if (measured.HasValue)
+            {
+                Assert.That(measured.Value.SnapshotId, Is.EqualTo(3), "迟到快照不覆盖最近测量");
+                Assert.That(measured.Value.Tick, Is.EqualTo(4));
+                Assert.That(measured.Value.Result, Is.EqualTo(LocalStateSyncCastResult.Published));
+                Assert.That(measured.Value.Decode, Is.GreaterThanOrEqualTo(0));
+                Assert.That(measured.Value.Adopt, Is.GreaterThanOrEqualTo(0));
+                Assert.That(measured.Value.Total, Is.EqualTo(measured.Value.Decode + measured.Value.Adopt));
+                Assert.That(measured.Value.AllocatedBytes, Is.GreaterThanOrEqualTo(0));
+                Assert.That(measured.Value.StartedSeconds, Is.EqualTo(10));
+                Assert.That(measured.Value.CompletedSeconds, Is.EqualTo(10));
+            }
             if (routeMode != null) VerifyNetworkRoute();
-            if (clocked)
+            if (zeroStepProbe)
+            {
+                var before = session.ClockTick;
+                var previousWorld = session.PublishedWorld;
+                fixture.Runtime.TickNetworkBattleCastUpdate();
+                Assert.That(fixture.Runtime.NetworkPredictionClock.Value.Available, Is.True);
+                Assert.That(fixture.Runtime.NetworkPredictionClock.Value.Steps, Is.Zero);
+                Assert.That(session.ClockTick, Is.EqualTo(before));
+                Assert.That(reads, Is.EqualTo(1));
+                Assert.That(sends, Is.EqualTo(zeroStepPress ? 1 : 0));
+                Assert.That(session.HasInputBarrier, Is.EqualTo(zeroStepPress));
+                Assert.That(session.PendingCount, Is.EqualTo(zeroStepPress ? 1 : 0));
+                if (zeroStepPress)
+                {
+                    var consumed = fixture.Runtime.NetworkPredictionInput.Value;
+                    Assert.That(consumed.AuthorityOnly, Is.True);
+                    Assert.That(consumed.HadPrediction, Is.True);
+                    Assert.That(consumed.CommandBarrier, Is.False);
+                    Assert.That(consumed.Clock.Reason, Is.EqualTo(LocalStateSyncPredictionClock.PauseReason.None));
+                    Assert.That(session.HasPrediction, Is.False, "当前零步数非空输入会成为权威屏障，此用例只固定复现事实");
+                    Step(5);
+                    fixture.Runtime.HandleSnapshot(Snapshot(4, 2));
+                    Assert.That(session.TerminalThrough, Is.EqualTo(2));
+                    Assert.That(session.PendingCount, Is.Zero);
+                    Assert.That(session.HasPrediction, Is.True);
+                }
+                else Assert.That(session.PublishedWorld, Is.SameAs(previousWorld));
+                fixture.Runtime.RetireFailedNetworkBinding(session);
+                Assert.That(fixture.Runtime.NetworkPredictionRecovery.HasValue, Is.False);
+            }
+            if (clocked && !zeroStepProbe)
             {
                 var before = session.ClockTick;
                 fixture.Runtime.TickHostedBattleCast();
@@ -763,6 +821,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     fixture.Runtime.RetireFailedNetworkBinding(session);
                     Assert.That(fixture.Runtime.HostedBattleCast, Is.Null);
                     Assert.That(fixture.Runtime.NetworkPredictionInput.HasValue, Is.False);
+                    Assert.That(fixture.Runtime.NetworkPredictionRecovery.HasValue, Is.False);
                 }
             }
 
@@ -929,22 +988,10 @@ namespace AbilityKit.Game.Test.UnitTest
                     : motion
                     ? LocalStateSyncBattleRosterCut.CaptureFiniteMotion(source, in stamp, rows, settings.Mask, networkProjection: true)
                     : LocalStateSyncBattleRosterCut.CaptureWithFlight(source, in stamp, rows, settings.Mask, networkProjection: true);
-                var section = executionRecipe > 0 ? cut.WriteExecutionNetwork(settings.Fingerprint) : motion ? cut.WriteMotionNetwork(settings.Fingerprint) : cut.WriteNetwork(settings.Fingerprint);
-                if (fault == "wrong-fingerprint")
-                {
-                    if (executionRecipe > 0)
-                    {
-                        var invalid = MobaSkillRecoveryExecutionCodec.Decode(section);
-                        invalid.Motion.Baseline.Fingerprint = "different-configuration";
-                        section = MobaSkillRecoveryExecutionCodec.Encode(in invalid);
-                    }
-                    else
-                    {
-                        var invalid = MobaSkillRecoveryMotionCodec.Decode(section);
-                        invalid.Baseline.Fingerprint = "different-configuration";
-                        section = MobaSkillRecoveryMotionCodec.Encode(in invalid);
-                    }
-                }
+                /* 正式网络预测要求同次 Character HFSM；故障注入也保留 v5 信封。 */
+                var section = cut.WriteCharacterNetwork(
+                    fault == "wrong-fingerprint" ? "different-configuration" : settings.Fingerprint,
+                    executionRecipe > 0 ? 3 : motion ? 2 : 1);
                 var proof = new GatewayStateSyncSkillRecovery(fault == "wrong-input-generation" ? Guid.NewGuid() : inputGeneration,
                     1, 1, scope.Stream, revision, 0, tick, terminal, actorId, scope.EntityVersion, section);
                 if (fault == "wrong-model")
@@ -2350,6 +2397,8 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 recovery.AttachStateSyncTransport(transport, 1, null, context, in plan, delta, _ => { }, () => { });
                 using var reference = CreateWorld("hosted-reference");
+                var referenceTick = 0;
+                var characterCuts = new Dictionary<int, LocalStateSyncCharacterHfsmCut>();
                 var registry = Resolve<MobaActorRegistry>(reference);
                 var actorId = registry.CopyActorIdsInOrder().Single();
                 Assert.That(registry.TryGet(actorId, out var actor), Is.True);
@@ -2364,6 +2413,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 var assemblyTime = 0L;
                 var deliveryTime = 0L;
                 MeasuredConfigLoadProfile measured = null;
+                bool? replayHadHfsm = null;
                 var session = useHud ? feature.AttachHostedLocalHudBattleCast(in scope, CreateCandidate, observeCastProgress: true)
                     : feature.AttachHostedLocalBattleCast(in scope, CreateCandidate, tick =>
                     {
@@ -2412,10 +2462,22 @@ namespace AbilityKit.Game.Test.UnitTest
                 else if (useHud)
                 {
                     Assert.That(session.Observation.Position, Is.EqualTo(before.Position));
-                    Assert.That(session.Observation.CastElapsedMs, Is.EqualTo(before.CastElapsedMs));
+                    Assert.That(session.Observation.CastElapsedMs, Is.EqualTo(before.CastElapsedMs),
+                        "追帧施法进度不同；重演拒绝=" + string.Join(";", session.LastReplay.Select(step => step.Rejection)) +
+                        ";管线原因=" + ReplayFailure());
                     Assert.That(session.Observation.Economy.ManaRaw, Is.EqualTo(before.Economy.ManaRaw));
                 }
                 var published = session.PublishedWorld;
+
+                string ReplayFailure()
+                {
+                    var candidate = (LocalStateSyncBattleCastWorld)session.PublishedWorld;
+                    var coordinator = Resolve<SkillCastCoordinator>((EntitasWorld)candidate.ProjectionWorld);
+                    var runners = (SkillRunnerRegistry)typeof(SkillCastCoordinator)
+                        .GetField("_runnerRegistry", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(coordinator);
+                    return (runners.TryGetRunner(actorId, out var runner) ? runner.LastFailReason : "runner missing") +
+                        ";首次重演前HFSM=" + replayHadHfsm;
+                }
                 Assert.That(published, Is.Not.SameAs(original));
                 port.TickSimulationFrame(delta);
                 Assert.That(session.PublishedWorld, Is.SameAs(published));
@@ -2530,6 +2592,8 @@ namespace AbilityKit.Game.Test.UnitTest
                     var started = System.Diagnostics.Stopwatch.GetTimestamp();
                     var candidate = CreateWorld("hosted-candidate", configTrial,
                         onTiming == null ? null : profile => measured = profile);
+                    var candidateActors = Resolve<MobaActorRegistry>(candidate);
+                    if (candidateActors.TryGet(actorId, out var candidateActor)) replayHadHfsm = candidateActor.hasCharacterHfsm;
                     assemblyTime = System.Diagnostics.Stopwatch.GetTimestamp() - started;
                     return candidate;
                 }
@@ -2575,7 +2639,19 @@ namespace AbilityKit.Game.Test.UnitTest
                 {
                     var snapshot = Snapshot(revision, baseline, tick, positionX);
                     var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
-                    var coverage = LocalStateSyncBattleCastCoverage.Settled(in stamp);
+                    while (referenceTick < tick)
+                    {
+                        referenceTick++;
+                        ((FrameTime)Resolve<IFrameTime>(reference)).StepTo(new FrameIndex(referenceTick), delta);
+                        reference.Tick(delta);
+                    }
+                    if (!characterCuts.TryGetValue(tick, out var characterCut))
+                    {
+                        Assert.That(referenceTick, Is.EqualTo(tick));
+                        characterCut = LocalStateSyncCharacterHfsmCut.Capture(reference.Services, tick, new[] { actorId });
+                        characterCuts.Add(tick, characterCut);
+                    }
+                    var coverage = LocalStateSyncBattleCastCoverage.Settled(in stamp, characterCut);
                     var started = System.Diagnostics.Stopwatch.GetTimestamp();
                     var result = feature.DeliverHostedLocalBattleSnapshot(session, in snapshot, in stamp, in economy,
                         proved ? new LocalStateSyncCastTerminalProof(in stamp, through) : null, in coverage);
