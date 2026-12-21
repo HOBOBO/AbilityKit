@@ -11,7 +11,9 @@ using AbilityKit.BattleScenario;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Diagnostics;
+using AbilityKit.Demo.Moba.EnvironmentModel;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.View.Config;
@@ -360,7 +362,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(callbackReport.Evidence, Is.Empty);
                 var otherCase = window.FocusedCases.First(entry => entry.Path != before.Case.Path);
                 Assert.That(MobaExplainStepAcceptance.Assess(details, otherCase, before).Evidence, Is.Empty);
-                details.Acceptance.Register(details.Binding.Value);
+                details.Acceptance.Register(details.Bindings.Single());
                 var duplicate = MobaExplainStepAcceptance.Assess(details, before.Case, before);
                 Assert.That(duplicate.Evidence.Single().Jump, Is.False);
                 Assert.That(duplicate.ObservationNote, Does.Contain("无法归因到此步骤"));
@@ -495,11 +497,65 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         public void HfsmTimelineRequest_RecognizesCompiledAndNamedActionsWithoutInferringFromTags()
         {
             var name = TriggeringConstants.Actions.SetHfsmParameter;
-            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(HfsmRequestResource.Rule(1)), Is.True);
-            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(JObject.Parse(
-                "{\"actions\":[{\"type\":\"" + name + "\"}]}")), Is.True);
-            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(JObject.Parse(
-                "{\"eventTag\":\"" + name + "\",\"Actions\":[{\"ActionId\":0}]}")), Is.False);
+            var content = new MobaExplainPublishedContent();
+            var aggregate = new JObject { ["Triggers"] = new JArray(HfsmRequestResource.Rule(1),
+                new JObject { ["TriggerId"] = 3, ["eventTag"] = name }) };
+            content.Load(table => table == Triggers ? aggregate.ToString() : "[]", new[] { "ability/rules/request.json" },
+                _ => "{\"id\":2,\"actions\":[{\"type\":\"" + name + "\",\"parameter_id\":4,\"value\":1}]}");
+            Assert.That(content.Issues, Is.Empty);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(1, content), Is.True);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(2, content), Is.True);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(3, content), Is.False);
+        }
+
+        [Test]
+        public void PublishedTriggerSnapshot_UsesExpandedTreeAndDirectoryOverridesAndClearsOnReload()
+        {
+            var content = new MobaExplainPublishedContent();
+            var reference = HfsmRequestResource.Rule(1);
+            var leaf = new JObject { ["Kind"] = "Action", ["Action"] = reference["Actions"][0].DeepClone() };
+            var root = new JObject { ["Kind"] = "Succeed", ["Children"] = new JArray(new JObject { ["Ref"] = "request" }) };
+            var tree = new JObject { ["TriggerId"] = 2, ["ExecutionRoot"] = root };
+            var hidden = HfsmRequestResource.Rule(3);
+            hidden["ExecutionRoot"] = new JObject { ["Kind"] = "Sequence", ["Children"] = new JArray() };
+            var aggregate = new JObject { ["Triggers"] = new JArray(reference, tree, hidden),
+                ["Nodes"] = new JObject { ["request"] = leaf } };
+            var path = "ability/rules/override.json";
+            content.Load(table => table == Triggers ? aggregate.ToString() : "[]", new[] { path },
+                _ => "{\"id\":1,\"name\":\"override\",\"actions\":[]}");
+            Assert.That(content.Issues, Is.Empty);
+            Assert.That(content.RulePath(1), Does.EndWith(path));
+            Assert.That(content.Find(Triggers, 1).Value<string>("name"), Is.EqualTo("override"));
+            Assert.That(content.TryGetTriggerPlan(1, out _), Is.True);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(1, content), Is.False);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(2, content), Is.True);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(3, content), Is.False);
+            content.Load(table => table == Triggers ? aggregate.ToString() : "[]");
+            Assert.That(content.RulePath(1), Is.Null);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(1, content), Is.True);
+            content.Load(table => table == Triggers ? aggregate.ToString() : "[]", new[] { path }, _ => "{");
+            Assert.That(content.Issues, Is.Not.Empty);
+            Assert.That(content.TryGetTriggerPlan(1, out _), Is.False);
+            Assert.That(MobaSkillFlowTimelineBinding.ContainsHfsmRequest(1, content), Is.False);
+        }
+
+        [Test]
+        public void PublishedTriggerSnapshot_MatchesRuntimeEffectiveActionsAndReusesUnchangedRefresh()
+        {
+            var content = new MobaExplainPublishedContent();
+            content.Refresh();
+            var runtime = MobaExplainWorkbenchTools.ReadPublishedTriggerPlans();
+            var records = content.TriggerPlans;
+            Assert.That(records.Select(record => record.TriggerId), Is.EquivalentTo(runtime.Records.Select(record => record.TriggerId)));
+            foreach (var expected in runtime.Records)
+            {
+                Assert.That(content.TryGetTriggerPlan(expected.TriggerId, out var actual), Is.True);
+                Assert.That(MobaEffectiveTriggerActions.Enumerate(actual, "rule").Select(leaf => (leaf.Action.Id.Value, leaf.Path)),
+                    Is.EqualTo(MobaEffectiveTriggerActions.Enumerate(expected, "rule").Select(leaf => (leaf.Action.Id.Value, leaf.Path))),
+                    $"Trigger #{expected.TriggerId}");
+            }
+            content.Refresh();
+            Assert.That(content.TriggerPlans, Is.SameAs(records));
         }
 
         [TestCase(false)]
@@ -674,7 +730,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var timeline = flow["Phases"].Single(phase => phase.Value<string>("PhaseId") == "skill_30010605_reload")
                 ["Timeline"].ToObject<SkillTimelinePhaseDTO>();
             Assert.That(JToken.DeepEquals(JToken.FromObject(authoredPhase.ToDto().Timeline), JToken.FromObject(timeline)), Is.True);
-            var point = MobaSkillFlowWorkbench.FindTimelineHfsmRequests(timeline, content).Single();
+            var point = MobaSkillFlowTimelineBinding.ReadHfsmRequests(timeline, content).Single();
             Assert.That(point.AtMs, Is.EqualTo(2500));
             Assert.That(point.EffectId, Is.EqualTo(completionRule));
 
@@ -1075,6 +1131,95 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void PublishedStaticList_PreservesRuntimeOrderAndRoundingWithoutGuessingUnknownItems()
+        {
+            var content = new MobaExplainPublishedContent();
+            var actionJson = new JObject
+            {
+                ["ActionId"] = TriggeringConstants.GetActionId(TriggeringConstants.Actions.AddBuff).Value,
+                ["Args"] = JObject.Parse(@"{
+                    'buff_ids_2':{'Kind':'Const','ConstValue':12.6},
+                    'BUFF_ID':{'Kind':'Const','ConstValue':11},
+                    'ids1':{'Kind':'Const','ConstValue':12.5},
+                    'id_3':{'Kind':'Const','ConstValue':-1},
+                    'buffids_4':{'Kind':'Const','ConstValue':11},
+                    'duration_ms':{'Kind':'Const','ConstValue':100}
+                }")
+            };
+            var rule = new JObject { ["TriggerId"] = 809, ["Actions"] = new JArray(actionJson) };
+            var aggregate = new JObject { ["Triggers"] = new JArray(rule) };
+            var action = LoadAction();
+            var ids = MobaStaticPlanReader.ConfiguredIds(action, "buff_ids").ToArray();
+            Assert.That(ids.Select(item => item.Id), Is.EqualTo(new[] { 13, 11, 12, 11 }));
+            Assert.That(ids.Select(item => item.Id), Is.EqualTo(AddBuffSchema.Instance.ParseArgs(action.Args, default).BuffIds));
+            ((JObject)actionJson["Args"])["buff_ids_5"] = JObject.Parse("{'Kind':'PayloadField','FieldId':1,'ConstValue':99}");
+            ((JObject)actionJson["Args"])["buff_ids_6"] = JObject.Parse("{'Kind':'Const','ConstValue':20,'Offset':1}");
+            ((JObject)actionJson["Args"])["buff_ids_7"] = JObject.Parse("{'Kind':'Const','ConstValue':2147483648}");
+            ids = MobaStaticPlanReader.ConfiguredIds(LoadAction(), "buff_ids").ToArray();
+            Assert.That(ids.Select(item => item.Id), Is.EqualTo(new[] { 13, 11, 12, 11, 0, 0, 0 }));
+            Assert.That(ids.Where(item => item.Id == 0).Select(item => item.Field), Is.EqualTo(new[] { "buff_ids_5", "buff_ids_6", "buff_ids_7" }));
+            Assert.That(MobaStaticPlanReader.ConfiguredIds(action, "missing"), Is.Empty);
+
+            AbilityKit.Triggering.Runtime.Plan.ActionCallPlan LoadAction()
+            {
+                content.Load(table => table == Triggers ? aggregate.ToString() : "[]");
+                Assert.That(content.Issues, Is.Empty);
+                Assert.That(content.TryGetTriggerPlan(809, out var record), Is.True);
+                return MobaEffectiveTriggerActions.Enumerate(record, "rule").Single().Action;
+            }
+        }
+
+        [Test]
+        public void GameplayObjects_MultipleListReferencesKeepDistinctBindingsAndCallbackOrigins()
+        {
+            var content = new MobaExplainPublishedContent();
+            var action = new JObject
+            {
+                ["ActionId"] = TriggeringConstants.GetActionId(TriggeringConstants.Actions.AddBuff).Value,
+                ["Args"] = JObject.Parse(@"{
+                    'buff_ids_1':{'Kind':'Const','ConstValue':11},
+                    'buff_ids_2':{'Kind':'Const','ConstValue':12},
+                    'buff_ids_3':{'Kind':'Const','ConstValue':11},
+                    'buff_ids_4':{'Kind':'PayloadField','FieldId':1},
+                    'buff_ids_5':{'Kind':'Const','ConstValue':0}
+                }")
+            };
+            var aggregate = new JObject { ["Triggers"] = new JArray(
+                new JObject { ["TriggerId"] = 809, ["Actions"] = new JArray(action) },
+                new JObject { ["TriggerId"] = 810, ["Actions"] = new JArray(new JObject
+                {
+                    ["ActionId"] = TriggeringConstants.GetActionId(TriggeringConstants.Actions.GiveDamage).Value,
+                }) }) };
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809]}]",
+                Triggers => aggregate.ToString(),
+                Buffs => "[{\"Id\":11,\"Name\":\"状态一\",\"OnAddEffects\":[810]},{\"Id\":12,\"Name\":\"状态二\",\"OnAddEffects\":[810]}]",
+                _ => "[]"
+            });
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            var step = Flatten(tree.RelationOverview).Single(node => node.Title == "施加状态");
+            var details = MobaExplainSelectionSection.For(step);
+            Assert.That(details.Bindings.Select(binding => binding.Object.Id), Is.EqualTo(new[] { 11, 12 }));
+            Assert.That(details.Bindings.Any(details.Acceptance.IsAmbiguous), Is.False);
+            Assert.That(step.SummaryLines, Has.Some.Contains("buff_ids_4"));
+            Assert.That(tree.RelationObjects.Count, Is.EqualTo(2));
+            Assert.That(tree.RelationObjects.All(item => item.Uses.Count(use => !use.IsCallback) == 1), Is.True);
+            var callbacks = step.Children.Where(node => node.RelationEdgeLabel == "回调").ToArray();
+            Assert.That(callbacks, Has.Length.EqualTo(2));
+            Assert.That(callbacks.Select(node => node.ReturnAnchor).Distinct().Count(), Is.EqualTo(2));
+            Assert.That(callbacks.Select(node => MobaExplainSelectionSection.For(node).Bindings.Single().Object.Id), Is.EqualTo(new[] { 11, 12 }));
+            var assertions = new MobaBattleScenarioAssertions();
+            assertions.MustContain.Add(new MobaTraceAssertion { Kind = "BuffApply", ConfigId = 11 });
+            assertions.MustNotContain.Add(new MobaTraceAssertion { Kind = "BuffApply", ConfigId = 12 });
+            assertions.MustContain.Add(new MobaTraceAssertion { Kind = "BuffApply", ConfigId = 13 });
+            var expectations = MobaExplainStepAcceptance.StepExpectations(assertions, details.Bindings).ToArray();
+            Assert.That(expectations, Has.Length.EqualTo(2));
+            Assert.That(expectations, Has.Some.Contains("BuffApply #11"));
+            Assert.That(expectations, Has.Some.Contains("BuffApply #12"));
+        }
+
+        [Test]
         public void GameplayRelations_PassiveMissingTriggerStaysVisibleWithoutInventingAnEffect()
         {
             var content = new MobaExplainPublishedContent();
@@ -1197,12 +1342,35 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         [TestCase("{'radius':{'Kind':'Const'}}", "使用模板默认半径")]
         [TestCase("{'radius':{'Kind':'Const','ConstValue':-1}}", "使用模板默认半径")]
         [TestCase("{'radius_override':{'Kind':'Const','ConstValue':4.25}}", "规则覆盖半径：4.25")]
-        [TestCase("{'radius':{'Kind':'Context','ConstValue':3}}", "半径由规则取值，请查看规则")]
-        [TestCase("{'radius':{'Kind':'Const','ConstValue':3,'Scale':2}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius':{'Kind':'PayloadField','FieldId':3}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius':{'Kind':'Const','ConstValue':3,'HasScale':true,'Scale':2}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius':{'Kind':'Const','ConstValue':3,'Offset':2}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius':{'Kind':'Const','ConstValue':3,'HasMax':true,'MaxValue':2}}", "半径由规则取值，请查看规则")]
         [TestCase("{'radius':{'Kind':'Const','ConstValue':3},'radius_override':{'Kind':'Const','ConstValue':4}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radiusOverride_1':{'Kind':'Const','ConstValue':3}}", "规则覆盖半径：3")]
+        [TestCase("{'radiusOverride_1':{'Kind':'PayloadField','FieldId':3}}", "半径由规则取值，请查看规则")]
+        [TestCase("{'radius_1':{'Kind':'Const','ConstValue':3},'radius_2':{'Kind':'Const','ConstValue':4}}", "半径由规则取值，请查看规则")]
         public void PublishedSpawnAreaRadius_OnlyInterpretsSupportedConstants(string arguments, string expected)
         {
-            Assert.That(MobaExplainWorkbench.ReadSpawnAreaRadius(new JObject { ["Args"] = JObject.Parse(arguments) }), Is.EqualTo(expected));
+            var content = new MobaExplainPublishedContent();
+            var document = new JObject { ["Triggers"] = new JArray(new JObject { ["TriggerId"] = 1,
+                ["Actions"] = new JArray(new JObject { ["ActionId"] = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SpawnArea).Value,
+                    ["Args"] = JObject.Parse(arguments) }) }) };
+            content.Load(table => table == Triggers ? document.ToString() : "[]");
+            Assert.That(content.TryGetTriggerPlan(1, out var record), Is.True);
+            var action = MobaEffectiveTriggerActions.Enumerate(record, "rule").Single().Action;
+            Assert.That(MobaExplainWorkbench.ReadSpawnAreaRadius(action), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void PublishedStaticParameters_UseDeclaredDefaultsAndRejectUnknownFields()
+        {
+            var action = new AbilityKit.Triggering.Runtime.Plan.ActionCallPlan(TriggeringConstants.DashId);
+            Assert.That(MobaStaticPlanReader.ConstantNumber(action, "apply_to_caster"), Is.EqualTo(1d));
+            Assert.That(MobaStaticPlanReader.ConstantNumber(action, "priority"), Is.EqualTo(10d));
+            Assert.That(MobaStaticPlanReader.ConstantNumber(action, "duration_ms"), Is.Zero);
+            Assert.That(MobaStaticPlanReader.ConstantNumber(action, "duration"), Is.Null);
+            Assert.That(MobaStaticPlanReader.ConstantNumber(action, "misspelled"), Is.Null);
         }
 
         [Test]
@@ -1595,7 +1763,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Is.EqualTo(new[] { (passiveTrigger, 200), (dashTrigger, 350) }));
             var content = new MobaExplainPublishedContent();
             content.Refresh();
-            var preview = MobaSkillFlowCompositePreview.Build(reloaded, id => content.Find(Triggers, id));
+            var preview = MobaSkillFlowCompositePreview.Build(reloaded, content);
             Assert.That(preview.Motions.Single().StartMs, Is.EqualTo(350));
             Assert.That(MobaSkillFlowCompositePreview.DistanceAt(preview, 349), Is.Zero);
             Assert.That(MobaSkillFlowCompositePreview.DistanceAt(preview, 450), Is.GreaterThan(0f));
@@ -1989,9 +2157,45 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var stage = MobaSkillFlowComparison.FindDiagnosticStage(MobaSkillFlowComparison.Stages(current, 3), path);
             Assert.That(stage.Id, Is.EqualTo("execute"));
             Assert.That(stage.AuthorPath, Is.EqualTo("dataList.Array.data[3].Phases.Array.data[0].Phase"));
-            Assert.That(MobaSkillFlowComparison.FindDiagnosticTrigger(current, path), Is.EqualTo(int.MaxValue));
-            Assert.That(MobaSkillFlowComparison.FindDiagnosticTrigger(current, "phases[0].repeat.repeatCount"), Is.Zero);
+            Assert.That(MobaSkillFlowComparison.FindDiagnosticTrigger(stage, path), Is.EqualTo(int.MaxValue));
+            Assert.That(MobaSkillFlowComparison.FindDiagnosticTrigger(stage, "phases[0].repeat.repeatCount"), Is.Zero);
             Assert.That(paths.Select(File.GetLastWriteTimeUtc), Is.EqualTo(before));
+        }
+
+        [TestCase("timeline.events[1].effectId", 21)]
+        [TestCase("timeline.events[0].effectId", 0)]
+        [TestCase("timeline.events[2]", 0)]
+        [TestCase("window.openTriggerIds[0]", 31)]
+        [TestCase("window.tickTriggerIds[1]", 33)]
+        [TestCase("window.closeTriggerIds[0]", 34)]
+        [TestCase("window.tickTriggerIds[2]", 0)]
+        [TestCase("window.tickTriggerIds[2147483648]", 0)]
+        [TestCase("window.tickTriggerIds[-1]", 0)]
+        [TestCase("window.tickTriggerIds[1].unknown", 0)]
+        [TestCase("repeat.phase.rulePlan.triggerIds[0]", 0)]
+        public void FlowWorkbench_LinksOnlyExactTriggerFieldsOfResolvedStage(string suffix, int expected)
+        {
+            var stage = new MobaSkillFlowComparison.Stage
+            {
+                Path = "phases[0].children[1].repeat.phase",
+                Phase = new SkillPhaseDTO
+                {
+                    Type = (int)SkillPhaseType.Timeline,
+                    Timeline = new SkillTimelinePhaseDTO { Events = new[]
+                    {
+                        null,
+                        new SkillTimelineEventDTO { EffectId = 21 },
+                        new SkillTimelineEventDTO { EffectId = 22, RequestCastAction = true },
+                    } },
+                    Window = new SkillWindowPhaseDTO
+                    {
+                        OpenTriggerIds = new[] { 31 }, TickTriggerIds = new[] { 32, 33 }, CloseTriggerIds = new[] { 34 },
+                    },
+                },
+            };
+            var path = stage.Path + "." + suffix;
+            Assert.That(MobaSkillFlowComparison.FindDiagnosticTrigger(stage, path), Is.EqualTo(expected));
+            Assert.That(MobaSkillFlowComparison.FindDiagnosticTrigger(null, path), Is.Zero);
         }
 
         [Test]

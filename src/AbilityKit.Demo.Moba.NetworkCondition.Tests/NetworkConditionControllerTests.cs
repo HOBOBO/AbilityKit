@@ -265,6 +265,37 @@ public sealed class NetworkConditionControllerTests
     }
 
     [Fact]
+    public void LiveScenarioSwitchKeepsQueuedInputsAndSnapshotsInOrderAcrossBothChanges()
+    {
+        var transports = new List<MemoryTransport>();
+        using var manager = CreateManager(transports);
+        var controller = new NetworkConditionController();
+        controller.Attach(manager);
+        manager.Open("localhost", 1);
+        var outbound = new List<uint>();
+        var inbound = new List<uint>();
+        var payload = new ArraySegment<byte>(new byte[] { 1 });
+        foreach (var (sequence, delay) in new[] { (1u, 40), (2u, 490), (3u, 40) })
+        {
+            var scenario = new NetworkConditionScenario(NetworkConditionProfile.Ideal,
+                new NetworkConditionScenario.Phase(0, long.MaxValue, new NetworkConditionProfile(180, 0, 0, 0, 0), NetworkConditionDirection.Outbound),
+                new NetworkConditionScenario.Phase(0, long.MaxValue, new NetworkConditionProfile(delay, 0, 0, 0, 0), NetworkConditionDirection.Inbound));
+            controller.UpdateScenario(scenario, 41);
+            var middleware = controller.Middleware!;
+            var header = new NetworkPacketHeader(NetworkPacketFlags.None, 1, sequence, 1);
+            middleware.OnOutbound(null!, header, payload, (_, _) => outbound.Add(sequence));
+            middleware.OnInbound(null!, header, payload, (_, _) => inbound.Add(sequence));
+            Assert.Same(scenario, controller.ActiveScenario);
+            Assert.Equal(delay, middleware.GetConfiguredBaseLatencyMs(true, 1));
+        }
+        Assert.Equal(6, controller.GetStats().PendingCount);
+        controller.Middleware!.Advance(long.MaxValue);
+        Assert.Equal(new uint[] { 1, 2, 3 }, outbound);
+        Assert.Equal(new uint[] { 1, 2, 3 }, inbound);
+        Assert.Equal(0, controller.GetStats().PendingCount);
+    }
+
+    [Fact]
     public void ProfileSwitchDiscardsOldPendingPacketsAndScenarioSurvivesReconnect()
     {
         var transports = new List<MemoryTransport>();

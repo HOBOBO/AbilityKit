@@ -11,19 +11,21 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public static readonly SetNumericBlackboardSchema Instance = new SetNumericBlackboardSchema();
         protected override string ActionName => "set_num_var";
 
+        /// <summary>
+        /// 解析要设置的目标和双精度数值，拒绝缺失或无效参数。
+        /// </summary>
         public override SetNumericBlackboardArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
         {
-            if (!TryReadBlackboardTarget(namedArgs, out var target, "target"))
-                throw new InvalidOperationException("set_num_var requires a BlackboardTarget parameter named 'target'.");
-            if (!TryReadNumber(namedArgs, ctx, out var value, "value"))
-                throw new InvalidOperationException("set_num_var requires a numeric parameter named 'value'.");
+            var (target, value) = ReadNumericBlackboardWriteArgs(namedArgs, ctx);
             return new SetNumericBlackboardArgs(in target, value);
         }
 
+        /// <summary>
+        /// 校验设置动作的目标和数值类型，不求值数值引用。
+        /// </summary>
         public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
         {
-            if (!RequireBlackboardTarget(args, "target", out error, "target")) return false;
-            return RequireNumericValue(args, "value", out error, "value");
+            return TryValidateNumericBlackboardWriteArgs(args, out error);
         }
     }
 }

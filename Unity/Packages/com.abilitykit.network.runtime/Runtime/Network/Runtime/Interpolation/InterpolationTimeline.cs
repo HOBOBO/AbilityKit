@@ -166,6 +166,12 @@ namespace AbilityKit.Network.Runtime
             ConvergeInterpolationDelay(_estimatedTicks - estimatedBefore);
         }
 
+        internal void CatchUpToObservation(long observedTicks, long toleranceTicks)
+        {
+            if (_hasServerTime && observedTicks - _estimatedTicks > toleranceTicks)
+                _estimatedTicks = observedTicks;
+        }
+
         private void ConvergeInterpolationDelay(double estimatedAdvance)
         {
             if (_interpolationDelayTicks == _targetInterpolationDelayTicks || estimatedAdvance <= 0d)

@@ -147,6 +147,9 @@ public sealed class MobaRuntimeFirstFrameSnapshotAcceptanceTests
             MobaOpCodes.Input.SkillInput,
             MobaOpCodes.Input.DebugSpawnUnit,
             MobaOpCodes.Input.DebugReplaceHero,
+            MobaOpCodes.Input.DebugSetPosition,
+            MobaOpCodes.Input.DebugSetResource,
+            MobaOpCodes.Input.DebugResetCooldowns,
         };
 
         Assert.True(validation.Succeeded, string.Join(Environment.NewLine, validation.Errors));

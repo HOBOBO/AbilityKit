@@ -49,6 +49,12 @@ namespace AbilityKit.Game.Flow
         [NonSerialized]
         public bool UseStateSyncSkillRecovery;
 
+        /// <summary>
+        /// 显式要求 v4 恢复与批输入协商；未开启时保留原有订阅版本。
+        /// </summary>
+        [NonSerialized]
+        public bool UseStateSyncInputBatch;
+
         [Header("Formal Start Profile")]
         [LabelText("WorldId(涓栫晫ID/鎴块棿ID)")]
         public string WorldId = "room_1";

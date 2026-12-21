@@ -10,6 +10,47 @@ using AbilityKit.ECS;
 
 namespace AbilityKit.Demo.Moba.Systems
 {
+    /// <summary>
+    /// 单次世界安装的顺序采样。各段共享同一时间轴，嵌套的服务创建耗时已包含在调用段内。
+    /// </summary>
+    internal sealed class MobaWorldInstallTimings
+    {
+        internal readonly List<(string Kind, string Name, long Ticks, long Bytes)> Samples = new();
+        internal readonly List<(string Kind, string Name, long Start, long End, long Bytes)> Details = new();
+        internal Func<long> ReadAllocatedBytes { get; set; }
+        internal long StartedBytes { get; private set; }
+        internal long CompletedBytes { get; private set; }
+        internal long StartedAt { get; private set; }
+        internal long CompletedAt { get; private set; }
+
+        internal void Begin()
+        {
+            Samples.Clear();
+            Details.Clear();
+            StartedBytes = CompletedBytes = ReadAllocatedBytes?.Invoke() ?? 0;
+            StartedAt = CompletedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
+        internal long Now => System.Diagnostics.Stopwatch.GetTimestamp();
+
+        internal (long Ticks, long Bytes) Capture() => (Now, ReadAllocatedBytes?.Invoke() ?? 0);
+
+        internal (long Ticks, long Bytes) Record(string kind, string name, (long Ticks, long Bytes) start)
+        {
+            var end = Capture();
+            Details.Add((kind, name, start.Ticks, end.Ticks, end.Bytes - start.Bytes));
+            return end;
+        }
+
+        internal void Mark(string kind, string name)
+        {
+            var end = Capture();
+            Samples.Add((kind, name, end.Ticks - CompletedAt, end.Bytes - CompletedBytes));
+            CompletedAt = end.Ticks;
+            CompletedBytes = end.Bytes;
+        }
+    }
+
     internal readonly struct MobaGeneratedWorldSystemDescriptor
     {
         public readonly WorldSystemPhase Phase;
@@ -42,7 +83,8 @@ namespace AbilityKit.Demo.Moba.Systems
         public static void Install(
             global::Entitas.IContexts contexts,
             global::Entitas.Systems systems,
-            IWorldResolver services)
+            IWorldResolver services,
+            MobaWorldInstallTimings timings = null)
         {
             if (contexts == null) throw new ArgumentNullException(nameof(contexts));
             if (systems == null) throw new ArgumentNullException(nameof(systems));
@@ -85,6 +127,7 @@ namespace AbilityKit.Demo.Moba.Systems
                 return order != 0 ? order : StringComparer.Ordinal.Compare(a.TypeName, b.TypeName);
             });
 
+            timings?.Mark("manifest", "prepare");
             var features = new Dictionary<WorldSystemPhase, global::Entitas.Systems>();
             for (var i = 0; i < descriptors.Count; i++)
             {
@@ -96,12 +139,14 @@ namespace AbilityKit.Demo.Moba.Systems
                 }
 
                 feature.Add(descriptor.Factory(contexts, services));
+                timings?.Mark("system", descriptor.TypeName);
             }
 
             for (var phase = WorldSystemPhase.PreExecute; phase <= WorldSystemPhase.PostExecute; phase++)
             {
                 if (features.TryGetValue(phase, out var feature)) systems.Add(feature);
             }
+            timings?.Mark("manifest", "attach");
         }
 
         static partial void AddGenerated(List<MobaGeneratedWorldSystemDescriptor> descriptors);
@@ -115,6 +160,7 @@ namespace AbilityKit.Demo.Moba.Systems
         public const int InitOpCode = 2000;
 
         private static readonly MobaBootstrapFlow _flowBootstrap;
+        internal MobaWorldInstallTimings InstallTimings { get; set; }
 
         static MobaWorldBootstrapModule()
         {
@@ -146,9 +192,10 @@ namespace AbilityKit.Demo.Moba.Systems
                 Log.Warning("[MobaWorldBootstrapModule] Install: IContexts is not generated Contexts type, manual registration may be needed");
             }
 
-            MobaGeneratedWorldSystemManifest.Install(contexts, systems, services);
-
-            _flowBootstrap.Install(contexts, systems, services);
+            var timings = InstallTimings;
+            timings?.Begin();
+            MobaGeneratedWorldSystemManifest.Install(contexts, systems, services, timings);
+            _flowBootstrap.Install(contexts, systems, services, timings);
         }
     }
 }

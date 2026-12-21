@@ -14,6 +14,8 @@ using AbilityKit.Network.Battle.Config;
 using AbilityKit.Network.Protocol;
 using AbilityKit.Network.Runtime;
 using AbilityKit.Network.Runtime.Conditioning;
+using AbilityKit.Protocol.Catalog;
+using AbilityKit.Protocol.Generated;
 using MobaOpCodes = AbilityKit.Protocol.Moba.MobaOpCodes;
 using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using MobaMoveCodec = AbilityKit.Protocol.Moba.StateSync.MobaMoveCodec;
@@ -38,7 +40,7 @@ public sealed class MobaBattleNetworkOptionsContractTests
     private const string PublicRoomId = "room-moba";
 
     private static NetworkTransportOptions Build(bool useFrameSyncInput, bool fixedBaseline = false, bool scoped = false,
-        int tickRate = 30, MobaFrameInputTiming? timing = null) =>
+        int tickRate = 30, MobaFrameInputTiming? timing = null, bool recovery = false, bool batch = false) =>
         NetworkTransportOptionsFactory.Create(new NetworkTransportOptionsFactoryOptions
         {
             Host = Host,
@@ -54,6 +56,8 @@ public sealed class MobaBattleNetworkOptionsContractTests
             FrameInputTiming = timing,
             UseFixedBaselineStateSync = fixedBaseline,
             UseScopedStateSyncInput = scoped,
+            UseStateSyncSkillRecovery = recovery,
+            UseStateSyncInputBatch = batch,
             ScopedInputPlayerId = 123,
             ScopedInputWorldId = RoomId,
             GetReliableEventEpoch = () => "epoch-1",
@@ -119,6 +123,40 @@ public sealed class MobaBattleNetworkOptionsContractTests
         Assert.Equal(8, retry.Request.Input.Frame.Value);
         Assert.Equal(2UL, second.CommandSequence);
         Assert.NotEqual(other.StateSyncInputGeneration, first.InputGeneration);
+    }
+
+    [Fact]
+    public void BatchInputRequiresNegotiatedRecoveryAndBothBatchMessages()
+    {
+        var options = Build(false, true, true, recovery: true, batch: true);
+        Assert.Equal(1u, options.OpNegotiateProtocol);
+        Assert.Equal(RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery, options.OpPostAuthentication);
+        Assert.NotEqual(Guid.Empty, options.StateSyncInputGeneration);
+        var declaration = options.SerializeProtocolAdvertisement!();
+        Assert.Equal(ProtocolCatalogAdvertisementCodec.Encode(ProtocolCatalogAdvertisement.FromCatalogs(
+            BuiltInProtocolCatalogs.All)), declaration.ToArray());
+        options.ValidateProtocolAdvertisement!(declaration);
+        Assert.Throws<InvalidOperationException>(() => options.ValidateProtocolAdvertisement(default));
+        var systemOnly = ProtocolCatalogAdvertisement.FromCatalogs(System.Linq.Enumerable.Where(
+            BuiltInProtocolCatalogs.All, catalog => catalog.CatalogId == "abilitykit.system"));
+        Assert.Throws<InvalidOperationException>(() => options.ValidateProtocolAdvertisement(
+            new ArraySegment<byte>(ProtocolCatalogAdvertisementCodec.Encode(systemOnly))));
+    }
+
+    [Fact]
+    public void BatchNegotiationDoesNotChangeFrameLegacyOrV3Subscriptions()
+    {
+        var recovery = Build(false, true, true, recovery: true);
+        Assert.Equal(RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery, recovery.OpPostAuthentication);
+        Assert.All(new[] { Build(false), Build(false, true, true), recovery,
+            Build(true, true, true, recovery: true, batch: true) }, options =>
+        {
+            Assert.Equal(0u, options.OpNegotiateProtocol);
+            Assert.Null(options.SerializeProtocolAdvertisement);
+            Assert.Null(options.ValidateProtocolAdvertisement);
+        });
+        Assert.Throws<ArgumentException>(() => Build(false, true, true, batch: true));
+        Assert.Throws<ArgumentException>(() => Build(false, true, false, recovery: true, batch: true));
     }
 
     [Fact]

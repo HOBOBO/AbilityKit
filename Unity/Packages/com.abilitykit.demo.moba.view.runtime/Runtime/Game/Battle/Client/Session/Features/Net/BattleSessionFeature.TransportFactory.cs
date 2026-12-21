@@ -4,12 +4,18 @@ using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Core.Logging;
 using AbilityKit.Game.Battle;
 using AbilityKit.Game.Battle.Agent;
+using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Runtime.Sync;
 
 namespace AbilityKit.Game.Flow
 {
     public sealed partial class BattleSessionFeature
     {
+        internal StateSyncDispatchTrace DispatchTrace { get; private set; }
+#if UNITY_EDITOR
+        internal static bool TraceHeadlessStateSyncDispatch { get; set; }
+#endif
+
         private int _lastServerAckFrame
         {
             get => _runtime.Replication.LastServerAckFrame;
@@ -21,8 +27,15 @@ namespace AbilityKit.Game.Flow
             _ctx.SettledFrames = _plan.UsesSettledFrames
                 ? new MobaSettledFrameSession(_plan)
                 : null;
+            var callbacks = _unityDispatcher;
+            DispatchTrace = null;
+#if UNITY_EDITOR
+            if (TraceHeadlessStateSyncDispatch && _plan.UsesStateSyncAuthority && callbacks != null &&
+                !(callbacks is InlineDispatcher))
+                callbacks = DispatchTrace = new StateSyncDispatchTrace(callbacks);
+#endif
             var session = _connectionRuntime.Start(
-                _plan, opts, _unityDispatcher, _networkIoDispatcher, _ctx.SettledFrames);
+                _plan, opts, callbacks, _networkIoDispatcher, _ctx.SettledFrames);
             if (!_plan.UsesStateSyncAuthority || session.NetworkTransport is not { } transport) return session;
 
             try

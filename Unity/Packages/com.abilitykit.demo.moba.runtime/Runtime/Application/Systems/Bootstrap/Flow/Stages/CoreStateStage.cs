@@ -1,6 +1,5 @@
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
-using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Demo.Moba.Rollback;
 
 namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
@@ -14,12 +13,12 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
     {
         public override string Name => MobaBootstrapStageNames.CoreState;
 
+        /// <summary>
+        /// 每个世界独立注册基础服务与可回滚随机源，不清除其他世界可复用的特性扫描计划。
+        /// </summary>
         protected internal override void Configure(WorldContainerBuilder builder)
         {
             builder.AddModule(new DefaultWorldServicesModule());
-            AttributeWorldServicesModule.ClearCache();
-
-            // 确定性且可回滚的 RNG，覆盖默认世界随机数。
             builder.Register<IWorldRandom>(WorldLifetime.Scoped, _ => new RollbackWorldRandom());
         }
     }

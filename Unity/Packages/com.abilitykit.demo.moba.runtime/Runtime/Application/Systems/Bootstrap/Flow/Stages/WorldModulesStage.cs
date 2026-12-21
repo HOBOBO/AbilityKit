@@ -7,8 +7,6 @@ using AbilityKit.Combat.Projectile.AreaSweeps;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Gameplay;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
-using AbilityKit.Demo.Moba.Gameplay.Structures;
-using AbilityKit.Demo.Moba.Minions;
 using AbilityKit.Demo.Moba.Predicates;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Area;
@@ -56,55 +54,16 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             builder.Register<IPayloadAccessorRegistry>(WorldLifetime.Singleton, _ =>
             {
                 var payloads = new PayloadAccessorRegistry();
-                if (_.TryResolve<MobaConfigDatabase>(out var mobaConfigs) && mobaConfigs != null)
-                {
-                    MobaBattlePayloadFields.RegisterSkillParameterFields(mobaConfigs);
-                }
-                var gameplayAccessor = new GameplayLifecyclePayloadAccessor();
-                payloads.RegisterIntAccessor(gameplayAccessor, GameplayLifecyclePayloadAccessor.SupportsField);
-                payloads.RegisterDoubleAccessor(gameplayAccessor, GameplayLifecyclePayloadAccessor.SupportsField);
-
-                var battleAccessor = new MobaBattlePayloadAccessor();
-                payloads.RegisterIntAccessor<Services.Projectile.AreaEventArgs>(battleAccessor, MobaBattlePayloadAccessor.SupportsAreaField);
-                payloads.RegisterDoubleAccessor<Services.Projectile.AreaEventArgs>(battleAccessor, MobaBattlePayloadAccessor.SupportsAreaField);
-                payloads.RegisterIntAccessor<AttackInfo>(battleAccessor, MobaBattlePayloadAccessor.SupportsAttackInfoField);
-                payloads.RegisterDoubleAccessor<AttackInfo>(battleAccessor, MobaBattlePayloadAccessor.SupportsAttackInfoField);
-                payloads.RegisterIntAccessor<AttackCalcInfo>(battleAccessor, MobaBattlePayloadAccessor.SupportsAttackCalcInfoField);
-                payloads.RegisterDoubleAccessor<AttackCalcInfo>(battleAccessor, MobaBattlePayloadAccessor.SupportsAttackCalcInfoField);
-                payloads.RegisterIntAccessor<DamageResult>(battleAccessor, MobaBattlePayloadAccessor.SupportsDamageResultField);
-                payloads.RegisterDoubleAccessor<DamageResult>(battleAccessor, MobaBattlePayloadAccessor.SupportsDamageResultField);
-                payloads.RegisterIntAccessor<Services.MobaHealRequest>(battleAccessor, MobaBattlePayloadAccessor.SupportsHealRequestField);
-                payloads.RegisterDoubleAccessor<Services.MobaHealRequest>(battleAccessor, MobaBattlePayloadAccessor.SupportsHealRequestField);
-                payloads.RegisterIntAccessor<Services.MobaHealthChangeResult>(battleAccessor, MobaBattlePayloadAccessor.SupportsHealthChangeResultField);
-                payloads.RegisterDoubleAccessor<Services.MobaHealthChangeResult>(battleAccessor, MobaBattlePayloadAccessor.SupportsHealthChangeResultField);
-                payloads.RegisterIntAccessor<Events.Unit.UnitDieEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitDieField);
-                payloads.RegisterDoubleAccessor<Events.Unit.UnitDieEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitDieField);
-                payloads.RegisterIntAccessor<Events.Unit.UnitEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitEventField);
-                payloads.RegisterDoubleAccessor<Events.Unit.UnitEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsUnitEventField);
-                payloads.RegisterIntAccessor<Events.Summon.SummonEventPayload>(battleAccessor, MobaBattlePayloadAccessor.SupportsSummonField);
-                Func<int, bool> projectileHitFieldPredicate = fieldId =>
-                    MobaBattlePayloadAccessor.SupportsProjectileHitField(fieldId) ||
-                    MobaBattlePayloadFields.IsRegisteredSkillParameterField(fieldId);
-                payloads.RegisterIntAccessor<Services.Projectile.ProjectileHitArgs>(battleAccessor, projectileHitFieldPredicate);
-                payloads.RegisterDoubleAccessor<Services.Projectile.ProjectileHitArgs>(battleAccessor, projectileHitFieldPredicate);
-                var minionBaseDamageAccessor = new MobaMinionBaseDamagePayloadAccessor();
-                payloads.RegisterIntAccessor(minionBaseDamageAccessor, MobaMinionBaseDamagePayloadAccessor.SupportsField);
-                payloads.RegisterDoubleAccessor(minionBaseDamageAccessor, MobaMinionBaseDamagePayloadAccessor.SupportsField);
-                var structureAccessor = new MobaStructurePayloadAccessor();
-                payloads.RegisterIntAccessor<MobaStructureEventArgs>(structureAccessor, MobaStructurePayloadAccessor.SupportsStructureField);
-                payloads.RegisterDoubleAccessor<MobaStructureEventArgs>(structureAccessor, MobaStructurePayloadAccessor.SupportsStructureDoubleField);
+                MobaGeneratedPayloadAccessorManifest.Register(payloads,
+                    () => _.TryResolve<MobaConfigDatabase>(out var configs) ? configs : null);
 
                 var skillAccessor = new SkillPipelineContextPayloadAccessor(_);
-                payloads.RegisterIntAccessor<SkillPipelineContext>(skillAccessor, skillAccessor.SupportsSkillParameterField);
-                payloads.RegisterDoubleAccessor<SkillPipelineContext>(skillAccessor, skillAccessor.SupportsSkillParameterField);
+                skillAccessor.Register(payloads);
 
-                var skillCastAccessor = new SkillCastContextPayloadAccessor();
-                payloads.RegisterIntAccessor<SkillCastContext>(skillCastAccessor, skillCastAccessor.SupportsSkillParameterField);
-                payloads.RegisterDoubleAccessor<SkillCastContext>(skillCastAccessor, skillCastAccessor.SupportsSkillParameterField);
+                var skillCastAccessor = new SkillCastContextPayloadAccessor(_);
+                skillCastAccessor.Register(payloads);
 
-                var skillObjectAccessor = new SkillPipelineContextObjectPayloadAccessor(skillAccessor);
-                payloads.RegisterIntAccessor<object>(skillObjectAccessor, skillObjectAccessor.SupportsSkillParameterField);
-                payloads.RegisterDoubleAccessor<object>(skillObjectAccessor, skillObjectAccessor.SupportsSkillParameterField);
+                new MobaObjectPayloadAccessor(payloads).Register();
                 return payloads;
             });
             builder.Register<IBlackboardResolver>(WorldLifetime.Singleton, _ => new DictionaryBlackboardResolver());

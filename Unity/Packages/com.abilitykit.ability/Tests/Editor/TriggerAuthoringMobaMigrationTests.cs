@@ -104,7 +104,7 @@ namespace AbilityKit.Ability.Editor.Tests
                     new TriggerAuthoringMobaMigration.PackageDefinition(
                         "gameplay", "gameplay", "test", "gameplay.test", "Test", TriggerModuleKind.Custom),
                     root,
-                    new[] { path });
+                    new[] { path }, CreateMigrationEvents());
                 var trigger = module.Triggers.Single();
 
                 Assert.That(trigger.EntryMode, Is.EqualTo(TriggerEntryMode.Event));
@@ -119,7 +119,7 @@ namespace AbilityKit.Ability.Editor.Tests
                 var compile = TriggerAuthoringRuntimeExporter.Build(module, new TriggerAuthoringValidationContext
                 {
                     Types = TriggerTypeDescriptorCatalog.CreateProjectDefaults(),
-                    Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents()),
+                    Events = CreateMigrationEvents(),
                     GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
                         TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())
                 });
@@ -150,7 +150,7 @@ namespace AbilityKit.Ability.Editor.Tests
                     new TriggerAuthoringMobaMigration.PackageDefinition(
                         "skills", "ability", "moba.skills", "ability.moba.skills", "Skills", TriggerModuleKind.Ability),
                     root,
-                    new[] { path });
+                    new[] { path }, CreateMigrationEvents());
                 var condition = module.Triggers.Single().Condition;
                 var left = condition.Arguments.Single(item => item.Name == "left").Value;
                 var right = condition.Arguments.Single(item => item.Name == "right").Value;
@@ -182,7 +182,7 @@ namespace AbilityKit.Ability.Editor.Tests
                     new TriggerAuthoringMobaMigration.PackageDefinition(
                         "passives", "passive", "moba.passives", "passive.moba.passives", "Passives", TriggerModuleKind.Passive),
                     root,
-                    new[] { path });
+                    new[] { path }, CreateMigrationEvents());
 
                 Assert.That(module.Triggers.Single().Actions.Type, Is.EqualTo("seq"));
                 Assert.That(module.Triggers.Single().Actions.Enabled, Is.False);
@@ -210,7 +210,7 @@ namespace AbilityKit.Ability.Editor.Tests
                     new TriggerAuthoringMobaMigration.PackageDefinition(
                         "skills", "ability", "moba.skills", "ability.moba.skills", "Skills", TriggerModuleKind.Ability),
                     root,
-                    new[] { path });
+                    new[] { path }, CreateMigrationEvents());
                 var actions = module.Triggers.Single().Actions.Children;
 
                 Assert.That(actions[0].Type, Is.EqualTo("add_buff"));
@@ -238,13 +238,9 @@ namespace AbilityKit.Ability.Editor.Tests
                 new TriggerAuthoringMobaMigration.PackageDefinition("passives", "passive", "moba.passives", "passive.moba.passives", "Passives", TriggerModuleKind.Passive),
                 new TriggerAuthoringMobaMigration.PackageDefinition("gameplay", "gameplay", "moba.rules", "gameplay.moba.rules", "Gameplay", TriggerModuleKind.Custom)
             };
-            var context = new TriggerAuthoringValidationContext
-            {
-                Types = TriggerTypeDescriptorCatalog.CreateProjectDefaults(),
-                Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents()),
-                GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
-                    TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())
-            };
+            var project = AssetDatabase.LoadAssetAtPath<TriggerAuthoringProjectAsset>(TriggerAuthoringMobaMigration.ProjectAssetPath);
+            Assert.That(project, Is.Not.Null);
+            var context = TriggerAuthoringValidationContext.Create(project.Modules.First(module => module != null && module.Project == project));
             var sourceCount = 0;
             var triggerCount = 0;
             var ids = new HashSet<int>();
@@ -256,7 +252,7 @@ namespace AbilityKit.Ability.Editor.Tests
                     "*.json",
                     SearchOption.TopDirectoryOnly);
                 sourceCount += files.Length;
-                var module = TriggerAuthoringMobaMigration.ConvertFiles(definition, legacyRoot, files);
+                var module = TriggerAuthoringMobaMigration.ConvertFiles(definition, legacyRoot, files, context.Events);
                 if (definition.LegacyDirectory == "passives")
                 {
                     var emptyEntry = module.Triggers.Single(trigger => trigger.Id == 10060000);
@@ -275,6 +271,15 @@ namespace AbilityKit.Ability.Editor.Tests
 
             Assert.That(sourceCount, Is.EqualTo(87));
             Assert.That(triggerCount, Is.EqualTo(99));
+        }
+
+        private static TriggerEventDescriptorCatalog CreateMigrationEvents()
+        {
+            var events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
+            var cast = events.Find(definition => definition.Id == "skill.cast.start");
+            cast.PayloadType = "SkillCastContext";
+            cast.PayloadFields.Add(new TriggerPayloadFieldData { Path = "skill.id", Type = TriggerValueType.Integer });
+            return new TriggerEventDescriptorCatalog(events);
         }
     }
 }

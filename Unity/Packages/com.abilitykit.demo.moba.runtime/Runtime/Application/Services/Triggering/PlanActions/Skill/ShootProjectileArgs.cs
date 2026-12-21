@@ -6,6 +6,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// shoot_projectile Action 的强类型参数。
     /// </summary>
+    [GenerateMobaPlanActionSchema("shoot_projectile", AuthoringDisplayName = "发射投射物", AuthoringCategory = "Action/Projectile",
+        AuthoringDisplayAfter = "track_target", AuthoringDisplayFields = new[] { "use_aim_distance", "result", "result_count", "magnitude", "target" })]
     public readonly struct ShootProjectileArgs
     {
         /// <summary>
@@ -30,14 +32,16 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly MobaEffectMagnitudeSpec LaunchMagnitude;
 
         public ShootProjectileArgs(
-            int launcherId,
-            int projectileId,
-            int continuousProcessId,
-            in MobaActionTargetRequest targetRequest,
-            bool trackTarget,
-            BlackboardWriteTarget resultTarget = default,
-            BlackboardWriteTarget resultCountTarget = default, bool useAimDistance = true,
-            MobaEffectMagnitudeSpec launchMagnitude = default)
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "launcher_id", "launcherid", "launcher", RequirePresenceOnly = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.ProjectileLauncherSemanticId)] int launcherId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "projectile_id", "projectileid", "projectile", RequirePresenceOnly = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.ProjectileSemanticId)] int projectileId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "continuous_process_id", "continuousprocessid", "continuous_id", "continuousid")] int continuousProcessId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target", UseTargetParseContext = false)] in MobaActionTargetRequest targetRequest,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BoolNonZero, 0, false, "track_target", "tracktarget", "tracking", "homing")] bool trackTarget,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "result", "result_id", "launcher_result")] BlackboardWriteTarget resultTarget = default,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "result_count", "projectile_count")] BlackboardWriteTarget resultCountTarget = default,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 1, false, "use_aim_distance")] bool useAimDistance = true,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Magnitude, 0, false, "magnitude", MagnitudeUseZeroFallback = true,
+                MagnitudeSnapshotCaptureError = "Projectile launch magnitude requires Snapshot and a capture target.")] MobaEffectMagnitudeSpec launchMagnitude = default)
         {
             LauncherId = launcherId;
             ProjectileId = projectileId;

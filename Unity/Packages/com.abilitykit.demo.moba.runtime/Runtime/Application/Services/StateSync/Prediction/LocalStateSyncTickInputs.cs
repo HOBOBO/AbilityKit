@@ -13,6 +13,48 @@ namespace AbilityKit.Game.Flow
     internal enum LocalStateSyncInputBarrier { None, UnsupportedCommand, PredictionPaused }
 
     /// <summary>
+    /// 仅将当前网络绑定已协商且可恢复的输入投影为预测命令。未覆盖的输入保留顺序屏障，
+    /// 原始命令由宿主照常发送；增加预测能力不能绕过批次封存、权威终态和候选恢复检查。
+    /// </summary>
+    internal sealed class LocalStateSyncInputPolicy
+    {
+        private readonly int _version;
+        private readonly int _entityVersion;
+        private readonly int[] _pressSlots;
+        internal bool MovementEnabled { get; }
+
+        internal LocalStateSyncInputPolicy(int version, int entityVersion, bool movementEnabled, params int[] pressSlots)
+        {
+            if (version is not (3 or 4) || movementEnabled && version != 4 || entityVersion <= 0)
+                throw new ArgumentException("预测输入需要有效的实体代际和已协商的恢复版本。");
+            _version = version;
+            _entityVersion = entityVersion;
+            MovementEnabled = movementEnabled;
+            _pressSlots = (int[])(pressSlots ?? throw new ArgumentNullException(nameof(pressSlots))).Clone();
+            for (var index = 0; index < _pressSlots.Length; index++)
+                if (_pressSlots[index] <= 0 || Array.IndexOf(_pressSlots, _pressSlots[index]) != index)
+                    throw new ArgumentException("预测槽位必须为互不重复的正数。", nameof(pressSlots));
+        }
+
+        internal bool AllowsBatch(int count) => count > 0 && count <= LocalStateSyncTickInputs.Limit &&
+            (_version == 4 || count == 1);
+
+        internal static bool IsPlainPress(in SkillInputEvent skill) => skill.Phase == SkillInputPhase.Press &&
+            skill.Slot > 0 && skill.OpCode == 0 && skill.Payload == null;
+
+        internal LocalStateSyncTickCommand ProjectPress(int tick, long sequence, in SkillInputEvent skill)
+        {
+            if (skill.TargetFrame == tick && skill.InputSequence == sequence && skill.EntityVersion == _entityVersion &&
+                IsPlainPress(in skill) && Array.IndexOf(_pressSlots, skill.Slot) >= 0)
+                return new LocalStateSyncTickCommand(in skill);
+            return AuthorityOnly(tick, sequence);
+        }
+
+        internal LocalStateSyncTickCommand AuthorityOnly(int tick, long sequence) =>
+            new LocalStateSyncTickCommand(tick, sequence, _entityVersion, LocalStateSyncInputBarrier.UnsupportedCommand);
+    }
+
+    /// <summary>
     /// 原输入身份和目标 Tick；只支持已有方向移动和无附载 Press。
     /// </summary>
     internal readonly struct LocalStateSyncTickCommand
@@ -115,8 +157,7 @@ namespace AbilityKit.Game.Flow
                 }
                 else if (command.Press is { } press)
                 {
-                    if (command.Move.HasValue || press.Phase != SkillInputPhase.Press || press.Slot <= 0 ||
-                        press.OpCode != 0 || press.Payload != null ||
+                    if (command.Move.HasValue || !LocalStateSyncInputPolicy.IsPlainPress(in press) ||
                         press.EntityVersion != 0 && press.EntityVersion != scope.EntityVersion) return false;
                 }
                 else if (command.Move is not { } move || !movementEnabled || !command.HasFiniteDirection || !move.IsValid()) return false;
@@ -136,6 +177,24 @@ namespace AbilityKit.Game.Flow
             Array.Copy(_commands, first, remaining, 0, remaining.Length);
             var scope = Scope;
             return new LocalStateSyncTickInputs(in scope, Tick, remaining);
+        }
+
+        internal bool IsDirectionOnly
+        {
+            get
+            {
+                foreach (var command in _commands)
+                    if (!command.Move.HasValue) return false;
+                return Count != 0;
+            }
+        }
+
+        internal LocalStateSyncTickInputs ReplayDirectionsAt(int executionTick, long terminalThrough)
+        {
+            if (executionTick <= Tick || !IsDirectionOnly)
+                throw new InvalidOperationException("只能向后重排纯方向移动批次。");
+            var scope = Scope;
+            return new LocalStateSyncTickInputs(in scope, executionTick, After(terminalThrough)._commands);
         }
 
         /// <summary>

@@ -10,50 +10,215 @@ using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using AbilityKit.Triggering.Variables.Numeric;
 using Newtonsoft.Json.Linq;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
+
+[assembly: MobaPlanActionExternalOptions(typeof(MagnitudeSourceType),
+    nameof(MagnitudeSourceType.Fixed), "固定值", nameof(MagnitudeSourceType.Scalable), "等级曲线",
+    nameof(MagnitudeSourceType.Attribute), "属性", nameof(MagnitudeSourceType.TimeDecay), "时间衰减",
+    nameof(MagnitudeSourceType.ContextFloat), "上下文数值", nameof(MagnitudeSourceType.SkillLevelParameter), "技能等级参数")]
+[assembly: MobaPlanActionExternalOptions(typeof(DecayType),
+    nameof(DecayType.Linear), "线性", nameof(DecayType.Exponential), "指数", nameof(DecayType.Logarithmic), "对数",
+    nameof(DecayType.EaseOut), "缓出", nameof(DecayType.EaseIn), "缓入", nameof(DecayType.EaseInOut), "缓入缓出")]
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    internal enum MobaMagnitudeLevelSource { Skill = 0, CurrentHero = 1 }
+    internal enum MobaMagnitudeLevelSource
+    {
+        [MobaPlanActionOption("Skill level")]
+        Skill = 0,
+        [MobaPlanActionOption("Current hero level")]
+        CurrentHero = 1,
+    }
 
     internal static class MobaEffectMagnitudeSchemaReader
     {
+        /// <summary>
+        /// 区分来源、作者化量值和公式元数据；公式启用依据已登记字段名，不以角色筛选。
+        /// </summary>
+        internal enum FieldRole
+        {
+            Source,
+            PrimaryAmount,
+            Metadata,
+            Terms,
+            TermsMetadata,
+        }
+
+        /// <summary>
+        /// 关联 Reader 使用的规范字段及其在公式中的角色。
+        /// </summary>
+        internal readonly struct FieldDefinition
+        {
+            internal FieldDefinition(MobaPlanActionCompositeField field, FieldRole role)
+            {
+                Field = field;
+                Role = role;
+            }
+
+            internal MobaPlanActionCompositeField Field { get; }
+            internal FieldRole Role { get; }
+            internal bool SuppliesAuthoringAmount => Role == FieldRole.PrimaryAmount || Role == FieldRole.Terms;
+        }
+
+        /// <summary>
+        /// 主项与次项使用相同的字段模板；曲线索引范围同时约束解析与作者化展开。
+        /// </summary>
+        internal sealed class SourceFields
+        {
+            internal SourceFields(string prefix)
+            {
+                Prefix = prefix;
+                Type = new MobaPlanActionCompositeField(typeof(MagnitudeSourceType), Prefix + "_type");
+                Value = Field(MobaPlanActionArgKind.Float, "value");
+                Coefficient = Field(MobaPlanActionArgKind.Float, "coefficient");
+                Attribute = Field(MobaPlanActionArgKind.Int, "attribute");
+                Duration = Field(MobaPlanActionArgKind.Float, "duration");
+                Decay = new MobaPlanActionCompositeField(typeof(DecayType), Prefix + "_decay");
+                ContextKey = Field(MobaPlanActionArgKind.String, "context_key");
+                Parameter = Field(MobaPlanActionArgKind.String, "parameter");
+                var curves = new MobaPlanActionCompositeField[32];
+                for (var i = 0; i < curves.Length; i++)
+                    curves[i] = Field(MobaPlanActionArgKind.Float, "curve_" + i);
+                Curves = Array.AsReadOnly(curves);
+            }
+
+            private MobaPlanActionCompositeField Field(MobaPlanActionArgKind kind, string suffix)
+                => new MobaPlanActionCompositeField(kind, Prefix + "_" + suffix);
+
+            internal string Prefix { get; }
+            internal MobaPlanActionCompositeField Type { get; }
+            internal MobaPlanActionCompositeField Value { get; }
+            internal MobaPlanActionCompositeField Coefficient { get; }
+            internal MobaPlanActionCompositeField Attribute { get; }
+            internal MobaPlanActionCompositeField Duration { get; }
+            internal MobaPlanActionCompositeField Decay { get; }
+            internal MobaPlanActionCompositeField ContextKey { get; }
+            internal MobaPlanActionCompositeField Parameter { get; }
+            internal IReadOnlyList<MobaPlanActionCompositeField> Curves { get; }
+        }
+
+        private const string Prefix = "magnitude";
+        private const string CoefficientParameterSuffix = "coefficient_parameter";
+        internal static readonly SourceFields BaseSource = new SourceFields(Prefix);
+        internal static readonly SourceFields SecondarySource = new SourceFields(Prefix + "_secondary");
+        internal static readonly MobaPlanActionCompositeField SecondaryCoefficientParameter = new MobaPlanActionCompositeField(
+            MobaPlanActionArgKind.String, SecondarySource.Prefix + "_" + CoefficientParameterSuffix);
+        internal static readonly MobaPlanActionCompositeField Terms = new MobaPlanActionCompositeField(MobaPlanActionArgKind.String, Prefix + "_terms");
+        internal static readonly MobaPlanActionCompositeField LevelSource = new MobaPlanActionCompositeField(typeof(MobaMagnitudeLevelSource), Prefix + "_level_source");
+        internal static readonly MobaPlanActionCompositeField Combine = new MobaPlanActionCompositeField(typeof(MobaEffectMagnitudeCombine), Prefix + "_combine");
+        internal static readonly MobaPlanActionCompositeField SourceRole = new MobaPlanActionCompositeField(typeof(MobaEffectSourceRole), Prefix + "_source_role");
+        internal static readonly MobaPlanActionCompositeField Evaluation = new MobaPlanActionCompositeField(typeof(MobaEffectEvaluationPolicy), Prefix + "_evaluation");
+        internal static readonly MobaPlanActionCompositeField Capture = new MobaPlanActionCompositeField(MobaPlanActionArgKind.BlackboardNumberOutput, Prefix + "_capture");
+
+        /// <summary>
+        /// 按编辑器展示顺序列出顶层公式字段；不包含动作自己的输出或嵌套项字段。
+        /// </summary>
+        internal static IReadOnlyList<FieldDefinition> Fields { get; } = BuildFields();
+        private static readonly HashSet<string> CanonicalTermsFields = BuildCanonicalTermsFields();
+        private static readonly HashSet<string> RegisteredFieldNames = BuildRegisteredFieldNames();
+
+        private static HashSet<string> BuildRegisteredFieldNames()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var definition in Fields)
+                names.Add(definition.Field.Name);
+            return names;
+        }
+
+        /// <summary>
+        /// 仅校验公式命名空间中的键；本动作的已声明参数不属于未知公式键。
+        /// </summary>
+        internal static string ValidateArgumentKey(string actionName, string key, string[] actionAliases)
+        {
+            if (key == null || !key.StartsWith(Prefix + "_", StringComparison.OrdinalIgnoreCase) ||
+                RegisteredFieldNames.Contains(key) || Matches(key, actionAliases))
+                return null;
+
+            return $"{actionName} has an unknown magnitude parameter '{key}'.";
+        }
+
+        private static IReadOnlyList<FieldDefinition> BuildFields()
+        {
+            var fields = new List<FieldDefinition>
+            {
+                new FieldDefinition(Terms, FieldRole.Terms),
+                new FieldDefinition(BaseSource.Value, FieldRole.PrimaryAmount),
+                new FieldDefinition(BaseSource.Type, FieldRole.Source),
+                new FieldDefinition(LevelSource, FieldRole.Metadata),
+                new FieldDefinition(BaseSource.Coefficient, FieldRole.Source),
+                new FieldDefinition(BaseSource.Attribute, FieldRole.Source),
+                new FieldDefinition(BaseSource.Duration, FieldRole.Source),
+                new FieldDefinition(BaseSource.Decay, FieldRole.Source),
+                new FieldDefinition(BaseSource.ContextKey, FieldRole.Source),
+                new FieldDefinition(BaseSource.Parameter, FieldRole.PrimaryAmount),
+                new FieldDefinition(SecondarySource.Type, FieldRole.Source),
+                new FieldDefinition(SecondarySource.Value, FieldRole.Source),
+                new FieldDefinition(SecondarySource.Coefficient, FieldRole.Source),
+                new FieldDefinition(SecondaryCoefficientParameter, FieldRole.Source),
+                new FieldDefinition(SecondarySource.Attribute, FieldRole.Source),
+                new FieldDefinition(SecondarySource.Duration, FieldRole.Source),
+                new FieldDefinition(SecondarySource.Decay, FieldRole.Source),
+                new FieldDefinition(SecondarySource.ContextKey, FieldRole.Source),
+                new FieldDefinition(SecondarySource.Parameter, FieldRole.Source),
+                new FieldDefinition(Combine, FieldRole.Metadata),
+                new FieldDefinition(SourceRole, FieldRole.Metadata),
+                new FieldDefinition(Evaluation, FieldRole.TermsMetadata),
+                new FieldDefinition(Capture, FieldRole.TermsMetadata),
+            };
+            foreach (var curve in BaseSource.Curves)
+                fields.Add(new FieldDefinition(curve, FieldRole.Source));
+            foreach (var curve in SecondarySource.Curves)
+                fields.Add(new FieldDefinition(curve, FieldRole.Source));
+            return fields.AsReadOnly();
+        }
+
+        private static HashSet<string> BuildCanonicalTermsFields()
+        {
+            var fields = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var definition in Fields)
+                if (definition.Role == FieldRole.Terms || definition.Role == FieldRole.TermsMetadata)
+                    fields.Add(definition.Field.Name);
+            return fields;
+        }
+
         public static MobaEffectMagnitudeSpec Read(
             Dictionary<string, ActionArgValue> args,
             in ExecCtx<IWorldResolver> ctx,
-            float fallbackValue)
+            float fallbackValue,
+            string[] actionAliases = null)
         {
             if (!HasMagnitudeArgs(args)) return default;
 
-            if (HasName(args, "magnitude_terms"))
+            if (HasName(args, Terms.Name))
             {
                 foreach (var pair in args)
-                    if (pair.Key.StartsWith("magnitude_", StringComparison.OrdinalIgnoreCase) &&
-                        pair.Key != "magnitude_terms" && pair.Key != "magnitude_evaluation" &&
-                        pair.Key != "magnitude_capture")
+                    if (pair.Key.StartsWith(Prefix + "_", StringComparison.OrdinalIgnoreCase) &&
+                        !CanonicalTermsFields.Contains(pair.Key) &&
+                        (RegisteredFieldNames.Contains(pair.Key) || !Matches(pair.Key, actionAliases)))
                         throw new InvalidOperationException("magnitude_terms cannot be mixed with legacy magnitude sources.");
-                var terms = ReadTerms(ReadString(args, in ctx, "magnitude_terms"));
-                var termsPolicy = ReadEnum(args, in ctx, MobaEffectEvaluationPolicy.Realtime, "magnitude_evaluation");
-                TryReadBlackboardTarget(args, out var capture, "magnitude_capture");
+                var terms = ReadTerms(ReadString(args, in ctx, Terms.Aliases));
+                var termsPolicy = ReadEnum(args, in ctx, MobaEffectEvaluationPolicy.Realtime, Evaluation.Name);
+                TryReadBlackboardTarget(args, out var capture, Capture.Name);
                 return new MobaEffectMagnitudeSpec(default, default, evaluationPolicy: termsPolicy,
                     captureTarget: capture, terms: terms);
             }
 
-            var baseSource = ReadSource(args, in ctx, "magnitude", fallbackValue, out var baseSkillParameter);
+            var baseSource = ReadSource(args, in ctx, BaseSource, fallbackValue, out var baseSkillParameter);
             string secondarySkillParameter = null;
             string secondaryCoefficientSkillParameter = null;
-            var secondarySource = HasPrefix(args, "magnitude_secondary_")
-                ? ReadSource(args, in ctx, "magnitude_secondary", 0f, out secondarySkillParameter)
+            var secondarySource = HasRegisteredField(args, SecondarySource.Prefix + "_")
+                ? ReadSource(args, in ctx, SecondarySource, 0f, out secondarySkillParameter)
                 : default;
-            if (HasName(args, "magnitude_secondary_coefficient_parameter"))
-                secondaryCoefficientSkillParameter = ReadString(args, in ctx, "magnitude_secondary_coefficient_parameter");
+            if (HasName(args, SecondaryCoefficientParameter.Name))
+                secondaryCoefficientSkillParameter = ReadString(args, in ctx, SecondaryCoefficientParameter.Aliases);
             var combine = ReadEnum(args, in ctx, MobaEffectMagnitudeCombine.Add,
-                "magnitude_combine");
+                Combine.Aliases);
             var sourceRole = ReadEnum(args, in ctx, MobaEffectSourceRole.AttributionActor,
-                "magnitude_source_role", "magnitude_role");
+                SourceRole.Aliases);
             var policy = ReadEnum(args, in ctx, MobaEffectEvaluationPolicy.Realtime,
-                "magnitude_evaluation", "magnitude_evaluation_policy");
+                Evaluation.Aliases);
             TryReadBlackboardTarget(args, out var captureTarget,
-                "magnitude_capture", "magnitude_capture_target");
+                Capture.Aliases);
             return new MobaEffectMagnitudeSpec(
                 in baseSource,
                 in secondarySource,
@@ -65,20 +230,35 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 baseSkillLevelParameter: baseSkillParameter,
                 secondarySkillLevelParameter: secondarySkillParameter,
                 secondaryCoefficientSkillLevelParameter: secondaryCoefficientSkillParameter,
-                useCurrentHeroLevel: ReadEnum(args, in ctx, MobaMagnitudeLevelSource.Skill, "magnitude_level_source") == MobaMagnitudeLevelSource.CurrentHero);
+                useCurrentHeroLevel: ReadEnum(args, in ctx, MobaMagnitudeLevelSource.Skill, LevelSource.Aliases) == MobaMagnitudeLevelSource.CurrentHero);
         }
 
+        /// <summary>
+        /// 已登记的来源、量值和元数据均能启用公式；动作参数不参与判定。
+        /// </summary>
         public static bool HasMagnitudeArgs(Dictionary<string, ActionArgValue> args)
         {
-            return HasPrefix(args, "magnitude_");
+            return HasRegisteredField(args);
         }
 
-        internal static bool TryValidateTerms(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
+        /// <summary>
+        /// 对需要显式冻结并输出公式结果的消费者，校验已解析组合的快照捕获约束。
+        /// 未启用公式时不要求捕获目标。
+        /// </summary>
+        internal static void RequireSnapshotCapture(in MobaEffectMagnitudeSpec magnitude, string error)
+        {
+            if (magnitude.Enabled &&
+                (magnitude.EvaluationPolicy != MobaEffectEvaluationPolicy.Snapshot ||
+                 !MobaPlanActionOutput.IsConfigured(magnitude.CaptureTarget)))
+                throw new InvalidOperationException(error);
+        }
+
+        internal static bool TryValidateTerms(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, string[] actionAliases, out string error)
         {
             error = null;
             Dictionary<string, ActionArgValue> dictionary = null;
             foreach (var pair in args)
-                if (string.Equals(pair.Key, "magnitude_terms", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(pair.Key, Terms.Name, StringComparison.OrdinalIgnoreCase))
                 {
                     if (pair.Value.Kind != ActionArgKind.StringValue || string.IsNullOrWhiteSpace(pair.Value.StringValue))
                     { error = "magnitude_terms requires constant JSON"; return false; }
@@ -87,7 +267,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 }
             if (dictionary == null) return true;
             foreach (var pair in args) dictionary.Add(pair.Key, pair.Value);
-            try { Read(dictionary, default, 0); return true; }
+            try { Read(dictionary, default, 0, actionAliases); return true; }
             catch (Exception ex) { error = ex.Message; return false; }
         }
 
@@ -108,11 +288,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 var args = new Dictionary<string, ActionArgValue>(StringComparer.OrdinalIgnoreCase);
                 foreach (var field in item.Properties())
                 {
-                    var name = "magnitude_" + field.Name;
+                    var name = Prefix + "_" + field.Name;
                     switch (field.Name)
                     {
                         case "parameter":
-                        case "coefficient_parameter":
+                        case CoefficientParameterSuffix:
                             if (field.Value.Type != JTokenType.String || string.IsNullOrWhiteSpace((string)field.Value))
                                 throw new InvalidOperationException("Magnitude parameter must be a non-empty string.");
                             args.Add(name, ActionArgValue.OfString((string)field.Value, name));
@@ -138,20 +318,20 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                         default: throw new InvalidOperationException("Unknown magnitude term field: " + field.Name);
                     }
                 }
-                var type = ReadEnum(args, default, MagnitudeSourceType.Fixed, "magnitude_type");
+                var type = ReadEnum(args, default, MagnitudeSourceType.Fixed, BaseSource.Type.Name);
                 if (type != MagnitudeSourceType.Fixed && type != MagnitudeSourceType.Attribute &&
                     type != MagnitudeSourceType.SkillLevelParameter && type != MagnitudeSourceType.HeroLevelSkillParameter)
                     throw new InvalidOperationException("Magnitude term requires Fixed, Attribute, SkillLevelParameter or HeroLevelSkillParameter.");
-                var role = ReadEnum(args, default, MobaEffectSourceRole.AttributionActor, "magnitude_source_role");
+                var role = ReadEnum(args, default, MobaEffectSourceRole.AttributionActor, SourceRole.Name);
                 if (!Enum.IsDefined(typeof(MobaEffectSourceRole), role)) throw new InvalidOperationException("Invalid magnitude source role.");
-                var attribute = ReadInt(args, default, 0, "magnitude_attribute");
+                var attribute = ReadInt(args, default, 0, BaseSource.Attribute.Name);
                 if (type == MagnitudeSourceType.Attribute &&
                     (attribute <= 0 || !Enum.IsDefined(typeof(BattleAttributeType), attribute)))
                     throw new InvalidOperationException("Attribute magnitude term requires a valid battle attribute.");
-                var source = ReadSource(args, default, "magnitude", 0, out var parameter);
+                var source = ReadSource(args, default, BaseSource, 0, out var parameter);
                 if (type == MagnitudeSourceType.Fixed)
-                    source = MagnitudeSource.Fixed(source.Data0 * ReadFloat(args, default, 1f, "magnitude_coefficient"));
-                var coefficientParameter = ReadString(args, default, "magnitude_coefficient_parameter");
+                    source = MagnitudeSource.Fixed(source.Data0 * ReadFloat(args, default, 1f, BaseSource.Coefficient.Name));
+                var coefficientParameter = ReadString(args, default, Prefix + "_" + CoefficientParameterSuffix);
                 if (!string.IsNullOrEmpty(coefficientParameter) && type != MagnitudeSourceType.Attribute)
                     throw new InvalidOperationException("coefficient_parameter requires Attribute.");
                 /*
@@ -165,11 +345,14 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             return terms;
         }
 
+        /// <summary>
+        /// 对加载参数使用与运行时解析相同的公式字段集合。
+        /// </summary>
         public static bool HasMagnitudeArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args)
         {
             for (var i = 0; i < args.Length; i++)
             {
-                if (args[i].Key != null && args[i].Key.StartsWith("magnitude_", StringComparison.OrdinalIgnoreCase))
+                if (RegisteredFieldNames.Contains(args[i].Key))
                     return true;
             }
             return false;
@@ -178,40 +361,40 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         private static MagnitudeSource ReadSource(
             Dictionary<string, ActionArgValue> args,
             in ExecCtx<IWorldResolver> ctx,
-            string prefix,
+            SourceFields fields,
             float fallbackValue,
             out string skillLevelParameter)
         {
             skillLevelParameter = null;
             var type = ReadEnum(args, in ctx, MagnitudeSourceType.Fixed,
-                prefix + "_type", prefix + "_source_type");
-            var hasSkillParameter = HasName(args, prefix + "_parameter");
+                fields.Type.Aliases);
+            var hasSkillParameter = HasName(args, fields.Parameter.Name);
             if (type == MagnitudeSourceType.SkillLevelParameter || type == MagnitudeSourceType.HeroLevelSkillParameter)
             {
-                skillLevelParameter = ReadString(args, in ctx, prefix + "_parameter");
+                skillLevelParameter = ReadString(args, in ctx, fields.Parameter.Aliases);
                 if (string.IsNullOrWhiteSpace(skillLevelParameter))
-                    throw new InvalidOperationException($"Magnitude source '{prefix}' requires a non-empty skill level parameter name.");
+                    throw new InvalidOperationException($"Magnitude source '{fields.Prefix}' requires a non-empty skill level parameter name.");
             }
             else if (hasSkillParameter)
             {
-                throw new InvalidOperationException($"Magnitude source '{prefix}' supplies a skill level parameter but selects {type}.");
+                throw new InvalidOperationException($"Magnitude source '{fields.Prefix}' supplies a skill level parameter but selects {type}.");
             }
             var value = ReadFloat(args, in ctx, fallbackValue,
-                prefix + "_value", prefix + "_base_value");
-            var coefficient = ReadFloat(args, in ctx, 1f, prefix + "_coefficient");
+                fields.Value.Aliases);
+            var coefficient = ReadFloat(args, in ctx, 1f, fields.Coefficient.Aliases);
             switch (type)
             {
                 case MagnitudeSourceType.Scalable:
-                    return MagnitudeSource.LevelCurve(value, ReadCurve(args, in ctx, prefix + "_curve"), coefficient);
+                    return MagnitudeSource.LevelCurve(value, ReadCurve(args, in ctx, fields.Curves), coefficient);
                 case MagnitudeSourceType.Attribute:
-                    var attribute = ReadInt(args, in ctx, 0, prefix + "_attribute", prefix + "_attribute_type");
+                    var attribute = ReadInt(args, in ctx, 0, fields.Attribute.Aliases);
                     return MagnitudeSource.Attribute(ModifierKey.FromPacked((uint)Math.Max(0, attribute)), coefficient);
                 case MagnitudeSourceType.TimeDecay:
-                    var duration = ReadFloat(args, in ctx, 0f, prefix + "_duration");
-                    var decay = ReadEnum(args, in ctx, DecayType.Linear, prefix + "_decay", prefix + "_decay_type");
+                    var duration = ReadFloat(args, in ctx, 0f, fields.Duration.Aliases);
+                    var decay = ReadEnum(args, in ctx, DecayType.Linear, fields.Decay.Aliases);
                     return MagnitudeSource.TimeDecay(value, duration, coefficient, decay);
                 case MagnitudeSourceType.ContextFloat:
-                    var key = ReadString(args, in ctx, prefix + "_context_key");
+                    var key = ReadString(args, in ctx, fields.ContextKey.Aliases);
                     return MagnitudeSource.ContextFloat(key, coefficient, value);
                 case MagnitudeSourceType.SkillLevelParameter:
                     return new MagnitudeSource { Type = MagnitudeSourceType.SkillLevelParameter, Data1 = coefficient };
@@ -224,24 +407,25 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             }
         }
 
-        private static float[] ReadCurve(Dictionary<string, ActionArgValue> args, in ExecCtx<IWorldResolver> ctx, string prefix)
+        private static float[] ReadCurve(Dictionary<string, ActionArgValue> args, in ExecCtx<IWorldResolver> ctx, IReadOnlyList<MobaPlanActionCompositeField> fields)
         {
             List<float> values = null;
-            for (var i = 0; i < 32; i++)
+            for (var i = 0; i < fields.Count; i++)
             {
-                if (!TryReadNumber(args, in ctx, out var value, prefix + "_" + i, prefix + i)) break;
+                if (!TryReadNumber(args, in ctx, out var value, fields[i].Aliases)) break;
                 if (values == null) values = new List<float>(8);
                 values.Add((float)value);
             }
             return values == null || values.Count == 0 ? null : values.ToArray();
         }
 
-        private static bool HasPrefix(Dictionary<string, ActionArgValue> args, string prefix)
+        private static bool HasRegisteredField(Dictionary<string, ActionArgValue> args, string prefix = null)
         {
             if (args == null) return false;
             foreach (var pair in args)
             {
-                if (pair.Key != null && pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+                if (RegisteredFieldNames.Contains(pair.Key) &&
+                    (prefix == null || pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) return true;
             }
             return false;
         }
@@ -323,7 +507,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
         private static bool Matches(string key, string[] names)
         {
-            if (key == null) return false;
+            if (key == null || names == null) return false;
             for (var i = 0; i < names.Length; i++)
             {
                 if (string.Equals(key, names[i], StringComparison.OrdinalIgnoreCase)) return true;

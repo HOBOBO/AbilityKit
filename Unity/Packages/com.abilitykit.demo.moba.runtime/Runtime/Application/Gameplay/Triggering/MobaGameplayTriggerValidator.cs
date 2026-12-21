@@ -23,11 +23,8 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 
             context.TryResolve<TriggerPlanJsonDatabase>(out var db);
             context.TryResolve<MobaEventSubscriptionRegistry>(out var eventRegistry);
-            if (context.TryResolve<MobaConfigDatabase>(out var configs) && configs != null)
-            {
-                MobaBattlePayloadFields.RegisterSkillParameterFields(configs);
-            }
-            MobaGameplayTriggerValidator.ValidateDatabase(db, eventRegistry, report);
+            context.TryResolve<MobaConfigDatabase>(out var configs);
+            MobaGameplayTriggerValidator.ValidateDatabase(db, eventRegistry, report, configs);
         }
     }
 
@@ -35,50 +32,15 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
     {
         private const string Source = "gameplay.trigger";
 
-        private static readonly HashSet<int> KnownPayloadFieldIds = new HashSet<int>
-        {
-            StableStringId.Get("payload:" + GameplayTriggerEvents.FrameIndexField),
-            StableStringId.Get("payload:" + GameplayTriggerEvents.ElapsedSecondsField),
-            StableStringId.Get("payload:" + GameplayTriggerEvents.DeltaSecondsField),
-            StableStringId.Get("payload:" + GameplayTriggerEvents.WinTeamIdField),
-            StableStringId.Get("payload:" + GameplayTriggerEvents.TeamIdField),
-            StableStringId.Get("payload:" + GameplayTriggerEvents.ScoreField),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.AttackerActorId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetActorId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.DamageValue),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetHp),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetMaxHp),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.DamageType),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.CritType),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.ReasonKind),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.ReasonParam),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.UnitActorId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.KillerActorId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.WaveId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.SourceTeamId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetTeamId),
-            MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.Frame),
-            MobaBattlePayloadFields.FieldId("actor_id"),
-            MobaBattlePayloadFields.FieldId("damage"),
-            StableStringId.Get("payload:structure_actor_id"),
-            StableStringId.Get("payload:structure_id"),
-            StableStringId.Get("payload:structure_kind"),
-            StableStringId.Get("payload:team_id"),
-            StableStringId.Get("payload:winner_team_id"),
-            StableStringId.Get("payload:source_actor_id"),
-            StableStringId.Get("payload:damage"),
-            StableStringId.Get("payload:remaining_hp"),
-        };
-
-        public static bool Validate(TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry)
+        public static bool Validate(TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry, MobaConfigDatabase configs = null)
         {
             var report = new MobaRuntimeValidationReport();
-            ValidateDatabase(db, eventRegistry, report);
+            ValidateDatabase(db, eventRegistry, report, configs);
             Report(report);
             return !report.HasErrors;
         }
 
-        public static void ValidateDatabase(TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry, MobaRuntimeValidationReport report)
+        public static void ValidateDatabase(TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry, MobaRuntimeValidationReport report, MobaConfigDatabase configs = null)
         {
             if (report == null) return;
 
@@ -88,6 +50,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                 return;
             }
 
+            var support = new MobaPayloadReadSupport(configs);
             for (int i = 0; i < db.Records.Count; i++)
             {
                 var record = db.Records[i];
@@ -96,19 +59,19 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                     continue;
                 }
 
-                ValidateRecord(record, eventRegistry, $"trigger[{record.TriggerId}:{record.EventName}]", report);
+                ValidateRecord(record, eventRegistry, support, $"trigger[{record.TriggerId}:{record.EventName}]", report);
             }
         }
 
-        public static bool ValidateGameplay(GameplayMO gameplay, TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry)
+        public static bool ValidateGameplay(GameplayMO gameplay, TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry, MobaConfigDatabase configs = null)
         {
             var report = new MobaRuntimeValidationReport();
-            ValidateGameplay(gameplay, db, eventRegistry, report);
+            ValidateGameplay(gameplay, db, eventRegistry, report, configs);
             Report(report);
             return !report.HasErrors;
         }
 
-        public static void ValidateGameplay(GameplayMO gameplay, TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry, MobaRuntimeValidationReport report)
+        public static void ValidateGameplay(GameplayMO gameplay, TriggerPlanJsonDatabase db, MobaEventSubscriptionRegistry eventRegistry, MobaRuntimeValidationReport report, MobaConfigDatabase configs = null)
         {
             if (report == null) return;
 
@@ -131,6 +94,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                 return;
             }
 
+            var support = new MobaPayloadReadSupport(configs);
             var seen = new HashSet<int>();
             var hasTimeExpiredRule = false;
             for (int i = 0; i < triggerIds.Count; i++)
@@ -148,7 +112,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                     continue;
                 }
 
-                var hasEndGame = ValidateRecord(record, eventRegistry, path, report);
+                var hasEndGame = ValidateRecord(record, eventRegistry, support, path, report);
                 if (record.EventName == GameplayTriggerEvents.TimeExpired && hasEndGame)
                     hasTimeExpiredRule = true;
             }
@@ -159,12 +123,15 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         private static bool ValidateRecord(
             TriggerPlanJsonDatabase.Record record,
             MobaEventSubscriptionRegistry eventRegistry,
+            MobaPayloadReadSupport support,
             string path,
             MobaRuntimeValidationReport report)
         {
             var businessId = record.TriggerId == 0 ? null : record.TriggerId.ToString();
             ValidateEvent(record, eventRegistry, path, report, businessId);
-            return ValidatePlan(record, path, report, businessId);
+            Type payloadType = null;
+            eventRegistry?.TryGetArgsType(record.EventName, out payloadType);
+            return ValidatePlan(record, path, report, businessId, fieldId => support.IsUnsupported(payloadType, fieldId));
         }
 
         private static void Report(MobaRuntimeValidationReport report)
@@ -213,12 +180,12 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             }
         }
 
-        private static bool ValidatePlan(TriggerPlanJsonDatabase.Record record, string path, MobaRuntimeValidationReport report, string businessId)
+        private static bool ValidatePlan(TriggerPlanJsonDatabase.Record record, string path, MobaRuntimeValidationReport report, string businessId, Func<int, bool> isUnsupported)
         {
             var plan = record.Plan;
-            ValidatePayloadRef(plan.PredicateArg0, path + ".predicate.arg0", report, businessId);
-            ValidatePayloadRef(plan.PredicateArg1, path + ".predicate.arg1", report, businessId);
-            ValidatePredicateExpr(plan.PredicateExpr, path + ".predicate", report, businessId);
+            ValidatePayloadRef(plan.PredicateArg0, path + ".predicate.arg0", report, businessId, isUnsupported);
+            ValidatePayloadRef(plan.PredicateArg1, path + ".predicate.arg1", report, businessId, isUnsupported);
+            ValidatePredicateExpr(plan.PredicateExpr, path + ".predicate", report, businessId, isUnsupported);
 
             var hasEndGame = false;
             var hasActions = false;
@@ -227,7 +194,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                 hasActions = true;
                 if (record.ExecutionRoot != null && action.Schedule.Mode != EActionScheduleMode.Immediate)
                     AddError(report, actionPath, "execution tree action must use an explicit scheduled node, not flat action scheduling", businessId);
-                ValidateAction(action, actionPath, report, businessId);
+                ValidateAction(action, actionPath, report, businessId, isUnsupported);
                 hasEndGame |= action.Id.Value == TriggeringConstants.EndGameId.Value;
             }
             if (!hasActions)
@@ -238,7 +205,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             return hasEndGame;
         }
 
-        private static void ValidatePredicateExpr(PredicateExprPlan expr, string path, MobaRuntimeValidationReport report, string businessId)
+        private static void ValidatePredicateExpr(PredicateExprPlan expr, string path, MobaRuntimeValidationReport report, string businessId, Func<int, bool> isUnsupported)
         {
             if (expr.Nodes == null)
             {
@@ -253,12 +220,12 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                     continue;
                 }
 
-                ValidatePayloadRef(node.Left, $"{path}.nodes[{i}].left", report, businessId);
-                ValidatePayloadRef(node.Right, $"{path}.nodes[{i}].right", report, businessId);
+                ValidatePayloadRef(node.Left, $"{path}.nodes[{i}].left", report, businessId, isUnsupported);
+                ValidatePayloadRef(node.Right, $"{path}.nodes[{i}].right", report, businessId, isUnsupported);
             }
         }
 
-        private static void ValidateAction(ActionCallPlan action, string path, MobaRuntimeValidationReport report, string businessId)
+        private static void ValidateAction(ActionCallPlan action, string path, MobaRuntimeValidationReport report, string businessId, Func<int, bool> isUnsupported)
         {
             if (!ActionSchemaRegistry.TryGet(action.Id, out var schema) || schema == null)
             {
@@ -269,12 +236,12 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
                 AddError(report, path, $"action args invalid. actionId={action.Id.Value}, error={error}", businessId);
             }
 
-            ValidatePayloadRef(action.Arg0, path + ".arg0", report, businessId);
-            ValidatePayloadRef(action.Arg1, path + ".arg1", report, businessId);
+            ValidatePayloadRef(action.Arg0, path + ".arg0", report, businessId, isUnsupported);
+            ValidatePayloadRef(action.Arg1, path + ".arg1", report, businessId, isUnsupported);
             if (action.Args != null)
             {
                 foreach (var pair in action.Args)
-                    ValidatePayloadRef(pair.Value.Ref, path + "." + pair.Key, report, businessId);
+                    ValidatePayloadRef(pair.Value.Ref, path + "." + pair.Key, report, businessId, isUnsupported);
             }
         }
 
@@ -307,7 +274,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             return positional.ToArray();
         }
 
-        private static void ValidatePayloadRef(NumericValueRef valueRef, string path, MobaRuntimeValidationReport report, string businessId)
+        private static void ValidatePayloadRef(NumericValueRef valueRef, string path, MobaRuntimeValidationReport report, string businessId, Func<int, bool> isUnsupported)
         {
             if (valueRef.Kind != ENumericValueRefKind.PayloadField)
             {
@@ -315,8 +282,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             }
 
             if (valueRef.FieldId == 0 ||
-                (!KnownPayloadFieldIds.Contains(valueRef.FieldId) &&
-                 !MobaBattlePayloadFields.IsKnownFieldId(valueRef.FieldId)))
+                isUnsupported(valueRef.FieldId))
             {
                 AddError(report, path, $"unknown gameplay/battle payload field id={valueRef.FieldId}", businessId);
             }

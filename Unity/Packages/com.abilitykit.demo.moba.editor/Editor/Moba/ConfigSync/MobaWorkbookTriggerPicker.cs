@@ -11,7 +11,8 @@ using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using UnityEditor;
 using UnityEngine;
-using static AbilityKit.Demo.Moba.Config.Core.MobaConfigPaths;
+using BuffStage = AbilityKit.Game.Editor.MobaTableTriggerReferences.BuffStage;
+using FieldBinding = AbilityKit.Game.Editor.MobaTableTriggerReferences.WorkbookBinding;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
@@ -51,75 +52,71 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 .ToArray();
         }
 
-        /// <summary>
-        /// 区分工作簿中的 Buff 直调入口，不包含所有者事件订阅。
-        /// </summary>
-        internal enum BuffStage
-        {
-            None,
-            Add,
-            Remove,
-            Interval
-        }
-
-        /// <summary>
-        /// 工作簿字段的候选范围、草稿写入方式及直调载荷说明。
-        /// </summary>
-        internal readonly struct FieldBinding
-        {
-            internal readonly string StagePayload;
-            internal readonly bool Replace;
-            internal readonly TriggerPlanScope Scope;
-            internal readonly BuffStage Stage;
-
-            internal FieldBinding(string stagePayload, bool replace = false, TriggerPlanScope scope = TriggerPlanScope.Global,
-                BuffStage stage = BuffStage.None)
-            {
-                StagePayload = stagePayload;
-                Replace = replace;
-                Scope = scope;
-                Stage = stage;
-            }
-        }
-
-        internal static FieldBinding? ResolveField(string table, string column) => (table, column) switch
-        {
-            (PassiveSkillsFile or BuffsFile, "TriggerIds") => new FieldBinding(null, scope: TriggerPlanScope.OwnerBound),
-            (BuffsFile, "OnAddEffects") => new FieldBinding("施加或成功刷新／叠层 · BuffTriggerContext", stage: BuffStage.Add),
-            (BuffsFile, "OnRemoveEffects") => new FieldBinding("移除 · BuffTriggerContext", stage: BuffStage.Remove),
-            (BuffsFile, "OnIntervalEffects") => new FieldBinding("周期 · BuffTriggerContext（需要正数 IntervalMs）", stage: BuffStage.Interval),
-            (ProjectilesFile, "OnHitEffectId") => new FieldBinding("命中 · ProjectileHitArgs：包含命中目标、命中点、法线和来源上下文。", replace: true),
-            (ProjectilesFile, "OnSpawnTriggerIds") => new FieldBinding("生成 · ProjectileEventArgs：包含生成位置和方向，无单目标 Actor。"),
-            (ProjectilesFile, "OnArrivalTriggerIds") => new FieldBinding("到达 · ProjectileEventArgs：包含到达位置和方向，无单目标 Actor；不是命中，生产配置要求 SuspendAtDestination。"),
-            (ProjectilesFile, "OnExitTriggerIds") => new FieldBinding("退场 · ProjectileEventArgs：包含退场位置和原因，无单目标 Actor。"),
-            (AoesFile, "OnDelayTriggerIds") => new FieldBinding("延时结束 · AreaEventArgs：包含区域中心、方向和半径，无单目标 Actor；不是区域到期事件。"),
-            (AoesFile, "OnEnterTriggerIds") => new FieldBinding("进入 · AreaEventArgs：目标为进入的非 Owner Actor，穿越方向为 0。"),
-            (AoesFile, "OnCrossTriggerIds") => new FieldBinding("穿越 · AreaEventArgs：目标为穿越的非 Owner Actor，包含非零穿越方向；不同时派发进入。"),
-            (AoesFile, "OnExitTriggerIds") => new FieldBinding("离开 · AreaEventArgs：目标为离开的非 Owner Actor；不是区域到期事件。"),
-            (AoesFile, "OnIntervalTriggerIds") => new FieldBinding("周期 · AreaEventArgs：按仍在区域内的非 Owner Actor 分别派发。"),
-            _ => null
-        };
-
         internal static bool Matches(TriggerPlanScope scope, TriggerPlanJsonDatabase.Record record) =>
             record.TriggerId > 0 && record.Scope == scope && (scope != TriggerPlanScope.OwnerBound || record.EventId != 0);
 
-        internal static (string Message, MessageType Severity) DescribeBuffStageReference(
-            FieldBinding binding, int triggerId, TriggerPlanJsonDatabase.Record record, bool duplicate)
+        internal static (string Message, MessageType Severity) DescribeReference(
+            FieldBinding binding, int triggerId, TriggerPlanJsonDatabase.Record record, bool duplicate, bool allowUnpublished = false)
         {
             if (triggerId <= 0) return ("触发器 ID 必须是正整数。", MessageType.Error);
-            if (duplicate) return ("此触发器 ID 在同一阶段重复引用。", MessageType.Error);
-            if (record.TriggerId != triggerId) return ("已发布规则中找不到此触发器 ID。", MessageType.Error);
-            if (!Matches(binding.Scope, record)) return ("Buff 阶段直调需要 Global 规则，不能使用 OwnerBound 规则。", MessageType.Error);
+            if (duplicate) return ("此触发器 ID 在同一字段重复引用。", MessageType.Error);
+            if (record.TriggerId != triggerId)
+                return allowUnpublished
+                    ? ("已发布规则中找不到此 ID；可先保存源表，请在发布时核对规则及其入口。", MessageType.Warning)
+                    : ("已发布规则中找不到此触发器 ID。", MessageType.Error);
+            if (!Matches(binding.Scope, record))
+                return (binding.Scope == TriggerPlanScope.OwnerBound
+                    ? "所有者订阅需要带事件的 OwnerBound 规则。"
+                    : "阶段直调需要 Global 规则，不能使用 OwnerBound 规则。", MessageType.Error);
+            if (binding.Scope == TriggerPlanScope.OwnerBound) return (null, MessageType.None);
             return record.EventId == 0
                 ? ("此已发布规则符合阶段直调的入口要求；未检查当前绑定是否已发布，也未检查规则条件或动作。", MessageType.Info)
-                : ($"此 Global 规则也订阅了 {record.EventName ?? $"事件 #{record.EventId}"}。阶段直调传入 Buff 载荷，不使用订阅载荷；请核对规则条件和动作。", MessageType.Warning);
+                : ($"此 Global 规则也订阅了 {record.EventName ?? $"事件 #{record.EventId}"}。阶段直调使用调用方提供的载荷，不使用订阅载荷；请核对规则条件和动作。", MessageType.Warning);
+        }
+
+        internal static bool TryReadReferenceIds(FieldBinding binding, string text, out int[] ids, out string problem)
+        {
+            ids = Array.Empty<int>();
+            problem = null;
+            if (binding.Replace)
+            {
+                if (!TryParseId(text, out var id))
+                {
+                    problem = "请填写一个触发器配置 ID；填 0 表示不绑定。";
+                    return false;
+                }
+                if (id != 0) ids = new[] { id };
+                return true;
+            }
+
+            try { ids = MobaMappedWorkbook.ParseIntegerList(text); }
+            catch (Exception error) when (error is FormatException || error is OverflowException)
+            {
+                problem = "请填写逗号分隔的触发器配置 ID。";
+                return false;
+            }
+            return true;
+        }
+
+        internal static IEnumerable<(string Message, MessageType Severity)> DraftReferenceIssues(
+            FieldBinding binding, int[] ids, Func<TriggerPlanJsonDatabase> loadPlans)
+        {
+            foreach (var group in ids.GroupBy(id => id))
+            {
+                var duplicate = group.Count() > 1;
+                TriggerPlanJsonDatabase.Record record = default;
+                if (group.Key > 0 && !duplicate) loadPlans().TryGetRecordByTriggerId(group.Key, out record);
+                var (message, severity) = DescribeReference(binding, group.Key, record, duplicate, allowUnpublished: true);
+                if (severity == MessageType.Warning || severity == MessageType.Error)
+                    yield return ($"触发器 #{group.Key}：{message}", severity);
+            }
         }
 
         internal static void ShowBuffStageRule(FieldBinding binding, int buffId, int triggerId, bool duplicate)
         {
             var plans = MobaExplainWorkbenchTools.ReadPublishedTriggerPlans();
             plans.TryGetRecordByTriggerId(triggerId, out var record);
-            var (message, severity) = DescribeBuffStageReference(binding, triggerId, record, duplicate);
+            var (message, severity) = DescribeReference(binding, triggerId, record, duplicate);
             var detail = $"Buff #{buffId} · {binding.StagePayload} · 触发器 #{triggerId}\n{message}";
             var path = MobaExplainWorkbenchTools.FindTriggerModule(triggerId);
             var module = path == null ? null : AssetDatabase.LoadAssetAtPath<TriggerAuthoringModuleAsset>(path);
@@ -151,8 +148,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             IReadOnlyList<BattleTriggerAnalysisIndex.Location> references, int buffId)
         {
             if (references == null || !references.Any(reference => reference.RowId == buffId &&
-                    ResolveField(reference.Table, reference.FieldPath)?.Stage == BuffStage.Remove) ||
-                references.Any(reference => ResolveField(reference.Table, reference.FieldPath)?.Stage != BuffStage.Remove))
+                    MobaTableTriggerReferences.EditableField(reference.Table, reference.FieldPath)?.Stage == BuffStage.Remove) ||
+                references.Any(reference => MobaTableTriggerReferences.EditableField(reference.Table, reference.FieldPath)?.Stage != BuffStage.Remove))
                 return null;
 
             return references.Select(_ => MobaTriggerAuthoringExtension.BuffRemoveFieldIds).ToArray();
@@ -202,10 +199,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 value = token;
                 return true;
             }
-            int[] existing;
-            try { existing = MobaMappedWorkbook.ParseIntegerList(text); }
-            catch (Exception error) when (error is FormatException || error is OverflowException) { return false; }
-            if (existing.Contains(id)) return false;
+            if (!TryReadReferenceIds(binding, text, out var existing, out _) || existing.Contains(id)) return false;
             value = existing.Length == 0 ? token : text + "," + token;
             return true;
         }
@@ -265,9 +259,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 EditorGUILayout.LabelField(selected.Label, EditorStyles.wordWrappedLabel);
                 if (_binding.Scope == TriggerPlanScope.OwnerBound)
                     EditorGUILayout.LabelField(DescribeEventPayload(_events, selected.Rule), EditorStyles.wordWrappedMiniLabel);
-                else if (_binding.Stage != BuffStage.None && selected.Rule.EventId != 0)
+                else if (selected.Rule.EventId != 0)
                 {
-                    var (message, severity) = DescribeBuffStageReference(_binding, selected.Rule.TriggerId, selected.Rule, false);
+                    var (message, severity) = DescribeReference(_binding, selected.Rule.TriggerId, selected.Rule, false);
                     EditorGUILayout.HelpBox(message, severity);
                 }
             }

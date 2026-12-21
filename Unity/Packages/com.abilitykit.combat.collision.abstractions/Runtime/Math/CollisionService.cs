@@ -26,8 +26,14 @@ namespace AbilityKit.Combat.Collision
             _world = CollisionWorldFactory.Create(options);
         }
 
+        /// <summary>
+        /// 获取服务创建时选定的碰撞世界；多次读取返回同一实例。
+        /// </summary>
         public ICollisionWorld World => _world;
 
+        /// <summary>
+        /// 当前服务没有额外释放步骤；调用不会清空碰撞世界。
+        /// </summary>
         public void Dispose()
         {
         }

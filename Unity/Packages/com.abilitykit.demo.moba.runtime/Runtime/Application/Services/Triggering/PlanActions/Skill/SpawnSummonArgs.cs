@@ -12,6 +12,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         Fixed = 3,
     }
 
+    [GenerateMobaPlanActionSchema("spawn_summon", AuthoringDisplayName = "生成召唤物", AuthoringCategory = "Action/Summon", FactoryMethod = "CreateArgs", AdditionalValidation = true,
+        PresenceAfterAdditionalValidation = true,
+        AuthoringDisplayAfter = "summon_id", AuthoringDisplayFields = new[] { "duration_skill_level_parameter", "birth_attributes" })]
+    [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.MutualExclusion, new[] { "duration_ms" },
+        new[] { "duration_skill_level_parameter" }, "summon duration must select a fixed value or skill level parameter",
+        Match = MobaPlanActionPresenceMatch.OrdinalKeys)]
+    [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.Required, new[] { "summon_id" }, "summon_id")]
     public struct SpawnSummonArgs
     {
         public int SummonId;

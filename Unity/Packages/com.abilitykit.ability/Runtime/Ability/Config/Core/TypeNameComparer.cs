@@ -11,10 +11,16 @@ namespace AbilityKit.Ability.Config
     /// </summary>
     public sealed class TypeNameComparer : IEqualityComparer<Type>
     {
+        /// <summary>
+        /// 可共享的类型名称比较器实例。
+        /// </summary>
         public static readonly TypeNameComparer Instance = new TypeNameComparer();
 
         private TypeNameComparer() { }
 
+        /// <summary>
+        /// 相同引用直接相等；其余非空类型按完整名称比较，不比较程序集身份。
+        /// </summary>
         public bool Equals(Type x, Type y)
         {
             if (ReferenceEquals(x, y)) return true;
@@ -22,6 +28,9 @@ namespace AbilityKit.Ability.Config
             return x.FullName == y.FullName;
         }
 
+        /// <summary>
+        /// 取完整类型名称的哈希值；空类型引用返回零。
+        /// </summary>
         public int GetHashCode(Type obj) => obj != null ? obj.FullName.GetHashCode() : 0;
     }
 }

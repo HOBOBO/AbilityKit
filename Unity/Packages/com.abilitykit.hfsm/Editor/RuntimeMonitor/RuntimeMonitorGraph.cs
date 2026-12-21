@@ -28,7 +28,6 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
         private Toolbar _breadcrumbs;
         private ToolbarButton _activeLayerButton;
         private ToolbarButton _saveLayoutButton;
-        private ToolbarToggle _allTransitionsToggle;
         private Label _layerSummary;
         private string _dragPath;
         private RuntimeScopeLayout.EdgeKey? _dragEdge;
@@ -37,11 +36,11 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
         private bool _didDrag;
         private int _graphControl;
         private bool _showEdgeLabels;
-        private bool _showAllTransitions;
         private bool _editRoutes;
         private static readonly Color CanvasColor = new(0.125f, 0.145f, 0.17f);
         private static readonly Color ActiveColor = new(0.4f, 0.86f, 0.56f);
         private static readonly Color FocusColor = new(0.53f, 0.8f, 1f);
+        private static readonly Color TransitionColor = new(0.53f, 0.62f, 0.72f);
 
         private VisualElement CreateScopeToolbar()
         {
@@ -56,18 +55,6 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             _saveLayoutButton = new ToolbarButton(SaveLayerLayout) { text = "保存布局", tooltip = "将本层节点位置和连线折点保存到本地，不修改图资产" };
             _saveLayoutButton.SetEnabled(false);
             controls.Add(_saveLayoutButton);
-            _allTransitionsToggle = new ToolbarToggle
-            {
-                text = "全部转移", value = _showAllTransitions,
-                tooltip = "开启：看本层全部转移。关闭：看所选状态的入边、出边，或跟随活动状态看出边（含任意状态转移）。"
-            };
-            _allTransitionsToggle.RegisterValueChangedCallback(change =>
-            {
-                _showAllTransitions = change.newValue;
-                UpdateScopeHeader(false);
-                RepaintViews();
-            });
-            controls.Add(_allTransitionsToggle);
             var routes = new ToolbarToggle
             {
                 text = "调线", value = _editRoutes,
@@ -229,12 +216,8 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                 else if (view.LayoutDirty) label += " · 布局未保存";
                 else if (view.HasCustomLayout) label += " · 本地布局";
                 else if (view.HasPublishedLayout) label += " · 正式布局";
-                string mode;
-                if (_showAllTransitions) mode = "全部";
-                else if (focus != null && _statesByPath.TryGetValue(focus, out var focusedNode)) mode = $"聚焦：{focusedNode.name}";
-                else mode = string.IsNullOrEmpty(active?.path) ? "无活动状态，可点选" : "活动出边";
-                int visible = _scopeLayout.VisibleEdges(focus, _statesByPath, _showAllTransitions).Count();
-                label += $" · {mode} · {visible}/{_scopeLayout.Edges.Count} 条转移";
+                label += $" · {_scopeLayout.Edges.Count} 条转移";
+                if (focus != null && _statesByPath.TryGetValue(focus, out var focusedNode)) label += $" · 聚焦：{focusedNode.name}";
             }
             if (_layerSummary.text != label)
             {
@@ -288,10 +271,8 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
 
         private void FocusState(RuntimeScopeView view, string path)
         {
-            if (view.FocusedPath == path && !_showAllTransitions) return;
+            if (view.FocusedPath == path) return;
             view.FocusedPath = path;
-            _showAllTransitions = false;
-            _allTransitionsToggle?.SetValueWithoutNotify(false);
             UpdateScopeHeader(false);
             _graphCanvas.MarkDirtyRepaint();
         }
@@ -351,18 +332,17 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                     GUI.Label(new Rect(12, 10, size.x - 24, 25), "本层暂无状态。可通过面包屑或状态树切换。", EditorStyles.miniLabel);
                     return;
                 }
-                var visibleEdges = layout.VisibleEdges(view.FocusedPath, _statesByPath, _showAllTransitions).ToList();
-                DrawScopeEdges(layout, view, visibleEdges);
-                if (layout.Any.HasValue && visibleEdges.Any(edge => edge.SourceKind == RuntimeScopeLayout.Endpoint.Any))
+                DrawScopeEdges(layout, view);
+                if (layout.Any.HasValue)
                     DrawEndpoint(view.ToScreen(layout.Any.Value), "任意状态", view.Zoom);
-                if (layout.Exit.HasValue && visibleEdges.Any(edge => edge.TargetKind == RuntimeScopeLayout.Endpoint.Exit))
+                if (layout.Exit.HasValue)
                     DrawEndpoint(view.ToScreen(layout.Exit.Value), "退出本机", view.Zoom);
                 foreach (var path in layout.Paths)
                 {
                     var rect = view.ToScreen(view.NodeRect(layout, path));
-                    if (bounds.Overlaps(rect)) DrawScopeNode(rect, _statesByPath[path], view.Zoom, !_showAllTransitions && view.FocusedPath == path);
+                    if (bounds.Overlaps(rect)) DrawScopeNode(rect, _statesByPath[path], view.Zoom, view.FocusedPath == path);
                 }
-                if (_editRoutes) DrawRouteHandles(layout, view, visibleEdges);
+                if (_editRoutes) DrawRouteHandles(layout, view);
                 GUI.Label(new Rect(7, size.y - 21, 76, 18), $"{view.Zoom:P0}", EditorStyles.miniLabel);
                 if (map.width > 0) DrawMiniMap(map, bounds, layout, view);
             }
@@ -560,7 +540,7 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
         {
             RuntimeScopeLayout.EdgeKey? nearest = null;
             float minimum = 9f * 9f;
-            foreach (var key in layout.VisibleEdges(view.FocusedPath, _statesByPath, _showAllTransitions).Select(edge => edge.Key).Distinct())
+            foreach (var key in layout.Edges.Select(edge => edge.Key).Distinct())
             {
                 if (customOnly && !view.Bends.ContainsKey(key)) continue;
                 float distance = (ScopeCanvasGeometry.RouteHandle(layout, view, key) - point).sqrMagnitude;
@@ -571,9 +551,9 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             return nearest;
         }
 
-        private static void DrawRouteHandles(RuntimeScopeLayout layout, RuntimeScopeView view, IReadOnlyList<RuntimeScopeLayout.Edge> edges)
+        private static void DrawRouteHandles(RuntimeScopeLayout layout, RuntimeScopeView view)
         {
-            foreach (var key in edges.Select(edge => edge.Key).Distinct())
+            foreach (var key in layout.Edges.Select(edge => edge.Key).Distinct())
             {
                 var point = ScopeCanvasGeometry.RouteHandle(layout, view, key);
                 EditorGUI.DrawRect(new Rect(point - Vector2.one * 4f, Vector2.one * 8f), CanvasColor);
@@ -581,10 +561,10 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             }
         }
 
-        private void DrawScopeEdges(RuntimeScopeLayout layout, RuntimeScopeView view, IReadOnlyList<RuntimeScopeLayout.Edge> edges)
+        private void DrawScopeEdges(RuntimeScopeLayout layout, RuntimeScopeView view)
         {
             var completed = _currentSnapshot.history.LastOrDefault(record => record.machineId == _scope && !string.IsNullOrEmpty(record.transitionId));
-            foreach (var group in edges.GroupBy(edge => edge.Key))
+            foreach (var group in layout.Edges.GroupBy(edge => edge.Key))
             {
                 var key = group.Key;
                 int count = 0;
@@ -597,8 +577,9 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                     if (count++ == 0) label = (transition.forceInstantly ? "[强制] " : "") + (transition.conditionDescription ?? "");
                 }
                 bool last = key.Id.Length != 0 && key.Id == completed.transitionId;
-                Color color = last ? new Color(1f, 0.73f, 0.33f) : candidate ? ActiveColor : new Color(0.46f, 0.54f, 0.64f, 0.74f);
-                var mid = ScopeCanvasGeometry.DrawEdge(layout, view, key, color, last ? 3f : candidate ? 2f : 1.25f);
+                bool focused = key.IsIncidentTo(view.FocusedPath);
+                Color color = last ? new Color(1f, 0.73f, 0.33f) : candidate ? ActiveColor : focused ? FocusColor : TransitionColor;
+                var mid = ScopeCanvasGeometry.DrawEdge(layout, view, key, color, last ? 3f : candidate || focused ? 2f : 1.5f);
 
                 if (view.Zoom < 0.64f || (!_showEdgeLabels && count <= 1)) continue;
                 string summary = _showEdgeLabels ? (string.IsNullOrEmpty(key.Id) ? label : $"{key.Id} · {label}") + (count > 1 ? $" +{count - 1}" : string.Empty) : $"×{count}";

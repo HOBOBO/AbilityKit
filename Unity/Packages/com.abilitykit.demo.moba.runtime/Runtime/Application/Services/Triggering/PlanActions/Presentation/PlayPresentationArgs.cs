@@ -1,5 +1,3 @@
-using System;
-
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
     public enum PresentationTargetMode
@@ -18,6 +16,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         ProjectileLaunchPose = 8,
     }
 
+    /// <summary>
+    /// 播放表现动作的运行时参数；请求键不从触发器配置读取。
+    /// </summary>
+    [GenerateMobaPlanActionSchema(Systems.TriggeringConstants.Actions.PlayPresentation,
+        AuthoringDisplayName = "播放表现", AuthoringCategory = "Action/Presentation", FactoryMethod = "CreateArgs")]
     public struct PlayPresentationArgs
     {
         public int TemplateId;

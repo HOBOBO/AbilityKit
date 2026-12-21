@@ -12,6 +12,9 @@ namespace AbilityKit.Ability.Config
     {
         private readonly Dictionary<int, TEntry> _byId = new Dictionary<int, TEntry>();
 
+        /// <summary>
+        /// 当前表中不同整数键的数量。
+        /// </summary>
         public int Count => _byId.Count;
 
         /// <summary>
@@ -73,6 +76,9 @@ namespace AbilityKit.Ability.Config
             ReplaceWith(typedSource);
         }
 
+        /// <summary>
+        /// 按整数键取得运行时条目；键不存在时抛出键未找到异常。
+        /// </summary>
         public TEntry Get(int id)
         {
             return _byId.TryGetValue(id, out var entry) 
@@ -80,11 +86,17 @@ namespace AbilityKit.Ability.Config
                 : throw new KeyNotFoundException($"Config not found: type={typeof(TEntry).Name} id={id}");
         }
 
+        /// <summary>
+        /// 尝试按整数键取得运行时条目；不存在时返回假，输出空引用。
+        /// </summary>
         public bool TryGet(int id, out TEntry entry)
         {
             return _byId.TryGetValue(id, out entry);
         }
 
+        /// <summary>
+        /// 返回当前字典值的实时枚举，不保证排序；不是独立快照。
+        /// </summary>
         public IEnumerable<TEntry> All()
         {
             return _byId.Values;
@@ -98,7 +110,9 @@ namespace AbilityKit.Ability.Config
             var property = type.GetProperty("Id");
             if (property != null && property.PropertyType == typeof(int)) return (int)property.GetValue(dto);
 
-            // 回退：尝试读取 Code 字段（例如 Luban DRCharacters 等 DR* 类型会使用该字段）。
+            /*
+             * 找不到整数标识时，兼容以整数编码为键的数据类型。
+             */
             field = type.GetField("Code");
             if (field != null && field.FieldType == typeof(int)) return (int)field.GetValue(dto);
             property = type.GetProperty("Code");
@@ -109,12 +123,12 @@ namespace AbilityKit.Ability.Config
     }
 
     /// <summary>
-    /// Reflection-free builders used by generated config table manifests.
+    /// 为生成的配置表清单提供无反射的建表及键收集入口。
     /// </summary>
     public static class ConfigTableFactory
     {
         /// <summary>
-        /// Builds a strongly typed DTO table without reflection.
+        /// 使用给定的强类型键选择器构建 DTO 表，不反射读取主键。
         /// </summary>
         public static object CreateDtoTable<TDto>(Array dtos, Func<TDto, int> keySelector)
             where TDto : class
@@ -132,7 +146,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// Builds a strongly typed runtime entry table without reflection.
+        /// 用给定的键选择器和转换函数构建运行时表，不反射读取主键或构造条目。
         /// </summary>
         public static object CreateEntryTable<TDto, TEntry>(
             Array dtos,
@@ -157,7 +171,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// Collects DTO keys without reflection.
+        /// 用给定的键选择器收集输入 DTO 的整数键，不比较旧表内容。
         /// </summary>
         public static void CollectChangedIds<TDto>(
             Array dtos,

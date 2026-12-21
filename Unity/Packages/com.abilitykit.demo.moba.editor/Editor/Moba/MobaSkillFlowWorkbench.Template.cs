@@ -15,7 +15,6 @@ using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Game.Battle.Moba.Config;
 using AbilityKit.Scenario;
-using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using Sirenix.OdinInspector;
 using Sirenix.OdinInspector.Editor;
@@ -292,15 +291,13 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         internal static RuleChoice[] ReadPublishedRules()
         {
-            var plans = MobaExplainWorkbenchTools.ReadPublishedTriggerPlans();
             var content = new MobaExplainPublishedContent();
             content.Refresh();
             var sources = MobaSkillFlowWorkbench.ReadStageTriggerSources();
             var actionNames = new PlanActionModuleRegistry().Descriptors.ToDictionary(
                 descriptor => TriggeringConstants.GetActionId(descriptor.ActionName).Value, descriptor => descriptor.ActionName);
             var publishedAggregate = MobaExplainPublishedContent.PublishedPath(MobaExplainPublishedContent.Triggers);
-            var shoot = TriggeringConstants.ShootProjectileId.Value;
-            return plans.Records.Where(record => record.TriggerId > 0).Select(record =>
+            return content.TriggerPlans.Where(record => record.TriggerId > 0).Select(record =>
             {
                 var id = record.TriggerId;
                 sources.TryGetValue(id, out var source);
@@ -308,39 +305,23 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 var row = content.Find(MobaExplainPublishedContent.Triggers, id);
                 var name = row?.Value<string>("Name") ?? row?.Value<string>("name");
                 if (string.IsNullOrWhiteSpace(name) && overlay == null) name = source.Name;
-                var actions = ActionIds(record).Distinct().OrderByDescending(action => action == shoot).ToArray();
-                var labels = actions.Select(action => action == shoot ? "发射投射物 (shoot_projectile)"
-                    : actionNames.TryGetValue(action, out var actionName) ? actionName : $"动作 #{action}").ToArray();
-                return new RuleChoice(id, name, labels, actions.Contains(shoot), overlay == null && source.Path != null,
+                return DescribeRule(record, name, actionNames, overlay == null && source.Path != null,
                     overlay ?? publishedAggregate);
             }).OrderByDescending(rule => rule.HasShot).ThenBy(rule => rule.Id).ToArray();
         }
 
-        internal static IEnumerable<int> ActionIds(TriggerPlanJsonDatabase.Record record) => record.ExecutionRoot == null
-            ? record.Plan.Actions?.Select(action => action.Id.Value) ?? Enumerable.Empty<int>()
-            : ActionIds(record.ExecutionRoot);
-
-        private static IEnumerable<int> ActionIds(ITriggerPlanExecutable node)
+        /// <summary>
+        /// 汇总生效计划中的可能动作，不判断分支是否实际执行。
+        /// </summary>
+        internal static RuleChoice DescribeRule(TriggerPlanJsonDatabase.Record record, string name,
+            IReadOnlyDictionary<int, string> actionNames, bool canEdit, string publishedPath)
         {
-            if (node is ActionCallTriggerPlanExecutable action)
-            {
-                yield return action.Action.Id.Value;
-                yield break;
-            }
-            IEnumerable<ITriggerPlanExecutable> children = node switch
-            {
-                CompositeTriggerPlanExecutableBase composite => composite.Children,
-                IfTriggerPlanExecutable branch => new[] { branch.ThenBranch, branch.ElseBranch },
-                ForEachTriggerPlanExecutable each => new[] { each.Child },
-                RepeatTriggerPlanExecutable repeat => new[] { repeat.Child },
-                UntilTriggerPlanExecutable until => new[] { until.Child },
-                InvertTriggerPlanExecutable invert => new[] { invert.Child },
-                ScheduledTriggerPlanExecutable schedule => new[] { schedule.Child },
-                MetadataTriggerPlanExecutable metadata => new[] { metadata.Child },
-                _ => Array.Empty<ITriggerPlanExecutable>()
-            };
-            foreach (var child in children)
-                foreach (var id in ActionIds(child)) yield return id;
+            var shoot = TriggeringConstants.ShootProjectileId.Value;
+            var actions = MobaEffectiveTriggerActions.Enumerate(record, $"trigger[{record.TriggerId}]")
+                .Select(leaf => leaf.Action.Id.Value).Distinct().OrderByDescending(action => action == shoot).ToArray();
+            var labels = actions.Select(action => action == shoot ? "发射投射物 (shoot_projectile)"
+                : actionNames.TryGetValue(action, out var actionName) ? actionName : $"动作 #{action}").ToArray();
+            return new RuleChoice(record.TriggerId, name, labels, actions.Contains(shoot), canEdit, publishedPath);
         }
 
         internal static SkillTimelinePhaseDef BuildPhase(int triggerId, int duration, int release)

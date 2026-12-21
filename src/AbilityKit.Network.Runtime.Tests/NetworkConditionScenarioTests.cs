@@ -168,6 +168,32 @@ public sealed class NetworkConditionScenarioTests
         Assert.Equal(128, phase.Profile.BandwidthKbps);
     }
 
+    [Fact]
+    public void Dispatch_time_tracks_the_driving_tick_without_overwriting_a_reused_decision_slot()
+    {
+        long now = 100;
+        var middleware = new NetworkConditioningMiddleware(new NetworkConditionProfile(10, 0, 0, 0, 0),
+            () => now, decisionCapacity: 2);
+        Send(middleware, false, 7, 1, (_, _) => { });
+        Send(middleware, true, 7, 1, (_, _) => { });
+        now = 109;
+        Send(middleware, false, 7, 1, (_, _) => { });
+        var before = middleware.SnapshotDecisions();
+        middleware.Advance(115);
+        var after = middleware.SnapshotDecisions();
+        Assert.All(before, entry => Assert.Null(entry.DispatchedAtMs));
+        Assert.True(after[0].Inbound);
+        Assert.Equal(110L, after[0].DeliverAtMs);
+        Assert.Equal(115L, after[0].DispatchedAtMs);
+        Assert.Null(after[1].DispatchedAtMs);
+        middleware.Advance(123);
+        Assert.Equal(123L, middleware.SnapshotDecisions()[1].DispatchedAtMs);
+        var direct = new NetworkConditioningMiddleware(NetworkConditionProfile.Ideal, () => now,
+            decisionCapacity: 1, preserveOrder: true);
+        Send(direct, false, 7, 2, (_, _) => { });
+        Assert.Equal(now, Assert.Single(direct.SnapshotDecisions()).DispatchedAtMs);
+    }
+
     private static void Send(NetworkConditioningMiddleware middleware, bool inbound, uint opCode, uint seq,
         Action<NetworkPacketHeader, ArraySegment<byte>> next)
     {

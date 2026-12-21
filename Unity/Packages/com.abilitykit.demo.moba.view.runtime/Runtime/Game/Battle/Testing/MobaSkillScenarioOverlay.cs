@@ -86,7 +86,9 @@ namespace AbilityKit.Game.Battle.Testing
                         return template.ActiveSkills.ToArray();
                     }).ToArray();
                     database.LoadFromGroups(groups.Select(group => (IConfigGroup)new ConfigGroup(group.Name, group.Loader,
-                        new RecipeDeserializer(group.Deserializer, (rows, type) => ConfigureRows(rows, type, players, activeSkills)), group.Tables.ToArray())).ToArray());
+                        new RecipeDeserializer(group.Deserializer, (rows, type) => ConfigureRows(rows, type, players, activeSkills),
+                            descriptions != null && ReferenceEquals(group, templateGroup) ? templates : null,
+                            templateBytes, templateText), group.Tables.ToArray())).ToArray());
                 }
             });
             builder.Register<TriggerPlanJsonDatabase>(WorldLifetime.Scoped, services =>
@@ -198,10 +200,41 @@ namespace AbilityKit.Game.Battle.Testing
         {
             private readonly IConfigGroupDeserializer _original;
             private readonly Func<Array, Type, Array> _configure;
-            internal RecipeDeserializer(IConfigGroupDeserializer original, Func<Array, Type, Array> configure)
-            { _original = original; _configure = configure; }
-            public Array DeserializeFromText(string text, Type type) => _configure(_original.DeserializeFromText(text, type), type);
-            public Array DeserializeFromBytes(byte[] bytes, Type type) => _configure(_original.DeserializeFromBytes(bytes, type), type);
+            private BattleAttributeTemplateDTO[] _prepared;
+            private readonly byte[] _bytes;
+            private readonly string _text;
+
+            internal RecipeDeserializer(IConfigGroupDeserializer original, Func<Array, Type, Array> configure,
+                BattleAttributeTemplateDTO[] prepared, byte[] bytes, string text)
+            {
+                _original = original;
+                _configure = configure;
+                _prepared = prepared;
+                _bytes = prepared == null ? null : bytes;
+                _text = prepared == null || bytes != null ? null : text;
+            }
+
+            private Array TakePrepared(Type type, byte[] bytes, string text)
+            {
+                if (_prepared == null || type != typeof(BattleAttributeTemplateDTO)) return null;
+                var rows = _prepared;
+                _prepared = null;
+                var matches = bytes != null ? _bytes != null && bytes.AsSpan().SequenceEqual(_bytes) :
+                    _bytes == null && text != null && string.Equals(text, _text, StringComparison.Ordinal);
+                return matches ? rows : null;
+            }
+
+            /// <summary>
+            /// 同次加载、相同文本的属性表只交付一次，其他请求沿用原解码器。
+            /// </summary>
+            public Array DeserializeFromText(string text, Type type) =>
+                _configure(TakePrepared(type, null, text) ?? _original.DeserializeFromText(text, type), type);
+
+            /// <summary>
+            /// 核对完整源字节后移交当前世界的属性表，不跨世界保存可变行。
+            /// </summary>
+            public Array DeserializeFromBytes(byte[] bytes, Type type) =>
+                _configure(TakePrepared(type, bytes, null) ?? _original.DeserializeFromBytes(bytes, type), type);
             public bool CanHandle(Type type) => _original.CanHandle(type);
         }
 

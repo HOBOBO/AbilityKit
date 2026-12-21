@@ -39,6 +39,8 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             try
             {
                 Log.Info("[PlanTriggeringStage] starting...");
+                services.TryResolve<MobaWorldInstallTimings>(out var timings);
+                var start = timings?.Capture() ?? default;
                 var db = services.Resolve<TriggerPlanJsonDatabase>();
                 if (db == null)
                 {
@@ -50,15 +52,19 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                     throw new InvalidOperationException("PlanTriggeringStage requires MobaEffectExecutionService.");
                 }
 
+                start = timings?.Record("plan", "resolve", start) ?? default;
                 Log.Info("[PlanTriggeringStage] initializing plan actions...");
                 effects.InitializePlanActions();
+                start = timings?.Record("plan", "actions", start) ?? default;
 
-                RunRuntimeValidation(services);
+                RunRuntimeValidation(services, timings);
+                start = timings?.Record("plan", "validation", start) ?? default;
 
                 if (services.TryResolve<TriggerRunner<IWorldResolver>>(out var runner) && runner != null)
                 {
                     RegisterGlobalPlans(services, db, runner);
                 }
+                timings?.Record("plan", "global", start);
 
                 Log.Info($"[PlanTriggeringStage] PlanTriggering initialized. records={db.Records?.Count ?? 0}");
             }
@@ -69,7 +75,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             }
         }
 
-        private static void RunRuntimeValidation(IWorldResolver services)
+        private static void RunRuntimeValidation(IWorldResolver services, MobaWorldInstallTimings timings)
         {
             if (services == null)
             {
@@ -98,7 +104,9 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                 services,
                 nameof(PlanTriggeringStage),
                 MobaRuntimeValidationInvocation.Bootstrap);
-            var report = runner.ValidateAll(in context);
+            var report = timings != null && runner is MobaRuntimeValidationService measured
+                ? measured.ValidateAll(in context, timings)
+                : runner.ValidateAll(in context);
 
             if (report != null && report.ShouldBlockStartup)
             {

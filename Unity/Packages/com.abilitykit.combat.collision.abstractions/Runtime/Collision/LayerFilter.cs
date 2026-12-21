@@ -3,17 +3,11 @@ using System;
 namespace AbilityKit.Combat.Collision
 {
     /// <summary>
-    /// 碰撞层过滤器
-    ///
-    /// 支持双向层过滤：
-    /// - IncludeMask: 要检测的层（位掩码）
-    /// - ExcludeMask: 要排除的层（位掩码）
-    ///
-    /// 层关系判断逻辑：
-    /// 1. 如果目标的层在 ExcludeMask 中，排除
-    /// 2. 如果 IncludeMask 非零且目标的层不在 IncludeMask 中，排除
-    /// 3. 否则，包含
+    /// 按目标层掩码和碰撞体句柄筛选单次查询的候选，不读写碰撞层关系矩阵。
     /// </summary>
+    /// <remarks>
+    /// 排除掩码优先。掩码为三十二位，层三十二至六十三与层零至三十一共用相应位，不能独立筛选。
+    /// </remarks>
     public readonly struct LayerFilter : IEquatable<LayerFilter>
     {
         /// <summary>
@@ -27,10 +21,13 @@ namespace AbilityKit.Combat.Collision
         public readonly int ExcludeMask;
 
         /// <summary>
-        /// 要排除的碰撞体 ID 列表（用于忽略特定实体）
+        /// 要忽略的碰撞体句柄数组；为空引用时不排除任何句柄。过滤器不会复制数组。
         /// </summary>
         public readonly int[] IgnoredColliders;
 
+        /// <summary>
+        /// 用包含掩码创建过滤器；零掩码不限制层，不另设排除条件。
+        /// </summary>
         public LayerFilter(int includeMask)
         {
             IncludeMask = includeMask;
@@ -38,6 +35,9 @@ namespace AbilityKit.Combat.Collision
             IgnoredColliders = null;
         }
 
+        /// <summary>
+        /// 用包含掩码和忽略数组创建过滤器；保留数组引用，不复制元素。
+        /// </summary>
         public LayerFilter(int includeMask, int[] ignoredColliders)
         {
             IncludeMask = includeMask;
@@ -64,11 +64,9 @@ namespace AbilityKit.Combat.Collision
 
             var bit = 1 << layer;
 
-            // 1. 检查排除
             if ((ExcludeMask & bit) != 0)
                 return false;
 
-            // 2. 检查包含（如果 IncludeMask 非零）
             if (IncludeMask != 0 && (IncludeMask & bit) == 0)
                 return false;
 
@@ -76,14 +74,13 @@ namespace AbilityKit.Combat.Collision
         }
 
         /// <summary>
-        /// 检查两个层之间是否应该检测碰撞（用于层关系矩阵）
+        /// 判断两个层是否都通过此过滤器，不读取层对的响应配置。
         /// </summary>
         /// <param name="layerA">层 A</param>
         /// <param name="layerB">层 B</param>
         /// <returns>是否应该检测碰撞</returns>
         public bool ShouldDetectWith(int layerA, int layerB)
         {
-            // 两层都必须被包含
             return IsLayerIncluded(layerA) && IsLayerIncluded(layerB);
         }
 
@@ -128,6 +125,9 @@ namespace AbilityKit.Combat.Collision
         /// </summary>
         public static LayerFilter None => new LayerFilter(0, ~0, null);
 
+        /// <summary>
+        /// 比较包含与排除掩码以及忽略数组引用，不逐项比较数组内容。
+        /// </summary>
         public bool Equals(LayerFilter other)
         {
             return IncludeMask == other.IncludeMask &&
@@ -135,8 +135,14 @@ namespace AbilityKit.Combat.Collision
                    IgnoredColliders == other.IgnoredColliders;
         }
 
+        /// <summary>
+        /// 判断对象是否为具有相同掩码及同一忽略数组引用的过滤器。
+        /// </summary>
         public override bool Equals(object obj) => obj is LayerFilter other && Equals(other);
 
+        /// <summary>
+        /// 根据两个掩码和忽略数组引用计算哈希值。
+        /// </summary>
         public override int GetHashCode()
         {
             return HashCode.Combine(IncludeMask, ExcludeMask, IgnoredColliders);

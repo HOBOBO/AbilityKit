@@ -95,13 +95,13 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 .OrderBy(clip => clip.StartTime).ToArray();
             if (clips.Length == 0) menu.AddDisabledItem(new GUIContent("没有启用的逻辑打点"));
             if (!clips.Any(clip => clip is RequestCastAction || clip is ExecuteEffect effect &&
-                MobaSkillFlowTimelineBinding.ContainsHfsmRequest(_content.Find(Triggers, effect.effectId))))
+                MobaSkillFlowTimelineBinding.ContainsHfsmRequest(effect.effectId, _content)))
                 menu.AddDisabledItem(new GUIContent("此时间轴没有显式 HFSM 请求"));
             foreach (var clip in clips)
             {
                 var atMs = (int)Math.Round((double)clip.StartTime * 1000, MidpointRounding.AwayFromZero);
                 var title = clip is ExecuteEffect effect
-                    ? MobaSkillFlowTimelineBinding.DescribeEffectPoint(effect.effectId, atMs, _content.Find(Triggers, effect.effectId))
+                    ? MobaSkillFlowTimelineBinding.DescribeEffectPoint(effect.effectId, atMs, _content)
                     : $"{atMs} ms · HFSM 请求施法动作";
                 menu.AddItem(new GUIContent(title.Replace('/', '／')), ReferenceEquals(ActionEditorApp.FistSelect, clip), () =>
                 {
@@ -449,7 +449,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void AddTrackInspection(VisualElement card, MobaSkillFlowStructure stage, MobaSkillFlowCompositePreview preview,
             SkillTimelinePhaseDTO configured, SkillAssetDto presentation, string source, string presentationJson, bool compact)
         {
-            var snapshot = MobaSkillFlowCompositePreview.Build(configured, triggerId => _content.Find(Triggers, triggerId), presentation);
+            var snapshot = MobaSkillFlowCompositePreview.Build(configured, _content, presentation);
             preview.Configure(snapshot, compact ? 0 : FindPreviewModel(_content, _skillId), _skillId,
                 compact ? null : presentationJson, !compact && IsSkillCastPreviewSource(_skillId, source));
             var inspect = Panel(inset: true);
@@ -824,11 +824,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private void DrawTimelinePoints(VisualElement card, SkillTimelinePhaseDTO configured,
             MobaSkillFlowStructure stage = null, string source = null, bool full = false)
         {
-            var points = (configured.Events ?? Array.Empty<SkillTimelineEventDTO>()).Where(point => point != null)
-                .OrderBy(point => point.AtMs).ToArray();
+            var points = MobaSkillFlowTimelineBinding.ReadPoints(configured).ToArray();
             card.Add(Heading($"{configured.DurationMs} ms · {points.Length} 个逻辑打点", 13));
             card.Add(LabelText("以下是时间轴内的配置时间，不是战斗回放帧。"));
-            if (stage != null && FindTimelineHfsmRequests(configured, _content).Length == 0)
+            if (stage != null && MobaSkillFlowTimelineBinding.ReadHfsmRequests(configured, _content).Length == 0)
                 card.Add(LabelText("阶段内没有显式 HFSM 请求打点；预览中的施法动作是参考姿态，不代表状态切换时机。"));
             if (points.Length == 0) return;
             if (configured.DurationMs > 0)
@@ -854,16 +853,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
             VisualElement PointLabel(SkillTimelineEventDTO point)
             {
-                var trigger = _content.Find(Triggers, point.EffectId);
-                var label = LabelText(point.RequestCastAction ? $"{point.AtMs} ms · HFSM 请求施法动作"
-                    : MobaSkillFlowTimelineBinding.DescribeEffectPoint(point.EffectId, point.AtMs, trigger));
+                var label = LabelText(MobaSkillFlowTimelineBinding.DescribePoint(point, _content));
                 label.tooltip = point.EventTag;
                 if (stage == null) return label;
                 var row = Row();
                 row.style.flexWrap = Wrap.Wrap;
                 label.style.flexGrow = 1;
                 row.Add(label);
-                row.Add(new Button(() => Run(() => OpenBoundTimeline(stage, source, full, point.EffectId, point.AtMs, point.RequestCastAction)))
+                row.Add(new Button(() => Run(() => OpenBoundTimeline(stage, source, full,
+                    MobaSkillFlowTimelineBinding.EffectTriggerId(point), point.AtMs, point.RequestCastAction)))
                     { text = "调整时机", tooltip = "在 ActionEditor 中定位此打点。" });
                 return row;
             }
@@ -891,16 +889,10 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
         }
 
-        internal static SkillTimelineEventDTO[] FindTimelineHfsmRequests(SkillTimelinePhaseDTO timeline, MobaExplainPublishedContent content) =>
-            (timeline?.Events ?? Array.Empty<SkillTimelineEventDTO>())
-            .Where(point => point != null && (point.RequestCastAction || point.EffectId > 0 &&
-                MobaSkillFlowTimelineBinding.ContainsHfsmRequest(content.Find(Triggers, point.EffectId))))
-            .OrderBy(point => point.AtMs).ToArray();
-
         private void DrawTimelineHfsmRequests(SkillTimelinePhaseDTO timeline, string source)
         {
             if (timeline == null) return;
-            var requests = FindTimelineHfsmRequests(timeline, _content);
+            var requests = MobaSkillFlowTimelineBinding.ReadHfsmRequests(timeline, _content);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 GUILayout.Label("HFSM 动作 · 请求与实演", EditorStyles.boldLabel);
@@ -914,8 +906,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     {
                         GUILayout.Label(point.RequestCastAction ? $"{point.AtMs} ms · HFSM 请求施法动作" :
                             $"{point.AtMs} ms · HFSM 请求 · Trigger #{point.EffectId}", EditorStyles.wordWrappedMiniLabel);
-                        if (GUILayout.Button("编辑规则", EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
-                            MobaExplainWorkbenchTools.EditTrigger(point.EffectId);
+                        var triggerId = MobaSkillFlowTimelineBinding.EffectTriggerId(point);
+                        if (triggerId > 0 && GUILayout.Button("编辑规则", EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                            MobaExplainWorkbenchTools.EditTrigger(triggerId);
                     }
                 }
                 if (Skill != null && GUILayout.Button(new GUIContent("实演 HFSM 动作（已发布）",

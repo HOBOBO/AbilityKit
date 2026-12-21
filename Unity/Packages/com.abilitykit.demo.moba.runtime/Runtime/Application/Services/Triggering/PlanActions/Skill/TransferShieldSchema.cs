@@ -1,29 +1,21 @@
-using System;
-using System.Collections.Generic;
-using AbilityKit.Ability.World.DI;
-using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Components;
-using AbilityKit.Demo.Moba.Config.Core;
-using AbilityKit.Demo.Moba.Systems;
-using AbilityKit.Triggering.Runtime;
-using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    public sealed class TransferShieldSchema : MobaPlanActionSchemaBase<TransferShieldArgs>
+    /// <summary>
+    /// 将生成的单精度转移比例转换为模拟用定点数。
+    /// </summary>
+    public sealed partial class TransferShieldSchema
     {
-        public static readonly TransferShieldSchema Instance = new TransferShieldSchema();
-        protected override string ActionName => TriggeringConstants.Actions.TransferShield;
-        public override TransferShieldArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
+        private static TransferShieldArgs CreateArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "instance_id", "instanceid", "shield_instance", RequirePresenceOnly = true)] int instanceId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "source_actor_id", "source", "from_actor")] int sourceActorId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)ShieldTransferPolicy.MoveRemaining, false,
+                "transfer_policy", "policy", ValidateEnum = false)] ShieldTransferPolicy policy,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1, false, "transfer_ratio", "ratio")] float ratio,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target", UseTargetParseContext = false)] in MobaActionTargetRequest targetRequest)
         {
-            var instanceId = ReadInt(namedArgs, ctx, 0, "instance_id", "instanceid", "shield_instance");
-            var source = ReadInt(namedArgs, ctx, 0, "source_actor_id", "source", "from_actor");
-            var policy = ReadEnum(namedArgs, ctx, ShieldTransferPolicy.MoveRemaining, "transfer_policy", "policy");
-            var ratio = ReadFloat(namedArgs, ctx, 1f, "transfer_ratio", "ratio");
-            var target = MobaActionTargetSchemaReader.Read(namedArgs, ctx);
-            return new TransferShieldArgs(instanceId, source, policy, MobaResourceFixedConvert.ToFixed(ratio), in target);
+            return new TransferShieldArgs(instanceId, sourceActorId, policy, MobaResourceFixedConvert.ToFixed(ratio), in targetRequest);
         }
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-            => RequireAny(args, "instance_id", out error, "instance_id", "instanceid", "shield_instance");
     }
 }

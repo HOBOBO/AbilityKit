@@ -13,11 +13,17 @@ namespace AbilityKit.Ability.Share.Effect.Components
     {
         private readonly AttributeEffect _effect;
 
+        /// <summary>
+        /// 绑定待应用的属性效果；参数为空时应用回调不执行操作。
+        /// </summary>
         public AttributeEffectComponent(AttributeEffect effect)
         {
             _effect = effect;
         }
 
+        /// <summary>
+        /// 将属性效果交给目标属性上下文，并在实例状态中记录非零的属性修饰来源标识。
+        /// </summary>
         public void OnApply(in EffectExecutionContext context, EffectInstance instance)
         {
             if (_effect == null) return;
@@ -33,10 +39,16 @@ namespace AbilityKit.Ability.Share.Effect.Components
             }
         }
 
+        /// <summary>
+        /// 不在周期回调中重新应用属性效果。
+        /// </summary>
         public void OnTick(in EffectExecutionContext context, EffectInstance instance)
         {
         }
 
+        /// <summary>
+        /// 按此实例记录的来源标识移除目标的属性修饰，并清除记录；不会撤销已提交的即时属性变更。
+        /// </summary>
         public void OnRemove(in EffectExecutionContext context, EffectInstance instance)
         {
             if (instance == null) throw new ArgumentNullException(nameof(instance));

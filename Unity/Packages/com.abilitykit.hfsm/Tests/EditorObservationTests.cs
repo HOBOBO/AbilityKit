@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AbilityKit.HFSM.Editor;
@@ -103,32 +104,32 @@ namespace AbilityKit.Tests
         }
 
         [Test]
-        public void FollowModeTracksActiveOutgoingAndGlobalTransitionsOnlyInThisLayer()
+        public void ScopeKeepsAllLocalTransitionsWhenActiveStateMovesToAnotherLayer()
         {
             var snapshot = FocusSnapshot();
-            var layout = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
-            var idlePosition = layout.Nodes["action/idle"];
-            var states = snapshot.states.ToDictionary(state => state.path);
+            var before = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
+            snapshot.states[0] = State("action/idle", "action");
+            var after = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
 
-            Assert.That(layout.VisibleEdges(null, states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 3, 4 }));
-            Assert.That(layout.VisibleEdges("other/idle", states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 3, 4 }));
-            states["action/idle"] = State("action/idle", "action");
-            Assert.That(layout.VisibleEdges(null, states, false), Is.Empty, "Only the other layer is active.");
-            states["action/aim"] = State("action/aim", "action", active: true);
-            Assert.That(layout.VisibleEdges(null, states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 1, 2, 3 }));
-            Assert.That(layout.Nodes["action/idle"], Is.EqualTo(idlePosition));
+            Assert.That(before.Edges.Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
+            Assert.That(after.Edges.Select(edge => edge.Key), Is.EqualTo(before.Edges.Select(edge => edge.Key)));
+            Assert.That(after.Any.HasValue && after.Exit.HasValue, Is.True);
+            Assert.That(after.Nodes["action/idle"], Is.EqualTo(before.Nodes["action/idle"]));
         }
 
         [Test]
-        public void SelectedStateShowsBothDirectionsAndAllModeRestoresTheLayer()
+        public void FocusHighlightsIncomingAndOutgoingTransitionsWithoutChangingTheLayer()
         {
             var snapshot = FocusSnapshot();
             var layout = RuntimeMonitor.RuntimeScopeLayout.Build(snapshot, "action", GraphLayoutMode.Hierarchy);
-            var states = snapshot.states.ToDictionary(state => state.path);
 
-            Assert.That(layout.VisibleEdges("action/aim", states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 2, 3 }));
-            Assert.That(layout.VisibleEdges("action/idle", states, false).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 4 }));
-            Assert.That(layout.VisibleEdges("action/aim", states, true).Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
+            Assert.That(Highlighted("action/aim"), Is.EqualTo(new[] { 0, 1, 2, 3 }));
+            Assert.That(Highlighted("action/idle"), Is.EqualTo(new[] { 0, 1, 4 }));
+            Assert.That(Highlighted(null), Is.Empty);
+            Assert.That(Highlighted("other/idle"), Is.Empty);
+            Assert.That(layout.Edges.Select(edge => edge.Index), Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
+
+            IEnumerable<int> Highlighted(string path) => layout.Edges.Where(edge => edge.Key.IsIncidentTo(path)).Select(edge => edge.Index);
         }
 
         [Test]

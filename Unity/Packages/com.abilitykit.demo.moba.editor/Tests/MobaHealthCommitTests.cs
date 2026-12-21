@@ -209,11 +209,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
         public void BattlePayloadAccessor_ReadsCalculationAndBoxedHealthResultFields()
         {
             var registry = new PayloadAccessorRegistry();
-            var accessor = new MobaBattlePayloadAccessor();
-            registry.RegisterIntAccessor<AttackCalcInfo>(accessor, MobaBattlePayloadAccessor.SupportsAttackCalcInfoField);
-            registry.RegisterDoubleAccessor<AttackCalcInfo>(accessor, MobaBattlePayloadAccessor.SupportsAttackCalcInfoField);
-            registry.RegisterIntAccessor<MobaHealthChangeResult>(accessor, MobaBattlePayloadAccessor.SupportsHealthChangeResultField);
-            registry.RegisterDoubleAccessor<MobaHealthChangeResult>(accessor, MobaBattlePayloadAccessor.SupportsHealthChangeResultField);
+            MobaGeneratedPayloadAccessorManifest.Register(registry);
 
             var calculation = new AttackCalcInfo(new AttackInfo());
             calculation.RawDamage.BaseValue = 80f;

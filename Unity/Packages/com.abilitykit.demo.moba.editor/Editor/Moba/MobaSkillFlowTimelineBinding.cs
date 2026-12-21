@@ -46,23 +46,38 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             return IsSourcePath(source) ? source : null;
         }
 
-        internal static bool ContainsHfsmRequest(JObject rule)
+        internal static bool ContainsHfsmRequest(int effectId, MobaExplainPublishedContent content)
         {
-            var name = TriggeringConstants.Actions.SetHfsmParameter;
-            var actionId = TriggeringConstants.GetActionId(name).Value;
-            var actions = (rule?["Actions"] ?? rule?["actions"]) as JArray;
-            return actions != null && actions.OfType<JObject>().Any(action =>
-                (action["ActionId"] is { Type: JTokenType.Integer } id && id.Value<long>() == actionId) ||
-                (action["type"] is { Type: JTokenType.String } type && type.Value<string>() == name));
+            var actionId = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter).Value;
+            return effectId > 0 && content.TryGetTriggerPlan(effectId, out var record) &&
+                MobaEffectiveTriggerActions.Enumerate(record, $"trigger[{effectId}]").Any(leaf => leaf.Action.Id.Value == actionId);
         }
 
-        internal static string DescribeEffectPoint(int effectId, int atMs, JObject rule)
+        internal static string DescribeEffectPoint(int effectId, int atMs, MobaExplainPublishedContent content)
         {
+            var rule = effectId > 0 ? content.Find(MobaExplainPublishedContent.Triggers, effectId) : null;
             var name = rule?.Value<string>("Name") ?? rule?.Value<string>("name");
-            var kind = ContainsHfsmRequest(rule) ? "HFSM 请求" : "执行效果";
+            var kind = ContainsHfsmRequest(effectId, content) ? "HFSM 请求" : "执行效果";
             var subject = string.IsNullOrWhiteSpace(name) ? string.Empty : $" · {name}";
             return $"{atMs} ms · {kind} #{effectId}{subject}";
         }
+
+        internal static IEnumerable<SkillTimelineEventDTO> ReadPoints(SkillTimelinePhaseDTO timeline) =>
+            MobaSkillFlowTriggerReferences.ReadTimeline(timeline)
+                .Select(field => field.TimelineEvent).OrderBy(point => point.AtMs);
+
+        internal static int EffectTriggerId(SkillTimelineEventDTO point) =>
+            point.RequestCastAction || point.EffectId <= 0 ? 0 : point.EffectId;
+
+        internal static string DescribePoint(SkillTimelineEventDTO point, MobaExplainPublishedContent content)
+        {
+            if (point.RequestCastAction) return $"{point.AtMs} ms · HFSM 请求施法动作";
+            return DescribeEffectPoint(point.EffectId, point.AtMs, content);
+        }
+
+        internal static SkillTimelineEventDTO[] ReadHfsmRequests(SkillTimelinePhaseDTO timeline, MobaExplainPublishedContent content) =>
+            ReadPoints(timeline).Where(point => point.RequestCastAction ||
+                EffectTriggerId(point) > 0 && ContainsHfsmRequest(point.EffectId, content)).ToArray();
 
         internal static bool TryGetSkillSourceId(string path, out int skillId)
         {
@@ -431,7 +446,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var path = AssetDatabase.GetAssetPath(App.TextAsset);
             if (!MobaSkillFlowTimelineBinding.IsSourcePath(path) || action.effectId <= 0) return;
             _published.Refresh();
-            var rule = _published.Find(MobaExplainPublishedContent.Triggers, action.effectId);
             var atMs = (int)Math.Round((double)action.StartTime * 1000, MidpointRounding.AwayFromZero);
             using (new EditorGUI.DisabledScope(action.IsLocked || App.IsPlay || EditorApplication.isPlayingOrWillChangePlaymode))
             {
@@ -444,11 +458,11 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     App.Repaint();
                 }
             }
-            var isRequest = MobaSkillFlowTimelineBinding.ContainsHfsmRequest(rule);
+            var isRequest = MobaSkillFlowTimelineBinding.ContainsHfsmRequest(action.effectId, _published);
             var explanation = isRequest
-                ? "到点执行规则，请求写入 HFSM 参数；是否切换由状态机判断。"
+                ? "到点执行规则，其中包含 HFSM 参数写入动作；实际执行及切换由规则与状态机判断。"
                 : "到点调用 Trigger，不等于命中或伤害结算时刻。";
-            var timing = MobaSkillFlowTimelineBinding.DescribeEffectPoint(action.effectId, atMs, rule);
+            var timing = MobaSkillFlowTimelineBinding.DescribeEffectPoint(action.effectId, atMs, _published);
             EditorGUILayout.HelpBox($"{timing}\n{explanation}\n拖动逻辑打点或输入毫秒；拖动预览不会执行战斗逻辑。", MessageType.Info);
             using (new EditorGUILayout.HorizontalScope())
             {

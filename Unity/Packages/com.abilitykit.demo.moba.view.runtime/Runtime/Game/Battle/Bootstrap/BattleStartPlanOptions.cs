@@ -124,6 +124,10 @@ namespace AbilityKit.Game.Flow
         /// 显式订阅可选技能恢复；实际领域准入仍由同次权威截面和候选装配验证。
         /// </summary>
         public readonly bool UseStateSyncSkillRecovery;
+        /// <summary>
+        /// 在技能恢复订阅前必须协商 v4 和批输入能力。
+        /// </summary>
+        public readonly bool UseStateSyncInputBatch;
 
         public BattleStartPlanGatewayOptions(
             bool useGatewayTransport,
@@ -141,7 +145,7 @@ namespace AbilityKit.Game.Flow
             string battleId = "",
             int maxPlayers = 2,
             bool useScopedStateSyncInput = false, bool useStateSyncSkillRecovery = false,
-            BattleWireTransport battleTransport = null)
+            BattleWireTransport battleTransport = null, bool useStateSyncInputBatch = false)
         {
             if (maxPlayers <= 0) throw new System.ArgumentOutOfRangeException(nameof(maxPlayers));
             UseGatewayTransport = useGatewayTransport;
@@ -163,6 +167,9 @@ namespace AbilityKit.Game.Flow
             if (useStateSyncSkillRecovery && !useScopedStateSyncInput)
                 throw new System.ArgumentException("技能恢复需要独立状态同步输入代际。");
             UseStateSyncSkillRecovery = useStateSyncSkillRecovery;
+            if (useStateSyncInputBatch && !useStateSyncSkillRecovery)
+                throw new System.ArgumentException("状态同步批输入需要技能恢复订阅。");
+            UseStateSyncInputBatch = useStateSyncInputBatch;
         }
     }
 

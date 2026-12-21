@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using AbilityKit.Ability.Config.Authoring;
@@ -12,6 +13,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         private readonly Dictionary<string, TriggerEventDefinitionData> _exact =
             new Dictionary<string, TriggerEventDefinitionData>(StringComparer.Ordinal);
         private readonly List<TriggerEventDefinitionData> _prefixes = new List<TriggerEventDefinitionData>();
+        private Lazy<IReadOnlyList<ITriggerAuthoringPayloadOptionsProvider>> _payloadOptions;
 
         public TriggerEventDescriptorCatalog(IEnumerable<TriggerEventDefinitionData> definitions)
         {
@@ -44,11 +46,64 @@ namespace AbilityKit.Ability.Editor.Utilities
 
         public IReadOnlyList<TriggerEventDefinitionData> Definitions => _definitions;
 
+        internal IReadOnlyList<TriggerPayloadFieldData> GetReadablePayloadFields(string eventId, TriggerEventDefinitionData definition)
+        {
+            if (definition == null) return Array.Empty<TriggerPayloadFieldData>();
+            IReadOnlyList<TriggerPayloadFieldData> declared = definition.PayloadFields ?? new List<TriggerPayloadFieldData>();
+            List<TriggerPayloadFieldData> fields = null;
+            if (_payloadOptions != null)
+                foreach (var provider in _payloadOptions.Value)
+                {
+                    var configured = provider.GetConfiguredEventFields(eventId, definition);
+                    if (configured == null || configured.Count == 0) continue;
+                    fields ??= new List<TriggerPayloadFieldData>(declared);
+                    foreach (var field in configured)
+                        if (field != null && !fields.Any(existing => existing != null && existing.Path == field.Path)) fields.Add(field);
+                }
+            return fields ?? declared;
+        }
+
+        internal IEnumerable<IReadOnlyList<TriggerAuthoringPayloadFieldId>> GetFieldIdContracts(string eventId, TriggerEventDefinitionData definition)
+        {
+            if (definition == null || _payloadOptions == null) yield break;
+            foreach (var provider in _payloadOptions.Value)
+            {
+                var fields = provider.GetEventFieldIds(eventId, definition);
+                if (fields != null) yield return fields;
+            }
+        }
+
+        internal bool TryResolveForAuthoring(string eventId, out TriggerEventDefinitionData definition)
+        {
+            if (!TryResolve(eventId, out definition)) return false;
+            var fields = GetReadablePayloadFields(eventId, definition);
+            if (fields.Count == (definition.PayloadFields?.Count ?? 0)) return true;
+            definition = new TriggerEventDefinitionData
+            {
+                Id = definition.Id,
+                MatchMode = definition.MatchMode,
+                DisplayName = definition.DisplayName,
+                Category = definition.Category,
+                Description = definition.Description,
+                AllowExternal = definition.AllowExternal,
+                Deterministic = definition.Deterministic,
+                PayloadType = definition.PayloadType,
+                PayloadFields = fields.ToList()
+            };
+            return true;
+        }
+
         public bool TryResolve(string eventId, out TriggerEventDefinitionData definition)
         {
             definition = null;
             if (string.IsNullOrWhiteSpace(eventId)) return false;
             if (_exact.TryGetValue(eventId, out definition)) return true;
+            return TryResolvePrefix(eventId, out definition);
+        }
+
+        private bool TryResolvePrefix(string eventId, out TriggerEventDefinitionData definition)
+        {
+            definition = null;
             for (var i = 0; i < _prefixes.Count; i++)
             {
                 var candidate = _prefixes[i];
@@ -67,9 +122,54 @@ namespace AbilityKit.Ability.Editor.Utilities
         public static TriggerEventDescriptorCatalog FromProject(TriggerAuthoringProjectAsset project)
         {
             if (project == null) return null;
-            var definitions = TriggerAuthoringExtensionRegistry.GetEvents(project);
+            var subscriptionPayloads = new Dictionary<TriggerEventDefinitionData, (Type PayloadType, bool AuthoritativeFields)>();
+            var definitions = TriggerAuthoringExtensionRegistry.GetEvents(project, subscriptionPayloads);
             if (project.EventCatalog?.Events != null) definitions.AddRange(project.EventCatalog.Events);
-            return new TriggerEventDescriptorCatalog(definitions);
+            if (subscriptionPayloads.Count != 0)
+            {
+                var subscriptions = new TriggerEventDescriptorCatalog(subscriptionPayloads.Keys);
+                for (var index = 0; index < definitions.Count; index++)
+                    definitions[index] = ResolveSubscriptionDefinition(definitions[index], subscriptions, subscriptionPayloads);
+            }
+            return new TriggerEventDescriptorCatalog(definitions)
+            {
+                _payloadOptions = new Lazy<IReadOnlyList<ITriggerAuthoringPayloadOptionsProvider>>(
+                    () => TriggerAuthoringExtensionRegistry.GetPayloadOptionsProviders(project))
+            };
+        }
+
+        private static TriggerEventDefinitionData ResolveSubscriptionDefinition(
+            TriggerEventDefinitionData definition,
+            TriggerEventDescriptorCatalog subscriptions,
+            IReadOnlyDictionary<TriggerEventDefinitionData, (Type PayloadType, bool AuthoritativeFields)> subscriptionPayloads)
+        {
+            if (definition == null || string.IsNullOrWhiteSpace(definition.Id)) return definition;
+            var matched = definition.MatchMode == TriggerEventMatchMode.Prefix
+                ? subscriptions.TryResolvePrefix(definition.Id, out var subscription)
+                : subscriptions.TryResolve(definition.Id, out subscription);
+            if (!matched) return definition;
+            var contract = subscriptionPayloads[subscription];
+            var payloadType = contract.PayloadType;
+            var sameType = definition.PayloadType == payloadType.FullName || definition.PayloadType == payloadType.Name;
+            if (ReferenceEquals(definition, subscription) || (sameType && !contract.AuthoritativeFields))
+                return definition;
+
+            var metadataOnly = string.IsNullOrWhiteSpace(definition.PayloadType) &&
+                (definition.PayloadFields == null || definition.PayloadFields.Count == 0);
+            return new TriggerEventDefinitionData
+            {
+                Id = definition.Id,
+                MatchMode = definition.MatchMode,
+                DisplayName = definition.DisplayName,
+                Category = definition.Category,
+                AllowExternal = definition.AllowExternal,
+                Deterministic = definition.Deterministic,
+                PayloadType = subscription.PayloadType,
+                PayloadFields = subscription.PayloadFields,
+                Description = metadataOnly || (sameType && contract.AuthoritativeFields)
+                    ? (string.IsNullOrWhiteSpace(definition.Description) ? subscription.Description : definition.Description)
+                    : subscription.Description + "；项目目录载荷与订阅声明不一致，已使用订阅载荷描述。"
+            };
         }
     }
 
@@ -178,20 +278,27 @@ namespace AbilityKit.Ability.Editor.Utilities
                            ReadTypeProperty(attribute, "PayloadType") ??
                            ReadTypeProperty(attribute, "EventArgsType");
             var isPrefix = ReadBoolProperty(attribute, "IsPrefix");
-            definition = new TriggerEventDefinitionData
+            definition = CreateDefinition(id, argsType, isPrefix, attributeType);
+            return true;
+        }
+
+        /// <summary>
+        /// 将已发现的事件声明转换为可供配置编辑器使用的字段描述。
+        /// </summary>
+        internal static TriggerEventDefinitionData CreateDefinition(string id, Type argsType, bool isPrefix, Type attributeType,
+            List<TriggerPayloadFieldData> payloadFields = null) =>
+            new TriggerEventDefinitionData
             {
                 Id = id,
                 MatchMode = isPrefix ? TriggerEventMatchMode.Prefix : TriggerEventMatchMode.Exact,
                 DisplayName = BuildDisplayName(id, isPrefix),
                 Category = BuildCategory(id),
                 PayloadType = argsType != null ? argsType.FullName : string.Empty,
-                PayloadFields = BuildPayloadFields(argsType),
+                PayloadFields = payloadFields ?? BuildPayloadFields(argsType),
                 AllowExternal = false,
                 Deterministic = true,
                 Description = "自动发现自 " + attributeType.FullName
             };
-            return true;
-        }
 
         private static TriggerEventDefinitionData FindEvent(
             IList<TriggerEventDefinitionData> events,

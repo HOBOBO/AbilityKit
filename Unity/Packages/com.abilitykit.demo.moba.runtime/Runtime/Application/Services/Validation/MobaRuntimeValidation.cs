@@ -516,7 +516,13 @@ namespace AbilityKit.Demo.Moba.Services
             return report != null;
         }
 
-        public MobaRuntimeValidationReport ValidateAll(in MobaRuntimeValidationContext context)
+        /// <summary>
+        /// 按当前世界的校验策略执行已注册的校验器，并更新报告和运行历史。
+        /// </summary>
+        public MobaRuntimeValidationReport ValidateAll(in MobaRuntimeValidationContext context) => ValidateAll(in context, null);
+
+        internal MobaRuntimeValidationReport ValidateAll(in MobaRuntimeValidationContext context,
+            AbilityKit.Demo.Moba.Systems.MobaWorldInstallTimings timings)
         {
             var options = ResolveOptions(in context);
             var report = new MobaRuntimeValidationReport();
@@ -528,6 +534,7 @@ namespace AbilityKit.Demo.Moba.Services
                 for (int i = 0; i < _validators.Count; i++)
                 {
                     var validator = _validators[i];
+                    var started = timings?.Capture() ?? default;
                     try
                     {
                         validator.Validate(in context, report);
@@ -536,6 +543,7 @@ namespace AbilityKit.Demo.Moba.Services
                     {
                         ReportValidatorException(in context, report, validator, ex);
                     }
+                    timings?.Record("validator", validator.GetType().Name, started);
                 }
             }
 

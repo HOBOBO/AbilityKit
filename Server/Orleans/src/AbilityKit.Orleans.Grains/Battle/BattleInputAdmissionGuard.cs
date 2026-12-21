@@ -136,6 +136,13 @@ internal sealed class BattleInputAdmissionGuard
         return new(BattleInputGuardStatus.Accepted);
     }
 
+    internal void ResetSequences(uint playerId)
+    {
+        if (!_players.TryGetValue(playerId, out var state)) return;
+        state.Sequences.Clear();
+        state.HighestSequence = 0;
+    }
+
     public void Clear() => _players.Clear();
 
     private bool TryConsumeToken(PlayerState state, long nowTicks)

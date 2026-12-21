@@ -13,13 +13,26 @@ using EffectExecutionContext = AbilityKit.Effect.EffectExecutionContext;
 
 namespace AbilityKit.Ability.Share.Effect
 {
+    /// <summary>
+    /// 管理目标上的效果实例，负责应用要求、实例计时、周期执行及移除；每次操作使用调用方提供的上下文。
+    /// </summary>
     public sealed class EffectContainer
     {
         private readonly List<EffectInstance> _active = new List<EffectInstance>(16);
         private int _nextId = 1;
 
+        /// <summary>
+        /// 当前活动实例的实时只读视图，不是快照；瞬时效果在应用调用返回前已被移除。
+        /// </summary>
         public IReadOnlyList<EffectInstance> Active => _active;
 
+        /// <summary>
+        /// 检查目标标签要求，创建并应用效果；瞬时效果在同一次调用内完成移除。
+        /// </summary>
+        /// <param name="spec">非空的效果定义。</param>
+        /// <param name="context">本次应用的来源和目标上下文，必须提供帧时间。</param>
+        /// <returns>创建的实例，即使它是已移除的瞬时效果；标签要求不满足时返回空引用。</returns>
+        /// <remarks>先通知应用观察方并尝试发布默认应用事件，再授予标签、调用组件和表现。周期效果可按定义在应用时立即执行一次。</remarks>
         public EffectInstance Apply(GameplayEffectSpec spec, in EffectExecutionContext context)
         {
             if (spec == null) throw new ArgumentNullException(nameof(spec));
@@ -74,6 +87,10 @@ namespace AbilityKit.Ability.Share.Effect
             return inst;
         }
 
+        /// <summary>
+        /// 按容器内的实例标识查找并移除效果；不存在时返回假。
+        /// </summary>
+        /// <remarks>先从活动列表摘除，再尝试发布默认移除事件，随后调用表现、组件并移除授予的标签。调用方应提供对应目标的上下文。</remarks>
         public bool Remove(int instanceId, in EffectExecutionContext context)
         {
             for (int i = 0; i < _active.Count; i++)
@@ -88,6 +105,10 @@ namespace AbilityKit.Ability.Share.Effect
             return false;
         }
 
+        /// <summary>
+        /// 按上下文的正帧步长推进所有活动实例，执行到期的周期回调并移除已耗尽时长的效果。
+        /// </summary>
+        /// <remarks>同一步可以补执行多个到期周期；周期处理先于持续时间到期移除。实例不保存应用时的上下文，本步回调收到的是当前传入的上下文。</remarks>
         public void Step(in EffectExecutionContext context)
         {
             if (context.Time == null) throw new ArgumentNullException(nameof(context.Time));
@@ -95,7 +116,9 @@ namespace AbilityKit.Ability.Share.Effect
             var dt = context.Time.DeltaTime;
             if (dt <= 0f) return;
 
-            // 定点累加：dt 单次换算进 Q32.32 后整数加减，跨端位一致（与 FrameTime 同款约定）。
+            /*
+             * 帧步长仅换算一次；各实例直接用定点原始值累加或扣减计时。
+             */
             var dtRaw = Fixed64.FromSingle(dt).RawValue;
             var minTickRaw = Fixed64.FromSingle(0.0001f).RawValue;
 

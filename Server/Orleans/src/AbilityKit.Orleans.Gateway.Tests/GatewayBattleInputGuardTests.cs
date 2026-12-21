@@ -11,6 +11,19 @@ public sealed class GatewayBattleInputGuardTests
     private const uint PlayerId = 1;
 
     [Fact]
+    public void Scoped_input_defers_sequence_checks_to_host_but_shares_rate_budget()
+    {
+        var guard = new GatewayBattleInputGuard(new BattleInputSecurityOptions { BurstInputs = 2, InputsPerSecond = 1 });
+        Assert.Equal(GatewayBattleInputGuardResult.Accepted, guard.Check(SessionToken, BattleId, PlayerId, 1, 0));
+        guard.RecordAccepted(SessionToken, BattleId, PlayerId, 1);
+        Assert.Equal(GatewayBattleInputGuardResult.Accepted,
+            guard.Check(SessionToken, BattleId, PlayerId, 1, 0, inputGeneration: Guid.NewGuid()));
+        Assert.Equal(GatewayBattleInputGuardResult.RateLimited,
+            guard.Check(SessionToken, BattleId, PlayerId, 1, 0, inputGeneration: Guid.NewGuid()));
+        Assert.Equal(GatewayBattleInputGuardResult.Duplicate, guard.Check(SessionToken, BattleId, PlayerId, 1, 0));
+    }
+
+    [Fact]
     public void Check_AcceptedSequenceBecomesDuplicateOnlyAfterRecordAccepted()
     {
         var guard = new GatewayBattleInputGuard();

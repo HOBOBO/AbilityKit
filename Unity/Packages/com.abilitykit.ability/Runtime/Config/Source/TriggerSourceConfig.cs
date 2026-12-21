@@ -82,6 +82,9 @@ namespace AbilityKit.Ability.Config.Source
         /// </summary>
         public string LastModified;
 
+        /// <summary>
+        /// 用当前 UTC 时间初始化创建时间及最后修改时间。
+        /// </summary>
         public SourceMetadata()
         {
             CreatedAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
@@ -110,8 +113,14 @@ namespace AbilityKit.Ability.Config.Source
         /// </summary>
         public object DefaultValue;
 
+        /// <summary>
+        /// 创建待填充的预定义变量，不设置名称或默认值。
+        /// </summary>
         public SourceVariable() { }
 
+        /// <summary>
+        /// 保存变量名与可选说明；不补齐名称前缀或设置默认值。
+        /// </summary>
         public SourceVariable(string name, string description = null)
         {
             Name = name;
@@ -424,8 +433,14 @@ namespace AbilityKit.Ability.Config.Source
         /// </summary>
         public List<string> AllowedValues;
 
+        /// <summary>
+        /// 创建待填充的参数元数据，保留必填标记的默认值。
+        /// </summary>
         public ParameterDefinition() { }
 
+        /// <summary>
+        /// 设置参数名、声明类型与是否必填；不验证类型或推导默认值。
+        /// </summary>
         public ParameterDefinition(string name, string type, bool required = true)
         {
             Name = name;

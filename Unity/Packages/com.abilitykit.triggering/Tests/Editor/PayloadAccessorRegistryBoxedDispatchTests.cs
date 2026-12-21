@@ -5,6 +5,27 @@ namespace AbilityKit.Triggering.Tests
 {
     public sealed class PayloadAccessorRegistryBoxedDispatchTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NumericSupport_IncludesIntegerFallbackRegardlessOfRegistrationOrder(bool intLast)
+        {
+            var registry = new PayloadAccessorRegistry();
+            var accessor = new TestPayloadAccessor();
+            if (!intLast) registry.RegisterIntAccessor<TestPayload>(accessor, id => id == TestPayloadAccessor.ActorIdField);
+            registry.RegisterDoubleAccessor<TestPayload>(accessor, id => id == TestPayloadAccessor.ValueField);
+            if (intLast) registry.RegisterIntAccessor<TestPayload>(accessor, id => id == TestPayloadAccessor.ActorIdField);
+            Assert.That(registry.TryIsFieldSupported(typeof(TestPayload), TestPayloadAccessor.ActorIdField, out var supported) && supported, Is.True);
+            Assert.That(registry.TryIsFieldSupported(typeof(TestPayload), TestPayloadAccessor.ValueField, out supported) && supported, Is.True);
+            Assert.That(registry.TryIsIntFieldSupported(typeof(TestPayload), TestPayloadAccessor.ValueField, out supported) && !supported, Is.True);
+            Assert.That(registry.TryIsFieldSupported(typeof(TestPayload), -1, out supported) && !supported, Is.True);
+
+            registry.RegisterDoubleAccessor<TestPayload>(accessor);
+            Assert.That(registry.TryIsFieldSupported(typeof(TestPayload), TestPayloadAccessor.ActorIdField, out supported) && supported, Is.True);
+            Assert.That(registry.TryIsFieldSupported(typeof(TestPayload), -1, out _), Is.False);
+            registry.RegisterIntAccessor<TestPayload>(accessor);
+            Assert.That(registry.TryIsIntFieldSupported(typeof(TestPayload), TestPayloadAccessor.ActorIdField, out _), Is.False);
+        }
+
         [Test]
         public void BoxedClassPayload_UsesRuntimeTypeAccessor()
         {

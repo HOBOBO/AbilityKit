@@ -3,7 +3,9 @@ using AbilityKit.Demo.Moba.Gameplay;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.AdvanceGameplayCounter)]
+    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.AdvanceGameplayCounter,
+        AuthoringDisplayName = "推进玩法计数器", AuthoringCategory = "Action/Gameplay",
+        AuthoringDisplayAfter = "hfsm_parameter_id", AuthoringDisplayFields = new[] { "hfsm_value_scale", "hfsm_value_offset" })]
     public readonly struct AdvanceGameplayCounterArgs
     {
         public readonly int KeyId;
@@ -21,7 +23,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
         public AdvanceGameplayCounterArgs(
             [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "key_id", "keyid", "id", DisplayName = "key_id")] int keyId,
-            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "scope_payload_field_id", "scopePayloadFieldId", "scope_field_id", "field_id", DisplayName = "scope_payload_field_id")] int scopePayloadFieldId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "scope_payload_field_id", "scopePayloadFieldId", "scope_field_id", "field_id", DisplayName = "scope_payload_field_id", PayloadFieldReadKind = MobaPayloadFieldReadKind.Double)] int scopePayloadFieldId,
             [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0d, true, "threshold", "limit", "count")] double threshold,
             [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1d, false, "delta", "step", "amount")] double delta,
             [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0d, false, "reset_value", "resetValue", "reset")] double resetValue,

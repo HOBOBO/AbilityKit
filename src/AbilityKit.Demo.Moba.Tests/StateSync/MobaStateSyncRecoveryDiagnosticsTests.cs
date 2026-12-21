@@ -7,6 +7,188 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed partial class MobaStateSyncBattleWorldCandidateTests
 {
+    [Fact]
+    public void Direction_rebase_preserves_spacing_stop_and_original_identity_across_partial_proofs()
+    {
+        var scope = BatchScope();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe(), movementEnabled: true);
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
+        Assert.True(session.AdvanceBatch(in scope, 11, [new(11, 1, 1, 1, 0), new(11, 2, 1, 0, 1)]));
+        Assert.True(session.Advance(12, null));
+        Assert.True(session.AdvanceMovement(13, 3, 0, 0));
+        for (var tick = 14; tick <= 18; tick++) Assert.True(session.Advance(tick, null));
+
+        foreach (var (baseline, revision) in new[] { (13, 2), (14, 3) })
+        {
+            Assert.Equal(LocalStateSyncCastResult.Published, Commit(baseline, revision, 1));
+            Assert.Equal(2, session.PendingCount);
+            Assert.Equal(1, session.TerminalThrough);
+            Assert.Equal(18, session.ClockTick);
+            Assert.Equal(3, session.LastInputSequence);
+            var replay = session.LastReplay.Where(step => step.Input.HasValue).ToArray();
+            Assert.Equal(new[] { baseline + 1, baseline + 3 }, replay.Select(step => step.Tick));
+            var move = Assert.Single(replay[0].Commands);
+            var stop = Assert.Single(replay[1].Commands);
+            Assert.Equal((11, 2L, 1f), (move.Tick, move.Sequence, move.Move!.Value.MoveZ));
+            Assert.Equal((13, 3L, 0f, 0f), (stop.Tick, stop.Sequence, stop.Move!.Value.MoveX, stop.Move.Value.MoveZ));
+        }
+
+        Assert.Equal(LocalStateSyncCastResult.Published, Commit(15, 4, 3));
+        Assert.Empty(session.LastReplay.SelectMany(step => step.Commands));
+        Assert.Equal(0, session.PendingCount);
+        Assert.True(session.AdvanceMovement(19, 4, 1, 0));
+
+        LocalStateSyncCastResult Commit(int tick, long revision, long through)
+        {
+            var stamp = new LocalStateSyncCastStamp(in scope, tick, revision);
+            var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, tick, tick);
+            return session.Adopt(in anchor, new LocalStateSyncCastTerminalProof(in stamp, through));
+        }
+    }
+
+    [Theory]
+    [InlineData("mixed")]
+    [InlineData("collision")]
+    [InlineData("overtake")]
+    [InlineData("expired")]
+    [InlineData("empty-only")]
+    public void Direction_rebase_rejects_unsafe_plans_before_creation(string defect)
+    {
+        var scope = BatchScope();
+        var builds = 0;
+        using var session = new LocalStateSyncCastSession<int, int>(in scope,
+            () => { builds++; return new BatchWorldProbe(); }, movementEnabled: true);
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
+        var press = BatchPress(11, 1);
+        Assert.True(defect == "mixed"
+            ? session.AdvanceBatch(in scope, 11, [new(in press), new(11, 2, 1, 1, 0)])
+            : session.AdvanceMovement(11, 1, 1, 0));
+        for (var tick = 12; tick <= (defect == "expired" ? 43 : 17); tick++)
+        {
+            Assert.True((defect, tick) switch
+            {
+                ("collision", 14) => session.AdvanceMovement(tick, 2, 0, 0),
+                ("overtake", 13) => session.AdvanceMovement(tick, 2, 0, 0),
+                ("overtake", 15) => session.Advance(tick, BatchPress(tick, 3)),
+                _ => session.Advance(tick, null)
+            });
+        }
+        var stamp = new LocalStateSyncCastStamp(in scope, 13, 2);
+        var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, 13, 13);
+        var through = defect == "mixed" ? 1 : 0;
+        var expected = session.PendingCount - through;
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, session.Adopt(in anchor,
+            new LocalStateSyncCastTerminalProof(in stamp, through), requireInputFreeReplay: defect == "empty-only"));
+        Assert.Equal(defect == "empty-only" ? LocalStateSyncCastRecoveryFailure.InputFreeReplayRequired :
+            LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, session.LastRecoveryFailure);
+        Assert.Equal(1, builds);
+        Assert.Equal(expected, session.PendingCount);
+        Assert.Equal(through, session.TerminalThrough);
+        Assert.Empty(session.LastReplay);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Overtaken_input_stays_pending_until_terminal_and_is_not_reissued_on_resume(bool movement)
+    {
+        var scope = BatchScope();
+        var worlds = new List<BatchWorldProbe>();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () =>
+        {
+            var world = new BatchWorldProbe();
+            worlds.Add(world);
+            return world;
+        }, movementEnabled: true);
+
+        Assert.Equal(LocalStateSyncCastResult.Published, Commit(334, 179, 1));
+        Assert.True(movement
+            ? session.AdvanceBatch(in scope, 335, [new(335, 2, 1, 1, 0)])
+            : session.Advance(335, BatchPress(335, 2)));
+        for (var tick = 336; tick <= 339; tick++) Assert.True(session.Advance(tick, null));
+        Assert.True(session.HasPrediction);
+        Assert.Equal(2, Assert.Single(worlds[0].Steps[0]).Sequence);
+
+        if (movement)
+        {
+            Assert.Equal(LocalStateSyncCastResult.Published, Commit(336, 181, 1));
+            Assert.Equal(1, session.PendingCount);
+            Assert.Equal(1, session.TerminalThrough);
+            var replay = Assert.Single(session.LastReplay, step => step.Input.HasValue);
+            Assert.Equal(337, replay.Tick);
+            Assert.Equal(335, Assert.Single(replay.Commands).Tick);
+            Assert.Equal(2L, replay.Input);
+        }
+        else
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Commit(336, 181, 1));
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, session.LastRecoveryFailure);
+            Assert.False(session.HasPrediction);
+        }
+        var beforeFallback = movement ? 2 : 1;
+        Assert.Equal(beforeFallback, worlds.Count);
+        foreach (var (tick, snapshot, nextClock) in new[] { (353, 198, 374), (363, 208, 387) })
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Commit(tick, snapshot, 1));
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, session.LastRecoveryFailure);
+            Assert.Equal(tick, session.AuthorityTick);
+            Assert.Equal(1, session.TerminalThrough);
+            Assert.Equal(1, session.PendingCount);
+            Assert.False(session.HasPrediction);
+            Assert.False(session.HasInputBarrier);
+            Assert.Empty(session.LastReplay);
+            Assert.Equal(beforeFallback, worlds.Count);
+            Assert.Equal(session.ClockTick - tick, session.RetainedTickCount);
+            for (var step = session.ClockTick + 1; step <= nextClock; step++) Assert.True(session.Advance(step, null));
+        }
+
+        Assert.Equal(LocalStateSyncCastResult.Published, Commit(366, 211, 2));
+        Assert.True(session.HasPrediction);
+        Assert.Equal(2, session.TerminalThrough);
+        Assert.Equal(0, session.PendingCount);
+        Assert.Equal(beforeFallback + 1, worlds.Count);
+        Assert.Equal(Enumerable.Range(367, 21), worlds[^1].Steps.Select(step => step.Tick));
+        Assert.All(worlds[^1].Steps, step => Assert.Empty(step));
+
+        LocalStateSyncCastResult Commit(int tick, long snapshot, long through)
+        {
+            var stamp = new LocalStateSyncCastStamp(in scope, tick, snapshot);
+            var anchor = new LocalStateSyncCastAnchor<int, int>(in stamp, tick, tick);
+            return session.Adopt(in anchor, new LocalStateSyncCastTerminalProof(in stamp, through),
+                retainPredictionUntilReady: true, withdrawPreviousOnFailure: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(334, true)]
+    [InlineData(335, false)]
+    [InlineData(336, false)]
+    public void Only_a_press_strictly_after_the_baseline_can_replay_at_its_original_tick(int baseline, bool canReplay)
+    {
+        var scope = BatchScope();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe());
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 334, 1));
+        Assert.True(session.Advance(335, BatchPress(335, 1)));
+        Assert.True(session.Advance(336, null));
+        var result = CommitProbe(session, baseline, 2);
+        Assert.Equal(1, session.PendingCount);
+        Assert.Equal(0, session.TerminalThrough);
+        Assert.Equal(canReplay, session.HasPrediction);
+        if (!canReplay)
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, result);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, session.LastRecoveryFailure);
+            Assert.Empty(session.LastReplay);
+            return;
+        }
+
+        Assert.Equal(LocalStateSyncCastResult.Published, result);
+        Assert.Equal(2, session.LastReplay.Count);
+        Assert.Equal(335, session.LastReplay[0].Tick);
+        Assert.Equal(1, Assert.Single(session.LastReplay[0].Commands).Sequence);
+        Assert.Empty(session.LastReplay[1].Commands);
+    }
+
     [Theory]
     [InlineData("terminal", "TerminalProof", 0)]
     [InlineData("history", "HistoryWindow", 0)]

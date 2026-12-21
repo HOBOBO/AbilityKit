@@ -3,6 +3,7 @@ using System.Linq;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
+using AbilityKit.Ability.Host.Extensions.Server.BattleHost;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Ability.World.Services;
@@ -30,6 +31,39 @@ namespace AbilityKit.Orleans.Grains.Tests.Battle;
 
 public sealed class ServerGameplayModuleCatalogTests
 {
+    [Fact]
+    public void SkillRecovery_FreshGenerationBindsZeroToFullBaselineWithoutAcknowledgingMovement()
+    {
+        var connection = Guid.NewGuid();
+        var retired = Guid.NewGuid();
+        var current = Guid.NewGuid();
+        var ledger = new MobaStateSyncInputTerminalLedger();
+        ledger.BeginInputGeneration(1, connection, retired);
+        ledger.ObserveCommitted(1, 1, 3, connection, 2, MobaFrameInputDisposition.Executed, retired);
+        Assert.False(ledger.TryReadSkillRecovery(1, 1, 3, connection, out _, retired));
+        ledger.BeginInputGeneration(1, connection, current);
+        Assert.True(ledger.TryReadSkillRecovery(1, 1, 3, connection, out var through, current));
+        Assert.False(ledger.TryRead(1, 1, 3, connection, out _, current));
+        var target = new StateSyncPreparedRecipient("skill", connection, Guid.NewGuid(), current, 1,
+            ReceivesSkillRecovery: true, SkillRecoveryVersion: 4);
+        var actors = new List<ActorSnapshot> { new() { ActorId = 1 } };
+        var projection = new StateSyncPush { WorldId = 42, Frame = 32, Actors = actors, Payload = Array.Empty<byte>() };
+        var stream = new FixedBaselineSnapshotStream(30);
+        Assert.True(stream.TryPrepareDelivery(projection, false, out var full, out _, out _));
+        Assert.True(full.IsFullSnapshot);
+        var source = new SkillSource(new MobaCommittedSkillSample("battle", 42, 32, 1, 1, 3,
+            connection, current, through, MemoryPack.MemoryPackSerializer.Serialize(new MobaSkillRecoveryPayloadV4 { Version = 4 })));
+        Assert.True(BattleLogicHostGrain.TryBindSkillRecovery("battle", full with { Recipient = target }, target,
+            source, projection, actors, out var proof, out _));
+        Assert.Equal(0L, proof.TerminalThrough);
+        Assert.Equal(current, proof.InputGeneration);
+        Assert.Equal(full.Revision.SnapshotId, proof.SnapshotId);
+        Assert.Equal(full.Revision.StreamGeneration, proof.StreamGeneration);
+        var stale = target with { InputGeneration = retired };
+        Assert.False(BattleLogicHostGrain.TryBindSkillRecovery("battle", full with { Recipient = stale }, stale,
+            source, projection, actors, out _, out _));
+    }
+
     [Fact]
     public void SkillRecovery_BindsOnlySubscribedRecipientAndKeepsCompleteRosterSeparateFromDelta()
     {
@@ -441,6 +475,171 @@ public sealed class ServerGameplayModuleCatalogTests
             Assert.False(movement.TryCaptureCommittedMovement(tick, 1, connection, out _));
             Assert.True(session.Tick(tick, tickRate, 1f / tickRate));
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MobaStateSyncClock_GapWithholdsMovementProofUntilMissingBatchCommits(bool withinWindow)
+    {
+        const int tickRate = 30;
+        using var worldManager = new ServerBattleWorldManager(NullLogger.Instance);
+        var adapter = new MobaBattleRuntimeAdapter(worldManager, DefaultOrleansBattleProtocolMapper.Instance);
+        using var session = adapter.CreateSession("moba-statesync-input-gap");
+        var init = CreateMobaWorldInitParams();
+        init.SyncOptions = new BattleSyncStartOptions(ServerGameplayDescriptors.MobaStateSyncTemplate,
+            0, null, null, true, true, 0);
+        var start = session.Start(init);
+        Assert.True(start.Succeeded, start.Error);
+        var clock = Assert.IsAssignableFrom<IBattleRuntimeStateSyncClock>(session);
+        var movement = Assert.IsAssignableFrom<IMobaStateSyncMovementSource>(session);
+        var validation = Assert.IsAssignableFrom<IBattleRuntimeStateSyncBatchValidation>(session);
+        var options = new BattleInputSecurityOptions { ReplayWindowSize = 2 };
+        var admission = new BattleInputBatchAdmission(new(options), options);
+        var buffer = new BattleInputBuffer<BattleInputItem>();
+        var recipient = new StateSyncPreparedRecipient("binding", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1,
+            ReceivesMovementProof: true);
+        var stream = Guid.NewGuid();
+        var generations = Assert.IsAssignableFrom<IStateSyncInputGenerationRuntime>(session);
+        Assert.True(admission.Bind(recipient, generations));
+        var initial = Commit(0, null);
+        Assert.True(Submit(1, 1, 1f).Accepted);
+        Assert.True(Commit(1, 1).Anchor.MoveX > 0);
+        Commit(2, 1);
+        Assert.True(Submit(3, 3, 0f).Accepted);
+        Assert.Equal(0f, Commit(3, null).Anchor.MoveX);
+        if (!withinWindow) Assert.True(Submit(4, 4, 0f).Accepted);
+        for (var tick = 4; tick < 30; tick++) Commit(tick, null);
+        stream = Guid.NewGuid();
+        var beforeLate = Commit(30, null);
+        Assert.Equal(0f, beforeLate.Anchor.MoveX);
+
+        var late = Submit(2, 31, -1f);
+        Assert.Equal(withinWindow, late.Accepted);
+        if (withinWindow)
+        {
+            Assert.Equal(31, late.AcceptedFrame);
+            var resumed = Commit(31, 3, rejected: true);
+            Assert.Equal(0f, resumed.Anchor.MoveX);
+            Assert.Equal(beforeLate.Anchor.Pose.Position.X, resumed.Anchor.Pose.Position.X);
+            Assert.Equal(recipient.InputGeneration, resumed.InputGeneration);
+            Assert.Equal(0f, Commit(32, 3).Anchor.MoveX);
+            Assert.True(Submit(33, 33, -1f, sequence: 4).Accepted);
+            Assert.True(Commit(33, 4).Anchor.MoveX < 0);
+        }
+        else
+        {
+            Assert.Equal(BattleResultStatusCodes.RejectedSequenceTooOld, late.Status);
+            Assert.Equal(0, buffer.PendingFrameCount);
+            Assert.Equal(0f, Commit(31, null).Anchor.MoveX);
+
+            var previous = recipient;
+            Assert.True(Submit(32, 31, -1f, sequence: 5).Accepted);
+            recipient = recipient with { InputGeneration = Guid.NewGuid(), SubscriptionGeneration = Guid.NewGuid() };
+            Assert.Equal("RejectedBatchSource", Submit(32, 31, 1f, sequence: 1).Status);
+            Assert.True(admission.Bind(recipient, generations));
+            admission.Unbind(previous);
+            Assert.Throws<InvalidOperationException>(() => admission.Bind(previous, generations));
+            Assert.True(movement.TryCaptureCommittedMovement(31, 1, recipient.ConnectionGeneration,
+                out var beforeFirst, recipient.InputGeneration));
+            Assert.Null(beforeFirst.TerminalThrough);
+            Assert.True(Submit(32, 32, 1f, sequence: 1).Accepted);
+            Assert.True(Commit(32, 1, retiredCount: 1).Anchor.MoveX > 0);
+            recipient = recipient with { SubscriptionGeneration = Guid.NewGuid() };
+            Assert.False(admission.Bind(recipient, generations));
+            Assert.True(Submit(33, 33, 0f, sequence: 2).Accepted);
+            Assert.Equal(0f, Commit(33, 2).Anchor.MoveX);
+            Assert.True(movement.TryCaptureCommittedMovement(33, 1, previous.ConnectionGeneration,
+                out var retired, previous.InputGeneration));
+            Assert.Null(retired.TerminalThrough);
+        }
+
+        BattleInputSubmitResult Submit(int requested, int current, float direction, ulong? sequence = null)
+        {
+            BattleInputItem[] inputs = [new BattleInputItem
+            {
+                PlayerId = 1, OpCode = MobaOpCodes.Input.Move, Payload = MobaMoveCodec.Serialize(direction, 0f),
+                CommandSequence = sequence ?? (ulong)requested, SourceConnectionGeneration = recipient.ConnectionGeneration,
+                InputGeneration = recipient.InputGeneration
+            }];
+            var anchor = initial.Anchor;
+            var result = validation.ValidateStateSyncBatch(requested, anchor.ActorId, anchor.EntityVersion, inputs);
+            Assert.True(result.Accepted, result.Status);
+            return admission.Submit(requested, current, anchor.ActorId, anchor.EntityVersion, inputs, 0,
+                () => BattleInputFrameScheduler.Schedule(requested, current, 0, BattleInputFrameSchedulerOptions.Default),
+                buffer.EnqueueBatch);
+        }
+
+        MobaCommittedMovementSample Commit(int tick, long? through, bool rejected = false, int retiredCount = 0)
+        {
+            Assert.True(clock.TryBeginStateSyncTick(tick, tickRate));
+            var batch = buffer.Drain(tick);
+            var current = admission.FilterScheduled(batch.Inputs);
+            Assert.Equal(retiredCount, batch.Count - current.Count);
+            if (rejected) Assert.Single(current);
+            if (current.Count > 0) Assert.Equal(rejected ? 0 : current.Count, session.SubmitInputs(tick, current));
+            Assert.False(movement.TryCaptureCommittedMovement(tick, 1, recipient.ConnectionGeneration,
+                out _, recipient.InputGeneration));
+            Assert.True(session.Tick(tick, tickRate, 1f / tickRate));
+            Assert.True(movement.TryCaptureCommittedMovement(tick, 1, recipient.ConnectionGeneration,
+                out var sample, recipient.InputGeneration));
+            Assert.Equal(through, sample.TerminalThrough);
+            var prepared = new PreparedFixedBaselineSnapshot(tick, true, "local", default)
+            {
+                Recipient = recipient,
+                Revision = new FixedBaselineSnapshotRevision(sample.WorldId, stream, tick + 1, 0)
+            };
+            var bound = BattleLogicHostGrain.TryBindMovementProof(sample.BattleId, prepared, recipient, movement, out var proof);
+            Assert.Equal(through.HasValue, bound);
+            if (bound)
+            {
+                Assert.Equal(through, proof.TerminalThrough);
+                Assert.Equal(stream, proof.StreamGeneration);
+                Assert.Equal(recipient.InputGeneration, proof.InputGeneration);
+            }
+            return sample;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MobaStateSyncClock_RejectsLateStopWithoutDroppingNewerMovementInSameTick(bool sameBatch)
+    {
+        const int tickRate = 30;
+        using var worldManager = new ServerBattleWorldManager(NullLogger.Instance);
+        var adapter = new MobaBattleRuntimeAdapter(worldManager, DefaultOrleansBattleProtocolMapper.Instance);
+        using var session = adapter.CreateSession("moba-statesync-late-stop");
+        var init = CreateMobaWorldInitParams();
+        init.SyncOptions = new BattleSyncStartOptions(ServerGameplayDescriptors.MobaStateSyncTemplate,
+            0, null, null, true, true, 0);
+        var start = session.Start(init);
+        Assert.True(start.Succeeded, start.Error);
+        var clock = Assert.IsAssignableFrom<IBattleRuntimeStateSyncClock>(session);
+        var movement = Assert.IsAssignableFrom<IMobaStateSyncMovementSource>(session);
+        var connection = Guid.NewGuid();
+        var generation = Guid.NewGuid();
+        Assert.True(clock.TryBeginStateSyncTick(0, tickRate));
+        Assert.True(session.Tick(0, tickRate, 1f / tickRate));
+        Assert.True(clock.TryBeginStateSyncTick(1, tickRate));
+        if (sameBatch)
+            Assert.Equal(0, session.SubmitInputs(1, [Move(2, 1f), Move(1, 0f)]));
+        else
+        {
+            Assert.Equal(1, session.SubmitInputs(1, [Move(2, 1f)]));
+            Assert.Equal(0, session.SubmitInputs(1, [Move(1, 0f)]));
+        }
+        Assert.False(movement.TryCaptureCommittedMovement(1, 1, connection, out _, generation));
+        Assert.True(session.Tick(1, tickRate, 1f / tickRate));
+        Assert.True(movement.TryCaptureCommittedMovement(1, 1, connection, out var committed, generation));
+        Assert.True(committed.Anchor.MoveX > 0);
+        Assert.Equal(2L, committed.TerminalThrough);
+
+        BattleInputItem Move(ulong sequence, float direction) => new()
+        {
+            PlayerId = 1, CommandSequence = sequence, SourceConnectionGeneration = connection, InputGeneration = generation,
+            OpCode = MobaOpCodes.Input.Move, Payload = MobaMoveCodec.Serialize(direction, 0f)
+        };
     }
 
     [Theory]

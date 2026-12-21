@@ -69,6 +69,31 @@ public sealed class GiveDamageValueRefTests
     }
 
     [Fact]
+    public void Generated_schema_preserves_reference_and_exact_presence_of_optional_values()
+    {
+        var schema = GiveDamageSchema.Instance;
+        var args = new Dictionary<string, ActionArgValue>();
+        var defaults = schema.ParseArgs(args, default);
+        Assert.False(defaults.HasDamageValueRef);
+        Assert.False(defaults.HasDamageMin);
+        Assert.False(defaults.HasDamageMax);
+        Assert.Equal(1f, defaults.DamageScale);
+        Assert.Equal(1200000, defaults.TargetHitCountKeyBase);
+        var reference = NumericValueRef.PayloadField(920030);
+        args["damagevalueref"] = ActionArgValue.Of(reference, "damagevalueref");
+        args["damagemin"] = ActionArgValue.OfConst(0, "damagemin");
+        args["damage_max_0"] = ActionArgValue.OfConst(8, "damage_max_0");
+        var parsed = schema.ParseArgs(args, default);
+        Assert.True(parsed.HasDamageValueRef);
+        Assert.Equal(reference, parsed.DamageValueRef);
+        Assert.True(parsed.HasDamageMin);
+        Assert.Equal(0f, parsed.DamageMin);
+        Assert.False(parsed.HasDamageMax);
+        args["damagevalueref"] = ActionArgValue.OfString("invalid", "damagevalueref");
+        Assert.Throws<ArgumentException>(() => schema.ParseArgs(args, default));
+    }
+
+    [Fact]
     public void Schema_requires_flight_snapshot_for_rank_coefficient_and_validates_formula_limits()
     {
         var flightRankParameter = new KeyValuePair<string, ActionArgValue>(
@@ -174,6 +199,23 @@ public sealed class GiveDamageValueRefTests
 
         Assert.Equal(85f, lowHealthBonus.ToSingle());
         Assert.Equal(85f, fullHealthBonus.ToSingle());
+    }
+
+    [Fact]
+    public void Buff_actions_preserve_explicit_payload_target_policy()
+    {
+        const int fieldId = 920031;
+        var payloads = new PayloadAccessorRegistry();
+        payloads.RegisterDoubleAccessor<object>(new ProjectilePayloadAccessor(fieldId));
+        var ctx = new ExecCtx<IWorldResolver>(null, null, null, null, null, payloads, null, null, null, default, default);
+        var parseContext = new TriggerActionParseContext(new ProjectileHitPayload(42));
+        var args = new Dictionary<string, ActionArgValue>
+        {
+            ["buff_id"] = ActionArgValue.OfConst(7, "buff_id"),
+            ["target_payload_field_id"] = ActionArgValue.OfConst(fieldId, "target_payload_field_id")
+        };
+        Assert.Equal(42, AddBuffSchema.Instance.ParseArgs(args, ctx, in parseContext).TargetRequest.TargetPayloadActorId);
+        Assert.Equal(0, SourceBuffSchema.Instance.ParseArgs(args, ctx, in parseContext).TargetRequest.TargetPayloadActorId);
     }
 
     [Fact]

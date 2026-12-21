@@ -75,7 +75,8 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
 
     private sealed class MobaBattleRuntimeSession : IBattleRuntimeSession, IBattleRuntimeInputDiagnostics,
         IBattleRuntimeFrameCompletion, IBattleRuntimeExternalFrameClock, IMobaSettledFrameRuntime,
-        IFixedBaselineBattleSnapshotSource, IMobaStateSyncMovementSource, IMobaStateSyncSkillSource, IBattleRuntimeStateSyncClock, IBattleRuntimeStateSyncBatchValidation
+        IFixedBaselineBattleSnapshotSource, IMobaStateSyncMovementSource, IMobaStateSyncSkillSource, IBattleRuntimeStateSyncClock,
+        IBattleRuntimeStateSyncBatchValidation, IStateSyncInputGenerationRuntime
     {
         private bool _settledFrameFaulted;
         public string SkillRecoveryUnavailableReason { get; private set; } = string.Empty;
@@ -99,13 +100,20 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
         private readonly Random _botRandom = new();
         private MobaStateSyncInputTerminalLedger? _stateSyncTerminals;
         private readonly List<StateSyncDispatch> _stateSyncDispatches = new();
+        private readonly Dictionary<uint, StateSyncDispatch> _committedMoves = new();
         private int? _stateSyncDispatchTick;
         private int? _preparedStateSyncTick;
         private int? _completedStateSyncTick;
         private int _nextStateSyncTick;
 
         private readonly record struct StateSyncDispatch(uint PlayerId, ulong Sequence, Guid SourceConnectionGeneration, Guid InputGeneration, PlayerId Controller,
-            int ActorId, int Lifetime, MobaFrameInputDisposition Disposition);
+            int ActorId, int Lifetime, bool IsMove, MobaFrameInputDisposition Disposition)
+        {
+            public bool Supersedes(in StateSyncDispatch other) => IsMove && other.IsMove &&
+                PlayerId == other.PlayerId && ActorId == other.ActorId && Lifetime == other.Lifetime &&
+                SourceConnectionGeneration == other.SourceConnectionGeneration && InputGeneration == other.InputGeneration &&
+                Sequence > other.Sequence;
+        }
 
         public string LastInputSubmitDiagnostic { get; private set; } = string.Empty;
 
@@ -126,6 +134,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             }
 
             _worldId = initParams.WorldId;
+            _committedMoves.Clear();
             _stateSyncTerminals = string.Equals(initParams.SyncOptions?.SyncTemplateId,
                 ServerGameplayDescriptors.MobaStateSyncTemplate, StringComparison.Ordinal)
                 ? new MobaStateSyncInputTerminalLedger() : null;
@@ -254,6 +263,14 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             return true;
         }
 
+        public void BeginInputGeneration(uint playerId, Guid connectionGeneration, Guid inputGeneration)
+        {
+            if (_stateSyncTerminals == null || playerId == 0 || _preparedStateSyncTick != null || _stateSyncDispatchTick != null)
+                throw new InvalidOperationException("Input generation changes require a StateSync Tick boundary.");
+            _stateSyncTerminals.BeginInputGeneration(playerId, connectionGeneration, inputGeneration);
+            _committedMoves.Remove(playerId);
+        }
+
         public bool TryBeginStateSyncTick(int tick, int tickRate)
         {
             if (_stateSyncTerminals == null || tick != _nextStateSyncTick || tickRate <= 0 ||
@@ -312,20 +329,60 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             }
 
             var start = _stateSyncDispatches.Count;
+            var needsOrderedDispatch = false;
             for (var index = 0; index < inputs.Count; index++)
             {
                 var input = inputs[index];
                 var controller = commands[index].Player;
                 TryResolveStateSyncActor(controller, out var actorId, out var version);
-                _stateSyncDispatches.Add(new StateSyncDispatch(input.PlayerId, input.CommandSequence,
-                    input.SourceConnectionGeneration, input.InputGeneration, controller, actorId, version, MobaFrameInputDisposition.Unknown));
+                var isMove = input.OpCode == AbilityKit.Protocol.Moba.MobaOpCodes.Input.Move &&
+                    input.PlayerId != 0 && input.CommandSequence is > 0 and <= long.MaxValue && actorId > 0 && version > 0 &&
+                    input.SourceConnectionGeneration != Guid.Empty && input.InputGeneration != Guid.Empty;
+                var dispatch = new StateSyncDispatch(input.PlayerId, input.CommandSequence,
+                    input.SourceConnectionGeneration, input.InputGeneration, controller, actorId, version, isMove,
+                    MobaFrameInputDisposition.Unknown);
+                if (isMove && !needsOrderedDispatch)
+                    needsOrderedDispatch = HasNewerMove(dispatch, _stateSyncDispatches.Count, includePending: true);
+                _stateSyncDispatches.Add(dispatch);
             }
 
-            return port.SubmitObserved(new FrameIndex(tick), commands, (ordinal, disposition) =>
+            var frame = new FrameIndex(tick);
+            if (!needsOrderedDispatch) return port.SubmitObserved(frame, commands, Observe);
+
+            var handled = 0;
+            for (var ordinal = 0; ordinal < commands.Count; ordinal++)
+            {
+                var dispatch = _stateSyncDispatches[start + ordinal];
+                if (dispatch.IsMove && HasNewerMove(dispatch, start + ordinal, includePending: false))
+                {
+                    Observe(ordinal, MobaFrameInputDisposition.Rejected);
+                    continue;
+                }
+                var result = port.SubmitObserved(frame, [commands[ordinal]], (_, disposition) => Observe(ordinal, disposition));
+                if (result.Succeeded) handled += result.CommandCount;
+            }
+            if (handled == commands.Count) return MobaInputSubmitResult.Accepted(handled);
+            return MobaInputSubmitResult.Fail(handled == 0 ? MobaInputSubmitFailureCode.NoCommandHandled :
+                MobaInputSubmitFailureCode.PartialCommandHandled, $"StateSync ordered dispatch: tick={tick}, handled={handled}/{commands.Count}.");
+
+            void Observe(int ordinal, MobaFrameInputDisposition disposition)
             {
                 var index = start + ordinal;
                 _stateSyncDispatches[index] = _stateSyncDispatches[index] with { Disposition = disposition };
-            });
+            }
+        }
+
+        private bool HasNewerMove(in StateSyncDispatch dispatch, int before, bool includePending)
+        {
+            if (_committedMoves.TryGetValue(dispatch.PlayerId, out var committed) && committed.Supersedes(dispatch))
+                return true;
+            for (var index = before - 1; index >= 0; index--)
+            {
+                var previous = _stateSyncDispatches[index];
+                if ((includePending || previous.Disposition == MobaFrameInputDisposition.Executed) && previous.Supersedes(dispatch))
+                    return true;
+            }
+            return false;
         }
 
         public BattleInputValidationResult ValidateStateSyncBatch(int tick, int actorId, int entityVersion,
@@ -371,8 +428,12 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                 if (committed && _stateSyncDispatchTick == tick &&
                     TryResolveStateSyncActor(dispatch.Controller, out var actorId, out var version) &&
                     dispatch.ActorId == actorId && dispatch.Lifetime == version)
+                {
+                    if (dispatch.IsMove && dispatch.Disposition == MobaFrameInputDisposition.Executed)
+                        _committedMoves[dispatch.PlayerId] = dispatch;
                     ledger.ObserveCommitted(dispatch.PlayerId, actorId, version, dispatch.SourceConnectionGeneration,
                         dispatch.Sequence, dispatch.Disposition, dispatch.InputGeneration);
+                }
                 else
                     ledger.Invalidate(dispatch.PlayerId);
             }
@@ -410,7 +471,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                     System.Globalization.CultureInfo.InvariantCulture)), out var actorId)) return false;
             var registry = world.Services.Resolve<MobaActorRegistry>();
             var version = registry.GetEntityVersion(actorId);
-            if (!_stateSyncTerminals.TryRead(playerId, actorId, version, sourceConnectionGeneration,
+            if (!_stateSyncTerminals.TryReadSkillRecovery(playerId, actorId, version, sourceConnectionGeneration,
                     out var through, inputGeneration) || completeActors == null) return false;
             try
             {

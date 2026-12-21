@@ -24,10 +24,11 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         }
 
         /// <summary>
-        /// 按需为显式执行树取文档引用索引；只有扁平动作时不读取索引。
+        /// 显式执行树按需读取引用索引；回退树复用本条记录的动作值，单独复制可写参数字典。
         /// </summary>
         internal static ITriggerPlanExecutable ConvertExecutionRoot(
             TriggerPlanJsonDatabase.TriggerPlanDto dto,
+            ActionCallPlan[] actions,
             in TriggerPlanJsonValueConverter values,
             Lazy<TriggerPlanExecutionNodeReferenceCatalog> referenceCatalog)
         {
@@ -37,7 +38,6 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
                 return converter.ConvertExecutionNode(dto.ExecutionRoot);
             }
 
-            var actions = TriggerPlanJsonActionConverter.ConvertActions(dto.Actions, in values);
             if (actions.Length == 0)
             {
                 return null;
@@ -46,7 +46,15 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             var children = new ITriggerPlanExecutable[actions.Length];
             for (int i = 0; i < actions.Length; i++)
             {
-                children[i] = new ActionCallTriggerPlanExecutable(actions[i], i);
+                var action = actions[i];
+                if (action.Args != null)
+                {
+                    var args = new Dictionary<string, ActionArgValue>(action.Args, action.Args.Comparer);
+                    action = new ActionCallPlan(action.Id, action.Arity, action.Arg0, action.Arg1, args,
+                        action.ScheduleMode, action.ScheduleParam, action.MaxExecutions, action.CanBeInterrupted,
+                        action.ExecutionPolicy, action.RetryMaxRetries, action.RetryDelayMs, action.Cue);
+                }
+                children[i] = new ActionCallTriggerPlanExecutable(action, i);
             }
 
             return new SequenceTriggerPlanExecutable(children);

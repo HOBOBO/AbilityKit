@@ -563,7 +563,7 @@ namespace AbilityKit.Demo.Moba.Services
             // remote/view worlds can release the temporary summon entity as well.
             _despawnSnapshots?.Enqueue(summonActorId, (byte)ToActorDespawnReason(reason));
 
-            StopOwnerBoundTriggers(e);
+            _triggerSubscriptions?.StopActorBindings(e);
             if (new MobaActorSpawnRegistrar(_registry, _entities).Unregister(
                 summonActorId,
                 out _,
@@ -613,20 +613,6 @@ namespace AbilityKit.Demo.Moba.Services
             catch (Exception ex) { Log.Exception(ex, $"[MobaSummonService] destroy summon entity failed (summonActorId={summonActorId}, summonId={summonId})"); }
 
             return true;
-        }
-
-        private void StopOwnerBoundTriggers(global::ActorEntity entity)
-        {
-            if (_triggerSubscriptions == null || entity == null || !entity.hasOngoingTriggerPlans) return;
-            var active = entity.ongoingTriggerPlans.Active;
-            if (active == null) return;
-
-            for (var i = 0; i < active.Count; i++)
-            {
-                var entry = active[i];
-                if (entry != null && entry.OwnerKey != 0)
-                    _triggerSubscriptions.Stop(entry.OwnerKey);
-            }
         }
 
         private void PublishSummonObjectLifecycle(

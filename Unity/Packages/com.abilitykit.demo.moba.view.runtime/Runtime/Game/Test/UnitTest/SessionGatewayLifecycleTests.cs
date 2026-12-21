@@ -215,12 +215,14 @@ namespace AbilityKit.Game.Test.UnitTest
                 config.EnterGameSO = enter;
                 config.SyncMode = syncMode;
                 config.UseStateSyncSkillRecovery = enableRecovery;
+                config.UseStateSyncInputBatch = enableRecovery;
                 var module = new HostOptionTestModule();
                 config.AdditionalWorldModules = new AbilityKit.Ability.World.DI.IWorldModule[] { module };
                 var source = bootstrapper.Build();
                 var clone = bootstrapper.Config;
                 Assert.That(clone, Is.Not.SameAs(config));
                 Assert.That(clone.UseStateSyncSkillRecovery, Is.EqualTo(enableRecovery));
+                Assert.That(clone.UseStateSyncInputBatch, Is.EqualTo(enableRecovery));
                 Assert.That(clone.AdditionalWorldModules, Is.Not.SameAs(config.AdditionalWorldModules));
                 Assert.That(clone.AdditionalWorldModules[0], Is.SameAs(module));
                 config.AdditionalWorldModules[0] = new HostOptionTestModule();
@@ -231,6 +233,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 var expectedRecovery = syncMode == BattleSyncMode.SnapshotAuthority && enableRecovery;
                 Assert.That(room.Gateway.UseScopedStateSyncInput, Is.EqualTo(expectedRecovery));
                 Assert.That(room.Gateway.UseStateSyncSkillRecovery, Is.EqualTo(expectedRecovery));
+                Assert.That(room.Gateway.UseStateSyncInputBatch, Is.EqualTo(expectedRecovery));
                 Assert.That(room.World.AdditionalWorldModules[0], Is.SameAs(module));
                 Assert.That(room.Sync.SyncMode, Is.EqualTo(syncMode));
             }

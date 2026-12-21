@@ -83,7 +83,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             };
         }
 
-        /// <summary>Buff：叠层变化时用载荷字段演示数值比较。</summary>
+        /// <summary>Buff：订阅叠层变化事件，不要求数值载荷。</summary>
         public static TriggerAuthoringModuleData BuildBuffModule()
         {
             return new TriggerAuthoringModuleData
@@ -96,13 +96,10 @@ namespace AbilityKit.Ability.Editor.Utilities
                     new TriggerDefinitionData
                     {
                         Id = 201,
-                        Name = "记录载荷中的增益效果变化",
+                        Name = "记录增益效果变化",
                         Event = "buff.stack_changed",
-                        Condition = Node(TriggerNodeKind.Condition, "arg_gt",
-                            Arg("left", PayloadRef("buff_id", TriggerValueType.Integer)),
-                            Arg("right", ConstNumber(0))),
                         Actions = Node(TriggerNodeKind.Action, "debug_log",
-                            Arg("message", ConstString("载荷包含有效的增益效果 ID。")))
+                            Arg("message", ConstString("增益效果叠层变化。")))
                     }
                 }
             };

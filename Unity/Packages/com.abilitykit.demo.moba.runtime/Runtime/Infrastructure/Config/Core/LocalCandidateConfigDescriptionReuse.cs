@@ -21,16 +21,21 @@ namespace AbilityKit.Demo.Moba.Config.Core
         private static readonly string[] Tables = MobaRuntimeConfigTableRegistry.Tables.Select(table => table.FilePath).ToArray();
         private readonly int _entryLimit;
         private readonly int _payloadLimit;
+        private readonly bool _reuseParsedValues;
         private ResourceVersion _version;
         private bool _disposed;
         private bool _loading;
 
         internal LocalCandidateConfigDescriptionReuse(int entryLimit = MaxEntries, int payloadLimit = MaxPayloadBytes)
+            : this(entryLimit, payloadLimit, true) { }
+
+        internal LocalCandidateConfigDescriptionReuse(int entryLimit, int payloadLimit, bool reuseParsedValues)
         {
             if (entryLimit < 1 || entryLimit > MaxEntries) throw new ArgumentOutOfRangeException(nameof(entryLimit));
             if (payloadLimit < 1 || payloadLimit > MaxPayloadBytes) throw new ArgumentOutOfRangeException(nameof(payloadLimit));
             _entryLimit = entryLimit;
             _payloadLimit = payloadLimit;
+            _reuseParsedValues = reuseParsedValues;
         }
 
         internal int Hits { get; private set; }
@@ -38,6 +43,12 @@ namespace AbilityKit.Demo.Moba.Config.Core
         internal long LastVerificationTicks { get; private set; }
         internal long LastDecodeTicks { get; private set; }
         internal long LastLoadTicks { get; private set; }
+        internal long LastFreezeTicks { get; private set; }
+        internal long LastMaterializeTicks { get; private set; }
+        internal int ValueHits { get; private set; }
+        internal int UnsupportedTables { get; private set; }
+        internal string LastUnsupportedType { get; private set; }
+        internal long RetainedPayloadBytes => _version?.PayloadBytes ?? 0;
         internal bool HasRetainedVersion => _version != null;
 
         /// <summary>
@@ -70,8 +81,12 @@ namespace AbilityKit.Demo.Moba.Config.Core
             Hits = Fallbacks = 0;
             LastVerificationTicks = 0;
             LastDecodeTicks = LastLoadTicks = 0;
-            if (_disposed)
+            LastFreezeTicks = LastMaterializeTicks = 0;
+            ValueHits = UnsupportedTables = 0;
+            LastUnsupportedType = null;
+            if (_disposed || JsonConvert.DefaultSettings != null)
             {
+                _version = null;
                 load(MobaLubanConfigGroups.Create(assets, Tables));
                 return;
             }
@@ -95,18 +110,19 @@ namespace AbilityKit.Demo.Moba.Config.Core
                     LastVerificationTicks = Stopwatch.GetTimestamp() - started;
                     if (!matches) resources = null;
                 }
-                resources ??= new ResourceVersion(_entryLimit, _payloadLimit);
+                resources ??= new ResourceVersion(_entryLimit, _payloadLimit, _reuseParsedValues);
                 resources.BeginRead(assets);
                 var groups = MobaLubanConfigGroups.Create(resources, Tables).ToArray();
-                var index = Array.FindIndex(groups, group => group.Deserializer is MobaLubanBinaryGroupDeserializer);
-                var group = groups[index];
-                groups[index] = new ConfigGroup(group.Name, group.Loader,
-                    new DescriptionDeserializer((MobaLubanBinaryGroupDeserializer)group.Deserializer, resources, this),
-                    group.Tables.ToArray());
+                for (var index = 0; index < groups.Length; index++)
+                {
+                    var group = groups[index];
+                    groups[index] = new ConfigGroup(group.Name, group.Loader,
+                        new DescriptionDeserializer(group.Deserializer, resources, this), group.Tables.ToArray());
+                }
                 var loadStarted = Stopwatch.GetTimestamp();
                 try { load(groups); }
                 finally { LastLoadTicks = Stopwatch.GetTimestamp() - loadStarted; }
-                if (!_disposed && resources.Retainable) _version = resources;
+                if (!_disposed && resources.Retainable && JsonConvert.DefaultSettings == null) _version = resources;
             }
             finally
             {
@@ -140,17 +156,25 @@ namespace AbilityKit.Demo.Moba.Config.Core
             private readonly int _entryLimit;
             private readonly int _payloadLimit;
             private long _payload;
+            private int _nodes;
+            private object[] _copies = Array.Empty<object>();
+            private bool[] _visiting = Array.Empty<bool>();
             private ITextAssetLoader _source;
             private bool _sealed;
             private readonly Dictionary<string, string> _text = new(StringComparer.Ordinal);
             private readonly Dictionary<string, byte[]> _binary = new(StringComparer.Ordinal);
             internal Dictionary<Type, string> Descriptions { get; } = new();
+            internal Dictionary<Type, LocalCandidateConfigValueCodec.Template> Values { get; } = new();
+            internal LocalCandidateConfigValueCodec Codec { get; }
             internal bool Retainable { get; private set; } = true;
+            internal long PayloadBytes => _payload;
+            internal void Invalidate() => Retainable = false;
 
-            internal ResourceVersion(int entryLimit, int payloadLimit)
+            internal ResourceVersion(int entryLimit, int payloadLimit, bool reuseParsedValues)
             {
                 _entryLimit = entryLimit;
                 _payloadLimit = payloadLimit;
+                if (reuseParsedValues) Codec = new LocalCandidateConfigValueCodec(ReservePayload);
             }
 
             internal void BeginRead(ITextAssetLoader source) => _source = source;
@@ -202,6 +226,39 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 _payload -= description.Length * 2L;
             }
 
+            internal LocalCandidateConfigValueCodec.FreezeResult SaveValues(Type type, Array rows)
+            {
+                if (!Retainable || Codec == null) return LocalCandidateConfigValueCodec.FreezeResult.Unsupported;
+                var result = Codec.Freeze(rows, type, LocalCandidateConfigValueCodec.MaxNodes - _nodes, out var template);
+                if (result == LocalCandidateConfigValueCodec.FreezeResult.Limit) Retainable = false;
+                if (result == LocalCandidateConfigValueCodec.FreezeResult.Success && Reserve(template.PayloadBytes))
+                {
+                    Values.Add(type, template);
+                    _nodes = checked(_nodes + template.NodeCount);
+                }
+                return result;
+            }
+
+            internal Array Materialize(LocalCandidateConfigValueCodec.Template template, Type type)
+            {
+                var count = template.NodeCount;
+                if (count > _copies.Length)
+                {
+                    var extra = checked((count - _copies.Length) * 16L + (_copies.Length == 0 ? 128L : 0L));
+                    if (!Retainable || !ReservePayload(extra)) return template.Materialize(type);
+                    _copies = new object[count];
+                    _visiting = new bool[count];
+                }
+                return template.Materialize(type, _copies, _visiting);
+            }
+
+            internal void EvictValues(Type type, LocalCandidateConfigValueCodec.Template template)
+            {
+                Values.Remove(type);
+                _nodes -= template.NodeCount;
+                _payload -= template.PayloadBytes;
+            }
+
             private bool ReserveRead(string path, long size)
             {
                 if (_sealed) Retainable = false;
@@ -211,23 +268,30 @@ namespace AbilityKit.Demo.Moba.Config.Core
             private bool Reserve(long payload)
             {
                 if (!Retainable) return false;
-                if (_text.Count + _binary.Count + Descriptions.Count >= _entryLimit || payload > _payloadLimit - _payload)
+                if (_text.Count + _binary.Count + Descriptions.Count + Values.Count >= _entryLimit)
                 {
                     Retainable = false;
                     return false;
                 }
-                _payload += payload;
+                return ReservePayload(payload);
+            }
+
+            private bool ReservePayload(long payload)
+            {
+                if (!Retainable) return false;
+                if (payload < 0 || payload > _payloadLimit - _payload) { Retainable = false; return false; }
+                _payload = checked(_payload + payload);
                 return true;
             }
         }
 
         private sealed class DescriptionDeserializer : ConfigGroupDeserializerBase
         {
-            private readonly MobaLubanBinaryGroupDeserializer _inner;
+            private readonly IConfigGroupDeserializer _inner;
             private readonly ResourceVersion _resources;
             private readonly LocalCandidateConfigDescriptionReuse _owner;
 
-            internal DescriptionDeserializer(MobaLubanBinaryGroupDeserializer inner, ResourceVersion resources,
+            internal DescriptionDeserializer(IConfigGroupDeserializer inner, ResourceVersion resources,
                 LocalCandidateConfigDescriptionReuse owner)
             {
                 _inner = inner;
@@ -237,13 +301,67 @@ namespace AbilityKit.Demo.Moba.Config.Core
 
             public override Array DeserializeFromBytes(byte[] bytes, Type dtoType)
             {
+                return Read(dtoType, () => ReadBytes(bytes, dtoType), () => _inner.DeserializeFromBytes(bytes, dtoType));
+            }
+
+            private Array Read(Type type, Func<Array> decode, Func<Array> original)
+            {
+                if (JsonConvert.DefaultSettings != null)
+                {
+                    _resources.Invalidate();
+                    return Decode(original);
+                }
+                if (_resources.Retainable && _resources.Values.TryGetValue(type, out var template))
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        var rows = _resources.Materialize(template, type);
+                        _owner.Hits++;
+                        _owner.ValueHits++;
+                        return rows;
+                    }
+                    catch (LocalCandidateConfigValueCodec.IntegrityException)
+                    {
+                        _resources.EvictValues(type, template);
+                        _owner.Fallbacks++;
+                    }
+                    finally { _owner.LastMaterializeTicks += Stopwatch.GetTimestamp() - started; }
+                    return Decode(original);
+                }
+                var fresh = Decode(decode);
+                if (_resources.Retainable && _resources.Codec != null)
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        if (_resources.SaveValues(type, fresh) == LocalCandidateConfigValueCodec.FreezeResult.Unsupported)
+                        {
+                            _owner.UnsupportedTables++;
+                            _owner.LastUnsupportedType = type.FullName;
+                        }
+                    }
+                    finally { _owner.LastFreezeTicks += Stopwatch.GetTimestamp() - started; }
+                    if (_resources.Retainable && _resources.Values.TryGetValue(type, out var frozen))
+                    {
+                        var materializeStarted = Stopwatch.GetTimestamp();
+                        try { return _resources.Materialize(frozen, type); }
+                        finally { _owner.LastMaterializeTicks += Stopwatch.GetTimestamp() - materializeStarted; }
+                    }
+                }
+                return fresh;
+            }
+
+            private Array Decode(Func<Array> read)
+            {
                 var started = Stopwatch.GetTimestamp();
-                try { return ReadBytes(bytes, dtoType); }
+                try { return read(); }
                 finally { _owner.LastDecodeTicks += Stopwatch.GetTimestamp() - started; }
             }
 
             private Array ReadBytes(byte[] bytes, Type dtoType)
             {
+                var binary = (MobaLubanBinaryGroupDeserializer)_inner;
                 if (_resources.Retainable && _resources.Descriptions.TryGetValue(dtoType, out var description))
                 {
                     try
@@ -257,11 +375,11 @@ namespace AbilityKit.Demo.Moba.Config.Core
                     {
                         _resources.EvictDescription(dtoType, description);
                         _owner.Fallbacks++;
-                        return _inner.DeserializeFromBytes(bytes, dtoType);
+                        return binary.DeserializeFromBytes(bytes, dtoType);
                     }
                 }
-                if (!_resources.Retainable) return _inner.DeserializeFromBytes(bytes, dtoType);
-                description = _inner.DescribeTable(bytes, dtoType);
+                if (!_resources.Retainable) return binary.DeserializeFromBytes(bytes, dtoType);
+                description = binary.DescribeTable(bytes, dtoType);
                 var freshRows = CreateRows(description, dtoType);
                 _resources.SaveDescription(dtoType, description);
                 return freshRows;
@@ -275,7 +393,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
             private Array CreateRows(string description, Type type)
             {
                 if (JsonConvert.DefaultSettings != null)
-                    return _inner.CreateRows(description, type);
+                    return ((MobaLubanBinaryGroupDeserializer)_inner).CreateRows(description, type);
                 if (type == typeof(BuffDTO) || type == typeof(ContinuousTagTemplateDTO) || type == typeof(SkillFlowDTO))
                     return JsonNetMobaConfigDtoDeserializer.Instance.DeserializeDtoArray(description, type);
                 var rows = (Array)JsonConvert.DeserializeObject(description, type.MakeArrayType());
@@ -289,7 +407,8 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 return filtered;
             }
 
-            public override Array DeserializeFromText(string text, Type dtoType) => _inner.DeserializeFromText(text, dtoType);
+            public override Array DeserializeFromText(string text, Type dtoType) =>
+                Read(dtoType, () => _inner.DeserializeFromText(text, dtoType), () => _inner.DeserializeFromText(text, dtoType));
             public override bool CanHandle(Type dtoType) => _inner.CanHandle(dtoType);
         }
     }

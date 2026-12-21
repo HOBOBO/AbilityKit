@@ -40,7 +40,9 @@ namespace AbilityKit.Combat.Collision
             {
                 BroadphaseType.Naive => new NaiveCollisionWorld(),
                 BroadphaseType.Grid => new GridCollisionWorld(options.GridCellSize, options.InitialCapacity),
-                // NOTE: DynamicAabbTree 后端尚未实现（无 tree-backed world），暂等价 Grid；建 tree-world 另列。
+                /*
+                 * 动态树目前仅提供独立的广相索引，没有配套的碰撞世界；此选项回退到网格世界。
+                 */
                 BroadphaseType.DynamicAabbTree => new GridCollisionWorld(options.GridCellSize, options.InitialCapacity),
                 _ => new NaiveCollisionWorld()
             };

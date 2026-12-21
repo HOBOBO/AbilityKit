@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using AbilityKit.Ability.Config.Authoring;
 
 namespace AbilityKit.Ability.Editor.Utilities
@@ -152,6 +153,50 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (string.IsNullOrEmpty(prefix)) return fieldName;
             if (string.IsNullOrEmpty(fieldName)) return prefix;
             return prefix + "_" + fieldName;
+        }
+
+        /// <summary>
+        /// 按运行时编译顺序展开动作参数，供编译与静态审查共同使用。
+        /// </summary>
+        internal static IEnumerable<(string Name, string Path, TriggerValueRefData Value, bool Nested, long? ListItem)> EnumerateRuntimeActionArguments(
+            IReadOnlyList<TriggerArgumentData> arguments, string path, ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            string prefix = null)
+        {
+            if (arguments == null) yield break;
+            var ordered = new List<TriggerArgumentData>(arguments);
+            ordered.Sort((left, right) => string.Compare(left?.Name, right?.Name, StringComparison.Ordinal));
+            foreach (var argument in ordered)
+            {
+                if (argument == null || string.IsNullOrWhiteSpace(argument.Name)) continue;
+                var nested = prefix != null;
+                var name = ComposeRuntimeArgumentName(prefix, argument.Name);
+                var argumentPath = path + (nested ? ".fields." : ".arguments.") + argument.Name;
+                var value = argument.Value;
+                if (value?.Type == TriggerValueType.Object)
+                {
+                    if (value.Source != TriggerValueSource.Constant)
+                    {
+                        diagnostics?.Add(new TriggerAuthoringDiagnostic("TRG2080", TriggerAuthoringDiagnosticSeverity.Error,
+                            argumentPath + ".source", "仅当 Object 值为常量字段容器时，Runtime Plan 导出才能展开对象参数。"));
+                        continue;
+                    }
+                    foreach (var leaf in EnumerateRuntimeActionArguments(value.Fields, argumentPath, diagnostics, name))
+                        yield return leaf;
+                }
+                else if (value?.Type == TriggerValueType.IntegerList && value.Source == TriggerValueSource.Constant)
+                {
+                    var values = value.IntegerListValue;
+                    if (values == null || values.Count == 0)
+                    {
+                        diagnostics?.Add(new TriggerAuthoringDiagnostic("TRG2031", TriggerAuthoringDiagnosticSeverity.Error,
+                            argumentPath, "导出 Runtime Plan 时，IntegerList 常量必须至少包含一个值。"));
+                        continue;
+                    }
+                    for (var index = 0; index < values.Count; index++)
+                        yield return (index == 0 ? name : name + index.ToString(CultureInfo.InvariantCulture), argumentPath, value, nested, values[index]);
+                }
+                else yield return (name, argumentPath, value, nested, null);
+            }
         }
 
         private static void AddRejectedObjectDiagnostic(

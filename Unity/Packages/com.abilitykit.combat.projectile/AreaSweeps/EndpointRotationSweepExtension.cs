@@ -15,10 +15,18 @@ namespace AbilityKit.Combat.Projectile.AreaSweeps
         /// </summary>
         public const string ExtensionKey = "abilitykit.area.endpoint-rotation";
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 获取用于注册和查找端点旋转扩展的稳定标识，与定义载荷的版本无关。
+        /// </summary>
         public string Key => ExtensionKey;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// 解析端点旋转定义，为近端锚定的固定尺寸矩形创建按帧求值的扫掠实例。
+        /// </summary>
+        /// <param name="definition">版本一的定义，载荷为小端序浮点偏航角和整数持续帧数，共八字节。</param>
+        /// <param name="initialShape">宽、长为有限正数且锚点位于起始边中点的矩形。</param>
+        /// <returns>根据经过帧数计算当前朝向与跨帧查询的扫掠实例。</returns>
+        /// <exception cref="InvalidOperationException">版本或载荷不符，或形状、偏航角或持续帧数不支持。</exception>
         public IAreaSweep Create(AreaSweepDefinition definition, in OverlapShapeQuery initialShape)
         {
             if (definition.Version != 1 || definition.Payload.Length != 8)
@@ -31,6 +39,9 @@ namespace AbilityKit.Combat.Projectile.AreaSweeps
             return new RotationSweep(yaw, duration);
         }
 
+        /// <summary>
+        /// 围绕矩形近端锚点按帧插值偏航角，用加宽加长的分段矩形近似跨帧覆盖范围。
+        /// </summary>
         private sealed class RotationSweep : IAreaSweep
         {
             private readonly float _yaw;
@@ -42,6 +53,10 @@ namespace AbilityKit.Combat.Projectile.AreaSweeps
                 _duration = duration;
             }
 
+            /// <summary>
+            /// 返回当前帧的矩形；旋转期间按角差分段并向列表追加跨帧查询，覆盖锚点移动。
+            /// 超过持续帧数后保留终止角度，不再追加旋转扫掠查询。
+            /// </summary>
             public OverlapShapeQuery Evaluate(in OverlapShapeQuery baseShape, in Vec3 previousAnchor,
                 int elapsedFrames, List<OverlapShapeQuery> sweepQueries)
             {

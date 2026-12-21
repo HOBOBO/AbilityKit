@@ -2,6 +2,11 @@ using AbilityKit.Modifiers;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    /// <summary>
+    /// 添加技能参数修饰动作的强类型参数。
+    /// </summary>
+    [GenerateMobaPlanActionSchema(Systems.TriggeringConstants.Actions.AddSkillParamModifier,
+        AuthoringDisplayName = "添加技能参数修饰", AuthoringCategory = "Action/Skill", FactoryMethod = "CreateArgs")]
     public readonly struct AddSkillParamModifierArgs
     {
         public AddSkillParamModifierArgs(

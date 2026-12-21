@@ -19,10 +19,11 @@ namespace AbilityKit.Ability.Editor.Utilities
     }
 
     /// <summary>
-    /// 声明已核对整数访问契约的订阅载荷字段，不从显示目录推断可读性。
+    /// 提供当前编辑目录中的配置字段及显式允许的间接字段 ID，不从显示目录推断可读性。
     /// </summary>
-    internal interface ITriggerAuthoringEventFieldIdProvider
+    internal interface ITriggerAuthoringPayloadOptionsProvider
     {
+        IReadOnlyList<TriggerPayloadFieldData> GetConfiguredEventFields(string eventName, TriggerEventDefinitionData definition);
         IReadOnlyList<TriggerAuthoringPayloadFieldId> GetEventFieldIds(string eventName, TriggerEventDefinitionData definition);
     }
 
@@ -31,27 +32,32 @@ namespace AbilityKit.Ability.Editor.Utilities
     /// </summary>
     internal readonly struct TriggerAuthoringPayloadFieldId
     {
-        internal const string SemanticId = "trigger.payload-field-id";
-
-        internal TriggerAuthoringPayloadFieldId(string path, string meaning)
+        internal TriggerAuthoringPayloadFieldId(string path, string meaning, bool supportsInt = true, Type payloadType = null)
         {
             Path = path;
             Meaning = meaning;
+            SupportsInt = supportsInt;
+            PayloadType = payloadType;
         }
 
         internal string Path { get; }
         internal string Meaning { get; }
+        internal bool SupportsInt { get; }
+        internal Type PayloadType { get; }
         internal int Id => TriggerPlanCompilerResolvers.ResolvePayloadFieldId(Path);
 
         internal static TriggerAuthoringPayloadFieldId[] Intersect(
-            IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> contracts)
+            IReadOnlyList<IReadOnlyList<TriggerAuthoringPayloadFieldId>> contracts, TriggerParameterDescriptor parameter = null)
         {
             if (contracts == null || contracts.Count == 0 || contracts.Any(contract => contract == null))
                 return Array.Empty<TriggerAuthoringPayloadFieldId>();
 
-            return contracts[0].Where(field => !string.IsNullOrWhiteSpace(field.Path) &&
+            bool Allows(TriggerAuthoringPayloadFieldId field) =>
+                (parameter?.PayloadFieldReadType == TriggerValueType.Number || field.SupportsInt) &&
+                (parameter?.PayloadFieldReadOn == null || (field.PayloadType != null && parameter.PayloadFieldReadOn.IsAssignableFrom(field.PayloadType)));
+            return contracts[0].Where(field => Allows(field) && !string.IsNullOrWhiteSpace(field.Path) &&
                     !string.IsNullOrWhiteSpace(field.Meaning) && field.Id > 0 &&
-                    contracts.All(contract => contract.Any(candidate =>
+                    contracts.All(contract => contract.Any(candidate => Allows(candidate) &&
                         string.Equals(candidate.Path, field.Path, StringComparison.Ordinal) &&
                         string.Equals(candidate.Meaning, field.Meaning, StringComparison.Ordinal)) &&
                         !contract.Any(candidate => string.Equals(candidate.Path, field.Path, StringComparison.Ordinal) &&
@@ -288,19 +294,22 @@ namespace AbilityKit.Ability.Editor.Utilities
         private readonly List<TriggerEventDefinitionData> _events;
         private readonly TriggerAuthoringValueSourceCatalog _values;
         private readonly TriggerAuthoringReferenceCatalog _references;
+        private readonly Dictionary<TriggerEventDefinitionData, (Type PayloadType, bool AuthoritativeFields)> _subscriptionPayloads;
 
         internal TriggerAuthoringExtensionContext(
             TriggerAuthoringProjectAsset project,
             TriggerTypeDescriptorCatalog types,
             List<TriggerEventDefinitionData> events,
             TriggerAuthoringValueSourceCatalog values,
-            TriggerAuthoringReferenceCatalog references)
+            TriggerAuthoringReferenceCatalog references,
+            Dictionary<TriggerEventDefinitionData, (Type PayloadType, bool AuthoritativeFields)> subscriptionPayloads = null)
         {
             Project = project;
             _types = types;
             _events = events;
             _values = values;
             _references = references;
+            _subscriptionPayloads = subscriptionPayloads;
         }
 
         public TriggerAuthoringProjectAsset Project { get; }
@@ -346,6 +355,18 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (definition == null || string.IsNullOrWhiteSpace(definition.Id))
                 throw new ArgumentException("事件扩展必须提供有效的事件定义。", nameof(definition));
             _events.Add(definition);
+        }
+
+        /// <summary>
+        /// 注册由运行时订阅映射确定载荷类型的事件，项目目录不得用其他入口的类型覆盖其载荷。
+        /// </summary>
+        internal void RegisterSubscriptionEvent(TriggerEventDefinitionData definition, Type payloadType, bool authoritativeFields = false)
+        {
+            if (_events == null) return;
+            if (payloadType == null || definition?.PayloadType != payloadType.FullName)
+                throw new ArgumentException("订阅事件必须声明实际载荷类型的完整名称。", nameof(definition));
+            RegisterEvent(definition);
+            _subscriptionPayloads?.Add(definition, (payloadType, authoritativeFields));
         }
 
         private void RegisterNode(TriggerTypeDescriptor descriptor, TriggerNodeKind expectedKind)
@@ -541,19 +562,10 @@ namespace AbilityKit.Ability.Editor.Utilities
 
     internal static class TriggerAuthoringExtensionRegistry
     {
-        internal static IReadOnlyList<TriggerAuthoringPayloadFieldId> GetEventFieldIds(
-            TriggerAuthoringProjectAsset project, string eventName, TriggerEventDefinitionData definition)
-        {
-            if (project == null || definition == null || project.ExtensionIds.Count == 0) return null;
-            var contracts = new List<IReadOnlyList<TriggerAuthoringPayloadFieldId>>();
-            foreach (var extension in CreateExtensions())
-                if (project.ExtensionIds.Contains(extension.Id) && extension is ITriggerAuthoringEventFieldIdProvider provider)
-                {
-                    var contract = provider.GetEventFieldIds(eventName, definition);
-                    if (contract != null) contracts.Add(contract);
-                }
-            return contracts.Count == 0 ? null : TriggerAuthoringPayloadFieldId.Intersect(contracts);
-        }
+        internal static IReadOnlyList<ITriggerAuthoringPayloadOptionsProvider> GetPayloadOptionsProviders(TriggerAuthoringProjectAsset project) =>
+            project == null || project.ExtensionIds.Count == 0 ? Array.Empty<ITriggerAuthoringPayloadOptionsProvider>() :
+                CreateExtensions().Where(extension => project.ExtensionIds.Contains(extension.Id))
+                    .OfType<ITriggerAuthoringPayloadOptionsProvider>().ToArray();
 
         internal static (bool Available, List<TriggerAuthoringExternalReference> Locations, List<string> Errors,
             List<TriggerAuthoringDiagnostic> Review) FindExternalTriggerReferences(
@@ -597,10 +609,11 @@ namespace AbilityKit.Ability.Editor.Utilities
             Apply(project, catalog, null, null, null);
         }
 
-        public static List<TriggerEventDefinitionData> GetEvents(TriggerAuthoringProjectAsset project)
+        public static List<TriggerEventDefinitionData> GetEvents(TriggerAuthoringProjectAsset project,
+            Dictionary<TriggerEventDefinitionData, (Type PayloadType, bool AuthoritativeFields)> subscriptionPayloads = null)
         {
             var result = new List<TriggerEventDefinitionData>();
-            if (project != null) Apply(project, null, result, null, null);
+            if (project != null) Apply(project, null, result, null, null, subscriptionPayloads);
             return result;
         }
 
@@ -638,7 +651,8 @@ namespace AbilityKit.Ability.Editor.Utilities
             TriggerTypeDescriptorCatalog types,
             List<TriggerEventDefinitionData> events,
             TriggerAuthoringValueSourceCatalog values,
-            TriggerAuthoringReferenceCatalog references)
+            TriggerAuthoringReferenceCatalog references,
+            Dictionary<TriggerEventDefinitionData, (Type PayloadType, bool AuthoritativeFields)> subscriptionPayloads = null)
         {
             var enabled = new HashSet<string>(project.ExtensionIds, StringComparer.Ordinal);
             if (enabled.Count == 0) return;
@@ -662,7 +676,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                         types,
                         events,
                         values,
-                        references));
+                        references,
+                        subscriptionPayloads));
                 }
                 catch (Exception ex)
                 {

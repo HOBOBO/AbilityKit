@@ -1,7 +1,8 @@
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
     /// <summary>Marks the current attack as a critical hit. The damage pipeline owns the multiplier.</summary>
-    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.SetAttackCritical)]
+    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.SetAttackCritical,
+        AuthoringDisplayName = "Set attack critical", AuthoringCategory = "Action/Combat")]
     public readonly struct SetAttackCriticalArgs
     {
         public readonly int ReasonKind;

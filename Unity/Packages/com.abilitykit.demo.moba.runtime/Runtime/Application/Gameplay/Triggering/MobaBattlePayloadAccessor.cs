@@ -1,10 +1,8 @@
-using System;
-using System.Collections.Generic;
-using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Minions;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Payload;
@@ -13,7 +11,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 {
     public static class MobaBattlePayloadFields
     {
-        private static readonly HashSet<int> RegisteredSkillParameterFieldIds = new HashSet<int>();
+        internal const string SkillParameterPathPrefix = "skill_level_";
 
         public const string AttackerActorId = "attacker_actor_id";
         public const string TargetActorId = "target_actor_id";
@@ -49,6 +47,8 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         public const string ReasonParam = "reason_param";
         public const string UnitActorId = "unit_actor_id";
         public const string KillerActorId = "killer_actor_id";
+        public const string ActorId = "actor_id";
+        public const string Damage = "damage";
         public const string WaveId = "wave_id";
         public const string SourceTeamId = "source_team_id";
         public const string TargetTeamId = "target_team_id";
@@ -74,638 +74,159 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             return StableStringId.Get("payload:" + fieldName);
         }
 
-        /// <summary>
-        /// Registers level-table parameter names as ProjectileHit payload fields.
-        /// The registration is deliberately driven by loaded config so gameplay
-        /// trigger validation can accept only parameters that actually exist.
-        /// </summary>
-        public static void RegisterSkillParameterFields(MobaConfigDatabase configs)
-        {
-            if (configs == null) return;
-            foreach (var skill in configs.GetAllSkills())
-            {
-                if (skill == null || skill.LevelTableId <= 0 ||
-                    !configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) ||
-                    table?.ParamNames == null) continue;
-                foreach (var name in table.ParamNames)
-                {
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    var fieldId = FieldId("skill_level_" + name);
-                    lock (RegisteredSkillParameterFieldIds)
-                        RegisteredSkillParameterFieldIds.Add(fieldId);
-                }
-            }
-        }
-
-        public static bool IsRegisteredSkillParameterField(int fieldId)
-        {
-            lock (RegisteredSkillParameterFieldIds)
-                return RegisteredSkillParameterFieldIds.Contains(fieldId);
-        }
-
-        public static bool IsKnownFieldId(int fieldId)
-        {
-            return MobaBattlePayloadAccessor.SupportsAttackInfoField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsAttackCalcInfoField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsDamageResultField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsHealRequestField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsHealthChangeResultField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsUnitDieField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsUnitEventField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsProjectileHitField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsAreaField(fieldId)
-                || MobaBattlePayloadAccessor.SupportsProjectileEventField(fieldId)
-                || IsRegisteredSkillParameterField(fieldId)
-                || MobaMinionBaseDamagePayloadAccessor.SupportsField(fieldId);
-        }
     }
 
-    public sealed class MobaMinionBaseDamagePayloadAccessor :
-        IPayloadIntAccessor<MobaMinionBaseDamageEvent>, IPayloadDoubleAccessor<MobaMinionBaseDamageEvent>
+    /// <summary>
+    /// 小兵基地伤害事件的完整数值读取契约。
+    /// </summary>
+    [GeneratePayloadAccessor(typeof(MobaMinionBaseDamageEvent), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ActorId), nameof(MobaMinionBaseDamageEvent.ActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaMinionBaseDamageEvent), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.SourceTeamId), nameof(MobaMinionBaseDamageEvent.SourceTeamId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaMinionBaseDamageEvent), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetTeamId), nameof(MobaMinionBaseDamageEvent.TargetTeamId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaMinionBaseDamageEvent), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.Damage), nameof(MobaMinionBaseDamageEvent.Damage), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaMinionBaseDamageEvent), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.WaveId), nameof(MobaMinionBaseDamageEvent.WaveId), PayloadAccessorValueKind.NarrowInt64)]
+    [GeneratePayloadAccessor(typeof(MobaMinionBaseDamageEvent), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.Frame), nameof(MobaMinionBaseDamageEvent.Frame), PayloadAccessorValueKind.Int)]
+    public sealed partial class MobaMinionBaseDamagePayloadAccessor
     {
-        private static readonly int ActorId = MobaBattlePayloadFields.FieldId("actor_id");
-        private static readonly int SourceTeamId = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.SourceTeamId);
-        private static readonly int TargetTeamId = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetTeamId);
-        private static readonly int Damage = MobaBattlePayloadFields.FieldId("damage");
-        private static readonly int Frame = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.Frame);
-        private static readonly int WaveId = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.WaveId);
-
-        public static bool SupportsField(int fieldId) => fieldId == ActorId || fieldId == SourceTeamId ||
-            fieldId == TargetTeamId || fieldId == Damage || fieldId == Frame || fieldId == WaveId;
-
-        public bool TryGet(in MobaMinionBaseDamageEvent args, int fieldId, out int value)
-        {
-            if (fieldId == ActorId) value = args.ActorId;
-            else if (fieldId == SourceTeamId) value = args.SourceTeamId;
-            else if (fieldId == TargetTeamId) value = args.TargetTeamId;
-            else if (fieldId == Damage) value = args.Damage;
-            else if (fieldId == Frame) value = args.Frame;
-            else if (fieldId == WaveId) value = (int)args.WaveId;
-            else { value = default; return false; }
-            return true;
-        }
-
-        public bool TryGet(in MobaMinionBaseDamageEvent args, int fieldId, out double value)
-        {
-            if (TryGet(in args, fieldId, out int integer)) value = integer;
-            else { value = default; return false; }
-            return true;
-        }
     }
 
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsAttackInfoField",
-        false,
-        nameof(MobaBattlePayloadFields.AttackerActorId),
-        nameof(MobaBattlePayloadFields.TargetActorId),
-        nameof(MobaBattlePayloadFields.DamageType),
-        nameof(MobaBattlePayloadFields.CritType),
-        nameof(MobaBattlePayloadFields.ReasonKind),
-        nameof(MobaBattlePayloadFields.ReasonParam),
-        nameof(MobaBattlePayloadFields.TargetHp),
-        nameof(MobaBattlePayloadFields.TargetMaxHp),
-        nameof(MobaBattlePayloadFields.BaseDamage),
-        nameof(MobaBattlePayloadFields.DamageRate),
-        nameof(MobaBattlePayloadFields.FlatBonus),
-        nameof(MobaBattlePayloadFields.FinalDamage))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsAttackCalcInfoField",
-        false,
-        nameof(MobaBattlePayloadFields.AttackerActorId),
-        nameof(MobaBattlePayloadFields.TargetActorId),
-        nameof(MobaBattlePayloadFields.DamageType),
-        nameof(MobaBattlePayloadFields.CritType),
-        nameof(MobaBattlePayloadFields.ReasonKind),
-        nameof(MobaBattlePayloadFields.ReasonParam),
-        nameof(MobaBattlePayloadFields.BaseDamage),
-        nameof(MobaBattlePayloadFields.DamageRate),
-        nameof(MobaBattlePayloadFields.FlatBonus),
-        nameof(MobaBattlePayloadFields.FinalDamage),
-        nameof(MobaBattlePayloadFields.RawDamage),
-        nameof(MobaBattlePayloadFields.MitigatedDamage),
-        nameof(MobaBattlePayloadFields.ShieldAbsorb),
-        nameof(MobaBattlePayloadFields.HpDamage))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsDamageResultField",
-        false,
-        nameof(MobaBattlePayloadFields.AttackerActorId),
-        nameof(MobaBattlePayloadFields.TargetActorId),
-        nameof(MobaBattlePayloadFields.DamageType),
-        nameof(MobaBattlePayloadFields.CritType),
-        nameof(MobaBattlePayloadFields.ReasonKind),
-        nameof(MobaBattlePayloadFields.ReasonParam),
-        nameof(MobaBattlePayloadFields.DamageValue),
-        nameof(MobaBattlePayloadFields.ShieldAbsorb),
-        nameof(MobaBattlePayloadFields.TargetHp),
-        nameof(MobaBattlePayloadFields.TargetMaxHp))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsHealRequestField",
-        false,
-        nameof(MobaBattlePayloadFields.HealerActorId),
-        nameof(MobaBattlePayloadFields.TargetActorId),
-        nameof(MobaBattlePayloadFields.HealType),
-        nameof(MobaBattlePayloadFields.RequestedValue),
-        nameof(MobaBattlePayloadFields.ReasonKind),
-        nameof(MobaBattlePayloadFields.ReasonParam),
-        nameof(MobaBattlePayloadFields.AllowDeadTarget))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsHealthChangeResultField",
-        false,
-        nameof(MobaBattlePayloadFields.ChangeKind),
-        nameof(MobaBattlePayloadFields.SourceActorId),
-        nameof(MobaBattlePayloadFields.TargetActorId),
-        nameof(MobaBattlePayloadFields.ValueType),
-        nameof(MobaBattlePayloadFields.RequestedValue),
-        nameof(MobaBattlePayloadFields.AppliedValue),
-        nameof(MobaBattlePayloadFields.OverhealValue),
-        nameof(MobaBattlePayloadFields.OldHp),
-        nameof(MobaBattlePayloadFields.TargetHp),
-        nameof(MobaBattlePayloadFields.TargetMaxHp),
-        nameof(MobaBattlePayloadFields.ReasonKind),
-        nameof(MobaBattlePayloadFields.ReasonParam))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsUnitDieField",
-        false,
-        nameof(MobaBattlePayloadFields.UnitActorId),
-        nameof(MobaBattlePayloadFields.TargetActorId),
-        nameof(MobaBattlePayloadFields.KillerActorId),
-        nameof(MobaBattlePayloadFields.AttackerActorId),
-        nameof(MobaBattlePayloadFields.DamageType),
-        nameof(MobaBattlePayloadFields.ReasonKind),
-        nameof(MobaBattlePayloadFields.ReasonParam),
-        nameof(MobaBattlePayloadFields.DamageValue))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsUnitEventField",
-        false,
-        nameof(MobaBattlePayloadFields.UnitActorId))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsSummonField",
-        false,
-        nameof(MobaBattlePayloadFields.SummonActorId),
-        nameof(MobaBattlePayloadFields.SummonId),
-        nameof(MobaBattlePayloadFields.OwnerActorId),
-        nameof(MobaBattlePayloadFields.RootOwnerActorId),
-        nameof(MobaBattlePayloadFields.Reason))]
-    [GeneratePayloadFieldIds(
-        typeof(MobaBattlePayloadFields),
-        "SupportsProjectileHitField",
-        false,
-        nameof(MobaBattlePayloadFields.ProjectileDistanceTravelled),
-        nameof(MobaBattlePayloadFields.ProjectileElapsedSeconds),
-        nameof(MobaBattlePayloadFields.ProjectileElapsedFrames),
-        nameof(MobaBattlePayloadFields.ProjectileSpawnFrame),
-        nameof(MobaBattlePayloadFields.ProjectileSpawnPositionX),
-        nameof(MobaBattlePayloadFields.ProjectileSpawnPositionY),
-        nameof(MobaBattlePayloadFields.ProjectileSpawnPositionZ),
-        nameof(MobaBattlePayloadFields.ProjectileTargetHp),
-        nameof(MobaBattlePayloadFields.ProjectileTargetMaxHp),
-        nameof(MobaBattlePayloadFields.ProjectileTargetMissingHealthRatio),
-        nameof(MobaBattlePayloadFields.ProjectileSkillLevel))]
-    [GeneratePayloadFieldIds(typeof(MobaBattlePayloadFields), "SupportsAreaField", false,
-        nameof(MobaBattlePayloadFields.AreaCrossingDirection),
-        nameof(MobaBattlePayloadFields.AreaResidenceMs),
-        nameof(MobaBattlePayloadFields.AreaResidenceRatio))]
-    [GeneratePayloadFieldIds(typeof(MobaBattlePayloadFields), "SupportsProjectileEventField", false,
-        nameof(MobaBattlePayloadFields.ProjectileExitReason))]
-    public sealed partial class MobaBattlePayloadAccessor :
-        IPayloadIntAccessor<ProjectileEventArgs>,
-        IPayloadDoubleAccessor<ProjectileEventArgs>,
-        IPayloadIntAccessor<AreaEventArgs>,
-        IPayloadDoubleAccessor<AreaEventArgs>,
-        IPayloadIntAccessor<AttackInfo>,
-        IPayloadDoubleAccessor<AttackInfo>,
-        IPayloadIntAccessor<AttackCalcInfo>,
-        IPayloadDoubleAccessor<AttackCalcInfo>,
-        IPayloadIntAccessor<DamageResult>,
-        IPayloadDoubleAccessor<DamageResult>,
-        IPayloadIntAccessor<MobaHealRequest>,
-        IPayloadDoubleAccessor<MobaHealRequest>,
-        IPayloadIntAccessor<MobaHealthChangeResult>,
-        IPayloadDoubleAccessor<MobaHealthChangeResult>,
-        IPayloadIntAccessor<UnitDieEventPayload>,
-        IPayloadDoubleAccessor<UnitDieEventPayload>,
-        IPayloadIntAccessor<UnitEventPayload>,
-        IPayloadDoubleAccessor<UnitEventPayload>,
-        IPayloadIntAccessor<SummonEventPayload>,
-        IPayloadIntAccessor<ProjectileHitArgs>,
-        IPayloadDoubleAccessor<ProjectileHitArgs>
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.HealerActorId), nameof(MobaHealRequest.HealerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(MobaHealRequest.TargetActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.HealType), nameof(MobaHealRequest.HealType), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.RequestedValue), nameof(MobaHealRequest.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonKind), nameof(MobaHealRequest.ReasonKind), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonParam), nameof(MobaHealRequest.ReasonParam), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealRequest), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AllowDeadTarget), nameof(MobaHealRequest.AllowDeadTarget), PayloadAccessorValueKind.Bool)]
+    public sealed partial class MobaHealRequestPayloadAccessor
     {
-        public bool TryGet(in ProjectileEventArgs args, int fieldId, out int value)
-        {
-            value = 0;
-            if (args == null || args.EventId != "projectile.exit" || fieldId != ProjectileExitReasonId) return false;
-            value = (int)args.ExitReason;
-            return true;
-        }
-        public bool TryGet(in ProjectileEventArgs args, int fieldId, out double value)
-        { var found = TryGet(in args, fieldId, out int integer); value = integer; return found; }
+    }
 
-        public bool TryGet(in AreaEventArgs args, int fieldId, out int value)
-        {
-            value = 0;
-            if (args == null || fieldId != AreaCrossingDirectionId) return false;
-            value = args.CrossingDirection;
-            return true;
-        }
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ChangeKind), nameof(MobaHealthChangeResult.Kind), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.SourceActorId), nameof(MobaHealthChangeResult.SourceActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(MobaHealthChangeResult.TargetActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ValueType), nameof(MobaHealthChangeResult.ValueType), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.RequestedValue), nameof(MobaHealthChangeResult.RequestedValue), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AppliedValue), nameof(MobaHealthChangeResult.AppliedValue), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.OverhealValue), nameof(MobaHealthChangeResult.OverhealValue), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.OldHp), nameof(MobaHealthChangeResult.OldHp), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetHp), nameof(MobaHealthChangeResult.TargetHp), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetMaxHp), nameof(MobaHealthChangeResult.TargetMaxHp), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonKind), nameof(MobaHealthChangeResult.ReasonKind), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaHealthChangeResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonParam), nameof(MobaHealthChangeResult.ReasonParam), PayloadAccessorValueKind.Int)]
+    public sealed partial class MobaHealthChangeResultPayloadAccessor
+    {
+    }
 
-        public bool TryGet(in AreaEventArgs args, int fieldId, out double value)
-        {
-            if (args != null && args.HasResidenceSample)
-            {
-                if (fieldId == AreaResidenceMsId) { value = args.ResidenceMs; return true; }
-                if (fieldId == AreaResidenceRatioId) { value = args.ResidenceRatio; return true; }
-            }
-            var found = TryGet(in args, fieldId, out int integer);
-            value = integer;
-            return found;
-        }
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.UnitActorId), nameof(UnitDieEventPayload.ActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(UnitDieEventPayload.ActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.KillerActorId), nameof(UnitDieEventPayload.KillerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AttackerActorId), nameof(UnitDieEventPayload.KillerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageType), nameof(UnitDieEventPayload.DamageType), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonKind), nameof(UnitDieEventPayload.ReasonKind), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonParam), nameof(UnitDieEventPayload.ReasonParam), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(UnitDieEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageValue), nameof(UnitDieEventPayload.DamageValue), PayloadAccessorValueKind.DoubleOnly)]
+    public sealed partial class MobaUnitDiePayloadAccessor
+    {
+    }
 
-        public bool TryGet(in AttackInfo args, int fieldId, out int value)
-        {
-            value = 0;
-            if (args == null) return false;
+    [GeneratePayloadAccessor(typeof(UnitEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.UnitActorId), nameof(UnitEventPayload.ActorId), PayloadAccessorValueKind.Int)]
+    public sealed partial class MobaUnitEventPayloadAccessor
+    {
+    }
 
-            if (fieldId == AttackerActorIdId)
-            {
-                value = args.AttackerActorId;
-                return true;
-            }
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AttackerActorId), nameof(AttackInfo.AttackerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(AttackInfo.TargetActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageType), nameof(AttackInfo.DamageType), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.CritType), nameof(AttackInfo.CritType), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonKind), nameof(AttackInfo.ReasonKind), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonParam), nameof(AttackInfo.ReasonParam), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.BaseDamage), nameof(AttackInfo.BaseDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageRate), nameof(AttackInfo.DamageRate) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.FlatBonus), nameof(AttackInfo.FlatBonus) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.FinalDamage), nameof(AttackInfo.FinalDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetHp), nameof(AttackInfo.TargetHp), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetMaxHp), nameof(AttackInfo.TargetMaxHp), PayloadAccessorValueKind.DoubleOnly)]
+    public sealed partial class MobaAttackInfoPayloadAccessor
+    {
+    }
 
-            if (fieldId == TargetActorIdId)
-            {
-                value = args.TargetActorId;
-                return true;
-            }
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AttackerActorId), nameof(DamageResult.AttackerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(DamageResult.TargetActorId), PayloadAccessorValueKind.Int, FieldIdLabel = "目标 Actor")]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageType), nameof(DamageResult.DamageType), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.CritType), nameof(DamageResult.CritType), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonKind), nameof(DamageResult.ReasonKind), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonParam), nameof(DamageResult.ReasonParam), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageValue), nameof(DamageResult.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ShieldAbsorb), nameof(DamageResult.ShieldAbsorb), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetHp), nameof(DamageResult.TargetHp), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(DamageResult), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetMaxHp), nameof(DamageResult.TargetMaxHp), PayloadAccessorValueKind.DoubleOnly)]
+    public sealed partial class MobaDamageResultPayloadAccessor
+    {
+    }
 
-            if (fieldId == DamageTypeId)
-            {
-                value = (int)args.DamageType;
-                return true;
-            }
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AttackerActorId), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.AttackerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.TargetActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageType), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.DamageType), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.CritType), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.CritType), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonKind), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.ReasonKind), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ReasonParam), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.ReasonParam), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.BaseDamage), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.BaseDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.DamageRate), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.DamageRate) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.FlatBonus), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.FlatBonus) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.FinalDamage), nameof(AttackCalcInfo.Attack) + "." + nameof(AttackInfo.FinalDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.RawDamage), nameof(AttackCalcInfo.RawDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.MitigatedDamage), nameof(AttackCalcInfo.MitigatedDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ShieldAbsorb), nameof(AttackCalcInfo.ShieldAbsorb) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(AttackCalcInfo), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.HpDamage), nameof(AttackCalcInfo.HpDamage) + "." + nameof(CombatNumberValue.Value), PayloadAccessorValueKind.DoubleOnly)]
+    public sealed partial class MobaAttackCalcInfoPayloadAccessor
+    {
+    }
 
-            if (fieldId == CritTypeId)
-            {
-                value = (int)args.CritType;
-                return true;
-            }
+    /// <summary>
+    /// 召唤物事件的完整数值读取契约，保留生产者提供的原始整数值。
+    /// </summary>
+    [GeneratePayloadAccessor(typeof(SummonEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.SummonActorId), nameof(SummonEventPayload.SummonActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(SummonEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.SummonId), nameof(SummonEventPayload.SummonId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(SummonEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.OwnerActorId), nameof(SummonEventPayload.OwnerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(SummonEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.RootOwnerActorId), nameof(SummonEventPayload.RootOwnerActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(SummonEventPayload), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.Reason), nameof(SummonEventPayload.Reason), PayloadAccessorValueKind.Int)]
+    public sealed partial class MobaSummonEventPayloadAccessor
+    {
+    }
 
-            if (fieldId == ReasonKindId)
-            {
-                value = (int)args.ReasonKind;
-                return true;
-            }
+    [GeneratePayloadAccessor(typeof(BuffTriggerContext), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.TargetActorId), nameof(BuffTriggerContext.TargetActorId), PayloadAccessorValueKind.Int, FieldIdLabel = "目标 Actor")]
+    internal sealed partial class MobaBuffStagePayloadAccessor
+    {
+    }
 
-            if (fieldId == ReasonParamId)
-            {
-                value = args.ReasonParam;
-                return true;
-            }
+    [GeneratePayloadAccessor(typeof(AreaEventArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AreaCrossingDirection), nameof(AreaEventArgs.CrossingDirection), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(AreaEventArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AreaResidenceMs), nameof(AreaEventArgs.ResidenceMs), PayloadAccessorValueKind.DoubleOnly, AvailableWhen = nameof(AreaEventArgs.HasResidenceSample), AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(AreaEventArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.AreaResidenceRatio), nameof(AreaEventArgs.ResidenceRatio), PayloadAccessorValueKind.DoubleOnly, AvailableWhen = nameof(AreaEventArgs.HasResidenceSample), AuthoringDirectOnly = true)]
+    public sealed partial class MobaAreaPayloadAccessor
+    {
+    }
 
-            return false;
-        }
+    [GeneratePayloadAccessorOptions(ObjectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileEventArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileExitReason), nameof(ProjectileEventArgs.ExitReason), PayloadAccessorValueKind.Enum, AvailableWhen = nameof(ProjectileEventArgs.HasExitReason), AuthoringDirectOnly = true)]
+    public sealed partial class MobaProjectileEventPayloadAccessor
+    {
+    }
 
-        public bool TryGet(in AttackInfo args, int fieldId, out double value)
-        {
-            value = 0d;
-            if (args == null) return false;
-
-            if (fieldId == BaseDamageId) value = args.BaseDamage.Value;
-            else if (fieldId == DamageRateId) value = args.DamageRate.Value;
-            else if (fieldId == FlatBonusId) value = args.FlatBonus.Value;
-            else if (fieldId == FinalDamageId) value = args.FinalDamage.Value;
-            else if (fieldId == TargetHpId) value = args.TargetHp;
-            else if (fieldId == TargetMaxHpId) value = args.TargetMaxHp;
-            else if (TryGet(in args, fieldId, out int intValue)) value = intValue;
-            else return false;
-
-            return true;
-        }
-
-        public bool TryGet(in AttackCalcInfo args, int fieldId, out int value)
-        {
-            value = 0;
-            return args != null && TryGet(in args.Attack, fieldId, out value);
-        }
-
-        public bool TryGet(in AttackCalcInfo args, int fieldId, out double value)
-        {
-            value = 0d;
-            if (args == null) return false;
-
-            if (fieldId == RawDamageId) value = args.RawDamage.Value;
-            else if (fieldId == MitigatedDamageId) value = args.MitigatedDamage.Value;
-            else if (fieldId == ShieldAbsorbId) value = args.ShieldAbsorb.Value;
-            else if (fieldId == HpDamageId) value = args.HpDamage.Value;
-            else return TryGet(in args.Attack, fieldId, out value);
-
-            return true;
-        }
-
-        public bool TryGet(in DamageResult args, int fieldId, out int value)
-        {
-            value = 0;
-            if (args == null) return false;
-
-            if (fieldId == AttackerActorIdId)
-            {
-                value = args.AttackerActorId;
-                return true;
-            }
-
-            if (fieldId == TargetActorIdId)
-            {
-                value = args.TargetActorId;
-                return true;
-            }
-
-            if (fieldId == DamageTypeId)
-            {
-                value = (int)args.DamageType;
-                return true;
-            }
-
-            if (fieldId == CritTypeId)
-            {
-                value = (int)args.CritType;
-                return true;
-            }
-
-            if (fieldId == ReasonKindId)
-            {
-                value = (int)args.ReasonKind;
-                return true;
-            }
-
-            if (fieldId == ReasonParamId)
-            {
-                value = args.ReasonParam;
-                return true;
-            }
-
-            return false;
-        }
-
-        public bool TryGet(in DamageResult args, int fieldId, out double value)
-        {
-            value = 0d;
-            if (args == null) return false;
-
-            if (fieldId == DamageValueId)
-            {
-                value = args.Value;
-                return true;
-            }
-
-            if (fieldId == ShieldAbsorbId)
-            {
-                value = args.ShieldAbsorb;
-                return true;
-            }
-
-            if (fieldId == TargetHpId)
-            {
-                value = args.TargetHp;
-                return true;
-            }
-
-            if (fieldId == TargetMaxHpId)
-            {
-                value = args.TargetMaxHp;
-                return true;
-            }
-
-            if (TryGet(in args, fieldId, out int intValue))
-            {
-                value = intValue;
-                return true;
-            }
-
-            return false;
-        }
-
-        public bool TryGet(in MobaHealRequest args, int fieldId, out int value)
-        {
-            if (fieldId == HealerActorIdId) value = args.HealerActorId;
-            else if (fieldId == TargetActorIdId) value = args.TargetActorId;
-            else if (fieldId == HealTypeId) value = args.HealType;
-            else if (fieldId == ReasonKindId) value = args.ReasonKind;
-            else if (fieldId == ReasonParamId) value = args.ReasonParam;
-            else if (fieldId == AllowDeadTargetId) value = args.AllowDeadTarget ? 1 : 0;
-            else
-            {
-                value = 0;
-                return false;
-            }
-
-            return true;
-        }
-
-        public bool TryGet(in MobaHealRequest args, int fieldId, out double value)
-        {
-            if (fieldId == RequestedValueId)
-            {
-                value = args.Value;
-                return true;
-            }
-
-            if (TryGet(in args, fieldId, out int intValue))
-            {
-                value = intValue;
-                return true;
-            }
-
-            value = 0d;
-            return false;
-        }
-
-        public bool TryGet(in MobaHealthChangeResult args, int fieldId, out int value)
-        {
-            if (fieldId == ChangeKindId) value = (int)args.Kind;
-            else if (fieldId == SourceActorIdId) value = args.SourceActorId;
-            else if (fieldId == TargetActorIdId) value = args.TargetActorId;
-            else if (fieldId == ValueTypeId) value = args.ValueType;
-            else if (fieldId == ReasonKindId) value = args.ReasonKind;
-            else if (fieldId == ReasonParamId) value = args.ReasonParam;
-            else
-            {
-                value = 0;
-                return false;
-            }
-
-            return true;
-        }
-
-        public bool TryGet(in MobaHealthChangeResult args, int fieldId, out double value)
-        {
-            if (fieldId == RequestedValueId) value = args.RequestedValue;
-            else if (fieldId == AppliedValueId) value = args.AppliedValue;
-            else if (fieldId == OverhealValueId)
-                value = args.Kind == MobaHealthChangeKind.Heal
-                    ? Math.Max(0d, args.RequestedValue - args.AppliedValue)
-                    : 0d;
-            else if (fieldId == OldHpId) value = args.OldHp;
-            else if (fieldId == TargetHpId) value = args.TargetHp;
-            else if (fieldId == TargetMaxHpId) value = args.TargetMaxHp;
-            else if (TryGet(in args, fieldId, out int intValue)) value = intValue;
-            else
-            {
-                value = 0d;
-                return false;
-            }
-
-            return true;
-        }
-
-        public bool TryGet(in UnitDieEventPayload args, int fieldId, out int value)
-        {
-            if (fieldId == UnitActorIdId || fieldId == TargetActorIdId)
-            {
-                value = args.ActorId;
-                return true;
-            }
-
-            if (fieldId == KillerActorIdId || fieldId == AttackerActorIdId)
-            {
-                value = args.KillerActorId;
-                return true;
-            }
-
-            if (fieldId == DamageTypeId)
-            {
-                value = args.DamageType;
-                return true;
-            }
-
-            if (fieldId == ReasonKindId)
-            {
-                value = args.ReasonKind;
-                return true;
-            }
-
-            if (fieldId == ReasonParamId)
-            {
-                value = args.ReasonParam;
-                return true;
-            }
-
-            value = 0;
-            return false;
-        }
-
-        public bool TryGet(in UnitDieEventPayload args, int fieldId, out double value)
-        {
-            if (fieldId == DamageValueId)
-            {
-                value = args.DamageValue;
-                return true;
-            }
-
-            if (TryGet(in args, fieldId, out int intValue))
-            {
-                value = intValue;
-                return true;
-            }
-
-            value = 0d;
-            return false;
-        }
-
-        public bool TryGet(in UnitEventPayload args, int fieldId, out int value)
-        {
-            if (fieldId == UnitActorIdId)
-            {
-                value = args.ActorId;
-                return true;
-            }
-
-            value = 0;
-            return false;
-        }
-
-        public bool TryGet(in UnitEventPayload args, int fieldId, out double value)
-        {
-            if (TryGet(in args, fieldId, out int intValue))
-            {
-                value = intValue;
-                return true;
-            }
-
-            value = 0d;
-            return false;
-        }
-
-        /// <summary>
-        /// 按现有字段 ID 读取召唤物事件中的原始整数；不推导所有者或重解释原因。
-        /// </summary>
-        public bool TryGet(in SummonEventPayload args, int fieldId, out int value)
-        {
-            value = 0;
-            if (args == null) return false;
-
-            if (fieldId == SummonActorIdId) value = args.SummonActorId;
-            else if (fieldId == SummonIdId) value = args.SummonId;
-            else if (fieldId == OwnerActorIdId) value = args.OwnerActorId;
-            else if (fieldId == RootOwnerActorIdId) value = args.RootOwnerActorId;
-            else if (fieldId == ReasonId) value = args.Reason;
-            else return false;
-
-            return true;
-        }
-
-        public bool TryGet(in ProjectileHitArgs args, int fieldId, out int value)
-        {
-            if (args == null)
-            {
-                value = 0;
-                return false;
-            }
-
-            if (fieldId == ProjectileElapsedFramesId) value = args.ElapsedFrames;
-            else if (fieldId == ProjectileSpawnFrameId) value = args.SpawnFrame;
-            else
-            {
-                value = 0;
-                return false;
-            }
-
-            return true;
-        }
-
-        public bool TryGet(in ProjectileHitArgs args, int fieldId, out double value)
-        {
-            if (args == null)
-            {
-                value = 0d;
-                return false;
-            }
-
-            if (fieldId == ProjectileDistanceTravelledId) value = args.DistanceTravelled;
-            else if (fieldId == ProjectileElapsedSecondsId) value = args.ElapsedSeconds;
-            else if (fieldId == ProjectileElapsedFramesId) value = args.ElapsedFrames;
-            else if (fieldId == ProjectileSpawnFrameId) value = args.SpawnFrame;
-            else if (fieldId == ProjectileSpawnPositionXId) value = args.SpawnPosition.X;
-            else if (fieldId == ProjectileSpawnPositionYId) value = args.SpawnPosition.Y;
-            else if (fieldId == ProjectileSpawnPositionZId) value = args.SpawnPosition.Z;
-            else if (fieldId == ProjectileTargetHpId) value = args.TargetHp;
-            else if (fieldId == ProjectileTargetMaxHpId) value = args.TargetMaxHp;
-            else if (fieldId == ProjectileTargetMissingHealthRatioId) value = args.TargetMissingHealthRatio;
-            else if (fieldId == ProjectileSkillLevelId) value = args.SkillLevel;
-            else if (args.TryGetSkillParameter(fieldId, out value)) return true;
-            else
-            {
-                value = 0d;
-                return false;
-            }
-
-            return true;
-        }
+    [GeneratePayloadAccessorOptions(DynamicDoubleFields = true, DynamicFieldPrefix = MobaBattlePayloadFields.SkillParameterPathPrefix,
+        DynamicFieldNamesProvider = typeof(SkillParameterPayloadReader))]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileDistanceTravelled), nameof(ProjectileHitArgs.DistanceTravelled), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileElapsedSeconds), nameof(ProjectileHitArgs.ElapsedSeconds), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileElapsedFrames), nameof(ProjectileHitArgs.ElapsedFrames), PayloadAccessorValueKind.Int, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileSpawnFrame), nameof(ProjectileHitArgs.SpawnFrame), PayloadAccessorValueKind.Int, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileSpawnPositionX), nameof(ProjectileHitArgs.SpawnPosition) + "." + nameof(AbilityKit.Core.Mathematics.Vec3.X), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileSpawnPositionY), nameof(ProjectileHitArgs.SpawnPosition) + "." + nameof(AbilityKit.Core.Mathematics.Vec3.Y), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileSpawnPositionZ), nameof(ProjectileHitArgs.SpawnPosition) + "." + nameof(AbilityKit.Core.Mathematics.Vec3.Z), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileTargetHp), nameof(ProjectileHitArgs.TargetHp), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileTargetMaxHp), nameof(ProjectileHitArgs.TargetMaxHp), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileTargetMissingHealthRatio), nameof(ProjectileHitArgs.TargetMissingHealthRatio), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    [GeneratePayloadAccessor(typeof(ProjectileHitArgs), typeof(MobaBattlePayloadFields), nameof(MobaBattlePayloadFields.ProjectileSkillLevel), nameof(ProjectileHitArgs.SkillLevel), PayloadAccessorValueKind.DoubleOnly, AuthoringDirectOnly = true)]
+    public sealed partial class MobaProjectileHitPayloadAccessor
+    {
+        private static partial bool TryReadDynamicDouble(in ProjectileHitArgs args, int fieldId, out double value) =>
+            args.TryGetSkillParameter(fieldId, out value);
     }
 }

@@ -134,7 +134,8 @@ namespace AbilityKit.Game.Flow
                 gateway.CreateRoomOpCode, gateway.JoinRoomOpCode, _battleId, gateway.MaxPlayers,
                 battleTransport: gateway.BattleTransport,
                 useScopedStateSyncInput: gateway.UseScopedStateSyncInput,
-                useStateSyncSkillRecovery: gateway.UseStateSyncSkillRecovery);
+                useStateSyncSkillRecovery: gateway.UseStateSyncSkillRecovery,
+                useStateSyncInputBatch: gateway.UseStateSyncInputBatch);
             var syncOptions = new BattleStartPlanSyncOptions(
                 plan.Sync.SyncMode, plan.Sync.ViewEventSourceMode, plan.Sync.EnabledSnapshotRegistryIds);
             var createWorldOptions = new BattleStartPlanCreateWorldOptions(

@@ -3,6 +3,7 @@ using AbilityKit.Core.Eventing;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Triggering.Eventing;
+using AbilityKit.Triggering.Blackboard;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Services.Triggering;
@@ -255,7 +256,7 @@ public sealed class VeigarQerRuntimeTests
         Assert.Equal("area.cross", crossing.EventId);
         Assert.Same(crossing, Assert.Single(untypedCrossings.OfType<AreaEventArgs>().Where(c => c.TargetActorId == target)));
         Assert.Equal(inward ? -1 : 1, crossing.CrossingDirection);
-        var accessor = new SkillPipelineContextObjectPayloadAccessor(null!);
+        var accessor = new MobaObjectPayloadAccessor(new AbilityKit.Triggering.Payload.PayloadAccessorRegistry());
         object boxed = crossing;
         Assert.True(accessor.TryGet(in boxed, MobaBattlePayloadFields.FieldId("crossing_direction"), out int direction));
         Assert.Equal(crossing.CrossingDirection, direction);
@@ -391,6 +392,91 @@ public sealed class VeigarQerRuntimeTests
     }
 
     [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Growth_listener_filters_by_owner_and_unbinds_on_loadout_change_or_despawn(SyncMode syncMode)
+    {
+        const int hitGrowthTrigger = 30040001;
+        using var battle = new Battle(syncMode);
+        var other = battle.Spawn("other_owner", 3004, 1, 102, 100);
+        var target = battle.Spawn("growth_target", 3007, 2, 100, 104);
+        battle.Setup.Tick(2);
+
+        var actors = battle.Services.Resolve<MobaActorLookupService>();
+        var subscriptions = battle.Services.Resolve<MobaTriggerPlanSubscriptionService>();
+        var blackboards = battle.Services.Resolve<IOwnerBlackboardStore>();
+        Assert.True(actors.TryGetActorEntity(battle.Caster, out var caster));
+        Assert.True(actors.TryGetActorEntity(other, out var otherCaster));
+        var casterKey = OwnerKey(caster);
+        var otherKey = OwnerKey(otherCaster);
+        Assert.NotEqual(casterKey, otherKey);
+        Assert.True(blackboards.TryGet(casterKey, out _));
+        Assert.True(blackboards.TryGet(otherKey, out _));
+
+        Hit(battle.Caster, DamageReasonKind.BasicAttack);
+        Assert.Equal(0, battle.GrowthStacks());
+        AssertEvaluation(casterKey, 1, planPassed: false);
+
+        Hit(battle.Caster, DamageReasonKind.Skill);
+        Assert.Equal(1, battle.GrowthStacks());
+        Assert.Equal(0, battle.GrowthStacks(other));
+        AssertEvaluation(casterKey, 2, planPassed: true);
+        AssertEvaluation(otherKey, 2, planPassed: false);
+
+        var loadout = caster.skillLoadout;
+        caster.ReplaceSkillLoadout(loadout.HeroId, loadout.ActiveSkills, Array.Empty<PassiveSkillRuntime>());
+        battle.Setup.Tick(2);
+        AssertUnbound(casterKey);
+        Hit(battle.Caster, DamageReasonKind.Skill);
+        Assert.Equal(1, battle.GrowthStacks());
+        AssertUnbound(casterKey);
+
+        Hit(other, DamageReasonKind.Skill);
+        Assert.Equal(1, battle.GrowthStacks(other));
+        AssertEvaluation(otherKey, 4, planPassed: true);
+
+        var frame = battle.Services.Resolve<IFrameTime>().Frame.Value;
+        Assert.True(ActorLifecycleRequests.RequestDespawn(otherCaster, frame, ActorDespawnReason.SceneCleanup));
+        battle.Setup.Tick(2);
+        Assert.False(actors.TryGetActorEntity(other, out _));
+        AssertUnbound(otherKey);
+
+        static long OwnerKey(global::ActorEntity actor) =>
+            Assert.Single(actor.ongoingTriggerPlans.Active, entry => entry.TriggerIds.Contains(hitGrowthTrigger)).OwnerKey;
+
+        void Hit(int attacker, DamageReasonKind reason)
+        {
+            var attack = new AttackInfo
+            {
+                AttackerActorId = attacker,
+                TargetActorId = target,
+                DamageType = DamageType.True,
+                ReasonKind = reason,
+            };
+            attack.BaseDamage.BaseValue = 10f;
+            Assert.True(battle.Services.Resolve<DamagePipelineService>().Execute(attack).Value > 0f);
+        }
+
+        void AssertEvaluation(long ownerKey, int count, bool planPassed)
+        {
+            Assert.True(subscriptions.TryGetLastEvaluation(ownerKey, hitGrowthTrigger, out var evaluation));
+            Assert.True(evaluation.GatePassed);
+            Assert.True(evaluation.SourceResolved);
+            Assert.Equal(planPassed, evaluation.PlanPassed);
+            Assert.Equal(count, evaluation.Count);
+        }
+
+        void AssertUnbound(long ownerKey)
+        {
+            var owners = new List<long>();
+            subscriptions.CopyActiveOwnerKeys(owners);
+            Assert.DoesNotContain(ownerKey, owners);
+            Assert.False(subscriptions.TryGetLastEvaluation(ownerKey, hitGrowthTrigger, out _));
+            Assert.False(blackboards.TryGet(ownerKey, out _));
+        }
+    }
+
+    [Theory]
     [InlineData(2,42040301,9.5f)]
     [InlineData(3,42040402,7.25f)]
     public void Ground_cast_clamps_original_point_and_area_to_exact_resolved_range(int slot,int template,float range)
@@ -449,9 +535,11 @@ public sealed class VeigarQerRuntimeTests
         public int Caster { get; }
         public AbilityKit.Ability.World.DI.IWorldResolver Services => _bootstrapper.RuntimeServices!;
 
-        public Battle()
+        public Battle(SyncMode? syncMode = null)
         {
-            _bootstrapper = new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault(),
+            var config = BattleStartConfig.CreateDefault();
+            if (syncMode.HasValue) config.SyncMode = syncMode.Value;
+            _bootstrapper = new ConsoleBattleBootstrapper(config,
                 additionalModules: new[] { new MobaTraceAdapterModule() });
             _bootstrapper.Initialize();
             _bootstrapper.Start();
@@ -488,9 +576,9 @@ public sealed class VeigarQerRuntimeTests
         public int Count(MobaExecutionKind kind, int config) => _bootstrapper.RuntimeServices!
             .Resolve<MobaTraceRegistry>().GetNodesByKind((int)kind).Count(n => n.Metadata?.ConfigId == config);
 
-        public int GrowthStacks()
+        public int GrowthStacks(int? actorId = null)
         {
-            Assert.True(Services.Resolve<MobaActorLookupService>().TryGetActorEntity(Caster, out var actor));
+            Assert.True(Services.Resolve<MobaActorLookupService>().TryGetActorEntity(actorId ?? Caster, out var actor));
             return actor.hasBuffs ? actor.buffs.Active.SingleOrDefault(b => b.BuffId == 30040000)?.StackCount ?? 0 : 0;
         }
 

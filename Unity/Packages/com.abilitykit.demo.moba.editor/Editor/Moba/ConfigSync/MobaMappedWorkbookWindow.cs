@@ -7,8 +7,11 @@ using AbilityKit.Ability.Explain;
 using AbilityKit.Ability.Explain.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Game.Editor;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using UnityEditor;
 using UnityEngine;
+using BuffStage = AbilityKit.Game.Editor.MobaTableTriggerReferences.BuffStage;
+using FieldBinding = AbilityKit.Game.Editor.MobaTableTriggerReferences.WorkbookBinding;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
@@ -50,6 +53,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private MobaWorkbookImpact _impact;
         private Task<MobaWorkbookImpact> _impactCheck;
         private double _nextImpactCheck;
+        private Lazy<TriggerPlanJsonDatabase> _draftTriggerPlans;
 
 
         [MenuItem("Tools/AbilityKit/Demos/Moba/生产配置表")]
@@ -79,6 +83,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         private void OnProjectChange()
         {
+            _draftTriggerPlans = null;
             if (_resourceFields != null)
                 foreach (var field in _resourceFields) field?.InvalidateLookup();
             _hudPanel?.InvalidateLookup();
@@ -125,6 +130,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 _catalog = catalog;
                 _tab = tab;
                 _book = book;
+                _draftTriggerPlans = null;
                 _impact = null;
                 _impactCheck = null;
                 _nextImpactCheck = 0;
@@ -440,18 +446,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         }
                         else _draft[index] = EditorGUILayout.TextField(label, _draft[index]);
                     }
-                    var binding = MobaWorkbookTriggerPicker.ResolveField(_book.Definition.Id, field.Column);
+                    var binding = MobaTableTriggerReferences.EditableField(_book.Definition.Id, field.Column);
                     if (binding.HasValue)
                     {
                         using (new EditorGUI.DisabledScope(!field.Editable || _row.ProtectedCells[index] || EditorApplication.isPlayingOrWillChangePlaymode))
                             if (GUILayout.Button(MobaWorkbookTriggerPicker.PickerLabel(binding.Value), EditorStyles.miniButton))
                                 ShowTriggerPicker(GUILayoutUtility.GetLastRect(), index, binding.Value);
+                        if (int.TryParse(_row.Key, out var ownerId) && !EditorApplication.isPlayingOrWillChangePlaymode)
+                            DrawTriggerReferences(binding.Value, ownerId, _draft[index], _book.IsChangedField(_row, _draft, index));
                     }
-                    var entry = BattleTriggerAnalysisIndex.TableEntry(_book.Definition.Id, field.Column);
-                    if (binding.HasValue && (binding.Value.Stage != MobaWorkbookTriggerPicker.BuffStage.None ||
-                            entry != BattleTriggerAnalysisIndex.EntryKind.Unknown) &&
-                        int.TryParse(_row.Key, out var stageOwnerId) && !EditorApplication.isPlayingOrWillChangePlaymode)
-                        DrawTriggerReferences(binding.Value, stageOwnerId, _draft[index]);
                     if (_hudPanel != null)
                         foreach (var issue in _book.HudIssues(_row, _draft, _hudPanel.HasSprite).Where(issue => issue.Column == field.Column))
                             EditorGUILayout.HelpBox(issue.Message, issue.Blocking ? MessageType.Error : MessageType.Warning);
@@ -478,22 +481,30 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
         }
 
-        private void DrawTriggerReferences(MobaWorkbookTriggerPicker.FieldBinding binding, int ownerId, string text)
+        private void DrawTriggerReferences(FieldBinding binding, int ownerId, string text, bool validateDraft)
         {
-            int[] rules;
-            try { rules = MobaMappedWorkbook.ParseIntegerList(text); }
-            catch (Exception error) when (error is FormatException || error is OverflowException)
+            if (!validateDraft && string.IsNullOrWhiteSpace(text)) return;
+            if (!MobaWorkbookTriggerPicker.TryReadReferenceIds(binding, text, out var rules, out var problem))
             {
-                EditorGUILayout.HelpBox("请填写逗号分隔的触发器配置 ID。", MessageType.Error);
-                return;
-            }
-            if (binding.Replace && rules.Length > 1)
-            {
-                EditorGUILayout.HelpBox("此字段只接受一个触发器配置 ID。", MessageType.Error);
+                EditorGUILayout.HelpBox(problem, MessageType.Error);
                 return;
             }
 
-            var buffStage = binding.Stage != MobaWorkbookTriggerPicker.BuffStage.None;
+            if (validateDraft && rules.Length > 0)
+            {
+                try
+                {
+                    _draftTriggerPlans ??= new Lazy<TriggerPlanJsonDatabase>(() => MobaExplainWorkbenchTools.ReadPublishedTriggerPlans());
+                    foreach (var issue in MobaWorkbookTriggerPicker.DraftReferenceIssues(binding, rules, () => _draftTriggerPlans.Value))
+                        EditorGUILayout.HelpBox(issue.Message, issue.Severity);
+                }
+                catch (Exception error)
+                {
+                    EditorGUILayout.HelpBox("无法读取已发布规则以校验触发器引用：" + error.Message, MessageType.Error);
+                }
+            }
+
+            var buffStage = binding.Stage != BuffStage.None;
             foreach (var group in rules.GroupBy(id => id))
             {
                 if (!buffStage && group.Key <= 0) continue;
@@ -513,7 +524,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             }
         }
 
-        private void ShowTriggerPicker(Rect anchor, int index, MobaWorkbookTriggerPicker.FieldBinding binding)
+        private void ShowTriggerPicker(Rect anchor, int index, FieldBinding binding)
         {
             var draft = _draft;
             var current = draft[index];

@@ -333,6 +333,22 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
             if (hasOwnerLease) _ownerBlackboards?.Release(ownerKey);
         }
 
+        /// <summary>
+        /// 退订角色当前声明的所有者计划。清退方仍负责决定调用时机和移除角色状态。
+        /// </summary>
+        internal void StopActorBindings(global::ActorEntity actor)
+        {
+            if (actor == null || !actor.hasOngoingTriggerPlans) return;
+            var active = actor.ongoingTriggerPlans.Active;
+            if (active == null) return;
+
+            for (var i = 0; i < active.Count; i++)
+            {
+                var entry = active[i];
+                if (entry != null) Stop(entry.OwnerKey);
+            }
+        }
+
         private void RecordEvaluation(long ownerKey, int triggerId, bool gatePassed, bool sourceResolved, bool planPassed)
         {
             if (!_evaluationsByOwnerKey.TryGetValue(ownerKey, out var evaluations) || evaluations == null)

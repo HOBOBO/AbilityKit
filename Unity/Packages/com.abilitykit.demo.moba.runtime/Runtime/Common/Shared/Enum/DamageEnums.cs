@@ -5,9 +5,13 @@
     /// </summary>
     public enum DamageType : byte
     {
+        [Services.Triggering.PlanActions.MobaPlanActionOption("无")]
         None = 0,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("物理")]
         Physical = 1,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("魔法")]
         Magic = 2,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("真实")]
         True = 4,
     }
 
@@ -25,11 +29,17 @@
     /// </summary>
     public enum DamageReasonKind : byte
     {
+        [Services.Triggering.PlanActions.MobaPlanActionOption("无")]
         None = 0,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("技能")]
         Skill = 1,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("普通攻击")]
         BasicAttack = 2,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("增益效果")]
         Buff = 3,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("道具")]
         Item = 4,
+        [Services.Triggering.PlanActions.MobaPlanActionOption("环境")]
         Environment = 5,
     }
 

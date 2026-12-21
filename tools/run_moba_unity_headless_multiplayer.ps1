@@ -10,6 +10,10 @@ NetworkControlPath 接受 Revision、SendLatencyMs、ReceiveLatencyMs、JitterMs
 两个 Unity 的实际应用回执分别在 owner/member-result.json.network.jsonl；不使用 .applied.json 作为回执。
 四个 StateSyncRecipe 仅装配已有有限资格，不自动授予普通英雄、活动 Trigger 或任意 Buff 预测能力。
 StateSyncCaster 选择本局唯一施法端（默认 owner）；另一端验证权威 HUD，交换角色使用新对局。
+StateSyncMovement 与 StateSyncPrediction 一起使用，验证 v4 双端方向反转、停止收敛和同 Tick 预测误差，不计为施法验收。
+RequireMovementRebase 额外要求移动端至少一次非零移动跨 Tick 重演；默认只记录覆盖情况，同 Tick 或停止重演不计入。
+IsolateRepeatedCandidateValidation 仅用于本地 v4 移动实验，保留首个候选完整校验；后续配置引用与触发计划重复校验开销待处理，实验不能替代完整验收。
+TraceStateSyncDispatch 在本地移动验收中单独记录时钟响应派发区间到两端的 .rtt.jsonl，不改变校验策略。
 .EXAMPLE
 ./tools/run_moba_unity_headless_multiplayer.ps1 -OwnerProject C:/Workspace/gitProject/Unity-HeadlessOwner -MemberProject C:/Workspace/gitProject/Unity-HeadlessMember -StateSyncPrediction -StateSyncRecipe pipeline-buff-motion -GatewayPort 42201 -SiloPort 42211 -OrleansGatewayPort 42212 -LocalStateSyncServerAssembly local/Logs/build/bin/AbilityKit.Orleans.MobaSmoke/release/AbilityKit.Orleans.MobaSmoke.dll -NetworkControlPath local/Logs/network-control.json -OutputRoot local/Logs/moba-dual-unity
 #>
@@ -34,6 +38,7 @@ param(
     [switch]$ColdRestart,
     [switch]$SummonRejection,
     [switch]$StateSyncPrediction,
+    [switch]$StateSyncMovement,
     [ValidateSet('pipeline-only', 'buff-only', 'pipeline-buff', 'pipeline-buff-motion')]
     [string]$StateSyncRecipe = 'pipeline-buff-motion',
     [ValidateSet('owner', 'member')]
@@ -42,7 +47,10 @@ param(
     [string]$LocalStateSyncServerAssembly,
     [int]$SiloPort = 42111,
     [int]$OrleansGatewayPort = 42112,
-    [switch]$EnableConfirmedAuthorityWorld
+    [switch]$EnableConfirmedAuthorityWorld,
+    [switch]$IsolateRepeatedCandidateValidation,
+    [switch]$RequireMovementRebase,
+    [switch]$TraceStateSyncDispatch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +60,12 @@ if ($verifyFrameReplacement -and (-not $ColdRestart -or $GatewayHost -notin @('1
 }
 if ($ColdRestart -and $SummonRejection) {
     throw 'Use separate runs for cold restart and summon rejection.'
+}
+if ($StateSyncMovement -and -not $StateSyncPrediction) { throw 'StateSyncMovement requires StateSyncPrediction.' }
+if ($RequireMovementRebase -and -not $StateSyncMovement) { throw 'RequireMovementRebase requires StateSyncMovement.' }
+if (($IsolateRepeatedCandidateValidation -or $TraceStateSyncDispatch) -and (-not $StateSyncMovement -or
+    [string]::IsNullOrWhiteSpace($LocalStateSyncServerAssembly) -or $GatewayHost -notin @('127.0.0.1', 'localhost'))) {
+    throw 'Candidate validation isolation or dispatch tracing requires local StateSync movement with a loopback scenario server.'
 }
 if ($StateSyncPrediction) {
     if ($ColdRestart -or $SummonRejection -or $EnableConfirmedAuthorityWorld) { throw 'StateSync prediction is an independent probe mode.' }
@@ -147,6 +161,9 @@ function New-ClientArguments {
         '-mobaHeadlessSyncModel', $SyncModel,
         '-mobaHeadlessStateSyncRecipe', $StateSyncRecipe,
         '-mobaHeadlessStateSyncCaster', $StateSyncCaster,
+        '-mobaHeadlessStateSyncMovement', $StateSyncMovement.IsPresent.ToString(),
+        '-mobaHeadlessIsolateRepeatedCandidateValidation', $IsolateRepeatedCandidateValidation.IsPresent.ToString(),
+        '-mobaHeadlessTraceStateSyncDispatch', $TraceStateSyncDispatch.IsPresent.ToString(),
         '-mobaHeadlessEnableConfirmedAuthorityWorld', $(if ($EnableConfirmedAuthorityWorld) { '1' } else { '0' }),
         '-gatewayHost', $GatewayHost,
         '-gatewayPort', $GatewayPort,
@@ -200,6 +217,471 @@ function Assert-LocalControlOwnership {
     }
 
     return $actor
+}
+
+function Measure-MovementPose {
+    param($Samples, [int]$ActorId, [bool]$Caster, [int]$StopFrame, [int]$TurnEndTick, $Target)
+
+    $epsilon = 0.02
+    $first = $Samples[0]
+    $last = $Samples[-1]
+    $peak = $first.x
+    $viewPeak = $null
+    $returnDistance = $viewReturnDistance = $maxError = $maxSlide = $maxResidual = 0.0
+    $predictions = @{}
+    $matched = $stableTicks = 0
+    $stableStart = $stop = $previous = $authorityTurn = $viewTurn = $null
+    foreach ($sample in $Samples) {
+        if ($sample.actorId -ne $ActorId -or $sample.tick -le 0 -or
+            ($previous -and ($sample.frame -le $previous.frame -or $sample.tick -lt $previous.tick -or $sample.seconds -lt $previous.seconds))) {
+            throw 'Invalid StateSync pose identity or sample order.'
+        }
+        foreach ($value in @($sample.x, $sample.z, $sample.viewX, $sample.viewZ, $sample.seconds, $sample.predictedX, $sample.predictedZ)) {
+            if ($null -eq $value -or [double]::IsNaN($value) -or [double]::IsInfinity($value)) { throw 'Invalid StateSync pose value.' }
+        }
+        if ($sample.tick -lt $TurnEndTick) {
+            if ($sample.x -gt $peak) {
+                $peak = $sample.x
+                $returnDistance = 0.0
+                $authorityTurn = $null
+            }
+            if ($peak - $first.x -gt $epsilon) {
+                $returnDistance = [Math]::Max($returnDistance, ($peak - $sample.x))
+                if (!$authorityTurn -and $returnDistance -gt $epsilon) { $authorityTurn = $sample }
+            }
+            if ($sample.visible) {
+                if ($null -eq $viewPeak) { $viewPeak = $viewStart = $sample.viewX }
+                if ($sample.viewX -gt $viewPeak) {
+                    $viewPeak = $sample.viewX
+                    $viewReturnDistance = 0.0
+                    $viewTurn = $null
+                }
+                if ($viewPeak - $viewStart -gt $epsilon) {
+                    $viewReturnDistance = [Math]::Max($viewReturnDistance, ($viewPeak - $sample.viewX))
+                    if (!$viewTurn -and $viewReturnDistance -gt $epsilon) { $viewTurn = $sample }
+                }
+            }
+        } elseif (!$viewTurn -and $sample.visible -and $null -ne $viewPeak -and
+            $viewPeak - $viewStart -gt $epsilon -and $viewPeak - $sample.viewX -gt $epsilon) {
+            $viewTurn = $sample
+        }
+        if ($Caster -and $sample.predicted -and $sample.predictedTick -gt $sample.tick -and !$predictions.ContainsKey($sample.predictedTick)) {
+            $predictions[$sample.predictedTick] = $sample
+        }
+        if ($predictions.ContainsKey($sample.tick)) {
+            $prior = $predictions[$sample.tick]
+            $predictions.Remove($sample.tick)
+            $matched++
+            $errorDistance = [Math]::Sqrt([Math]::Pow($prior.predictedX - $sample.x, 2) + [Math]::Pow($prior.predictedZ - $sample.z, 2))
+            $maxError = [Math]::Max($maxError, $errorDistance)
+        }
+        if ($Caster -and $sample.frame -eq $StopFrame) { $stop = $sample }
+        $authorityError = [Math]::Sqrt([Math]::Pow($Target.x - $sample.x, 2) + [Math]::Pow($Target.z - $sample.z, 2))
+        $viewError = [Math]::Sqrt([Math]::Pow($Target.x - $sample.viewX, 2) + [Math]::Pow($Target.z - $sample.viewZ, 2))
+        if ($stop -and $sample.visible) {
+            $slide = [Math]::Sqrt([Math]::Pow($stop.viewX - $sample.viewX, 2) + [Math]::Pow($stop.viewZ - $sample.viewZ, 2))
+            $maxSlide = [Math]::Max($maxSlide, $slide)
+        }
+        if ($sample.visible -and $authorityError -le $epsilon -and $viewError -le $epsilon -and (!$Caster -or $stop)) {
+            if (!$stableStart) { $stableStart = $sample; $stableTicks = 1 }
+            elseif ($previous.tick -ne $sample.tick) { $stableTicks++ }
+        } else { $stableStart = $null; $stableTicks = 0 }
+        if ($last.seconds - $sample.seconds -le 1.0 -and $sample.visible) {
+            $maxResidual = [Math]::Max($maxResidual, [Math]::Max($authorityError, $viewError))
+        }
+        $previous = $sample
+    }
+    $stableSeconds = if ($stableStart) { $last.seconds - $stableStart.seconds } else { 0 }
+    $reversed = $peak - $first.x -gt $epsilon -and $returnDistance -gt $epsilon -and
+        $null -ne $viewPeak -and $viewPeak - $viewStart -gt $epsilon -and $viewReturnDistance -gt $epsilon
+    $settleMs = $turnLagMs = $null
+    if ($stop -and $stableStart) { $settleMs = 1000 * ($stableStart.seconds - $stop.seconds) }
+    if ($authorityTurn -and $viewTurn) { $turnLagMs = 1000 * ($viewTurn.seconds - $authorityTurn.seconds) }
+    return [ordered]@{
+        success = $reversed -and $stableTicks -ge 3 -and $stableSeconds -ge 1.0 -and
+            (!$Caster -or ($stop.visible -and $matched -gt 0))
+        samples = $Samples.Count; reversed = $reversed; forward = $peak - $first.x; backward = $returnDistance
+        viewForward = $viewPeak - $viewStart; viewBackward = $viewReturnDistance; turnViewMinusAuthorityMs = $turnLagMs
+        lateViewReturn = $null -ne $viewTurn -and $viewTurn.tick -ge $TurnEndTick
+        stableTicks = $stableTicks; stableSeconds = $stableSeconds; finalWindowMaxResidual = $maxResidual
+        stopToStableMs = $settleMs; maxViewTravelAfterStop = $maxSlide
+        matchedPredictionTicks = $matched; maxSameTickError = $maxError; lastTick = $last.tick
+    }
+}
+
+function Test-MovementConvergence {
+    param($Owner, $Member, $OwnerPath, $MemberPath, [int]$ActorId, [bool]$OwnerControls)
+
+    if ($ActorId -le 0 -or $Owner.trackedActor -ne $ActorId -or $Member.trackedActor -ne $ActorId -or
+        $Owner.caster -ne $OwnerControls -or $Member.caster -eq $OwnerControls) { throw 'Movement actor binding mismatch.' }
+    $localPath = if ($OwnerControls) { $OwnerPath } else { $MemberPath }
+    $remotePath = if ($OwnerControls) { $MemberPath } else { $OwnerPath }
+    $stopFrame = if ($OwnerControls) { $Owner.lastStopFrame } else { $Member.lastStopFrame }
+    $localRows = @(Get-Content -LiteralPath "$localPath.poses.jsonl" -Encoding UTF8 | ConvertFrom-Json)
+    $remoteRows = @(Get-Content -LiteralPath "$remotePath.poses.jsonl" -Encoding UTF8 | ConvertFrom-Json)
+    $nextPulse = $localRows | Where-Object { $_.stopFrame -gt 0 -and $_.moving } | Select-Object -First 1
+    if (!$nextPulse -or !$remoteRows.Count -or $stopFrame -le $nextPulse.stopFrame) { throw 'Missing isolated reversal or final stop samples.' }
+    $target = $localRows[-1]
+    $localPose = Measure-MovementPose $localRows $ActorId $true $stopFrame $nextPulse.tick $target
+    $remotePose = Measure-MovementPose $remoteRows $ActorId $false 0 $nextPulse.tick $target
+    return [ordered]@{ success = $localPose.success -and $remotePose.success; actorId = $ActorId
+        targetX = $target.x; targetZ = $target.z; caster = $localPose; observer = $remotePose }
+}
+
+function Get-MovementRebaseCoverage {
+    param($Mover, [bool]$Required)
+
+    $moves = $Mover.rebasedMoves
+    if ($moves -isnot [int] -and $moves -isnot [long] -or $moves -lt 0) { throw 'Invalid movement rebase count.' }
+    return [ordered]@{ required = $Required; observed = $moves -gt 0; rebasedMoves = $moves; rebasedStops = $Mover.rebasedStops }
+}
+
+function Get-MovementClockSamples {
+    param([string]$MoverPath)
+
+    $index = @{}
+    if (Test-Path -LiteralPath "$MoverPath.rtt.jsonl") {
+        foreach ($row in (Get-Content -LiteralPath "$MoverPath.rtt.jsonl" -Encoding UTF8 | ConvertFrom-Json)) {
+            if ($row.Samples -le 0) { continue }
+            $key = [string]$row.Samples
+            if ($index.ContainsKey($key)) { $index[$key] = $null; continue }
+            $index[$key] = $null
+            if ($null -eq $row.SampleStartedSeconds -or $null -eq $row.postedSeconds -or
+                $null -eq $row.startedSeconds -or $null -eq $row.readySeconds -or $null -eq $row.SampleReceivedSeconds -or
+                $row.SampleStartedSeconds -lt 0 -or $row.SampleStartedSeconds -gt $row.postedSeconds -or
+                $row.postedSeconds -gt $row.startedSeconds -or $row.startedSeconds -gt $row.readySeconds -or
+                $row.readySeconds -gt $row.SampleReceivedSeconds) { continue }
+            $index[$key] = $row
+        }
+    }
+    return $index
+}
+
+function Measure-MovementInputTiming {
+    param($Budget, $ClockSamples, $Candidates, $Frequency)
+
+    if (!$Budget) { return $null }
+    $clock = $ClockSamples[[string]$Budget.RoundTripSample]
+    $dispatch = $null
+    if ($clock -and $clock.SampleStartedSeconds -eq $Budget.RoundTripStartedSeconds -and
+        $clock.SampleReceivedSeconds -eq $Budget.RoundTripReceivedSeconds -and $clock.SampleReceivedSeconds -le $Budget.NowSeconds) {
+        $dispatch = [ordered]@{ sample = $clock.Samples
+            conditioning = $clock.conditioning
+            requestToPostMs = 1000.0 * ($clock.postedSeconds - $clock.SampleStartedSeconds)
+            queueMs = 1000.0 * ($clock.startedSeconds - $clock.postedSeconds)
+            callbackMs = 1000.0 * ($clock.readySeconds - $clock.startedSeconds)
+            readyToSampleMs = 1000.0 * ($clock.SampleReceivedSeconds - $clock.readySeconds) }
+    }
+    $creations = if ($Frequency -gt 0 -and $null -ne $Budget.ReceivedSeconds -and $Budget.NowSeconds -ge $Budget.ReceivedSeconds) {
+        foreach ($candidate in $Candidates) {
+            if (!$candidate.initialized -or $candidate.startedTicks -le 0 -or $candidate.completedTicks -lt $candidate.startedTicks -or
+                $candidate.startedTicks / $Frequency -lt $Budget.ReceivedSeconds -or $candidate.completedTicks / $Frequency -gt $Budget.NowSeconds) { continue }
+            [ordered]@{ name = $candidate.name; totalMs = $candidate.totalMs; triggerAssemblyMs = $candidate.triggerAssemblyMs
+                triggerConvertMs = $candidate.triggerConvertMs; triggerParsedHits = $candidate.triggerParsedHits; isolated = $candidate.isolate }
+        }
+    }
+    return [ordered]@{ dispatch = $dispatch; candidatesWithinSnapshotAge = @($creations | Where-Object { $_ }) }
+}
+
+function Measure-MovementReplayWindows {
+    param($Flow, $Recoveries, $Samples = @{})
+
+    $moves = @($Flow | Where-Object { $_.Kind -eq 'Predicted' -and !$_.Rejected -and ($_.MoveX -ne 0 -or $_.MoveZ -ne 0) })
+    $replayed = @{}
+    foreach ($entry in $Flow) {
+        if ($entry.Kind -eq 'Replayed' -and !$entry.Rejected) {
+            $replayed["$($entry.Snapshot):$($entry.Sequence)"] = $entry
+        }
+    }
+    $commands = @($Flow | Where-Object { $_.Kind -in 'Submitted','AuthorityOnly' })
+    $counts = @{}
+    $windows = foreach ($recovery in @($Recoveries.Values | Where-Object { $_ -and $_.terminalProof -and $_.networkRecovery } | Sort-Object snapshot)) {
+        if ($recovery.terminalProof.SnapshotId -ne $recovery.snapshot -or $recovery.networkRecovery.SnapshotId -ne $recovery.snapshot) { continue }
+        $eligibleMoves = @($moves | Where-Object { $_.Snapshot -lt $recovery.snapshot -and
+            $_.Sequence -gt $recovery.terminalProof.TerminalThrough -and $_.Sequence -le $recovery.LastInputSequence -and
+            $_.OriginalTick -le $recovery.AuthorityTick })
+        if (!$eligibleMoves.Count) { continue }
+        $pending = @($commands | Where-Object { $_.Snapshot -lt $recovery.snapshot -and
+            $_.Sequence -gt $recovery.terminalProof.TerminalThrough -and $_.Sequence -le $recovery.LastInputSequence })
+        $overtaken = @($pending | Where-Object { $_.OriginalTick -le $recovery.AuthorityTick } | Sort-Object OriginalTick)
+        $available = if ($null -ne $recovery.ClockTick) { $recovery.ClockTick - $recovery.AuthorityTick }
+        $span = if ($overtaken.Count) { $overtaken[-1].OriginalTick - $overtaken[0].OriginalTick + 1 }
+        $next = $pending | Where-Object { $_.OriginalTick -gt $recovery.AuthorityTick } | Sort-Object OriginalTick | Select-Object -First 1
+        $constraint = if ($pending.Count -eq $recovery.PendingCount -and $span -gt 0 -and $null -ne $available) {
+            if ($span -gt $available) { 'InsufficientReplayTicks' }
+            elseif ($next -and $next.OriginalTick -le $recovery.AuthorityTick + $span) { 'WouldOvertakeNextInput' }
+        }
+        $barriers = foreach ($command in $pending) {
+            if ($command.Kind -ne 'AuthorityOnly') { continue }
+            $sample = $Samples["$($command.OriginalTick):$($command.Sequence)"]
+            [ordered]@{ sequence = $command.Sequence; clockReason = $(if ($sample.AuthorityOnly) { $sample.clockReason }) }
+        }
+        foreach ($move in $eligibleMoves) {
+            $replay = $replayed["$($recovery.snapshot):$($move.Sequence)"]
+            $outcome = $recovery.networkRecovery.result
+            if ($outcome -eq 'Published') {
+                $outcome = if ($replay -and $replay.Tick -gt $recovery.AuthorityTick) { 'Rebased' } else { 'PublishedWithoutReplayEvidence' }
+            } elseif ($outcome -eq 'AuthorityOnly') {
+                $outcome = 'AuthorityOnly:' + $recovery.LastRecoveryFailure
+            }
+            $counts[$outcome]++
+            [ordered]@{ sequence = $move.Sequence; originalTick = $move.OriginalTick; snapshot = $recovery.snapshot
+                authorityTick = $recovery.AuthorityTick; terminalThrough = $recovery.terminalProof.TerminalThrough
+                executionTick = $replay.Tick; outcome = $outcome; availableReplayTicks = $available
+                observedOvertakenSpanTicks = $span; pendingAuthorityOnly = @($barriers | Where-Object { $_ })
+                observedPending = $pending.Count; expectedPending = $recovery.PendingCount
+                nextPendingTick = $next.OriginalTick; observedSpacingConstraint = $constraint }
+        }
+    }
+    return [ordered]@{ predictedNonzero = $moves.Count; counts = $counts; windows = @($windows) }
+}
+
+function Measure-MovementPrediction {
+    param([string]$MoverPath)
+
+    if (!(Test-Path -LiteralPath "$MoverPath.movement-flow.jsonl") -or !(Test-Path -LiteralPath "$MoverPath.updates.jsonl")) {
+        return $null
+    }
+    $flow = @(Get-Content -LiteralPath "$MoverPath.movement-flow.jsonl" -Encoding UTF8 | ConvertFrom-Json)
+    $clockSamples = Get-MovementClockSamples $MoverPath
+    $candidates = @()
+    if (Test-Path -LiteralPath "$MoverPath.creation.jsonl") {
+        $candidates = @(Get-Content -LiteralPath "$MoverPath.creation.jsonl" -Encoding UTF8 | ConvertFrom-Json)
+    }
+    $samples = @{}
+    Get-Content -LiteralPath "$MoverPath.updates.jsonl" -Encoding UTF8 | ConvertFrom-Json | ForEach-Object {
+        $batch = $_.consumedInput
+        if ($batch -and $batch.Count -gt 0) {
+            for ($offset = 0; $offset -lt $batch.Count; $offset++) {
+                $key = "$($batch.Tick):$($batch.Sequence - $offset)"
+                if (!$samples.ContainsKey($key)) { $samples[$key] = $batch }
+            }
+        }
+    }
+    $predicted = @{}
+    foreach ($event in $flow) {
+        if ($event.Kind -eq 'Predicted') { $predicted[$event.Sequence] = $event }
+    }
+    $lastAuthority = 0
+    $barrierStart = $null
+    $barrierTicks = 0L
+    $frequency = $null
+    $recoveries = @{}
+    if (Test-Path -LiteralPath "$MoverPath.recovery.jsonl") {
+        Get-Content -LiteralPath "$MoverPath.recovery.jsonl" -Encoding UTF8 | ConvertFrom-Json | ForEach-Object {
+            if ($null -eq $frequency) { $frequency = $_.stopwatchFrequency }
+            if ($_.snapshot -gt 0) {
+                $revision = [string]$_.snapshot
+                if ($recoveries.ContainsKey($revision)) { $recoveries[$revision] = $null }
+                else { $recoveries[$revision] = $_ }
+            }
+        }
+    }
+    $publications = @()
+    if (Test-Path -LiteralPath "$MoverPath.usage.jsonl") {
+        $publications = @(Get-Content -LiteralPath "$MoverPath.usage.jsonl" -Encoding UTF8 | ConvertFrom-Json | Where-Object Kind -eq 'Published')
+    }
+    $windows = [System.Collections.Generic.List[object]]::new()
+    $publicationIndex = 0
+    $firstTerminalTicks = 0L
+    $previousMove = $null
+    $directionStart = $null
+    $holdShadow = [ordered]@{
+        holds = 0; previousTerminal = 0; segmentTerminal = 0; segmentPending = 0; unknown = 0
+        pureBatches = 0; pureMs = 0.0; allPreviousTerminalBatches = 0; allSegmentTerminalBatches = 0
+        allSegmentTerminalMs = 0.0; partialSegmentTerminalBatches = 0; mixedBatches = 0
+    }
+    $movementKinds = @{}
+    $authorityKinds = @{}
+    $pendingExtensions = [System.Collections.Generic.Queue[object]]::new()
+    $holdAuthority = [ordered]@{ candidates = 0; unmatchedProof = 0; missingMotion = 0; noInput = 0
+        differentDirection = 0; matchingUnknownRunners = 0; matchingWithRunners = 0; matchingWithoutRunners = 0 }
+    $shadow = [ordered]@{ compared = 0; leadRecovered = 0; priorBarrier = 0; newOverLimit = 0; rawOverLimit = 0 }
+    $counts = @{}
+    $inputs = foreach ($entry in $flow) {
+        if ($entry.Kind -eq 'Terminal' -and $null -ne $barrierStart) {
+            if ($entry.TerminalThrough -lt $barrierStart.Sequence) { continue }
+            if ($null -eq $firstTerminal) {
+                $firstTerminal = $entry.Timestamp
+                $previousTerminal = $entry.Timestamp
+            }
+            $covered = 0
+            $holds = 0
+            $segmentCovered = 0
+            $previousCovered = 0
+            $batchStart = $previousTerminal
+            while ($pendingExtensions.Count -gt 0 -and $pendingExtensions.Peek().sequence -le $entry.TerminalThrough) {
+                $extension = $pendingExtensions.Dequeue()
+                $extension.terminalThrough = $entry.TerminalThrough
+                $extension.terminalSnapshot = $entry.Snapshot
+                $covered++
+                if ($extension.kind -eq 'hold') {
+                    $holds++
+                    if ($extension.holdEvidence -in 'previousTerminal','segmentTerminal') { $segmentCovered++ }
+                    if ($extension.holdEvidence -eq 'previousTerminal') { $previousCovered++ }
+                }
+                if ($frequency -gt 0) { $extension.additionalMs = 1000.0 * ($entry.Timestamp - $previousTerminal) / $frequency }
+                $previousTerminal = $entry.Timestamp
+            }
+            if ($holds -gt 0 -and $entry.Timestamp -gt $batchStart) {
+                if ($holds -ne $covered) { $holdShadow.mixedBatches++ }
+                else {
+                    $holdShadow.pureBatches++
+                    if ($frequency -gt 0) { $holdShadow.pureMs += 1000.0 * ($entry.Timestamp - $batchStart) / $frequency }
+                    if ($previousCovered -eq $holds) { $holdShadow.allPreviousTerminalBatches++ }
+                    if ($segmentCovered -eq $holds) {
+                        $holdShadow.allSegmentTerminalBatches++
+                        if ($frequency -gt 0) { $holdShadow.allSegmentTerminalMs += 1000.0 * ($entry.Timestamp - $batchStart) / $frequency }
+                    } elseif ($segmentCovered -gt 0) { $holdShadow.partialSegmentTerminalBatches++ }
+                }
+            }
+            if ($entry.TerminalThrough -lt $lastAuthority) { continue }
+            $firstTerminalTicks += $firstTerminal - $barrierStart.Timestamp
+            $barrierTicks += $entry.Timestamp - $barrierStart.Timestamp
+            $windows.Add([ordered]@{
+                firstSequence = $barrierStart.Sequence; lastSequence = $lastAuthority; authorityInputs = $authorityInputs
+                firstTerminalMs = $(if ($frequency -gt 0) { 1000.0 * ($firstTerminal - $barrierStart.Timestamp) / $frequency });
+                extensionMs = $(if ($frequency -gt 0) { 1000.0 * ($entry.Timestamp - $firstTerminal) / $frequency });
+                blockedBeforeFirst = $blockedBefore; blockedAfterFirst = $blockedAfter
+                firstKind = $firstKind; extensions = $extensions.ToArray()
+                closedAt = $entry.Timestamp; terminalSnapshot = $entry.Snapshot; publicationSnapshot = $null; terminalToPublishMs = $null
+            })
+            $barrierStart = $null
+        }
+        if ($entry.Kind -notin 'AuthorityOnly','Submitted') { continue }
+        $stop = $entry.MoveX -eq 0 -and $entry.MoveZ -eq 0
+        $kind = if ($null -eq $previousMove -or $entry.Sequence -ne ($previousMove.Sequence + 1)) {
+            if ($stop) { 'initialStop' } else { 'initialMove' }
+        } elseif ($previousMove.MoveX -eq $entry.MoveX -and $previousMove.MoveZ -eq $entry.MoveZ) {
+            if ($stop) { 'repeatStop' } else { 'hold' }
+        } elseif ($stop) { 'stop' }
+        elseif ($previousMove.MoveX -eq 0 -and $previousMove.MoveZ -eq 0) { 'start' }
+        else { 'change' }
+        $holdEvidence = $null
+        if ($kind -ne 'hold') { $directionStart = $entry.Sequence }
+        else {
+            $holdShadow.holds++
+            $holdEvidence = if ($null -eq $entry.TerminalThrough -or $entry.TerminalThrough -lt 0 -or
+                $entry.TerminalThrough -ge $entry.Sequence -or $directionStart -le 0) { 'unknown' }
+            elseif ($entry.TerminalThrough -ge $previousMove.Sequence) { 'previousTerminal' }
+            elseif ($entry.TerminalThrough -ge $directionStart) { 'segmentTerminal' }
+            else { 'segmentPending' }
+            $holdShadow[$holdEvidence]++
+        }
+        $authorityEvidence = $null
+        if ($holdEvidence -in 'previousTerminal','segmentTerminal') {
+            $holdAuthority.candidates++
+            $recovery = $recoveries[[string]$entry.Snapshot]
+            $proof = $recovery.terminalProof
+            $motion = $recovery.authorityMovement
+            $authorityEvidence = if (!$proof -or $proof.SnapshotId -ne $entry.Snapshot -or $proof.Tick -ne $recovery.tick -or
+                $proof.TerminalThrough -ne $entry.TerminalThrough -or $proof.PlayerId -ne $recovery.player -or
+                !$proof.InputGeneration -or $proof.InputGeneration -ne $recovery.inputGeneration -or
+                !$proof.StreamGeneration -or $proof.StreamGeneration -ne $recovery.stream -or
+                $proof.ActorId -le 0 -or $proof.EntityVersion -le 0) { 'unmatchedProof' }
+            elseif ($motion.HasMoveInput -isnot [bool]) { 'missingMotion' }
+            elseif (!$motion.HasMoveInput) { 'noInput' }
+            elseif ($null -eq $motion.MoveInputX -or $null -eq $motion.MoveInputZ) { 'missingMotion' }
+            elseif ($motion.MoveInputX -ne $entry.MoveX -or $motion.MoveInputZ -ne $entry.MoveZ) { 'differentDirection' }
+            elseif ($motion.runnerCount -isnot [int] -and $motion.runnerCount -isnot [long] -or $motion.runnerCount -lt 0) { 'matchingUnknownRunners' }
+            elseif ($motion.runnerCount -gt 0) { 'matchingWithRunners' }
+            else { 'matchingWithoutRunners' }
+            $holdAuthority[$authorityEvidence]++
+        }
+        $previousMove = $entry
+        $movementKinds[$kind]++
+        $barrier = $lastAuthority -gt $entry.TerminalThrough
+        $authorityOnly = $entry.Kind -eq 'AuthorityOnly'
+        if ($authorityOnly) {
+            $authorityKinds[$kind]++
+            if ($null -eq $barrierStart) {
+                if ($windows.Count -gt 0) { $windows[-1].nextBarrierAt = $entry.Timestamp }
+                $barrierStart = $entry
+                $firstTerminal = $null
+                $authorityInputs = $blockedBefore = $blockedAfter = 0
+                $firstKind = $kind
+                $extensions = [System.Collections.Generic.List[object]]::new()
+            } else {
+                $extension = [ordered]@{ sequence = $entry.Sequence; kind = $kind; additionalMs = $null
+                    holdEvidence = $holdEvidence; terminalThrough = $null; terminalSnapshot = $null }
+                $extensions.Add($extension)
+                $pendingExtensions.Enqueue($extension)
+            }
+            $authorityInputs++
+            $lastAuthority = $entry.Sequence
+        }
+        if ($entry.MoveX -eq 0 -and $entry.MoveZ -eq 0) { continue }
+        $sample = $samples["$($entry.OriginalTick):$($entry.Sequence)"]
+        $prediction = $predicted[$entry.Sequence]
+        $reason = if ($prediction) {
+            if ($prediction.Rejected) { 'Rejected' } else { 'Predicted' }
+        } elseif (!$sample -or $sample.AuthorityOnly -ne $authorityOnly) { 'Unknown' }
+        elseif ($authorityOnly) {
+            if ($sample.clockReason -and $sample.clockReason -ne 'None') { $sample.clockReason } else { 'Unknown' }
+        } elseif ($sample.CommandBarrier) { 'CommandBarrier' }
+        elseif ($barrier) { 'PendingAuthorityBarrier' }
+        elseif ($sample.HadPrediction -eq $false) { 'NoPublishedWorld' }
+        else { 'Unknown' }
+        $budget = $sample.budget
+        $overlap = $null
+        if ($null -ne $budget.RoundTripStartedSeconds -and $null -ne $budget.RoundTripReceivedSeconds -and
+            $null -ne $budget.ReceivedSeconds -and $null -ne $budget.NowSeconds -and
+            $budget.RoundTripStartedSeconds -le $budget.RoundTripReceivedSeconds -and
+            $budget.RoundTripReceivedSeconds -le $budget.NowSeconds -and $budget.ReceivedSeconds -le $budget.NowSeconds) {
+            $overlap = [Math]::Max(0.0, $budget.RoundTripReceivedSeconds -
+                [Math]::Max([double]$budget.RoundTripStartedSeconds, [double]$budget.ReceivedSeconds))
+        }
+        if ($sample.AuthorityOnly -eq $authorityOnly -and $sample.clockReason -in 'None','LeadLimit' -and
+            $null -ne $budget.shadowLeadTicks -and $null -ne $budget.rawLeadTicks -and $budget.maxLeadTicks -gt 0) {
+            $shadow.compared++
+            if ($budget.shadowLeadTicks -le $budget.maxLeadTicks) {
+                if ($budget.rawLeadTicks -gt $budget.maxLeadTicks) { $shadow.rawOverLimit++ }
+                if ($sample.clockReason -eq 'LeadLimit' -and $budget.EstimatedLeadTicks -gt $budget.maxLeadTicks) {
+                    $shadow.leadRecovered++
+                    if ($barrier) { $shadow.priorBarrier++ }
+                }
+            } elseif ($sample.clockReason -eq 'None') { $shadow.newOverLimit++ }
+        }
+        $counts[$reason]++
+        if ($reason -eq 'PendingAuthorityBarrier' -and $null -ne $barrierStart) {
+            if ($null -eq $firstTerminal) { $blockedBefore++ } else { $blockedAfter++ }
+        }
+        [ordered]@{ sequence = $entry.Sequence; tick = $entry.OriginalTick; reason = $reason; kind = $kind
+            directionStart = $directionStart; holdEvidence = $holdEvidence
+            authoritySnapshot = $entry.Snapshot; authorityEvidence = $authorityEvidence
+            terminalThrough = $entry.TerminalThrough; snapshot = $sample.budget.SnapshotId
+            leadTicks = $sample.budget.EstimatedLeadTicks; snapshotAgeSeconds = $sample.budget.SnapshotAgeSeconds
+            roundTripSeconds = $budget.RoundTripSeconds; roundTripSample = $budget.RoundTripSample
+            timing = Measure-MovementInputTiming $budget $clockSamples $candidates $frequency
+            rawRoundTripSeconds = $budget.RawRoundTripSeconds; firstObservedDelaySeconds = $budget.FirstObservedDelaySeconds
+            rawRoundTripSnapshotOverlapSeconds = $overlap; priorAuthorityBarrier = $barrier
+            shadowRoundTripSeconds = $budget.shadowRoundTripSeconds; shadowLeadTicks = $budget.shadowLeadTicks
+            rawLeadTicks = $budget.rawLeadTicks; maxLeadTicks = $budget.maxLeadTicks }
+    }
+    foreach ($window in $windows) {
+        while ($publicationIndex -lt $publications.Count -and
+            ($publications[$publicationIndex].Timestamp -lt $window.closedAt -or
+             $publications[$publicationIndex].Snapshot -lt $window.terminalSnapshot)) { $publicationIndex++ }
+        if ($publicationIndex -lt $publications.Count) {
+            $publication = $publications[$publicationIndex]
+            if ($null -eq $window.nextBarrierAt -or $publication.Timestamp -lt $window.nextBarrierAt) {
+                $window.publicationSnapshot = $publication.Snapshot
+                if ($frequency -gt 0) { $window.terminalToPublishMs = 1000.0 * ($publication.Timestamp - $window.closedAt) / $frequency }
+                $publicationIndex++
+            }
+        }
+        $window.Remove('closedAt')
+        $window.Remove('nextBarrierAt')
+    }
+    $closedMs = if ($frequency -gt 0) { 1000.0 * $barrierTicks / $frequency }
+    if ($frequency -le 0) { $holdShadow.pureMs = $holdShadow.allSegmentTerminalMs = $null }
+    return [ordered]@{ nonzeroInputs = @($inputs).Count; counts = $counts; inputs = @($inputs); holdShadow = $holdShadow
+        replayWindows = Measure-MovementReplayWindows $flow $recoveries $samples
+        movementKinds = $movementKinds; authorityKinds = $authorityKinds; holdAuthority = $holdAuthority
+        shadow = $shadow; authorityBarrier = [ordered]@{ closedWindows = $windows.Count; windows = $windows.ToArray()
+            firstTerminalMs = $(if ($frequency -gt 0) { 1000.0 * $firstTerminalTicks / $frequency });
+            extensionMs = $(if ($frequency -gt 0) { 1000.0 * ($barrierTicks - $firstTerminalTicks) / $frequency });
+            closedMilliseconds = $closedMs; stillOpen = $null -ne $barrierStart } }
 }
 
 function Wait-UnityProjectAvailable {
@@ -313,7 +795,8 @@ try {
             $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
             try { $probe.Start() } finally { $probe.Stop() }
         }
-        $scenario = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/Smoke/skill-execution-$StateSyncRecipe-network.battlescenario"))
+        $scenarioSuffix = if ($StateSyncMovement) { '-movement-move-first' } else { '' }
+        $scenario = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../src/AbilityKit.Demo.Moba.BattleScenario.Runner/Flows/Smoke/skill-execution-$StateSyncRecipe-network$scenarioSuffix.battlescenario"))
         $serverLog = Join-Path $runDirectory 'server-out.log'
         $localServerProcess = Start-Process -FilePath dotnet -ArgumentList @(
             ('"' + $LocalStateSyncServerAssembly + '"'), '--host-only', '--tcp-port', $GatewayPort,
@@ -509,9 +992,35 @@ try {
             $ownerEvidence.inputGeneration -eq $memberEvidence.inputGeneration) {
             throw 'StateSync evidence, mode or independent input generations failed.'
         }
-        @{ success = $true; mode = 'StateSyncPrediction'; recipe = $StateSyncRecipe; owner = $ownerEvidence; member = $memberEvidence } |
+        if ($StateSyncMovement -and (-not $ownerEvidence.movementOnly -or -not $memberEvidence.movementOnly)) {
+            throw 'Missing StateSync movement probe evidence.'
+        }
+        $probeMode = if ($StateSyncMovement) { 'StateSyncMovement' } else { 'StateSyncPrediction' }
+        if ($IsolateRepeatedCandidateValidation) {
+            $probeMode = 'StateSyncMovementValidationIsolation'
+            foreach ($evidence in @($ownerEvidence, $memberEvidence)) {
+                if (-not $evidence.firstCandidateValidated -or $evidence.isolatedCandidates -lt 1 -or
+                    $evidence.isolatedCandidates -ne ($evidence.candidateCount - 1)) {
+                    throw 'Missing full first candidate or repeated validation isolation evidence.'
+                }
+            }
+        }
+        $report = @{ success = $true; mode = $probeMode; recipe = $StateSyncRecipe; owner = $ownerEvidence; member = $memberEvidence }
+        if ($StateSyncMovement) {
+            $ownerControls = $StateSyncCaster -eq 'owner'
+            $actorId = if ($ownerControls) { $ownerState.localActorId } else { $memberState.localActorId }
+            $report.movement = Test-MovementConvergence $ownerEvidence $memberEvidence $ownerResultPath $memberResultPath $actorId $ownerControls
+            $mover = if ($ownerControls) { $ownerEvidence } else { $memberEvidence }
+            $report.movementRebase = Get-MovementRebaseCoverage $mover $RequireMovementRebase.IsPresent
+            $moverPath = if ($ownerControls) { $ownerResultPath } else { $memberResultPath }
+            $report.movementPrediction = Measure-MovementPrediction $moverPath
+            $report.success = $report.movement.success -and (!$report.movementRebase.required -or $report.movementRebase.observed)
+        }
+        $report |
             ConvertTo-Json -Depth 12 | Set-Content (Join-Path $runDirectory 'summary.json') -Encoding UTF8
-        Write-Host "StateSync dual Unity prediction passed. Evidence=$runDirectory" -ForegroundColor Green
+        if ($StateSyncMovement -and !$report.movement.success) { throw "StateSync movement convergence failed. Evidence=$runDirectory" }
+        if (!$report.success) { throw "Required non-zero cross-tick movement replay was not observed. Evidence=$runDirectory" }
+        Write-Host "$probeMode dual Unity passed. Evidence=$runDirectory" -ForegroundColor Green
         return
     }
     if ($SummonRejection) {

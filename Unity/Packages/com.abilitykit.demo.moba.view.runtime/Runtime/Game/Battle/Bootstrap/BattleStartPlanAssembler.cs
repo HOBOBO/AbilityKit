@@ -102,6 +102,7 @@ namespace AbilityKit.Game.Flow
                     maxPlayers: gateway != null ? gateway.MaxPlayers : 2,
                     useScopedStateSyncInput: syncMode == BattleSyncMode.SnapshotAuthority && config.UseStateSyncSkillRecovery,
                     useStateSyncSkillRecovery: syncMode == BattleSyncMode.SnapshotAuthority && config.UseStateSyncSkillRecovery,
+                    useStateSyncInputBatch: syncMode == BattleSyncMode.SnapshotAuthority && config.UseStateSyncInputBatch,
                     battleTransport: gateway != null && hostMode == BattleHostMode.GatewayRemote && syncMode == BattleSyncMode.Lockstep
                         ? gateway.ResolveFrameTransport() : null)
                 .WithAutoFlow(autoConnect, autoCreateWorld, autoJoin, autoReady)

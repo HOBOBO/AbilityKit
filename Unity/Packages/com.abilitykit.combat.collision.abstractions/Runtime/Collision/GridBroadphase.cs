@@ -16,6 +16,9 @@ namespace AbilityKit.Combat.Collision
         private readonly Stack<List<int>> _emptyBuckets = new Stack<List<int>>();
         private readonly HashSet<int> _seen = new HashSet<int>();
 
+        /// <summary>
+        /// 记录碰撞体覆盖的闭合网格坐标范围，以及该范围是否有效。
+        /// </summary>
         private struct CellEntry
         {
             public int MinX;
@@ -108,6 +111,9 @@ namespace AbilityKit.Combat.Collision
             };
         }
 
+        /// <summary>
+        /// 从占用的所有网格移除碰撞体；句柄不存在时无操作。
+        /// </summary>
         public void Remove(int colliderId)
         {
             if (!_colliderToCell.TryGetValue(colliderId, out var entry) || !entry.IsValid)

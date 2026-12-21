@@ -57,6 +57,9 @@ namespace AbilityKit.Combat.Collision
      * 修订属于碰撞数据，不含帧、协议或同步模式。各层记录最后一次数据修改，
      * 选中层的最大值可检测跨读取的增删和改回，单位层移动不污染静态障碍层。
      */
+    /// <summary>
+    /// 记录各层最后一次形状数据修改的单调修订，供按层比较两次截面是否发生变化。
+    /// </summary>
     internal sealed class CollisionShapeRevisions
     {
         private readonly long[] _layers = new long[64];

@@ -125,7 +125,7 @@ namespace AbilityKit.Ability.Editor.Tests
             var context = new TriggerAuthoringValidationContext
             {
                 Types = TriggerTypeDescriptorCatalog.CreateForProject(null),
-                Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents()),
+                Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEventOverrides()),
                 GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
                     TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())
             };
@@ -158,7 +158,7 @@ namespace AbilityKit.Ability.Editor.Tests
             var blackboard = ScriptableObject.CreateInstance<TriggerGlobalBlackboardCatalogAsset>();
             try
             {
-                events.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
+                events.Events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
                 blackboard.Keys = TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys();
                 project.SetCatalogs(events, blackboard, null);
                 TriggerAuthoringProjectMembership.Assign(_asset, project);
@@ -792,11 +792,12 @@ namespace AbilityKit.Ability.Editor.Tests
         [Test]
         public void ProjectDefaults_ResolveExactEventBeforePrefixFamily()
         {
-            var catalog = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents());
+            var catalog = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEventOverrides());
 
             Assert.That(catalog.TryResolve("skill.cast.start", out var exact), Is.True);
             Assert.That(exact.MatchMode, Is.EqualTo(TriggerEventMatchMode.Exact));
-            Assert.That(exact.PayloadFields.Exists(f => f.Path == "skill.id"), Is.True);
+            Assert.That(exact.PayloadType, Is.Empty);
+            Assert.That(exact.PayloadFields, Is.Empty);
 
             Assert.That(catalog.TryResolve("skill.custom.stage", out var family), Is.True);
             Assert.That(family.MatchMode, Is.EqualTo(TriggerEventMatchMode.Prefix));

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Payload;
 using AbilityKit.Triggering.Runtime;
@@ -29,18 +31,15 @@ namespace AbilityKit.Demo.Moba.Services
 
             context.TryResolve<MobaEventSubscriptionRegistry>(out var eventRegistry);
             context.TryResolve<IPayloadAccessorRegistry>(out var payloadRegistry);
-            if (context.TryResolve<AbilityKit.Demo.Moba.Config.Core.MobaConfigDatabase>(out var configs) && configs != null)
-            {
-                AbilityKit.Demo.Moba.Gameplay.Triggering.MobaBattlePayloadFields.RegisterSkillParameterFields(configs);
-            }
-            ValidateDatabase(database, eventRegistry, payloadRegistry, report);
+            context.TryResolve<MobaConfigDatabase>(out var configs);
+            ValidateDatabase(database, eventRegistry, payloadRegistry, report, configs);
         }
 
         public static void ValidateDatabase(
             TriggerPlanJsonDatabase database,
             MobaEventSubscriptionRegistry eventRegistry,
             IPayloadAccessorRegistry payloadRegistry,
-            MobaRuntimeValidationReport report)
+            MobaRuntimeValidationReport report, MobaConfigDatabase configs = null)
         {
             if (report == null) return;
             var records = database?.Records;
@@ -51,22 +50,25 @@ namespace AbilityKit.Demo.Moba.Services
             }
 
             var ids = new HashSet<int>();
+            var support = new MobaPayloadReadSupport(configs, payloadRegistry);
+            var arguments = Array.Empty<KeyValuePair<string, ActionArgValue>>();
             for (int i = 0; i < records.Count; i++)
             {
                 var record = records[i];
                 var path = $"trigger.records[{i}].{record.TriggerId}";
-                ValidateRecord(database, eventRegistry, payloadRegistry, record, path, ids, report);
+                ValidateRecord(database, eventRegistry, support, record, path, ids, report, ref arguments);
             }
         }
 
         private static void ValidateRecord(
             TriggerPlanJsonDatabase database,
             MobaEventSubscriptionRegistry eventRegistry,
-            IPayloadAccessorRegistry payloadRegistry,
+            MobaPayloadReadSupport support,
             TriggerPlanJsonDatabase.Record record,
             string path,
             HashSet<int> ids,
-            MobaRuntimeValidationReport report)
+            MobaRuntimeValidationReport report,
+            ref KeyValuePair<string, ActionArgValue>[] arguments)
         {
             var businessId = record.TriggerId > 0 ? record.TriggerId.ToString() : null;
             if (record.TriggerId <= 0)
@@ -90,12 +92,12 @@ namespace AbilityKit.Demo.Moba.Services
                 report.Error(SourceName, path + ".planIndex", "trigger plan is not reachable from TriggerPlanJsonDatabase.TryGetPlanByTriggerId; effect execution cannot resolve this trigger.", businessId, code: "moba.trigger.plan.plan_index_missing", category: MobaRuntimeValidationCategory.Config, businessNumericId: record.TriggerId);
             }
 
-            ValidateScopeAndEvent(record, eventRegistry, path, businessId, report);
             var argsType = ResolveEventArgsType(record, eventRegistry);
-            ValidatePlan(database, record, argsType, payloadRegistry, path + ".plan", businessId, report);
+            ValidateScopeAndEvent(record, eventRegistry, argsType, path, businessId, report);
+            ValidatePlan(database, record, argsType, support, path + ".plan", businessId, report, ref arguments);
         }
 
-        private static void ValidateScopeAndEvent(TriggerPlanJsonDatabase.Record record, MobaEventSubscriptionRegistry eventRegistry, string path, string businessId, MobaRuntimeValidationReport report)
+        private static void ValidateScopeAndEvent(TriggerPlanJsonDatabase.Record record, MobaEventSubscriptionRegistry eventRegistry, Type argsType, string path, string businessId, MobaRuntimeValidationReport report)
         {
             if (!Enum.IsDefined(typeof(TriggerPlanScope), record.Scope))
             {
@@ -128,7 +130,7 @@ namespace AbilityKit.Demo.Moba.Services
                 return;
             }
 
-            if (!eventRegistry.TryGetArgsType(record.EventName, out var argsType) || argsType == null)
+            if (argsType == null)
             {
                 report.Error(SourceName, path + ".eventName", $"trigger event is not registered. eventName={record.EventName}", businessId, code: "moba.trigger.plan.event_unregistered", category: MobaRuntimeValidationCategory.Config, businessNumericId: record.TriggerId);
             }
@@ -146,22 +148,23 @@ namespace AbilityKit.Demo.Moba.Services
             TriggerPlanJsonDatabase database,
             TriggerPlanJsonDatabase.Record record,
             Type argsType,
-            IPayloadAccessorRegistry payloadRegistry,
+            MobaPayloadReadSupport support,
             string path,
             string businessId,
-            MobaRuntimeValidationReport report)
+            MobaRuntimeValidationReport report,
+            ref KeyValuePair<string, ActionArgValue>[] arguments)
         {
             var plan = record.Plan;
-            ValidateNumericRef(plan.PredicateArg0, argsType, payloadRegistry, path + ".predicate.arg0", businessId, report);
-            ValidateNumericRef(plan.PredicateArg1, argsType, payloadRegistry, path + ".predicate.arg1", businessId, report);
-            ValidatePredicateExpr(plan.PredicateExpr, argsType, payloadRegistry, path + ".predicateExpr", businessId, report);
-            ValidateActions(database, record, argsType, payloadRegistry, path, businessId, report);
+            ValidateNumericRef(plan.PredicateArg0, argsType, support, path, businessId, report, ".predicate.arg0");
+            ValidateNumericRef(plan.PredicateArg1, argsType, support, path, businessId, report, ".predicate.arg1");
+            ValidatePredicateExpr(plan.PredicateExpr, argsType, support, path, businessId, report);
+            ValidateActions(database, record, argsType, support, path, businessId, report, ref arguments);
         }
 
         private static void ValidatePredicateExpr(
             PredicateExprPlan expr,
             Type argsType,
-            IPayloadAccessorRegistry payloadRegistry,
+            MobaPayloadReadSupport support,
             string path,
             string businessId,
             MobaRuntimeValidationReport report)
@@ -172,8 +175,8 @@ namespace AbilityKit.Demo.Moba.Services
             for (int i = 0; i < nodes.Length; i++)
             {
                 var node = nodes[i];
-                ValidateNumericRef(node.Left, argsType, payloadRegistry, $"{path}.nodes[{i}].left", businessId, report);
-                ValidateNumericRef(node.Right, argsType, payloadRegistry, $"{path}.nodes[{i}].right", businessId, report);
+                ValidateNumericRef(node.Left, argsType, support, path, businessId, report, ".left", nodeIndex: i);
+                ValidateNumericRef(node.Right, argsType, support, path, businessId, report, ".right", nodeIndex: i);
             }
         }
 
@@ -181,10 +184,11 @@ namespace AbilityKit.Demo.Moba.Services
             TriggerPlanJsonDatabase database,
             TriggerPlanJsonDatabase.Record record,
             Type argsType,
-            IPayloadAccessorRegistry payloadRegistry,
+            MobaPayloadReadSupport support,
             string path,
             string businessId,
-            MobaRuntimeValidationReport report)
+            MobaRuntimeValidationReport report,
+            ref KeyValuePair<string, ActionArgValue>[] arguments)
         {
             if (record.ExecutionRoot == null && (record.Plan.Actions == null || record.Plan.Actions.Length == 0))
             {
@@ -201,7 +205,7 @@ namespace AbilityKit.Demo.Moba.Services
                 }
 
                 ValidateActionSchedule(action, actionPath, businessId, report);
-                ValidateActionArgs(action, database, argsType, payloadRegistry, actionPath, businessId, report);
+                ValidateActionArgs(action, database, argsType, support, actionPath, businessId, report, ref arguments);
             }
         }
 
@@ -222,10 +226,11 @@ namespace AbilityKit.Demo.Moba.Services
             ActionCallPlan action,
             TriggerPlanJsonDatabase database,
             Type argsType,
-            IPayloadAccessorRegistry payloadRegistry,
+            MobaPayloadReadSupport support,
             string path,
             string businessId,
-            MobaRuntimeValidationReport report)
+            MobaRuntimeValidationReport report,
+            ref KeyValuePair<string, ActionArgValue>[] arguments)
         {
             if (!ActionSchemaRegistry.TryGet(action.Id, out var schema) || schema == null)
             {
@@ -233,26 +238,63 @@ namespace AbilityKit.Demo.Moba.Services
                 return;
             }
 
-            var args = ToArgsArray(action, database);
-            var span = new ReadOnlySpan<KeyValuePair<string, ActionArgValue>>(args);
-            if (!schema.TryValidateArgs(span, out var error))
+            var args = PrepareArguments(action, database, ref arguments);
+            if (!schema.TryValidateArgs(args, out var error))
             {
                 report.Error(SourceName, path + ".args", $"action args invalid. actionId={action.Id.Value}, error={error}", businessId, code: "moba.trigger.plan.action_args_invalid", category: MobaRuntimeValidationCategory.Config);
             }
 
             for (int i = 0; i < args.Length; i++)
             {
-                ValidateNumericRef(args[i].Value.Ref, argsType, payloadRegistry, path + ".args." + args[i].Key, businessId, report);
+                var reference = args[i].Value.Ref;
+                if (reference.Kind == ENumericValueRefKind.PayloadField || reference.Kind == ENumericValueRefKind.Blackboard)
+                    ValidateNumericRef(reference, argsType, support, path, businessId, report, ".args.", args[i].Key);
+            }
+            ValidateIndirectPayloadFields(action, argsType, support, path, businessId, report);
+        }
+
+        private static void ValidateIndirectPayloadFields(ActionCallPlan action, Type argsType,
+            MobaPayloadReadSupport support, string path, string businessId, MobaRuntimeValidationReport report)
+        {
+            if (action.Args == null) return;
+            foreach (var contract in MobaPlanActionPayloadReferences.ForAction(action.Id))
+            {
+                foreach (var pair in action.Args)
+                {
+                    if (!MobaPlanActionSchemaBase<object>.IsAlias(pair.Key, contract.Aliases)) continue;
+                    var reference = pair.Value.Ref;
+                    if (pair.Value.Kind == ActionArgKind.NumericValue && reference.Kind == ENumericValueRefKind.Const)
+                    {
+                        var invalidId = !MobaPlanActionPayloadReferences.TryResolveFieldId(reference.ConstValue, out var fieldId);
+                        var diagnosticPath = path + ".args." + pair.Key;
+                        if (invalidId || (fieldId == 0 && !contract.AllowsZero))
+                            report.Error(SourceName, diagnosticPath, "indirect payload field id must resolve to a valid non-zero integer.", businessId,
+                                code: "moba.trigger.plan.indirect_payload_field_invalid", category: MobaRuntimeValidationCategory.Config);
+                        else if (fieldId != 0 && (contract.ReadOn == null || (argsType != null && contract.ReadOn.IsAssignableFrom(argsType))) &&
+                            support.IsUnsupported(argsType, fieldId, contract.ReadKind))
+                            report.Error(SourceName, diagnosticPath,
+                                $"indirect payload field is not supported by trigger event args. argsType={argsType.Name}, fieldId={fieldId}, readKind={contract.ReadKind}", businessId,
+                                code: "moba.trigger.plan.indirect_payload_field_incompatible", category: MobaRuntimeValidationCategory.Config);
+                    }
+                    break;
+                }
             }
         }
 
-        private static KeyValuePair<string, ActionArgValue>[] ToArgsArray(
+        /// <summary>
+        /// 参数缓冲仅属于本次数据库校验，返回的切片只覆盖当前动作，在下一次填充前同步消费。
+        /// </summary>
+        private static ReadOnlySpan<KeyValuePair<string, ActionArgValue>> PrepareArguments(
             ActionCallPlan action,
-            TriggerPlanJsonDatabase database)
+            TriggerPlanJsonDatabase database,
+            ref KeyValuePair<string, ActionArgValue>[] args)
         {
-            if (action.Args != null && action.Args.Count > 0)
+            var named = action.Args != null && action.Args.Count > 0;
+            var count = named ? action.Args.Count : Math.Min((int)action.Arity, 2);
+            if (count == 0) return ReadOnlySpan<KeyValuePair<string, ActionArgValue>>.Empty;
+            if (args.Length < count) args = new KeyValuePair<string, ActionArgValue>[count];
+            if (named)
             {
-                var args = new KeyValuePair<string, ActionArgValue>[action.Args.Count];
                 var index = 0;
                 foreach (var pair in action.Args)
                 {
@@ -261,26 +303,20 @@ namespace AbilityKit.Demo.Moba.Services
                         ResolveStringTableReference(pair.Value, pair.Key, database));
                 }
 
-                return args;
+                return args.AsSpan(0, index);
             }
 
-            if (action.Arity <= 0)
-            {
-                return Array.Empty<KeyValuePair<string, ActionArgValue>>();
-            }
-
-            var positional = new List<KeyValuePair<string, ActionArgValue>>(Math.Min(action.Arity, (byte)2));
-            positional.Add(new KeyValuePair<string, ActionArgValue>(
+            args[0] = new KeyValuePair<string, ActionArgValue>(
                 "arg0",
-                ResolveStringTableReference(ActionArgValue.Of(action.Arg0, "arg0"), "arg0", database)));
+                ResolveStringTableReference(ActionArgValue.Of(action.Arg0, "arg0"), "arg0", database));
             if (action.Arity > 1)
             {
-                positional.Add(new KeyValuePair<string, ActionArgValue>(
+                args[1] = new KeyValuePair<string, ActionArgValue>(
                     "arg1",
-                    ResolveStringTableReference(ActionArgValue.Of(action.Arg1, "arg1"), "arg1", database)));
+                    ResolveStringTableReference(ActionArgValue.Of(action.Arg1, "arg1"), "arg1", database));
             }
 
-            return positional.ToArray();
+            return args.AsSpan(0, count);
         }
 
         private static ActionArgValue ResolveStringTableReference(
@@ -311,26 +347,30 @@ namespace AbilityKit.Demo.Moba.Services
         private static void ValidateNumericRef(
             NumericValueRef valueRef,
             Type argsType,
-            IPayloadAccessorRegistry payloadRegistry,
+            MobaPayloadReadSupport support,
             string path,
             string businessId,
-            MobaRuntimeValidationReport report)
+            MobaRuntimeValidationReport report,
+            string suffix,
+            string argumentName = null,
+            int nodeIndex = -1)
         {
+            string DiagnosticPath() => nodeIndex < 0
+                ? path + suffix + argumentName
+                : $"{path}.predicateExpr.nodes[{nodeIndex}]{suffix}";
+
             switch (valueRef.Kind)
             {
                 case ENumericValueRefKind.PayloadField:
                     if (valueRef.FieldId == 0)
                     {
-                        report.Error(SourceName, path, "payload field ref must declare non-zero field id.", businessId, code: "moba.trigger.plan.payload_field_missing", category: MobaRuntimeValidationCategory.Config);
+                        report.Error(SourceName, DiagnosticPath(), "payload field ref must declare non-zero field id.", businessId, code: "moba.trigger.plan.payload_field_missing", category: MobaRuntimeValidationCategory.Config);
                     }
-                    else if (argsType != null
-                             && payloadRegistry != null
-                             && payloadRegistry.TryIsFieldSupported(argsType, valueRef.FieldId, out var supported)
-                             && !supported)
+                    else if (support.IsUnsupported(argsType, valueRef.FieldId))
                     {
                         report.Error(
                             SourceName,
-                            path,
+                            DiagnosticPath(),
                             $"payload field is not supported by trigger event args. argsType={argsType.Name}, fieldId={valueRef.FieldId}",
                             businessId,
                             code: "moba.trigger.plan.payload_field_incompatible",
@@ -340,10 +380,11 @@ namespace AbilityKit.Demo.Moba.Services
                 case ENumericValueRefKind.Blackboard:
                     if (valueRef.BoardId == 0 || valueRef.KeyId == 0)
                     {
-                        report.Warning(SourceName, path, "blackboard ref should declare non-zero board id and key id.", businessId, code: "moba.trigger.plan.blackboard_ref_incomplete", category: MobaRuntimeValidationCategory.Config);
+                        report.Warning(SourceName, DiagnosticPath(), "blackboard ref should declare non-zero board id and key id.", businessId, code: "moba.trigger.plan.blackboard_ref_incomplete", category: MobaRuntimeValidationCategory.Config);
                     }
                     break;
             }
         }
+
     }
 }

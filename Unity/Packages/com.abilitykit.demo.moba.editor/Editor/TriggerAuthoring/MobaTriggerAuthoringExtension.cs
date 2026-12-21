@@ -3,89 +3,127 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using AbilityKit.Ability.Config.Authoring;
 using AbilityKit.Ability.Editor.Utilities;
 using AbilityKit.Ability.Explain;
 using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
+using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Predicates;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Game.Editor;
 using AbilityKit.Triggering.Runtime.Config.Plans;
+using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
+using static AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaTriggerAuthoringSemanticIds;
 
 namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
 {
     public sealed class MobaTriggerAuthoringExtension : ITriggerAuthoringExtension, ITriggerAuthoringExternalReferenceProvider,
-        ITriggerAuthoringEventFieldIdProvider
+        ITriggerAuthoringPayloadOptionsProvider
     {
         public const string ExtensionId = "abilitykit.demo.moba";
-        public const string BuffSemanticId = "moba.buff-id";
-        public const string SkillSemanticId = "moba.skill-id";
-        public const string EffectSemanticId = "moba.effect-id";
-        public const string ProjectileLauncherSemanticId = "moba.projectile-launcher-id";
-        public const string ProjectileSemanticId = "moba.projectile-id";
-        public const string AreaSemanticId = "moba.area-id";
-        public const string SummonSemanticId = "moba.summon-id";
-        public const string SearchQuerySemanticId = "moba.search-query-id";
-        public const string ModifierParameterSemanticId = "moba.modifier-parameter-id";
-        public const string TagRuleGroupSemanticId = "moba.tag-rule-group-id";
-        public const string ActiveGameplayTagSemanticId = "moba.active-gameplay-tag-id";
 
         public string Id => ExtensionId;
 
-        private static readonly IReadOnlyList<TriggerAuthoringPayloadFieldId> TargetActorFieldIds = Array.AsReadOnly(new[]
-        {
-            new TriggerAuthoringPayloadFieldId(MobaBattlePayloadFields.TargetActorId, "目标 Actor"),
-        });
+        internal static IReadOnlyList<TriggerAuthoringPayloadFieldId> BuffRemoveFieldIds { get; } =
+            ResolveGeneratedFieldIds(typeof(BuffTriggerContext));
 
-        internal static IReadOnlyList<TriggerAuthoringPayloadFieldId> BuffRemoveFieldIds => TargetActorFieldIds;
+        internal static IReadOnlyList<TriggerAuthoringPayloadFieldId> ResolveGeneratedFieldIds(Type payloadType, bool subscription = false,
+            IReadOnlyList<MobaPayloadFieldDescriptor> configuredFields = null) =>
+            MobaTriggerEventCatalog.TryGetPayloadFields(payloadType, out var fields)
+                ? Array.AsReadOnly(fields.Concat(configuredFields ?? Array.Empty<MobaPayloadFieldDescriptor>())
+                    .Where(field => (!subscription || !field.AuthoringDirectOnly) && !string.IsNullOrEmpty(field.FieldIdLabel))
+                    .Select(field => new TriggerAuthoringPayloadFieldId(field.Path, field.FieldIdLabel, field.SupportsInt, payloadType)).ToArray())
+                : null;
 
         private static readonly Lazy<MobaEventSubscriptionRegistry> EventTypes =
-            new Lazy<MobaEventSubscriptionRegistry>(() => new MobaEventSubscriptionRegistry());
+            new Lazy<MobaEventSubscriptionRegistry>(MobaEventSubscriptionRegistry.CreateGeneratedOnly);
 
-        IReadOnlyList<TriggerAuthoringPayloadFieldId> ITriggerAuthoringEventFieldIdProvider.GetEventFieldIds(
-            string eventName, TriggerEventDefinitionData definition)
+        private readonly Dictionary<Type, MobaPayloadFieldDescriptor[]> _configuredFields = new Dictionary<Type, MobaPayloadFieldDescriptor[]>();
+        private readonly Lazy<MobaConfigDatabase> _publishedConfig = new Lazy<MobaConfigDatabase>(() =>
         {
-            if (string.IsNullOrEmpty(eventName) || !EventTypes.Value.TryGetArgsType(eventName, out var type) ||
+            try { return MobaExplainWorkbenchTools.ReadPublishedConfig(); }
+            catch (Exception error)
+            {
+                Debug.LogWarning("[MOBA TriggerAuthoring] 无法读取发布配置，暂不提供动态字段选项：" + error.Message);
+                return null;
+            }
+        });
+
+        private static Type ResolveConfirmedEventPayload(string eventName, TriggerEventDefinitionData definition)
+        {
+            if (definition == null || string.IsNullOrEmpty(eventName) || !EventTypes.Value.TryGetArgsType(eventName, out var type) ||
                 type == null || (definition.PayloadType != type.Name && definition.PayloadType != type.FullName))
                 return null;
-            if (type == typeof(GameplayLifecycleEventArgs) && eventName is GameplayTriggerEvents.Started or
-                GameplayTriggerEvents.Tick or GameplayTriggerEvents.TimeExpired or GameplayTriggerEvents.ScoreChanged or GameplayTriggerEvents.Ended)
-                return GameplayFieldIds;
-            if (type == typeof(DamageResult) && eventName == DamagePipelineEvents.AfterApply)
-                return TargetActorFieldIds;
+            if (MobaTriggerEventCatalog.PrefixBoundEvents.Contains(eventName) ||
+                EventTypes.Value.EnumerateMappings().Any(mapping => !mapping.IsPrefix && mapping.EventIdOrPrefix == eventName))
+                return type;
             return null;
         }
 
-        private static readonly IReadOnlyList<TriggerAuthoringPayloadFieldId> GameplayFieldIds = Array.AsReadOnly(new[]
+        private MobaPayloadFieldDescriptor[] GetConfiguredFields(Type type)
         {
-            new TriggerAuthoringPayloadFieldId(GameplayTriggerEvents.FrameIndexField, "帧序号"),
-            new TriggerAuthoringPayloadFieldId(GameplayTriggerEvents.WinTeamIdField, "获胜队伍 ID"),
-            new TriggerAuthoringPayloadFieldId(GameplayTriggerEvents.TeamIdField, "队伍 ID"),
-        });
+            if (!MobaGeneratedPayloadAccessorManifest.TryGetDynamicFields(type, out var catalog))
+                return Array.Empty<MobaPayloadFieldDescriptor>();
+            if (!_configuredFields.TryGetValue(type, out var fields))
+            {
+                var configs = _publishedConfig.Value;
+                fields = configs == null ? Array.Empty<MobaPayloadFieldDescriptor>() : catalog.EnumerateFields(configs).ToArray();
+                _configuredFields.Add(type, fields);
+            }
+            return fields;
+        }
+
+        IReadOnlyList<TriggerPayloadFieldData> ITriggerAuthoringPayloadOptionsProvider.GetConfiguredEventFields(
+            string eventName, TriggerEventDefinitionData definition)
+        {
+            var type = ResolveConfirmedEventPayload(eventName, definition);
+            return type == null ? null : GetConfiguredFields(type).Where(field => !field.AuthoringDirectOnly)
+                .Select(field => DescribePayloadField(field, field.Path + "（配置参数，依具体实例取值）")).ToArray();
+        }
+
+        IReadOnlyList<TriggerAuthoringPayloadFieldId> ITriggerAuthoringPayloadOptionsProvider.GetEventFieldIds(
+            string eventName, TriggerEventDefinitionData definition)
+        {
+            var type = ResolveConfirmedEventPayload(eventName, definition);
+            return type == null ? null : ResolveGeneratedFieldIds(type, subscription: true, configuredFields: GetConfiguredFields(type));
+        }
+
+        private static TriggerPayloadFieldData DescribePayloadField(MobaPayloadFieldDescriptor field, string label) => new TriggerPayloadFieldData
+        {
+            Path = field.Path,
+            DisplayName = label,
+            Type = field.ValueKind switch
+            {
+                PayloadAccessorValueKind.Double or PayloadAccessorValueKind.DoubleOnly or PayloadAccessorValueKind.Fixed64 => TriggerValueType.Number,
+                PayloadAccessorValueKind.Bool => TriggerValueType.Boolean,
+                _ => TriggerValueType.Integer,
+            },
+        };
 
         IReadOnlyList<TriggerAuthoringExternalReference> ITriggerAuthoringExternalReferenceProvider.FindExternalTriggerReferences(
             int triggerId, TriggerDefinitionData effectiveRule, ICollection<TriggerAuthoringDiagnostic> review)
         {
             var index = new BattleTriggerAnalysisIndex();
-            index.LoadReferences(MobaExplainWorkbenchTools.ReadPublishedConfig());
+            var configs = MobaExplainWorkbenchTools.ReadPublishedConfig();
+            index.LoadReferences(configs);
             var locations = index.References(triggerId);
             TriggerPlanJsonDatabase.Record record = default;
-            if (locations.Any(location => location.Entry == BattleTriggerAnalysisIndex.EntryKind.PassiveSubscription))
+            if (locations.Any(location => location.Entry == MobaTriggerEntryKind.PassiveSubscription))
                 MobaExplainWorkbenchTools.ReadPublishedTriggerPlans().TryGetRecordByTriggerId(triggerId, out record);
             if (effectiveRule != null && effectiveRule.Id == triggerId)
-                ReviewPayloadReads(effectiveRule, locations, record, review);
+                ReviewPayloadReads(effectiveRule, locations, record, review, configs);
             var tables = new Dictionary<string, JArray>();
             return locations.Select(location =>
             {
@@ -97,47 +135,47 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         }
 
         internal static void ReviewPayloadReads(TriggerDefinitionData rule, IReadOnlyList<BattleTriggerAnalysisIndex.Location> locations,
-            TriggerPlanJsonDatabase.Record record, ICollection<TriggerAuthoringDiagnostic> review)
+            TriggerPlanJsonDatabase.Record record, ICollection<TriggerAuthoringDiagnostic> review, MobaConfigDatabase configs = null)
         {
-            var reads = new List<(string Path, TriggerValueRefData Value)>();
+            var reads = new List<PayloadRead>();
             if (rule.Enabled)
             {
                 CollectNodeReads(rule.Condition, "条件", reads);
-                CollectNodeReads(rule.Actions, "动作", reads);
+                CollectNodeReads(rule.Actions, "动作", reads, actions: true);
             }
 
             var root = $"规则 #{rule.Id}";
             if (reads.Count == 0)
             {
                 review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-SCOPE", TriggerAuthoringDiagnosticSeverity.Info, root,
-                    "规则当前节点未发现启用的显式载荷读取；不核对表达式、专用节点的隐式读取或子规则。"));
+                    "规则当前节点未发现启用的显式载荷读取或已声明的间接字段引用；不核对表达式、专用节点的隐式读取或子规则。"));
                 return;
             }
 
             review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-SCOPE", TriggerAuthoringDiagnosticSeverity.Info, root,
-                $"核对 {reads.Count} 处显式载荷读取。仅核对已索引的入口和静态访问器，不覆盖动态调用、表达式、隐式读取、外部节点组或子规则，也不保证实战取值。"));
+                $"核对 {reads.Count} 处显式载荷读取或已声明的间接字段引用。仅核对已索引的入口、静态访问器及当前配置声明的动态字段，不覆盖动态调用、表达式、未声明的隐式读取、外部节点组或子规则，也不保证具体技能或实例取值。"));
 
             var scopeKnown = TriggerAuthoringRuntimeExporter.TryParseScope(rule.Scope, out var scope);
             var passiveMatches = scopeKnown && scope == (int)TriggerPlanScope.OwnerBound && rule.EntryMode == TriggerEntryMode.Event &&
                 record.TriggerId == rule.Id && string.Equals(rule.Event?.Trim(), record.EventName, StringComparison.Ordinal);
             var directMatches = scopeKnown && scope == (int)TriggerPlanScope.Global;
             var groups = locations.GroupBy(location => (location.Entry,
-                Payload: (location.Entry == BattleTriggerAnalysisIndex.EntryKind.PassiveSubscription ? passiveMatches : directMatches)
+                Payload: (location.Entry == MobaTriggerEntryKind.PassiveSubscription ? passiveMatches : directMatches)
                     ? BattleTriggerAnalysisIndex.ResolvePayloadType(location.Entry, record) : null)).ToArray();
 
             if (groups.Length == 0 || (rule.EntryMode == TriggerEntryMode.Event &&
-                    !groups.Any(group => group.Key.Entry == BattleTriggerAnalysisIndex.EntryKind.PassiveSubscription && group.Key.Payload != null)))
+                    !groups.Any(group => group.Key.Entry == MobaTriggerEntryKind.PassiveSubscription && group.Key.Payload != null)))
                 review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNKNOWN", TriggerAuthoringDiagnosticSeverity.Warning, root,
                     "没有可核对的配置调用方，或草稿的事件订阅不在本批已核对入口内；无法确认该入口的字段。"));
 
+            var support = new MobaPayloadReadSupport(configs);
             foreach (var group in groups)
             {
                 var payload = group.Key.Payload;
                 var caller = group.First().Label;
                 var count = group.Count();
                 if (count > 1) caller += $" 等 {count} 处";
-                var supportsField = ResolveNumericFieldSupport(payload);
-                if (supportsField == null)
+                if (payload == null || !MobaTriggerEventCatalog.TryGetPayloadFields(payload, out var fields))
                 {
                     review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNKNOWN", TriggerAuthoringDiagnosticSeverity.Warning, caller,
                         payload == null ? "入口或载荷类型未确认，无法核对字段。" : $"{payload.Name} 的字段访问器未纳入本批核对。"));
@@ -145,71 +183,83 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 }
 
                 var supported = 0;
-                foreach (var (path, value) in reads)
+                var skipped = 0;
+                foreach (var read in reads)
                 {
-                    var field = value.Path;
-                    if (value.Type is not (TriggerValueType.Integer or TriggerValueType.Number or TriggerValueType.Boolean or
-                        TriggerValueType.Entity or TriggerValueType.ObjectId) ||
-                        (payload == typeof(ProjectileHitArgs) && field.StartsWith("skill_level_", StringComparison.Ordinal)) ||
-                        (payload == typeof(SkillPipelineContext) && field.StartsWith("skill.param.", StringComparison.Ordinal)))
+                    if (read.Invalid)
                     {
-                        review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNKNOWN", TriggerAuthoringDiagnosticSeverity.Warning, path,
-                            $"{caller}：字段「{field}」的值类型或配置依赖不在静态核对范围内。"));
+                        review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNREADABLE", TriggerAuthoringDiagnosticSeverity.Warning, read.Path,
+                            $"{caller}：间接载荷字段 ID 必须为有效的非零整数。"));
+                        continue;
+                    }
+                    if (read.ReadOn != null && !read.ReadOn.IsAssignableFrom(payload))
+                    {
+                        skipped++;
                         continue;
                     }
 
-                    var fieldId = SkillRulePayloadFields.FieldId(field);
-                    var unavailable = supportsField(fieldId) ? UnavailableAtStage(group.Key.Entry, field)
-                        : $"{payload.Name} 的数值访问器不支持该字段。";
+                    if (!read.FieldId.HasValue || !support.TryGetSupport(payload,
+                            read.FieldId.Value, read.ReadKind, out var supportsField))
+                    {
+                        review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNKNOWN", TriggerAuthoringDiagnosticSeverity.Warning, read.Path,
+                            $"{caller}：字段「{read.Field}」的 ID、值类型或配置依赖不在静态核对范围内。"));
+                        continue;
+                    }
+
+                    var field = read.Field;
+                    if (read.Indirect && supportsField)
+                        field = fields.Where(item => item.Id == read.FieldId.Value || SkillRulePayloadFields.LegacyFieldId(item.Path) == read.FieldId.Value)
+                            .Select(item => item.Path).FirstOrDefault() ?? field;
+                    var unavailable = supportsField ? UnavailableAtStage(payload, group.Key.Entry, field)
+                        : $"{payload.Name} 的{(read.ReadKind == MobaPayloadFieldReadKind.Int ? "整数" : "数值")}访问器不支持该字段。";
                     if (unavailable == null) supported++;
-                    else review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNREADABLE", TriggerAuthoringDiagnosticSeverity.Warning, path,
+                    else review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-UNREADABLE", TriggerAuthoringDiagnosticSeverity.Warning, read.Path,
                         $"{caller}：字段「{field}」不可读。{unavailable}"));
                 }
 
-                if (supported == reads.Count)
+                if (supported > 0 && supported + skipped == reads.Count)
                     review.Add(new TriggerAuthoringDiagnostic("MOBA-PAYLOAD-SUPPORTED", TriggerAuthoringDiagnosticSeverity.Info, caller,
-                        $"{payload.Name} 的访问器静态支持这 {supported} 处读取。"));
+                        $"{payload.Name} 的访问器静态或配置目录支持这 {supported} 处读取。"));
             }
         }
 
-        private static Func<int, bool> ResolveNumericFieldSupport(Type payload)
+        private sealed class PayloadRead
         {
-            if (payload == typeof(ProjectileHitArgs)) return MobaBattlePayloadAccessor.SupportsProjectileHitField;
-            if (payload == typeof(ProjectileEventArgs)) return MobaBattlePayloadAccessor.SupportsProjectileEventField;
-            if (payload == typeof(AreaEventArgs)) return MobaBattlePayloadAccessor.SupportsAreaField;
-            if (payload == typeof(DamageResult)) return MobaBattlePayloadAccessor.SupportsDamageResultField;
-            if (payload == typeof(SkillPipelineContext)) return SkillPipelineContextPayloadAccessor.SupportsField;
-            return null;
+            internal string Path;
+            internal string Field;
+            internal int? FieldId;
+            internal MobaPayloadFieldReadKind ReadKind = MobaPayloadFieldReadKind.Double;
+            internal Type ReadOn;
+            internal bool Indirect;
+            internal bool Invalid;
         }
 
-        private static string UnavailableAtStage(BattleTriggerAnalysisIndex.EntryKind entry, string field)
+        private static string UnavailableAtStage(Type payload, MobaTriggerEntryKind entry, string field)
         {
-            return (entry, field) switch
-            {
-                (BattleTriggerAnalysisIndex.EntryKind.ProjectileLifecycle, MobaBattlePayloadFields.ProjectileExitReason) =>
-                    "退场原因只在投射物退场直调中可读。",
-                (BattleTriggerAnalysisIndex.EntryKind.AreaStage, MobaBattlePayloadFields.AreaResidenceMs or MobaBattlePayloadFields.AreaResidenceRatio) =>
-                    "区域阶段直调没有停留采样；施法区域结算是另一条调用路径。",
-                _ => null
-            };
+            if (entry == MobaTriggerEntryKind.PassiveSubscription &&
+                MobaGeneratedPayloadAccessorManifest.TryGetFields(payload, out var fields) &&
+                fields.Any(item => item.Path == field && item.AuthoringDirectOnly))
+                return "该字段仅用于直接调用，不在事件订阅的作者化读取契约内。";
+            return BattleTriggerAnalysisIndex.UnavailableAtStage(entry, field);
         }
 
-        private static void CollectNodeReads(TriggerNodeData node, string path, ICollection<(string Path, TriggerValueRefData Value)> reads)
+        private static void CollectNodeReads(TriggerNodeData node, string path, ICollection<PayloadRead> reads, bool actions = false)
         {
             if (node == null || !node.Enabled) return;
             var nodePath = $"{path} / {node.Type}";
             CollectArgumentReads(node.Arguments, nodePath, reads);
+            if (actions) CollectIndirectReads(node, nodePath, reads);
             CollectNodeReads(node.Condition, nodePath + " / 分支条件", reads);
             if (node.Children != null)
                 for (var index = 0; index < node.Children.Count; index++)
-                    CollectNodeReads(node.Children[index], $"{nodePath} / 子节点[{index + 1}]", reads);
+                    CollectNodeReads(node.Children[index], $"{nodePath} / 子节点[{index + 1}]", reads, actions);
             if (node.ElseChildren != null)
                 for (var index = 0; index < node.ElseChildren.Count; index++)
-                    CollectNodeReads(node.ElseChildren[index], $"{nodePath} / 否则[{index + 1}]", reads);
+                    CollectNodeReads(node.ElseChildren[index], $"{nodePath} / 否则[{index + 1}]", reads, actions);
         }
 
         private static void CollectArgumentReads(IReadOnlyList<TriggerArgumentData> arguments, string path,
-            ICollection<(string Path, TriggerValueRefData Value)> reads)
+            ICollection<PayloadRead> reads)
         {
             if (arguments == null) return;
             foreach (var argument in arguments)
@@ -218,9 +268,85 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 if (value == null) continue;
                 var argumentPath = $"{path} / {argument.Name}";
                 if (value.Source == TriggerValueSource.Payload && !string.IsNullOrWhiteSpace(value.Path))
-                    reads.Add((argumentPath, value));
+                    reads.Add(new PayloadRead
+                    {
+                        Path = argumentPath,
+                        Field = value.Path,
+                        FieldId = value.Type is TriggerValueType.Integer or TriggerValueType.Number or TriggerValueType.Boolean or
+                            TriggerValueType.Entity or TriggerValueType.ObjectId ? SkillRulePayloadFields.FieldId(value.Path) : (int?)null
+                    });
                 else if (value.Source == TriggerValueSource.Constant && value.Type == TriggerValueType.Object)
                     CollectArgumentReads(value.Fields, argumentPath, reads);
+            }
+        }
+
+        private static void CollectIndirectReads(TriggerNodeData node, string path, ICollection<PayloadRead> reads)
+        {
+            if (string.IsNullOrEmpty(node.Type)) return;
+            var contracts = MobaPlanActionPayloadReferences.ForAction(PlanActionRegisterUtil.GetActionId(node.Type)).ToArray();
+            if (contracts.Length == 0) return;
+            var diagnostics = new List<TriggerAuthoringDiagnostic>();
+            var arguments = TriggerAuthoringArgumentPathResolver.EnumerateRuntimeActionArguments(node.Arguments, path, diagnostics).ToArray();
+            var duplicateNames = arguments.GroupBy(argument => argument.Name, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1);
+            foreach (var contract in contracts)
+            {
+                if (diagnostics.Count != 0 || duplicateNames)
+                {
+                    reads.Add(new PayloadRead { Path = path, Field = string.Join(" / ", contract.Aliases), ReadOn = contract.ReadOn, Indirect = true });
+                    continue;
+                }
+                foreach (var argument in arguments)
+                {
+                    if (!MobaPlanActionSchemaBase<object>.IsAlias(argument.Name, contract.Aliases)) continue;
+                    var read = new PayloadRead
+                    {
+                        Path = argument.Path.Replace(".arguments.", " / ").Replace(".fields.", " / "),
+                        Field = argument.Name,
+                        ReadKind = contract.ReadKind,
+                        ReadOn = contract.ReadOn,
+                        Indirect = true
+                    };
+                    if (TryGetConstantFieldId(argument.Value, argument.ListItem, out var number))
+                    {
+                        if (!MobaPlanActionPayloadReferences.TryResolveFieldId(number, out var fieldId) || (fieldId == 0 && !contract.AllowsZero))
+                            read.Invalid = true;
+                        else if (fieldId == 0) break;
+                        else
+                        {
+                            read.FieldId = fieldId;
+                            read.Field = $"{argument.Name} (ID {fieldId})";
+                        }
+                    }
+                    reads.Add(read);
+                    break;
+                }
+            }
+        }
+
+        private static bool TryGetConstantFieldId(TriggerValueRefData value, long? listItem, out double number)
+        {
+            number = 0;
+            if (listItem.HasValue)
+            {
+                number = listItem.Value;
+                return true;
+            }
+            if (value == null || value.Source != TriggerValueSource.Constant) return false;
+            switch (value.Type)
+            {
+                case TriggerValueType.Integer:
+                case TriggerValueType.Entity:
+                case TriggerValueType.ObjectId:
+                    number = value.IntegerValue;
+                    return true;
+                case TriggerValueType.Number:
+                    number = value.NumberValue;
+                    return true;
+                case TriggerValueType.Boolean:
+                    number = value.BooleanValue ? 1 : 0;
+                    return true;
+                default:
+                    return false;
             }
         }
 
@@ -274,14 +400,15 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         {
             if (context.AcceptsEvents)
             {
-                var scan = TriggerEventCatalogAssemblyScanner.ScanLoadedAssemblies();
-                for (var i = 0; i < scan.Events.Count; i++)
+                foreach (var declaration in EventTypes.Value.EnumerateMappings()
+                             .OrderBy(mapping => mapping.EventIdOrPrefix, StringComparer.Ordinal))
                 {
-                    var definition = scan.Events[i];
-                    if (definition?.Description?.IndexOf(
-                            "MobaTriggerEventAttribute",
-                            StringComparison.Ordinal) >= 0)
-                        context.RegisterEvent(definition);
+                    MobaTriggerEventCatalog.TryGetPayloadFields(declaration.ArgsType, out var fields);
+                    var payloadFields = fields.Where(field => !field.AuthoringDirectOnly)
+                        .Select(field => DescribePayloadField(field, field.Path)).ToList();
+                    var definition = TriggerEventCatalogAssemblyScanner.CreateDefinition(
+                        declaration.EventIdOrPrefix, declaration.ArgsType, declaration.IsPrefix, typeof(MobaTriggerEventAttribute), payloadFields);
+                    context.RegisterSubscriptionEvent(definition, declaration.ArgsType, authoritativeFields: true);
                 }
             }
             if (context.AcceptsNodes)
@@ -387,36 +514,68 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
 
         private static void RegisterConditions(TriggerAuthoringExtensionContext context)
         {
-            PositionalConditionCompiler.Register(context, CombatPredicateContracts.Type.HasQueryTarget, "查询存在目标", "Condition/Combat",
-                CombatPredicateContracts.Function.HasQueryTarget,
-                PositiveIdConditionArgument("query_template_id", SearchQuerySemanticId,
-                    "TRG2026", "目标存在查询需要有效的正整数查询模板常量。"));
-            HasBuffConditionCompiler.Register(context);
+            foreach (var predicate in MobaPlanPredicateFunctions.DirectAuthoringPredicates)
+                FunctionConditionCompiler.RegisterFixed(context, predicate.NodeType, predicate.DisplayName, predicate.Category,
+                    predicate.FunctionKey, FromSlot(predicate.Left), FromSlot(predicate.Right), predicate.RequireAny);
+
+            RegisterSelectedConditions(context);
             HealthPercentConditionCompiler.Register(context);
-            foreach (var predicate in MobaPlanPredicateFunctions.ParameterlessPredicates)
-            {
-                context.RegisterCondition(Condition(predicate.NodeType, predicate.DisplayName, "Condition/Context"),
-                    new FunctionConditionCompiler(predicate.FunctionKey));
-            }
-            PayloadActorTypeConditionCompiler.Register(context);
-            const string invalidGroupId = "标签规则组 ID 必须是已配置的正整数常量。";
-            PositionalConditionCompiler.Register(context, "source_target_tag_rules", "来源与目标标签规则", "Condition/Combat",
-                CombatPredicateContracts.Function.SourceTargetTagRules,
-                PositiveIdConditionArgument("source_rule_group_id", TagRuleGroupSemanticId, "TRG2025", invalidGroupId, required: false),
-                PositiveIdConditionArgument("target_rule_group_id", TagRuleGroupSemanticId, "TRG2025", invalidGroupId, required: false),
-                requireAny: ("TRG2024", "来源与目标至少需要一个标签规则组。"));
+
+            static ConditionArgument FromSlot(MobaPlanPredicateFunctions.ConstantIdSlot slot) => slot == null ? null :
+                ConstantConditionArgument.PositiveId(slot.Name, slot.SemanticId, slot.Diagnostic, slot.Required);
         }
 
-        private static PositionalConditionArgument PositiveIdConditionArgument(string name, string semanticId,
-            string diagnosticCode, string diagnosticMessage, bool required = true) => new(
-            new TriggerParameterDescriptor(name, TriggerValueType.Integer, semanticId, required,
-                TriggerValueSourceMask.Constant, (diagnosticCode, diagnosticMessage)),
-            diagnosticCode, diagnosticMessage, id => id > 0 && id <= int.MaxValue && Math.Truncate(id) == id);
+        /// <summary>
+        /// 声明由编译期常量选择函数的条件；字段布局与运行时槽位分别显式指定。
+        /// </summary>
+        private static void RegisterSelectedConditions(TriggerAuthoringExtensionContext context)
+        {
+            const string optionsName = "options";
+            const string targetName = "target";
+            const string modeName = "mode";
+            var buffId = new ConditionArgument(Reference(CombatPredicateContracts.Argument.BuffId, BuffSemanticId),
+                "buff.id", "buff." + CombatPredicateContracts.Argument.BuffId, optionsName + ".id", optionsName + "." + CombatPredicateContracts.Argument.BuffId);
+            var checkStack = new ConditionArgument(Optional(CombatPredicateContracts.Argument.CheckStack, TriggerValueType.Boolean),
+                optionsName + "." + CombatPredicateContracts.Argument.CheckStack);
+            var targetMode = new ConditionArgument(ParticipantChoice(CombatPredicateContracts.Argument.TargetMode, false),
+                optionsName + "." + CombatPredicateContracts.Argument.TargetMode, targetName + "." + modeName,
+                targetName + "." + CombatPredicateContracts.Argument.TargetMode);
+            FunctionConditionCompiler.RegisterSelected(context,
+                Condition(CombatPredicateContracts.Type.HasBuff, "拥有增益效果", "Condition/Combat",
+                    buffId.Descriptor, checkStack.Descriptor, targetMode.Descriptor,
+                    ObjectParameter(optionsName, false, checkStack.Descriptor, targetMode.Descriptor),
+                    ObjectParameter(targetName, false, ParticipantChoice(modeName, false), targetMode.Descriptor)),
+                targetMode, new ConstantChoiceMap(CombatPredicateContracts.Function.HasBuffOwner,
+                    ((int)CombatPredicateTargetMode.Target, CombatPredicateContracts.Function.HasBuff)),
+                buffId, checkStack, ("TRG2021", "has_buff 的 target_mode 必须是常量，以便选择运行时谓词。"),
+                selectAfterArguments: true);
+
+            var participant = new ConditionArgument(ParticipantChoice(CombatPredicateContracts.Argument.Participant, true));
+            var mainType = new ConditionArgument(Required(CombatPredicateContracts.Argument.MainType, TriggerValueType.Integer));
+            var unitSubType = new ConditionArgument(Optional(CombatPredicateContracts.Argument.UnitSubType, TriggerValueType.Integer));
+            FunctionConditionCompiler.RegisterSelected(context,
+                Condition(CombatPredicateContracts.Type.PayloadActorType, "事件参与者实体分类", "Condition/Context",
+                    participant.Descriptor, mainType.Descriptor, unitSubType.Descriptor),
+                participant, new ConstantChoiceMap(null,
+                    ((int)CombatPredicateTargetMode.Target, CombatPredicateContracts.Function.PayloadActorType),
+                    ((int)CombatPredicateTargetMode.Source, CombatPredicateContracts.Function.PayloadSourceActorType)),
+                mainType, unitSubType, ("TRG2027", "参与者为 0=Target/1=Source，实体分类和可选单位子类必须为有效枚举常量。"),
+                groupDiagnostic: true,
+                constantConstraints: new (ConditionArgument, Func<double, bool>)[]
+                {
+                    (mainType, IsDefinedClassification<EntityMainType>),
+                    (unitSubType, IsDefinedClassification<UnitSubType>),
+                });
+
+            static bool IsDefinedClassification<TEnum>(double value) where TEnum : struct, Enum =>
+                value > 0d && value <= int.MaxValue && Math.Truncate(value) == value &&
+                Enum.IsDefined(typeof(TEnum), (int)value);
+        }
 
         /// <summary>
         /// 同一份字段描述供编辑器和编译器使用；先读取正式名，再按声明顺序读取别名。
         /// </summary>
-        private sealed class ConditionArgument
+        private class ConditionArgument
         {
             private readonly string[] _names;
             internal TriggerParameterDescriptor Descriptor { get; }
@@ -435,27 +594,28 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 context.CompileArgument(Descriptor.Required, _names);
 
             /// <summary>
+            /// 尝试编译槽位；可选引用的空值由导出器处理，常量字段可额外拒绝非法值。
+            /// </summary>
+            internal virtual bool TryCompile(TriggerAuthoringConditionCompilerContext context, out TriggerAuthoringRuntimeValueRefDto value)
+            {
+                value = Compile(context);
+                return !Descriptor.Required || value != null;
+            }
+
+            /// <summary>
             /// 读取编译期数值；可选字段缺省为零，显式传入非法值时不回退到默认值或低优先级别名。
             /// 由调用方决定如何报告失败，例如多个字段共用一条诊断。
             /// </summary>
             internal bool TryReadConstantNumber(TriggerAuthoringConditionCompilerContext context, out double value,
-                Func<double, bool> accepts = null, double defaultValue = 0d)
+                Func<double, bool> accepts = null)
             {
                 if (context.TryGetConstantNumber(out value, _names))
                     return accepts == null || accepts(value);
                 if (!Descriptor.Required && !IsPresent(context))
                 {
-                    value = defaultValue;
+                    value = 0d;
                     return true;
                 }
-                return false;
-            }
-
-            internal bool TryReadConstantNumber(TriggerAuthoringConditionCompilerContext context, out double value,
-                string diagnosticCode, string diagnosticMessage, Func<double, bool> accepts = null, double defaultValue = 0d)
-            {
-                if (TryReadConstantNumber(context, out value, accepts, defaultValue)) return true;
-                ReportError(context, diagnosticCode, diagnosticMessage);
                 return false;
             }
 
@@ -464,173 +624,152 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         }
 
         /// <summary>
-        /// 为固定位置的字段声明编译期数值约束；约束不改变编译后参数的表示。
+        /// 将单字段常量规则和导出诊断绑定到字段声明，可读取数值或原样编译为参数。
         /// </summary>
-        private readonly struct PositionalConditionArgument
+        private sealed class ConstantConditionArgument : ConditionArgument
         {
-            internal readonly ConditionArgument Field;
-            private readonly string _diagnosticCode;
-            private readonly string _diagnosticMessage;
+            private readonly (string Code, string Message) _diagnostic;
             private readonly Func<double, bool> _accepts;
 
-            internal PositionalConditionArgument(TriggerParameterDescriptor descriptor, string diagnosticCode, string diagnosticMessage,
-                Func<double, bool> accepts)
+            internal ConstantConditionArgument(TriggerParameterDescriptor descriptor, (string Code, string Message) diagnostic,
+                Func<double, bool> accepts = null, params string[] aliases) : base(descriptor, aliases)
             {
-                Field = new ConditionArgument(descriptor);
-                _diagnosticCode = diagnosticCode;
-                _diagnosticMessage = diagnosticMessage;
+                _diagnostic = diagnostic;
                 _accepts = accepts;
             }
 
-            internal bool TryCompile(TriggerAuthoringConditionCompilerContext context, out TriggerAuthoringRuntimeValueRefDto value)
+            internal static ConstantConditionArgument PositiveId(string name, string semanticId,
+                (string Code, string Message) diagnostic, bool required = true) => new(
+                new TriggerParameterDescriptor(name, TriggerValueType.Integer, semanticId, required,
+                    TriggerValueSourceMask.Constant, diagnostic),
+                diagnostic, id => id > 0 && id <= int.MaxValue && Math.Truncate(id) == id);
+
+            internal bool TryRead(TriggerAuthoringConditionCompilerContext context, out double value)
+            {
+                if (TryReadConstantNumber(context, out value, _accepts)) return true;
+                ReportError(context, _diagnostic.Code, _diagnostic.Message);
+                return false;
+            }
+
+            internal override bool TryCompile(TriggerAuthoringConditionCompilerContext context, out TriggerAuthoringRuntimeValueRefDto value)
             {
                 value = null;
-                if (!Field.Descriptor.Required && !Field.IsPresent(context)) return true;
-                if (!Field.TryReadConstantNumber(context, out _, _diagnosticCode, _diagnosticMessage, _accepts)) return false;
-                value = Field.Compile(context);
+                if (!Descriptor.Required && !IsPresent(context)) return true;
+                if (!TryRead(context, out _)) return false;
+                value = Compile(context);
                 return value != null;
             }
         }
 
         /// <summary>
-        /// 将一到两个字段按声明顺序编译到既有函数节点；不推断条件语义。
+        /// 显式声明编译期数值到函数键或比较操作的映射；未匹配时由声明决定拒绝还是使用回退值。
         /// </summary>
-        private sealed class PositionalConditionCompiler : ITriggerAuthoringConditionCompiler
+        private sealed class ConstantChoiceMap
         {
-            private readonly string _functionKey;
-            private readonly PositionalConditionArgument _left;
-            private readonly PositionalConditionArgument? _right;
-            private readonly (string Code, string Message)? _requireAny;
+            private readonly string _fallback;
+            private readonly (double Value, string Result)[] _choices;
 
-            private PositionalConditionCompiler(string functionKey, PositionalConditionArgument left, PositionalConditionArgument? right,
-                (string Code, string Message)? requireAny)
+            internal ConstantChoiceMap(string fallback, params (double Value, string Result)[] choices)
             {
-                _functionKey = functionKey;
-                _left = left;
-                _right = right;
-                _requireAny = requireAny;
+                _fallback = fallback;
+                _choices = choices;
             }
 
-            internal static void Register(TriggerAuthoringExtensionContext context, string type, string displayName, string category,
-                string functionKey, PositionalConditionArgument left, PositionalConditionArgument? right = null,
-                (string Code, string Message)? requireAny = null)
+            internal string Resolve(double value)
             {
-                var fields = right.HasValue ? new[] { left.Field.Descriptor, right.Value.Field.Descriptor } : new[] { left.Field.Descriptor };
-                context.RegisterCondition(Condition(type, displayName, category, fields),
-                    new PositionalConditionCompiler(functionKey, left, right, requireAny));
-            }
-
-            /// <summary>
-            /// 参数合法时才输出函数节点；省略的参数沿用导出器的零值占位。
-            /// </summary>
-            public void Compile(TriggerAuthoringConditionCompilerContext context)
-            {
-                if (_requireAny.HasValue && !_left.Field.IsPresent(context) &&
-                    (!_right.HasValue || !_right.Value.Field.IsPresent(context)))
-                {
-                    var (code, message) = _requireAny.Value;
-                    context.ReportError(code, ".arguments", message);
-                    return;
-                }
-                if (!_left.TryCompile(context, out var left)) return;
-                TriggerAuthoringRuntimeValueRefDto right = null;
-                if (_right.HasValue && !_right.Value.TryCompile(context, out right)) return;
-                context.EmitFunction(_functionKey, left, right);
+                foreach (var choice in _choices)
+                    if (choice.Value == value) return choice.Result;
+                return _fallback;
             }
         }
 
+        /// <summary>
+        /// 按声明选择计划函数并编译固定引用槽位；选择时机用于保持字段和组级诊断顺序。
+        /// 字段自行负责校验和引用编译，编译器统一控制槽位顺序、失败处理与函数输出。
+        /// </summary>
         private sealed class FunctionConditionCompiler : ITriggerAuthoringConditionCompiler
         {
-            private readonly string _functionKey;
+            private readonly Func<TriggerAuthoringConditionCompilerContext, string> _selectFunction;
+            private readonly ConditionArgument _left;
+            private readonly ConditionArgument _right;
+            private readonly bool _selectAfterArguments;
+            private readonly bool _stopOnArgumentFailure;
 
-            public FunctionConditionCompiler(string functionKey)
+            internal FunctionConditionCompiler(Func<TriggerAuthoringConditionCompilerContext, string> selectFunction,
+                ConditionArgument left = null, ConditionArgument right = null, bool selectAfterArguments = false,
+                bool stopOnArgumentFailure = false)
             {
-                _functionKey = functionKey;
-            }
-
-            public void Compile(TriggerAuthoringConditionCompilerContext context)
-            {
-                context.EmitFunction(_functionKey);
-            }
-        }
-
-        /// <summary>
-        /// 按参与者选择分类谓词，并将主类型和可选子类型写入固定参数位。
-        /// </summary>
-        private sealed class PayloadActorTypeConditionCompiler : ITriggerAuthoringConditionCompiler
-        {
-            private static readonly ConditionArgument Participant = new(Required("participant", TriggerValueType.Integer));
-            private static readonly ConditionArgument MainType = new(Required("main_type", TriggerValueType.Integer));
-            private static readonly ConditionArgument UnitSubType = new(Optional("unit_sub_type", TriggerValueType.Integer));
-
-            internal static void Register(TriggerAuthoringExtensionContext context)
-            {
-                context.RegisterCondition(Condition("payload_actor_type", "事件参与者实体分类", "Condition/Context",
-                    Participant.Descriptor, MainType.Descriptor, UnitSubType.Descriptor), new PayloadActorTypeConditionCompiler());
+                _selectFunction = selectFunction;
+                _left = left;
+                _right = right;
+                _selectAfterArguments = selectAfterArguments;
+                _stopOnArgumentFailure = stopOnArgumentFailure;
             }
 
             /// <summary>
-            /// 三个字段沿用组级诊断；省略子类型时由导出器在第二个位置补零。
+            /// 固定函数直接从槽位声明注册编辑器字段；可选组约束在字段编译前校验。
+            /// 常量字段失败时按既有顺序短路，不编译后续槽位。
             /// </summary>
-            public void Compile(TriggerAuthoringConditionCompilerContext context)
+            internal static void RegisterFixed(TriggerAuthoringExtensionContext context, string type, string displayName, string category,
+                string functionKey, ConditionArgument left = null, ConditionArgument right = null,
+                (string Code, string Message)? requireAny = null)
             {
-                if (!Participant.TryReadConstantNumber(context, out var participant, value => value == 0 || value == 1) ||
-                    !MainType.TryReadConstantNumber(context, out _, value => IsIntegerInRange(value, 1, 5)) ||
-                    !UnitSubType.TryReadConstantNumber(context, out _, value => IsIntegerInRange(value, 1, 7)))
+                var fields = left == null ? Array.Empty<TriggerParameterDescriptor>() :
+                    right != null ? new[] { left.Descriptor, right.Descriptor } : new[] { left.Descriptor };
+                context.RegisterCondition(Condition(type, displayName, category, fields),
+                    new FunctionConditionCompiler(SelectFunction, left, right, stopOnArgumentFailure: true));
+
+                string SelectFunction(TriggerAuthoringConditionCompilerContext compilerContext)
                 {
-                    context.ReportError("TRG2027", ".arguments", "参与者为 0=Target/1=Source，实体分类和可选单位子类必须为有效枚举常量。");
-                    return;
+                    if (requireAny.HasValue && (left == null || !left.IsPresent(compilerContext)) && (right == null || !right.IsPresent(compilerContext)))
+                    {
+                        var (code, message) = requireAny.Value;
+                        compilerContext.ReportError(code, ".arguments", message);
+                        return null;
+                    }
+                    return functionKey;
                 }
-                context.EmitFunction(participant == 1 ? CombatPredicateContracts.Function.PayloadSourceActorType : CombatPredicateContracts.Function.PayloadActorType,
-                    MainType.Compile(context), UnitSubType.Compile(context));
-            }
-
-            private static bool IsIntegerInRange(double value, int min, int max) =>
-                value >= min && value <= max && Math.Truncate(value) == value;
-        }
-
-        /// <summary>
-        /// 保留 Buff 参数的既有路径与优先级，并按参与者选择运行时谓词。
-        /// </summary>
-        private sealed class HasBuffConditionCompiler : ITriggerAuthoringConditionCompiler
-        {
-            private const string OptionsName = "options";
-            private const string TargetName = "target";
-            private const string CheckStackName = "check_stack";
-            private const string TargetModeName = "target_mode";
-            private const string ModeName = "mode";
-
-            private static readonly ConditionArgument BuffId = new(Reference("buff_id", BuffSemanticId),
-                "buff.id", "buff.buff_id", OptionsName + ".id", OptionsName + ".buff_id");
-            private static readonly ConditionArgument CheckStack = new(Optional(CheckStackName, TriggerValueType.Boolean),
-                OptionsName + "." + CheckStackName);
-            private static readonly ConditionArgument TargetMode = new(TargetChoice(TargetModeName),
-                OptionsName + "." + TargetModeName, TargetName + "." + ModeName, TargetName + "." + TargetModeName);
-
-            private static TriggerParameterDescriptor TargetChoice(string name) =>
-                Choice(name, false, Option(0, "目标"), Option(1, "来源"));
-
-            internal static void Register(TriggerAuthoringExtensionContext context)
-            {
-                context.RegisterCondition(Condition(CombatPredicateContracts.Type.HasBuff, "拥有增益效果", "Condition/Combat",
-                    BuffId.Descriptor, CheckStack.Descriptor, TargetMode.Descriptor,
-                    ObjectParameter(OptionsName, false, CheckStack.Descriptor, TargetMode.Descriptor),
-                    ObjectParameter(TargetName, false, TargetChoice(ModeName), TargetMode.Descriptor)),
-                    new HasBuffConditionCompiler());
             }
 
             /// <summary>
-            /// 缺省和零选择目标谓词，非零选择来源谓词；参数仍按 Buff ID、叠层检查顺序导出。
+            /// 统一从常量选择字段和映射选择函数，并按声明顺序校验附加常量。
+            /// 选择失败与附加约束失败共享显式的字段级或组级诊断；布局不决定槽位或选择时机。
             /// </summary>
+            internal static void RegisterSelected(TriggerAuthoringExtensionContext context, TriggerTypeDescriptor descriptor,
+                ConditionArgument selector, ConstantChoiceMap choices, ConditionArgument left, ConditionArgument right,
+                (string Code, string Message) diagnostic, bool selectAfterArguments = false, bool groupDiagnostic = false,
+                params (ConditionArgument Argument, Func<double, bool> Accepts)[] constantConstraints)
+            {
+                context.RegisterCondition(descriptor,
+                    new FunctionConditionCompiler(SelectFunction, left, right, selectAfterArguments));
+
+                string SelectFunction(TriggerAuthoringConditionCompilerContext compilerContext)
+                {
+                    if (selector.TryReadConstantNumber(compilerContext, out var value) && choices.Resolve(value) is string functionKey &&
+                        constantConstraints.All(rule => rule.Argument.TryReadConstantNumber(compilerContext, out _, rule.Accepts)))
+                        return functionKey;
+
+                    if (groupDiagnostic)
+                        compilerContext.ReportError(diagnostic.Code, ".arguments", diagnostic.Message);
+                    else
+                        selector.ReportError(compilerContext, diagnostic.Code, diagnostic.Message);
+                    return null;
+                }
+            }
+
             public void Compile(TriggerAuthoringConditionCompilerContext context)
             {
-                var buffId = BuffId.Compile(context);
-                var checkStack = CheckStack.Compile(context);
-                if (!TargetMode.TryReadConstantNumber(context, out var targetMode, "TRG2021",
-                        "has_buff 的 target_mode 必须是常量，以便选择运行时谓词。")) return;
-                if (buffId != null)
-                    context.EmitFunction(targetMode != 0d ? CombatPredicateContracts.Function.HasBuffOwner : CombatPredicateContracts.Function.HasBuff,
-                        buffId, checkStack);
+                string functionKey = null;
+                if (!_selectAfterArguments && (functionKey = _selectFunction(context)) == null) return;
+                TriggerAuthoringRuntimeValueRefDto left = null;
+                TriggerAuthoringRuntimeValueRefDto right = null;
+                var leftValid = _left == null || _left.TryCompile(context, out left);
+                if (!leftValid && _stopOnArgumentFailure) return;
+                var rightValid = _right == null || _right.TryCompile(context, out right);
+                if (!rightValid && _stopOnArgumentFailure) return;
+                if (_selectAfterArguments && (functionKey = _selectFunction(context)) == null) return;
+                if (!leftValid || !rightValid) return;
+                context.EmitFunction(functionKey, left, right);
             }
         }
 
@@ -639,8 +778,13 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         /// </summary>
         private sealed class HealthPercentConditionCompiler : ITriggerAuthoringConditionCompiler
         {
-            private static readonly ConditionArgument Threshold = new(Required("threshold", TriggerValueType.Number));
-            private static readonly ConditionArgument CompareType = new(Choice("compare_type", false, Option(0, "小于"), Option(1, "大于")));
+            private static readonly ConstantConditionArgument Threshold = new(Required(CombatPredicateContracts.Argument.Threshold, TriggerValueType.Number),
+                ("TRG2022", "导出 Runtime Plan 时，health_percent 的 threshold 必须是数值常量。"));
+            private static readonly ConstantConditionArgument CompareType = new(Choice(CombatPredicateContracts.Argument.CompareType, false, GeneratedOptions(typeof(HealthPercentCompareType))),
+                ("TRG2023", "health_percent 的 compare_type 必须是常量。"));
+            private static readonly ConstantChoiceMap CompareOperators = new(null,
+                ((int)HealthPercentCompareType.LessThan, "LessThan"),
+                ((int)HealthPercentCompareType.GreaterThan, "GreaterThan"));
 
             internal static void Register(TriggerAuthoringExtensionContext context)
             {
@@ -653,11 +797,9 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             /// </summary>
             public void Compile(TriggerAuthoringConditionCompilerContext context)
             {
-                if (!Threshold.TryReadConstantNumber(context, out var threshold, "TRG2022",
-                        "导出 Runtime Plan 时，health_percent 的 threshold 必须是数值常量。")) return;
-                if (!CompareType.TryReadConstantNumber(context, out var compareValue, "TRG2023",
-                        "health_percent 的 compare_type 必须是常量。")) return;
-                if (compareValue != 0d && compareValue != 1d)
+                if (!Threshold.TryRead(context, out var threshold) || !CompareType.TryRead(context, out var compareValue)) return;
+                var compareOp = CompareOperators.Resolve(compareValue);
+                if (compareOp == null)
                 {
                     CompareType.ReportError(context,
                         "TRG2024",
@@ -669,7 +811,7 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                     "target_hp",
                     "target_max_hp",
                     threshold / 100d,
-                    compareValue == 0d ? "LessThan" : "GreaterThan");
+                    compareOp);
             }
         }
 
@@ -677,313 +819,13 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         {
             foreach (var entry in MobaGeneratedPlanActionAuthoringCatalog.Enumerate())
                 context.RegisterAction(Action(entry.Name, entry.DisplayName, entry.Category,
-                    entry.Parameters.Select(parameter => new TriggerParameterDescriptor(parameter.Name,
-                        ScalarActionParameterType(parameter.Kind, entry.Name, parameter.Name), parameter.Required)).ToArray()));
+                    entry.Parameters.SelectMany(parameter => parameter.Kind == MobaPlanActionArgKind.TargetRequest
+                        ? WithTargets(entry.Name)
+                        : parameter.Kind == MobaPlanActionArgKind.Magnitude
+                            ? WithMagnitude(entry.Name, parameter.RequiredGroup)
+                            : new[] { GeneratedActionParameter(parameter.Name, parameter.Kind, parameter.Required,
+                                parameter.SemanticId, parameter.ValidateConstant, parameter.RequiredGroup, parameter.OptionEnum, entry.Name, constantOnly: parameter.ConstantOnly) }).ToArray()));
 
-            context.RegisterAction(ActionFromSchema(SetHfsmParameterSchema.Instance, "设置角色 HFSM 参数", "Action/Gameplay",
-                hiddenOptionalFields: new[] { "toggle", "alternate_value" }));
-            context.RegisterAction(Action(
-                "query_target_collection",
-                "查询目标集合",
-                "Action/Targeting",
-                WithTargets(Output("result", TriggerValueType.Integer))));
-            context.RegisterAction(Action("give_damage", "造成伤害", "Action/Combat", WithTargets(WithMagnitude("damage_amount",
-                OneOf("damage_amount", "damage_value", TriggerValueType.Number),
-                OneOf("damage_amount", "source_attack_ratio", TriggerValueType.Number),
-                OneOf("damage_amount", "damage_value_skill_level_parameter", TriggerValueType.String),
-                Optional("damage_value_ref", TriggerValueType.Number),
-                Optional("damage_value_ref_skill_level_parameter", TriggerValueType.String),
-                Optional("target_missing_hp_ratio_coefficient", TriggerValueType.Number),
-                Optional("target_max_hp_ratio_coefficient", TriggerValueType.Number),
-                Optional("target_max_hp_ratio_skill_level_parameter", TriggerValueType.String),
-                Optional("target_missing_hp_ratio_skill_level_parameter", TriggerValueType.String),
-                Optional("target_missing_hp_bonus_min", TriggerValueType.Number),
-                Optional("target_missing_hp_bonus_max", TriggerValueType.Number),
-                Optional("target_missing_hp_damage_scale_coefficient", TriggerValueType.Number),
-                Optional("target_missing_hp_damage_scale_max_bonus", TriggerValueType.Number),
-                Optional("projectile_impact_kill_bonus", TriggerValueType.Number),
-                Optional("damage_scale", TriggerValueType.Number),
-                Optional("damage_scale_skill_level_parameter", TriggerValueType.String),
-                Optional("damage_min", TriggerValueType.Number),
-                Optional("damage_max", TriggerValueType.Number),
-                DamageType("damage_type"),
-                DamageReason("reason_kind"),
-                Optional("reason_param", TriggerValueType.Integer),
-                Choice("attribute_source", false, Option(0, "归属实体"), Option(1, "触发器所有者"))))));
-            context.RegisterAction(Action("adjust_damage_number", "调整伤害数值", "Action/Combat", WithMagnitude("damage_modifier",
-                OneOf("damage_modifier", "value", TriggerValueType.Number),
-                OneOf("damage_modifier", "repeat_target_decay_factor", TriggerValueType.Number),
-                OneOf("damage_modifier", "target_missing_hp_ratio_coefficient", TriggerValueType.Number),
-                Optional("number_slot", TriggerValueType.Integer),
-                Optional("op", TriggerValueType.Integer),
-                Optional("source_id", TriggerValueType.Integer),
-                DamageReason("reason_kind"),
-                Optional("reason_param", TriggerValueType.Integer),
-                Optional("require_skill_runtime", TriggerValueType.Boolean),
-                Optional("skip_first_hit", TriggerValueType.Boolean),
-                Optional("target_hit_count_key_base", TriggerValueType.Integer))));
-            context.RegisterAction(ActionFromSchema(SetAttackCriticalSchema.Instance, "Set attack critical", "Action/Combat"));
-            context.RegisterAction(ActionFromSchema(TakeDamageSchema.Instance, "承受伤害", "Action/Combat"));
-            context.RegisterAction(Action("heal", "治疗", "Action/Combat", WithTargets(WithMagnitude("heal_amount",
-                OneOf("heal_amount", "amount", TriggerValueType.Number), DamageType("heal_type"),
-                DamageReason("reason_kind"), Optional("reason_param", TriggerValueType.Integer)))));
-
-            context.RegisterAction(Action("add_buff", "添加增益效果", "Action/Buff", WithTargets(
-                ReferenceList("buff_ids", BuffSemanticId),
-                Optional("duration_ms", TriggerValueType.Integer),
-                Optional("duration_skill_level_parameter", TriggerValueType.String))));
-            context.RegisterAction(Action("remove_buff", "移除增益效果", "Action/Buff", WithTargets(
-                Reference("buff_id", BuffSemanticId, false),
-                Optional("source_actor_id", TriggerValueType.Integer),
-                Optional("remove_all", TriggerValueType.Boolean),
-                Reference("tag_id", ActiveGameplayTagSemanticId, false),
-                Optional("reason", TriggerValueType.Integer))));
-            context.RegisterAction(Action("execute_trigger", "执行触发器", "Action/Flow",
-                Required("trigger_id", TriggerValueType.Integer)));
-            context.RegisterAction(Action("add_shield", "添加护盾", "Action/Shield", WithTargets(WithMagnitude("shield_amount",
-                Optional("shield_id", TriggerValueType.Integer),
-                OneOf("shield_amount", "shield_value", TriggerValueType.Number),
-                Optional("absorb_ratio", TriggerValueType.Number),
-                Optional("retaliation_skill_level_parameter", TriggerValueType.String),
-                Optional("retaliation_magic_ratio", TriggerValueType.Number),
-                Optional("priority", TriggerValueType.Integer),
-                Optional("damage_type_mask", TriggerValueType.Integer),
-                Optional("duration_frames", TriggerValueType.Integer),
-                Optional("duration_ms", TriggerValueType.Integer),
-                Choice("stacking_policy", false,
-                    Option(0, "独立叠加"), Option(1, "合并同护盾与来源"),
-                    Option(2, "刷新同护盾与来源"), Option(3, "替换较低优先级"), Option(4, "Merge same shield and original cast")),
-                Choice("consume_policy", false,
-                    Option(0, "优先级后按最早"), Option(1, "优先级后按最新"),
-                    Option(2, "最早优先"), Option(3, "最新优先")),
-                OptionalOutput("result", TriggerValueType.Integer),
-                OptionalOutput("result_count", TriggerValueType.Integer)))));
-            context.RegisterAction(Action("remove_shield", "移除护盾", "Action/Shield", WithTargets(
-                OneOf("shield_identity", "shield_id", TriggerValueType.Integer),
-                OneOf("shield_identity", "instance_id", TriggerValueType.Integer),
-                Optional("source_actor_id", TriggerValueType.Integer),
-                Optional("remove_all", TriggerValueType.Boolean))));
-
-            context.RegisterAction(Action("modify_resource", "修改资源", "Action/Resource", WithTargets(
-                Required("amount", TriggerValueType.Number), ResourceType("resource_type"),
-                Optional("min", TriggerValueType.Number), Optional("max", TriggerValueType.Number))));
-            context.RegisterAction(Action("refund_skill_cost_on_kill", "技能击杀返还实际消耗", "Action/Resource",
-                Reference("skill_id", SkillSemanticId)));
-            context.RegisterAction(Action("consume_resource", "消耗资源", "Action/Resource",
-                Optional("amount", TriggerValueType.Number), ResourceType("resource_type")));
-            context.RegisterAction(Action("source_buff", "Source-owned target Buff refresh / claim", "Action/Buff", WithTargets(WithMagnitude(null,
-                Reference("buff_id", BuffSemanticId), Optional("claim", TriggerValueType.Boolean),
-                OptionalOutput("result", TriggerValueType.Integer), OptionalOutput("eligible_result", TriggerValueType.Integer),
-                OptionalOutput("magnitude_result", TriggerValueType.Number)))));
-            context.RegisterAction(Action("sample_skill_parameter", "采样当前已学技能参数", "Action/Skill",
-                Reference("skill_id", SkillSemanticId), Required("parameter", TriggerValueType.String),
-                OptionalOutput("result", TriggerValueType.Number)));
-            context.RegisterAction(Action("try_consume_resource", "尝试独立周期付款", "Action/Resource",
-                Required("amount", TriggerValueType.Number), ResourceType("resource_type"),
-                Reference("death_cast_skill_id", SkillSemanticId, false), OptionalOutput("result", TriggerValueType.Integer)));
-            context.RegisterAction(Action("convert_resource_to_heal", "将资源转为治疗", "Action/Resource", WithTargets(
-                Required("amount", TriggerValueType.Number), ResourceType("resource_type"),
-                Optional("heal_ratio", TriggerValueType.Number),
-                Optional("out_of_combat_seconds", TriggerValueType.Number),
-                DamageType("heal_type"), DamageReason("reason_kind"),
-                Optional("reason_param", TriggerValueType.Integer))));
-
-            context.RegisterAction(Action("shoot_projectile", "发射投射物", "Action/Projectile", WithTargets(WithMagnitude(null,
-                Reference("launcher_id", ProjectileLauncherSemanticId),
-                Reference("projectile_id", ProjectileSemanticId),
-                Optional("continuous_process_id", TriggerValueType.Integer),
-                Optional("track_target", TriggerValueType.Boolean),
-                Optional("use_aim_distance", TriggerValueType.Boolean),
-                OptionalOutput("result", TriggerValueType.Integer),
-                OptionalOutput("result_count", TriggerValueType.Integer)))));
-            context.RegisterAction(Action("remove_projectile", "移除投射物", "Action/Projectile"));
-            context.RegisterAction(Action("spawn_summon", "生成召唤物", "Action/Summon",
-                Reference("summon_id", SummonSemanticId),
-                Optional("duration_skill_level_parameter", TriggerValueType.String),
-                Optional("birth_attributes", TriggerValueType.String),
-                Optional("position_mode", TriggerValueType.Integer),
-                Optional("rotation_mode", TriggerValueType.Integer),
-                Optional("interval_ms", TriggerValueType.Number),
-                Optional("duration_ms", TriggerValueType.Number),
-                Optional("total_count", TriggerValueType.Integer),
-                Reference("query_template_id", SearchQuerySemanticId, false),
-                Optional("target_mode", TriggerValueType.Integer),
-                OptionalOutput("result", TriggerValueType.Integer),
-                OptionalOutput("result_count", TriggerValueType.Integer)));
-            context.RegisterAction(Action("remove_summon", "移除召唤物", "Action/Summon", WithTargets(
-                Reference("summon_id", SummonSemanticId, false),
-                Optional("summon_actor_id", TriggerValueType.Integer),
-                Optional("root_owner_actor_id", TriggerValueType.Integer),
-                Optional("remove_all", TriggerValueType.Boolean),
-                Optional("reason", TriggerValueType.Integer))));
-            context.RegisterAction(Action("spawn_area", "生成区域", "Action/Area", WithTargets(
-                Reference("area_id", AreaSemanticId),
-                new TriggerParameterDescriptor("replace_event_area", TriggerValueType.Boolean, false, TriggerValueSourceMask.Constant),
-                Optional("forward_yaw_deg", TriggerValueType.Number),
-                Optional("capture_cast_frame", TriggerValueType.Boolean),
-                Optional("position_mode", TriggerValueType.Integer), Optional("radius", TriggerValueType.Number),
-                Optional("duration_frames", TriggerValueType.Integer), Optional("duration_ms", TriggerValueType.Integer),
-                Optional("stay_interval_frames", TriggerValueType.Integer),
-                Optional("collision_layer_mask", TriggerValueType.Integer),
-                Optional("offset_x", TriggerValueType.Number), Optional("offset_y", TriggerValueType.Number),
-                Optional("offset_z", TriggerValueType.Number),
-                Optional("direction_offset", TriggerValueType.Number),
-                Optional("lateral_offset", TriggerValueType.Number),
-                Optional("shape_kind", TriggerValueType.Integer),
-                Optional("half_angle_deg", TriggerValueType.Number),
-                Optional("width", TriggerValueType.Number), Optional("length", TriggerValueType.Number),
-                Optional("initial_width", TriggerValueType.Number), Optional("initial_length", TriggerValueType.Number),
-                Optional("rectangle_growth_frames", TriggerValueType.Integer),
-                Optional("rotation_yaw_deg", TriggerValueType.Number),
-                Optional("rotation_frames", TriggerValueType.Integer),
-                Optional("initial_radius", TriggerValueType.Number),
-                Optional("radius_growth_per_frame", TriggerValueType.Number),
-                Optional("anchor_at_origin", TriggerValueType.Boolean),
-                Optional("area_group_key", TriggerValueType.Integer),
-                Optional("claim_targets_within_group", TriggerValueType.Boolean),
-                Optional("claim_unit_sub_type_mask", TriggerValueType.Integer),
-                OptionalOutput("result", TriggerValueType.Integer),
-                OptionalOutput("result_count", TriggerValueType.Integer))));
-            context.RegisterAction(Action("spawn_area_batch", "批量生成区域", "Action/Area", WithTargets(
-                Reference("area_id", AreaSemanticId),
-                Optional("position_mode", TriggerValueType.Integer), Optional("radius", TriggerValueType.Number),
-                Optional("duration_frames", TriggerValueType.Integer), Optional("duration_ms", TriggerValueType.Integer),
-                Optional("stay_interval_frames", TriggerValueType.Integer),
-                Optional("collision_layer_mask", TriggerValueType.Integer),
-                Optional("offset_x", TriggerValueType.Number), Optional("offset_y", TriggerValueType.Number),
-                Optional("offset_z", TriggerValueType.Number),
-                Optional("direction_offset", TriggerValueType.Number),
-                Optional("lateral_offset", TriggerValueType.Number),
-                Optional("shape_kind", TriggerValueType.Integer),
-                Optional("width", TriggerValueType.Number), Optional("length", TriggerValueType.Number),
-                Optional("initial_radius", TriggerValueType.Number),
-                Optional("radius_growth_per_frame", TriggerValueType.Number),
-                Optional("anchor_at_origin", TriggerValueType.Boolean),
-                Optional("area_group_key", TriggerValueType.Integer),
-                Optional("claim_targets_within_group", TriggerValueType.Boolean),
-                Optional("claim_unit_sub_type_mask", TriggerValueType.Integer),
-                Optional("pattern_kind", TriggerValueType.Integer),
-                Required("pattern_count", TriggerValueType.Integer),
-                Required("pattern_apothem", TriggerValueType.Number),
-                Optional("pattern_start_angle_deg", TriggerValueType.Number),
-                Optional("pattern_angle_step_deg", TriggerValueType.Number),
-                Required("pattern_edge_width", TriggerValueType.Number),
-                Optional("pattern_edge_length", TriggerValueType.Number),
-                OptionalOutput("result", TriggerValueType.Integer),
-                OptionalOutput("result_count", TriggerValueType.Integer))));
-            context.RegisterAction(Action("spawn_area_pattern", "按布局生成区域组", "Action/Area", WithTargets(
-                Reference("area_id", AreaSemanticId),
-                Optional("position_mode", TriggerValueType.Integer), Optional("radius", TriggerValueType.Number),
-                Optional("duration_frames", TriggerValueType.Integer), Optional("duration_ms", TriggerValueType.Integer),
-                Optional("stay_interval_frames", TriggerValueType.Integer),
-                Optional("collision_layer_mask", TriggerValueType.Integer),
-                Optional("offset_x", TriggerValueType.Number), Optional("offset_y", TriggerValueType.Number),
-                Optional("offset_z", TriggerValueType.Number),
-                Optional("direction_offset", TriggerValueType.Number),
-                Optional("lateral_offset", TriggerValueType.Number),
-                Optional("shape_kind", TriggerValueType.Integer),
-                Optional("width", TriggerValueType.Number), Optional("length", TriggerValueType.Number),
-                Optional("initial_radius", TriggerValueType.Number),
-                Optional("radius_growth_per_frame", TriggerValueType.Number),
-                Optional("anchor_at_origin", TriggerValueType.Boolean),
-                Optional("area_group_key", TriggerValueType.Integer),
-                Optional("claim_targets_within_group", TriggerValueType.Boolean),
-                Optional("claim_unit_sub_type_mask", TriggerValueType.Integer),
-                Required("pattern_kind", TriggerValueType.Integer),
-                Required("pattern_count", TriggerValueType.Integer),
-                Required("pattern_apothem", TriggerValueType.Number),
-                Optional("pattern_start_angle_deg", TriggerValueType.Number),
-                Optional("pattern_angle_step_deg", TriggerValueType.Number),
-                Optional("pattern_edge_width", TriggerValueType.Number),
-                Optional("pattern_edge_length", TriggerValueType.Number),
-                OptionalOutput("result", TriggerValueType.Integer),
-                OptionalOutput("result_count", TriggerValueType.Integer))));
-            context.RegisterAction(Action("remove_area", "移除区域", "Action/Area", WithTargets(
-                OneOf("area_identity", "area_id", TriggerValueType.Integer),
-                Reference("template_id", AreaSemanticId, false, "area_identity"),
-                OneOf("area_identity", "owner_actor_id", TriggerValueType.Integer),
-                Optional("remove_all", TriggerValueType.Boolean))));
-            context.RegisterAction(Action("start_auxiliary_skill", "启动辅助技能", "Action/Skill",
-                Reference("skill_id", SkillSemanticId)));
-            context.RegisterAction(Action("cancel_skill", "取消技能", "Action/Skill", WithTargets(
-                Choice("mode", false, Option(0, "自动"), Option(1, "全部"),
-                    Option(2, "技能槽位"), Option(3, "技能 ID")),
-                Reference("skill_id", SkillSemanticId, false), Optional("skill_slot", TriggerValueType.Integer),
-                Optional("remove_all", TriggerValueType.Boolean))));
-            context.RegisterAction(Action("start_cooldown", "开始冷却", "Action/Skill",
-                Reference("skill_id", SkillSemanticId, false), Optional("skill_slot", TriggerValueType.Integer),
-                Required("cooldown_ms", TriggerValueType.Integer)));
-            context.RegisterAction(Action("reset_cooldown", "重置冷却", "Action/Skill", WithTargets(
-                Reference("skill_id", SkillSemanticId, false, "skill_identity"),
-                OneOf("skill_identity", "skill_slot", TriggerValueType.Integer),
-                Optional("reduction_ms", TriggerValueType.Integer), Optional("reduction_ratio", TriggerValueType.Number))));
-            context.RegisterAction(Action("add_skill_param_modifier", "添加技能参数修饰", "Action/Skill", WithTargets(
-                Reference("parameter_id", ModifierParameterSemanticId),
-                Choice("operation", false,
-                    Option(0, "加法"), Option(1, "乘法"), Option(2, "覆盖"), Option(3, "百分比加成")),
-                Required("value", TriggerValueType.Number),
-                Required("source_id", TriggerValueType.Integer),
-                Optional("priority", TriggerValueType.Integer))));
-            context.RegisterAction(Action("remove_skill_param_modifiers", "移除技能参数修饰", "Action/Skill", WithTargets(
-                Required("source_id", TriggerValueType.Integer))));
-
-            context.RegisterAction(Action("dash", "冲刺", "Action/Motion", WithContinuous(
-                Optional("speed", TriggerValueType.Number), Optional("duration_ms", TriggerValueType.Number),
-                Optional("direction_mode", TriggerValueType.Integer), Optional("priority", TriggerValueType.Integer),
-                Optional("apply_to_caster", TriggerValueType.Boolean),
-                Optional("hit_trigger_plan_id", TriggerValueType.Integer),
-                Optional("collision_selection", TriggerValueType.Integer),
-                Optional("stop_on_collision", TriggerValueType.Boolean),
-                Optional("motion_group_id", TriggerValueType.Integer),
-                Optional("move_to_aim_position", TriggerValueType.Boolean),
-                Optional("pass_through_walls", TriggerValueType.Boolean))));
-            context.RegisterAction(Action("resolve_cast_area", "结算施法区域", "Action/Skill",
-                Required("terminal_trigger_id", TriggerValueType.Integer), Optional("maturation_ms", TriggerValueType.Integer), Optional("pending_only", TriggerValueType.Boolean), Optional("owned_area", TriggerValueType.Boolean)));
-            context.RegisterAction(Action("consume_buff_qualification", "消费来源强化资格", "Action/Skill",
-                Required("hit_trigger_id", TriggerValueType.Integer)));
-            context.RegisterAction(Action("jump", "跳跃", "Action/Motion", WithContinuous(
-                Optional("height", TriggerValueType.Number), Optional("duration_ms", TriggerValueType.Number),
-                Optional("priority", TriggerValueType.Integer), Optional("apply_to_caster", TriggerValueType.Boolean),
-                Optional("motion_group_id", TriggerValueType.Integer),
-                Optional("landing_trigger_ids", TriggerValueType.IntegerList))));
-            context.RegisterAction(Action("pull", "拉拽", "Action/Motion", WithTargets(WithContinuous(
-                Optional("speed", TriggerValueType.Number), Optional("duration_ms", TriggerValueType.Number),
-                Optional("origin_source", TriggerValueType.Integer),
-                Optional("direction_mode", TriggerValueType.Integer), Optional("target_distance", TriggerValueType.Number),
-                Optional("distance_scale_reference", TriggerValueType.Number), Optional("distance_scale_near", TriggerValueType.Number),
-                Optional("distance_scale_far", TriggerValueType.Number),
-                Optional("priority", TriggerValueType.Integer), Optional("motion_group_id", TriggerValueType.Integer)))));
-
-            context.RegisterAction(Action("play_presentation", "播放表现", "Action/Presentation",
-                Required("template_id", TriggerValueType.Integer), Optional("target_mode", TriggerValueType.Integer),
-                Optional("duration_ms", TriggerValueType.Integer), Optional("stop", TriggerValueType.Boolean),
-                Optional("x", TriggerValueType.Number), Optional("y", TriggerValueType.Number),
-                Optional("z", TriggerValueType.Number), Optional("scale", TriggerValueType.Number),
-                Optional("radius", TriggerValueType.Number)));
-            context.RegisterAction(ActionFromSchema(EmitSchema.Instance, "发送表现事件", "Action/Presentation"));
-            context.RegisterAction(ActionFromSchema(SetGameplayVarSchema.Instance, "设置玩法变量", "Action/Gameplay",
-                payloadFieldIdFields: new[] { "scope_payload_field_id" }));
-            context.RegisterAction(ActionFromSchema(AwardTeamKillScoreSchema.Instance, "英雄击杀计分", "Action/Gameplay"));
-            context.RegisterAction(ActionFromSchema(AdvanceGameplayCounterSchema.Instance, "推进玩法计数器", "Action/Gameplay",
-                displayAfter: "hfsm_parameter_id", displayFields: new[] { "hfsm_value_scale", "hfsm_value_offset" }));
-            context.RegisterAction(Action("adjust_damage_from_gameplay_counter", "Set attack critical", "Action/Gameplay",
-                Required("key_id", TriggerValueType.Integer),
-                Required("scope_payload_field_id", TriggerValueType.Integer),
-                Required("threshold", TriggerValueType.Number),
-                Optional("value", TriggerValueType.Number), Optional("source_id", TriggerValueType.Integer),
-                Optional("reason_kind", TriggerValueType.Integer), Optional("reason_param", TriggerValueType.Integer),
-                Optional("number_slot", TriggerValueType.Integer), Optional("op", TriggerValueType.Integer)));
-            context.RegisterAction(Action("consume_gameplay_counter", "Consume gameplay counter", "Action/Gameplay",
-                Required("key_id", TriggerValueType.Integer),
-                Required("scope_payload_field_id", TriggerValueType.Integer),
-                Required("threshold", TriggerValueType.Number),
-                Optional("reset_value", TriggerValueType.Number),
-                Optional("reason_kind", TriggerValueType.Integer),
-                Optional("reason_param", TriggerValueType.Integer),
-                Optional("trigger_id", TriggerValueType.Integer),
-                Optional("per_skill_cast", TriggerValueType.Boolean)));
-            context.RegisterAction(ActionFromSchema(EndGameSchema.Instance, "结束游戏", "Action/Gameplay"));
-            context.RegisterAction(Action("damage_structure_from_minion", "Damage structure from minion", "Action/Gameplay"));
         }
         private static TriggerTypeDescriptor Condition(
             string type, string displayName, string category, params TriggerParameterDescriptor[] parameters)
@@ -994,98 +836,47 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         private static TriggerTypeDescriptor Action(
             string type, string displayName, string category, params TriggerParameterDescriptor[] parameters)
         {
-            return new TriggerTypeDescriptor(TriggerNodeKind.Action, type, displayName, category, 0, 0, true, parameters);
+            return new TriggerTypeDescriptor(TriggerNodeKind.Action, type, displayName, category, 0, 0, true, parameters)
+            {
+                RuntimeArgumentPresenceValidator = MobaGeneratedPlanActionPresenceCatalog.GetValidator(type)
+            };
         }
 
         /// <summary>
-        /// 为具有生成 Schema 的简单标量动作读取作者化参数。与生成器共用 Args 上的声明，
-        /// 以第一个非空别名作为编辑器参数名。范围、默认值和兼容别名仍由运行时 Schema 处理。
-        /// 可不展示明确指定的可选字段，并将指定的可见字段移到锚点之后；不改变运行时参数契约。
+        /// 将生成的纯数据参数投影为统一的编辑器描述；语义由声明显式指定。
         /// </summary>
-        internal static TriggerTypeDescriptor ActionFromSchema<TArgs>(
-            MobaPlanActionSchemaBase<TArgs> schema, string displayName, string category,
-            string displayAfter = null, string[] displayFields = null, string[] hiddenOptionalFields = null,
-            string[] payloadFieldIdFields = null)
+        private static TriggerParameterDescriptor GeneratedActionParameter(string name, MobaPlanActionArgKind kind,
+            bool required, string semanticId, bool validateConstant, string requiredGroup, Type optionEnum, string actionName, string runtimeFieldName = null, bool constantOnly = false)
         {
-            var argsType = schema.ArgsType;
-            var constructors = argsType.GetConstructors();
-            if (argsType.GetCustomAttribute<GenerateMobaPlanActionSchemaAttribute>() == null || constructors.Length != 1)
-                throw new InvalidOperationException($"Action '{schema.ConfigActionName}' needs annotated Args with a single public constructor.");
-
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var parameters = constructors[0].GetParameters();
-            var hidden = new HashSet<string>(StringComparer.Ordinal);
-            var payloadFieldIds = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var field in payloadFieldIdFields ?? Array.Empty<string>())
-                if (string.IsNullOrWhiteSpace(field) || !payloadFieldIds.Add(field))
-                    throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has an empty or duplicate payload field ID parameter '{field}'.");
-            foreach (var field in hiddenOptionalFields ?? Array.Empty<string>())
+            if (kind == MobaPlanActionArgKind.BlackboardIntegerOutput || kind == MobaPlanActionArgKind.BlackboardNumberOutput)
+                return BlackboardOutput(name, kind == MobaPlanActionArgKind.BlackboardIntegerOutput
+                    ? TriggerValueType.Integer : TriggerValueType.Number, required);
+            var type = ScalarActionParameterType(kind, actionName, name);
+            var sources = constantOnly ? TriggerValueSourceMask.Constant : TriggerValueSourceMask.All;
+            var descriptor = semanticId == null
+                ? new TriggerParameterDescriptor(name, type, required, sources, TriggerParameterAccess.Read,
+                    requiredGroup, optionEnum == null ? Array.Empty<TriggerParameterOption>() : GeneratedOptions(optionEnum))
+                : new TriggerParameterDescriptor(name, type, semanticId, required, allowedSources: sources, requiredGroup: requiredGroup, semanticPolicy:
+                    validateConstant ? TriggerParameterSemanticPolicy.ValidateConstant : TriggerParameterSemanticPolicy.None);
+            if (semanticId == TriggerAuthoringSemanticIds.PayloadFieldId)
             {
-                if (string.IsNullOrWhiteSpace(field) || !hidden.Add(field))
-                    throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has an empty or duplicate hidden field '{field}'.");
+                var reference = MobaPlanActionPayloadReferences.ForAction(TriggeringConstants.GetActionId(actionName))
+                    .Single(candidate => MobaPlanActionSchemaBase<object>.IsAlias(runtimeFieldName ?? name, candidate.Aliases));
+                descriptor.PayloadFieldReadType = reference.ReadKind == MobaPayloadFieldReadKind.Double ? TriggerValueType.Number : TriggerValueType.Integer;
+                descriptor.PayloadFieldReadOn = reference.ReadOn;
             }
-
-            var descriptors = new List<TriggerParameterDescriptor>(parameters.Length);
-            foreach (var parameter in parameters)
-            {
-                var arg = parameter.GetCustomAttribute<MobaPlanActionArgAttribute>();
-                var name = arg?.Aliases.FirstOrDefault(alias => !string.IsNullOrWhiteSpace(alias));
-                if (name == null || !names.Add(name))
-                    throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has a missing or duplicate authoring name for '{parameter.Name}'.");
-
-                if (hidden.Remove(name))
-                {
-                    if (arg.Required)
-                        throw new InvalidOperationException($"Action '{schema.ConfigActionName}' cannot hide required field '{name}'.");
-                    continue;
-                }
-
-                var type = ScalarActionParameterType(arg.Kind, schema.ConfigActionName, name);
-                if (payloadFieldIds.Remove(name))
-                {
-                    if (type != TriggerValueType.Integer)
-                        throw new InvalidOperationException($"Action '{schema.ConfigActionName}' needs integer storage for payload field ID '{name}'.");
-                    descriptors.Add(new TriggerParameterDescriptor(name, type, TriggerAuthoringPayloadFieldId.SemanticId,
-                        arg.Required, semanticPolicy: TriggerParameterSemanticPolicy.None));
-                }
-                else descriptors.Add(new TriggerParameterDescriptor(name, type, arg.Required));
-            }
-            if (hidden.Count > 0)
-                throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has unknown hidden fields: {string.Join(", ", hidden.OrderBy(field => field, StringComparer.Ordinal))}.");
-            if (payloadFieldIds.Count > 0)
-                throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has unknown or hidden payload field ID parameters: {string.Join(", ", payloadFieldIds.OrderBy(field => field, StringComparer.Ordinal))}.");
-
-            if (displayAfter == null && (displayFields == null || displayFields.Length == 0))
-                return Action(schema.ConfigActionName, displayName, category, descriptors.ToArray());
-
-            if (string.IsNullOrWhiteSpace(displayAfter) || displayFields == null || displayFields.Length == 0)
-                throw new InvalidOperationException($"Action '{schema.ConfigActionName}' needs a display anchor and fields to move together.");
-
-            var moved = new TriggerParameterDescriptor[displayFields.Length];
-            for (var index = 0; index < displayFields.Length; index++)
-            {
-                var name = displayFields[index];
-                var position = descriptors.FindIndex(parameter => parameter.Name == name);
-                if (position < 0 || name == displayAfter)
-                    throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has an unknown, duplicate or anchored display field '{name}'.");
-
-                moved[index] = descriptors[position];
-                descriptors.RemoveAt(position);
-            }
-
-            var anchor = descriptors.FindIndex(parameter => parameter.Name == displayAfter);
-            if (anchor < 0)
-                throw new InvalidOperationException($"Action '{schema.ConfigActionName}' has an unknown display anchor '{displayAfter}'.");
-
-            descriptors.InsertRange(anchor + 1, moved);
-            return Action(schema.ConfigActionName, displayName, category, descriptors.ToArray());
+            return descriptor;
         }
 
         private static TriggerValueType ScalarActionParameterType(MobaPlanActionArgKind kind, string actionName, string parameterName) => kind switch
         {
             MobaPlanActionArgKind.Int => TriggerValueType.Integer,
+            MobaPlanActionArgKind.PositiveIntList => TriggerValueType.IntegerList,
+            MobaPlanActionArgKind.Enum => TriggerValueType.Integer,
             MobaPlanActionArgKind.Float => TriggerValueType.Number,
-            MobaPlanActionArgKind.Bool or MobaPlanActionArgKind.BoolNonZero => TriggerValueType.Boolean,
+            MobaPlanActionArgKind.NumericReference => TriggerValueType.Number,
+            MobaPlanActionArgKind.String => TriggerValueType.String,
+            MobaPlanActionArgKind.Bool or MobaPlanActionArgKind.BoolNonZero or MobaPlanActionArgKind.ConstantBool => TriggerValueType.Boolean,
             _ => throw new InvalidOperationException($"Action '{actionName}' needs an explicit authoring descriptor for '{parameterName}' ({kind})."),
         };
 
@@ -1115,19 +906,10 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 requiredGroup);
         }
 
-        private static TriggerParameterDescriptor ReferenceList(
-            string name,
-            string semanticId,
-            bool required = true)
-        {
-            return new TriggerParameterDescriptor(
-                name,
-                TriggerValueType.IntegerList,
-                semanticId,
-                required);
-        }
-
-        private static TriggerParameterDescriptor Output(string name, TriggerValueType type)
+        /// <summary>
+        /// 统一生成及手写目录的黑板输出描述，保持可写来源约束一致。
+        /// </summary>
+        private static TriggerParameterDescriptor BlackboardOutput(string name, TriggerValueType type, bool required)
         {
             const TriggerValueSourceMask variables =
                 TriggerValueSourceMask.Context |
@@ -1136,29 +918,9 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             return new TriggerParameterDescriptor(
                 name,
                 type,
-                true,
+                required,
                 variables,
                 TriggerParameterAccess.Output);
-        }
-
-        private static TriggerParameterDescriptor OptionalOutput(string name, TriggerValueType type)
-        {
-            const TriggerValueSourceMask variables =
-                TriggerValueSourceMask.Context |
-                TriggerValueSourceMask.LocalBlackboard |
-                TriggerValueSourceMask.GlobalBlackboard;
-            return new TriggerParameterDescriptor(
-                name,
-                type,
-                false,
-                variables,
-                TriggerParameterAccess.Output);
-        }
-
-        private static TriggerParameterDescriptor OneOf(string group, string name, TriggerValueType type)
-        {
-            return new TriggerParameterDescriptor(
-                name, type, false, TriggerValueSourceMask.All, TriggerParameterAccess.Read, group);
         }
 
         private static TriggerParameterDescriptor ObjectParameter(
@@ -1184,147 +946,61 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
 
         private static TriggerParameterDescriptor DamageType(string name)
         {
-            return Choice(name, false,
-                Option(0, "无"), Option(1, "物理"), Option(2, "魔法"), Option(4, "真实"));
+            return Choice(name, false, GeneratedOptions(typeof(AbilityKit.Demo.Moba.DamageType)));
         }
 
         private static TriggerParameterDescriptor DamageReason(string name)
         {
-            return Choice(name, false,
-                Option(0, "无"), Option(1, "技能"), Option(2, "普通攻击"),
-                Option(3, "增益效果"), Option(4, "道具"), Option(5, "环境"));
+            return Choice(name, false, GeneratedOptions(typeof(AbilityKit.Demo.Moba.DamageReasonKind)));
         }
 
-        private static TriggerParameterDescriptor ResourceType(string name)
+        /// <summary>
+        /// 复用运行时参与者枚举的生成选项；各条件自行决定允许的编译值与函数选择。
+        /// </summary>
+        private static TriggerParameterDescriptor ParticipantChoice(string name, bool required) =>
+            Choice(name, required, GeneratedOptions(typeof(CombatPredicateTargetMode)));
+
+        /// <summary>
+        /// 生成目录和显式描述共用枚举选项，不重复维护数值或反射枚举。
+        /// </summary>
+        private static TriggerParameterOption[] GeneratedOptions(Type enumType)
         {
-            return Choice(name, false,
-                Option(0, "无"), Option(1, "生命值"), Option(2, "法力"), Option(3, "怒气"),
-                Option(4, "能量"), Option(5, "弹药"), Option(6, "连击点"));
+            return MobaGeneratedPlanActionAuthoringCatalog.GetOptions(enumType)
+                .Select(option => Option(option.Value, option.DisplayName)).ToArray();
         }
 
-        private static TriggerParameterDescriptor[] WithTargets(params TriggerParameterDescriptor[] parameters)
+        /// <summary>
+        /// 嵌套与平铺目标参数共用字段契约，仅在编辑器投影选项及引用交互。
+        /// </summary>
+        private static TriggerParameterDescriptor[] WithTargets(string actionName)
         {
-            return Append(parameters, new[]
+            TriggerParameterDescriptor Project(MobaPlanActionCompositeField field, bool nested)
             {
-                ObjectParameter("target", false,
-                    Reference("query_template_id", SearchQuerySemanticId, false),
-                    Optional("actor_id", TriggerValueType.Integer),
-                    Optional("payload_field_id", TriggerValueType.Integer),
-                    Choice("source", false,
-                        Option(3, "上下文目标"), Option(4, "自身"), Option(2, "指定实体"),
-                        Option(1, "全部实体"), Option(5, "同队实体"), Option(6, "敌方实体"),
-                        Option(7, "主类型"), Option(8, "单位子类型"),
-                        Option(9, "自己的活体召唤物（参数：召唤模板 ID）"), Option(1000, "查询模板")),
-                    Optional("source_param", TriggerValueType.Integer),
-                    Choice("filter", false,
-                        Option(0, "无"), Option(0x0204, "要求有效 ID"), Option(0x0205, "要求位置信息"),
-                        Option(0x0101, "圆形范围"), Option(0x0102, "扇形范围"),
-                        Option(0x0301, "排除施法者"), Option(0x0302, "排除上下文目标"),
-                        Option(0x0201, "白名单"), Option(0x0202, "黑名单")),
-                    Optional("filter_param", TriggerValueType.Integer), Optional("radius", TriggerValueType.Number),
-                    Optional("half_angle_deg", TriggerValueType.Number),
-                    Choice("order", false,
-                        Option(0, "无"), Option(0x2001, "固定为零"), Option(0x2002, "随机"),
-                        Option(0x2004, "距施法者距离"), Option(0x2005, "距上下文目标距离")),
-                    Optional("order_param", TriggerValueType.Integer),
-                    Choice("select", false, Option(0x1001, "前 K 个"), Option(0x1002, "流式选择前 K 个")),
-                    Optional("max_count", TriggerValueType.Integer), Optional("self", TriggerValueType.Boolean)),
-                Reference("query_template_id", SearchQuerySemanticId, false),
-                Optional("target_actor_id", TriggerValueType.Integer),
-                Optional("target_payload_field_id", TriggerValueType.Integer),
-                Choice("target_source", false,
-                    Option(3, "上下文目标"), Option(4, "自身"), Option(2, "指定实体"),
-                    Option(1, "全部实体"), Option(5, "同队实体"), Option(6, "敌方实体"),
-                    Option(7, "主类型"), Option(8, "单位子类型"),
-                    Option(9, "自己的活体召唤物（参数：召唤模板 ID）"), Option(1000, "查询模板")),
-                Optional("target_source_param", TriggerValueType.Integer),
-                Choice("target_filter", false,
-                    Option(0, "无"), Option(0x0204, "要求有效 ID"), Option(0x0205, "要求位置信息"),
-                    Option(0x0101, "圆形范围"), Option(0x0102, "扇形范围"),
-                    Option(0x0301, "排除施法者"), Option(0x0302, "排除上下文目标"),
-                    Option(0x0201, "白名单"), Option(0x0202, "黑名单")),
-                Optional("target_filter_param", TriggerValueType.Integer),
-                Optional("target_radius", TriggerValueType.Number),
-                Optional("target_half_angle_deg", TriggerValueType.Number),
-                Choice("target_order", false,
-                    Option(0, "无"), Option(0x2001, "固定为零"), Option(0x2002, "随机"),
-                    Option(0x2004, "距施法者距离"), Option(0x2005, "距上下文目标距离")),
-                Optional("target_order_param", TriggerValueType.Integer),
-                Choice("target_select", false,
-                    Option(0x1001, "前 K 个"), Option(0x1002, "流式选择前 K 个")),
-                Optional("target_max_count", TriggerValueType.Integer), Optional("target_self", TriggerValueType.Boolean)
-            });
-        }
-
-        private static TriggerParameterDescriptor[] WithContinuous(params TriggerParameterDescriptor[] parameters)
-        {
-            return Append(parameters, new[]
-            {
-                Optional("continuous_process_id", TriggerValueType.Integer),
-                Optional("continuous_tag_template_id", TriggerValueType.Integer),
-                Optional("trigger_ids", TriggerValueType.IntegerList),
-                Optional("interval_ms", TriggerValueType.Integer),
-                Optional("interval_trigger_ids", TriggerValueType.IntegerList)
-            });
-        }
-
-        private static TriggerParameterDescriptor[] WithMagnitude(
-            string amountGroup,
-            params TriggerParameterDescriptor[] parameters)
-        {
-            var described = Append(parameters, new[]
-            {
-                amountGroup == null ? Optional("magnitude_terms", TriggerValueType.String) : OneOf(amountGroup, "magnitude_terms", TriggerValueType.String),
-                amountGroup == null ? Optional("magnitude_value", TriggerValueType.Number) : OneOf(amountGroup, "magnitude_value", TriggerValueType.Number),
-                Choice("magnitude_type", false,
-                    Option(0, "固定值"), Option(1, "等级曲线"), Option(2, "属性"),
-                    Option(3, "时间衰减"), Option(5, "上下文数值"), Option(6, "技能等级参数")),
-                Choice("magnitude_level_source", false, Option(0, "Skill level"), Option(1, "Current hero level")),
-                Optional("magnitude_coefficient", TriggerValueType.Number),
-                Optional("magnitude_attribute", TriggerValueType.Integer),
-                Optional("magnitude_duration", TriggerValueType.Number),
-                Choice("magnitude_decay", false,
-                    Option(0, "线性"), Option(1, "指数"), Option(2, "对数"),
-                    Option(3, "缓出"), Option(4, "缓入"), Option(5, "缓入缓出")),
-                Optional("magnitude_context_key", TriggerValueType.String),
-                amountGroup == null ? Optional("magnitude_parameter", TriggerValueType.String) : OneOf(amountGroup, "magnitude_parameter", TriggerValueType.String),
-                Choice("magnitude_secondary_type", false,
-                    Option(0, "固定值"), Option(1, "等级曲线"), Option(2, "属性"),
-                    Option(3, "时间衰减"), Option(5, "上下文数值"), Option(6, "技能等级参数")),
-                Optional("magnitude_secondary_value", TriggerValueType.Number),
-                Optional("magnitude_secondary_coefficient", TriggerValueType.Number),
-                Optional("magnitude_secondary_coefficient_parameter", TriggerValueType.String),
-                Optional("magnitude_secondary_attribute", TriggerValueType.Integer),
-                Optional("magnitude_secondary_duration", TriggerValueType.Number),
-                Choice("magnitude_secondary_decay", false,
-                    Option(0, "线性"), Option(1, "指数"), Option(2, "对数"),
-                    Option(3, "缓出"), Option(4, "缓入"), Option(5, "缓入缓出")),
-                Optional("magnitude_secondary_context_key", TriggerValueType.String),
-                Optional("magnitude_secondary_parameter", TriggerValueType.String),
-                Choice("magnitude_combine", false,
-                    Option(0, "相加"), Option(1, "相乘"), Option(2, "覆盖")),
-                Choice("magnitude_source_role", false,
-                    Option(0, "归因实体"), Option(1, "技能施法者"), Option(2, "所有者"),
-                    Option(3, "根所有者"), Option(4, "目标"), Option(5, "自身"), Option(6, "子实体")),
-                Choice("magnitude_evaluation", false, Option(0, "实时"), Option(1, "快照")),
-                OptionalOutput("magnitude_capture", TriggerValueType.Number)
-            });
-            var curves = new TriggerParameterDescriptor[64];
-            for (var i = 0; i < 32; i++)
-            {
-                curves[i] = Optional("magnitude_curve_" + i, TriggerValueType.Number);
-                curves[i + 32] = Optional("magnitude_secondary_curve_" + i, TriggerValueType.Number);
+                var name = nested ? MobaActionTargetSchemaReader.MemberName(field) : field.Name;
+                if (field == MobaActionTargetSchemaReader.PayloadField && MobaPlanActionPayloadReferences.HasReference(
+                    TriggeringConstants.GetActionId(actionName), field.Name))
+                    return GeneratedActionParameter(name, field.Kind, false, TriggerAuthoringSemanticIds.PayloadFieldId,
+                        false, null, null, actionName, field.Name);
+                return GeneratedActionParameter(name, field.Kind, false, field.SemanticId, true, null, field.OptionEnum, actionName);
             }
-            return Append(described, curves);
+
+            var fields = MobaActionTargetSchemaReader.AuthoringFields;
+            return new[] { ObjectParameter(MobaActionTargetSchemaReader.GroupName, false,
+                fields.Select(field => Project(field, true)).ToArray()) }
+                .Concat(fields.Select(field => Project(field, false))).ToArray();
         }
 
-        private static TriggerParameterDescriptor[] Append(
-            TriggerParameterDescriptor[] first, TriggerParameterDescriptor[] second)
+        /// <summary>
+        /// 主次项共享选项与字段类型，保留原作者化顺序、金额备选组及输出约束。
+        /// </summary>
+        private static TriggerParameterDescriptor[] WithMagnitude(string actionName, string amountGroup)
         {
-            var result = new TriggerParameterDescriptor[first.Length + second.Length];
-            Array.Copy(first, result, first.Length);
-            Array.Copy(second, 0, result, first.Length, second.Length);
-            return result;
+            return MobaEffectMagnitudeSchemaReader.Fields.Select(definition =>
+            {
+                var field = definition.Field;
+                var group = definition.SuppliesAuthoringAmount ? amountGroup : null;
+                return GeneratedActionParameter(field.Name, field.Kind, false, field.SemanticId, false, group, field.OptionEnum, actionName);
+            }).ToArray();
         }
 
         private sealed class MobaConfigReferenceProvider :

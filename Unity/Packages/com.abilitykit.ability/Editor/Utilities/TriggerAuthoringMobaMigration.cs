@@ -46,9 +46,6 @@ namespace AbilityKit.Ability.Editor.Utilities
         private const string SourceRoot = OutputRoot + "/Sources";
         private const string RuntimePreviewRoot = OutputRoot + "/RuntimePreview";
 
-        private static readonly TriggerEventDescriptorCatalog MobaEvents =
-            new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents());
-
         private static readonly PackageDefinition[] PackageDefinitions =
         {
             new PackageDefinition("skills", "ability", "moba.skills", "ability.moba.skills", "MOBA 技能触发器", TriggerModuleKind.Ability),
@@ -94,12 +91,13 @@ namespace AbilityKit.Ability.Editor.Utilities
         // Keeps the checked-in MOBA project catalog aligned without regenerating modules or sources.
         public static void SyncEventCatalogBatch()
         {
-            EnsureFolder(CatalogRoot);
-            var eventCatalog = GetOrCreateAsset<TriggerEventCatalogAsset>(
-                CatalogRoot + "/MobaTriggerEvents.asset");
-            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
+            var project = AssetDatabase.LoadAssetAtPath<TriggerAuthoringProjectAsset>(ProjectAssetPath);
+            if (project == null || project.EventCatalog == null)
+                throw new InvalidOperationException("MOBA 项目或其事件目录缺失：" + ProjectAssetPath);
+            var eventCatalog = project.EventCatalog;
+            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
             EditorUtility.SetDirty(eventCatalog);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(eventCatalog);
             Debug.Log($"[TriggerAuthoringMobaMigration] Synchronized {eventCatalog.Events.Count} MOBA events.");
         }
 
@@ -340,14 +338,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 var assetPath = PackageRoot + "/" + definition.ModuleId.Replace('.', '_') + ".Module.asset";
                 var asset = AssetDatabase.LoadAssetAtPath<TriggerAuthoringModuleAsset>(assetPath);
                 if (asset == null) throw new FileNotFoundException("MOBA Trigger Authoring module is missing", assetPath);
-                var context = new TriggerAuthoringValidationContext
-                {
-                    Types = TriggerTypeDescriptorCatalog.CreateForProject(project),
-                    Events = MobaEvents,
-                    ValueSources = TriggerAuthoringValueSourceCatalog.CreateForProject(project),
-                    GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
-                        TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())
-                };
+                var context = TriggerAuthoringValidationContext.Create(asset);
                 var compile = TriggerAuthoringRuntimeExporter.Build(asset.Module, context);
                 if (!compile.Success) throw new InvalidDataException(definition.ModuleId + ": " + compile.BuildMessage());
                 documents.Add(new TriggerPlanAggregateCompiler.SourceDocument(
@@ -388,7 +379,7 @@ namespace AbilityKit.Ability.Editor.Utilities
 
             var eventCatalog = GetOrCreateAsset<TriggerEventCatalogAsset>(
                 CatalogRoot + "/MobaTriggerEvents.asset");
-            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
+            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
             var blackboardCatalog = GetOrCreateAsset<TriggerGlobalBlackboardCatalogAsset>(
                 CatalogRoot + "/MobaTriggerBlackboard.asset");
             blackboardCatalog.Keys = TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys();
@@ -398,6 +389,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             project.SetCatalogs(eventCatalog, blackboardCatalog, templateCatalog);
             project.SetExtensionIds(new[] { "abilitykit.demo.moba" });
             project.SetRuntimeOutputRoot(RuntimePreviewRoot);
+            var events = TriggerEventDescriptorCatalog.FromProject(project);
 
             var documents = new List<(PackageDefinition Definition, TriggerAuthoringSourceDocument Document, string SourcePath)>();
             for (var i = 0; i < PackageDefinitions.Length; i++)
@@ -407,7 +399,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 var files = Directory.GetFiles(directory, "*.json", SearchOption.TopDirectoryOnly)
                     .OrderBy(path => path, StringComparer.Ordinal)
                     .ToArray();
-                var module = ConvertFiles(definition, legacyRoot, files);
+                var module = ConvertFiles(definition, legacyRoot, files, events);
                 var document = new TriggerAuthoringSourceDocument
                 {
                     Metadata = new TriggerAuthoringSourceMetadata
@@ -493,8 +485,10 @@ namespace AbilityKit.Ability.Editor.Utilities
         internal static TriggerAuthoringModuleData ConvertFiles(
             PackageDefinition definition,
             string legacyRoot,
-            IReadOnlyList<string> files)
+            IReadOnlyList<string> files,
+            TriggerEventDescriptorCatalog events)
         {
+            if (events == null) throw new ArgumentNullException(nameof(events));
             var module = new TriggerAuthoringModuleData
             {
                 ModuleId = definition.ModuleId,
@@ -511,7 +505,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                     .Replace('\\', '/');
                 for (var triggerIndex = 0; triggerIndex < triggers.Count; triggerIndex++)
-                    module.Triggers.Add(ConvertTrigger(triggers[triggerIndex], relativePath));
+                    module.Triggers.Add(ConvertTrigger(triggers[triggerIndex], relativePath, events));
             }
 
             module.Triggers.Sort((left, right) => left.Id.CompareTo(right.Id));
@@ -526,13 +520,13 @@ namespace AbilityKit.Ability.Editor.Utilities
             return new List<JObject> { obj };
         }
 
-        private static TriggerDefinitionData ConvertTrigger(JObject source, string relativePath)
+        private static TriggerDefinitionData ConvertTrigger(JObject source, string relativePath, TriggerEventDescriptorCatalog events)
         {
             var eventName = ReadString(source, "event");
             var executionMode = ReadString(source, "execution");
             var hasActions = (source["actions"] as JArray)?.OfType<JObject>().Any() == true;
             var isReferencedEmptyEntry = ReadInt(source, "id") == 10060000 && !hasActions;
-            MobaEvents.TryResolve(eventName, out var eventDefinition);
+            events.TryResolve(eventName, out var eventDefinition);
             return new TriggerDefinitionData
             {
                 Id = ReadInt(source, "id"),

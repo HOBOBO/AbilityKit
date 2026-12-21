@@ -152,3 +152,8 @@ public interface IBattleRuntimeStateSyncBatchValidation
     BattleInputValidationResult ValidateStateSyncBatch(int tick, int actorId, int entityVersion,
         IReadOnlyList<BattleInputItem> inputs);
 }
+
+internal interface IStateSyncInputGenerationRuntime
+{
+    void BeginInputGeneration(uint playerId, Guid connectionGeneration, Guid inputGeneration);
+}

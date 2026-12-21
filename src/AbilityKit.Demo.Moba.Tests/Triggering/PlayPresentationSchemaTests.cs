@@ -68,6 +68,34 @@ public sealed class PlayPresentationSchemaTests
     }
 
     [Fact]
+    public void Template_validation_checks_alias_presence_not_numeric_value()
+    {
+        var namedArgs = new Dictionary<string, ActionArgValue>
+        {
+            ["id"] = ActionArgValue.OfString("invalid", "id")
+        };
+
+        var schema = PlayPresentationSchema.Instance;
+        Assert.True(schema.TryValidateArgs(namedArgs.ToArray(), out var error));
+        Assert.Null(error);
+        Assert.Equal(0, schema.ParseArgs(namedArgs, default).TemplateId);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(-0.25, true)]
+    [InlineData(0.25, true)]
+    public void Stop_uses_nonzero_instead_of_boolean_threshold(double value, bool expected)
+    {
+        var namedArgs = new Dictionary<string, ActionArgValue>
+        {
+            ["stop"] = ActionArgValue.OfConst(value, "stop")
+        };
+
+        Assert.Equal(expected, PlayPresentationSchema.Instance.ParseArgs(namedArgs, default).Stop);
+    }
+
+    [Fact]
     public void Omitted_arguments_keep_defaults_and_validation_still_requires_a_template()
     {
         var namedArgs = new Dictionary<string, ActionArgValue>();
@@ -85,6 +113,6 @@ public sealed class PlayPresentationSchemaTests
         Assert.Equal(0f, parsed.Radius);
         Assert.Null(parsed.RequestKey);
         Assert.False(schema.TryValidateArgs(namedArgs.ToArray(), out var error));
-        Assert.Contains("templateId", error);
+        Assert.Equal("play_presentation is missing required parameter 'templateId'", error);
     }
 }

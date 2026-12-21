@@ -5,8 +5,9 @@ using AbilityKit.Pipeline.Pooling;
 namespace AbilityKit.Pipeline
 {
     /// <summary>
-    /// 抽象核心管线流程。
+    /// 保存阶段配置并创建单次运行；运行推进由返回的运行句柄负责。
     /// </summary>
+    /// <typeparam name="TCtx">本管线使用的上下文类型。</typeparam>
     public abstract partial class AbilityPipeline<TCtx> : IAbilityPipeline<TCtx>, IPipelineDebugStructureProvider, IPipelineDebugGraphProvider
         where TCtx : IAbilityPipelineContext
     {
@@ -16,15 +17,19 @@ namespace AbilityKit.Pipeline
         public AbilityPipelineEvents<TCtx> Events { get; } = new AbilityPipelineEvents<TCtx>();
 
         /// <summary>
-        /// 当前管线使用的运行时上下文。
+        /// 创建后续运行时使用的运行时服务；设置此属性不会切换已启动运行的服务。
         /// </summary>
         public PipelineRuntime Runtime { get; set; } = Pipeline.DefaultRuntime;
 
         private readonly List<IAbilityPipelinePhase<TCtx>> _phases = new List<IAbilityPipelinePhase<TCtx>>(8);
 
         /// <summary>
-        /// 启动一次管线运行。
+        /// 按当前阶段配置创建运行，先同步通知启动，再登记运行；本方法不推进阶段。
         /// </summary>
+        /// <param name="config">本次运行的配置。</param>
+        /// <param name="context">本次运行使用的上下文；本方法不会为其绑定能力实例或设置起始时间。</param>
+        /// <returns>已登记的单次运行句柄。</returns>
+        /// <remarks>启动失败时由调用方清理业务上下文；不支持创建实例的阶段沿用配置对象，其可变状态不会因启动新运行而隔离。</remarks>
         public IAbilityPipelineRun<TCtx> Start(IAbilityPipelineConfig config, TCtx context)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
@@ -46,6 +51,11 @@ namespace AbilityKit.Pipeline
         /// 附着一次运行，在登记前由调用方初始化运行状态，跳过普通启动事件。
         /// 调用方负责校验和恢复业务数据；登记及调试观察仍会执行。
         /// </summary>
+        /// <param name="config">本次运行的配置。</param>
+        /// <param name="context">调用方为本次运行准备的上下文。</param>
+        /// <param name="initialize">在登记前同步执行的初始化回调，可设置游标及运行标记。</param>
+        /// <returns>已登记的单次运行句柄。</returns>
+        /// <remarks>初始化或登记失败时由调用方清理业务上下文；附着本身不推进阶段。</remarks>
         public IAbilityPipelineRun<TCtx> AttachRun(IAbilityPipelineConfig config, TCtx context,
             Action<IAbilityPipelineRun<TCtx>> initialize)
         {
@@ -109,7 +119,7 @@ namespace AbilityKit.Pipeline
         }
 
         /// <summary>
-        /// 释放管线运行绑定的上下文。
+        /// 正常完成或失败清理时释放运行绑定的上下文；显式释放运行句柄和启动失败不调用本方法。
         /// </summary>
         protected abstract void ReleaseContext(TCtx context);
     }

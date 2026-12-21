@@ -12,18 +12,21 @@ namespace AbilityKit.Triggering.Runtime.Plan
     internal sealed class TriggerPlanRecordStore<TRecord> where TRecord : struct
     {
         private readonly Func<TRecord, (int Id, ITriggerPlanExecutable? Root)> _describe;
-        private readonly List<TRecord> _records = new List<TRecord>();
-        private readonly Dictionary<int, int> _recordIndexes = new Dictionary<int, int>();
+        private readonly List<TRecord> _records;
+        private readonly Dictionary<int, int> _recordIndexes;
         private readonly Dictionary<int, ITriggerPlanExecutable> _rootsById = new Dictionary<int, ITriggerPlanExecutable>();
-        private readonly Dictionary<int, string?> _strings = new Dictionary<int, string?>();
+        private readonly Dictionary<int, string?> _strings;
         private readonly List<BlackboardInitializationPlan> _blackboards;
 
         internal TriggerPlanRecordStore(
             Func<TRecord, (int Id, ITriggerPlanExecutable? Root)> describe,
             IDictionary<int, string>? strings = null,
-            IEnumerable<BlackboardInitializationPlan>? blackboards = null)
+            IEnumerable<BlackboardInitializationPlan>? blackboards = null, int recordCapacity = 0)
         {
             _describe = describe;
+            _records = new List<TRecord>(recordCapacity);
+            _recordIndexes = new Dictionary<int, int>(recordCapacity);
+            _strings = new Dictionary<int, string?>(strings?.Count ?? 0);
             if (strings != null)
             {
                 foreach (var entry in strings)
@@ -137,6 +140,20 @@ namespace AbilityKit.Triggering.Runtime.Plan
             _rootsById.Clear();
             foreach (var record in effectiveRecords)
                 Append(in record);
+        }
+
+        /// <summary>
+        /// 仅用于尚未发布的独占存储，原地得到空库按覆盖方式合入本库的结果。
+        /// </summary>
+        internal void NormalizeForFirstMerge()
+        {
+            NormalizeRecords();
+            _strings.Remove(0);
+            if (_blackboards.Count == 0) return;
+            var declarations = _blackboards.ToArray();
+            _blackboards.Clear();
+            foreach (var declaration in declarations)
+                AddBlackboardInitialization(declaration, replaceExisting: true);
         }
 
         internal void MergeFrom(TriggerPlanRecordStore<TRecord> source, bool replaceExisting)

@@ -1,52 +1,43 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
-using AbilityKit.Demo.Moba.Systems;
-using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Variables.Numeric;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    public sealed class ResetCooldownSchema : MobaPlanActionSchemaBase<ResetCooldownArgs>
+    public sealed partial class ResetCooldownSchema
     {
-        public static readonly ResetCooldownSchema Instance = new ResetCooldownSchema();
+        private const string RatioKey = "reduction_ratio";
+        internal const string ConflictError = "reduction_ratio and reduction_ms are mutually exclusive";
+        private static readonly string[] RatioAliases = { RatioKey };
 
-        protected override string ActionName => TriggeringConstants.Actions.ResetCooldown;
+        private static ResetCooldownArgs CreateArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "skill_id", "skillid", "id", AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.SkillSemanticId, AuthoringRequiredGroup = "skill_identity")] int skillId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "skill_slot", "skillslot", "slot", AuthoringRequiredGroup = "skill_identity")] int skillSlot,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "reduction_ms", "reductionms", "reduce_ms", "reducems")] int reductionMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target")] in MobaActionTargetRequest targetRequest,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Custom, 0, false, RatioKey, ReaderMethod = nameof(ReadReductionRatio))]
+            double? ratio)
+            => new ResetCooldownArgs(skillId, skillSlot, reductionMs, in targetRequest, ratio);
 
-        public override ResetCooldownArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
+        [MobaPlanActionAuthoringField(RatioKey, MobaPlanActionArgKind.Float, ConstantPolicy = MobaPlanActionConstantPolicy.DomainValidated)]
+        private static double? ReadReductionRatio(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
         {
-            return ParseArgs(namedArgs, ctx, default(TriggerActionParseContext));
+            if (!namedArgs.TryGetValue(RatioKey, out var ratioArg)) return null;
+            if (HasAnyNamedKey(namedArgs, ArgumentAliases.reductionMs)) throw new InvalidOperationException(ConflictError);
+            if (ratioArg.Kind != ActionArgKind.NumericValue || ratioArg.Ref.Kind != ENumericValueRefKind.Const)
+                throw new InvalidOperationException("reduction_ratio requires a constant number");
+            return ratioArg.Ref.ConstValue;
         }
 
-        public override ResetCooldownArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx, in TriggerActionParseContext parseContext)
+        private bool TryValidateAdditionalArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
         {
-            var skillId = ReadInt(namedArgs, ctx, 0, "skill_id", "skillid", "id");
-            var skillSlot = ReadInt(namedArgs, ctx, 0, "skill_slot", "skillslot", "slot");
-            var reductionMs = ReadInt(namedArgs, ctx, 0, "reduction_ms", "reductionms", "reduce_ms", "reducems");
-            var targetRequest = MobaActionTargetSchemaReader.Read(namedArgs, ctx, in parseContext);
-            if (namedArgs.ContainsKey("reduction_ratio") && (namedArgs.ContainsKey("reduction_ms") || namedArgs.ContainsKey("reductionms") || namedArgs.ContainsKey("reduce_ms") || namedArgs.ContainsKey("reducems")))
-                throw new InvalidOperationException("reduction_ratio and reduction_ms are mutually exclusive");
-            double? ratio = null;
-            if (namedArgs.TryGetValue("reduction_ratio", out var ratioArg))
+            if (HasAny(args, RatioAliases))
             {
-                if (ratioArg.Kind != ActionArgKind.NumericValue || ratioArg.Ref.Kind != ENumericValueRefKind.Const)
-                    throw new InvalidOperationException("reduction_ratio requires a constant number");
-                ratio = ratioArg.Ref.ConstValue;
-            }
-            return new ResetCooldownArgs(skillId, skillSlot, reductionMs, in targetRequest, ratio);
-        }
-
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-        {
-            if (!RequireAny(args, "skill", out error, "skill_id", "skillid", "id", "skill_slot", "skillslot", "slot")) return false;
-            if (HasAny(args, "reduction_ratio"))
-            {
-                if (HasAny(args, "reduction_ms", "reductionms", "reduce_ms", "reducems"))
-                { error = "reduction_ratio and reduction_ms are mutually exclusive"; return false; }
                 foreach (var pair in args)
-                    if (pair.Key == "reduction_ratio" && (pair.Value.Kind != ActionArgKind.NumericValue || pair.Value.Ref.Kind != ENumericValueRefKind.Const ||
+                    if (pair.Key == RatioKey && (pair.Value.Kind != ActionArgKind.NumericValue || pair.Value.Ref.Kind != ENumericValueRefKind.Const ||
                         double.IsNaN(pair.Value.Ref.ConstValue) || double.IsInfinity(pair.Value.Ref.ConstValue) || pair.Value.Ref.ConstValue < 0 || pair.Value.Ref.ConstValue > 1))
                     { error = "reduction_ratio must be a constant in [0,1]"; return false; }
             }

@@ -1,9 +1,16 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Services.Motion;
+using AbilityKit.Demo.Moba.Systems;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    /// <summary>
+    /// 跳跃动作的强类型参数；直接构造时保留调用方提供的落地触发器列表。
+    /// </summary>
+    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Jump, FactoryMethod = "CreateArgs",
+        AuthoringDisplayName = "跳跃", AuthoringCategory = "Action/Motion",
+        AuthoringDisplayAfter = JumpSchema.MotionGroupIdName, AuthoringDisplayFields = new[] { JumpSchema.LandingTriggerIdsName })]
     public readonly struct JumpArgs
     {
         public readonly float Height;

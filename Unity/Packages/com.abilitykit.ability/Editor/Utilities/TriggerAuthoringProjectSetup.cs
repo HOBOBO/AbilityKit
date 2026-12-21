@@ -42,7 +42,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             var templatePath = AssetDatabase.GenerateUniqueAssetPath(directory + "/" + baseName + ".Templates.asset");
 
             var eventCatalog = ScriptableObject.CreateInstance<TriggerEventCatalogAsset>();
-            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
+            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
             AssetDatabase.CreateAsset(eventCatalog, eventPath);
 
             var blackboardCatalog = ScriptableObject.CreateInstance<TriggerGlobalBlackboardCatalogAsset>();

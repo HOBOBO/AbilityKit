@@ -75,10 +75,22 @@ namespace AbilityKit.Ability.Config
     /// </summary>
     public abstract class ConfigGroupDeserializerBase : IConfigGroupDeserializer
     {
+        /// <summary>
+        /// 将组加载器提供的二进制输入解析为指定 DTO 类型的数组。
+        /// </summary>
         public abstract Array DeserializeFromBytes(byte[] bytes, Type dtoType);
+        /// <summary>
+        /// 将组加载器提供的文本输入解析为指定 DTO 类型的数组。
+        /// </summary>
         public abstract Array DeserializeFromText(string text, Type dtoType);
+        /// <summary>
+        /// 报告此实现是否声明支持指定 DTO 类型；不能替代对具体输入的解析。
+        /// </summary>
         public abstract bool CanHandle(Type dtoType);
 
+        /// <summary>
+        /// 构造标明反序列化器和目标 DTO 类型的不支持异常，不在此处抛出。
+        /// </summary>
         protected static NotSupportedException CreateNotSupportedException(Type dtoType, string deserializerName)
         {
             return new NotSupportedException(

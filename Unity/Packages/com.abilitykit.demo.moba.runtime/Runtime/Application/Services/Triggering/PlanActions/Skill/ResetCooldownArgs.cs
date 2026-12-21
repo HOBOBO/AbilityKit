@@ -2,6 +2,12 @@ using System;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("reset_cooldown", AuthoringDisplayName = "重置冷却", AuthoringCategory = "Action/Skill",
+        FactoryMethod = "CreateArgs", AdditionalValidation = true,
+        AuthoringDisplayAfter = "reduction_ms", AuthoringDisplayFields = new[] { "reduction_ratio" })]
+    [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.Required, new[] { "skill_id", "skill_slot" }, "skill")]
+    [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.MutualExclusion,
+        new[] { "reduction_ratio" }, new[] { "reduction_ms" }, ResetCooldownSchema.ConflictError)]
     public readonly struct ResetCooldownArgs
     {
         public readonly int SkillId;

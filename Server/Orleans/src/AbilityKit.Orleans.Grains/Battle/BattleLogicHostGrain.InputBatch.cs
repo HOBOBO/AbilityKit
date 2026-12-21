@@ -18,7 +18,8 @@ public sealed partial class BattleLogicHostGrain
         if (worldId != _worldId || frame <= 0 || inputs == null || inputs.Count is < 1 or > 8 || inputs.Any(input => input == null))
             return Task.FromResult(Reject("RejectedBatchIdentity"));
         var first = inputs[0];
-        if (!_observerContexts.Values.Any(context => context.UsesFixedBaseline && context.PreparedRecipient is { } target &&
+        if ((UsesScopedStateSyncInputs && !_inputBatchAdmission.IsCurrent(first)) ||
+            !_observerContexts.Values.Any(context => context.UsesFixedBaseline && context.PreparedRecipient is { } target &&
             target.PlayerId == first.PlayerId && target.InputGeneration == first.InputGeneration &&
             target.ConnectionGeneration == first.SourceConnectionGeneration && target.SubscriptionGeneration != Guid.Empty))
             return Task.FromResult(Reject("RejectedBatchSource"));

@@ -233,7 +233,7 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
                 (_projectileLinks != null &&
                 _projectileLinks.TryGetProjectileId(actorId, out _));
             CleanupProjectile(actorId, request);
-            StopOwnerBoundTriggers(entity);
+            _triggerSubscriptions?.StopActorBindings(entity);
             if (Services.TryResolve<MobaPathFollowingRuntimeService>(out var path)) path.Remove(actorId);
             var retainExpired = !isLinkedProjectile && request.Reason == ActorDespawnReason.SummonTimeout &&
                                 _summons?.CanRetainExpired(entity) == true;
@@ -278,20 +278,6 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
         private void ReleaseActorBlackboard(int actorId)
         {
             if (Services.TryResolve<IOwnerBlackboardStore>(out var blackboards)) blackboards.Release(actorId);
-        }
-
-        private void StopOwnerBoundTriggers(global::ActorEntity entity)
-        {
-            if (_triggerSubscriptions == null || entity == null || !entity.hasOngoingTriggerPlans) return;
-            var active = entity.ongoingTriggerPlans.Active;
-            if (active == null) return;
-
-            for (var i = 0; i < active.Count; i++)
-            {
-                var entry = active[i];
-                if (entry != null && entry.OwnerKey != 0)
-                    _triggerSubscriptions.Stop(entry.OwnerKey);
-            }
         }
 
         private void ReclaimActorState(int actorId, MobaExecutionEndReason reason)

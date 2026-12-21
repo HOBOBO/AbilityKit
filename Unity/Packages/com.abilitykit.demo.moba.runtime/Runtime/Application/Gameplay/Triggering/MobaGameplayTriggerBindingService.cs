@@ -5,6 +5,7 @@ using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Core.Logging;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Triggering.Runtime;
@@ -19,6 +20,8 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         [WorldInject(required: false)] private TriggerPlanJsonDatabase _triggerDb = null;
         [WorldInject(required: false)] private TriggerRunner<IWorldResolver> _runner = null;
         [WorldInject(required: false)] private MobaEventSubscriptionRegistry _eventRegistry = null;
+
+        [WorldInject(required: false)] private MobaConfigDatabase _configs = null;
 
         private readonly List<IDisposable> _registrations = new List<IDisposable>();
         private int _boundGameplayId;
@@ -55,7 +58,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             }
 
             var validation = new MobaRuntimeValidationReport();
-            MobaGameplayTriggerValidator.ValidateGameplay(gameplay, _triggerDb, _eventRegistry, validation);
+            MobaGameplayTriggerValidator.ValidateGameplay(gameplay, _triggerDb, _eventRegistry, validation, _configs);
             if (validation.ShouldBlockStartup)
             {
                 LastFailureReason = validation.FormatAllEntries();

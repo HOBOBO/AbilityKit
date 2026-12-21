@@ -88,7 +88,7 @@ public sealed class MobaShieldDamagePayloadSmokeTests
         var afterApplyEventId = TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply);
         using var subscription = services.Resolve<IEventBus>()
             .Subscribe(new EventKey<DamageResult>(afterApplyEventId), result => afterApply = result);
-        var accessor = new MobaBattlePayloadAccessor();
+        var accessor = new MobaDamageResultPayloadAccessor();
         var shieldAbsorbField = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.ShieldAbsorb);
         double payloadAbsorb;
 

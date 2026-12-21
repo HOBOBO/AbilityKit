@@ -61,6 +61,7 @@ namespace AbilityKit.Game.Flow
                 cfg.AdditionalWorldModules = sourceConfig.AdditionalWorldModules == null
                     ? null : (AbilityKit.Ability.World.DI.IWorldModule[])sourceConfig.AdditionalWorldModules.Clone();
                 cfg.UseStateSyncSkillRecovery = sourceConfig.UseStateSyncSkillRecovery;
+                cfg.UseStateSyncInputBatch = sourceConfig.UseStateSyncInputBatch;
             }
 
             cfg.name = preset != null ? $"BattleStartConfig_Runtime_{preset.name}" : "BattleStartConfig_Runtime";

@@ -1,46 +1,34 @@
-using System;
-using System.Collections.Generic;
-using AbilityKit.Ability.World.DI;
-using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Modifiers;
-using AbilityKit.Triggering.Registry;
-using AbilityKit.Triggering.Runtime;
-using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    public sealed class AddSkillParamModifierSchema : MobaPlanActionSchemaBase<AddSkillParamModifierArgs>
+    /// <summary>
+    /// 技能参数修饰动作提供给作者的操作选项，数值沿用框架操作枚举。
+    /// </summary>
+    internal enum SkillParamModifierAuthoringOp : byte
     {
-        public static readonly AddSkillParamModifierSchema Instance = new AddSkillParamModifierSchema();
+        [MobaPlanActionOption("加法")]
+        Add = (byte)ModifierOp.Add,
+        [MobaPlanActionOption("乘法")]
+        Mul = (byte)ModifierOp.Mul,
+        [MobaPlanActionOption("覆盖")]
+        Override = (byte)ModifierOp.Override,
+        [MobaPlanActionOption("百分比加成")]
+        PercentAdd = (byte)ModifierOp.PercentAdd,
+    }
 
-        protected override string ActionName => TriggeringConstants.Actions.AddSkillParamModifier;
-
-        public override AddSkillParamModifierArgs ParseArgs(
-            Dictionary<string, ActionArgValue> namedArgs,
-            ExecCtx<IWorldResolver> ctx)
-        {
-            return ParseArgs(namedArgs, ctx, default);
-        }
-
-        public override AddSkillParamModifierArgs ParseArgs(
-            Dictionary<string, ActionArgValue> namedArgs,
-            ExecCtx<IWorldResolver> ctx,
-            in TriggerActionParseContext parseContext)
-        {
-            var parameterId = ReadInt(namedArgs, ctx, 0, "parameter_id", "parameter", "param_id");
-            var operation = ReadEnum(namedArgs, ctx, ModifierOp.Add, "operation", "op");
-            var value = ReadFloat(namedArgs, ctx, 0f, "value", "amount");
-            var sourceId = ReadInt(namedArgs, ctx, 0, "source_id", "source");
-            var priority = ReadInt(namedArgs, ctx, 10, "priority");
-            var target = MobaActionTargetSchemaReader.Read(namedArgs, ctx, in parseContext);
-            return new AddSkillParamModifierArgs(parameterId, operation, value, sourceId, priority, in target);
-        }
-
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-        {
-            if (!RequireAny(args, "parameter_id", out error, "parameter_id", "parameter", "param_id")) return false;
-            if (!RequireAny(args, "value", out error, "value", "amount")) return false;
-            return RequireAny(args, "source_id", out error, "source_id", "source");
-        }
+    /// <summary>
+    /// 技能参数修饰动作的生成 Schema 锚点，保留框架参数类型与原解析契约。
+    /// </summary>
+    public sealed partial class AddSkillParamModifierSchema
+    {
+        private static AddSkillParamModifierArgs CreateArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "parameter_id", "parameter", "param_id", RequirePresenceOnly = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.ModifierParameterSemanticId)] int parameterId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)ModifierOp.Add, false, "operation", "op", ValidateEnum = false, AuthoringOptionEnum = typeof(SkillParamModifierAuthoringOp))] SkillParamModifierAuthoringOp operation,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, true, "value", "amount", RequirePresenceOnly = true)] float value,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "source_id", "source", RequirePresenceOnly = true)] int sourceId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 10, false, "priority")] int priority,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target")] in MobaActionTargetRequest targetRequest)
+            => new AddSkillParamModifierArgs(parameterId, (ModifierOp)operation, value, sourceId, priority, in targetRequest);
     }
 }

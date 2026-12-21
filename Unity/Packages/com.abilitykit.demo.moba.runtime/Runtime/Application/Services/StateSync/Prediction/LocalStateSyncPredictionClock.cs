@@ -48,14 +48,98 @@ namespace AbilityKit.Game.Flow
             { Reason = reason; TargetTick = target; Steps = steps; }
         }
 
+        /// <summary>
+        /// 消费点的纯值时间证据。年龄只涵盖宿主已观察到的锚点，不能解释为网络单向延迟；
+        /// 读取不推进时钟、不刷新锚点，也不重新作准入决策。
+        /// </summary>
+        internal readonly struct Timing
+        {
+            internal readonly long SnapshotId, RoundTripSample;
+            internal readonly int CompletedTick;
+            internal readonly double NowSeconds;
+            internal readonly double? ReceivedSeconds, RoundTripReceivedSeconds, RoundTripSeconds;
+            internal readonly double? SnapshotAgeSeconds, RoundTripAgeSeconds, EstimatedLeadTicks;
+            internal readonly double? RoundTripStartedSeconds, RawRoundTripSeconds, FirstObservedDelaySeconds;
+            internal readonly Options BudgetOptions;
+
+            internal Timing(long snapshot, int tick, long sample, double now, double? received,
+                double? sampled, double? rtt, double? lead, double? started, double? observed, in Options options)
+            {
+                BudgetOptions = options;
+                SnapshotId = snapshot; CompletedTick = tick; RoundTripSample = sample; NowSeconds = now;
+                ReceivedSeconds = received; RoundTripReceivedSeconds = sampled; RoundTripSeconds = rtt;
+                SnapshotAgeSeconds = received.HasValue && now >= received.Value ? now - received.Value : null;
+                RoundTripAgeSeconds = sampled.HasValue && now >= sampled.Value ? now - sampled.Value : null;
+                EstimatedLeadTicks = lead;
+                RoundTripStartedSeconds = started;
+                RawRoundTripSeconds = sampled - started;
+                FirstObservedDelaySeconds = observed - sampled;
+            }
+        }
+
+        /// <summary>
+        /// 移动探针独立持有的影子估计。只消费已经采集的时间证据，不向正式时钟写入样本或决策。
+        /// </summary>
+        internal sealed class ShadowRoundTrip
+        {
+            private long _sample;
+            private double? _estimate;
+
+            internal void Observe(in Timing timing)
+            {
+                var sample = timing.RoundTripSample;
+                if (sample <= _sample) return;
+                var raw = timing.RawRoundTripSeconds;
+                if (sample != _sample + 1 || !_estimate.HasValue || !raw.HasValue)
+                    _estimate = raw;
+                else
+                {
+                    var weight = raw.Value > _estimate.Value ? .5 : .6;
+                    _estimate += weight * (raw.Value - _estimate.Value);
+                }
+                _sample = sample;
+            }
+
+            internal (double Seconds, double LeadTicks, double RawLeadTicks)? Read(in Timing timing)
+            {
+                if (timing.RoundTripSample != _sample || !_estimate.HasValue ||
+                    !timing.RawRoundTripSeconds.HasValue || !timing.SnapshotAgeSeconds.HasValue) return null;
+                var options = timing.BudgetOptions;
+                var age = timing.SnapshotAgeSeconds.Value;
+                var lead = Math.Floor((age + _estimate.Value + options.SafetySeconds) / options.FixedDelta);
+                var rawLead = Math.Floor((age + timing.RawRoundTripSeconds.Value + options.SafetySeconds) / options.FixedDelta);
+                if (!Finite(lead) || !Finite(rawLead)) return null;
+                return (_estimate.Value, lead, rawLead);
+            }
+        }
+
         private readonly LocalStateSyncCastScope _scope;
         private readonly Options _options;
         /* 仅纯值观测；C 始终由 CastSession 持有。 */
         private long _revision, _sample;
         private int _completed;
         private double _received, _sampled, _rtt, _lastNow;
+        private double? _roundTripStarted, _firstObserved;
         private bool _hasNow, _hasSnapshot, _hasRoundTrip;
         internal Decision LastDecision { get; private set; }
+
+        /// <summary>
+        /// 仅显式诊断使用，不保留历史；无效时间或未建立的锚点以缺失值报告。
+        /// </summary>
+        internal Timing? ReadTiming(double nowSeconds)
+        {
+            if (!Finite(nowSeconds) || nowSeconds < 0) return null;
+            double? lead = null;
+            if (_hasSnapshot && _hasRoundTrip && nowSeconds >= _received)
+            {
+                var estimate = Math.Floor((nowSeconds - _received + _rtt + _options.SafetySeconds) / _options.FixedDelta);
+                if (Finite(estimate)) lead = estimate;
+            }
+            return new Timing(_hasSnapshot ? _revision : 0, _hasSnapshot ? _completed : 0,
+                _hasRoundTrip ? _sample : 0, nowSeconds, _hasSnapshot ? _received : null,
+                _hasRoundTrip ? _sampled : null, _hasRoundTrip ? _rtt : null, lead,
+                _hasRoundTrip ? _roundTripStarted : null, _hasRoundTrip ? _firstObserved : null, in _options);
+        }
 
         internal LocalStateSyncPredictionClock(in LocalStateSyncCastScope scope, in Options options)
         {
@@ -82,7 +166,12 @@ namespace AbilityKit.Game.Flow
             return true;
         }
 
-        internal bool ObserveRoundTrip(in LocalStateSyncCastScope scope, long sample, double rttSeconds, double sampledSeconds)
+        /// <summary>
+        /// 预算仍使用平滑往返时间。原始请求区间包含回调调度，宿主首次观察延迟单列；
+        /// 缺少观测时间不影响采样准入，重复读取同一样本不刷新时间。
+        /// </summary>
+        internal bool ObserveRoundTrip(in LocalStateSyncCastScope scope, long sample, double rttSeconds, double sampledSeconds,
+            double startedSeconds = double.NaN, double observedSeconds = double.NaN)
         {
             if (!_scope.Matches(in scope) || sample <= _sample || !Finite(rttSeconds) || rttSeconds < 0 ||
                 !Finite(sampledSeconds) || sampledSeconds < 0 || _hasRoundTrip && sampledSeconds < _sampled) return false;
@@ -90,6 +179,9 @@ namespace AbilityKit.Game.Flow
             _sample = sample;
             _rtt = rttSeconds;
             _sampled = sampledSeconds;
+            _roundTripStarted = Finite(startedSeconds) && startedSeconds >= 0 && startedSeconds <= sampledSeconds
+                ? startedSeconds : null;
+            _firstObserved = Finite(observedSeconds) && observedSeconds >= sampledSeconds ? observedSeconds : null;
             return true;
         }
 

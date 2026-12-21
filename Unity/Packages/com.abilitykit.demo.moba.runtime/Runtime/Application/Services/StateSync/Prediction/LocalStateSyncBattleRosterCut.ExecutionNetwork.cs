@@ -76,12 +76,9 @@ namespace AbilityKit.Game.Flow
                     Colliders = _motionCollision.Colliders.ToArray()
                 },
                 Runtimes = _casts.Runtimes.Select(LocalStateSyncExecutionValues.Runtime).ToArray(),
-                Retains = _casts.Retains.Select(LocalStateSyncExecutionValues.Retain).ToArray(),
-                Transactions = _economy.Transactions.Select(LocalStateSyncExecutionValues.Transaction).ToArray(),
-                Receipts = _economy.KillRefunds.Select(receipt => new MobaSkillRecoveryReceipt {
-                    RuntimeId = receipt.Handle.RuntimeId, Generation = receipt.Handle.Generation,
-                    RootContextId = receipt.Handle.RootContextId, ActorId = receipt.ActorId, SkillId = receipt.SkillId,
-                    ResourceType = receipt.ResourceType, AmountRaw = receipt.AmountRaw }).ToArray(),
+                Retains = LocalStateSyncExecutionValues.WriteRetains(_casts.Retains),
+                Transactions = LocalStateSyncExecutionValues.WriteTransactions(_economy.Transactions),
+                Receipts = LocalStateSyncExecutionValues.WriteReceipts(_economy.KillRefunds),
                 Sequences = _activeRunner.Sequences.Select(item => new MobaSkillRecoverySequence { ActorId = item.Key, Sequence = item.Value }).ToArray(),
                 Runners = _activeRunner.Entries.Select(LocalStateSyncExecutionValues.Runner).ToArray(),
                 Buffs = buffs.Entries.Select(entry => LocalStateSyncExecutionValues.Buff(entry,

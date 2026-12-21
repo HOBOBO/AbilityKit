@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Triggering.Registry;
@@ -8,30 +7,23 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("try_consume_resource", AuthoringDisplayName = "尝试独立周期付款", AuthoringCategory = "Action/Resource",
+        AuthoringDisplayAfter = "amount", AuthoringDisplayFields = new[] { "resource_type" })]
     public readonly struct TryConsumeResourceArgs
     {
         public readonly ResourceType ResourceType;
         public readonly float Amount;
         public readonly int DeathCastSkillId;
         public readonly BlackboardWriteTarget Result;
-        public TryConsumeResourceArgs(ResourceType resourceType, float amount, int deathCastSkillId, BlackboardWriteTarget result)
+        public TryConsumeResourceArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)ResourceType.None, true, "resource_type", RequirePresenceOnly = true, ValidateEnum = false, AuthoringRequired = false, AuthoringOptionEnum = typeof(ResourceType))] ResourceType resourceType,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, true, "amount", RequirePresenceOnly = true)] float amount,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "death_cast_skill_id", AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.SkillSemanticId)] int deathCastSkillId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, true, "result", RequirePresenceOnly = true, AuthoringRequired = false)] BlackboardWriteTarget result)
         { ResourceType = resourceType; Amount = amount; DeathCastSkillId = deathCastSkillId; Result = result; }
     }
 
-    public sealed class TryConsumeResourceSchema : MobaPlanActionSchemaBase<TryConsumeResourceArgs>
-    {
-        public static readonly TryConsumeResourceSchema Instance = new TryConsumeResourceSchema();
-        protected override string ActionName => "try_consume_resource";
-        public override TryConsumeResourceArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx)
-        {
-            TryReadBlackboardTarget(args, out var result, "result");
-            return new TryConsumeResourceArgs(ReadEnum(args, ctx, ResourceType.None, "resource_type"),
-                ReadFloat(args, ctx, 0, "amount"), ReadInt(args, ctx, 0, "death_cast_skill_id"), result);
-        }
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-            => RequireAny(args, "resource_type", out error, "resource_type") &&
-               RequireAny(args, "amount", out error, "amount") && RequireAny(args, "result", out error, "result");
-    }
+    public sealed partial class TryConsumeResourceSchema { }
 
     /// <summary>Standalone periodic payment. Never skips payment because the originating Cast has an economy transaction.</summary>
     [PlanActionModule(order: 10)]

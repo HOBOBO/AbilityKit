@@ -9,27 +9,45 @@ using AbilityKit.Triggering.Runtime.Dispatcher;
 namespace AbilityKit.Triggering.Runtime.ActionScheduler
 {
     /// <summary>
-    /// Action 实例状态
+    /// 调度器用于区分动作实例活动状态和终态的状态值。
     /// </summary>
     internal enum EActionInstanceState : byte
     {
-        /// <summary>已注册，等待调度</summary>
+        /// <summary>
+        /// 实例已登记，等待调度器推进。
+        /// </summary>
         Registered = 0,
-        /// <summary>等待延迟（Delayed 模式）</summary>
+        /// <summary>
+        /// 尚未达到首次执行延迟或下一次重复执行间隔。
+        /// </summary>
         WaitingDelay = 1,
-        /// <summary>等待条件满足</summary>
+        /// <summary>
+        /// 绑定的前置条件尚未满足，等待后续调度重新检查。
+        /// </summary>
         WaitingCondition = 2,
-        /// <summary>等待同步信号</summary>
+        /// <summary>
+        /// 等待同步信号的预留活动状态；当前实例推进逻辑不会切入此状态。
+        /// </summary>
         WaitingSignal = 3,
-        /// <summary>等待队列</summary>
+        /// <summary>
+        /// 等待队列的预留活动状态；当前实例通过执行策略检查队列，不切入此状态。
+        /// </summary>
         WaitingQueue = 4,
-        /// <summary>正在执行</summary>
+        /// <summary>
+        /// 实例已进入执行状态；本次推进是否计入执行次数仍由执行器结果决定。
+        /// </summary>
         Executing = 5,
-        /// <summary>执行完成</summary>
+        /// <summary>
+        /// 已计入一次执行，且满足当前调度模式的结束条件。
+        /// </summary>
         Completed = 6,
-        /// <summary>已中断</summary>
+        /// <summary>
+        /// 已接受中断请求，后续不再推进该动作。
+        /// </summary>
         Interrupted = 7,
-        /// <summary>执行失败</summary>
+        /// <summary>
+        /// 调度或执行失败，后续不再推进该动作。
+        /// </summary>
         Failed = 8,
     }
 
@@ -208,6 +226,9 @@ namespace AbilityKit.Triggering.Runtime.ActionScheduler
             return new ActionExecutionStep(executed, result);
         }
 
+        /// <summary>
+        /// 同时记录本次推进的执行结果及是否计入执行次数；两者不能互相替代。
+        /// </summary>
         private readonly struct ActionExecutionStep
         {
             public readonly bool Executed;

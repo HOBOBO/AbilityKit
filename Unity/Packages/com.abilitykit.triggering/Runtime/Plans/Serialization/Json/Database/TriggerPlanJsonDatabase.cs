@@ -104,12 +104,19 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         }
 
         /// <summary>
-        /// 成功装配后验证的静态运行时文档；只保存精确源文本、格式和原内容版本。
-        /// 每次使用仍解码独立 DTO、执行根和 Cue，不持有世界或可变运行数据。
+        /// 成功装配后验证的静态运行时文档；保存精确源文本、修订及有界私有解析值模板。
+        /// 每次使用独立装配运行记录、执行根和 Cue，不持有世界或可变运行数据。
         /// </summary>
         public sealed class RuntimeDocument
         {
             private readonly string _source;
+            private readonly RuntimeParsedTemplate _template;
+
+            /// <summary>
+            /// 私有解析模板的逻辑载荷预算，不包含已由调用方计费的源文本；不是托管堆实际占用测量。
+            /// 超限时为零，文档仍可沿文本路径重新解析。
+            /// </summary>
+            public long ParsedValueBytes => _template?.PayloadBytes ?? 0;
 
             /// <summary>
             /// 原解析算法确认的文档格式。
@@ -121,9 +128,10 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             /// </summary>
             public string ContentRevision { get; }
 
-            internal RuntimeDocument(string source, string revision)
+            internal RuntimeDocument(string source, string revision, RuntimeParsedTemplate template)
             {
                 _source = source;
+                _template = template;
                 ContentRevision = revision;
                 Format = TriggerPlanJsonFormat.Runtime;
             }
@@ -133,6 +141,24 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             /// </summary>
             public bool Matches(string source) => JsonConvert.DefaultSettings == null &&
                 string.Equals(_source, source, StringComparison.Ordinal);
+
+            internal TriggerPlanRecordStore<Record> Read(Func<TriggerCueDescriptor, ITriggerCue> createCue,
+                DocumentLoadMeasurement timing, bool firstMerge) => _template?.Read(createCue, timing, firstMerge);
+        }
+
+        /// <summary>
+        /// 最近一次显式文档装配的阶段时间，单位为 Stopwatch tick；默认加载入口不测量。
+        /// 解码、模板捕获或复制、模块展开、转换绑定互不重叠，不含合并或整个世界初始化。
+        /// </summary>
+        public (long Decode, long Copy, long Expand, long Convert, bool TemplateHit)? LastDocumentLoadTiming { get; private set; }
+
+        /// <summary>
+        /// 暂存一次显式文档加载的各阶段耗时和解析模板命中标记；耗时用秒表计数，不包含数据库发布。
+        /// </summary>
+        internal sealed class DocumentLoadMeasurement
+        {
+            internal long Decode, Copy, Expand, Convert;
+            internal bool TemplateHit;
         }
 
         /// <summary>
@@ -185,7 +211,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         /// <summary>
         /// 表示已加载的计划、字符串和黑板声明的内容修订；运行时注入的记录没有可验证的数据来源时为 null。
         /// </summary>
-        public string ContentRevision { get; private set; } = "trigger-plan:empty:1";
+        public string ContentRevision { get; private set; } = EmptyRevision;
+
+        private const string EmptyRevision = "trigger-plan:empty:1";
 
         /// <summary>
         /// 表示当前数据库实例的修改代次，用于发现绑定以后发生的替换；不是内容标识。
@@ -296,10 +324,12 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         {
             if (source == null || ReferenceEquals(source, this)) return;
             _store.MergeFrom(source._store, replaceExisting);
-            ContentRevision = ContentRevision == null || source.ContentRevision == null ? null :
-                HashRevision(new JArray(ContentRevision, source.ContentRevision, replaceExisting));
+            ContentRevision = MergeRevision(ContentRevision, source.ContentRevision, replaceExisting);
             MutationVersion++;
         }
+
+        private static string MergeRevision(string target, string source, bool replaceExisting) =>
+            target == null || source == null ? null : HashRevision(new JArray(target, source, replaceExisting));
 
         /// <summary>
         /// 将已加载的全局黑板初始化配置应用到可写解析器。
@@ -360,43 +390,84 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         /// 重新读取必需资源，可选复用已验证静态文档；仅成功装配后返回可保留的新文档。
         /// </summary>
         public void Load(ITextLoader loader, string id, RuntimeDocument document, out RuntimeDocument validatedDocument)
+            => LoadDocument(loader, id, document, out validatedDocument, false);
+
+        /// <summary>
+        /// 替换为从空库覆盖合入首个文件的结果，保留首次出现顺序及最后一条完整记录。
+        /// 返回的静态文档仍对应单文件版本，不含合并修订；失败不替换旧库。
+        /// </summary>
+        public void LoadFirstMergedDocument(ITextLoader loader, string id, RuntimeDocument document, out RuntimeDocument validatedDocument)
+            => LoadDocument(loader, id, document, out validatedDocument, true);
+
+        private void LoadDocument(ITextLoader loader, string id, RuntimeDocument document, out RuntimeDocument validatedDocument, bool firstMerge)
         {
+            validatedDocument = null;
             if (loader == null) throw new ArgumentNullException(nameof(loader));
             if (string.IsNullOrEmpty(id)) throw new ArgumentException(nameof(id));
             if (!loader.TryLoad(id, out var json) || string.IsNullOrEmpty(json))
                 throw new InvalidOperationException($"Trigger plan json not found or empty: {id}");
-            LoadFromJson(json, id, document, out validatedDocument);
+            LoadDocumentJson(json, id, document, out validatedDocument, firstMerge);
         }
 
         /// <summary>
-        /// 相同默认设置的 Runtime 文档直接解码新 DTO；其他输入沿原解析与版本算法。
+        /// 相同默认设置的 Runtime 文档复制独立解析值；无法保留模板时仍解码新 DTO。
         /// 转换失败不发布数据库，也不返回新的已验证文档。单文档最多保留 2Mi UTF-16 代码单元。
         /// </summary>
         public void LoadFromJson(string json, string sourceName, RuntimeDocument document, out RuntimeDocument validatedDocument)
+            => LoadDocumentJson(json, sourceName, document, out validatedDocument, false);
+
+        private void LoadDocumentJson(string json, string sourceName, RuntimeDocument document, out RuntimeDocument validatedDocument, bool firstMerge)
         {
             validatedDocument = null;
-            var eligible = json != null && json.Length <= RuntimeContentRevisionCache.MaxSourceLength &&
-                JsonConvert.DefaultSettings == null;
-            TriggerPlanRecordStore<Record> store;
-            string revision;
-            TriggerPlanJsonFormat format;
-            if (eligible && document != null && document.Matches(json))
+            var timing = new DocumentLoadMeasurement();
+            try
             {
-                var dto = JsonConvert.DeserializeObject<TriggerPlanDatabaseDto>(json);
-                store = TriggerPlanJsonReader.Read(dto, CreateCue);
-                revision = document.ContentRevision;
-                format = document.Format;
-            }
-            else
-            {
-                store = TriggerPlanJsonReader.Read(json, sourceName, CreateCue, out var dto, out format);
-                revision = ComputeRevision(dto);
-            }
+                var eligible = json != null && json.Length <= RuntimeContentRevisionCache.MaxSourceLength &&
+                    JsonConvert.DefaultSettings == null;
+                TriggerPlanRecordStore<Record> store;
+                string revision;
+                TriggerPlanJsonFormat format;
+                RuntimeParsedTemplate template = null;
+                if (eligible && document != null && document.Matches(json))
+                {
+                    store = document.Read(CreateCue, timing, firstMerge);
+                    if (store == null)
+                    {
+                        TriggerPlanDatabaseDto dto;
+                        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                        try { dto = JsonConvert.DeserializeObject<TriggerPlanDatabaseDto>(json); }
+                        finally { timing.Decode = System.Diagnostics.Stopwatch.GetTimestamp() - started; }
+                        store = TriggerPlanJsonReader.Read(dto, CreateCue, timing);
+                    }
+                    revision = document.ContentRevision;
+                    format = document.Format;
+                }
+                else
+                {
+                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    TriggerPlanDatabaseDto dto;
+                    try { dto = TriggerPlanJsonReader.Parse(json, sourceName, out format); }
+                    finally { timing.Decode = System.Diagnostics.Stopwatch.GetTimestamp() - started; }
+                    if (eligible && format == TriggerPlanJsonFormat.Runtime)
+                    {
+                        started = System.Diagnostics.Stopwatch.GetTimestamp();
+                        try { template = RuntimeParsedTemplate.Capture(dto, RuntimeParsedTemplate.MaxBytes - json.Length * 2L); }
+                        finally { timing.Copy = System.Diagnostics.Stopwatch.GetTimestamp() - started; }
+                    }
+                    store = TriggerPlanJsonReader.Read(dto, CreateCue, timing);
+                    revision = ComputeRevision(dto);
+                }
 
-            Publish(store, revision);
-            if (eligible && format == TriggerPlanJsonFormat.Runtime && JsonConvert.DefaultSettings == null)
-                validatedDocument = document != null && document.Matches(json)
-                    ? document : new RuntimeDocument(json, revision);
+                if (firstMerge) store.NormalizeForFirstMerge();
+                Publish(store, firstMerge ? MergeRevision(EmptyRevision, revision, true) : revision);
+                if (eligible && format == TriggerPlanJsonFormat.Runtime && JsonConvert.DefaultSettings == null)
+                    validatedDocument = document != null && document.Matches(json)
+                        ? document : new RuntimeDocument(json, revision, template);
+            }
+            finally
+            {
+                LastDocumentLoadTiming = (timing.Decode, timing.Copy, timing.Expand, timing.Convert, timing.TemplateHit);
+            }
         }
 
         private void LoadFromJson(string json, string sourceName, RuntimeContentRevisionCache revisionCache)

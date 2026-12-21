@@ -3,6 +3,9 @@ using System.Collections.Generic;
 
 namespace AbilityKit.Ability.Config
 {
+    /// <summary>
+    /// 提供配置数据库的全量装载入口；预先构建表，成功后替换数据库中的表对象。
+    /// </summary>
     public partial class ConfigDatabase
     {
         /// <summary>
@@ -30,8 +33,12 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 按完整路径字节、完整路径文本、原始表路径文本的顺序尝试读取。
+        /// 按完整路径字节、完整路径文本、原始表路径文本的顺序查找并解析输入。
         /// </summary>
+        /// <remarks>
+        /// 当前候选解码失败也会继续尝试下一候选；没有可用数据时，严格模式保留旧表并返回失败，
+        /// 非严格模式为该表创建空表。提交成功后旧表引用不会随数据库更新。
+        /// </remarks>
         public ConfigReloadResult Reload(IConfigSource source, string basePath, bool strict)
         {
             if (source == null)
@@ -75,7 +82,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 从字典重新加载配置
+        /// 按完整路径、原始表路径查找非空文本；缺表或解析异常时返回失败，保留旧表。
         /// </summary>
         public ConfigReloadResult ReloadFromTexts(IReadOnlyDictionary<string, string> texts, string basePath = null)
         {
@@ -130,7 +137,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 从字节字典重新加载配置
+        /// 按完整路径优先查找字节键，仅在键缺失时回退到原始路径；空字节或解析失败不提交。
         /// </summary>
         public ConfigReloadResult ReloadFromBytes(IReadOnlyDictionary<string, byte[]> bytesByKey, string basePath = null)
         {
@@ -192,8 +199,9 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 从混合源（字节+文本）重新加载配置
+        /// 从字节和文本字典全量重载；有非空字节时优先解析字节，不在解析失败后回退到文本。
         /// </summary>
+        /// <remarks>缺少可用输入时严格模式失败，非严格模式创建空表；非严格模式不放宽解析错误。</remarks>
         public ConfigReloadResult ReloadFromMixed(
             IReadOnlyDictionary<string, byte[]> bytesByKey,
             IReadOnlyDictionary<string, string> textsByKey,
@@ -266,7 +274,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 从配置组重新加载配置
+        /// 全量加载各组声明的表；声明组找不到输入时按顺序查找后续组，始终由声明组反序列化。
         /// </summary>
         public ConfigReloadResult ReloadFromGroups(IReadOnlyList<IConfigGroup> groups)
         {

@@ -8,6 +8,7 @@ using AbilityKit.Ability.Explain.Editor;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -26,7 +27,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             var root = tree.Root;
             root.TechnicalDetailsLabel = "配置与关联细节";
-            var steps = new List<(string Label, string Text, int RuleId, JObject Action)>();
+            var steps = new List<(string Label, string Text, int RuleId, string ActionPath)>();
             var facts = new List<string>();
             if (!passive)
             {
@@ -62,7 +63,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             {
                 var matches = rules[step.RuleId].Take(2).ToArray();
                 var rule = matches.Length == 1 ? matches[0] : null;
-                var effects = rule?.Children.Where(child => ReferenceEquals(MobaExplainSelectionSection.For(child).PublishedAction, step.Action))
+                var effects = rule?.Children.Where(child => MobaExplainSelectionSection.For(child).PublishedActionPath == step.ActionPath)
                     .Take(2).ToArray();
                 tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = step.Label, Description = step.Text,
                     StepNodeId = effects?.Length == 1 ? effects[0].NodeId : rule?.NodeId });
@@ -95,23 +96,24 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 try
                 {
                     var trigger = _content.Find(Triggers, id);
-                    if (trigger == null || trigger["ExecutionRoot"] is JObject || trigger["Actions"] is not JArray actions) return;
-                    if (trigger["Predicate"] != null && (trigger["Predicate"] as JObject)?.Value<string>("Kind") != "none") return;
-                    foreach (var action in actions.OfType<JObject>())
+                    if (trigger == null || trigger["ExecutionRoot"] is JObject || trigger["Actions"] is not JArray ||
+                        !_content.TryGetTriggerPlan(id, out var record) || record.Plan.HasPredicate) return;
+                    foreach (var (action, actionPath) in MobaEffectiveTriggerActions.Enumerate(record, $"trigger[{id}]"))
                     {
-                        if (steps.Count >= StageLimit || action["Args"] is not JObject args || action["ActionId"]?.Type != JTokenType.Integer) continue;
-                        var actionId = action.Value<int>("ActionId");
+                        if (steps.Count >= StageLimit || action.Args == null ||
+                            action.ScheduleMode != AbilityKit.Triggering.Runtime.Config.EActionScheduleMode.Immediate) continue;
+                        var actionId = action.Id.Value;
                         if (IsAction(actionId, ShootProjectile))
                         {
-                            var projectile = _content.Find(Projectiles, ConstantId(args["projectile_id"]));
+                            var projectile = _content.Find(Projectiles, ReadObjectReferences(action).FirstOrDefault(reference => reference.Table == Projectiles).Id);
                             if (projectile == null) continue;
-                            Add("投出一个飞行物。", action);
+                            Add("投出一个飞行物。", actionPath);
                             Follow(projectile, "OnHitEffectId", "飞行物命中时", "如果飞行物命中，");
                             Follow(projectile, "OnExitTriggerIds", "飞行结束时", "飞行物结束时，");
                         }
                         else if (IsAction(actionId, SpawnArea))
                         {
-                            var area = _content.Find(Areas, ConstantId(args["area_id"]));
+                            var area = _content.Find(Areas, ReadObjectReferences(action).FirstOrDefault(reference => reference.Table == Areas).Id);
                             if (area == null) continue;
                             var delay = area.Value<int>("DelayMs");
                             var radius = area.Value<float>("Radius");
@@ -120,26 +122,35 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             var radiusSource = ReadSpawnAreaRadius(action);
                             var radiusNote = radiusSource == TemplateAreaRadius && radius > 0
                                 ? $"模板默认半径：{FormatRadius(radius)}" : radiusSource;
-                            Add($"布置一个{areaLabel}（{radiusNote}）。", action);
+                            Add($"布置一个{areaLabel}（{radiusNote}）。", actionPath);
                             var enter = area.Value<bool>("ConsumeOnFirstEnter") ? "第一个符合条件的单位进入时，" : "有符合条件的单位进入时，";
                             Follow(area, "OnEnterTriggerIds", "符合条件的单位进入时",
                                 (delay > 0 ? $"区域布置 {Seconds(delay)}后，" : "") + enter);
                             Follow(area, "OnDelayTriggerIds", "区域延时结束时",
                                 delay > 0 ? $"此区域布置 {Seconds(delay)}后，" : "此区域的延时结束时，");
                         }
-                        else if (IsAction(actionId, GiveDamage)) Add("对规则选中的目标造成伤害。", action);
+                        else if (IsAction(actionId, GiveDamage)) Add("对规则选中的目标造成伤害。", actionPath);
                         else if (IsAction(actionId, AddBuff))
                         {
-                            var status = _content.Find(Buffs, ConstantId(args["buff_id"] ?? args["buffid"] ?? args["id"]));
-                            if (status == null) continue;
-                            var duration = status.Value<int>("DurationMs");
-                            Add(duration > 0 ? $"给规则选中的目标附加状态（模板持续 {Seconds(duration)}）。" : "给规则选中的目标附加状态。", action);
+                            var references = ReadObjectReferences(action).Where(reference => reference.Table == Buffs).ToArray();
+                            if (references.Length == 0) continue;
+                            var statuses = references.Where(reference => reference.Id > 0)
+                                .Select(reference => _content.Find(Buffs, reference.Id)).Where(status => status != null).ToArray();
+                            if (statuses.Length != references.Length)
+                                Add("给规则选中的目标附加状态（部分或全部模板需查看规则）。", actionPath);
+                            else if (statuses.Length > 1)
+                                Add($"给规则选中的目标附加 {statuses.Length} 种状态（分别使用各自模板）。", actionPath);
+                            else
+                            {
+                                var duration = statuses[0].Value<int>("DurationMs");
+                                Add(duration > 0 ? $"给规则选中的目标附加状态（模板持续 {Seconds(duration)}）。" : "给规则选中的目标附加状态。", actionPath);
+                            }
                         }
                     }
                 }
                 finally { stack.Remove(id); }
 
-                void Add(string text, JObject action) => steps.Add((label, prefix + text, id, action));
+                void Add(string text, string actionPath) => steps.Add((label, prefix + text, id, actionPath));
                 void Follow(JObject owner, string field, string nextLabel, string lead)
                 {
                     var ids = owner[field] is JArray ? Ids(owner, field) : new[] { owner.Value<int>(field) };

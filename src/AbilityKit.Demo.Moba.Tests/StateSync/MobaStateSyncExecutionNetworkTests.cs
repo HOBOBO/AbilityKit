@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World;
 using AbilityKit.Core.Mathematics;
@@ -57,6 +59,14 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         }
         var decoded = LocalStateSyncBattleRosterCut.ReadNetwork(bytes, settings.Fingerprint, in stamp, rows);
         Assert.Equal(bytes, decoded.WriteExecutionNetwork(settings.Fingerprint));
+        if (recipe == 3 && anchor == 4)
+        {
+            var legacy = WithNonzeroExecutionPadding(payload);
+            Assert.Equal(bytes.Length, legacy.Length);
+            Assert.False(bytes.SequenceEqual(legacy));
+            var restored = LocalStateSyncBattleRosterCut.ReadNetwork(legacy, settings.Fingerprint, in stamp, rows);
+            Assert.Equal(bytes, restored.WriteExecutionNetwork(settings.Fingerprint));
+        }
         Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryExecutionCodec.Decode(bytes[..^1]));
         Assert.ThrowsAny<Exception>(() => MobaSkillRecoveryExecutionCodec.Decode([.. bytes, 0]));
 
@@ -75,6 +85,10 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         var materialized = new MobaAuthoritativeSnapshotState().Apply(in raw);
         var committed = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in raw, in materialized, in scope,
             source.Services.Resolve<MobaConfigDatabase>(), settings.Fingerprint, settings.Mask, FirstSlot, SecondSlot);
+        /* 正式 v5 信封不等于移动域齐备；内层 v3 执行截面不能成为移动预测基线。 */
+        Assert.Throws<InvalidOperationException>(() => LocalStateSyncBattleRosterCut.ReadCommittedNetwork(
+            in raw, in materialized, in scope, source.Services.Resolve<MobaConfigDatabase>(),
+            settings.Fingerprint, settings.Mask, FirstSlot, SecondSlot, requireMovement: true));
         var cut = committed.Cut;
         Assert.Equal(bytes, cut.Roster.WriteExecutionNetwork(settings.Fingerprint));
 
@@ -178,5 +192,36 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
                 (float)Math.Atan2(transform.Forward.X, transform.Forward.Z), actor.motion.State.Velocity.X, actor.motion.State.Velocity.Z,
                 hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value, 1, actor.skillLoadout.HeroId, id == ownerId ? 1 : 2);
         }).ToArray();
+    }
+
+    private static byte[] WithNonzeroExecutionPadding(MobaSkillRecoveryPayloadV3 payload)
+    {
+        var baseline = payload.Motion.Baseline;
+        MarkGap(baseline.Contexts, nameof(MobaSkillRecoveryContext.IsEnded), sizeof(bool), nameof(MobaSkillRecoveryContext.TriggerId));
+        MarkGap(baseline.Contexts, nameof(MobaSkillRecoveryContext.CombatFlags), sizeof(int));
+        MarkGap(baseline.Roles[0].Slots, nameof(MobaSkillRecoverySlot.Initialized), sizeof(bool));
+        MarkGap(payload.Retains, nameof(MobaSkillRecoveryRetain.Generation), sizeof(int), nameof(MobaSkillRecoveryRetain.RootContextId));
+        MarkGap(payload.Retains, nameof(MobaSkillRecoveryRetain.ChildKind), sizeof(int), nameof(MobaSkillRecoveryRetain.ChildId));
+        MarkGap(payload.Retains, nameof(MobaSkillRecoveryRetain.ConfigId), sizeof(int));
+        MarkGap(payload.Transactions, nameof(MobaSkillRecoveryTransaction.Generation), sizeof(int), nameof(MobaSkillRecoveryTransaction.RootContextId));
+        MarkGap(payload.Transactions, nameof(MobaSkillRecoveryTransaction.RefundBeforeCommit), sizeof(bool), nameof(MobaSkillRecoveryTransaction.CooldownMs));
+        MarkGap(payload.Receipts, nameof(MobaSkillRecoveryReceipt.Generation), sizeof(int), nameof(MobaSkillRecoveryReceipt.RootContextId));
+        MarkGap(payload.Receipts, nameof(MobaSkillRecoveryReceipt.ResourceType), sizeof(int), nameof(MobaSkillRecoveryReceipt.AmountRaw));
+        return MemoryPackSerializer.Serialize(payload);
+
+        static void MarkGap<T>(T[] entries, string previous, int width, string? next = null) where T : unmanaged
+        {
+            Assert.NotEmpty(entries);
+            var stride = Unsafe.SizeOf<T>();
+            var start = Marshal.OffsetOf<T>(previous).ToInt32() + width;
+            var end = next == null ? stride : Marshal.OffsetOf<T>(next).ToInt32();
+            var bytes = MemoryMarshal.AsBytes(entries.AsSpan());
+            for (var offset = 0; offset < bytes.Length; offset += stride)
+            {
+                var gap = bytes.Slice(offset + start, end - start);
+                Assert.All(gap.ToArray(), value => Assert.Equal((byte)0, value));
+                gap.Fill(0xA5);
+            }
+        }
     }
 }

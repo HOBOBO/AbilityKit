@@ -299,6 +299,8 @@ public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
             return Task.FromResult(CreateInputSubmitResult(false, frame, frame, BattleResultStatusCodes.RejectedNotInitialized, "Battle runtime is not initialized."));
         }
 
+        if (UsesScopedStateSyncInputs && !_inputBatchAdmission.IsCurrent(input))
+            return Task.FromResult(CreateInputSubmitResult(false, frame, frame, "RejectedInputSource", string.Empty));
         var validation = _runtimeSession.ValidateInput(input);
         if (!validation.Accepted)
         {
@@ -548,12 +550,17 @@ public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         {
             throw new InvalidOperationException("Fixed baseline snapshots are not supported by this battle.");
         }
+        if (UsesScopedStateSyncInputs && observerContext.PreparedRecipient is { } target && target.InputGeneration != Guid.Empty &&
+            _inputBatchAdmission.Bind(target, (IStateSyncInputGenerationRuntime)_runtimeSession!) &&
+            _consumedCommandSequences.Remove(target.PlayerId))
+            _consumedCommandSequenceVersion++;
         var added = _observerRegistry.Subscribe(observer);
         if (_observerContexts.TryGetValue(observer, out var previousContext) &&
             (previousContext.UsesFixedBaseline != observerContext.UsesFixedBaseline ||
                 previousContext.PreparedRecipient != observerContext.PreparedRecipient))
         {
             _snapshotDeliveries.Remove(observer);
+            if (previousContext.PreparedRecipient is { } former) _inputBatchAdmission.Unbind(former);
         }
         _observerContexts[observer] = observerContext;
         if (added)
@@ -638,7 +645,7 @@ public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         if (_observerContexts.Remove(observer, out var observerContext))
         {
             _reliableEvents?.UnregisterObserver(observerContext.ObserverKey);
-            if (observerContext.PreparedRecipient is { } source) _inputBatchAdmission.Remove(source.PlayerId);
+            if (observerContext.PreparedRecipient is { } source) _inputBatchAdmission.Unbind(source);
         }
 
         if (_observerRegistry.Unsubscribe(observer))
@@ -943,6 +950,9 @@ public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         }
     }
 
+    private bool UsesScopedStateSyncInputs => !_externalTickMode && _runtimeSession is IStateSyncInputGenerationRuntime &&
+        _syncProfile?.ResolveTemplate(_syncTemplateId)?.Mode == ServerBattleSyncMode.StateSync;
+
     private int SubmitRuntimeInputs(int frame, IReadOnlyList<BattleInputItem> inputs)
     {
         if (inputs == null || inputs.Count == 0 || _runtimeSession == null)
@@ -953,6 +963,8 @@ public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
         var startedAt = Stopwatch.GetTimestamp();
         try
         {
+            if (UsesScopedStateSyncInputs) inputs = _inputBatchAdmission.FilterScheduled(inputs);
+            if (inputs.Count == 0) return 0;
             var submitted = _runtimeSession.SubmitInputs(frame, inputs);
             if (submitted < inputs.Count)
             {

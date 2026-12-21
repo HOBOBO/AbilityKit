@@ -38,6 +38,7 @@ namespace AbilityKit.Game.Flow
 
         internal void Present(AuthoritativeStateRecoveryRuntime recovery)
         {
+            _session.UsageTrace?.Record("Present:Enter", _session.ClockTick);
             if (!ReferenceEquals(recovery.HostedBattleCast, _session) ||
                 recovery.CommittedTiming is not { } committed || committed.Generation != _session.Scope.Generation ||
                 _context.FrameSnapshots == null) return;

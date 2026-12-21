@@ -18,6 +18,16 @@ namespace AbilityKit.Triggering.Runtime.Plan
         }
 
         /// <summary>
+        /// 为静态诊断读取单一表达式指令，不求值条件，也不暴露可修改的指令数组。
+        /// </summary>
+        public bool TryGetSingleNode(out BoolExprNode node)
+        {
+            var nodes = _predicate.Nodes;
+            node = nodes != null && nodes.Length == 1 ? nodes[0] : default;
+            return nodes != null && nodes.Length == 1;
+        }
+
+        /// <summary>
         /// 使用本次事件参数求值，并保留表达式的确定性检查与异常传播。
         /// </summary>
         public bool Evaluate<TCtx>(object args, in ExecCtx<TCtx> ctx)

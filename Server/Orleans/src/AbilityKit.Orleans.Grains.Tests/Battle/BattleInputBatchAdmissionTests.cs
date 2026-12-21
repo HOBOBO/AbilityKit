@@ -1,6 +1,7 @@
 ﻿using AbilityKit.Ability.Host.Extensions.Server.BattleHost;
 using AbilityKit.Orleans.Contracts.Battle;
 using AbilityKit.Orleans.Grains.Battle;
+using AbilityKit.Orleans.Grains.Battle.Gameplay;
 using Xunit;
 
 namespace AbilityKit.Orleans.Grains.Tests.Battle;
@@ -8,6 +9,68 @@ namespace AbilityKit.Orleans.Grains.Tests.Battle;
 public sealed class BattleInputBatchAdmissionTests
 {
     private readonly Guid _connection = Guid.NewGuid(), _generation = Guid.NewGuid();
+    private sealed class GenerationRuntime : IStateSyncInputGenerationRuntime
+    {
+        public List<uint> Started { get; } = new();
+        public void BeginInputGeneration(uint playerId, Guid connectionGeneration, Guid inputGeneration) => Started.Add(playerId);
+    }
+
+    [Fact]
+    public void Rotation_limit_preserves_current_generation_and_does_not_affect_other_players()
+    {
+        var options = new BattleInputSecurityOptions { MaxRetiredInputGenerationsPerPlayer = 1 }.Snapshot();
+        var admission = new BattleInputBatchAdmission(new(options), options);
+        var runtime = new GenerationRuntime();
+        var first = new StateSyncPreparedRecipient("binding", _connection, Guid.NewGuid(), Guid.NewGuid(), 1);
+        var current = first with { InputGeneration = _generation, SubscriptionGeneration = Guid.NewGuid() };
+        Assert.True(admission.Bind(first, runtime));
+        Assert.True(admission.Bind(current, runtime));
+        Assert.Throws<InvalidOperationException>(() => admission.Bind(current with { InputGeneration = Guid.NewGuid() }, runtime));
+        Assert.False(admission.Bind(current with { SubscriptionGeneration = Guid.NewGuid() }, runtime));
+        Assert.True(admission.IsCurrent(Inputs()[0]));
+        Assert.True(admission.Bind(first with { PlayerId = 2 }, runtime));
+        Assert.Equal(new uint[] { 1, 1, 2 }, runtime.Started);
+    }
+
+    [Fact]
+    public void Refresh_preserves_deduplication_and_reconnect_retires_only_the_previous_source()
+    {
+        var options = new BattleInputSecurityOptions();
+        var guard = new BattleInputAdmissionGuard(options);
+        var admission = new BattleInputBatchAdmission(guard, options);
+        var runtime = new GenerationRuntime();
+        var first = new StateSyncPreparedRecipient("binding", _connection, Guid.NewGuid(), _generation, 1);
+        var old = Inputs()[0];
+        Assert.False(admission.IsCurrent(old));
+        Assert.True(admission.Bind(first, runtime));
+        Assert.True(guard.Check(1, 1, 0).Accepted);
+        guard.RecordAccepted(1, 1);
+        var refresh = first with { SubscriptionGeneration = Guid.NewGuid() };
+        Assert.False(admission.Bind(refresh, runtime));
+        admission.Unbind(first);
+        Assert.True(admission.IsCurrent(old));
+        Assert.False(admission.Submit(1, 1, 1, 1, Inputs(), 0, () => throw new InvalidOperationException(),
+            (_, _) => throw new InvalidOperationException()).Accepted);
+        admission.Unbind(refresh);
+        Assert.False(admission.IsCurrent(old));
+        Assert.False(admission.Bind(refresh, runtime));
+        Assert.Equal(BattleInputGuardStatus.RejectedDuplicate, guard.Check(1, 1, 0).Status);
+        var reconnect = refresh with { ConnectionGeneration = Guid.NewGuid(), SubscriptionGeneration = Guid.NewGuid() };
+        Assert.Throws<InvalidOperationException>(() => admission.Bind(reconnect, runtime));
+        reconnect = reconnect with { InputGeneration = Guid.NewGuid() };
+        Assert.True(admission.Bind(reconnect, runtime));
+        Assert.True(guard.Check(1, 1, 0).Accepted);
+        var current = Inputs()[0];
+        current.SourceConnectionGeneration = reconnect.ConnectionGeneration;
+        current.InputGeneration = reconnect.InputGeneration;
+        var other = new BattleInputItem { PlayerId = 2 };
+        Assert.Equal(new[] { other, current }, admission.FilterScheduled([old, other, current]));
+        Assert.False(admission.IsCurrent(new BattleInputItem { PlayerId = 1 }));
+        Assert.Throws<InvalidOperationException>(() => admission.Bind(first, runtime));
+        Assert.True(admission.IsCurrent(current));
+        Assert.Equal(new uint[] { 1, 1 }, runtime.Started);
+    }
+
     private BattleInputItem[] Inputs(ulong start = 1) => Enumerable.Range(0, 2).Select(index => new BattleInputItem {
         PlayerId = 1, CommandSequence = start + (ulong)index, SourceConnectionGeneration = _connection,
         InputGeneration = _generation, OpCode = 3003, Payload = [(byte)index]

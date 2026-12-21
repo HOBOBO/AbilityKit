@@ -100,6 +100,9 @@ namespace AbilityKit.Demo.Moba.Services
         public int ReasonParam { get; }
         public float RequestedValue { get; }
         public float AppliedValue { get; }
+        public double OverhealValue => Kind == MobaHealthChangeKind.Heal
+            ? System.Math.Max(0d, RequestedValue - AppliedValue)
+            : 0d;
         public float OldHp { get; }
         public float TargetHp { get; }
         public float TargetMaxHp { get; }

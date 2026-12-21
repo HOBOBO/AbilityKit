@@ -963,7 +963,7 @@ public sealed class MobaTagResultTests
         Assert.True(resumed.ElapsedMs > blocked.ElapsedMs);
     }
 
-    private sealed class TaggedContinuous : MobaContinuousRuntimeBase,
+    internal sealed class TaggedContinuous : MobaContinuousRuntimeBase,
         IMobaTickableContinuous, IMobaContinuousExecutionBlockedHandler
     {
         private readonly TaggedConfig _config;

@@ -29,6 +29,34 @@ public sealed class NetworkTransportContractTests
     private const uint OpDeltaSnapshotPushed = 5212u;
     private const uint OpReliableEventsPushed = 5203u;
 
+    [Fact]
+    public async Task RecoveryTiming_MatchesRequestsInReverseOrderAndIsolatesObserverFailure()
+    {
+        var conn = new FakeBattleConnection();
+        using var transport = NewTransport(conn, _ => { });
+        var ready = new List<int>();
+        var first = transport.SendBattleRecoveryRequestAsync(4101, [1], WaitLimit, timestamp =>
+        {
+            if (timestamp > 0) ready.Add(1);
+            throw new InvalidOperationException("diagnostic only");
+        });
+        var second = transport.SendBattleRecoveryRequestAsync(4101, [2], WaitLimit, timestamp =>
+        {
+            if (timestamp > 0) ready.Add(2);
+        });
+        var original = transport.SendBattleRecoveryRequestAsync(4101, [3], WaitLimit);
+        Assert.Equal(3, conn.Sent.Count);
+        conn.CompleteResponse(4101, conn.Sent[2].Seq, [33]);
+        Assert.Equal(new byte[] { 33 }, await original.WaitAsync(TestDeadline));
+        Assert.Empty(ready);
+        conn.CompleteResponse(4101, conn.Sent[1].Seq, [22]);
+        Assert.Equal(new byte[] { 22 }, await second.WaitAsync(TestDeadline));
+        Assert.Equal(new[] { 2 }, ready);
+        conn.CompleteResponse(4101, conn.Sent[0].Seq, [11]);
+        Assert.Equal(new byte[] { 11 }, await first.WaitAsync(TestDeadline));
+        Assert.Equal(new[] { 2, 1 }, ready);
+    }
+
     // ---------- input uplink: fire-and-forget ----------
 
     [Fact]
@@ -82,6 +110,146 @@ public sealed class NetworkTransportContractTests
         Assert.Collection(conn.Sent,
             sent => Assert.Equal(OpSubscribe, sent.OpCode),
             sent => Assert.Equal(OpSubmitInput, sent.OpCode));
+    }
+
+    [Fact]
+    public async Task ScopedGap_ChangesProducerOnceAndWaitsForSubscriptionWithoutReconnect()
+    {
+        var initial = Guid.NewGuid();
+        var connection = new FakeBattleConnection();
+        using var transport = NewTransport(connection, options => options.StateSyncInputGeneration = initial);
+        var settings = transport.Options;
+        ConfigureSubscriptionAndSubmit(settings);
+        settings.GetReliableEventEpoch = () => "epoch";
+        settings.GetReliableEventLastAcknowledgedSequence = () => 37;
+        settings.SerializePostAuthenticationWithReliableEventCursor = (epoch, sequence) =>
+        {
+            Assert.Equal("epoch", epoch);
+            Assert.Equal(37L, sequence);
+            return new ArraySegment<byte>(settings.StateSyncInputGeneration.ToByteArray());
+        };
+        Assert.Equal(1ul, settings.NextStateSyncInputSequence(initial));
+        var recovery = transport.RecoverScopedStateSyncInputAsync(initial, WaitLimit);
+        var subscription = Assert.Single(connection.Sent);
+        Assert.Equal(OpSubscribe, subscription.OpCode);
+        var producer = new Guid(subscription.Payload.ToArray());
+        Assert.NotEqual(initial, producer);
+        Assert.False(transport.IsAuthenticated);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.RecoverScopedStateSyncInputAsync(initial, WaitLimit));
+        Assert.Single(connection.Sent);
+        connection.CompleteResponse(OpSubscribe, subscription.Seq, [7]);
+        Assert.Equal(producer, await recovery.WaitAsync(TestDeadline));
+        Assert.True(transport.IsAuthenticated);
+        Assert.Throws<InvalidOperationException>(() => settings.NextStateSyncInputSequence(initial));
+        Assert.Equal(1ul, settings.NextStateSyncInputSequence(producer));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.RecoverScopedStateSyncInputAsync(initial, WaitLimit));
+        Assert.Single(connection.Sent);
+    }
+
+    [Fact]
+    public async Task ScopedGap_FailedSubscriptionDoesNotReopenInputOrRestoreRetiredGeneration()
+    {
+        var initial = Guid.NewGuid();
+        var connection = new FakeBattleConnection();
+        using var transport = NewTransport(connection, options => options.StateSyncInputGeneration = initial);
+        var settings = transport.Options;
+        settings.OpPostAuthentication = OpSubscribe;
+        settings.SerializePostAuthenticationWithReliableEventCursor = (_, _) => new ArraySegment<byte>([1]);
+        settings.ValidatePostAuthenticationResponse = _ => throw new InvalidOperationException("rejected");
+        var recovery = transport.RecoverScopedStateSyncInputAsync(initial, WaitLimit);
+        connection.CompleteResponse(OpSubscribe, Assert.Single(connection.Sent).Seq, [0]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => recovery.WaitAsync(TestDeadline));
+        Assert.False(transport.IsAuthenticated);
+        Assert.NotEqual(initial, settings.StateSyncInputGeneration);
+        Assert.Throws<InvalidOperationException>(() => settings.NextStateSyncInputSequence(initial));
+    }
+
+    [Fact]
+    public async Task ScopedReconnect_SubscribesWithFreshProducerBeforeOpeningInput()
+    {
+        var initial = Guid.NewGuid();
+        var connection = new FakeBattleConnection();
+        using var transport = NewTransport(connection, options =>
+        {
+            ConfigureSubscriptionAndSubmit(options);
+            options.StateSyncInputGeneration = initial;
+            options.SerializePostAuthentication = () => new ArraySegment<byte>(options.StateSyncInputGeneration.ToByteArray());
+        });
+        var first = Assert.Single(connection.Sent);
+        Assert.Equal(initial, new Guid(first.Payload.ToArray()));
+        transport.Disconnect();
+        transport.Connect();
+        var next = connection.Sent[1];
+        Assert.Equal(OpSubscribe, next.OpCode);
+        var current = new Guid(next.Payload.ToArray());
+        Assert.NotEqual(initial, current);
+        Assert.Equal(transport.Options.StateSyncInputGeneration, current);
+        connection.CompleteResponse(OpSubscribe, first.Seq, [7]);
+        Assert.False(transport.IsAuthenticated);
+        connection.AutoRespondOpCode = OpSubmitInput;
+        connection.AutoResponses.Enqueue([0]);
+        var pending = transport.SendInputAsync(NewInput(1), WaitLimit);
+        Assert.False(pending.IsCompleted);
+        connection.CompleteResponse(OpSubscribe, next.Seq, [7]);
+        Assert.True((await pending.WaitAsync(TestDeadline)).Accepted);
+        Assert.Equal(3, connection.Sent.Count);
+    }
+
+    [Fact]
+    public async Task ReconnectRequiresFreshNegotiationBeforeSubscriptionAndInput()
+    {
+        const uint renew = 5110;
+        const uint negotiate = 5111;
+        var conn = new FakeBattleConnection { AutoRespondOpCode = renew };
+        conn.AutoResponses.Enqueue([0]);
+        conn.AutoResponses.Enqueue([0]);
+        var requests = System.Threading.Channels.Channel.CreateUnbounded<FakeBattleConnection.SentFrame>();
+        conn.OnSend = frame => requests.Writer.TryWrite(frame);
+        async Task<FakeBattleConnection.SentFrame> Next(uint expected)
+        {
+            var frame = await requests.Reader.ReadAsync().AsTask().WaitAsync(TestDeadline);
+            Assert.Equal(expected, frame.OpCode);
+            return frame;
+        }
+
+        using var transport = NewTransport(conn, options =>
+        {
+            ConfigureSubscriptionAndSubmit(options);
+            options.SessionToken = "local";
+            options.OpRenewSession = renew;
+            options.SerializeRenewSession = _ => new ArraySegment<byte>([0]);
+            options.OpNegotiateProtocol = negotiate;
+            options.SerializeProtocolAdvertisement = () => new ArraySegment<byte>([3]);
+            options.ValidateProtocolAdvertisement = payload =>
+            {
+                if (payload[0] != 4) throw new InvalidOperationException("missing capability");
+            };
+        });
+        await Next(renew);
+        var first = await Next(negotiate);
+        var pending = transport.SendInputAsync(NewInput(1), WaitLimit);
+        Assert.False(transport.IsAuthenticated);
+        Assert.False(pending.IsCompleted);
+        conn.CompleteResponse(negotiate, first.Seq, [4]);
+        var subscription = await Next(OpSubscribe);
+        Assert.False(transport.IsAuthenticated);
+        conn.CompleteResponse(OpSubscribe, subscription.Seq, [7]);
+        var input = await Next(OpSubmitInput);
+        conn.CompleteResponse(OpSubmitInput, input.Seq, [0]);
+        Assert.True((await pending.WaitAsync(TestDeadline)).Accepted);
+        transport.Disconnect();
+        transport.Connect();
+        await Next(renew);
+        var second = await Next(negotiate);
+        Assert.False(transport.IsAuthenticated);
+        var blocked = transport.SendInputAsync(NewInput(2), WaitLimit);
+        conn.CompleteResponse(negotiate, second.Seq, [0]);
+        var failure = await blocked.WaitAsync(TestDeadline);
+        Assert.False(failure.Accepted);
+        Assert.Equal("TransportError", failure.Status);
+        Assert.Equal("missing capability", failure.Message);
+        Assert.False(transport.IsAuthenticated);
+        Assert.False(requests.Reader.TryRead(out _));
     }
 
     [Fact]
@@ -420,6 +588,7 @@ public sealed class NetworkTransportContractTests
         public event Action<string, string>? Kicked;
 
         public List<SentFrame> Sent { get; } = new();
+        public Action<SentFrame>? OnSend { get; set; }
 
         public uint AutoRespondOpCode { get; set; }
 
@@ -443,6 +612,7 @@ public sealed class NetworkTransportContractTests
         public void Send(uint opCode, ArraySegment<byte> payload, ushort flags = 0, uint seq = 0)
         {
             Sent.Add(new SentFrame(opCode, flags, seq, payload));
+            OnSend?.Invoke(Sent[^1]);
             if (opCode == AutoRespondOpCode && AutoResponses.TryDequeue(out var body))
             {
                 CompleteResponse(opCode, seq, body);

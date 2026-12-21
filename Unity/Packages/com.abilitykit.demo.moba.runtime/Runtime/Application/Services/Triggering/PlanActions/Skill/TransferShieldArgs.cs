@@ -3,6 +3,10 @@ using AbilityKit.Demo.Moba.Components;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    /// <summary>
+    /// 转移护盾实例所需的来源、策略、比例和目标请求。
+    /// </summary>
+    [GenerateMobaPlanActionSchema(Systems.TriggeringConstants.Actions.TransferShield, FactoryMethod = "CreateArgs")]
     public readonly struct TransferShieldArgs
     {
         public readonly int InstanceId;

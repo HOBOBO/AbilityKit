@@ -82,6 +82,25 @@ namespace AbilityKit.Ability.Editor.Tests
                 DisplayName = "测试事件",
                 Category = "测试"
             });
+            context.RegisterSubscriptionEvent(new TriggerEventDefinitionData
+            {
+                Id = "test.bound.",
+                MatchMode = TriggerEventMatchMode.Prefix,
+                PayloadType = typeof(int).FullName,
+                PayloadFields = new List<TriggerPayloadFieldData>
+                {
+                    new TriggerPayloadFieldData { Path = "bound", Type = TriggerValueType.Integer }
+                }
+            }, typeof(int));
+            context.RegisterSubscriptionEvent(new TriggerEventDefinitionData
+            {
+                Id = "test.bound.exact",
+                PayloadType = typeof(string).FullName,
+                PayloadFields = new List<TriggerPayloadFieldData>
+                {
+                    new TriggerPayloadFieldData { Path = "text", Type = TriggerValueType.String }
+                }
+            }, typeof(string));
             context.RegisterReferenceProvider(new TestReferenceProvider());
         }
 
@@ -186,42 +205,105 @@ namespace AbilityKit.Ability.Editor.Tests
         }
 
         [Test]
-        public void MobaEventCatalog_ExposesFieldsOwnedByEachPipelineStage()
+        public void MobaEventOverrides_PreserveStageDescriptionsWithoutDirectPayloads()
         {
-            var events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents());
+            var events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEventOverrides());
 
-            Assert.That(events.TryResolve("damage.calc.begin", out var calculation), Is.True);
-            Assert.That(calculation.PayloadType, Is.EqualTo("AttackCalcInfo"));
-            Assert.That(HasPayloadField(calculation, "raw_damage"), Is.True);
-            Assert.That(HasPayloadField(calculation, "hp_damage"), Is.True);
-            Assert.That(HasPayloadField(calculation, "damage_value"), Is.False);
+            foreach (var eventName in new[] { "damage.calc.begin", "damage.apply.after", "heal.apply.before", "heal.apply.after",
+                         "projectile.hit", "projectile.spawn", "projectile.tick", "projectile.exit", "skill.cast.start", "buff.apply", "presentation.play" })
+            {
+                Assert.That(events.TryResolve(eventName, out var definition), Is.True);
+                Assert.That(definition.PayloadType, Is.Empty);
+                Assert.That(definition.PayloadFields, Is.Empty);
+                Assert.That(definition.DisplayName, Is.Not.Empty);
+            }
+            Assert.That(events.TryResolve("projectile.unknown", out _), Is.False);
+        }
 
-            Assert.That(events.TryResolve("damage.apply.after", out var damageResult), Is.True);
-            Assert.That(damageResult.PayloadType, Is.EqualTo("DamageResult"));
-            Assert.That(HasPayloadField(damageResult, "damage_value"), Is.True);
-            Assert.That(HasPayloadField(damageResult, "raw_damage"), Is.False);
+        [Test]
+        public void ProjectCatalog_SubscriptionPayloadsRejectConflictingOverrides()
+        {
+            var project = ScriptableObject.CreateInstance<TriggerAuthoringProjectAsset>();
+            var asset = ScriptableObject.CreateInstance<TriggerEventCatalogAsset>();
+            try
+            {
+                var exact = new TriggerEventDefinitionData
+                {
+                    Id = "test.bound.exact",
+                    PayloadType = typeof(int).Name,
+                    DisplayName = "自定义名称",
+                    AllowExternal = true,
+                    PayloadFields = new List<TriggerPayloadFieldData>
+                    {
+                        new TriggerPayloadFieldData { Path = "direct_only", Type = TriggerValueType.Integer }
+                    }
+                };
+                var narrower = new TriggerEventDefinitionData
+                {
+                    Id = "test.bound.narrow.",
+                    MatchMode = TriggerEventMatchMode.Prefix,
+                    PayloadType = typeof(string).FullName
+                };
+                var matching = new TriggerEventDefinitionData
+                {
+                    Id = "test.bound.custom",
+                    PayloadType = typeof(int).Name,
+                    PayloadFields = new List<TriggerPayloadFieldData>
+                    {
+                        new TriggerPayloadFieldData { Path = "custom", Type = TriggerValueType.Integer }
+                    }
+                };
+                var exactUnderPrefix = new TriggerEventDefinitionData
+                {
+                    Id = "test.bound.custom_conflict",
+                    PayloadType = typeof(string).FullName
+                };
+                var metadataOnly = new TriggerEventDefinitionData
+                {
+                    Id = "test.bound.metadata",
+                    DisplayName = "作者名称",
+                    Description = "作者说明"
+                };
+                var unbound = new TriggerEventDefinitionData { Id = "test.event", PayloadType = "CustomPayload" };
+                asset.Events.AddRange(new[] { exact, narrower, matching, exactUnderPrefix, metadataOnly, unbound });
+                project.SetCatalogs(asset, null);
+                project.SetExtensionIds(new[] { TriggerAuthoringTestExtension.ExtensionId });
 
-            Assert.That(events.TryResolve("heal.apply.before", out var healRequest), Is.True);
-            Assert.That(healRequest.PayloadType, Is.EqualTo("MobaHealRequest"));
-            Assert.That(HasPayloadField(healRequest, "requested_value"), Is.True);
-            Assert.That(HasPayloadField(healRequest, "applied_value"), Is.False);
+                var catalog = TriggerEventDescriptorCatalog.FromProject(project);
+                Assert.That(catalog.TryResolve(exact.Id, out var resolved), Is.True);
+                Assert.That(resolved.PayloadType, Is.EqualTo(typeof(string).FullName));
+                Assert.That(HasPayloadField(resolved, "text"), Is.True);
+                Assert.That(HasPayloadField(resolved, "direct_only"), Is.False);
+                Assert.That(resolved.DisplayName, Is.EqualTo(exact.DisplayName));
+                Assert.That(resolved.AllowExternal, Is.True);
+                Assert.That(exact.PayloadType, Is.EqualTo(typeof(int).Name));
+                Assert.That(HasPayloadField(exact, "direct_only"), Is.True);
 
-            Assert.That(events.TryResolve("heal.apply.after", out var healResult), Is.True);
-            Assert.That(healResult.PayloadType, Is.EqualTo("MobaHealthChangeResult"));
-            Assert.That(HasPayloadField(healResult, "applied_value"), Is.True);
-            Assert.That(HasPayloadField(healResult, "overheal_value"), Is.True);
+                Assert.That(catalog.TryResolve(narrower.Id + "child", out resolved), Is.True);
+                Assert.That(resolved.PayloadType, Is.EqualTo(typeof(int).FullName));
+                Assert.That(HasPayloadField(resolved, "bound"), Is.True);
+                Assert.That(catalog.TryResolve(matching.Id, out resolved), Is.True);
+                Assert.That(resolved, Is.SameAs(matching));
+                Assert.That(catalog.TryResolve(exactUnderPrefix.Id, out resolved), Is.True);
+                Assert.That(resolved.PayloadType, Is.EqualTo(typeof(int).FullName));
+                Assert.That(HasPayloadField(resolved, "bound"), Is.True);
+                Assert.That(catalog.TryResolve(metadataOnly.Id, out resolved), Is.True);
+                Assert.That(resolved.PayloadType, Is.EqualTo(typeof(int).FullName));
+                Assert.That(HasPayloadField(resolved, "bound"), Is.True);
+                Assert.That(resolved.Description, Is.EqualTo(metadataOnly.Description));
+                Assert.That(metadataOnly.PayloadFields, Is.Empty);
+                Assert.That(catalog.TryResolve(unbound.Id, out resolved), Is.True);
+                Assert.That(resolved, Is.SameAs(unbound));
 
-            Assert.That(events.TryResolve("projectile.hit", out var projectileHit), Is.True);
-            Assert.That(projectileHit.PayloadType, Is.EqualTo("ProjectileHitArgs"));
-            Assert.That(HasPayloadField(projectileHit, "projectile_distance_travelled"), Is.True);
-            Assert.That(HasPayloadField(projectileHit, "projectile_elapsed_seconds"), Is.True);
-            Assert.That(HasPayloadField(projectileHit, "projectile_elapsed_frames"), Is.True);
-            Assert.That(HasPayloadField(projectileHit, "projectile_spawn_frame"), Is.True);
-            Assert.That(HasPayloadField(projectileHit, "projectile_spawn_position_x"), Is.True);
-
-            Assert.That(events.TryResolve("projectile.tick", out var projectileTick), Is.True);
-            Assert.That(projectileTick.PayloadType, Is.EqualTo("ProjectileEventArgs"));
-            Assert.That(HasPayloadField(projectileTick, "projectile_distance_travelled"), Is.False);
+                project.SetExtensionIds(null);
+                Assert.That(TriggerEventDescriptorCatalog.FromProject(project).TryResolve(exact.Id, out resolved), Is.True);
+                Assert.That(resolved, Is.SameAs(exact));
+            }
+            finally
+            {
+                Object.DestroyImmediate(project);
+                Object.DestroyImmediate(asset);
+            }
         }
 
         [Test]

@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.Combat.Magnitude;
@@ -10,6 +8,8 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("source_buff", AuthoringDisplayName = "Source-owned target Buff refresh / claim", AuthoringCategory = "Action/Buff",
+        AuthoringDisplayAfter = "magnitude_result", AuthoringDisplayFields = new[] { "magnitude", "target" })]
     public readonly struct SourceBuffArgs
     {
         public readonly int BuffId;
@@ -18,24 +18,19 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly MobaEffectMagnitudeSpec Magnitude;
         public readonly BlackboardWriteTarget MagnitudeResult;
         public readonly BlackboardWriteTarget Result, EligibleResult;
-        public SourceBuffArgs(int buff, bool claim, BlackboardWriteTarget result, BlackboardWriteTarget eligible, MobaActionTargetRequest target, MobaEffectMagnitudeSpec magnitude, BlackboardWriteTarget magnitudeResult)
+        public SourceBuffArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "buff_id", RequirePresenceOnly = true, DisplayName = "source Buff",
+                AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.BuffSemanticId)] int buff,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0, false, "claim")] bool claim,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "result")] BlackboardWriteTarget result,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "eligible_result")] BlackboardWriteTarget eligible,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target", UseTargetParseContext = false)] MobaActionTargetRequest target,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Magnitude, 0, false, "magnitude", MagnitudeUseZeroFallback = true)] MobaEffectMagnitudeSpec magnitude,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardNumberOutput, 0, false, "magnitude_result")] BlackboardWriteTarget magnitudeResult)
         { BuffId = buff; Claim = claim; Result = result; EligibleResult = eligible; TargetRequest = target; Magnitude = magnitude; MagnitudeResult = magnitudeResult; }
     }
 
-    public sealed class SourceBuffSchema : MobaPlanActionSchemaBase<SourceBuffArgs>
-    {
-        public static readonly SourceBuffSchema Instance = new SourceBuffSchema();
-        protected override string ActionName => AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.SourceBuff;
-        public override SourceBuffArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx)
-        {
-            TryReadBlackboardTarget(args, out var result, "result");
-            TryReadBlackboardTarget(args, out var eligible, "eligible_result");
-            TryReadBlackboardTarget(args, out var magnitudeResult, "magnitude_result");
-            return new SourceBuffArgs(ReadInt(args, ctx, 0, "buff_id"), ReadBool(args, ctx, false, "claim"), result, eligible, MobaActionTargetSchemaReader.Read(args, ctx, default), MobaEffectMagnitudeSchemaReader.Read(args, in ctx, 0f), magnitudeResult);
-        }
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error) =>
-            RequireAny(args, "source Buff", out error, "buff_id");
-    }
+    public sealed partial class SourceBuffSchema { }
 
     /// <summary>Refresh or atomically claim a target Buff owned by the current caster.</summary>
     [PlanActionModule(order: MobaPlanActionModuleOrders.SourceBuff)]

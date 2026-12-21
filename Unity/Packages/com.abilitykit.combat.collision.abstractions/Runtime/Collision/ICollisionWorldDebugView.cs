@@ -8,10 +8,22 @@ namespace AbilityKit.Combat.Collision
     /// </summary>
     public readonly struct CollisionWorldDebugShape
     {
+        /// <summary>
+        /// 世界内的碰撞体句柄，可用于把诊断形状与运行时条目关联起来。
+        /// </summary>
         public Core.Mathematics.ColliderId Id { get; }
+        /// <summary>
+        /// 已转换到世界空间的形状，不需要绘制端再次施加变换。
+        /// </summary>
         public Core.Mathematics.ColliderShape WorldShape { get; }
+        /// <summary>
+        /// 碰撞体登记的层，可用于诊断显示分类。
+        /// </summary>
         public int LayerId { get; }
 
+        /// <summary>
+        /// 保存调用方已取得的碰撞体句柄、世界形状和层。
+        /// </summary>
         public CollisionWorldDebugShape(Core.Mathematics.ColliderId id, in Core.Mathematics.ColliderShape worldShape, int layerId)
         {
             Id = id;
@@ -25,6 +37,9 @@ namespace AbilityKit.Combat.Collision
     /// </summary>
     public interface ICollisionWorldDebugView
     {
+        /// <summary>
+        /// 将当前可查看的世界形状追加到非空列表，返回本次追加数。
+        /// </summary>
         int CopyWorldShapes(System.Collections.Generic.List<CollisionWorldDebugShape> results);
     }
 

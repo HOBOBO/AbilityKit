@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using Newtonsoft.Json;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
 {
@@ -33,6 +34,26 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
         /// 最近一次装配命中文档的数量。
         /// </summary>
         public int Hits { get; private set; }
+
+        /// <summary>
+        /// 最近一次装配的解析值模板命中及单文件阶段计时；不包含目录聚合或世界其他服务。
+        /// </summary>
+        internal (int Hits, long Decode, long Copy, long Expand, long Convert) LastParsedLoad { get; private set; }
+
+        /// <summary>
+        /// 候选路径读取来源、冻结文本与核对版本的耗时；回退普通加载时不计。
+        /// </summary>
+        internal long LastSourceTicks { get; private set; }
+
+        /// <summary>
+        /// 候选数据库装配总耗时，包含单文件解析、转换及目录合并，不能与子阶段相加。
+        /// </summary>
+        internal long LastAssemblyTicks { get; private set; }
+
+        /// <summary>
+        /// 当前保留版本的文本、来源身份及解析值模板逻辑载荷；不是托管堆实际占用测量。
+        /// </summary>
+        internal long RetainedPayloadBytes { get; private set; }
         /// <summary>
         /// 是否持有已核验文档版本。
         /// </summary>
@@ -46,11 +67,14 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
             TriggerPlanJsonDatabase.ICueFactory cues)
         {
             Hits = 0;
+            LastParsedLoad = default;
+            LastSourceTicks = LastAssemblyTicks = 0;
             if (_disposed || _loading) return MobaTriggerPlanLoader.Load(source, profile, cues);
             _loading = true;
             try
             {
                 if (JsonConvert.DefaultSettings != null) { Clear(); return MobaTriggerPlanLoader.Load(source, profile, cues); }
+                var sourceStarted = Stopwatch.GetTimestamp();
                 var identity = new List<string>();
                 var frozen = new VerifiedSource();
                 long bytes = 0;
@@ -87,20 +111,36 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                 var retainedIdentity = same ? _identity : identity.ToArray();
                 Clear();
                 if (!eligible) return MobaTriggerPlanLoader.Load(source, profile, cues);
+                LastSourceTicks = Stopwatch.GetTimestamp() - sourceStarted;
                 var next = new Dictionary<string, TriggerPlanJsonDatabase.RuntimeDocument>();
                 var ordinal = 0;
-                var database = MobaTriggerPlanLoader.LoadCandidate(frozen, profile, cues, (db, path) =>
+                var parsedHits = 0;
+                long decode = 0, copy = 0, expand = 0, convert = 0;
+                var assemblyStarted = Stopwatch.GetTimestamp();
+                var database = MobaTriggerPlanLoader.LoadCandidate(frozen, profile, cues, (db, path, firstMerge) =>
                 {
                     var key = (ordinal++).ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + path;
                     previous.TryGetValue(key, out var document);
-                    db.Load(frozen, path, document, out var validated);
+                    TriggerPlanJsonDatabase.RuntimeDocument validated;
+                    if (firstMerge) db.LoadFirstMergedDocument(frozen, path, document, out validated);
+                    else db.Load(frozen, path, document, out validated);
+                    if (db.LastDocumentLoadTiming is { } measured)
+                    {
+                        if (measured.TemplateHit) parsedHits++;
+                        decode += measured.Decode; copy += measured.Copy;
+                        expand += measured.Expand; convert += measured.Convert;
+                    }
                     if (validated != null) next.Add(key, validated);
                     if (document != null && ReferenceEquals(document, validated)) Hits++;
                 });
-                if (JsonConvert.DefaultSettings == null)
+                LastAssemblyTicks = Stopwatch.GetTimestamp() - assemblyStarted;
+                LastParsedLoad = (parsedHits, decode, copy, expand, convert);
+                foreach (var retained in next.Values) bytes += retained.ParsedValueBytes;
+                if (JsonConvert.DefaultSettings == null && !_disposed && bytes <= _payloadLimit)
                 {
                     _identity = retainedIdentity;
                     _documents = next;
+                    RetainedPayloadBytes = bytes;
                 }
                 return database;
             }
@@ -111,6 +151,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
         private void Clear()
         {
             _identity = null;
+            RetainedPayloadBytes = 0;
             _documents = new Dictionary<string, TriggerPlanJsonDatabase.RuntimeDocument>();
         }
 

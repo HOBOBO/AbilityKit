@@ -185,7 +185,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 {
                     var path = issue.Path.StartsWith("flow.", StringComparison.Ordinal) ? issue.Path.Substring("flow.".Length) : issue.Path;
                     var stage = MobaSkillFlowComparison.FindDiagnosticStage(stages, path);
-                    var triggerId = MobaSkillFlowComparison.FindDiagnosticTrigger(current, path);
+                    var triggerId = MobaSkillFlowComparison.FindDiagnosticTrigger(stage, path);
                     AddDiagnostic(section, flowId, stage?.AuthorPath, $"{path}：{issue.Message}",
                         issue.Severity == MobaRuntimeValidationSeverity.Error ? HelpBoxMessageType.Error : HelpBoxMessageType.Warning,
                         triggerId: triggerId);

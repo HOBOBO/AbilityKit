@@ -42,7 +42,7 @@ namespace AbilityKit.Game.Flow
             LocalStateSyncCastTerminalProof Terminal) ReadCommittedNetwork(
             in GatewayStateSyncSnapshot delivery, in GatewayStateSyncSnapshot committed,
             in LocalStateSyncCastScope scope, MobaConfigDatabase configs, string fingerprint, int mask,
-            int firstSlot, int secondSlot)
+            int firstSlot, int secondSlot, bool requireMovement = false)
         {
             if (firstSlot == secondSlot) throw new InvalidOperationException("技能恢复需要两个不同槽位。");
             var baseline = new LocalStateSyncCommittedBaseline(in delivery, in committed, in scope, configs);
@@ -51,6 +51,9 @@ namespace AbilityKit.Game.Flow
                 throw new InvalidOperationException("网络预测需要同次 Character HFSM 域；旧版基线不授予技能预测资格。");
             var stamp = new LocalStateSyncCastStamp(in scope, committed.Frame, delivery.SnapshotId);
             var roster = ReadNetwork(proof.CopySection(), fingerprint, in stamp, baseline.Rows, networkProjection: true);
+            /* v5 只封装领域基线；移动资格必须按已解码的同次内层覆盖检查。 */
+            if (requireMovement && !roster._localMovementCovered)
+                throw new InvalidOperationException("移动候选需要同次完整 v4 恢复截面。");
             if (roster.Flight.NetworkMask != mask) throw new InvalidOperationException("技能恢复碰撞范围与显式装配不匹配。");
             baseline.ValidateCoverage(roster._rows.Length, in scope);
             for (var index = 0; index < roster._rows.Length; index++)
@@ -108,13 +111,9 @@ namespace AbilityKit.Game.Flow
                     ActorId = row.ActorId, EntityVersion = _economies[index].Version, HpRaw = _economies[index].Hp,
                     ManaRaw = _economies[index].Mana, Pose = _motion.NetworkPose(index),
                     Motion = motions == null ? _motion.WriteNetwork(index) : motions[index],
-                    Slots = _economies[index].Slots.Select((slot, slotIndex) => new MobaSkillRecoverySlot
-                    {
-                        Slot = slot.Slot, SkillId = slot.SkillId, Level = slot.Level, DurationMs = slot.DurationMs,
-                        EndMs = slot.EndMs, Initialized = _economies[index].Initialized[slotIndex]
-                    }).ToArray()
+                    Slots = LocalStateSyncSkillValues.WriteSlots(_economies[index].Slots, _economies[index].Initialized)
                 }).ToArray(),
-                Contexts = _contexts.Select(LocalStateSyncSkillValues.Context).ToArray(),
+                Contexts = LocalStateSyncSkillValues.WriteContexts(_contexts),
                 Casts = finiteSkill ? Array.Empty<MobaSkillRecoveryCast>() : _casts.Runtimes.Select((cast, index) => LocalStateSyncSkillValues.Cast(in cast, in _casts.Retains[index])).ToArray()
             };
             Flight.WriteNetwork(ref payload);

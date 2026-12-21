@@ -2,6 +2,8 @@ using AbilityKit.Demo.Moba.Components;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("modify_resource", AuthoringDisplayName = "修改资源", AuthoringCategory = "Action/Resource",
+        AuthoringDisplayAfter = "amount", AuthoringDisplayFields = new[] { "resource_type" })]
     public readonly struct ModifyResourceArgs
     {
         public readonly ResourceType ResourceType;
@@ -13,13 +15,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly MobaActionTargetRequest TargetRequest;
 
         public ModifyResourceArgs(
-            ResourceType resourceType,
-            float amount,
-            float minValue,
-            float maxValue,
-            bool hasMinValue,
-            bool hasMaxValue,
-            in MobaActionTargetRequest targetRequest)
+            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)ResourceType.None, false, "resource_type", "resourcetype", "type", ValidateEnum = false, AuthoringOptionEnum = typeof(ResourceType))] ResourceType resourceType,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, true, "amount", "delta", "value", RequirePresenceOnly = true)] float amount,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "min", "min_value", "minvalue")] float minValue,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "max", "max_value", "maxvalue")] float maxValue,
+            [MobaPlanActionArg(MobaPlanActionArgKind.ResolvedNumberPresence, 0, false, "min")] bool hasMinValue,
+            [MobaPlanActionArg(MobaPlanActionArgKind.ResolvedNumberPresence, 0, false, "max")] bool hasMaxValue,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target")] in MobaActionTargetRequest targetRequest)
         {
             ResourceType = resourceType;
             Amount = amount;

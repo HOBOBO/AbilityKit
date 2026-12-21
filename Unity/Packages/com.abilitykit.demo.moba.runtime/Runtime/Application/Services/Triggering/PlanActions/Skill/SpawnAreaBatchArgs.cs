@@ -6,6 +6,12 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// Common Area spawn inputs plus a deterministic, resolver-driven pattern.
     /// Kept under the historical Batch name for serialized compatibility.
     /// </summary>
+    [GenerateMobaPlanActionSchema("spawn_area_batch", AuthoringDisplayName = "批量生成区域", AuthoringCategory = "Action/Area", FactoryMethod = "CreateArgs", AdditionalValidation = true,
+        PresenceAfterAdditionalValidation = true,
+        AuthoringDisplayAfter = "pattern_edge_length", AuthoringDisplayFields = new[] { "result", "result_count" })]
+    [MobaPlanActionSchemaVariant("spawn_area_pattern", typeof(SpawnAreaPatternSchema), "按布局生成区域组",
+        AuthoringRequiredFields = new[] { "pattern_kind" }, AuthoringOptionalFields = new[] { "pattern_edge_width" })]
+    [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.Required, new[] { "area_id" }, "area_id")]
     public readonly struct SpawnAreaBatchArgs
     {
         public readonly int AreaId;

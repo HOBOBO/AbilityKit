@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using AbilityKit.Ability.FrameSync;
-using AbilityKit.Core.Logging;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Components;
@@ -17,6 +15,7 @@ namespace AbilityKit.Demo.Moba.Services
     {
         private const string PayloadPrefix = "payload:";
         private const string LegacyFieldPrefix = "field:";
+        internal const string ParameterPathPrefix = "skill.param.";
 
         public const string SkillId = "skill.id";
         public const string SkillSlot = "skill.slot";
@@ -43,30 +42,28 @@ namespace AbilityKit.Demo.Moba.Services
         }
     }
 
-    [GeneratePayloadFieldIds(
-        typeof(SkillRulePayloadFields),
-        "SupportsField",
-        true,
-        nameof(SkillRulePayloadFields.SkillId),
-        nameof(SkillRulePayloadFields.SkillSlot),
-        nameof(SkillRulePayloadFields.SkillLevel),
-        nameof(SkillRulePayloadFields.SkillCost),
-        nameof(SkillRulePayloadFields.SkillCooldownMs),
-        nameof(SkillRulePayloadFields.SkillCooldownRemainingMs),
-        nameof(SkillRulePayloadFields.CasterActorId),
-        nameof(SkillRulePayloadFields.TargetActorId),
-        nameof(SkillRulePayloadFields.CasterMana),
-        nameof(SkillRulePayloadFields.CasterManaMax),
-        nameof(SkillRulePayloadFields.CasterManaPercent),
-        nameof(SkillRulePayloadFields.CasterResourceMana),
-        nameof(SkillRulePayloadFields.CasterResourceManaMax))]
-    public sealed partial class SkillPipelineContextPayloadAccessor : IPayloadIntAccessor<SkillPipelineContext>, IPayloadDoubleAccessor<SkillPipelineContext>
+    [GeneratePayloadAccessorOptions(InstanceDynamicNumericFields = true, DynamicFieldPrefix = SkillRulePayloadFields.ParameterPathPrefix,
+        DynamicFieldNamesProvider = typeof(SkillParameterPayloadReader))]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillId), nameof(SkillPipelineContext.SkillId), PayloadAccessorValueKind.Int, true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillSlot), nameof(SkillPipelineContext.SkillSlot), PayloadAccessorValueKind.Int, true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillLevel), nameof(TryReadSkillLevel), PayloadAccessorValueKind.ClampMinOneInt, true, SourceIsReader = true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterActorId), nameof(SkillPipelineContext.CasterActorId), PayloadAccessorValueKind.Int, true, FieldIdLabel = SkillRulePayloadFields.CasterActorId)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.TargetActorId), nameof(SkillPipelineContext.TargetActorId), PayloadAccessorValueKind.Int, true, FieldIdLabel = SkillRulePayloadFields.TargetActorId)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillCost), "ResolvedConfiguration.ResourceCost", PayloadAccessorValueKind.Int, true, AvailableWhen = "ResolvedConfiguration.IsValid")]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillCooldownMs), "ResolvedConfiguration.CooldownMs", PayloadAccessorValueKind.Int, true, AvailableWhen = "ResolvedConfiguration.IsValid")]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillCooldownRemainingMs), nameof(TryReadCooldownRemaining), PayloadAccessorValueKind.Double, true, SourceIsReader = true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterMana), nameof(TryReadMana), PayloadAccessorValueKind.Double, true, SourceIsReader = true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterManaMax), nameof(TryReadManaMax), PayloadAccessorValueKind.Double, true, SourceIsReader = true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterManaPercent), nameof(TryReadManaPercent), PayloadAccessorValueKind.Double, true, SourceIsReader = true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterResourceMana), nameof(TryReadMana), PayloadAccessorValueKind.Double, true, SourceIsReader = true)]
+    [GeneratePayloadAccessor(typeof(SkillPipelineContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterResourceManaMax), nameof(TryReadManaMax), PayloadAccessorValueKind.Double, true, SourceIsReader = true)]
+    public sealed partial class SkillPipelineContextPayloadAccessor
     {
         private readonly IWorldResolver _services;
         private MobaConfigDatabase _configs;
         private MobaActorLookupService _actors;
         private IFrameTime _time;
-        private readonly Dictionary<int, string> _skillParameterNamesByFieldId = new Dictionary<int, string>();
+        private readonly SkillParameterPayloadReader _parameters = new SkillParameterPayloadReader();
 
         public SkillPipelineContextPayloadAccessor(MobaConfigDatabase configs, MobaActorLookupService actors, IFrameTime time = null)
         {
@@ -80,169 +77,35 @@ namespace AbilityKit.Demo.Moba.Services
             _services = services;
         }
 
-        public bool TryGet(in SkillPipelineContext args, int fieldId, out int value)
+        private partial bool SupportsDynamicNumericField(int fieldId) => _parameters.Supports(ResolveConfigs(null), fieldId);
+
+        private partial bool TryReadDynamicNumeric(in SkillPipelineContext args, int fieldId, out double value) =>
+            _parameters.TryRead(ResolveConfigs(args), args.SkillId, args.GetSkillLevel(), fieldId, out value);
+
+        private bool TryReadSkillLevel(in SkillPipelineContext args, out int value)
         {
-            value = 0;
-            if (args == null) return false;
-
-            if (TryGet(in args, fieldId, out double parameterValue))
-            {
-                value = (int)Math.Round(parameterValue);
-                return true;
-            }
-
-            if (fieldId == SkillIdId || fieldId == SkillIdLegacyId)
-            {
-                value = args.SkillId;
-                return true;
-            }
-
-            if (fieldId == SkillSlotId || fieldId == SkillSlotLegacyId)
-            {
-                value = args.SkillSlot;
-                return true;
-            }
-
-            if (fieldId == SkillLevelId || fieldId == SkillLevelLegacyId)
-            {
-                value = Math.Max(1, args.GetSkillLevel());
-                return true;
-            }
-
-            if (fieldId == CasterActorIdId || fieldId == CasterActorIdLegacyId)
-            {
-                value = args.CasterActorId;
-                return true;
-            }
-
-            if (fieldId == TargetActorIdId || fieldId == TargetActorIdLegacyId)
-            {
-                value = args.TargetActorId;
-                return true;
-            }
-
-            if (fieldId == SkillCostId || fieldId == SkillCostLegacyId || fieldId == SkillCooldownMsId || fieldId == SkillCooldownMsLegacyId || fieldId == SkillCooldownRemainingMsId || fieldId == SkillCooldownRemainingMsLegacyId || fieldId == CasterManaId || fieldId == CasterManaLegacyId || fieldId == CasterManaMaxId || fieldId == CasterManaMaxLegacyId || fieldId == CasterManaPercentId || fieldId == CasterManaPercentLegacyId || fieldId == CasterResourceManaId || fieldId == CasterResourceManaLegacyId || fieldId == CasterResourceManaMaxId || fieldId == CasterResourceManaMaxLegacyId)
-            {
-                double doubleValue;
-                if (!TryGet(in args, fieldId, out doubleValue)) return false;
-                value = (int)Math.Round(doubleValue);
-                return true;
-            }
-
-            return false;
-        }
-
-        public bool TryGet(in SkillPipelineContext args, int fieldId, out double value)
-        {
-            value = 0d;
-            if (args == null) return false;
-
-            if (TryGetSkillParameter(in args, fieldId, out value)) return true;
-
-            if (fieldId == SkillCostId || fieldId == SkillCostLegacyId)
-            {
-                value = args.ResolvedConfiguration.ResourceCost;
-                return args.ResolvedConfiguration.IsValid;
-            }
-
-            if (fieldId == SkillCooldownMsId || fieldId == SkillCooldownMsLegacyId)
-            {
-                value = args.ResolvedConfiguration.CooldownMs;
-                return args.ResolvedConfiguration.IsValid;
-            }
-
-            if (fieldId == SkillCooldownRemainingMsId || fieldId == SkillCooldownRemainingMsLegacyId)
-            {
-                value = GetCooldownRemainingMs(args);
-                return true;
-            }
-
-            if (fieldId == CasterManaId || fieldId == CasterManaLegacyId || fieldId == CasterResourceManaId || fieldId == CasterResourceManaLegacyId)
-            {
-                return TryGetResource(args, args.CasterActorId, ResourceType.Mana, out value, out _);
-            }
-
-            if (fieldId == CasterManaMaxId || fieldId == CasterManaMaxLegacyId || fieldId == CasterResourceManaMaxId || fieldId == CasterResourceManaMaxLegacyId)
-            {
-                return TryGetResource(args, args.CasterActorId, ResourceType.Mana, out _, out value);
-            }
-
-            if (fieldId == CasterManaPercentId || fieldId == CasterManaPercentLegacyId)
-            {
-                if (!TryGetResource(args, args.CasterActorId, ResourceType.Mana, out var current, out var max) || max <= 0d) return false;
-                value = current / max;
-                return true;
-            }
-
-            if (fieldId == SkillIdId || fieldId == SkillIdLegacyId)
-            {
-                value = args.SkillId;
-                return true;
-            }
-
-            if (fieldId == SkillSlotId || fieldId == SkillSlotLegacyId)
-            {
-                value = args.SkillSlot;
-                return true;
-            }
-
-            if (fieldId == SkillLevelId || fieldId == SkillLevelLegacyId)
-            {
-                value = Math.Max(1, args.GetSkillLevel());
-                return true;
-            }
-
-            if (fieldId == CasterActorIdId || fieldId == CasterActorIdLegacyId)
-            {
-                value = args.CasterActorId;
-                return true;
-            }
-
-            if (fieldId == TargetActorIdId || fieldId == TargetActorIdLegacyId)
-            {
-                value = args.TargetActorId;
-                return true;
-            }
-
-            return false;
-        }
-
-        public bool SupportsSkillParameterField(int fieldId)
-        {
-            return SupportsField(fieldId) || ResolveSkillParameterNames().ContainsKey(fieldId);
-        }
-
-        private bool TryGetSkillParameter(in SkillPipelineContext context, int fieldId, out double value)
-        {
-            value = 0d;
-            var names = ResolveSkillParameterNames();
-            if (!names.TryGetValue(fieldId, out var name)) return false;
-            var configs = ResolveConfigs(context);
-            if (configs == null || !configs.TryGetSkill(context.SkillId, out var skill) || skill == null ||
-                !configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) || table == null ||
-                !table.TryGetParameter(Math.Max(1, context.GetSkillLevel()), name, out var parameter)) return false;
-            value = parameter;
+            value = args.GetSkillLevel();
             return true;
         }
 
-        private Dictionary<int, string> ResolveSkillParameterNames()
+        private bool TryReadCooldownRemaining(in SkillPipelineContext args, out double value)
         {
-            if (_skillParameterNamesByFieldId.Count > 0) return _skillParameterNamesByFieldId;
-            var configs = ResolveConfigs(null);
-            if (configs == null) return _skillParameterNamesByFieldId;
-            foreach (var skill in configs.GetAllSkills())
-            {
-                if (skill == null || skill.LevelTableId <= 0 ||
-                    !configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) || table?.ParamNames == null) continue;
-                foreach (var name in table.ParamNames)
-                {
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    var fieldId = SkillRulePayloadFields.FieldId("skill.param." + name);
-                    if (!_skillParameterNamesByFieldId.ContainsKey(fieldId))
-                        _skillParameterNamesByFieldId.Add(fieldId, name);
-                }
-            }
-            return _skillParameterNamesByFieldId;
+            value = GetCooldownRemainingMs(args);
+            return true;
+        }
+
+        private bool TryReadMana(in SkillPipelineContext args, out double value) =>
+            TryGetResource(args, args.CasterActorId, ResourceType.Mana, out value, out _);
+
+        private bool TryReadManaMax(in SkillPipelineContext args, out double value) =>
+            TryGetResource(args, args.CasterActorId, ResourceType.Mana, out _, out value);
+
+        private bool TryReadManaPercent(in SkillPipelineContext args, out double value)
+        {
+            value = 0d;
+            if (!TryGetResource(args, args.CasterActorId, ResourceType.Mana, out var current, out var max) || max <= 0d) return false;
+            value = current / max;
+            return true;
         }
 
         private bool TryGetResource(SkillPipelineContext context, int actorId, ResourceType resourceType, out double current, out double max)
@@ -352,100 +215,104 @@ namespace AbilityKit.Demo.Moba.Services
         }
     }
 
-    [GeneratePayloadFieldIds(
-        typeof(SkillRulePayloadFields),
-        "SupportsField",
-        true,
-        nameof(SkillRulePayloadFields.SkillId),
-        nameof(SkillRulePayloadFields.SkillSlot),
-        nameof(SkillRulePayloadFields.SkillLevel),
-        nameof(SkillRulePayloadFields.CasterActorId),
-        nameof(SkillRulePayloadFields.TargetActorId))]
-    // SkillCastContext has a hand-written accessor because it also resolves
-    // dynamic skill parameters from the active level table.  Do not emit the
-    // generator's fixed TryGet overloads for the same partial type.
-    public sealed partial class SkillCastContextPayloadAccessor : IPayloadIntAccessor<SkillCastContext>, IPayloadDoubleAccessor<SkillCastContext>
+    [GeneratePayloadAccessorOptions(InstanceDynamicNumericFields = true, DynamicFieldPrefix = SkillRulePayloadFields.ParameterPathPrefix,
+        DynamicFieldNamesProvider = typeof(SkillParameterPayloadReader))]
+    [GeneratePayloadAccessor(typeof(SkillCastContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillId), nameof(SkillCastContext.SkillId), PayloadAccessorValueKind.Int, true)]
+    [GeneratePayloadAccessor(typeof(SkillCastContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillSlot), nameof(SkillCastContext.SkillSlot), PayloadAccessorValueKind.Int, true)]
+    [GeneratePayloadAccessor(typeof(SkillCastContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.SkillLevel), nameof(SkillCastContext.SkillLevel), PayloadAccessorValueKind.ClampMinOneInt, true)]
+    [GeneratePayloadAccessor(typeof(SkillCastContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.CasterActorId), nameof(SkillCastContext.CasterActorId), PayloadAccessorValueKind.Int, true, FieldIdLabel = SkillRulePayloadFields.CasterActorId)]
+    [GeneratePayloadAccessor(typeof(SkillCastContext), typeof(SkillRulePayloadFields), nameof(SkillRulePayloadFields.TargetActorId), nameof(SkillCastContext.TargetActorId), PayloadAccessorValueKind.Int, true, FieldIdLabel = SkillRulePayloadFields.TargetActorId)]
+    public sealed partial class SkillCastContextPayloadAccessor
     {
-        private readonly Dictionary<int, string> _skillParameterNamesByFieldId = new Dictionary<int, string>();
+        private readonly IWorldResolver _services;
+        private readonly SkillParameterPayloadReader _parameters = new SkillParameterPayloadReader();
+        private MobaConfigDatabase _configs;
 
-        public bool SupportsSkillParameterField(int fieldId)
+        public SkillCastContextPayloadAccessor(IWorldResolver services = null)
         {
-            return SupportsField(fieldId) || ResolveSkillParameterNames(null).ContainsKey(fieldId);
+            _services = services;
         }
 
-        public bool TryGet(in SkillCastContext args, int fieldId, out int value)
+        private partial bool SupportsDynamicNumericField(int fieldId)
         {
-            value = 0;
-            if (TryGet(in args, fieldId, out double parameterValue))
-            {
-                value = (int)Math.Round(parameterValue);
-                return true;
-            }
-            return false;
+            if (_services != null && _services.TryResolve<MobaConfigDatabase>(out var configs) && configs != null)
+                _configs = configs;
+            return _parameters.Supports(_configs, fieldId);
         }
 
-        public bool TryGet(in SkillCastContext args, int fieldId, out double value)
+        private partial bool TryReadDynamicNumeric(in SkillCastContext args, int fieldId, out double value)
         {
             value = 0d;
-            if (args == null) return false;
-            if (fieldId == SkillRulePayloadFields.FieldId(SkillRulePayloadFields.SkillId) || fieldId == SkillRulePayloadFields.LegacyFieldId(SkillRulePayloadFields.SkillId)) { value = args.SkillId; return true; }
-            if (fieldId == SkillRulePayloadFields.FieldId(SkillRulePayloadFields.SkillSlot) || fieldId == SkillRulePayloadFields.LegacyFieldId(SkillRulePayloadFields.SkillSlot)) { value = args.SkillSlot; return true; }
-            if (fieldId == SkillRulePayloadFields.FieldId(SkillRulePayloadFields.SkillLevel) || fieldId == SkillRulePayloadFields.LegacyFieldId(SkillRulePayloadFields.SkillLevel)) { value = Math.Max(1, args.SkillLevel); return true; }
-            if (fieldId == SkillRulePayloadFields.FieldId(SkillRulePayloadFields.CasterActorId) || fieldId == SkillRulePayloadFields.LegacyFieldId(SkillRulePayloadFields.CasterActorId)) { value = args.CasterActorId; return true; }
-            if (fieldId == SkillRulePayloadFields.FieldId(SkillRulePayloadFields.TargetActorId) || fieldId == SkillRulePayloadFields.LegacyFieldId(SkillRulePayloadFields.TargetActorId)) { value = args.TargetActorId; return true; }
-            var names = ResolveSkillParameterNames(args.WorldServices);
-            if (!names.TryGetValue(fieldId, out var name)) return false;
-            if (args.WorldServices == null || !args.WorldServices.TryResolve<MobaConfigDatabase>(out var configs) || configs == null ||
-                !configs.TryGetSkill(args.SkillId, out var skill) || skill == null ||
+            if (args.WorldServices == null || !args.WorldServices.TryResolve<MobaConfigDatabase>(out var configs) || configs == null)
+                return false;
+            _configs = configs;
+            return _parameters.TryRead(configs, args.SkillId, args.SkillLevel, fieldId, out value);
+        }
+    }
+
+    /// <summary>
+    /// 技能参数字段按当前配置库索引，读取始终以实际技能及等级表为准。
+    /// 不跨配置库复用字段名索引，也不将配置相关字段注册到静态目录。
+    /// </summary>
+    internal sealed class SkillParameterPayloadReader
+    {
+        private readonly MobaConfiguredPayloadFieldIndex _index = new MobaConfiguredPayloadFieldIndex(
+            SkillRulePayloadFields.ParameterPathPrefix, EnumerateNames, SkillRulePayloadFields.FieldId);
+
+        internal bool Supports(MobaConfigDatabase configs, int fieldId)
+        {
+            return _index.Supports(configs, fieldId);
+        }
+
+        internal bool TryRead(MobaConfigDatabase configs, int skillId, int skillLevel, int fieldId, out double value)
+        {
+            value = 0d;
+            if (configs == null || !_index.TryGetName(configs, fieldId, out var name) ||
+                !configs.TryGetSkill(skillId, out var skill) || skill == null ||
                 !configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) || table == null ||
-                !table.TryGetParameter(Math.Max(1, args.SkillLevel), name, out var parameter)) return false;
+                !table.TryGetParameter(Math.Max(1, skillLevel), name, out var parameter)) return false;
             value = parameter;
             return true;
         }
 
-        private Dictionary<int, string> ResolveSkillParameterNames(IWorldResolver services)
+        /// <summary>
+        /// 仅枚举已被技能引用的等级表参数名称，供各读取器和作者化查询共用。
+        /// </summary>
+        internal static IEnumerable<string> EnumerateNames(MobaConfigDatabase configs)
         {
-            if (_skillParameterNamesByFieldId.Count > 0) return _skillParameterNamesByFieldId;
-            if (services == null || !services.TryResolve<MobaConfigDatabase>(out var configs) || configs == null) return _skillParameterNamesByFieldId;
+            if (configs == null) yield break;
             foreach (var skill in configs.GetAllSkills())
             {
-                if (skill == null || skill.LevelTableId <= 0 || !configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) || table?.ParamNames == null) continue;
+                if (skill == null || skill.LevelTableId <= 0 ||
+                    !configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) || table?.ParamNames == null) continue;
                 foreach (var name in table.ParamNames)
                 {
                     if (string.IsNullOrWhiteSpace(name)) continue;
-                    var fieldId = SkillRulePayloadFields.FieldId("skill.param." + name);
-                    if (!_skillParameterNamesByFieldId.ContainsKey(fieldId)) _skillParameterNamesByFieldId.Add(fieldId, name);
+                    yield return name;
                 }
             }
-            return _skillParameterNamesByFieldId;
         }
     }
 
-    public sealed class SkillPipelineContextObjectPayloadAccessor : IPayloadIntAccessor<object>, IPayloadDoubleAccessor<object>
+    /// <summary>
+    /// 对象边界仅负责解包和访问器分派；具体载荷由已登记实例或生成契约读取。
+    /// </summary>
+    public sealed class MobaObjectPayloadAccessor : IPayloadIntAccessor<object>, IPayloadDoubleAccessor<object>
     {
-        private readonly SkillPipelineContextPayloadAccessor _inner;
-        private readonly SkillCastContextPayloadAccessor _cast = new SkillCastContextPayloadAccessor();
-        private readonly Gameplay.Triggering.MobaBattlePayloadAccessor _battle = new Gameplay.Triggering.MobaBattlePayloadAccessor();
+        private readonly PayloadAccessorRegistry _registry;
 
-        public SkillPipelineContextObjectPayloadAccessor(SkillPipelineContextPayloadAccessor inner)
+        public MobaObjectPayloadAccessor(PayloadAccessorRegistry registry)
         {
-            _inner = inner;
+            _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         }
 
-        public static bool SupportsField(int fieldId)
+        /// <summary>
+        /// object 并不代表固定载荷契约，字段支持由具体事件类型判定。
+        /// </summary>
+        public void Register()
         {
-            // The object channel is used by trigger plans whose payload is a
-            // boxed combat event (DamageResult/AttackInfo/AttackCalcInfo).
-            // Keep the registry predicate broad enough for those fields so
-            // dispatch reaches the concrete battle accessor below.
-            return SkillPipelineContextPayloadAccessor.SupportsField(fieldId)
-                || Gameplay.Triggering.MobaBattlePayloadFields.IsKnownFieldId(NormalizeBattleFieldId(fieldId));
-        }
-
-        public bool SupportsSkillParameterField(int fieldId)
-        {
-            return (_inner != null && _inner.SupportsSkillParameterField(fieldId))
-                || Gameplay.Triggering.MobaBattlePayloadFields.IsKnownFieldId(NormalizeBattleFieldId(fieldId));
+            _registry.RegisterIntAccessor<object>(this);
+            _registry.RegisterDoubleAccessor<object>(this);
         }
 
         public bool TryGet(in object args, int fieldId, out int value)
@@ -455,31 +322,10 @@ namespace AbilityKit.Demo.Moba.Services
                 object inner = wrapper.Inner;
                 return TryGet(in inner, fieldId, out value);
             }
-            if (_inner != null && args is SkillPipelineContext context)
-            {
-                return _inner.TryGet(in context, fieldId, out value);
-            }
-            if (args is SkillCastContext cast)
-                return _cast.TryGet(in cast, fieldId, out value);
+            var found = _registry.TryGetExactInt(args, fieldId, out value, out var handled);
+            if (handled) return found;
 
-            // Trigger execution can receive boxed combat payloads through the
-            // object channel. Preserve the concrete battle payload accessors
-            // instead of treating every object as a skill context.
-            if (args is AbilityKit.Demo.Moba.AttackInfo attack)
-                return _battle.TryGet(in attack, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.AttackCalcInfo calc)
-                return _battle.TryGet(in calc, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.DamageResult damage)
-                return _battle.TryGet(in damage, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.Services.Projectile.AreaEventArgs area)
-                return _battle.TryGet(in area, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.Services.Projectile.ProjectileEventArgs projectile)
-                return _battle.TryGet(in projectile, NormalizeBattleFieldId(fieldId), out value);
-
-            if (TryGetBattleReflection(args, fieldId, out value)) return true;
-
-            value = default;
-            return false;
+            return MobaGeneratedPayloadAccessorManifest.TryReadInt(args, fieldId, out value, out _);
         }
 
         public bool TryGet(in object args, int fieldId, out double value)
@@ -489,79 +335,10 @@ namespace AbilityKit.Demo.Moba.Services
                 object inner = wrapper.Inner;
                 return TryGet(in inner, fieldId, out value);
             }
-            if (_inner != null && args is SkillPipelineContext context)
-            {
-                return _inner.TryGet(in context, fieldId, out value);
-            }
-            if (args is SkillCastContext cast)
-                return _cast.TryGet(in cast, fieldId, out value);
+            var found = _registry.TryGetExactDouble(args, fieldId, out value, out var handled);
+            if (handled) return found;
 
-            if (args is AbilityKit.Demo.Moba.AttackInfo attack)
-                return _battle.TryGet(in attack, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.AttackCalcInfo calc)
-                return _battle.TryGet(in calc, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.DamageResult damage)
-                return _battle.TryGet(in damage, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.Services.Projectile.AreaEventArgs area)
-                return _battle.TryGet(in area, NormalizeBattleFieldId(fieldId), out value);
-            if (args is AbilityKit.Demo.Moba.Services.Projectile.ProjectileEventArgs projectile)
-                return _battle.TryGet(in projectile, NormalizeBattleFieldId(fieldId), out value);
-
-            if (TryGetBattleReflection(args, fieldId, out value)) return true;
-
-            value = default;
-            return false;
-        }
-
-        private static int NormalizeBattleFieldId(int fieldId)
-        {
-            // Older trigger sources used the legacy field:<name> namespace;
-            // the battle accessor is authored in the payload:<name> namespace.
-            // Accept both so migrated plans remain executable on the boxed
-            // object channel.
-            var names = new[] {
-                Gameplay.Triggering.MobaBattlePayloadFields.AttackerActorId,
-                Gameplay.Triggering.MobaBattlePayloadFields.TargetActorId,
-                Gameplay.Triggering.MobaBattlePayloadFields.DamageValue,
-                Gameplay.Triggering.MobaBattlePayloadFields.ReasonKind,
-                Gameplay.Triggering.MobaBattlePayloadFields.ReasonParam,
-                Gameplay.Triggering.MobaBattlePayloadFields.SourceActorId
-            };
-            foreach (var name in names)
-            {
-                if (fieldId == SkillRulePayloadFields.LegacyFieldId(name))
-                    return Gameplay.Triggering.MobaBattlePayloadFields.FieldId(name);
-            }
-            return fieldId;
-        }
-
-        private static bool TryGetBattleReflection(object args, int fieldId, out double value)
-        {
-            value = 0d;
-            if (args == null) return false;
-            var name = fieldId == Gameplay.Triggering.MobaBattlePayloadFields.FieldId("damage_value") ? "Value" :
-                fieldId == Gameplay.Triggering.MobaBattlePayloadFields.FieldId("reason_kind") ? "ReasonKind" :
-                fieldId == Gameplay.Triggering.MobaBattlePayloadFields.FieldId("reason_param") ? "ReasonParam" :
-                fieldId == Gameplay.Triggering.MobaBattlePayloadFields.FieldId("attacker_actor_id") ? "AttackerActorId" :
-                fieldId == Gameplay.Triggering.MobaBattlePayloadFields.FieldId("target_actor_id") ? "TargetActorId" : null;
-            if (name == null) return false;
-            var prop = args.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
-            var field = args.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public);
-            object raw = prop != null ? prop.GetValue(args, null) : field != null ? field.GetValue(args) : null;
-            if (raw == null) return false;
-            try { value = Convert.ToDouble(raw); return true; } catch { return false; }
-        }
-
-        private static bool TryGetBattleReflection(object args, int fieldId, out int value)
-        {
-            value = 0;
-            if (!TryGetBattleReflection(args, fieldId, out double numeric))
-            {
-                return false;
-            }
-
-            value = (int)Math.Round(numeric);
-            return true;
+            return MobaGeneratedPayloadAccessorManifest.TryReadDouble(args, fieldId, out value, out _);
         }
     }
 }

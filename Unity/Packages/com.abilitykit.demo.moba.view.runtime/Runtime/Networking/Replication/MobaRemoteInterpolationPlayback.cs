@@ -24,6 +24,7 @@ namespace AbilityKit.Game.Battle.Agent
     {
         private readonly RemoteInterpolationPlayback<MobaRemoteSnapshotSample> _playback;
         private readonly MobaRemoteSnapshotProjector _projector = new MobaRemoteSnapshotProjector();
+        private readonly long? _maxClockLagTicks;
 
         public const int DefaultTickRate = 30;
 
@@ -33,13 +34,19 @@ namespace AbilityKit.Game.Battle.Agent
         }
 
         public MobaRemoteInterpolationPlayback(int tickRate)
-            : this(CreateFrameTimelineConfig(tickRate))
+            : this(CreateFrameTimelineConfig(tickRate), true)
         {
         }
 
         public MobaRemoteInterpolationPlayback(InterpolationConfig config)
+            : this(config, false)
+        {
+        }
+
+        private MobaRemoteInterpolationPlayback(InterpolationConfig config, bool boundClockLag)
         {
             _playback = new RemoteInterpolationPlayback<MobaRemoteSnapshotSample>(config);
+            _maxClockLagTicks = boundClockLag ? config.InterpolationDelayTicks : (long?)null;
         }
 
         /// <summary>Number of remote authoritative snapshots currently buffered for interpolation.</summary>
@@ -65,7 +72,7 @@ namespace AbilityKit.Game.Battle.Agent
         public bool Observe(in GatewayStateSyncSnapshot snapshot)
         {
             var sample = new MobaRemoteSnapshotSample(snapshot.WorldId, snapshot.Frame, snapshot.Actors);
-            return _playback.Observe(sample);
+            return Observe(in sample);
         }
 
         /// <summary>
@@ -76,7 +83,9 @@ namespace AbilityKit.Game.Battle.Agent
         /// <returns><c>true</c> when accepted, <c>false</c> when stale/duplicate.</returns>
         public bool Observe(in MobaRemoteSnapshotSample sample)
         {
-            return _playback.Observe(sample);
+            return _maxClockLagTicks.HasValue
+                ? _playback.ObserveWithClockLagLimit(sample, _maxClockLagTicks.Value)
+                : _playback.Observe(sample);
         }
 
         /// <summary>Advances the delayed playback timeline by a frame delta.</summary>

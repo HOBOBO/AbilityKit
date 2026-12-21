@@ -11,6 +11,39 @@ namespace AbilityKit.Triggering.Tests;
 
 public sealed class TriggerPlanLoadingBaselineTests
 {
+    [Fact]
+    public void Flat_fallback_preserves_resolved_values_without_aliasing_mutable_arguments()
+    {
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson("""
+            { "FormatVersion": 1, "Triggers": [{ "TriggerId": 101,
+              "Template": { "Bindings": { "amount": { "Kind": "Const", "ConstValue": 39 } } },
+              "Actions": [ { "ActionId": 3, "Arity": 1, "Arg0": { "Kind": "Const", "ConstValue": 7 },
+                "Args": { "Size": { "Kind": "TemplateParam", "Key": "AMOUNT" } },
+                "ScheduleMode": "Delayed", "ScheduleParam": 12, "MaxExecutions": 5,
+                "RetryMaxRetries": 2, "RetryDelayMs": 3, "CueId": "test-cue" },
+                { "ActionId": 4, "Arity": 1, "Arg0": { "Kind": "Const", "ConstValue": 11 } } ] }] }
+            """);
+        var record = Assert.Single(database.Records);
+        var root = Assert.IsType<SequenceTriggerPlanExecutable>(record.ExecutionRoot);
+        Assert.Equal(2, root.Children.Count);
+        var flat = record.Plan.Actions[0];
+        var leaf = Assert.IsType<ActionCallTriggerPlanExecutable>(root.Children[0]).Action;
+        Assert.Equal(flat.Id, leaf.Id);
+        Assert.Equal(flat.Arg0, leaf.Arg0);
+        Assert.Equal(flat.ScheduleMode, leaf.ScheduleMode);
+        Assert.Equal(flat.ScheduleParam, leaf.ScheduleParam);
+        Assert.Equal(flat.MaxExecutions, leaf.MaxExecutions);
+        Assert.Equal(flat.RetryMaxRetries, leaf.RetryMaxRetries);
+        Assert.Equal(flat.RetryDelayMs, leaf.RetryDelayMs);
+        Assert.Equal(flat.Cue, leaf.Cue);
+        Assert.NotSame(flat.Args, leaf.Args);
+        flat.Args.Clear();
+        Assert.Equal(39d, leaf.Args["SIZE"].Ref.ConstValue);
+        record.Plan.Actions[1] = default;
+        Assert.Equal(11d, Assert.IsType<ActionCallTriggerPlanExecutable>(root.Children[1]).Action.Arg0.ConstValue);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

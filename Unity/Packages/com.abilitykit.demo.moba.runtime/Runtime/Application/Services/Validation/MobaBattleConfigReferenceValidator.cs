@@ -134,15 +134,18 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static void ValidateSkills(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report)
         {
+            TryGetRef<SkillButtonTemplateMO> findButton = config.TryGetSkillButtonTemplate;
+            TryGetRef<SkillLevelTableMO> findLevels = config.TryGetSkillLevelTable;
+            TryGetRef<SkillFlowMO> findFlow = config.TryGetSkillFlow;
             foreach (var skill in All<SkillMO>(config))
             {
                 if (skill == null) continue;
                 var path = $"skill.{skill.Id}";
 
-                OptionalRef(Ref<SkillButtonTemplateMO>(config.TryGetSkillButtonTemplate), skill.SkillButtonTemplateId, report, path + ".skillButtonTemplateId", "skill button template", skill.Id);
-                OptionalRef(Ref<SkillLevelTableMO>(config.TryGetSkillLevelTable), skill.LevelTableId, report, path + ".levelTableId", "skill level table", skill.Id);
-                OptionalRef(Ref<SkillFlowMO>(config.TryGetSkillFlow), skill.PreCastFlowId, report, path + ".preCastFlowId", "pre-cast skill flow", skill.Id);
-                RequiredRef(Ref<SkillFlowMO>(config.TryGetSkillFlow), skill.CastFlowId, report, path + ".castFlowId", "cast skill flow", skill.Id);
+                OptionalRef(findButton, skill.SkillButtonTemplateId, report, path + ".skillButtonTemplateId", "skill button template", skill.Id);
+                OptionalRef(findLevels, skill.LevelTableId, report, path + ".levelTableId", "skill level table", skill.Id);
+                OptionalRef(findFlow, skill.PreCastFlowId, report, path + ".preCastFlowId", "pre-cast skill flow", skill.Id);
+                RequiredRef(findFlow, skill.CastFlowId, report, path + ".castFlowId", "cast skill flow", skill.Id);
 
                 if (skill.CastConflictGroup < 0 || skill.InterruptPriority < 0 ||
                     skill.TargetLostPolicy < (int)SkillTargetLostPolicy.Legacy ||
@@ -177,8 +180,9 @@ namespace AbilityKit.Demo.Moba.Services
 
                 if (skill.CastFlowId > 0 && config.TryGetSkillFlow(skill.CastFlowId, out var castFlow))
                 {
-                    ValidateSkillFlow(config, triggers, report, castFlow, $"skill.{skill.Id}.castFlow.{skill.CastFlowId}", skill.Id);
-                    ValidateExplicitCommitFlow(castFlow, report, $"skill.{skill.Id}.castFlow.{skill.CastFlowId}", skill.Id);
+                    var castPath = $"{path}.castFlow.{skill.CastFlowId}";
+                    ValidateSkillFlow(config, triggers, report, castFlow, castPath, skill.Id);
+                    ValidateExplicitCommitFlow(castFlow, report, castPath, skill.Id);
                 }
 
                 if (skill.PreCastFlowId > 0 && config.TryGetSkillFlow(skill.PreCastFlowId, out var preCastFlow))
@@ -414,46 +418,46 @@ namespace AbilityKit.Demo.Moba.Services
                 if (template == null) continue;
                 var path = $"skillButtonTemplate.{template.Id}";
 
-                WarnIfOutsideRange(report, path + ".aimMode", template.AimMode, 0, 1, "skill aim mode", template.Id);
-                WarnIfOutsideRange(report, path + ".indicatorShape", template.IndicatorShape, 0, 8, "skill aim indicator shape", template.Id);
-                WarnIfOutsideRange(report, path + ".usePointMode", template.UsePointMode, 0, 2, "skill use point mode", template.Id);
+                WarnIfOutsideRange(report, path, ".aimMode", template.AimMode, 0, 1, "skill aim mode", template.Id);
+                WarnIfOutsideRange(report, path, ".indicatorShape", template.IndicatorShape, 0, 8, "skill aim indicator shape", template.Id);
+                WarnIfOutsideRange(report, path, ".usePointMode", template.UsePointMode, 0, 2, "skill use point mode", template.Id);
 
-                WarnIfNegative(report, path + ".longPressSeconds", template.LongPressSeconds, "skill button long press duration", template.Id);
-                WarnIfNegative(report, path + ".dragThreshold", template.DragThreshold, "skill button drag threshold", template.Id);
-                WarnIfNegative(report, path + ".aimMaxRadius", template.AimMaxRadius, "skill aim max radius", template.Id);
-                WarnIfNegative(report, path + ".indicatorWorldWidth", template.IndicatorWorldWidth, "skill aim indicator world width", template.Id);
-                WarnIfNegative(report, path + ".selectRange", template.SelectRange, "skill target select range", template.Id);
-                WarnIfNegative(report, path + ".sectorAngleDegrees", template.SectorAngleDegrees, "skill sector angle", template.Id);
-                WarnIfNegative(report, path + ".dashDistance", template.DashDistance, "skill dash distance", template.Id);
-                WarnIfNegative(report, path + ".lockOnDurationMs", template.LockOnDurationMs, "skill lock-on duration", template.Id);
-                WarnIfNegative(report, path + ".fanRadius", template.FanRadius, "skill fan radius", template.Id);
-                WarnIfNegative(report, path + ".fanAngleDegrees", template.FanAngleDegrees, "skill fan angle", template.Id);
-                WarnIfNegative(report, path + ".selfRadius", template.SelfRadius, "skill self radius", template.Id);
-                WarnIfNegative(report, path + ".lockProjectileRadius", template.LockProjectileRadius, "skill lock projectile radius", template.Id);
+                WarnIfNegative(report, path, ".longPressSeconds", template.LongPressSeconds, "skill button long press duration", template.Id);
+                WarnIfNegative(report, path, ".dragThreshold", template.DragThreshold, "skill button drag threshold", template.Id);
+                WarnIfNegative(report, path, ".aimMaxRadius", template.AimMaxRadius, "skill aim max radius", template.Id);
+                WarnIfNegative(report, path, ".indicatorWorldWidth", template.IndicatorWorldWidth, "skill aim indicator world width", template.Id);
+                WarnIfNegative(report, path, ".selectRange", template.SelectRange, "skill target select range", template.Id);
+                WarnIfNegative(report, path, ".sectorAngleDegrees", template.SectorAngleDegrees, "skill sector angle", template.Id);
+                WarnIfNegative(report, path, ".dashDistance", template.DashDistance, "skill dash distance", template.Id);
+                WarnIfNegative(report, path, ".lockOnDurationMs", template.LockOnDurationMs, "skill lock-on duration", template.Id);
+                WarnIfNegative(report, path, ".fanRadius", template.FanRadius, "skill fan radius", template.Id);
+                WarnIfNegative(report, path, ".fanAngleDegrees", template.FanAngleDegrees, "skill fan angle", template.Id);
+                WarnIfNegative(report, path, ".selfRadius", template.SelfRadius, "skill self radius", template.Id);
+                WarnIfNegative(report, path, ".lockProjectileRadius", template.LockProjectileRadius, "skill lock projectile radius", template.Id);
             }
         }
 
-        private static void WarnIfNegative(MobaRuntimeValidationReport report, string path, float value, string label, int businessId)
+        private static void WarnIfNegative(MobaRuntimeValidationReport report, string path, string field, float value, string label, int businessId)
         {
             if (value < 0f)
             {
-                report.Warning(Source, path, label + " is negative.", businessId.ToString());
+                report.Warning(Source, path + field, label + " is negative.", businessId.ToString());
             }
         }
 
-        private static void WarnIfNegative(MobaRuntimeValidationReport report, string path, int value, string label, int businessId)
+        private static void WarnIfNegative(MobaRuntimeValidationReport report, string path, string field, int value, string label, int businessId)
         {
             if (value < 0)
             {
-                report.Warning(Source, path, label + " is negative.", businessId.ToString());
+                report.Warning(Source, path + field, label + " is negative.", businessId.ToString());
             }
         }
 
-        private static void WarnIfOutsideRange(MobaRuntimeValidationReport report, string path, int value, int minimum, int maximum, string label, int businessId)
+        private static void WarnIfOutsideRange(MobaRuntimeValidationReport report, string path, string field, int value, int minimum, int maximum, string label, int businessId)
         {
             if (value < minimum || value > maximum)
             {
-                report.Warning(Source, path, label + $" value {value} is outside supported range [{minimum}, {maximum}].", businessId.ToString());
+                report.Warning(Source, path + field, label + $" value {value} is outside supported range [{minimum}, {maximum}].", businessId.ToString());
             }
         }
 
@@ -462,7 +466,7 @@ namespace AbilityKit.Demo.Moba.Services
             foreach (var passive in All<PassiveSkillMO>(config))
             {
                 if (passive == null) continue;
-                ValidateTriggerRefs(triggers, passive.TriggerIds, report, $"passiveSkill.{passive.Id}.triggerIds", passive.Id, TriggerPlanScope.OwnerBound);
+                ValidateTableTriggerRefs(MobaTableTriggerReferenceCatalog.PassiveSkills, passive, triggers, report, $"passiveSkill.{passive.Id}", passive.Id);
                 ValidateRefs(Ref<ContinuousProcessMO>(config.TryGetContinuousProcess), passive.ContinuousProcessIds, report, $"passiveSkill.{passive.Id}.continuousProcessIds", "continuous process", passive.Id);
             }
         }
@@ -554,10 +558,7 @@ namespace AbilityKit.Demo.Moba.Services
                         businessNumericId: buff.Id);
                 }
 
-                ValidateTriggerRefs(triggers, buff.OnAddEffects, report, path + ".onAddEffects", buff.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, buff.OnRemoveEffects, report, path + ".onRemoveEffects", buff.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, buff.OnIntervalEffects, report, path + ".onIntervalEffects", buff.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, buff.TriggerIds, report, path + ".triggerIds", buff.Id, TriggerPlanScope.OwnerBound);
+                ValidateTableTriggerRefs(MobaTableTriggerReferenceCatalog.Buffs, buff, triggers, report, path, buff.Id);
                 OptionalRef(Ref<ContinuousTagTemplateMO>(config.TryGetContinuousTagTemplate), buff.ContinuousTagTemplateId, report, path + ".continuousTagTemplateId", "continuous tag template", buff.Id);
                 OptionalRef((int id, out PresentationTemplateMO value) => TryGetTableRef(config, id, out value), buff.PresentationTemplateId, report, path + ".presentationTemplateId", "presentation template", buff.Id);
 
@@ -597,8 +598,7 @@ namespace AbilityKit.Demo.Moba.Services
                     report.Warning(Source, path + ".outOfCombatSeconds", "continuous process out-of-combat threshold is negative.", process.Id.ToString());
                 }
 
-                ValidateTriggerRefs(triggers, process.IntervalTriggerIds, report, path + ".intervalTriggerIds", process.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, process.TriggerIds, report, path + ".triggerIds", process.Id, TriggerPlanScope.OwnerBound);
+                ValidateTableTriggerRefs(MobaTableTriggerReferenceCatalog.ContinuousProcesses, process, triggers, report, path, process.Id);
                 OptionalRef(Ref<ContinuousTagTemplateMO>(config.TryGetContinuousTagTemplate), process.ContinuousTagTemplateId, report, path + ".continuousTagTemplateId", "continuous tag template", process.Id);
                 ValidateContinuousModifiers(config, process.Modifiers, report, path + ".modifiers", process.Id);
             }
@@ -672,12 +672,7 @@ namespace AbilityKit.Demo.Moba.Services
                 if (projectile == null) continue;
                 var path = $"projectile.{projectile.Id}";
 
-                if (projectile.OnHitEffectId > 0) RequiredTriggerRef(triggers, projectile.OnHitEffectId, report, path + ".onHitEffectId", projectile.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, projectile.OnSpawnTriggerIds, report, path + ".onSpawnTriggerIds", projectile.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, projectile.OnHitTriggerIds, report, path + ".onHitTriggerIds", projectile.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, projectile.OnTickTriggerIds, report, path + ".onTickTriggerIds", projectile.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, projectile.OnArrivalTriggerIds, report, path + ".onArrivalTriggerIds", projectile.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, projectile.OnExitTriggerIds, report, path + ".onExitTriggerIds", projectile.Id, TriggerPlanScope.Global);
+                ValidateTableTriggerRefs(MobaTableTriggerReferenceCatalog.Projectiles, projectile, triggers, report, path, projectile.Id);
 
                 if (projectile.Speed < 0f)
                 {
@@ -793,11 +788,7 @@ namespace AbilityKit.Demo.Moba.Services
                     report.Warning(Source, path + ".attachMode", "area attach mode is negative.", area.Id.ToString());
                 }
 
-                ValidateTriggerRefs(triggers, area.OnDelayTriggerIds, report, path + ".onDelayTriggerIds", area.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, area.OnEnterTriggerIds, report, path + ".onEnterTriggerIds", area.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, area.OnExitTriggerIds, report, path + ".onExitTriggerIds", area.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, area.OnCrossTriggerIds, report, path + ".onCrossTriggerIds", area.Id, TriggerPlanScope.Global);
-                ValidateTriggerRefs(triggers, area.OnIntervalTriggerIds, report, path + ".onIntervalTriggerIds", area.Id, TriggerPlanScope.Global);
+                ValidateTableTriggerRefs(MobaTableTriggerReferenceCatalog.Areas, area, triggers, report, path, area.Id);
 
                 if (area.Radius < 0f)
                 {
@@ -840,6 +831,18 @@ namespace AbilityKit.Demo.Moba.Services
             for (var recordIndex = 0; recordIndex < records.Count; recordIndex++)
             {
                 var record = records[recordIndex];
+                if (record.ExecutionRoot == null)
+                {
+                    var actions = record.Plan.Actions;
+                    if (actions == null) continue;
+                    for (var index = 0; index < actions.Length; index++)
+                    {
+                        if (!actions[index].Id.Equals(spawnAreaId)) continue;
+                        ValidateSpawnAreaEffectiveTiming(in actions[index], record.TriggerId,
+                            $"trigger.{record.TriggerId}.plan.actions[{index}]", resolveArea, report);
+                    }
+                    continue;
+                }
                 foreach (var (action, actionPath) in MobaEffectiveTriggerActions.Enumerate(record, $"trigger.{record.TriggerId}.plan"))
                 {
                     if (!action.Id.Equals(spawnAreaId)) continue;
@@ -975,7 +978,7 @@ namespace AbilityKit.Demo.Moba.Services
             foreach (var gameplay in All<GameplayMO>(config))
             {
                 if (gameplay == null) continue;
-                ValidateTriggerRefs(triggers, gameplay.TriggerIds, report, $"gameplay.{gameplay.Id}.triggerIds", gameplay.Id, TriggerPlanScope.Global);
+                ValidateTableTriggerRefs(MobaTableTriggerReferenceCatalog.Gameplays, gameplay, triggers, report, $"gameplay.{gameplay.Id}", gameplay.Id);
 
                 if (gameplay.DefaultDurationMs < 0)
                 {
@@ -1087,26 +1090,16 @@ namespace AbilityKit.Demo.Moba.Services
                         (!config.TryGetContinuousTagTemplate(phase.Timeline.CastGateTagTemplateId, out var castGate) ||
                          castGate == null || !SkillTimelinePhase.IsCastGateTemplate(MobaContinuousTagTemplateRegistry.CreateRequirements(castGate))))
                         report.Error(Source, path + ".timeline.castGateTagTemplateId", "Timeline cast gate requires a Move/Turn grant-only template.", businessId.ToString());
-                    ValidateTimelinePhase(triggers, report, phase.Timeline, path + ".timeline", businessId);
+                    ValidateTimelinePhase(report, phase.Timeline, path + ".timeline", businessId);
+                    ValidateSkillPhaseTriggerRefs(triggers, report, phase, path, businessId);
                     break;
                 case SkillPhaseType.Handlers:
                     report.Error(Source, path + ".type", "handlers skill phase is deprecated; use RulePlan trigger actions instead.", businessId.ToString());
                     break;
                 case SkillPhaseType.RulePlan:
-                    // RulePlan is executed immediately inside the skill pipeline with the
-                    // SkillPipelineContext payload. Owner-bound plans are subscriptions
-                    // keyed by an owner and cannot satisfy this execution contract.
-                    ValidateTriggerRefs(
-                        triggers,
-                        phase.RulePlan?.TriggerIds,
-                        report,
-                        path + ".rulePlan.triggerIds",
-                        businessId,
-                        TriggerPlanScope.Global);
+                    ValidateSkillPhaseTriggerRefs(triggers, report, phase, path, businessId);
                     break;
-                case SkillPhaseType.Sequence:
-                case SkillPhaseType.Parallel:
-                case SkillPhaseType.Race:
+                case var kind when MobaSkillFlowTriggerReferences.UsesChildList(kind):
                     ValidateChildPhases(config, triggers, report, phase.Children, path + ".children", businessId);
                     break;
                 case SkillPhaseType.Repeat:
@@ -1133,7 +1126,8 @@ namespace AbilityKit.Demo.Moba.Services
                     ValidateAwaitEventPhase(report, phase.AwaitEvent, path + ".awaitEvent", businessId);
                     break;
                 case SkillPhaseType.Window:
-                    ValidateWindowPhase(triggers, report, phase.Window, path + ".window", businessId);
+                    ValidateWindowPhase(report, phase.Window, path + ".window", businessId);
+                    ValidateSkillPhaseTriggerRefs(triggers, report, phase, path, businessId);
                     break;
                 case SkillPhaseType.CommitPoint:
                     if (phase.CommitPoint == null)
@@ -1401,7 +1395,7 @@ namespace AbilityKit.Demo.Moba.Services
             states[skillId] = 2;
         }
 
-        private static void ValidateWindowPhase(TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, SkillWindowPhaseDTO window, string path, int businessId)
+        private static void ValidateWindowPhase(MobaRuntimeValidationReport report, SkillWindowPhaseDTO window, string path, int businessId)
         {
             if (window == null)
             {
@@ -1429,31 +1423,9 @@ namespace AbilityKit.Demo.Moba.Services
                     previous = thresholds[i];
                 }
             }
-
-            ValidateTriggerRefs(
-                triggers,
-                window.OpenTriggerIds,
-                report,
-                path + ".openTriggerIds",
-                businessId,
-                TriggerPlanScope.Global);
-            ValidateTriggerRefs(
-                triggers,
-                window.TickTriggerIds,
-                report,
-                path + ".tickTriggerIds",
-                businessId,
-                TriggerPlanScope.Global);
-            ValidateTriggerRefs(
-                triggers,
-                window.CloseTriggerIds,
-                report,
-                path + ".closeTriggerIds",
-                businessId,
-                TriggerPlanScope.Global);
         }
 
-        private static void ValidateTimelinePhase(TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, SkillTimelinePhaseDTO timeline, string path, int businessId)
+        private static void ValidateTimelinePhase(MobaRuntimeValidationReport report, SkillTimelinePhaseDTO timeline, string path, int businessId)
         {
             if (timeline == null)
             {
@@ -1465,18 +1437,24 @@ namespace AbilityKit.Demo.Moba.Services
             {
                 report.Warning(Source, path + ".durationMs", "timeline duration is negative.", businessId.ToString());
             }
+        }
 
-            var events = timeline.Events;
-            if (events == null || events.Length == 0) return;
-
-            for (int i = 0; i < events.Length; i++)
+        private static void ValidateSkillPhaseTriggerRefs(TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report,
+            SkillPhaseDTO phase, string path, int businessId)
+        {
+            foreach (var field in MobaSkillFlowTriggerReferences.ReadPhase(phase))
             {
-                var item = events[i];
-                if (item == null) continue;
-                var itemPath = $"{path}.events[{i}]";
+                if (field.TimelineEvent is not { } item)
+                {
+                    ValidateTriggerRefs(triggers, field.Ids, report, path + "." + field.Path(camelCase: true), businessId,
+                        TriggerPlanScope.Global);
+                    continue;
+                }
+
+                var itemPath = path + "." + field.OwnerPath(camelCase: true);
                 if (item.RequestCastAction)
                 {
-                    if (i != 0 || item.AtMs < 0 || item.AtMs >= timeline.DurationMs || item.EffectId != 0)
+                    if (field.TimelineIndex != 0 || item.AtMs < 0 || item.AtMs >= phase.Timeline.DurationMs || item.EffectId != 0)
                         report.Error(Source, itemPath, "Cast action request must be the first and only request, within the timeline duration.", businessId.ToString());
                     continue;
                 }
@@ -1485,10 +1463,21 @@ namespace AbilityKit.Demo.Moba.Services
                     triggers,
                     item.EffectId,
                     report,
-                    itemPath + ".effectId",
+                    path + "." + field.Path(camelCase: true),
                     businessId,
                     TriggerPlanScope.Global);
             }
+        }
+
+        private static void ValidateTableTriggerRefs<TRow>(MobaTableTriggerReferenceCatalog.Table<TRow> table, TRow row,
+            TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, string path, int businessId) where TRow : class
+        {
+            table.VisitRow(row, (field, ids) =>
+            {
+                var fieldPath = path + "." + field.PathSegment;
+                if (field.IsSingle) RequiredTriggerRef(triggers, ids[0], report, fieldPath, businessId, field.Scope);
+                else ValidateTriggerRefs(triggers, ids, report, fieldPath, businessId, field.Scope);
+            });
         }
 
         private static void ValidateTriggerRefs(TriggerPlanJsonDatabase triggers, IReadOnlyList<int> ids, MobaRuntimeValidationReport report, string path, int businessId, TriggerPlanScope? expectedScope = null)

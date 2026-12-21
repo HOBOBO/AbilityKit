@@ -5,6 +5,7 @@ using AbilityKit.Core.Logging;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Triggering.Payload;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Behavior;
@@ -15,13 +16,17 @@ namespace AbilityKit.Demo.Moba.Predicates
 {
     public enum CombatPredicateTargetMode
     {
+        [MobaPlanActionOption("目标")]
         Target = 0,
+        [MobaPlanActionOption("来源")]
         Source = 1
     }
 
     public enum HealthPercentCompareType
     {
+        [MobaPlanActionOption("小于")]
         LessThan = 0,
+        [MobaPlanActionOption("大于")]
         GreaterThan = 1
     }
 
@@ -32,6 +37,8 @@ namespace AbilityKit.Demo.Moba.Predicates
             public const string HasQueryTarget = "has_query_target";
             public const string HasBuff = "has_buff";
             public const string HealthPercent = "health_percent";
+            public const string PayloadActorType = "payload_actor_type";
+            public const string SourceTargetTagRules = "source_target_tag_rules";
         }
 
         public static class Argument
@@ -41,14 +48,21 @@ namespace AbilityKit.Demo.Moba.Predicates
             public const string TargetMode = "target_mode";
             public const string Threshold = "threshold";
             public const string CompareType = "compare_type";
+            public const string QueryTemplateId = "query_template_id";
+            public const string SourceRuleGroupId = "source_rule_group_id";
+            public const string TargetRuleGroupId = "target_rule_group_id";
+            public const string Participant = "participant";
+            public const string MainType = "main_type";
+            public const string UnitSubType = "unit_sub_type";
             public const string FirstPosition = "0";
             public const string SecondPosition = "1";
         }
 
         public static class Function
         {
-            public const string HasQueryTarget = "predicate:has_query_target";
-            public const string HasBuff = "predicate:has_buff";
+            internal const string Prefix = "predicate:";
+            public const string HasQueryTarget = Prefix + Type.HasQueryTarget;
+            public const string HasBuff = Prefix + Type.HasBuff;
             public const string HasBuffOwner = "predicate:has_buff_owner";
             public const string OwnerMatchesPayloadSource = "predicate:owner_matches_payload_source";
             public const string OwnerMatchesPayloadTarget = "predicate:owner_matches_payload_target";
@@ -57,7 +71,7 @@ namespace AbilityKit.Demo.Moba.Predicates
             public const string PayloadActorType = "predicate:payload_target_actor_type";
             public const string PayloadSourceActorType = "predicate:payload_source_actor_type";
             public const string TargetIsFlyingProjectile = "predicate:target_is_flying_projectile";
-            public const string SourceTargetTagRules = "predicate:source_target_tag_rules";
+            public const string SourceTargetTagRules = Prefix + Type.SourceTargetTagRules;
         }
     }
 

@@ -4911,7 +4911,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
         private void DrawPayloadPath(TriggerValueRefData value, TriggerDefinitionData trigger, TriggerValueType expectedType)
         {
             var fields = new List<PathOption>();
-            if (trigger != null && _events != null &&
+            if (trigger != null && trigger.EntryMode == TriggerEntryMode.Event && _events != null &&
                 _events.TryResolve(trigger.Event, out var definition) && definition.PayloadFields != null)
             {
                 for (var i = 0; i < definition.PayloadFields.Count; i++)

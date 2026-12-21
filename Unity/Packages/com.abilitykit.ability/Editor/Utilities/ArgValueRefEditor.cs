@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using AbilityKit.Ability.Config.Authoring;
+using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Variables.Numeric.Expression;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
@@ -74,23 +75,25 @@ namespace AbilityKit.Ability.Editor.Utilities
 
         public TriggerEventDefinitionData ResolveEventDefinition()
         {
-            if (Trigger == null || Events == null) return null;
+            if (Trigger == null || Trigger.EntryMode != TriggerEntryMode.Event || Events == null) return null;
             Events.TryResolve(Trigger.Event, out var definition);
             return definition;
         }
 
-        internal TriggerAuthoringPayloadFieldId[] ResolveFieldIds()
+        internal IReadOnlyList<TriggerPayloadFieldData> ResolveReadablePayloadFields() =>
+            Events?.GetReadablePayloadFields(Trigger?.Event, ResolveEventDefinition()) ?? System.Array.Empty<TriggerPayloadFieldData>();
+
+        internal TriggerAuthoringPayloadFieldId[] ResolveFieldIds(TriggerParameterDescriptor parameter = null)
         {
             if (Trigger == null) return System.Array.Empty<TriggerAuthoringPayloadFieldId>();
             if (Trigger.EntryMode == TriggerEntryMode.Callable)
-                return TriggerAuthoringPayloadFieldId.Intersect(DirectFieldIdContracts);
+                return TriggerAuthoringPayloadFieldId.Intersect(DirectFieldIdContracts, parameter);
 
-            var contracts = new List<IReadOnlyList<TriggerAuthoringPayloadFieldId>>
-            {
-                TriggerAuthoringExtensionRegistry.GetEventFieldIds(Project, Trigger.Event, ResolveEventDefinition())
-            };
+            var contracts = new List<IReadOnlyList<TriggerAuthoringPayloadFieldId>>();
+            if (Events != null) contracts.AddRange(Events.GetFieldIdContracts(Trigger.Event, ResolveEventDefinition()));
+            if (contracts.Count == 0) return System.Array.Empty<TriggerAuthoringPayloadFieldId>();
             if (DirectFieldIdContracts != null) contracts.AddRange(DirectFieldIdContracts);
-            return TriggerAuthoringPayloadFieldId.Intersect(contracts);
+            return TriggerAuthoringPayloadFieldId.Intersect(contracts, parameter);
         }
     }
 
@@ -518,9 +521,9 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (value == null) throw new System.ArgumentNullException(nameof(value));
             context = context ?? new TriggerAuthoringValueRefEditorContext();
 
-            if (parameter?.SemanticId == TriggerAuthoringPayloadFieldId.SemanticId)
+            if (parameter?.SemanticId == TriggerAuthoringSemanticIds.PayloadFieldId)
             {
-                DrawPayloadFieldId(value, context);
+                DrawPayloadFieldId(value, parameter, context);
                 return;
             }
 
@@ -560,15 +563,17 @@ namespace AbilityKit.Ability.Editor.Utilities
             }
         }
 
-        private static void DrawPayloadFieldId(TriggerValueRefData value, TriggerAuthoringValueRefEditorContext context)
+        private static void DrawPayloadFieldId(TriggerValueRefData value, TriggerParameterDescriptor parameter, TriggerAuthoringValueRefEditorContext context)
         {
-            var options = context.ResolveFieldIds();
+            var options = context.ResolveFieldIds(parameter);
             var isConstant = value.Source == TriggerValueSource.Constant && value.Type == TriggerValueType.Integer;
+            if (isConstant)
+                value.IntegerValue = EditorGUILayout.LongField("字段 ID", value.IntegerValue);
             var current = isConstant ? "当前字段 ID：" + value.IntegerValue : "当前值：" + value.Source;
             if (options.Length == 0)
             {
                 EditorGUILayout.LabelField(current);
-                EditorGUILayout.HelpBox("没有可确认的公共整数字段；保留当前值。", MessageType.Info);
+                EditorGUILayout.HelpBox("没有可确认的公共可选字段；保留当前值。", MessageType.Info);
                 return;
             }
 
@@ -604,8 +609,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             switch (source)
             {
                 case TriggerValueSource.Payload:
-                    var eventDefinition = context.ResolveEventDefinition();
-                    var fields = eventDefinition != null ? eventDefinition.PayloadFields : null;
+                    var fields = context.ResolveReadablePayloadFields();
                     if (fields != null)
                     {
                         for (var i = 0; i < fields.Count; i++)
@@ -1336,8 +1340,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             context = context ?? new TriggerAuthoringValueRefEditorContext();
             var result = new List<TriggerAuthoringExpressionReference>();
 
-            var eventDefinition = context.ResolveEventDefinition();
-            AddExpressionFields(result, eventDefinition != null ? eventDefinition.PayloadFields : null, "payload.", "事件参数/");
+            AddExpressionFields(result, context.ResolveReadablePayloadFields(), "payload.", "事件参数/");
 
             var valueSources = context.ValueSources != null ? context.ValueSources.Definitions : null;
             if (valueSources != null)

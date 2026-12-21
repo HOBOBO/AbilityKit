@@ -27,6 +27,9 @@ using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Console.Bootstrap;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Buffs;
+using AbilityKit.Demo.Moba.Services.Projectile;
+using AbilityKit.Demo.Moba.Services.Map;
 using AbilityKit.Demo.Moba.Services.StateImport;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Share;
@@ -184,6 +187,8 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
             Assert.True(accessors.TryGetInt(in boxed, fieldId, out var boxedValue), $"Missing object field {field}.");
             Assert.Equal(expected, typedValue);
             Assert.Equal(expected, boxedValue);
+            Assert.True(accessors.TryGetDouble(in payload, fieldId, out var typedNumericValue));
+            Assert.Equal((double)expected, typedNumericValue);
             Assert.True(accessors.TryGetDouble(in boxed, fieldId, out var numericValue));
             Assert.Equal((double)expected, numericValue);
         }
@@ -278,6 +283,303 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal(typeof(MobaMinionBaseDamageEvent), minionArgsType);
         Assert.True(registry.TryGetArgsType(MobaStructureEvents.Destroyed, out var structureArgsType));
         Assert.Equal(typeof(MobaStructureEventArgs), structureArgsType);
+    }
+
+    [Fact]
+    public void Generated_payload_accessors_are_installed_in_the_world_registry()
+    {
+        using var bootstrapper = CreateLaneBattle();
+        bootstrapper.Initialize();
+        bootstrapper.Start();
+        for (var step = 0; step < 8 && bootstrapper.Context.EcsWorld == null; step++) bootstrapper.Tick();
+        bootstrapper.SetupBattle();
+
+        var registry = bootstrapper.RuntimeServices!.Resolve<IPayloadAccessorRegistry>();
+        var objectAccessor = new MobaObjectPayloadAccessor(Assert.IsType<PayloadAccessorRegistry>(registry));
+        var hit = new ProjectileHitArgs
+        {
+            DistanceTravelled = 42.5f, ElapsedSeconds = 0.75f, ElapsedFrames = 30, SpawnFrame = 120,
+            SpawnPosition = new Vec3(1, 2, 3), TargetHp = 50, TargetMaxHp = 200, TargetMissingHealthRatio = 0.75f,
+            SkillLevel = 3, TargetActorId = 41
+        };
+        AssertPayload(hit, ("projectile_distance_travelled", 42.5, false), ("projectile_elapsed_seconds", 0.75, false),
+            ("projectile_elapsed_frames", 30, true), ("projectile_spawn_frame", 120, true), ("projectile_spawn_position_x", 1, false),
+            ("projectile_spawn_position_y", 2, false), ("projectile_spawn_position_z", 3, false), ("projectile_target_hp", 50, false),
+            ("projectile_target_max_hp", 200, false), ("projectile_target_missing_health_ratio", 0.75, false), ("projectile_skill_level", 3, false));
+        var configs = bootstrapper.RuntimeServices.Resolve<MobaConfigDatabase>();
+        var parameter = configs.GetAllSkills().Where(skill => skill != null && skill.LevelTableId > 0)
+            .SelectMany(skill => configs.TryGetSkillLevelTable(skill.LevelTableId, out var table) && table?.ParamNames != null
+                ? table.ParamNames : Array.Empty<string>()).First(name => !string.IsNullOrWhiteSpace(name));
+        var parameterField = MobaBattlePayloadFields.FieldId("skill_level_" + parameter);
+        Assert.True(registry.TryIsFieldSupported(typeof(SkillCastContext), SkillRulePayloadFields.FieldId("skill.param." + parameter), out var castParameterSupported) && castParameterSupported);
+        Assert.True(registry.TryIsFieldSupported(typeof(SkillCastContext), SkillRulePayloadFields.FieldId("skill.param.__undeclared_test__"), out var unknownCastParameterSupported) && !unknownCastParameterSupported);
+        var fixedField = MobaBattlePayloadFields.FieldId("projectile_skill_level");
+        object boxedHit = hit;
+        Assert.True(registry.TryIsFieldSupported(typeof(ProjectileHitArgs), parameterField, out var parameterSupported) && parameterSupported);
+        Assert.False(registry.TryGetDouble(in boxedHit, parameterField, out _));
+        hit.SetSkillParameter(parameterField, 9.25);
+        hit.SetSkillParameter(fixedField, 99);
+        Assert.True(registry.TryGetDouble(in hit, parameterField, out var parameterValue));
+        Assert.Equal(9.25, parameterValue);
+        Assert.True(objectAccessor.TryGet(in boxedHit, parameterField, out double boxedParameter));
+        Assert.Equal(9.25, boxedParameter);
+        Assert.False(registry.TryGetInt(in boxedHit, parameterField, out _));
+        Assert.True(registry.TryGetDouble(in boxedHit, fixedField, out var level));
+        Assert.Equal(3d, level);
+        Assert.False(registry.TryGetInt(in boxedHit, fixedField, out _));
+        Assert.False(registry.TryGetDouble(in boxedHit, MobaBattlePayloadFields.FieldId("target_actor_id"), out _));
+        var exit = new ProjectileEventArgs { EventId = "projectile.exit", ExitReason = ProjectileExitReason.Blocked };
+        object boxedExit = exit;
+        var exitField = MobaBattlePayloadFields.FieldId("projectile_exit_reason");
+        Assert.False(registry.TryIsFieldSupported(typeof(ProjectileEventArgs), exitField, out _));
+        Assert.True(MobaProjectileEventPayloadAccessor.SupportsField(exitField));
+        Assert.True(registry.TryGetInt(in boxedExit, exitField, out var exitReason));
+        Assert.Equal((int)ProjectileExitReason.Blocked, exitReason);
+        Assert.True(objectAccessor.TryGet(in boxedExit, exitField, out double exitNumber));
+        Assert.Equal((double)ProjectileExitReason.Blocked, exitNumber);
+        exit.EventId = "projectile.tick";
+        Assert.False(registry.TryGetDouble(in boxedExit, exitField, out _));
+        Assert.False(objectAccessor.TryGet(in boxedExit, exitField, out int _));
+        var area = new AreaEventArgs { CrossingDirection = -1, HasResidenceSample = true, ResidenceMs = 125.5f, ResidenceRatio = 0.75f, TargetActorId = 42 };
+        AssertPayload(area, ("crossing_direction", -1, true), ("area_residence_ms", 125.5, false), ("area_residence_ratio", 0.75, false));
+        object boxedArea = area;
+        area.HasResidenceSample = false;
+        foreach (var path in new[] { "area_residence_ms", "area_residence_ratio" })
+        {
+            var fieldId = MobaBattlePayloadFields.FieldId(path);
+            Assert.True(registry.TryIsFieldSupported(typeof(AreaEventArgs), fieldId, out var supported) && supported);
+            Assert.False(registry.TryGetDouble(in area, fieldId, out var unavailable));
+            Assert.Equal(0d, unavailable);
+            Assert.False(registry.TryGetDouble(in boxedArea, fieldId, out _));
+            Assert.False(objectAccessor.TryGet(in boxedArea, fieldId, out double _));
+            Assert.False(objectAccessor.TryGet(in boxedArea, fieldId, out int _));
+        }
+        Assert.True(registry.TryGetInt(in area, MobaBattlePayloadFields.FieldId("crossing_direction"), out var crossing));
+        Assert.Equal(-1, crossing);
+        Assert.False(registry.TryGetDouble(in boxedArea, MobaBattlePayloadFields.FieldId("target_actor_id"), out _));
+        Assert.False(objectAccessor.TryGet(in boxedArea, MobaBattlePayloadFields.FieldId("target_actor_id"), out int _));
+        AreaEventArgs missingArea = null!;
+        Assert.False(registry.TryGetDouble(in missingArea, MobaBattlePayloadFields.FieldId("crossing_direction"), out _));
+        var buffStage = new BuffTriggerContext { TargetActorId = 41, SourceActorId = 12 };
+        AssertPayload(buffStage, ("target_actor_id", 41, true));
+        object boxedBuffStage = buffStage;
+        var sourceField = MobaBattlePayloadFields.FieldId("source_actor_id");
+        Assert.False(registry.TryGetInt(in buffStage, sourceField, out _));
+        Assert.False(registry.TryGetDouble(in boxedBuffStage, sourceField, out _));
+        Assert.False(objectAccessor.TryGet(in boxedBuffStage, sourceField, out int _));
+        var lifecycle = new GameplayLifecycleEventArgs(12, 2.5f, 0.25f, "test", 2, 1, 8.75d);
+        AssertPayload(lifecycle, ("frame_index", 12, true), ("elapsed_seconds", 2.5, false),
+            ("delta_seconds", 0.25, false), ("win_team_id", 2, true), ("team_id", 1, true), ("score", 8.75, false));
+        foreach (var waveId in new[] { (long)int.MaxValue, (long)int.MaxValue + 1, (1L << 32) + 17, long.MaxValue })
+        {
+            var minion = new MobaMinionBaseDamageEvent(waveId, 42, 1, 2, 8, 13);
+            AssertPayload(minion, ("actor_id", 42, true), ("source_team_id", 1, true), ("target_team_id", 2, true),
+                ("damage", 8, true), ("wave_id", unchecked((int)waveId), true), ("frame", 13, true));
+        }
+        var structure = new MobaStructureEventArgs(23, 45, MobaStructureKind.Tower, 1, 42, 8.25f, 19.5f);
+        AssertPayload(structure, ("structure_actor_id", 23, true), ("structure_id", 45, true),
+            ("structure_kind", (int)MobaStructureKind.Tower, true), ("team_id", 1, true), ("winner_team_id", structure.WinnerTeamId, true),
+            ("source_actor_id", 42, true), ("damage", 8.25, false), ("remaining_hp", 19.5, false));
+        Assert.False(registry.TryGetInt(new MobaMinionBaseDamageEvent(1, 42, 1, 2, 8, 13), MobaBattlePayloadFields.FieldId("team_id"), out _));
+
+        foreach (var allowDead in new[] { false, true })
+        {
+            var request = new MobaHealRequest(11, 12, 2, 50.25f, 3, 4, allowDeadTarget: allowDead);
+            AssertPayload(request, ("healer_actor_id", 11, true), ("target_actor_id", 12, true),
+                ("heal_type", 2, true), ("requested_value", 50.25, false), ("reason_kind", 3, true),
+                ("reason_param", 4, true), ("allow_dead_target", allowDead ? 1 : 0, true));
+        }
+        foreach (var kind in new[] { MobaHealthChangeKind.Heal, MobaHealthChangeKind.Damage, MobaHealthChangeKind.Respawn })
+        {
+            foreach (var applied in new[] { 20.5f, 50.25f, 60f })
+            {
+                var health = new MobaHealthChangeResult(kind, 11, 12, 2, 3, 4, 50.25f, applied, 80f, 100f, 125f, default);
+                var overheal = kind == MobaHealthChangeKind.Heal ? Math.Max(0d, 50.25f - applied) : 0d;
+                AssertPayload(health, ("change_kind", (int)kind, true), ("source_actor_id", 11, true),
+                    ("target_actor_id", 12, true), ("value_type", 2, true), ("requested_value", 50.25, false),
+                    ("applied_value", applied, false), ("overheal_value", overheal, false), ("old_hp", 80, false),
+                    ("target_hp", 100, false), ("target_max_hp", 125, false), ("reason_kind", 3, true), ("reason_param", 4, true));
+            }
+        }
+        AssertPayload(new UnitDieEventPayload(12, 11, 2, 3, 4, 8.25f), ("unit_actor_id", 12, true),
+            ("target_actor_id", 12, true), ("killer_actor_id", 11, true), ("attacker_actor_id", 11, true),
+            ("damage_type", 2, true), ("reason_kind", 3, true), ("reason_param", 4, true), ("damage_value", 8.25, false));
+        var unit = new UnitEventPayload(12, default, default, default, default, 3003);
+        AssertPayload(unit, ("unit_actor_id", 12, true));
+        foreach (var path in new[] { "team", "main_type", "unit_sub_type", "owner_player_id", "killer_actor_id" })
+        {
+            Assert.False(registry.TryGetInt(in unit, MobaBattlePayloadFields.FieldId(path), out _));
+            Assert.False(registry.TryGetDouble(in unit, MobaBattlePayloadFields.FieldId(path), out _));
+        }
+        var summon = new SummonEventPayload
+        {
+            SummonActorId = 12, SummonId = 30030502, OwnerActorId = 11, RootOwnerActorId = 21, Reason = -1
+        };
+        AssertPayload(summon, ("summon_actor_id", 12, true), ("summon_id", 30030502, true),
+            ("owner_actor_id", 11, true), ("root_owner_actor_id", 21, true), ("reason", -1, true));
+        SummonEventPayload missingSummon = null!;
+        foreach (var path in new[] { "summon_actor_id", "summon_id", "owner_actor_id", "root_owner_actor_id", "reason" })
+        {
+            var fieldId = MobaBattlePayloadFields.FieldId(path);
+            Assert.False(registry.TryGetInt(in missingSummon, fieldId, out _));
+            Assert.False(registry.TryGetDouble(in missingSummon, fieldId, out _));
+        }
+        object boxedSummon = summon;
+        foreach (var path in new[] { "source_actor_id", "damage_value" })
+        {
+            var fieldId = MobaBattlePayloadFields.FieldId(path);
+            Assert.False(MobaSummonEventPayloadAccessor.SupportsField(fieldId));
+            Assert.False(registry.TryGetInt(in summon, fieldId, out _));
+            Assert.False(registry.TryGetDouble(in summon, fieldId, out _));
+            Assert.False(registry.TryGetInt(in boxedSummon, fieldId, out _));
+            Assert.False(registry.TryGetDouble(in boxedSummon, fieldId, out _));
+        }
+        var summonTargetField = MobaBattlePayloadFields.FieldId("target_actor_id");
+        Assert.False(MobaSummonEventPayloadAccessor.SupportsField(summonTargetField));
+        Assert.True(registry.TryIsFieldSupported(typeof(SummonEventPayload), summonTargetField, out var supportsSummonTarget));
+        Assert.False(supportsSummonTarget);
+        Assert.False(registry.TryGetInt(in summon, summonTargetField, out _));
+        Assert.False(registry.TryGetDouble(in summon, summonTargetField, out _));
+        Assert.False(registry.TryGetInt(in boxedSummon, summonTargetField, out _));
+        Assert.False(registry.TryGetDouble(in boxedSummon, summonTargetField, out _));
+        Assert.False(registry.TryGetInt<object>(in boxedSummon, summonTargetField, out _));
+        Assert.False(registry.TryGetDouble<object>(in boxedSummon, summonTargetField, out _));
+        Assert.False(objectAccessor.TryGet(in boxedSummon, summonTargetField, out int _));
+        Assert.False(objectAccessor.TryGet(in boxedSummon, summonTargetField, out double _));
+        Assert.False(objectAccessor.TryGet(in boxedSummon, SkillRulePayloadFields.LegacyFieldId("summon_actor_id"), out int _));
+
+        var attack = new AttackInfo
+        {
+            AttackerActorId = 11, TargetActorId = 12, DamageType = DamageType.True,
+            CritType = CritType.None, ReasonKind = DamageReasonKind.Skill, ReasonParam = 4,
+            TargetHp = 80.5f, TargetMaxHp = 125f
+        };
+        attack.BaseDamage.BaseValue = 30f;
+        attack.BaseDamage.Apply(new CombatNumberModifier(CombatNumberModifierOp.Add, 5.25f));
+        attack.DamageRate.BaseValue = 1.5f;
+        attack.FlatBonus.BaseValue = 2.25f;
+        attack.FinalDamage.BaseValue = 42.5f;
+        AssertPayload(attack, ("attacker_actor_id", 11, true), ("target_actor_id", 12, true),
+            ("damage_type", (int)DamageType.True, true), ("crit_type", (int)CritType.None, true),
+            ("reason_kind", (int)DamageReasonKind.Skill, true), ("reason_param", 4, true),
+            ("base_damage", 35.25, false), ("damage_rate", 1.5, false), ("flat_bonus", 2.25, false),
+            ("final_damage", 42.5, false), ("target_hp", 80.5, false), ("target_max_hp", 125, false));
+        var damage = new DamageResult
+        {
+            AttackerActorId = 11, TargetActorId = 12, DamageType = DamageType.True,
+            CritType = CritType.None, ReasonKind = DamageReasonKind.Skill, ReasonParam = 4,
+            Value = 30.25f, ShieldAbsorb = 5.25f, TargetHp = 50.25f, TargetMaxHp = 125f
+        };
+        AssertPayload(damage, ("attacker_actor_id", 11, true), ("target_actor_id", 12, true),
+            ("damage_type", (int)DamageType.True, true), ("crit_type", (int)CritType.None, true),
+            ("reason_kind", (int)DamageReasonKind.Skill, true), ("reason_param", 4, true),
+            ("damage_value", 30.25, false), ("shield_absorb", 5.25, false),
+            ("target_hp", 50.25, false), ("target_max_hp", 125, false));
+        AttackInfo missingAttack = null!;
+        DamageResult missingDamage = null!;
+        var targetField = MobaBattlePayloadFields.FieldId("target_actor_id");
+        var hpField = MobaBattlePayloadFields.FieldId("target_hp");
+        Assert.False(registry.TryGetInt(in missingAttack, targetField, out _));
+        Assert.False(registry.TryGetDouble(in missingDamage, hpField, out _));
+        var calc = new AttackCalcInfo(attack);
+        calc.SourceActorId = 91;
+        calc.TargetActorId = 92;
+        calc.RawDamage.BaseValue = 45.5f;
+        calc.MitigatedDamage.BaseValue = 35.5f;
+        calc.ShieldAbsorb.BaseValue = 5.25f;
+        calc.HpDamage.BaseValue = 30.25f;
+        calc.FinalDamage.BaseValue = 60f;
+        AssertPayload(calc, ("attacker_actor_id", 11, true), ("target_actor_id", 12, true),
+            ("damage_type", (int)DamageType.True, true), ("crit_type", (int)CritType.None, true),
+            ("reason_kind", (int)DamageReasonKind.Skill, true), ("reason_param", 4, true),
+            ("base_damage", 35.25, false), ("damage_rate", 1.5, false), ("flat_bonus", 2.25, false),
+            ("final_damage", 42.5, false), ("raw_damage", 45.5, false), ("mitigated_damage", 35.5, false),
+            ("shield_absorb", 5.25, false), ("hp_damage", 30.25, false));
+        object boxedCalculation = calc;
+        foreach (var path in new[] { "target_hp", "target_max_hp" })
+        {
+            var fieldId = MobaBattlePayloadFields.FieldId(path);
+            Assert.False(MobaAttackCalcInfoPayloadAccessor.SupportsField(fieldId));
+            Assert.True(registry.TryIsFieldSupported(typeof(AttackCalcInfo), fieldId, out var supported));
+            Assert.False(supported);
+            Assert.False(registry.TryGetDouble(in calc, fieldId, out _));
+            Assert.False(registry.TryGetInt(in boxedCalculation, fieldId, out _));
+            Assert.False(registry.TryGetDouble(in boxedCalculation, fieldId, out _));
+            Assert.False(objectAccessor.TryGet(in boxedCalculation, fieldId, out double _));
+            Assert.True(registry.TryGetDouble(in attack, fieldId, out _));
+            Assert.True(registry.TryGetDouble(in damage, fieldId, out _));
+        }
+        Assert.True(objectAccessor.TryGet(in boxedCalculation, MobaBattlePayloadFields.FieldId("target_actor_id"), out int calculationTarget));
+        Assert.Equal(12, calculationTarget);
+        Assert.True(objectAccessor.TryGet(in boxedCalculation, MobaBattlePayloadFields.FieldId("final_damage"), out double calculationFinal));
+        Assert.Equal(42.5, calculationFinal);
+        var withoutAttack = new AttackCalcInfo(null);
+        withoutAttack.RawDamage.BaseValue = 9.5f;
+        foreach (var path in new[] { "attacker_actor_id", "target_actor_id", "damage_type", "crit_type", "reason_kind", "reason_param",
+                     "base_damage", "damage_rate", "flat_bonus", "final_damage" })
+        {
+            var fieldId = MobaBattlePayloadFields.FieldId(path);
+            Assert.False(registry.TryGetInt(in withoutAttack, fieldId, out _));
+            Assert.False(registry.TryGetDouble(in withoutAttack, fieldId, out _));
+        }
+        Assert.True(registry.TryGetDouble(in withoutAttack, MobaBattlePayloadFields.FieldId("raw_damage"), out var raw));
+        Assert.Equal(9.5, raw);
+        AttackCalcInfo missingCalculation = null!;
+        Assert.False(registry.TryGetInt(in missingCalculation, targetField, out _));
+        Assert.False(registry.TryGetDouble(in missingCalculation, MobaBattlePayloadFields.FieldId("raw_damage"), out _));
+        object boxedDamage = damage;
+        Assert.True(objectAccessor.TryGet(in boxedDamage, MobaBattlePayloadFields.FieldId("damage_value"), out double boxedValue));
+        Assert.Equal(30.25, boxedValue);
+        Assert.False(objectAccessor.TryGet(in boxedDamage, MobaBattlePayloadFields.FieldId("damage_value"), out int _));
+        foreach (var path in new[] { "attacker_actor_id", "target_actor_id", "damage_value", "reason_kind", "reason_param", "source_actor_id" })
+        {
+            var legacyId = SkillRulePayloadFields.LegacyFieldId(path);
+            foreach (object payload in new object[] { attack, calc, damage, buffStage })
+            {
+                Assert.False(objectAccessor.TryGet(in payload, legacyId, out int _));
+                Assert.False(objectAccessor.TryGet(in payload, legacyId, out double _));
+                Assert.False(registry.TryGetInt(in payload, legacyId, out _));
+                Assert.False(registry.TryGetDouble(in payload, legacyId, out _));
+            }
+        }
+
+        void AssertPayload<T>(T payload, params (string Path, double Value, bool SupportsInt)[] expected)
+        {
+            Assert.True(MobaGeneratedPayloadAccessorManifest.TryGetFields(typeof(T), out var fields));
+            Assert.Equal(expected.Length, fields.Count);
+            Assert.True(MobaGeneratedPayloadAccessorManifest.TryGetFieldSupport(typeof(T), out var supports));
+            object boxed = payload!;
+            foreach (var (path, value, supportsInt) in expected)
+            {
+                var field = Assert.Single(fields, candidate => candidate.Path == path);
+                Assert.Equal(MobaBattlePayloadFields.FieldId(path), field.Id);
+                Assert.Equal(supportsInt, field.SupportsInt);
+                Assert.True(supports(field.Id));
+                Assert.True(registry.TryIsFieldSupported(typeof(T), field.Id, out var supported) && supported);
+                Assert.True(registry.TryGetDouble(in payload, field.Id, out var number));
+                Assert.Equal(value, number);
+                Assert.True(registry.TryGetDouble(in boxed, field.Id, out number));
+                Assert.Equal(value, number);
+                Assert.True(registry.TryGetDouble<object>(in boxed, field.Id, out number));
+                Assert.Equal(value, number);
+                Assert.True(objectAccessor.TryGet(in boxed, field.Id, out double objectNumber));
+                Assert.Equal(value, objectNumber);
+                Assert.Equal(supportsInt, registry.TryGetInt(in payload, field.Id, out var integer));
+                Assert.Equal(supportsInt ? (int)value : 0, integer);
+                Assert.Equal(supportsInt, registry.TryGetInt(in boxed, field.Id, out integer));
+                Assert.Equal(supportsInt ? (int)value : 0, integer);
+                Assert.Equal(supportsInt, registry.TryGetInt<object>(in boxed, field.Id, out integer));
+                Assert.Equal(supportsInt ? (int)value : 0, integer);
+                Assert.Equal(supportsInt, objectAccessor.TryGet(in boxed, field.Id, out int objectInteger));
+                Assert.Equal(supportsInt ? (int)value : 0, objectInteger);
+            }
+            var unknown = MobaBattlePayloadFields.FieldId("unmapped_test_field");
+            Assert.False(supports(unknown));
+            Assert.False(registry.TryGetDouble(in payload, unknown, out _));
+            Assert.False(registry.TryGetInt(in boxed, unknown, out _));
+            Assert.False(objectAccessor.TryGet(in boxed, unknown, out int _));
+            Assert.False(objectAccessor.TryGet(in boxed, unknown, out double _));
+        }
     }
 
     [Fact]
@@ -433,6 +735,66 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.True(projectiles.TryGetRuntimeState(projectileId, out _), "The target-frame physical projectile was consumed before the next tick.");
         Assert.True(links.TryGetActorId(projectileId, out restoredActorId));
         Assert.Equal(projectileActorId, restoredActorId);
+    }
+
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Minion_terminal_producer_dispatches_structure_damage_once_in_both_worlds(SyncMode syncMode)
+    {
+        using var bootstrapper = CreateLaneBattle(syncMode);
+        bootstrapper.Initialize();
+        bootstrapper.Start();
+        for (var frame = 0; frame < 8 && bootstrapper.Context.EcsWorld == null; frame++) bootstrapper.Tick();
+        bootstrapper.SetupBattle();
+
+        var services = bootstrapper.RuntimeServices!;
+        var waves = services.Resolve<MobaMinionWaveService>();
+        var actors = services.Resolve<MobaActorRegistry>();
+        var route = services.Resolve<IMobaMinionRouteRuntimeConfig>().DefaultRoute;
+        var structures = services.Resolve<MobaStructureService>();
+        Assert.Equal(MobaMinionTerminalPolicy.BaseDamageEvent, route.TerminalPolicy);
+        for (var frame = 0; frame < 40 && waves.ActiveCount < 2; frame++) bootstrapper.Tick();
+        var minions = new List<MobaMinionRuntimeView>();
+        waves.CopyActiveRuntimeViews(minions);
+        var minion = minions.First(runtime => runtime.Team == Team.Team1);
+        Assert.True(actors.TryGet(minion.ActorId, out var actor));
+        Assert.True(structures.TryGetNextTarget((int)Team.Team2, out var targetId));
+        Assert.True(actors.TryGet(targetId, out var target));
+        Assert.Equal(UnitSubType.Tower, target.unitSubType.Value);
+
+        var eventId = TriggeringIdUtil.GetEventEid(MobaMinionEvents.BaseDamage);
+        var events = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var channels = new List<string>();
+        var initialHp = target.GetMobaAttrs().Hp;
+        using var typed = events.Subscribe(new EventKey<MobaMinionBaseDamageEvent>(eventId), payload =>
+        {
+            if (payload.ActorId != minion.ActorId) return;
+            channels.Add("typed");
+            Assert.Equal(initialHp, target.GetMobaAttrs().Hp);
+        });
+        using var boxed = events.Subscribe(new EventKey<object>(eventId), payload =>
+        {
+            if (payload is MobaMinionBaseDamageEvent request && request.ActorId == minion.ActorId)
+                channels.Add("object");
+        });
+
+        foreach (var waypoint in route.Waypoints)
+        {
+            var pose = actor.transform.Value;
+            actor.ReplaceTransform(new Transform3(waypoint, pose.Rotation, pose.Scale));
+            waves.SetAiState(minion.ActorId, MobaMinionAiState.FollowingRoute);
+            waves.Tick();
+            if (!waves.TryGetRuntime(minion.ActorId, out _)) break;
+        }
+        waves.Tick();
+
+        var terminalEvents = new List<MobaMinionBaseDamageEvent>();
+        waves.DrainBaseDamageEvents(terminalEvents);
+        var terminal = Assert.Single(terminalEvents, payload => payload.ActorId == minion.ActorId);
+        Assert.Equal((int)Team.Team2, terminal.TargetTeamId);
+        Assert.Equal(new[] { "typed", "object" }, channels);
+        Assert.Equal(initialHp - terminal.Damage, target.GetMobaAttrs().Hp);
     }
 
     [Theory]
@@ -1147,7 +1509,7 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
             projection.Hp, projection.HpMax, projection.TeamId, projection.Kind, projection.Code, projection.OwnerNetId);
     }
 
-    private static ConsoleBattleBootstrapper CreateLaneBattle()
+    private static ConsoleBattleBootstrapper CreateLaneBattle(SyncMode? syncMode = null)
     {
         // Production skill acceptance disables lane modules; these tests opt in
         // through gameplay configuration before map/bootstrap stages run.
@@ -1157,7 +1519,9 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
             MobaRuntimeConfigTableRegistry.Tables
                 .Where(table => table.FilePath != MobaConfigPaths.GameplaysFile)
                 .Select(table => table.FilePath).ToArray()));
-        return new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault(), mobaConfig: configs);
+        var config = BattleStartConfig.CreateDefault();
+        if (syncMode.HasValue) config.SyncMode = syncMode.Value;
+        return new ConsoleBattleBootstrapper(config, mobaConfig: configs);
     }
 
     private sealed class LaneGameplayAssets : ITextAssetLoader

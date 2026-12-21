@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Newtonsoft.Json.Serialization;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
@@ -14,13 +13,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
     /// </summary>
     internal static class MobaSkillFlowComparison
     {
-        private static readonly Regex TriggerField = new Regex(@"\.(effectId|(triggerIds|openTriggerIds|tickTriggerIds|closeTriggerIds)\[\d+\])$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly JsonSerializerSettings DiagnosticJson = new JsonSerializerSettings
-        {
-            ContractResolver = new CamelCasePropertyNamesContractResolver()
-        };
-
         internal sealed class Stage
         {
             internal SkillPhaseDTO Phase;
@@ -56,11 +48,26 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             .Where(stage => path == stage.Path || path.StartsWith(stage.Path + ".", StringComparison.Ordinal))
             .OrderByDescending(stage => stage.Path.Length).FirstOrDefault();
 
-        internal static int FindDiagnosticTrigger(SkillFlowDTO flow, string path)
+        internal static int FindDiagnosticTrigger(Stage stage, string path)
         {
-            if (!TriggerField.IsMatch(path)) return 0;
-            var token = JObject.FromObject(flow, JsonSerializer.Create(DiagnosticJson)).SelectToken(path);
-            return token?.Type == JTokenType.Integer ? token.Value<int>() : 0;
+            if (stage == null || path == null || !path.StartsWith(stage.Path + ".", StringComparison.Ordinal)) return 0;
+            var relative = path.Substring(stage.Path.Length + 1);
+            foreach (var field in MobaSkillFlowTriggerReferences.ReadPhase(stage.Phase, includeInactive: true))
+            {
+                var fieldPath = field.Path(camelCase: true);
+                if (field.TimelineEvent is { } item)
+                {
+                    if (relative == fieldPath) return item.EffectId;
+                    continue;
+                }
+
+                if (relative.Length <= fieldPath.Length + 2 || !relative.StartsWith(fieldPath, StringComparison.Ordinal) ||
+                    relative[fieldPath.Length] != '[' || relative[relative.Length - 1] != ']') continue;
+                var indexText = relative.AsSpan(fieldPath.Length + 1, relative.Length - fieldPath.Length - 2);
+                if (int.TryParse(indexText, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < field.Ids.Count)
+                    return field.Ids[index];
+            }
+            return 0;
         }
 
         internal static IEnumerable<(Stage Current, Stage Published, string Detail)> Changes(SkillFlowDTO current, SkillFlowDTO published, int authorIndex)
@@ -114,10 +121,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private static string DescribeIds(int[] ids) => ids.Length == 0 ? "无" : string.Join("、", ids.Select(id => $"#{id}"));
 
         private static IEnumerable<int> DirectTriggers(SkillPhaseDTO phase) =>
-            (phase.RulePlan?.TriggerIds ?? Array.Empty<int>())
-            .Concat(phase.Window?.OpenTriggerIds ?? Array.Empty<int>())
-            .Concat(phase.Window?.TickTriggerIds ?? Array.Empty<int>())
-            .Concat(phase.Window?.CloseTriggerIds ?? Array.Empty<int>());
+            MobaSkillFlowTriggerReferences.ReadPhase(phase, includeInactive: true)
+                .Where(field => field.Ids != null).SelectMany(field => field.Ids);
 
         private static JObject StageFields(SkillPhaseDTO phase)
         {

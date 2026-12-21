@@ -10,7 +10,9 @@ namespace AbilityKit.Core.Mathematics
     /// </summary>
     public static class OrientedBoxSweepQueries
     {
-        /// <summary>世界向量 → 盒本地坐标。</summary>
+        /// <summary>
+        /// 将世界向量投影到扫掠盒的局部轴，不应用中心偏移。
+        /// </summary>
         public static Vec3 ToBoxLocal(in Vec3 worldVector, in OrientedBoxSweep box)
         {
             return new Vec3(
@@ -19,7 +21,9 @@ namespace AbilityKit.Core.Mathematics
                 Vec3.Dot(worldVector, box.Forward));
         }
 
-        /// <summary>盒本地向量 → 世界坐标。</summary>
+        /// <summary>
+        /// 用扫掠盒的世界轴组合局部向量，不应用中心偏移。
+        /// </summary>
         public static Vec3 FromBoxLocal(in Vec3 localVector, in OrientedBoxSweep box)
         {
             return box.Right * localVector.X + box.Up * localVector.Y + box.Forward * localVector.Z;
@@ -49,7 +53,9 @@ namespace AbilityKit.Core.Mathematics
                 }
                 case ColliderShapeType.OBB:
                 {
-                    // OBB 中心转到盒本地系；extent = OBB 三轴在盒本地三轴上的投影之和（标准 OBB-AABB 投影）。
+                    /*
+                     * 将障碍盒转换到查询盒坐标系，累加其局部半轴在查询盒各轴上的绝对投影作为包络。
+                     */
                     var obb = shape.Obb;
                     var center = ToBoxLocal(obb.Center - box.Center, in box);
                     var oR = obb.Right;
@@ -118,9 +124,10 @@ namespace AbilityKit.Core.Mathematics
             out float distance,
             out Vec3 localNormal)
         {
-            // 贴边/已穿透：起点落在膨胀盒内时，分层射线法会返回距离≈0、法向可能反向的伪命中，
-            // 导致反向移动也被当作碰撞而卡墙。改用“穿透最浅轴”作为分离法向：沿分离向（远离）
-            // 不阻挡，沿穿透向（更深）报告 0 距离命中。
+            /*
+             * 起点处已接触或重叠时，用最浅穿透轴判定移动是继续深入还是分离。
+             * 仅继续深入时报告零距离阻挡，允许对象离开已重叠的位置。
+             */
             if (PointInsideExpanded(in localOrigin, in expanded))
             {
                 var separating = MinSeparatingAxis(in localOrigin, in expanded);

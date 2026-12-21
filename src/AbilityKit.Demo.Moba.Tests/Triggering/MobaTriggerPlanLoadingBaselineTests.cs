@@ -2,8 +2,10 @@ using AbilityKit.Ability.Config;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Console.Bootstrap;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
@@ -26,6 +28,230 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
     private const string AggregatePath = "ability/ability_trigger_plans.json";
     private const string RuleDirectory = "ability/rules";
     private const string RulePath = RuleDirectory + "/nested/override.json";
+
+    [Theory]
+    [InlineData("set_gameplay_var", "field_id_2", "base_damage", "damage.attack.before_calc", true)]
+    [InlineData("set_gameplay_var", "scopePayloadFieldId", "attacker_actor_id", "damage.attack.before_calc", false)]
+    [InlineData("set_gameplay_var", "scope_payload_field_id", "unknown_field", "damage.attack.before_calc", true)]
+    [InlineData("set_gameplay_var", "scope_payload_field_id", "unknown_field", "", false)]
+    [InlineData("set_gameplay_var", "scope_payload_field_id", "", "damage.attack.before_calc", false)]
+    [InlineData("advance_gameplay_counter", "scope_field_id", "base_damage", "damage.attack.before_calc", false)]
+    [InlineData("advance_gameplay_counter", "scope_field_id", "", "damage.attack.before_calc", true)]
+    [InlineData("add_buff", "target_actor_payload_field_id", "base_damage", "damage.attack.before_calc", false)]
+    [InlineData("add_buff", "target_payload_field_id", "unknown_field", "damage.attack.before_calc", true)]
+    [InlineData("add_buff", "target_payload_field_id", "", "damage.attack.before_calc", false)]
+    [InlineData("consume_gameplay_counter", "scope_field_id", "unknown_field", "skill.cast.start", false)]
+    [InlineData("consume_gameplay_counter", "scope_field_id", "unknown_field", "damage.apply.after", true)]
+    public void Integrity_checks_indirect_field_contracts(string actionName, string alias, string fieldName, string eventName, bool reject)
+    {
+        ActionSchemaRegistry.Register<SetGameplayVarArgs, IWorldResolver>(SetGameplayVarSchema.Instance);
+        ActionSchemaRegistry.Register<AdvanceGameplayCounterArgs, IWorldResolver>(AdvanceGameplayCounterSchema.Instance);
+        ActionSchemaRegistry.Register<AddBuffArgs, IWorldResolver>(AddBuffSchema.Instance);
+        ActionSchemaRegistry.Register<ConsumeGameplayCounterArgs, IWorldResolver>(ConsumeGameplayCounterSchema.Instance);
+        var fieldId = fieldName.Length == 0 ? 0 : MobaBattlePayloadFields.FieldId(fieldName);
+        var action = ActionCallPlan.WithArgs(TriggeringConstants.GetActionId(actionName), new Dictionary<string, ActionArgValue>
+        {
+            [alias] = ActionArgValue.OfConst(fieldId, alias),
+            ["key_id"] = ActionArgValue.OfConst(1001, "key_id"),
+            ["threshold"] = ActionArgValue.OfConst(3, "threshold"),
+            ["trigger_id"] = ActionArgValue.OfConst(990102, "trigger_id"),
+            ["buff_id"] = ActionArgValue.OfConst(1, "buff_id"),
+        });
+        const int triggerId = 990101;
+        var plan = new TriggerPlan<object>(0, 0, triggerId, actions: new[] { action });
+        var database = new TriggerPlanJsonDatabase();
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(triggerId, eventName,
+            eventName.Length == 0 ? 0 : TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.OwnerBound, in plan));
+        foreach (var registerAccessors in new[] { false, true })
+        {
+            var registry = new PayloadAccessorRegistry();
+            if (registerAccessors) MobaGeneratedPayloadAccessorManifest.Register(registry);
+            var report = new MobaRuntimeValidationReport();
+            MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, new MobaEventSubscriptionRegistry(), registry, report);
+            var failures = report.Entries.Where(entry => entry.Code.StartsWith("moba.trigger.plan.indirect_payload_field_", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(reject ? 1 : 0, failures.Length);
+            if (reject) Assert.EndsWith(".args." + alias, failures[0].Path);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("configured", false)]
+    [InlineData("other", true)]
+    public void Validators_use_current_config_for_dynamic_payload_reads(string parameterName, bool reject)
+    {
+        MobaConfigDatabase CreateConfigs(string name)
+        {
+            var configs = new MobaConfigDatabase();
+            var result = configs.ReloadFromDtoArrays(new Dictionary<Type, Array>
+            {
+                [typeof(SkillDTO)] = new[] { new SkillDTO { Id = 1, LevelTableId = 1 } },
+                [typeof(SkillLevelTableDTO)] = new[] { new SkillLevelTableDTO { Id = 1, ParamNames = new[] { name }, Levels = new[] { new SkillLevelDTO { Params = new[] { 3f } } } } }
+            }, strict: false);
+            Assert.True(result.Succeeded, result.Error);
+            return configs;
+        }
+
+        var configs = parameterName == null ? null : CreateConfigs(parameterName);
+        var events = new MobaEventSubscriptionRegistry();
+        const string eventName = "gameplay.test_dynamic_payload";
+        events.RegisterExact<ProjectileHitArgs>(eventName);
+        ActionSchemaRegistry.Register<SpawnAreaArgs, IWorldResolver>(SpawnAreaSchema.Instance);
+        ActionSchemaRegistry.Register<SetGameplayVarArgs, IWorldResolver>(SetGameplayVarSchema.Instance);
+        var fieldId = MobaBattlePayloadFields.FieldId("skill_level_configured");
+        var action = ActionCallPlan.WithArgs(TriggeringConstants.SpawnAreaId, new Dictionary<string, ActionArgValue>
+        {
+            ["area_id"] = ActionArgValue.Of(NumericValueRefDsl.Payload(fieldId), "area_id"),
+        });
+        var indirect = ActionCallPlan.WithArgs(TriggeringConstants.GetActionId("set_gameplay_var"), new Dictionary<string, ActionArgValue>
+        {
+            ["scope_payload_field_id"] = ActionArgValue.OfConst(fieldId, "scope_payload_field_id"),
+            ["key_id"] = ActionArgValue.OfConst(1001, "key_id"),
+        });
+        var plan = new TriggerPlan<object>(0, 0, 990104, actions: new[] { action, indirect });
+        var database = new TriggerPlanJsonDatabase();
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(990104, eventName,
+            TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.Global, in plan));
+        var registry = new PayloadAccessorRegistry();
+        var foreign = configs == null ? null : CreateConfigs(reject ? "configured" : "other");
+        MobaGeneratedPayloadAccessorManifest.Register(registry, foreign == null ? null : () => foreign);
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, events, registry, report, configs);
+        Assert.Equal(reject, report.Entries.Any(entry => entry.Code == "moba.trigger.plan.payload_field_incompatible"));
+        Assert.Contains(report.Entries, entry => entry.Code == "moba.trigger.plan.indirect_payload_field_incompatible");
+
+        var gameplayReport = new MobaRuntimeValidationReport();
+        MobaGameplayTriggerValidator.ValidateDatabase(database, events, gameplayReport, configs);
+        Assert.Equal(reject, gameplayReport.Entries.Any(entry => entry.Message.Contains("unknown gameplay/battle payload field id=")));
+    }
+
+    [Theory]
+    [InlineData("buff.apply", true)]
+    [InlineData("projectile.hit", true)]
+    [InlineData("presentation.play", true)]
+    [InlineData("test.external.payload", false)]
+    public void Integrity_rejects_fields_for_known_fieldless_subscriptions(string eventName, bool rejected)
+    {
+        var events = new MobaEventSubscriptionRegistry();
+        events.RegisterExact<int>("test.external.payload");
+        var id = TriggeringConstants.SpawnAreaId;
+        ActionSchemaRegistry.Register<SpawnAreaArgs, IWorldResolver>(SpawnAreaSchema.Instance);
+        var action = ActionCallPlan.WithArgs(id, new Dictionary<string, ActionArgValue>
+        {
+            ["area_id"] = ActionArgValue.Of(NumericValueRefDsl.Payload(987654321), "area_id")
+        });
+        var plan = new TriggerPlan<object>(0, 0, 990103, actions: new[] { action });
+        var database = new TriggerPlanJsonDatabase();
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(990103, eventName,
+            TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.Global, in plan));
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, events, new PayloadAccessorRegistry(), report);
+        Assert.Equal(rejected, report.Entries.Any(entry => entry.Code == "moba.trigger.plan.payload_field_incompatible"));
+        Assert.DoesNotContain(report.Entries, entry => entry.Code == "moba.trigger.plan.event_unregistered");
+    }
+
+    [Fact]
+    public void Validation_does_not_expose_previous_arguments_when_the_next_action_is_shorter()
+    {
+        var id = TriggeringConstants.SpawnAreaId;
+        ActionSchemaRegistry.Register<SpawnAreaArgs, IWorldResolver>(SpawnAreaSchema.Instance);
+        var wide = ActionCallPlan.WithArgs(id, new Dictionary<string, ActionArgValue>
+        {
+            ["area_id"] = ActionArgValue.OfConst(1, "area_id"),
+            ["extra"] = ActionArgValue.Of(NumericValueRefDsl.Payload(987654321), "extra")
+        });
+        var narrow = ActionCallPlan.WithArgs(id, new Dictionary<string, ActionArgValue>
+        {
+            ["area_id"] = ActionArgValue.OfConst(2, "area_id")
+        });
+        var database = new TriggerPlanJsonDatabase();
+        var plan = new TriggerPlan<object>(0, 0, 990102, actions: new[] { wide, narrow, new ActionCallPlan(id) });
+        var eventName = GameplayTriggerEvents.Started;
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(990102, eventName,
+            TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.Global, in plan));
+        var payloads = new PayloadAccessorRegistry();
+        payloads.RegisterIntAccessor(new GameplayLifecyclePayloadAccessor(), GameplayLifecyclePayloadAccessor.SupportsField);
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, new MobaEventSubscriptionRegistry(), payloads, report);
+        Assert.EndsWith(".actions[0].args.extra", Assert.Single(report.Entries,
+            entry => entry.Code == "moba.trigger.plan.payload_field_incompatible").Path);
+        Assert.Contains(report.Entries, entry => entry.Code == "moba.trigger.plan.action_args_invalid"
+            && entry.Path.EndsWith(".actions[2].args"));
+    }
+
+    [Theory]
+    [InlineData("magnitude_value_1", "MAGNITUDE_CURVE_32")]
+    [InlineData("magnitude_base_value", "MAGNITUDE_SECONDARY_CURVE31")]
+    public void Integrity_rejects_unknown_magnitude_keys_in_flat_actions_and_effective_tree_leaves(string flatKey, string treeKey)
+    {
+        ActionSchemaRegistry.Register<GiveDamageArgs, IWorldResolver>(GiveDamageSchema.Instance);
+        var database = new TriggerPlanJsonDatabase();
+        const string eventName = GameplayTriggerEvents.Started;
+
+        ActionCallPlan MakeAction(string key) => ActionCallPlan.WithArgs(TriggeringConstants.GiveDamageId,
+            new Dictionary<string, ActionArgValue>
+            {
+                [key] = ActionArgValue.OfConst(5, key),
+                ["damage_value"] = ActionArgValue.OfConst(13, "damage_value"),
+                ["damage_min"] = ActionArgValue.OfConst(-1, "damage_min")
+            });
+
+        var flat = new TriggerPlan<object>(0, 0, 990103, actions: new[] { MakeAction(flatKey) });
+        var tree = new TriggerPlan<object>(0, 0, 990104, actions: new[] { MakeAction("magnitude_shadowed") });
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(990103, eventName,
+            TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.Global, in flat));
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(990104, eventName,
+            TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.Global, in tree,
+            new ActionCallTriggerPlanExecutable(MakeAction(treeKey))));
+
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, new MobaEventSubscriptionRegistry(), new PayloadAccessorRegistry(), report);
+        var errors = report.Entries.Where(entry => entry.Code == "moba.trigger.plan.action_args_invalid").ToArray();
+        Assert.Equal(2, errors.Length);
+        Assert.Contains(errors, entry => entry.BlocksStartup && entry.Path.EndsWith(".actions[0].args") &&
+            entry.Message.Contains($"give_damage has an unknown magnitude parameter '{flatKey}'."));
+        Assert.Contains(errors, entry => entry.BlocksStartup && entry.Path.EndsWith(".executionRoot.args") &&
+            entry.Message.Contains($"give_damage has an unknown magnitude parameter '{treeKey}'."));
+    }
+
+    [Theory]
+    [InlineData("[{\"value\":5}]", null)]
+    [InlineData("invalid", "Invalid magnitude_terms JSON array.")]
+    [InlineData("[]", "magnitude_terms must not be empty.")]
+    public void Integrity_validates_source_buff_terms_with_output_after_string_table_resolution(string terms, string? expectedError)
+    {
+        const int triggerId = 990105;
+        const int stringTableId = 990205;
+        const string eventName = GameplayTriggerEvents.Started;
+        ActionSchemaRegistry.Register<SourceBuffArgs, IWorldResolver>(SourceBuffSchema.Instance);
+        var output = new BlackboardWriteTarget(1, 4, BlackboardKeyType.Double, "test");
+        var call = ActionCallPlan.WithArgs(SourceBuffSchema.Instance.ActionId, new Dictionary<string, ActionArgValue>
+        {
+            ["buff_id"] = ActionArgValue.OfConst(7, "buff_id"),
+            ["magnitude_terms"] = ActionArgValue.OfConst(stringTableId, "magnitude_terms"),
+            ["magnitude_result"] = ActionArgValue.OfBlackboardTarget(output, "magnitude_result")
+        });
+        var plan = new TriggerPlan<object>(0, 0, triggerId, actions: new[] { call });
+        var database = new TriggerPlanJsonDatabase();
+        database.AddString(stringTableId, terms);
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(triggerId, eventName,
+            TriggeringIdUtil.GetEventEid(eventName), TriggerPlanScope.Global, in plan,
+            new ActionCallTriggerPlanExecutable(call)));
+
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, new MobaEventSubscriptionRegistry(), new PayloadAccessorRegistry(), report);
+        var issues = report.Entries.Where(entry => entry.Code == "moba.trigger.plan.action_args_invalid");
+        if (expectedError == null)
+        {
+            Assert.Empty(issues);
+            return;
+        }
+
+        var issue = Assert.Single(issues);
+        Assert.True(issue.BlocksStartup);
+        Assert.EndsWith(".executionRoot.args", issue.Path);
+        Assert.Contains(expectedError, issue.Message);
+    }
 
     [Fact]
     public void Integrity_checks_both_tree_branches_and_ignores_shadowed_flat_actions()
@@ -146,8 +372,10 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
         Assert.Equal(scopePayloadFieldId, parsed.ScopePayloadFieldId);
     }
 
-    [Fact]
-    public void Area_timing_diagnostic_points_to_effective_tree_leaf()
+    [Theory]
+    [InlineData(true, "executionRoot.children[0]")]
+    [InlineData(false, "actions[1]")]
+    public void Area_timing_diagnostic_points_to_effective_leaf(bool useTree, string expectedLeaf)
     {
         const int triggerId = 990101;
         const int areaId = 990201;
@@ -157,17 +385,17 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
             ["duration_ms"] = ActionArgValue.OfConst(100, "duration_ms"),
         });
         var root = new SequenceTriggerPlanExecutable(new[] { new ActionCallTriggerPlanExecutable(action) });
-        var plan = new TriggerPlan<object>(0, 0, triggerId, actions: new[] { action });
+        var plan = new TriggerPlan<object>(0, 0, triggerId, actions: new[] { default(ActionCallPlan), action });
         var database = new TriggerPlanJsonDatabase();
         database.AddRecord(new TriggerPlanJsonDatabase.Record(triggerId, "", 0,
-            TriggerPlanScope.OwnerBound, in plan, root));
+            TriggerPlanScope.OwnerBound, in plan, useTree ? root : null));
         var area = new AoeMO(new AoeDTO { Id = areaId, DurationMs = 800, DelayMs = 600, OnDelayTriggerIds = new[] { 990102 } });
         var report = new MobaRuntimeValidationReport();
         MobaBattleConfigReferenceValidator.ValidateSpawnAreaEffectiveTimings(database, id => id == areaId ? area : null, report);
 
         var error = Assert.Single(report.Entries);
         Assert.Equal("moba.trigger.plan.spawn_area_effective_duration_before_delay", error.Code);
-        Assert.Equal($"trigger.{triggerId}.plan.executionRoot.children[0].args.duration_ms", error.Path);
+        Assert.Equal($"trigger.{triggerId}.plan.{expectedLeaf}.args.duration_ms", error.Path);
     }
 
     [Fact]
@@ -234,6 +462,131 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
         }
     }
 
+    [Fact]
+    public void Candidate_first_file_normalizes_duplicates_without_reusing_runtime_objects()
+    {
+        using var input = new FixtureDirectory();
+        using var documents = new LocalCandidateTriggerDocumentReuse();
+        input.Write(AggregatePath, """
+            {"FormatVersion":1,"Strings":{"0":"ignored","7":"value"},
+             "Blackboards":[{"BoardId":3},{"BoardId":0},{"BoardId":4},{"BoardId":3}],
+             "Triggers":[{"TriggerId":12,"Actions":[{"ActionId":1}]},
+                         {"TriggerId":11,"Actions":[{"ActionId":2}]},
+                         {"TriggerId":12,"Priority":8}]}
+            """);
+        var source = new BaselineFileSystem(new ResourceTreeInput(input.Root));
+        var profile = new MobaTriggerPlanLoadProfile(new[] { TriggerPlanLoadEntry.File("main", AggregatePath) });
+        var expected = MobaTriggerPlanLoader.Load(source, profile, null);
+        var cold = documents.Load(source, profile, null);
+        var hot = documents.Load(source, profile, null);
+        Assert.Equal(1, documents.Hits);
+        foreach (var actual in new[] { cold, hot })
+        {
+            Assert.Equal(expected.ContentRevision, actual.ContentRevision);
+            Assert.Equal(expected.MutationVersion, actual.MutationVersion);
+            Assert.Equal(expected.Records.Select(Describe), actual.Records.Select(Describe));
+            Assert.Equal(new[] { 12, 11 }, actual.Records.Select(record => record.TriggerId));
+            Assert.True(actual.TryGetRecordByTriggerId(12, out var last));
+            Assert.Equal(8, last.Plan.Priority);
+            Assert.False(actual.TryGetExecutionRootByTriggerId(12, out _));
+            Assert.True(actual.TryGetExecutionRootByTriggerId(11, out _));
+            Assert.Equal(new[] { 3, 4 }, actual.Blackboards.Select(board => board.BoardId));
+            Assert.True(actual.TryGetString(7, out var value));
+            Assert.Equal("value", value);
+        }
+        Assert.NotSame(cold.Blackboards[0], hot.Blackboards[0]);
+        Assert.NotSame(cold.Records[1].ExecutionRoot, hot.Records[1].ExecutionRoot);
+        Assert.NotSame(cold.Records[1].Plan.Actions, hot.Records[1].Plan.Actions);
+    }
+
+    [Fact]
+    public void Candidate_warm_first_file_owns_arguments_execution_roots_and_blackboard_keys()
+    {
+        using var input = new FixtureDirectory();
+        using var documents = new LocalCandidateTriggerDocumentReuse();
+        input.Write(AggregatePath, """
+            {"FormatVersion":1,"Triggers":[{"TriggerId":1,"Actions":[{"ActionId":2,
+             "Args":{"amount":{"Kind":"Const","ConstValue":4}}}]}],
+             "Blackboards":[{"BoardId":1,"Scope":"global","Keys":[{"KeyId":2,"Type":"Int","IntValue":4}]}]}
+            """);
+        var source = new BaselineFileSystem(new ResourceTreeInput(input.Root));
+        var profile = new MobaTriggerPlanLoadProfile(new[] { TriggerPlanLoadEntry.File("main", AggregatePath) });
+        var cold = documents.Load(source, profile, null);
+        var hot = documents.Load(source, profile, null);
+        Assert.Equal(1, documents.LastParsedLoad.Hits);
+        var record = Assert.Single(hot.Records);
+        var executable = GetAction(record);
+        record.Plan.Actions[0].Args.Clear();
+        Assert.True(executable.Action.Args.ContainsKey("AMOUNT"));
+        executable.Action.Args.Clear();
+        hot.Blackboards[0].Keys[0].IntValue = 99;
+        var next = documents.Load(source, profile, null);
+        Assert.Equal(1, documents.LastParsedLoad.Hits);
+        foreach (var other in new[] { cold, next })
+        {
+            Assert.Equal(hot.ContentRevision, other.ContentRevision);
+            Assert.Equal(4, other.Blackboards[0].Keys[0].IntValue);
+            var row = Assert.Single(other.Records);
+            Assert.True(row.Plan.Actions[0].Args.ContainsKey("amount"));
+            Assert.True(GetAction(row).Action.Args.ContainsKey("amount"));
+        }
+
+        static ActionCallTriggerPlanExecutable GetAction(TriggerPlanJsonDatabase.Record row)
+        {
+            var sequence = Assert.IsType<SequenceTriggerPlanExecutable>(row.ExecutionRoot);
+            return Assert.IsType<ActionCallTriggerPlanExecutable>(Assert.Single(sequence.Children));
+        }
+    }
+
+    [Fact]
+    public void Published_first_file_matches_separate_merge_on_the_same_warm_document()
+    {
+        var resources = Path.Combine(FindRepositoryRoot(), "Unity", "Packages", "com.abilitykit.demo.moba.view.runtime", "Resources");
+        var source = new BaselineFileSystem(new ResourceTreeInput(resources));
+        var raw = new TriggerPlanJsonDatabase();
+        raw.Load(source, AggregatePath, null, out var document);
+        Assert.NotNull(document);
+        var expected = new TriggerPlanJsonDatabase();
+        expected.MergeFrom(raw);
+        var expectedRows = expected.Records.Select(Describe).ToArray();
+        var samples = new List<(bool FirstMerge, double Milliseconds, long Bytes)>();
+        for (var round = 0; round < 13; round++)
+        {
+            Measure(round % 2 == 0, round != 0);
+            Measure(round % 2 != 0, round != 0);
+        }
+        foreach (var group in samples.GroupBy(sample => sample.FirstMerge))
+        {
+            var times = group.Select(sample => sample.Milliseconds).Order().ToArray();
+            var bytes = group.Select(sample => sample.Bytes).Order().ToArray();
+            output.WriteLine("first merge={0}, samples={1}, median={2:F3} ms, {3} bytes", group.Key, times.Length,
+                (times[5] + times[6]) / 2, (bytes[5] + bytes[6]) / 2);
+        }
+
+        void Measure(bool firstMerge, bool measured)
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var target = new TriggerPlanJsonDatabase();
+            TriggerPlanJsonDatabase.RuntimeDocument validated;
+            var loaded = firstMerge ? target : new TriggerPlanJsonDatabase();
+            if (firstMerge) loaded.LoadFirstMergedDocument(source, AggregatePath, document, out validated);
+            else
+            {
+                loaded.Load(source, AggregatePath, document, out validated);
+                target.MergeFrom(loaded);
+            }
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (measured) samples.Add((firstMerge, elapsed, bytes));
+            Assert.Same(document, validated);
+            Assert.True(loaded.LastDocumentLoadTiming?.TemplateHit);
+            Assert.Equal(expected.ContentRevision, target.ContentRevision);
+            Assert.Equal(expected.MutationVersion, target.MutationVersion);
+            Assert.Equal(expectedRows, target.Records.Select(Describe));
+        }
+    }
+
     private sealed class BaselineFileSystem(ResourceTreeInput input) : IFileSystemTextLoader
     {
         public bool TryLoad(string id, out string text) => input.TryLoadText(id, out text);
@@ -282,6 +635,29 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
             Assert.Equal(LoadMobaFactory(loader).ContentRevision, LoadMobaFactory(loader, documents).ContentRevision);
             Assert.False(documents.HasRetainedVersion);
             Assert.Equal(0, documents.Hits);
+        }
+    }
+
+    [Fact]
+    public void Candidate_document_budget_includes_private_parsed_values()
+    {
+        using var input = new FixtureDirectory();
+        input.Write(AggregatePath, Plan(1));
+        var loader = new ResourceTreeInput(input.Root);
+        using var full = new LocalCandidateTriggerDocumentReuse();
+        var expected = LoadMobaFactory(loader, full);
+        var retained = full.RetainedPayloadBytes;
+        Assert.True(retained > 0);
+        LoadMobaFactory(loader, full);
+        Assert.Equal(1, full.LastParsedLoad.Hits);
+        using var limited = new LocalCandidateTriggerDocumentReuse(256, checked((int)retained - 1));
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(expected.ContentRevision, LoadMobaFactory(loader, limited).ContentRevision);
+            Assert.False(limited.HasRetainedVersion);
+            Assert.Equal(0, limited.RetainedPayloadBytes);
+            Assert.Equal(0, limited.Hits);
+            Assert.Equal(0, limited.LastParsedLoad.Hits);
         }
     }
 

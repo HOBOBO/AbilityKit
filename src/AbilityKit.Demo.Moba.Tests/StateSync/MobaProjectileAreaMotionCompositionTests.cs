@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using MemoryPack;
 using Newtonsoft.Json;
+using AbilityKit.Ability.Config;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Ability.World.Abstractions;
@@ -19,16 +20,19 @@ using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Area;
+using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Motion;
 using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
+using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Trace;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
+using AbilityKit.Triggering.Blackboard;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
@@ -46,27 +50,109 @@ public sealed partial class MobaProjectileAreaMotionCompositionTests(ITestOutput
     [Fact]
     public void Live_trigger_sample_joins_XiaoQiao_buff_subscription_and_interval_by_instance()
     {
+        const int buffId = 10020301, intervalId = 10020311, listenerId = 10020312, starAreaId = 40020301;
         using var battle = new Battle(1002, "live-trigger-buff", enableRollback: false);
+        battle.Spawn("star_target", 2, 103, 100);
         var scope = new BattleDiagnosticSessionScope("composition", "live-trigger-buff", 1);
         var sampler = new MobaBattleTriggerCallbackSampler();
-        Assert.DoesNotContain(battle.SampleTriggerCallbacks(sampler, scope).Rows, row => row.TriggerId == 10020311);
+        var readRegistrations = ObserveBuffRegistrations(battle, scope);
+        var buffs = battle.World.Services.Resolve<MobaBuffService>();
+        var blackboards = battle.World.Services.Resolve<IOwnerBlackboardStore>();
+        Assert.DoesNotContain(battle.SampleTriggerCallbacks(sampler, scope).Rows, row => row.TriggerId == intervalId);
+        Assert.DoesNotContain(readRegistrations(), row => row.Entry.TriggerId == listenerId);
 
         battle.Cast(3, new Vec3(100, 0, 100));
         battle.Setup.Tick(4);
 
         var callbacks = battle.SampleTriggerCallbacks(sampler, scope);
-        var interval = Assert.Single(callbacks.Rows.Where(row => row.TriggerId == 10020311));
+        var interval = Assert.Single(callbacks.Rows, row => row.TriggerId == intervalId);
         Assert.Equal(MobaBattleTriggerCallbackSnapshot.Stage.Interval, interval.WaitingFor);
-        Assert.Equal(10020301, interval.Owner.ConfigId);
+        Assert.Equal(buffId, interval.Owner.ConfigId);
         Assert.Equal(battle.Caster, interval.Owner.ActorId);
 
-        var services = battle.World.Services;
-        var registrations = new MobaBattleTriggerRegistrationSampler();
-        registrations.Sample(scope, battle.Frame, services.Resolve<TriggerRunner<IWorldResolver>>(), null,
-            services.Resolve<MobaTriggerPlanSubscriptionService>(), services.Resolve<MobaOwnerBoundTriggerGateService>(), null);
-        var subscription = Assert.Single(registrations.Snapshot.Rows.Where(row => row.Entry.TriggerId == 10020312));
+        var subscription = Assert.Single(readRegistrations(), row => row.Entry.TriggerId == listenerId);
         Assert.True(callbacks.Owners.TryGetValue(subscription.OwnerKey, out var owner));
         Assert.Equal(interval.Owner.InstanceId, owner.InstanceId);
+        Assert.True(blackboards.TryGet(subscription.OwnerKey, out _));
+        Assert.DoesNotContain(readRegistrations(), row => row.Entry.TriggerId == intervalId);
+
+        var runtime = Assert.Single(battle.Actor(battle.Caster).buffs.Active, entry => entry.BuffId == buffId);
+        var remaining = runtime.Remaining;
+        Assert.True(buffs.ApplyBuffImmediate(battle.Caster, buffId, battle.Caster, durationOverrideMs: 10000));
+        Assert.Same(runtime, Assert.Single(battle.Actor(battle.Caster).buffs.Active, entry => entry.BuffId == buffId));
+        Assert.Equal(1, runtime.StackCount);
+        Assert.Equal(remaining, runtime.Remaining);
+        Assert.Equal(subscription.Entry.Order, Assert.Single(readRegistrations(), row => row.Entry.TriggerId == listenerId).Entry.Order);
+
+        Assert.Equal(0, battle.Count(MobaExecutionKind.AreaSpawn, starAreaId));
+        battle.Setup.TickMilliseconds(1100);
+        Assert.Equal(1, battle.Count(MobaExecutionKind.AreaSpawn, starAreaId));
+
+        Assert.True(buffs.RemoveBuffImmediate(battle.Caster, buffId, battle.Caster, MobaExecutionEndReason.Dispelled));
+        Assert.DoesNotContain(readRegistrations(), row => row.Entry.TriggerId == listenerId);
+        Assert.False(blackboards.TryGet(subscription.OwnerKey, out _));
+        Assert.DoesNotContain(battle.SampleTriggerCallbacks(sampler, scope).Rows, row => row.TriggerId == intervalId);
+        battle.Setup.TickMilliseconds(1100);
+        Assert.Equal(1, battle.Count(MobaExecutionKind.AreaSpawn, starAreaId));
+    }
+
+    [Theory]
+    [InlineData(BuffStackingPolicy.AddStack, 2)]
+    [InlineData(BuffStackingPolicy.RefreshDuration, 1)]
+    public void Buff_stack_and_duration_refresh_keep_the_existing_owner_bound_registration(BuffStackingPolicy policy, int expectedStacks)
+    {
+        const int fixtureBuffId = 99190203, listenerId = 10020312;
+        using var battle = new Battle(1002, "buff-listener-reapply", enableRollback: false);
+        var scope = new BattleDiagnosticSessionScope("composition", "buff-listener-reapply", 1);
+        var services = battle.World.Services;
+        var table = Assert.IsType<IntKeyConfigTable<BuffMO>>(services.Resolve<MobaConfigDatabase>().GetTable<BuffMO>());
+        table.Add(fixtureBuffId, new BuffMO(new BuffDTO
+        {
+            Id = fixtureBuffId,
+            DurationMs = 5000,
+            MaxStacks = 2,
+            StackingPolicy = (int)policy,
+            RefreshPolicy = (int)BuffRefreshPolicy.ResetRemaining,
+            TriggerIds = new[] { listenerId },
+        }));
+
+        var readRegistrations = ObserveBuffRegistrations(battle, scope);
+        var buffs = services.Resolve<MobaBuffService>();
+        var blackboards = services.Resolve<IOwnerBlackboardStore>();
+        Assert.True(buffs.ApplyBuffImmediate(battle.Caster, fixtureBuffId, battle.Caster, durationOverrideMs: 0));
+        var runtime = Assert.Single(battle.Actor(battle.Caster).buffs.Active, entry => entry.BuffId == fixtureBuffId);
+        var continuous = runtime.Continuous;
+        var installed = Assert.Single(readRegistrations(), row => row.Entry.TriggerId == listenerId);
+        Assert.True(blackboards.TryGet(installed.OwnerKey, out var board));
+
+        Assert.True(buffs.ApplyBuffImmediate(battle.Caster, fixtureBuffId, battle.Caster, durationOverrideMs: 6200));
+        Assert.Same(runtime, Assert.Single(battle.Actor(battle.Caster).buffs.Active, entry => entry.BuffId == fixtureBuffId));
+        Assert.Same(continuous, runtime.Continuous);
+        Assert.Equal(expectedStacks, runtime.StackCount);
+        Assert.Equal(6.2f, runtime.Remaining, 3);
+        var refreshed = Assert.Single(readRegistrations(), row => row.Entry.TriggerId == listenerId);
+        Assert.Equal((installed.OwnerKey, installed.Entry.Order), (refreshed.OwnerKey, refreshed.Entry.Order));
+        Assert.True(blackboards.TryGet(refreshed.OwnerKey, out var refreshedBoard));
+        Assert.Same(board, refreshedBoard);
+
+        Assert.True(buffs.RemoveBuffImmediate(battle.Caster, fixtureBuffId, battle.Caster, MobaExecutionEndReason.Dispelled));
+        Assert.DoesNotContain(readRegistrations(), row => row.Entry.TriggerId == listenerId);
+        Assert.False(blackboards.TryGet(installed.OwnerKey, out _));
+    }
+
+    private static Func<IReadOnlyList<MobaBattleTriggerRegistrationSnapshot.Registration>> ObserveBuffRegistrations(
+        Battle battle, BattleDiagnosticSessionScope scope)
+    {
+        var services = battle.World.Services;
+        var sampler = new MobaBattleTriggerRegistrationSampler();
+        var runner = services.Resolve<TriggerRunner<IWorldResolver>>();
+        var subscriptions = services.Resolve<MobaTriggerPlanSubscriptionService>();
+        var gates = services.Resolve<MobaOwnerBoundTriggerGateService>();
+        return () =>
+        {
+            sampler.Sample(scope, battle.Frame, runner, null, subscriptions, gates, null);
+            return sampler.Snapshot.Rows;
+        };
     }
 
     [Fact]

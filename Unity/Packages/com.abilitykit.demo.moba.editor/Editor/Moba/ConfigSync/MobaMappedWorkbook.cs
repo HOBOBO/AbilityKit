@@ -4,8 +4,11 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using AbilityKit.Game.Editor;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using Newtonsoft.Json;
 using OfficeOpenXml;
+using UnityEditor;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
@@ -176,7 +179,32 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var hudError = HudError(row, draft);
             if (hudError != null) throw new InvalidDataException(hudError);
 
-            Commit(sheet => WriteRow(sheet, row, draft, queryDraft));
+            Commit(sheet =>
+            {
+                ValidateTriggerChanges(row, draft);
+                return WriteRow(sheet, row, draft, queryDraft);
+            });
+        }
+
+        internal bool IsChangedField(Row row, string[] draft, int index) =>
+            Definition.Fields[index].Editable && draft[index] != row.Values[index];
+
+        private void ValidateTriggerChanges(Row row, string[] draft)
+        {
+            var plans = new Lazy<TriggerPlanJsonDatabase>(() => MobaExplainWorkbenchTools.ReadPublishedTriggerPlans());
+            for (var index = 0; index < draft.Length; index++)
+            {
+                if (!IsChangedField(row, draft, index)) continue;
+                var field = Definition.Fields[index];
+                var binding = MobaTableTriggerReferences.EditableField(Definition.Id, field.Column);
+                if (!binding.HasValue) continue;
+                var location = $"{SheetName} #{row.Key} · {field.Column}";
+                if (!MobaWorkbookTriggerPicker.TryReadReferenceIds(binding.Value, draft[index], out var ids, out var problem))
+                    throw new InvalidDataException($"{location}：{problem}");
+                var issue = MobaWorkbookTriggerPicker.DraftReferenceIssues(binding.Value, ids, () => plans.Value)
+                    .FirstOrDefault(issue => issue.Severity == MessageType.Error);
+                if (issue.Message != null) throw new InvalidDataException($"{location} · {issue.Message}");
+            }
         }
 
         internal int HudBatchIndex => Array.FindIndex(Definition.Fields, field => field.Editable && field.Type == "bool" &&
@@ -251,7 +279,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             for (var index = 0; index < draft.Length; index++)
             {
                 var field = Definition.Fields[index];
-                if (!field.Editable || draft[index] == row.Values[index]) continue;
+                if (!IsChangedField(row, draft, index)) continue;
                 MobaWorkbookResourceField.ValidateChange(field, draft[index]);
                 var cell = sheet.Cells[row.Index, _columns[index]];
                 if (IsProtected(cell))

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
+using AbilityKit.Game.Editor;
 using NUnit.Framework;
 using OfficeOpenXml;
 using UnityEngine;
@@ -427,6 +428,123 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
         private static MobaMappedWorkbook Load(string root, string tableId) => new MobaMappedWorkbook(root,
             MobaMappedWorkbook.LoadCatalog(root).Tables.Single(table => table.Id == tableId));
 
+        /// <summary>
+        /// 已声明的字段共用入口和写入约束，手填失败不改动工作簿。
+        /// </summary>
+        [TestCase("passive_skills", "10020000", "TriggerIds", "10020311", "OwnerBound")]
+        [TestCase("projectiles", "32040101", "OnHitEffectId", "10020312", "Global")]
+        [TestCase("projectiles", "32040101", "OnHitEffectId", "30040211,10020311", "填 0")]
+        [TestCase("projectiles", "32040101", "OnHitEffectId", "-1", "正整数")]
+        [TestCase("projectiles", "32040101", "OnSpawnTriggerIds", "10020312", "Global")]
+        [TestCase("aoes", "42050201", "OnDelayTriggerIds", "10020312", "Global")]
+        [TestCase("aoes", "42050201", "OnDelayTriggerIds", "0", "正整数")]
+        public void TriggerReferenceSave_RejectsInvalidDraftWithoutWritingExcel(string table, string key, string column,
+            string value, string reason)
+        {
+            var book = Load(CopyWorkbooks(), table);
+            var row = book.Rows.Single(candidate => candidate.Key == key);
+            var draft = (string[])row.Values.Clone();
+            Set(book, draft, column, value);
+            var original = File.ReadAllBytes(book.FilePath);
+
+            var error = Assert.Throws<InvalidDataException>(() => book.Save(row, draft));
+
+            Assert.That(error.Message, Does.Contain(key).And.Contain(column).And.Contain(reason));
+            Assert.That(File.ReadAllBytes(book.FilePath), Is.EqualTo(original));
+        }
+
+        /// <summary>
+        /// 正确的订阅和直调可以保存，单值和列表保留各自的清空方式。
+        /// </summary>
+        [TestCase("passive_skills", "10020000", "TriggerIds", "10020312")]
+        [TestCase("projectiles", "32040101", "OnHitEffectId", "0")]
+        [TestCase("projectiles", "32040101", "OnHitEffectId", "900001")]
+        [TestCase("aoes", "42050201", "OnDelayTriggerIds", "10020311")]
+        [TestCase("aoes", "42050201", "OnDelayTriggerIds", "")]
+        public void TriggerReferenceSave_AllowsMatchingBindingsAndClearing(string table, string key, string column, string value)
+        {
+            var root = CopyWorkbooks();
+            var book = Load(root, table);
+            var row = book.Rows.Single(candidate => candidate.Key == key);
+            var draft = (string[])row.Values.Clone();
+            Set(book, draft, column, value);
+            Assert.That(draft, Is.Not.EqualTo(row.Values));
+
+            book.Save(row, draft);
+
+            Assert.That(Load(root, table).Rows.Single(candidate => candidate.Key == key).Values, Is.EqualTo(draft));
+        }
+
+        /// <summary>
+        /// 手填不能绕过入口约束；拒绝的字段不得写入源表。
+        /// </summary>
+        [TestCase("TriggerIds", "10020311", "OwnerBound")]
+        [TestCase("OnAddEffects", "10020312", "Global")]
+        [TestCase("OnRemoveEffects", "10020312", "Global")]
+        [TestCase("OnIntervalEffects", "10020312", "Global")]
+        [TestCase("TriggerIds", "0", "正整数")]
+        [TestCase("TriggerIds", "10020312,10020312", "重复引用")]
+        public void BuffTriggerSave_RejectsInvalidDraftWithoutWritingExcel(string column, string value, string reason)
+        {
+            var book = Load(CopyWorkbooks(), "buffs");
+            var row = book.Rows.Single(candidate => candidate.Key == "10020301");
+            var draft = (string[])row.Values.Clone();
+            Set(book, draft, column, value);
+            var original = File.ReadAllBytes(book.FilePath);
+
+            var error = Assert.Throws<InvalidDataException>(() => book.Save(row, draft));
+            Assert.That(error.Message, Does.Contain(column).And.Contain(value.Split(',')[0]).And.Contain(reason));
+            Assert.That(File.ReadAllBytes(book.FilePath), Is.EqualTo(original));
+        }
+
+        /// <summary>
+        /// 已发布的同类规则可写入；带事件的 Global 及未发布的 ID 不阻塞源表编辑。
+        /// </summary>
+        [Test]
+        public void BuffTriggerSave_AllowsMatchingBindingsAndUnpublishedId()
+        {
+            var root = CopyWorkbooks();
+            var book = Load(root, "buffs");
+            var row = book.Rows.Single(candidate => candidate.Key == "10020301");
+            var draft = (string[])row.Values.Clone();
+            Set(book, draft, "TriggerIds", "30040001");
+            Set(book, draft, "OnAddEffects", "30040021");
+            Set(book, draft, "OnRemoveEffects", "900001");
+            Set(book, draft, "OnIntervalEffects", "2147483647");
+
+            book.Save(row, draft);
+
+            Assert.That(Load(root, "buffs").Rows.Single(candidate => candidate.Key == row.Key).Values, Is.EqualTo(draft));
+        }
+
+        /// <summary>
+        /// 合并只校验真正写入的值，不将保留磁盘旧值视为重新录入。
+        /// </summary>
+        [Test]
+        public void BuffTriggerMerge_RejectsSwappedDraftButCanKeepDiskAndWriteOtherChanges()
+        {
+            var root = CopyWorkbooks();
+            var book = Load(root, "buffs");
+            var row = book.Rows.Single(candidate => candidate.Key == "10020301");
+            var draft = (string[])row.Values.Clone();
+            Set(book, draft, "OnIntervalEffects", "10020312");
+            Set(book, draft, "OnAddEffects", "30040021");
+            Edit(book, (sheet, column) => sheet.Cells[row.Index, column("OnIntervalEffects")].Value = "30040001");
+            var disk = File.ReadAllBytes(book.FilePath);
+            var plan = book.PrepareRowMerge(row, draft, null);
+            Assert.That(plan.Cells.Count(cell => cell.Conflict), Is.EqualTo(1));
+            var choices = plan.Cells.Select(cell => cell.Conflict ? MergeChoice.Draft : MergeChoice.None).ToArray();
+
+            var error = Assert.Throws<InvalidDataException>(() => plan.Save(choices));
+            Assert.That(error.Message, Does.Contain("OnIntervalEffects").And.Contain("10020312"));
+            Assert.That(File.ReadAllBytes(book.FilePath), Is.EqualTo(disk));
+
+            choices = plan.Cells.Select(cell => cell.Conflict ? MergeChoice.Disk : MergeChoice.None).ToArray();
+            Assert.That(plan.Save(choices), Is.True);
+            Set(book, draft, "OnIntervalEffects", "30040001");
+            Assert.That(Load(root, "buffs").Rows.Single(candidate => candidate.Key == row.Key).Values, Is.EqualTo(draft));
+        }
+
         [TestCase("passive_skills", "被动技能", new[] { "TriggerIds" })]
         [TestCase("buffs", "Buff", new[] { "TriggerIds", "OnAddEffects", "OnRemoveEffects", "OnIntervalEffects" })]
         [TestCase("projectiles", "投射物", new[] { "OnSpawnTriggerIds", "OnHitEffectId", "OnArrivalTriggerIds", "OnExitTriggerIds" })]
@@ -442,7 +560,7 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
             Assert.That(editable.Select(field => field.Column), Is.EqualTo(columns));
             foreach (var field in editable)
             {
-                var binding = MobaWorkbookTriggerPicker.ResolveField(tableId, field.Column);
+                var binding = MobaTableTriggerReferences.EditableField(tableId, field.Column);
                 Assert.That(binding.HasValue, Is.True, field.Column);
                 Assert.That(binding.Value.Replace, Is.EqualTo(field.Column == "OnHitEffectId"), field.Column);
                 Assert.That(field.Type, Is.EqualTo(binding.Value.Replace ? "int" : MobaMappedWorkbook.IntegerListType), field.Column);
@@ -463,7 +581,7 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
             Assert.That(row.ProtectedCells[index], Is.False);
             Assert.That(draft[index], Is.EqualTo(original));
 
-            var binding = MobaWorkbookTriggerPicker.ResolveField(tableId, column).Value;
+            var binding = MobaTableTriggerReferences.EditableField(tableId, column).Value;
             Assert.That(MobaWorkbookTriggerPicker.TryApply(binding, draft[index], selectedId, out draft[index]), Is.True);
             Assert.That(draft[index], Is.EqualTo(expected));
             Assert.That(MobaWorkbookTriggerPicker.TryApply(binding, draft[index], selectedId, out var duplicate), Is.False);
@@ -500,6 +618,9 @@ namespace AbilityKit.Demo.Moba.ConfigSync.Tests
             {
                 MobaMappedWorkbook.MappingPath,
                 "LubanConfig/Moba/Production/Datas/__tables__.xlsx",
+                "LubanConfig/Moba/Production/Datas/J-效果表.xlsx",
+                "LubanConfig/Moba/Production/Datas/J-技能表.xlsx",
+                "LubanConfig/Moba/Production/Datas/J-投射物表.xlsx",
                 "LubanConfig/Moba/Production/Datas/J-状态效果栏表.xlsx",
                 "LubanConfig/Moba/Production/Datas/J-标签状态表现表.xlsx"
             })

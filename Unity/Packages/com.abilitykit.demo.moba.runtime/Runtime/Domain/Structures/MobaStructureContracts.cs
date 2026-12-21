@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Newtonsoft.Json;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Demo.Moba.Gameplay.Structures
 {
@@ -79,6 +80,11 @@ namespace AbilityKit.Demo.Moba.Gameplay.Structures
         public const string SourceActorId = MobaStructureEvents.SourceActorId;
         public const string Damage = MobaStructureEvents.Damage;
         public const string RemainingHp = MobaStructureEvents.RemainingHp;
+
+        /// <summary>
+        /// 使用触发计划的稳定字段标识。
+        /// </summary>
+        public static int FieldId(string fieldName) => StableStringId.Get("payload:" + fieldName);
     }
 
     public static class MobaStructureEvents

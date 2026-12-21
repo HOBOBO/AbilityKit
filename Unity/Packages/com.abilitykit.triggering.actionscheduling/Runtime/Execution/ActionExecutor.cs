@@ -61,9 +61,12 @@ namespace AbilityKit.Triggering.Runtime.ActionScheduler
         /// </summary>
         protected abstract ExecutionResult ExecuteCore(ActionExecutionContext ctx);
 
+        /// <summary>
+        /// 默认不执行取消操作；有待处理状态的执行器可覆盖此方法清理自身状态。
+        /// </summary>
+        /// <param name="reason">调度器传入的取消原因。</param>
         public virtual void Cancel(string reason)
         {
-            // 默认无操作
         }
 
         internal virtual void ResetForPool()

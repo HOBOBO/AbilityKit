@@ -97,36 +97,84 @@ namespace AbilityKit.Game.Flow
             return new MobaSkillRuntimeBlackboardSnapshotEntry(in key, 0, in value, null, null, entry.IsSnapshotCaptured);
         }
 
-        internal static MobaSkillRecoveryRetain Retain(MobaSkillRuntimeRetainHandle v) => new()
+        /// <summary>
+        /// 直接写入零初始化的持有关系数组，避免按值复制时带入不确定的对齐字节。
+        /// </summary>
+        internal static MobaSkillRecoveryRetain[] WriteRetains(MobaSkillRuntimeRetainHandle[] handles)
         {
-            RetainId = v.RetainId, RuntimeId = v.Runtime.RuntimeId, Generation = v.Runtime.Generation,
-            RootContextId = v.Runtime.RootContextId, ChildKind = (int)v.Child.Kind,
-            ChildId = v.Child.ChildId, ContextId = v.Child.ContextId, ConfigId = v.Child.ConfigId
-        };
+            var retains = new MobaSkillRecoveryRetain[handles.Length];
+            for (var index = 0; index < retains.Length; index++)
+            {
+                ref readonly var handle = ref handles[index];
+                ref var retain = ref retains[index];
+                retain.RetainId = handle.RetainId;
+                retain.RuntimeId = handle.Runtime.RuntimeId;
+                retain.Generation = handle.Runtime.Generation;
+                retain.RootContextId = handle.Runtime.RootContextId;
+                retain.ChildKind = (int)handle.Child.Kind;
+                retain.ChildId = handle.Child.ChildId;
+                retain.ContextId = handle.Child.ContextId;
+                retain.ConfigId = handle.Child.ConfigId;
+            }
+            return retains;
+        }
 
         internal static MobaSkillRuntimeRetainHandle Retain(MobaSkillRecoveryRetain v) => new(v.RetainId,
             new MobaSkillCastRuntimeHandle(v.RuntimeId, v.Generation, v.RootContextId),
             new MobaSkillRuntimeChildRef((MobaSkillRuntimeChildKind)v.ChildKind, v.ChildId, v.ContextId, v.ConfigId));
 
-        internal static MobaSkillRecoveryTransaction Transaction(MobaSkillEconomyTransactionSnapshot v) => new()
-        { RuntimeId = v.Handle.RuntimeId,
-                Generation = v.Handle.Generation,
-                RootContextId = v.Handle.RootContextId,
-                ActorId = v.ActorId,
-                SkillId = v.SkillId,
-                SkillSlot = v.SkillSlot,
-                ResourceType = v.ResourceType,
-                ResourceAmountRaw = v.ResourceAmountRaw,
-                ChargeCost = v.ChargeCost,
-                RefundBeforeCommit = v.RefundBeforeCommit,
-                CooldownMs = v.CooldownMs,
-                CooldownGroupId = v.CooldownGroupId,
-                SharedCooldownMs = v.SharedCooldownMs,
-                GlobalCooldownMs = v.GlobalCooldownMs,
-                State = (int)v.State,
-                RequireExplicitCommit = v.RequireExplicitCommit,
-                ResourceConsumed = v.ResourceConsumed,
-                IgnoreResourceCostCheck = v.IgnoreResourceCostCheck };
+        /// <summary>
+        /// 在零初始化的目标数组中构造技能事务，保持非托管布局的对齐填充字节稳定。
+        /// </summary>
+        internal static MobaSkillRecoveryTransaction[] WriteTransactions(IReadOnlyList<MobaSkillEconomyTransactionSnapshot> snapshots)
+        {
+            var transactions = new MobaSkillRecoveryTransaction[snapshots.Count];
+            for (var index = 0; index < transactions.Length; index++)
+            {
+                var snapshot = snapshots[index];
+                ref var transaction = ref transactions[index];
+                transaction.RuntimeId = snapshot.Handle.RuntimeId;
+                transaction.Generation = snapshot.Handle.Generation;
+                transaction.RootContextId = snapshot.Handle.RootContextId;
+                transaction.ActorId = snapshot.ActorId;
+                transaction.SkillId = snapshot.SkillId;
+                transaction.SkillSlot = snapshot.SkillSlot;
+                transaction.ResourceType = snapshot.ResourceType;
+                transaction.ResourceAmountRaw = snapshot.ResourceAmountRaw;
+                transaction.ChargeCost = snapshot.ChargeCost;
+                transaction.RefundBeforeCommit = snapshot.RefundBeforeCommit;
+                transaction.CooldownMs = snapshot.CooldownMs;
+                transaction.CooldownGroupId = snapshot.CooldownGroupId;
+                transaction.SharedCooldownMs = snapshot.SharedCooldownMs;
+                transaction.GlobalCooldownMs = snapshot.GlobalCooldownMs;
+                transaction.State = (int)snapshot.State;
+                transaction.RequireExplicitCommit = snapshot.RequireExplicitCommit;
+                transaction.ResourceConsumed = snapshot.ResourceConsumed;
+                transaction.IgnoreResourceCostCheck = snapshot.IgnoreResourceCostCheck;
+            }
+            return transactions;
+        }
+
+        /// <summary>
+        /// 在目标数组中写入击杀返还回执，保持上下文和金额前的对齐字节为零。
+        /// </summary>
+        internal static MobaSkillRecoveryReceipt[] WriteReceipts(MobaSkillEconomyKillRefundSnapshot[] refunds)
+        {
+            var receipts = new MobaSkillRecoveryReceipt[refunds.Length];
+            for (var index = 0; index < refunds.Length; index++)
+            {
+                ref readonly var refund = ref refunds[index];
+                ref var receipt = ref receipts[index];
+                receipt.RuntimeId = refund.Handle.RuntimeId;
+                receipt.Generation = refund.Handle.Generation;
+                receipt.RootContextId = refund.Handle.RootContextId;
+                receipt.ActorId = refund.ActorId;
+                receipt.SkillId = refund.SkillId;
+                receipt.ResourceType = refund.ResourceType;
+                receipt.AmountRaw = refund.AmountRaw;
+            }
+            return receipts;
+        }
 
         internal static MobaSkillEconomyTransactionSnapshot Transaction(MobaSkillRecoveryTransaction v) => new(
             new MobaSkillCastRuntimeHandle(v.RuntimeId, v.Generation, v.RootContextId), v.ActorId, v.SkillId, v.SkillSlot,

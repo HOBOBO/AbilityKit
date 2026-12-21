@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using AbilityKit.Ability.World.DI;
 
@@ -56,25 +58,25 @@ namespace AbilityKit.Ability.World.Services.Attributes
         }
 
         /// <summary>
-        /// 保存单条已通过配置位及类型筛选的特性声明。
+        /// 只保存类型和注册方式；每次应用仍由目标构建器决定是否保留已有注册。
         /// </summary>
         private readonly struct Registration
         {
             public readonly Type ServiceType;
             public readonly Type ImplType;
             public readonly WorldLifetime Lifetime;
-            public readonly bool IsDefault;
+            public readonly bool IsAlias;
 
-            public Registration(Type serviceType, Type implType, WorldLifetime lifetime, bool isDefault)
+            public Registration(Type serviceType, Type implType, WorldLifetime lifetime, bool isAlias = false)
             {
                 ServiceType = serviceType;
                 ImplType = implType;
                 Lifetime = lifetime;
-                IsDefault = isDefault;
+                IsAlias = isAlias;
             }
         }
 
-        private static readonly System.Collections.Generic.Dictionary<CacheKey, Registration[]> Cache = new System.Collections.Generic.Dictionary<CacheKey, Registration[]>();
+        private static readonly Dictionary<CacheKey, Registration[]> Cache = new Dictionary<CacheKey, Registration[]>();
         private static readonly object CacheLock = new object();
 
         /// <summary>
@@ -155,113 +157,50 @@ namespace AbilityKit.Ability.World.Services.Attributes
             {
                 if (!Cache.TryGetValue(key, out registrations))
                 {
-                    registrations = BuildRegistrations(assemblies, _profile, _namespacePrefixes);
+                    registrations = BuildRegistrationPlan(assemblies, _profile, _namespacePrefixes);
                     Cache[key] = registrations;
                 }
             }
 
-            for (int i = 0; i < registrations.Length; i++)
+            foreach (var registration in registrations)
             {
-                var registration = registrations[i];
-                if (!IsFirstRegistrationForImplementation(registrations, i)) continue;
+                if (registration.IsAlias)
+                    builder.TryRegisterAlias(registration.ServiceType, registration.ImplType, registration.Lifetime);
+                else
+                    builder.TryRegisterType(registration.ServiceType, registration.ImplType, registration.Lifetime);
+            }
+        }
 
-                if (!HasConsistentImplementationLifetime(registrations, registration.ImplType))
+        /// <summary>
+        /// 按实现首次出现的顺序及组内声明顺序生成操作。生命周期混用时逐契约独立注册，
+        /// 一致时先注册实现再补别名；缓存不持有构建器、工厂或服务实例。
+        /// </summary>
+        private static Registration[] BuildRegistrationPlan(Assembly[] assemblies, WorldServiceProfile profile, string[] namespacePrefixes)
+        {
+            var plan = new List<Registration>(64);
+            var declarations = ScanDeclarations(assemblies, profile, namespacePrefixes);
+            foreach (var group in declarations.GroupBy(item => item.ImplType))
+            {
+                var lifetime = group.First().Lifetime;
+                if (group.Any(item => item.Lifetime != lifetime))
                 {
-                    RegisterIndependently(builder, registrations, registration.ImplType);
+                    plan.AddRange(group);
                     continue;
                 }
 
-                /*
-                 * 同一实现的声明共用一个注册键，避免同一缓存层级的读写契约各自创建有状态实例。
-                 * 瞬时注册仍按每次解析创建实例。
-                 */
-                builder.TryRegisterType(
-                    registration.ImplType,
-                    registration.ImplType,
-                    registration.Lifetime);
-
-                RegisterAliases(builder, registrations, registration.ImplType);
-            }
-        }
-
-        private static bool IsFirstRegistrationForImplementation(
-            Registration[] registrations,
-            int index)
-        {
-            var implementationType = registrations[index].ImplType;
-            for (int i = 0; i < index; i++)
-            {
-                if (registrations[i].ImplType == implementationType) return false;
-            }
-
-            return true;
-        }
-
-        private static bool HasConsistentImplementationLifetime(
-            Registration[] registrations,
-            Type implementationType)
-        {
-            var found = false;
-            var lifetime = WorldLifetime.Scoped;
-            for (int i = 0; i < registrations.Length; i++)
-            {
-                var registration = registrations[i];
-                if (registration.ImplType != implementationType) continue;
-
-                if (!found)
+                plan.Add(new Registration(group.Key, group.Key, lifetime));
+                foreach (var item in group)
                 {
-                    lifetime = registration.Lifetime;
-                    found = true;
-                    continue;
+                    if (item.ServiceType != group.Key)
+                        plan.Add(new Registration(item.ServiceType, group.Key, lifetime, isAlias: true));
                 }
-
-                if (registration.Lifetime != lifetime) return false;
             }
 
-            return true;
+            return plan.ToArray();
         }
 
-        private static void RegisterAliases(
-            WorldContainerBuilder builder,
-            Registration[] registrations,
-            Type implementationType)
+        private static IEnumerable<Registration> ScanDeclarations(Assembly[] assemblies, WorldServiceProfile profile, string[] namespacePrefixes)
         {
-            for (int i = 0; i < registrations.Length; i++)
-            {
-                var registration = registrations[i];
-                if (registration.ImplType != implementationType) continue;
-                if (registration.ServiceType == implementationType) continue;
-
-                /*
-                 * 显式装配的契约优先；扫描生成的别名只填补缺项。
-                 */
-                builder.TryRegisterAlias(
-                    registration.ServiceType,
-                    implementationType,
-                    registration.Lifetime);
-            }
-        }
-
-        private static void RegisterIndependently(
-            WorldContainerBuilder builder,
-            Registration[] registrations,
-            Type implementationType)
-        {
-            for (int i = 0; i < registrations.Length; i++)
-            {
-                var registration = registrations[i];
-                if (registration.ImplType != implementationType) continue;
-
-                builder.TryRegisterType(
-                    registration.ServiceType,
-                    implementationType,
-                    registration.Lifetime);
-            }
-        }
-
-        private static Registration[] BuildRegistrations(Assembly[] assemblies, WorldServiceProfile profile, string[] namespacePrefixes)
-        {
-            var list = new System.Collections.Generic.List<Registration>(64);
 
             for (int a = 0; a < assemblies.Length; a++)
             {
@@ -315,18 +254,16 @@ namespace AbilityKit.Ability.World.Services.Attributes
 
                         var serviceType = attribute.ConstructorArguments[0].Value as Type;
                         var lifetime = (WorldLifetime)(int)attribute.ConstructorArguments[1].Value;
-                        var isDefault = (bool)attribute.ConstructorArguments[2].Value;
                         var attributeProfile = (WorldServiceProfile)(int)attribute.ConstructorArguments[3].Value;
                         if (serviceType == null) continue;
                         if ((attributeProfile & profile) == 0) continue;
                         if (!serviceType.IsAssignableFrom(t)) continue;
 
-                        list.Add(new Registration(serviceType, t, lifetime, isDefault));
+                        yield return new Registration(serviceType, t, lifetime);
                     }
                 }
             }
 
-            return list.ToArray();
         }
     }
 }

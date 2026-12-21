@@ -215,6 +215,122 @@ public sealed partial class SevenHeroAlignmentRuntimeTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Paused_hold_world_repeated_and_merged_directions_match_until_stop_without_a_cast(bool blockMovement)
+    {
+        var repeated = RunHeldDirection(false, false, blockMovement);
+        var merged = RunHeldDirection(true, false, blockMovement);
+        Assert.Equal(repeated, merged);
+        if (blockMovement)
+        {
+            Assert.All(repeated.Take(6), sample => Assert.False(sample.CanMove));
+            Assert.Equal(repeated[0].Position, repeated[5].Position);
+            Assert.True(repeated[6].CanMove);
+        }
+        Assert.True(repeated[18].Position.X > repeated[0].Position.X);
+        Assert.Equal(0f, repeated[^1].Velocity.X);
+        Assert.Equal(repeated[^2].Position, repeated[^1].Position);
+    }
+
+    [Fact]
+    public void Paused_hold_world_turn_while_blocked_resumes_in_the_latest_direction()
+    {
+        var repeated = RunHeldDirection(false, false, blockMovement: true, turnTick: 3);
+        var merged = RunHeldDirection(true, false, blockMovement: true, turnTick: 3);
+        Assert.Equal(repeated, merged);
+        Assert.False(merged[3].CanMove);
+        Assert.True(merged[6].CanMove);
+        Assert.Equal(merged[5].Position.X, merged[19].Position.X);
+        Assert.True(merged[19].Position.Z > merged[5].Position.Z);
+        Assert.Equal(merged[^2].Position, merged[^1].Position);
+    }
+
+    [Fact]
+    public void Paused_hold_world_stop_retry_prevents_stale_motion_on_release_if_first_stop_is_missing()
+    {
+        var stopped = RunHeldDirection(true, false, blockMovement: true, stopTick: 3);
+        var retried = RunHeldDirection(true, false, blockMovement: true, stopTick: 3, missedStops: 1);
+        var lost = RunHeldDirection(true, false, blockMovement: true, stopTick: 3, missedStops: 3);
+        Assert.Equal(stopped, retried);
+        Assert.False(stopped[3].CanMove);
+        Assert.True(stopped[6].CanMove);
+        Assert.Equal(stopped[5].Position, stopped[^1].Position);
+        Assert.True(lost[19].Position.X > lost[5].Position.X);
+    }
+
+    [Fact]
+    public void Paused_hold_world_repeated_direction_can_end_recovery_after_windup()
+    {
+        var repeated = RunHeldDirection(false, true);
+        var merged = RunHeldDirection(true, true);
+        Assert.True(repeated[0].Running && merged[0].Running);
+        var handoff = Array.FindIndex(repeated, sample => !sample.Running);
+        Assert.InRange(handoff, 1, 18);
+        Assert.Equal(repeated.Take(handoff), merged.Take(handoff));
+        Assert.True(merged[handoff].Running);
+        Assert.True(repeated[handoff].Shield > 0);
+        Assert.Equal(repeated[handoff].Shield, merged[handoff].Shield);
+        Assert.True(merged[19].Running);
+        var refreshed = RunHeldDirection(true, true, refreshTick: handoff);
+        Assert.Equal(repeated, refreshed);
+        var early = RunHeldDirection(true, true, refreshTick: handoff - 1);
+        Assert.Equal(merged, early);
+        var late = RunHeldDirection(true, true, refreshTick: handoff + 1);
+        Assert.True(late[handoff].Running);
+        Assert.False(late[handoff + 1].Running);
+        var stopped = RunHeldDirection(true, true, stopTick: handoff);
+        Assert.True(stopped[handoff].Running);
+        Assert.Equal(merged[handoff].Shield, stopped[handoff].Shield);
+        Assert.Equal(merged[^2].Position, merged[^1].Position);
+        Assert.Equal(0f, merged[^1].Velocity.X);
+        Assert.Equal(0f, repeated[^1].Velocity.X);
+    }
+
+    private readonly record struct HeldDirectionSample(Vec3 Position, Vec3 Velocity, bool Running, float Shield, bool CanMove);
+
+    private static HeldDirectionSample[] RunHeldDirection(bool merge, bool cast, bool blockMovement = false,
+        int? refreshTick = null, int? turnTick = null, int stopTick = 20, int missedStops = 0)
+    {
+        using var battle = new Battle(3007, targetZ: 25);
+        var actor = battle.Actor(battle.Caster);
+        var input = battle.Services.Resolve<IMobaBattleInputPort>();
+        var time = battle.Services.Resolve<IFrameTime>();
+        var rules = battle.Services.Resolve<MobaCombatRulesService>();
+        var shields = battle.Services.Resolve<MobaShieldService>();
+        var samples = new HeldDirectionSample[40];
+        var manager = battle.Services.Resolve<MobaContinuousManager>();
+        var restriction = new global::AbilityKit.Demo.Moba.Tests.Skill.MobaTagResultTests.TaggedContinuous(battle.Caster, "State.Casting.CannotMove");
+        if (blockMovement) Assert.True(manager.TryActivate(restriction));
+        if (cast)
+        {
+            var result = battle.Skills.TryCastBySlot(battle.Caster, 2, new Vec3(0, 0, 8), Vec3.Forward);
+            Assert.True(result.Success, result.FailReason);
+        }
+        for (var tick = 0; tick < samples.Length; tick++)
+        {
+            if (blockMovement && tick == 6) Assert.True(manager.TryEnd(restriction));
+            var moving = tick < stopTick;
+            var sendMove = moving && (!merge || tick == 0 || tick == turnTick || tick == refreshTick);
+            var sendStop = tick >= stopTick + missedStops && tick < stopTick + 3;
+            if (sendMove || sendStop)
+            {
+                var frame = new FrameIndex(time.Frame.Value + 1);
+                var direction = !moving ? Vec3.Zero : tick >= turnTick ? Vec3.Forward : Vec3.Right;
+                var move = new PlayerInputCommand(frame, new PlayerId("alignment_caster"), MobaOpCodes.Input.Move,
+                    MobaMoveCodec.Serialize(direction.X, direction.Z));
+                var submitted = input.Submit(frame, new[] { move });
+                Assert.True(submitted.Succeeded, submitted.ToString());
+            }
+            battle.Setup.Tick(1);
+            samples[tick] = new HeldDirectionSample(actor.transform.Value.Position, actor.motion.State.Velocity,
+                battle.Skills.TryGetRunningBySlot(battle.Caster, 2, out _), shields.GetTotalRemaining(battle.Caster),
+                rules.CanMove(battle.Caster));
+        }
+        return samples;
+    }
+
+    [Theory]
     [InlineData(3003, 3)]
     [InlineData(3007, 2)]
     public void Authored_recovery_can_handoff_to_movement_while_committed_shields_continue(int hero, int slot)

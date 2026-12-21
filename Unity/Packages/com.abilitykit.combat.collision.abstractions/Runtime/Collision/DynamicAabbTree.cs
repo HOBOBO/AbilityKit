@@ -28,6 +28,9 @@ namespace AbilityKit.Combat.Collision
         private readonly System.Collections.Generic.Dictionary<int, int> _colliderToNode;
         private int _rootId;
 
+        /// <summary>
+        /// 树节点记录扩张后的查询边界和父子索引；叶节点还关联原始包围盒和碰撞句柄。
+        /// </summary>
         private struct TreeNode
         {
             public Aabb FatAabb;
@@ -40,6 +43,9 @@ namespace AbilityKit.Combat.Collision
             public bool IsLeaf;
         }
 
+        /// <summary>
+        /// 按指定初始节点容量创建空树。
+        /// </summary>
         public DynamicAabbTree(int initialCapacity = 64)
         {
             _nodes = new TreeNode[initialCapacity];
@@ -48,6 +54,9 @@ namespace AbilityKit.Combat.Collision
             _rootId = -1;
         }
 
+        /// <summary>
+        /// 清除所有候选和节点，并将节点数组恢复到默认容量。
+        /// </summary>
         public void Clear()
         {
             _nodes = new TreeNode[64];
@@ -56,6 +65,10 @@ namespace AbilityKit.Combat.Collision
             _rootId = -1;
         }
 
+        /// <summary>
+        /// 插入碰撞体，或在中心位移达到重插阈值时替换已有叶节点。
+        /// </summary>
+        /// <remarks>当前阈值比较只看中心位移，不单独比较形状尺寸变化。</remarks>
         public void Update(int colliderId, in Aabb worldAabb)
         {
             if (_colliderToNode.TryGetValue(colliderId, out var existingNodeId))
@@ -101,6 +114,9 @@ namespace AbilityKit.Combat.Collision
             InsertLeaf(leafId);
         }
 
+        /// <summary>
+        /// 从树中移除指定句柄对应的叶节点；句柄不存在时不执行操作。
+        /// </summary>
         public void Remove(int colliderId)
         {
             if (!_colliderToNode.TryGetValue(colliderId, out var nodeId))
@@ -110,6 +126,13 @@ namespace AbilityKit.Combat.Collision
             RemoveLeaf(nodeId);
         }
 
+        /// <summary>
+        /// 按树遍历顺序将扩张包围盒命中的候选写入结果数组首部。
+        /// </summary>
+        /// <param name="queryAabb">世界空间查询包围盒。</param>
+        /// <param name="results">接收候选的数组；非空时容量应至少为指定上限。</param>
+        /// <param name="maxResults">允许写入的最大候选数。</param>
+        /// <returns>本次写入的候选数；候选不等于精确碰撞结果。</returns>
         public int Query(in Aabb queryAabb, int[] results, int maxResults)
         {
             if (results == null || maxResults <= 0 || _rootId == -1)

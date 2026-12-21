@@ -36,6 +36,9 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
             internal readonly string Source, Target, Id;
             internal EdgeKey WithoutId => new(SourceKind, Source, TargetKind, Target);
 
+            internal bool IsIncidentTo(string path) => !string.IsNullOrEmpty(path) &&
+                ((SourceKind == Endpoint.State && Source == path) || (TargetKind == Endpoint.State && Target == path));
+
             public bool Equals(EdgeKey other) => SourceKind == other.SourceKind && TargetKind == other.TargetKind &&
                 Source == other.Source && Target == other.Target && Id == other.Id;
             public override bool Equals(object obj) => obj is EdgeKey other && Equals(other);
@@ -140,21 +143,6 @@ namespace AbilityKit.HFSM.Editor.RuntimeMonitor
                     layout.Exit = new Rect(bounds.xMax + StepX - NodeWidth, bounds.yMin + 14f, 124f, 36f);
             }
             return layout;
-        }
-
-        internal IEnumerable<Edge> VisibleEdges(string focusedPath, IReadOnlyDictionary<string, StateNodeInfo> states, bool showAll)
-        {
-            bool hasFocus = !string.IsNullOrEmpty(focusedPath) && Nodes.ContainsKey(focusedPath);
-            bool hasActive = !showAll && !hasFocus && Paths.Any(IsActive);
-            foreach (var edge in Edges)
-            {
-                if (showAll || (hasFocus
-                    ? edge.Source == focusedPath || edge.Target == focusedPath
-                    : hasActive && (edge.SourceKind == Endpoint.Any || IsActive(edge.Source))))
-                    yield return edge;
-            }
-
-            bool IsActive(string path) => path != null && states.TryGetValue(path, out var state) && state.isActive;
         }
 
         private void PlaceByTransitions()

@@ -45,7 +45,8 @@ public sealed class GatewayBattleInputGuard
         uint playerId,
         ulong sequence,
         long nowTicks,
-        GatewayBattleInputLane lane = GatewayBattleInputLane.BattleCommand)
+        GatewayBattleInputLane lane = GatewayBattleInputLane.BattleCommand,
+        Guid inputGeneration = default)
     {
         lock (_sync)
         {
@@ -66,7 +67,7 @@ public sealed class GatewayBattleInputGuard
             }
 
             state.LastSeenTicks = Math.Max(state.LastSeenTicks, nowTicks);
-            if (sequence != 0)
+            if (sequence != 0 && inputGeneration == Guid.Empty)
             {
                 if (state.Sequences.Contains(sequence))
                 {

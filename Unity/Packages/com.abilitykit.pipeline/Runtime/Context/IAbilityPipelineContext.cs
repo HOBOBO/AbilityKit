@@ -31,8 +31,11 @@ namespace AbilityKit.Pipeline
         void SetData<T>(string key, T value);
 
         /// <summary>
-        /// 尝试获取共享数据（强类型安全版本）。
+        /// 尝试以指定类型读取共享值，用返回值区分是否读到匹配项。
         /// </summary>
+        /// <param name="key">共享数据键。</param>
+        /// <param name="value">读到匹配项时输出其值；调用方不应使用失败时的结果。</param>
+        /// <returns>读到匹配项时返回真。</returns>
         bool TryGetData<T>(string key, out T value);
 
         /// <summary>
@@ -46,27 +49,27 @@ namespace AbilityKit.Pipeline
         void ClearData();
 
         /// <summary>
-        /// 当前阶段 ID。
+        /// 运行记录的阶段标识；判断是否仍有活动阶段时，以运行句柄为准。
         /// </summary>
         AbilityPipelinePhaseId CurrentPhaseId { get; set; }
         
         /// <summary>
-        /// 管线状态。
+        /// 供阶段和事件读取的生命周期状态，不是运行控制入口。
         /// </summary>
         EAbilityPipelineState PipelineState { get; set; }
         
         /// <summary>
-        /// 是否被中断。
+        /// 中止标记，供执行链在检查点判断是否进入失败流程。
         /// </summary>
         bool IsAborted { get; set; }
         
         /// <summary>
-        /// 是否暂停。
+        /// 供上下文使用的暂停标记；暂停与恢复应通过运行句柄控制。
         /// </summary>
         bool IsPaused { get; set; }
         
         /// <summary>
-        /// 管线开始时间。
+        /// 管线开始时间，单位为秒；与已运行时间所用的时间源采用同一基准。
         /// </summary>
         float StartTime { get; set; }
         

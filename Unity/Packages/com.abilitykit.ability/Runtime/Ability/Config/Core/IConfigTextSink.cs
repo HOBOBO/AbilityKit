@@ -20,11 +20,17 @@ namespace AbilityKit.Ability.Config
     {
         private readonly IReadOnlyDictionary<string, string> _texts;
 
+        /// <summary>
+        /// 保存非空的文本字典引用，不创建副本。
+        /// </summary>
         public DictionaryConfigTextSink(IReadOnlyDictionary<string, string> texts)
         {
             _texts = texts ?? throw new System.ArgumentNullException(nameof(texts));
         }
 
+        /// <summary>
+        /// 按原始键查询文本，键的比较方式由传入字典决定。
+        /// </summary>
         public bool TryGetText(string key, out string text)
         {
             text = null;

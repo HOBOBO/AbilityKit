@@ -83,6 +83,19 @@ namespace AbilityKit.Network.Runtime
         /// </summary>
         /// <returns>样本被接受时返回 <c>true</c>；样本过期或重复时返回 <c>false</c>。</returns>
         public bool Observe(TSample sample)
+            => ObserveCore(sample, null);
+
+        /// <summary>
+        /// 接收样本后，若服务器时钟估计滞后超过指定容差，向前对齐到该样本。
+        /// 保留延迟窗口与插值端点；重复或过期样本不能校正时钟。
+        /// </summary>
+        public bool ObserveWithClockLagLimit(TSample sample, long maxClockLagTicks)
+        {
+            if (maxClockLagTicks < 0) throw new ArgumentOutOfRangeException(nameof(maxClockLagTicks));
+            return ObserveCore(sample, maxClockLagTicks);
+        }
+
+        private bool ObserveCore(TSample sample, long? maxClockLagTicks)
         {
             if (!_buffer.TryAdd(sample))
             {
@@ -90,6 +103,8 @@ namespace AbilityKit.Network.Runtime
             }
 
             _timeline.ObserveServerTicks(sample.TimelineTicks);
+            if (maxClockLagTicks.HasValue)
+                _timeline.CatchUpToObservation(sample.TimelineTicks, maxClockLagTicks.Value);
             return true;
         }
 

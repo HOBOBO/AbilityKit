@@ -5,6 +5,7 @@ using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services.Triggering;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Modifiers;
 using AbilityKit.Triggering.Blackboard;
 using AbilityKit.Triggering.Runtime;
@@ -14,25 +15,37 @@ namespace AbilityKit.Demo.Moba.Services.Combat.Magnitude
 {
     public enum MobaEffectSourceRole : byte
     {
+        [MobaPlanActionOption("归因实体")]
         AttributionActor = 0,
+        [MobaPlanActionOption("技能施法者")]
         SkillCaster = 1,
+        [MobaPlanActionOption("所有者")]
         Owner = 2,
+        [MobaPlanActionOption("根所有者")]
         RootOwner = 3,
+        [MobaPlanActionOption("目标")]
         Target = 4,
+        [MobaPlanActionOption("自身")]
         Self = 5,
+        [MobaPlanActionOption("子实体")]
         Child = 6,
     }
 
     public enum MobaEffectEvaluationPolicy : byte
     {
+        [MobaPlanActionOption("实时")]
         Realtime = 0,
+        [MobaPlanActionOption("快照")]
         Snapshot = 1,
     }
 
     public enum MobaEffectMagnitudeCombine : byte
     {
+        [MobaPlanActionOption("相加")]
         Add = 0,
+        [MobaPlanActionOption("相乘")]
         Multiply = 1,
+        [MobaPlanActionOption("覆盖")]
         Override = 2,
     }
 

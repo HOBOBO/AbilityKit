@@ -8,9 +8,21 @@ namespace AbilityKit.Ability.Config
     /// </summary>
     public interface IDtoTable<TDto> where TDto : class
     {
+        /// <summary>
+        /// 表中当前已索引的 DTO 数量。
+        /// </summary>
         int Count { get; }
+        /// <summary>
+        /// 按整数标识取得 DTO；不存在时抛出键未找到异常。
+        /// </summary>
         TDto Get(int id);
+        /// <summary>
+        /// 按整数标识尝试取得 DTO；不存在时返回假，输出空引用。
+        /// </summary>
         bool TryGet(int id, out TDto dto);
+        /// <summary>
+        /// 枚举当前表中的 DTO；内置表返回实时视图，不保证排序。
+        /// </summary>
         IEnumerable<TDto> All();
     }
 
@@ -23,19 +35,31 @@ namespace AbilityKit.Ability.Config
 
         private readonly IConfigTableRegistry _registry;
         private readonly IConfigDeserializer _deserializer;
-        // 使用 TypeNameComparer 规避 IL2CPP 下 Type.Equals() 身份判断不稳定的问题。
+        /*
+         * 使用完整类型名匹配，避免加载路径依赖运行时 Type 实例的身份判断。
+         */
         private readonly Dictionary<Type, object> _tables = new Dictionary<Type, object>(TypeNameComparer.Instance);
         private readonly Dictionary<Type, object> _dtoTables = new Dictionary<Type, object>(TypeNameComparer.Instance);
         private long _version;
 
+        /// <summary>
+        /// 已提交版本，初始为零；成功全量提交或非空增量批次提交后递增。
+        /// </summary>
         public long Version => _version;
 
+        /// <summary>
+        /// 绑定非空的表注册器和反序列化器；此时不读取数据或加载配置。
+        /// </summary>
         public ConfigDatabase(IConfigTableRegistry registry, IConfigDeserializer deserializer)
         {
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
             _deserializer = deserializer ?? throw new ArgumentNullException(nameof(deserializer));
         }
 
+        /// <summary>
+        /// 取得已缓存且类型匹配的运行时表；尚无匹配表时创建并缓存空表。
+        /// </summary>
+        /// <remarks>存在表对象不代表存在已加载的数据。全量重载后需重新查询表引用。</remarks>
         public IConfigTable<TEntry> GetTable<TEntry>() where TEntry : class
         {
             if (_tables.TryGetValue(typeof(TEntry), out var obj) && obj is IConfigTable<TEntry> table)
@@ -48,6 +72,9 @@ namespace AbilityKit.Ability.Config
             return table;
         }
 
+        /// <summary>
+        /// 尝试返回已缓存且类型匹配的运行时表；未命中时返回假，不创建空表。
+        /// </summary>
         public bool TryGetTable<TEntry>(out IConfigTable<TEntry> table) where TEntry : class
         {
             if (_tables.TryGetValue(typeof(TEntry), out var obj) && obj is IConfigTable<TEntry> t)
@@ -67,7 +94,7 @@ namespace AbilityKit.Ability.Config
         #region DtoTable Support
 
         /// <summary>
-        /// 获取 DTO 表
+        /// 取得类型匹配的 DTO 表；尚无匹配表时创建并缓存空表。
         /// </summary>
         public IDtoTable<TDto> GetDtoTable<TDto>() where TDto : class
         {
@@ -82,7 +109,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 获取 DTO
+        /// 按键取得 DTO；缺少表时先建空表，缺少条目时抛出键未找到异常。
         /// </summary>
         public TDto GetDto<TDto>(int id) where TDto : class
         {
@@ -90,7 +117,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 尝试获取 DTO
+        /// 尝试按键取得 DTO；缺少表时仍会创建空表，未命中时返回假。
         /// </summary>
         public bool TryGetDto<TDto>(int id, out TDto dto) where TDto : class
         {
@@ -110,11 +137,26 @@ namespace AbilityKit.Ability.Config
         /// </summary>
         public class IncrementalChange
         {
+            /// <summary>
+            /// 与注册表对应的表路径键，不拼接基础目录。
+            /// </summary>
             public string TableName { get; }
+            /// <summary>
+            /// 二进制整表输入；文本变更中为空，数组不复制。
+            /// </summary>
             public byte[] Bytes { get; }
+            /// <summary>
+            /// 文本整表输入；二进制变更中为空。
+            /// </summary>
             public string Text { get; }
+            /// <summary>
+            /// 表级删除标记；已加载表不支持增量删除，应由全量重载替换表集。
+            /// </summary>
             public bool IsDeleted { get; }
 
+            /// <summary>
+            /// 记录字节形式的整表变更；空引用或长度为零表示请求删除表。
+            /// </summary>
             public IncrementalChange(string tableName, byte[] bytes)
             {
                 TableName = tableName;
@@ -123,6 +165,9 @@ namespace AbilityKit.Ability.Config
                 IsDeleted = bytes == null || bytes.Length == 0;
             }
 
+            /// <summary>
+            /// 记录文本形式的整表变更；空引用或空字符串表示请求删除表。
+            /// </summary>
             public IncrementalChange(string tableName, string text)
             {
                 TableName = tableName;
@@ -133,14 +178,21 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 增量重载配置 - 只更新指定表
+        /// 重建指定表的内容并发布结果；增量按整表输入替换，而不是逐条合并。
         /// </summary>
         public ConfigReloadResult ReloadIncremental(IReadOnlyList<IncrementalChange> changes) =>
             ReloadIncremental(changes, publishResult: true);
 
         /// <summary>
-        /// 增量更新指定表。跨配置源协调方可禁止单表通知，避免观察到尚未完成的联合切换。
+        /// 先构建各目标表并校验替换能力，再提交增量批次。
         /// </summary>
+        /// <param name="changes">整表变更列表；空批次直接返回成功，不推进版本也不通知。</param>
+        /// <param name="publishResult">是否在该入口发布结果；跨源协调方可关闭通知并自行发布联合结果。</param>
+        /// <returns>配置重载结果；成功时的条目标识来自本次输入，不是逐条差异。</returns>
+        /// <remarks>
+        /// 已有 DTO 表和运行时表均存在时原位替换，并要求自定义表实现内容替换契约且类型不变。
+        /// 提交前的准备失败不会更新表或版本；自定义表在提交中抛出异常时不提供跨表回滚。
+        /// </remarks>
         public ConfigReloadResult ReloadIncremental(IReadOnlyList<IncrementalChange> changes, bool publishResult)
         {
             if (changes == null || changes.Count == 0)
@@ -158,7 +210,6 @@ namespace AbilityKit.Ability.Config
             {
                 var change = changes[changeIndex];
 
-                // 查找配置表定义。
                 ConfigTableDefinition definition = null;
                 for (int i = 0; i < tables.Count; i++)
                 {
@@ -271,7 +322,7 @@ namespace AbilityKit.Ability.Config
         }
 
         /// <summary>
-        /// 运行时注册新的配置表
+        /// 检查表定义是否为空或路径是否已登记；当前方法不把新表写入注册表。
         /// </summary>
         public void RegisterTable(ConfigTableDefinition definition)
         {
@@ -286,8 +337,6 @@ namespace AbilityKit.Ability.Config
                 }
             }
 
-            // 注意：运行时修改注册表需要 registry 本身提供支持。
-            // 这里是前置声明，实际实现取决于 registry。
         }
 
         #endregion
@@ -363,7 +412,9 @@ namespace AbilityKit.Ability.Config
                 var property = type.GetProperty("Id");
                 if (property != null && property.PropertyType == typeof(int)) return (int)property.GetValue(dto);
 
-                // 回退：尝试读取 Code 字段（Luban DR* 类型会使用该字段）。
+                /*
+                 * 找不到整数标识时，兼容以整数编码为键的数据类型。
+                 */
                 field = type.GetField("Code");
                 if (field != null && field.FieldType == typeof(int)) return (int)field.GetValue(dto);
                 property = type.GetProperty("Code");

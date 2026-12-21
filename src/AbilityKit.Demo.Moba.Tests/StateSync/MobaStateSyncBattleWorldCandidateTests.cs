@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AbilityKit.Ability.Config;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
@@ -32,6 +33,7 @@ using AbilityKit.Demo.Moba.Services.StateMachine;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages;
 using AbilityKit.Demo.Moba.Worlds.Blueprints;
 using AbilityKit.Deterministic;
 using AbilityKit.Game.Flow;
@@ -219,6 +221,190 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             source.Tick(Delta);
             if (tick == 2) Assert.Equal(3, actors.CopyActorIdsInOrder().Count);
         }
+    }
+
+    [Fact]
+    public void Creating_a_battle_world_does_not_invalidate_other_attribute_registration_plans()
+    {
+        var probe = new RegistrationScanProbe();
+        var module = new AttributeWorldServicesModule(WorldServiceProfile.All, [probe], ["AbilityKit"]);
+        new WorldContainerBuilder().AddModule(module);
+        Assert.Equal(1, probe.Scans);
+        using var first = BattleWorld.Build("registration-first");
+        new WorldContainerBuilder().AddModule(module);
+        using var second = BattleWorld.Build("registration-second");
+        new WorldContainerBuilder().AddModule(module);
+        Assert.Equal(1, probe.Scans);
+        Assert.NotSame(first.Services.Resolve<IWorldRandom>(), second.Services.Resolve<IWorldRandom>());
+        Assert.NotSame(first.Services.Resolve<IFrameTime>(), second.Services.Resolve<IFrameTime>());
+    }
+
+    private sealed class RegistrationScanProbe : System.Reflection.Assembly
+    {
+        public override string FullName { get; } = "AbilityKit.RegistrationProbe." + Guid.NewGuid().ToString("N");
+        public override bool IsDynamic => false;
+        internal int Scans { get; private set; }
+        public override Type[] GetTypes()
+        {
+            Scans++;
+            return [];
+        }
+    }
+
+    [Fact]
+    public void Movement_candidate_hot_creation_preserves_the_same_v4_content_and_input_trace()
+    {
+        using var descriptions = new LocalCandidateConfigDescriptionReuse();
+        using var documents = new LocalCandidateTriggerDocumentReuse();
+        var samples = new List<(long Build, long Bytes, long Config, long Convert, long Validation, long Integrity)>();
+        var allocations = new List<CandidateAllocations>();
+        var baseline = Run(0);
+        for (var iteration = 1; iteration <= 7; iteration++)
+        {
+            var candidate = Run(iteration);
+            Assert.Equal(baseline.Revision, candidate.Revision);
+            Assert.Equal(baseline.Positions, candidate.Positions);
+        }
+
+        output.WriteLine($"v4 pipeline-buff-motion hot builds={samples.Count}, config hits={descriptions.ValueHits}, " +
+            $"document hits={documents.Hits}, parsed hits={documents.LastParsedLoad.Hits}; nested timings, not additive");
+        Report("build", samples.Select(sample => sample.Build));
+        Report("config", samples.Select(sample => sample.Config));
+        Report("trigger conversion", samples.Select(sample => sample.Convert));
+        Report("validation", samples.Select(sample => sample.Validation));
+        Report("trigger integrity", samples.Select(sample => sample.Integrity));
+        Report("thread allocation", samples.Select(sample => sample.Bytes), 1, "bytes");
+        Report("prepare", allocations.Select(sample => sample.Prepared - sample.Start), 1, "bytes");
+        Report("registration total", allocations.Select(sample => sample.Registered - sample.Registering), 1, "bytes");
+        Report("default registration", allocations.Select(sample => sample.Defaults - sample.Registering), 1, "bytes");
+        Report("attribute module", allocations.Select(sample => sample.Registered - sample.Defaults), 1, "bytes");
+        output.WriteLine($"registered services={allocations[0].Registrations}");
+        Report("construct", allocations.Select(sample => sample.Constructed - sample.Prepared), 1, "bytes");
+        Report("initialize", allocations.Select(sample => sample.Initialized - sample.Constructed), 1, "bytes");
+        Report("before installer", allocations.Select(sample => sample.Install.StartedBytes - sample.Constructed), 1, "bytes");
+        Report("installer", allocations.Select(sample => sample.Install.CompletedBytes - sample.Install.StartedBytes), 1, "bytes");
+        Report("after installer", allocations.Select(sample => sample.Initialized - sample.Install.CompletedBytes), 1, "bytes");
+        foreach (var group in allocations.SelectMany(sample => sample.Install.Samples.Select(segment =>
+                     (segment.Kind, segment.Name, segment.Bytes)).Concat(sample.Install.Details.Select(detail =>
+                     (detail.Kind, detail.Name, detail.Bytes)))).GroupBy(segment => (segment.Kind, segment.Name))
+                     .OrderByDescending(group => group.Sum(segment => segment.Bytes)).Take(12))
+            Report($"{group.Key.Kind}/{group.Key.Name} (inclusive)", group.Select(segment => segment.Bytes), 1, "bytes");
+        Report("config factory (inclusive)", allocations.Select(sample => sample.Config), 1, "bytes");
+        Report("plan factory (inclusive)", allocations.Select(sample => sample.Plans), 1, "bytes");
+
+        (string Revision, Vec3[] Positions) Run(int iteration)
+        {
+            var timings = new MobaWorldInstallTimings { ReadAllocatedBytes = GC.GetAllocatedBytesForCurrentThread };
+            timings.Samples.Capacity = 256;
+            timings.Details.Capacity = 64;
+            var id = "movement-candidate-baseline-" + iteration;
+            var allocation = new CandidateAllocations { Install = timings };
+            allocation.Start = GC.GetAllocatedBytesForCurrentThread();
+            var started = Stopwatch.GetTimestamp();
+            using var world = BattleWorld.Build(id, true, out _, executionRecipe: 4, candidateDescriptions: descriptions,
+                candidateDocuments: documents, installTimings: timings, recoveryVersion: 4, allocations: allocation);
+            var elapsed = Stopwatch.GetTimestamp() - started;
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - allocation.Start;
+            var validation = timings.Details.Single(detail => detail is { Kind: "plan", Name: "validation" });
+            var integrity = timings.Details.Single(detail => detail is { Kind: "validator", Name: "MobaTriggerPlanIntegrityValidator" });
+            if (iteration > 0)
+            {
+                Assert.True(descriptions.ValueHits > 0);
+                Assert.Equal(0, descriptions.LastDecodeTicks);
+                Assert.True(documents.Hits > 0);
+                Assert.True(documents.LastParsedLoad.Hits > 0);
+                Assert.True(allocation.Config > 0 && allocation.Plans > 0);
+                Assert.InRange(timings.StartedBytes, allocation.Constructed, allocation.Initialized);
+                Assert.InRange(timings.CompletedBytes, timings.StartedBytes, allocation.Initialized);
+                Assert.Equal(timings.CompletedBytes - timings.StartedBytes, timings.Samples.Sum(segment => segment.Bytes));
+                Assert.True(validation.Bytes >= integrity.Bytes && integrity.Bytes >= 0);
+                Assert.True(validation.Bytes >= timings.Details.Where(detail => detail.Kind == "validator").Sum(detail => detail.Bytes));
+                allocations.Add(allocation);
+                samples.Add((elapsed, bytes, descriptions.LastLoadTicks, documents.LastParsedLoad.Convert,
+                    validation.End - validation.Start, integrity.End - integrity.Start));
+            }
+
+            var services = world.Services;
+            var revision = services.Resolve<TriggerPlanJsonDatabase>().ContentRevision;
+            Assert.False(string.IsNullOrEmpty(revision));
+            var registry = services.Resolve<MobaActorRegistry>();
+            var ownerId = registry.CopyActorIdsInOrder()[0];
+            Assert.True(registry.TryGet(ownerId, out var owner));
+            var frame = Assert.IsType<FrameTime>(services.Resolve<IFrameTime>());
+            Assert.Equal(0, frame.Frame.Value);
+            var casts = services.Resolve<SkillCastCoordinator>();
+            float[] directions = [1, 1, -1, 0, 0];
+            var positions = new Vec3[directions.Length + 1];
+            positions[0] = owner.transform.Value.Position;
+            for (var tick = 1; tick <= directions.Length; tick++)
+            {
+                frame.StepTo(new FrameIndex(tick), Delta);
+                var intent = MobaActorIntent.MoveDirection(0, directions[tick - 1]);
+                Assert.True(MobaMoveInputCommandHandler.TryApplyDirection(owner, ownerId, casts, in intent));
+                world.Tick(Delta);
+                positions[tick] = owner.transform.Value.Position;
+            }
+            Assert.True(positions[2].Z > positions[0].Z);
+            Assert.True(positions[3].Z < positions[2].Z);
+            Assert.Equal(positions[3], positions[4]);
+            Assert.Equal(positions[4], positions[5]);
+            return (revision, positions);
+        }
+
+        void Report(string label, IEnumerable<long> values, double? scale = null, string unit = "ms")
+        {
+            var sorted = values.Order().ToArray();
+            var factor = scale ?? 1000.0 / Stopwatch.Frequency;
+            output.WriteLine($"{label}: p50={sorted[sorted.Length / 2] * factor:F3}, max={sorted[^1] * factor:F3} {unit}");
+        }
+    }
+
+    [Fact]
+    public void Candidate_bootstrap_transfers_the_inspected_world_once_and_does_not_dispose_transferred_worlds()
+    {
+        using var descriptions = new LocalCandidateConfigDescriptionReuse();
+        var built = new List<EntitasWorld>();
+        EntitasWorld Create()
+        {
+            var world = BattleWorld.Build("prepared-world-" + built.Count, true, out _, executionRecipe: 4,
+                candidateDescriptions: descriptions);
+            built.Add(world);
+            return world;
+        }
+
+        using var bootstrap = new LocalStateSyncCandidateBootstrap(Create);
+        var initial = Assert.Single(built);
+        Assert.Equal(0, descriptions.ValueHits);
+        Assert.Same(initial.Services.Resolve<LocalStateSyncSkillRecoverySettings>(), bootstrap.Settings);
+        using var first = bootstrap.Take();
+        Assert.Same(initial, first);
+        Assert.Single(built);
+        using var next = bootstrap.Take();
+        Assert.Equal(31, descriptions.ValueHits);
+        Assert.Equal(0, descriptions.LastDecodeTicks);
+        Assert.Equal(2, built.Count);
+        Assert.NotSame(first, next);
+        bootstrap.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => bootstrap.Take());
+        Assert.Equal(0, first.Services.Resolve<IFrameTime>().Frame.Value);
+        Assert.Equal(0, next.Services.Resolve<IFrameTime>().Frame.Value);
+        Assert.NotSame(first.Services.Resolve<MobaActorRegistry>(), next.Services.Resolve<MobaActorRegistry>());
+        Assert.Equal(bootstrap.Settings.Fingerprint, next.Services.Resolve<LocalStateSyncSkillRecoverySettings>().Fingerprint);
+    }
+
+    [Fact]
+    public void Candidate_bootstrap_retirement_before_first_cut_disallows_late_creation()
+    {
+        var builds = 0;
+        EntitasWorld? prepared = null;
+        var bootstrap = new LocalStateSyncCandidateBootstrap(() =>
+            prepared = BattleWorld.Build("retired-bootstrap-" + ++builds, includeOpponent: true, executionRecipe: 4));
+        bootstrap.Dispose();
+        bootstrap.Dispose();
+        Assert.NotNull(prepared);
+        Assert.Null(prepared.Services);
+        Assert.Throws<ObjectDisposedException>(() => bootstrap.Take());
+        Assert.Equal(1, builds);
     }
 
     [Fact]
@@ -2467,6 +2653,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
 
     [Theory]
     [InlineData(3002, 30020201, 2, 4, 6, 9, 500)]
+    [InlineData(3002, 30020201, 2, 4, 3, 9, 500)]
     [InlineData(3007, 30070201, 1, 3, 5, 7, 250)]
     public void Published_skill_rejection_before_release_replays_only_pending_movement_in_the_formal_world(
         int hero, int skillId, int slot, int anchorTick, int pendingTick, int deliveryTick, int releaseAtMs)
@@ -2503,7 +2690,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
         var anchor = default(LocalStateSyncBattleCastCut);
         for (var tick = 2; tick <= deliveryTick; tick++)
         {
-            authority.Step(moveForward: tick == pendingTick);
+            authority.Step(moveForward: tick == Math.Max(pendingTick, anchorTick + 1));
             oracle[tick] = authority.CaptureObservation();
             if (tick == 2) continue;
             Assert.True(tick == pendingTick ? session.AdvanceMovement(tick, 2, 0f, 1f) : session.Advance(tick, null),
@@ -2530,7 +2717,8 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
         Assert.Equal(2, created.Count);
         Assert.Equal(Enumerable.Range(anchorTick + 1, deliveryTick - anchorTick), session.LastReplay.Select(step => step.Tick));
         var replayed = Assert.Single(session.LastReplay, step => step.Input.HasValue);
-        Assert.Equal(pendingTick, replayed.Tick);
+        Assert.Equal(Math.Max(pendingTick, anchorTick + 1), replayed.Tick);
+        Assert.Equal(pendingTick, Assert.Single(replayed.Commands).Tick);
         Assert.Equal(2L, replayed.Input);
         foreach (var step in session.LastReplay)
         {
@@ -2546,6 +2734,58 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
         Assert.Same(published, session.PublishedWorld);
         Assert.Equal(authority.CaptureObservation(), session.Observation);
         Assert.Equal(2, created.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Overtaken_press_waits_for_terminal_without_duplicating_cost_cooldown_or_windup(bool accepted)
+    {
+        using var authority = new BattleWorld("overtaken-press-authority", windup: true);
+        var scope = authority.CreateScope();
+        var domains = new List<TrackedWorld>();
+        using var session = new LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+            in scope, () => CreateCandidate(scope, domains, windup: true));
+        var initial = authority.Read();
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettled(), 1, 0));
+        Assert.True(session.Advance(1, new SkillInputEvent(FirstSlot, SkillInputPhase.Press, targetFrame: 1, inputSequence: 1)));
+        Assert.True(session.Advance(2, null));
+        Assert.Equal(initial.Mana - Fixed64.FromInt32(10).RawValue, session.Observation.Economy.ManaRaw);
+        Assert.True(session.Observation.Economy.First.EndMs > 0);
+        authority.Step();
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Deliver(session, authority.CaptureSettled(), 2, 0));
+        Assert.Equal(LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, session.LastRecoveryFailure);
+        Assert.Equal(1, session.PendingCount);
+        Assert.Equal(0, session.TerminalThrough);
+        Assert.False(session.HasPrediction);
+        Assert.Single(domains);
+        Assert.Equal(0, authority.TransactionCount);
+        Assert.Equal(initial.Mana, authority.Read().Mana);
+        authority.Step(accepted ? new SkillInputEvent(FirstSlot, SkillInputPhase.Press, targetFrame: 2, inputSequence: 1) : null);
+        authority.Step();
+        var stamp = new LocalStateSyncCastStamp(in scope, 3, 3);
+        var cut = accepted ? authority.CaptureWindup(stamp) : authority.CaptureSettled();
+        for (var tick = 3; tick <= 9; tick++) Assert.True(session.Advance(tick, null));
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, cut, 3, 1));
+        Assert.Equal(0, session.PendingCount);
+        Assert.Equal(1, session.TerminalThrough);
+        Assert.Equal(2, domains.Count);
+        Assert.Equal(accepted ? 1 : 0, domains[1].RestoredTransactions);
+        Assert.Equal(authority.ReadRunning(), domains[1].RestoredRunning);
+        Assert.Equal(initial.Mana - (accepted ? Fixed64.FromInt32(10).RawValue : 0), authority.Read().Mana);
+        Assert.Equal(accepted, authority.Read().FirstEnd > 0);
+        Assert.Equal(6, session.LastReplay.Count);
+        foreach (var step in session.LastReplay)
+        {
+            Assert.Empty(step.Commands);
+            authority.Step();
+            Assert.Equal(authority.CaptureObservation(), step.State);
+        }
+        authority.Step();
+        Assert.True(session.Advance(10, null));
+        Assert.Equal(authority.CaptureObservation(), session.Observation);
+        Assert.Equal(0, authority.TransactionCount);
+        Assert.Null(authority.ReadRunning());
     }
 
     [Fact]
@@ -3023,6 +3263,46 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
 
     private sealed record BattleLoadout(int HeroId, int BasicAttack, int[] Skills, int PrimarySlot);
 
+    private sealed class CandidateAllocations : IWorldModule, IWorldModuleInfo
+    {
+        internal required MobaWorldInstallTimings Install;
+        internal long Start, Registering, Defaults, Registered, Prepared, Constructed, Initialized, Config, Plans;
+        internal int Registrations;
+        public string Id => "moba.test.candidate-allocations";
+        public int Order => 1;
+        public Type[] DependsOn => [typeof(AbilityKit.Game.Battle.Testing.MobaFiniteExecutionScenarioRecipe)];
+        public Type[] ConflictsWith => [];
+
+        public void Configure(WorldContainerBuilder builder)
+        {
+            using var metadata = builder.Build();
+            Measure(typeof(MobaConfigDatabase), bytes => Config += bytes);
+            Measure(typeof(TriggerPlanJsonDatabase), bytes => Plans += bytes);
+
+            void Measure(Type type, Action<long> record)
+            {
+                var original = metadata.GetDescriptor(type) ?? throw new InvalidOperationException(type.Name);
+                Assert.Equal(WorldServiceOwnership.Container, original.Ownership);
+                builder.Register(type, original.ImplType, original.Lifetime, services =>
+                {
+                    var before = GC.GetAllocatedBytesForCurrentThread();
+                    var result = original.Factory(services);
+                    record(GC.GetAllocatedBytesForCurrentThread() - before);
+                    return result;
+                });
+            }
+        }
+    }
+
+    private sealed class CandidateAssets : ITextAssetLoader, ITextAssetDirectoryLoader
+    {
+        private readonly ConsoleTextAssetLoader _loader = new();
+        public bool TryLoadText(string path, out string text) => _loader.TryLoadText(path, out text);
+        public bool TryLoadBytes(string path, out byte[] bytes) => _loader.TryLoadBytes(path, out bytes);
+        public IEnumerable<string> GetTextAssetPaths(string directory, string pattern) =>
+            new ConsoleTriggerPlanTextSource(_loader).GetFiles(directory, pattern);
+    }
+
     private sealed class BattleWorld : IDisposable
     {
         internal EntitasWorld World => _world;
@@ -3083,7 +3363,10 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             int flightSpeed = 0, ContinuousProcessDTO? intervalFixture = null, BattleLoadout? opponentLoadout = null,
             int opponentDistance = 6, bool firstHit = false, int networkRecipeSpeed = 0, int networkRecipeLifetime = 800,
             int motionRecipeSpeed = 0, int motionRecipeDuration = 800, bool motionTwoSources = false, int executionRecipe = 0,
-            int gameplayId = 1)
+            int gameplayId = 1, LocalCandidateConfigDescriptionReuse? candidateDescriptions = null,
+            LocalCandidateTriggerDocumentReuse? candidateDocuments = null, MobaWorldInstallTimings? installTimings = null,
+            int recoveryVersion = 3, CandidateAllocations? allocations = null,
+            RepeatedCandidateValidationProbe? repeatedCandidateProbe = null)
         {
             var config = BattleStartConfig.CreateDefault();
             config.GameplayId = gameplayId;
@@ -3119,9 +3402,34 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
                 if (includeOpponent) config.Players[1].PlayerId = "2";
             }
 
-            var builder = WorldServiceContainerFactory.CreateWithAttributes(WorldServiceProfile.All,
-                [typeof(WorldServiceContainerFactory).Assembly, typeof(MobaWorldBootstrapModule).Assembly], ["AbilityKit"]);
+            var assemblies = new[] { typeof(WorldServiceContainerFactory).Assembly, typeof(MobaWorldBootstrapModule).Assembly };
+            WorldContainerBuilder builder;
+            if (allocations == null)
+                builder = WorldServiceContainerFactory.CreateWithAttributes(WorldServiceProfile.All, assemblies, ["AbilityKit"]);
+            else
+            {
+                allocations.Registering = GC.GetAllocatedBytesForCurrentThread();
+                builder = WorldServiceContainerFactory.CreateDefaultOnly();
+                allocations.Defaults = GC.GetAllocatedBytesForCurrentThread();
+                builder.AddModule(new AttributeWorldServicesModule(WorldServiceProfile.All, assemblies, ["AbilityKit"]));
+                allocations.Registered = GC.GetAllocatedBytesForCurrentThread();
+                allocations.Registrations = builder.Registrations.Count;
+            }
             builder.AddModule(new ConsoleConfigModule());
+            if (candidateDocuments != null)
+            {
+                builder.Register<ITextAssetLoader>(WorldLifetime.Singleton, _ => new CandidateAssets());
+                var profile = MobaTriggerPlanLoadProfile.Default;
+                builder.RegisterInstance(new MobaTriggerPlanLoadProfile(profile.Entries.Select(entry =>
+                    new TriggerPlanLoadEntry(entry.Name, "luban/" + entry.Path, entry.Pattern, entry.IsDirectory)).ToArray(),
+                    profile.FailFastOnDirectoryLoad));
+                builder.Register<TriggerPlanJsonDatabase>(WorldLifetime.Scoped,
+                    services => services.Resolve<IMobaTriggerPlanDatabaseFactory>().Create(services));
+            }
+            if (installTimings != null) builder.RegisterExternalInstance(typeof(MobaWorldInstallTimings), installTimings);
+            if (repeatedCandidateProbe != null)
+                builder.Register<IMobaRuntimeValidationRegistry>(WorldLifetime.Scoped, services =>
+                    repeatedCandidateProbe.Attach(services.Resolve<MobaRuntimeValidationService>()));
             var launch = config.BuildLaunchSpec();
             captureLoadouts = launch.Players;
             builder.RegisterInstance(launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode));
@@ -3133,14 +3441,32 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             if (motionRecipeSpeed > 0)
                 options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaFiniteMotionScenarioRecipe(motionRecipeSpeed, motionRecipeDuration, motionTwoSources));
             if (executionRecipe > 0)
-                options.Modules.Add(new AbilityKit.Game.Battle.Testing.MobaFiniteExecutionScenarioRecipe(
+            {
+                var recipe = new AbilityKit.Game.Battle.Testing.MobaFiniteExecutionScenarioRecipe(
                     pipeline: executionRecipe != 2, buff: executionRecipe != 1, motion: executionRecipe >= 4,
-                    buffMs: executionRecipe == 5 ? 350 : 1200, motionMs: executionRecipe == 5 ? 1200 : 350));
+                    buffMs: executionRecipe == 5 ? 350 : 1200, motionMs: executionRecipe == 5 ? 1200 : 350,
+                    recoveryVersion: recoveryVersion);
+                if (candidateDescriptions != null)
+                    recipe.GetType().GetProperty("ConfigDescriptions", System.Reflection.BindingFlags.Instance |
+                        System.Reflection.BindingFlags.NonPublic)!.SetValue(recipe, candidateDescriptions);
+                if (candidateDocuments != null)
+                    recipe.GetType().GetProperty("TriggerDocuments", System.Reflection.BindingFlags.Instance |
+                        System.Reflection.BindingFlags.NonPublic)!.SetValue(recipe, candidateDocuments);
+                options.Modules.Add(recipe);
+            }
             new MobaBattleWorldBlueprint().Configure(options);
+            if (installTimings != null) options.Modules.OfType<MobaWorldBootstrapModule>().Single().InstallTimings = installTimings;
+            if (allocations != null)
+            {
+                options.Modules.Add(allocations);
+                allocations.Prepared = GC.GetAllocatedBytesForCurrentThread();
+            }
             var world = new EntitasWorld(options);
             try
             {
+                if (allocations != null) allocations.Constructed = GC.GetAllocatedBytesForCurrentThread();
                 world.Initialize();
+                if (allocations != null) allocations.Initialized = GC.GetAllocatedBytesForCurrentThread();
                 if (windup || movement || flightSpeed != 0)
                 {
                     var registry = world.Services.Resolve<MobaActorRegistry>();

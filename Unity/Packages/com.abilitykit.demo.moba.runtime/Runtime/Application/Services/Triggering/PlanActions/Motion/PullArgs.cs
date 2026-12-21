@@ -1,10 +1,16 @@
 using AbilityKit.Demo.Moba.Services.Motion;
+using AbilityKit.Demo.Moba.Systems;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
     /// <summary>
     /// pull Action 的强类型参数。
     /// </summary>
+    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Pull, FactoryMethod = "CreateArgs", AdditionalValidation = true,
+        AuthoringDisplayName = "拉拽", AuthoringCategory = "Action/Motion", AuthoringDisplayAfter = PullSchema.DurationMsName,
+        AuthoringDisplayFields = new[] { PullSchema.OriginSourceName, PullSchema.DirectionModeName, PullSchema.TargetDistanceName,
+            PullSchema.DistanceScaleReferenceName, PullSchema.DistanceScaleNearName, PullSchema.DistanceScaleFarName,
+            PullSchema.PriorityName, PullSchema.MotionGroupIdName })]
     public readonly struct PullArgs
     {
         /// <summary>

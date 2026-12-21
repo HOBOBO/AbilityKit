@@ -1,44 +1,19 @@
-using AbilityKit.Triggering.Payload;
 using AbilityKit.Demo.Moba.Gameplay.Structures;
-using AbilityKit.Triggering.Eventing;
-using AbilityKit.Core.Eventing;
 
 namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 {
-    public sealed class MobaStructurePayloadAccessor :
-        IPayloadIntAccessor<MobaStructureEventArgs>, IPayloadDoubleAccessor<MobaStructureEventArgs>
+    /// <summary>
+    /// 建筑事件的完整数值读取契约，伤害和剩余生命值不提供整数读取。
+    /// </summary>
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.StructureActorId), nameof(MobaStructureEventArgs.StructureActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.StructureId), nameof(MobaStructureEventArgs.StructureId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.Kind), nameof(MobaStructureEventArgs.Kind), PayloadAccessorValueKind.Enum)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.TeamId), nameof(MobaStructureEventArgs.TeamId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.WinnerTeamId), nameof(MobaStructureEventArgs.WinnerTeamId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.SourceActorId), nameof(MobaStructureEventArgs.SourceActorId), PayloadAccessorValueKind.Int)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.Damage), nameof(MobaStructureEventArgs.Damage), PayloadAccessorValueKind.DoubleOnly)]
+    [GeneratePayloadAccessor(typeof(MobaStructureEventArgs), typeof(MobaStructurePayloadFields), nameof(MobaStructurePayloadFields.RemainingHp), nameof(MobaStructureEventArgs.RemainingHp), PayloadAccessorValueKind.DoubleOnly)]
+    public sealed partial class MobaStructurePayloadAccessor
     {
-        private static readonly int StructureActorIdId = StableStringId.Get("payload:" + MobaStructurePayloadFields.StructureActorId);
-        private static readonly int StructureIdId = StableStringId.Get("payload:" + MobaStructurePayloadFields.StructureId);
-        private static readonly int KindId = StableStringId.Get("payload:" + MobaStructurePayloadFields.Kind);
-        private static readonly int TeamIdId = StableStringId.Get("payload:" + MobaStructurePayloadFields.TeamId);
-        private static readonly int WinnerTeamIdId = StableStringId.Get("payload:" + MobaStructurePayloadFields.WinnerTeamId);
-        private static readonly int SourceActorIdId = StableStringId.Get("payload:" + MobaStructurePayloadFields.SourceActorId);
-        private static readonly int DamageId = StableStringId.Get("payload:" + MobaStructurePayloadFields.Damage);
-        private static readonly int RemainingHpId = StableStringId.Get("payload:" + MobaStructurePayloadFields.RemainingHp);
-
-        public static bool SupportsStructureField(int fieldId) => fieldId == StructureActorIdId || fieldId == StructureIdId || fieldId == KindId || fieldId == TeamIdId || fieldId == WinnerTeamIdId || fieldId == SourceActorIdId;
-        public static bool SupportsStructureDoubleField(int fieldId) => fieldId == DamageId || fieldId == RemainingHpId || SupportsStructureField(fieldId);
-
-        public bool TryGet(in MobaStructureEventArgs args, int fieldId, out int value)
-        {
-            if (fieldId == StructureActorIdId) value = args.StructureActorId;
-            else if (fieldId == StructureIdId) value = args.StructureId;
-            else if (fieldId == KindId) value = (int)args.Kind;
-            else if (fieldId == TeamIdId) value = args.TeamId;
-            else if (fieldId == WinnerTeamIdId) value = args.WinnerTeamId;
-            else if (fieldId == SourceActorIdId) value = args.SourceActorId;
-            else { value = default; return false; }
-            return true;
-        }
-
-        public bool TryGet(in MobaStructureEventArgs args, int fieldId, out double value)
-        {
-            if (fieldId == DamageId) value = args.Damage;
-            else if (fieldId == RemainingHpId) value = args.RemainingHp;
-            else if (TryGet(in args, fieldId, out int integer)) value = integer;
-            else { value = default; return false; }
-            return true;
-        }
     }
 }

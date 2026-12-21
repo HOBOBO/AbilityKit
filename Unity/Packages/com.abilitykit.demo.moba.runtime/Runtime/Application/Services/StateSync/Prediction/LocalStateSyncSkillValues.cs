@@ -106,7 +106,56 @@ namespace AbilityKit.Game.Flow
                 item.DistanceTravelledRaw,
                 item.ElapsedSecondsRaw,
                 (ProjectileHitIdentityPolicy)item.HitIdentityPolicy);
-        internal static MobaSkillRecoveryContext Context(MobaExecutionContextNode node) => new() { ContextId = node.ContextId, ParentContextId = node.ParentContextId, RootContextId = node.RootContextId, OwnerContextId = node.OwnerContextId, Kind = (int)node.Kind, ConfigId = node.ConfigId, SourceActorId = node.SourceActorId, TargetActorId = node.TargetActorId, CreatedFrame = node.CreatedFrame, EndedFrame = node.EndedFrame, EndReason = node.EndReason, IsEnded = node.IsEnded, TriggerId = node.TriggerId, OriginKind = (int)node.OriginKind, OriginConfigId = node.OriginConfigId, CastFlowId = node.CastFlowId, CombatFlags = (int)node.CombatFlags };
+        /// <summary>
+        /// 在目标数组中写入技能槽，保留初始化标记后的零填充。
+        /// </summary>
+        internal static MobaSkillRecoverySlot[] WriteSlots(LocalStateSyncCastSlot[] slots, bool[] initialized)
+        {
+            var values = new MobaSkillRecoverySlot[slots.Length];
+            for (var index = 0; index < slots.Length; index++)
+            {
+                ref readonly var slot = ref slots[index];
+                ref var value = ref values[index];
+                value.Slot = slot.Slot;
+                value.SkillId = slot.SkillId;
+                value.Level = slot.Level;
+                value.DurationMs = slot.DurationMs;
+                value.EndMs = slot.EndMs;
+                value.Initialized = initialized[index];
+            }
+            return values;
+        }
+
+        /// <summary>
+        /// 逐字段写入零初始化的数组元素，避免非托管上下文按值复制时带入不确定的对齐填充字节。
+        /// </summary>
+        internal static MobaSkillRecoveryContext[] WriteContexts(IReadOnlyList<MobaExecutionContextNode> nodes)
+        {
+            var contexts = new MobaSkillRecoveryContext[nodes.Count];
+            for (var index = 0; index < contexts.Length; index++)
+            {
+                var node = nodes[index];
+                ref var context = ref contexts[index];
+                context.ContextId = node.ContextId;
+                context.ParentContextId = node.ParentContextId;
+                context.RootContextId = node.RootContextId;
+                context.OwnerContextId = node.OwnerContextId;
+                context.Kind = (int)node.Kind;
+                context.ConfigId = node.ConfigId;
+                context.SourceActorId = node.SourceActorId;
+                context.TargetActorId = node.TargetActorId;
+                context.CreatedFrame = node.CreatedFrame;
+                context.EndedFrame = node.EndedFrame;
+                context.EndReason = node.EndReason;
+                context.IsEnded = node.IsEnded;
+                context.TriggerId = node.TriggerId;
+                context.OriginKind = (int)node.OriginKind;
+                context.OriginConfigId = node.OriginConfigId;
+                context.CastFlowId = node.CastFlowId;
+                context.CombatFlags = (int)node.CombatFlags;
+            }
+            return contexts;
+        }
         internal static MobaExecutionContextNode Context(MobaSkillRecoveryContext node) => new(node.ContextId, node.ParentContextId, node.RootContextId, node.OwnerContextId, (MobaExecutionKind)node.Kind, node.ConfigId, node.SourceActorId, node.TargetActorId, node.CreatedFrame, node.EndedFrame, node.EndReason, node.IsEnded, node.TriggerId, (MobaExecutionKind)node.OriginKind, node.OriginConfigId, node.CastFlowId, (MobaCombatExecutionFlags)node.CombatFlags);
 
         internal static MobaSkillRecoveryCast Cast(in MobaSkillCastRuntimeSnapshot cast, in MobaSkillRuntimeRetainHandle retain)

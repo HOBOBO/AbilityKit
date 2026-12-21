@@ -32,7 +32,14 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
             }
         }
 
-        public void Install(global::Entitas.IContexts contexts, global::Entitas.Systems systems, IWorldResolver services)
+        /// <summary>
+        /// 按冻结计划安装当前世界的全部引导阶段。
+        /// </summary>
+        public void Install(global::Entitas.IContexts contexts, global::Entitas.Systems systems, IWorldResolver services) =>
+            Install(contexts, systems, services, null);
+
+        internal void Install(global::Entitas.IContexts contexts, global::Entitas.Systems systems, IWorldResolver services,
+            MobaWorldInstallTimings timings)
         {
             if (contexts == null) throw new ArgumentNullException(nameof(contexts));
             if (systems == null) throw new ArgumentNullException(nameof(systems));
@@ -41,6 +48,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
             foreach (var stage in _plan.OrderedStages)
             {
                 stage.ExecuteInstall(contexts, systems, services);
+                timings?.Mark("stage", stage.Name);
             }
         }
     }

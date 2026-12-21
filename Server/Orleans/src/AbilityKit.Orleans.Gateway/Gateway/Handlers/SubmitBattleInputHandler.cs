@@ -87,7 +87,8 @@ public sealed partial class SubmitBattleInputHandler : GatewayRequestHandlerBase
                     .GetSettledBindingAsync() != null)
                 return GatewayResponse.Error(requestSequence, GatewayStatusCode.SettledFrameVersionMismatch);
 
-            var guard = _inputGuard.Check(req.SessionToken, req.BattleId, req.PlayerId, req.CommandSequence, DateTime.UtcNow.Ticks);
+            var guard = _inputGuard.Check(req.SessionToken, req.BattleId, req.PlayerId,
+                req.CommandSequence, DateTime.UtcNow.Ticks, inputGeneration: inputGeneration);
             if (guard == GatewayBattleInputGuardResult.Duplicate)
             {
                 return CreateInputResponse(requestSequence, true, req.Frame, req.Frame, "Deduplicated", "Command sequence was already accepted.", shouldResync: false);
@@ -119,7 +120,7 @@ public sealed partial class SubmitBattleInputHandler : GatewayRequestHandlerBase
                 SourceConnectionGeneration = context.ConnectionGeneration,
                 InputGeneration = inputGeneration
             });
-            if (submit.Accepted)
+            if (submit.Accepted && inputGeneration == Guid.Empty)
             {
                 _inputGuard.RecordAccepted(req.SessionToken, req.BattleId, req.PlayerId, req.CommandSequence);
             }

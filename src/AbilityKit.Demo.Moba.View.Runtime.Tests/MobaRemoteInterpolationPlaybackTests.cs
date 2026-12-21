@@ -42,6 +42,41 @@ public sealed class MobaRemoteInterpolationPlaybackTests
     }
 
     [Fact]
+    public void DefaultPlaybackBoundsBacklogWithoutDiscardingInterpolationEndpoints()
+    {
+        var playback = new MobaRemoteInterpolationPlayback();
+        playback.Observe(Snapshot(100, 0f, 0f));
+        playback.Observe(Snapshot(103, 3f, 0f));
+        Assert.Equal(100L, playback.EstimatedServerTicks);
+        var sample = new MobaRemoteSnapshotSample(7UL, 133, Snapshot(133, 33f, 0f).Actors);
+        Assert.True(playback.Observe(in sample));
+        Assert.Equal(130L, playback.RemotePlaybackTicks);
+        Assert.True(playback.TryProjectRemoteFrame(out var projected));
+        Assert.Equal(30f, Assert.Single(projected.Actors).X, precision: 3);
+        Assert.False(playback.Observe(Snapshot(102, 42f, 0f)));
+        Assert.Equal(130L, playback.RemotePlaybackTicks);
+        playback.Reset();
+        Assert.True(playback.Observe(Snapshot(10, 1f, 0f)));
+        Assert.Equal(7L, playback.RemotePlaybackTicks);
+    }
+
+    [Fact]
+    public void DefaultPlaybackScalesToleranceAndExplicitConfigKeepsSoftCatchUp()
+    {
+        var bounded = new MobaRemoteInterpolationPlayback(60);
+        var custom = new MobaRemoteInterpolationPlayback(new InterpolationConfig(60, 6, 32));
+        foreach (var playback in new[] { bounded, custom })
+        {
+            playback.Observe(Snapshot(100, 0f, 0f));
+            playback.Observe(Snapshot(106, 1f, 0f));
+            Assert.Equal(94L, playback.RemotePlaybackTicks);
+            playback.Observe(Snapshot(160, 2f, 0f));
+        }
+        Assert.Equal(154L, bounded.RemotePlaybackTicks);
+        Assert.Equal(94L, custom.RemotePlaybackTicks);
+    }
+
+    [Fact]
     public void TryProjectRemoteFrame_ReturnsFalse_BeforeAnySnapshotObserved()
     {
         var playback = new MobaRemoteInterpolationPlayback(Config());

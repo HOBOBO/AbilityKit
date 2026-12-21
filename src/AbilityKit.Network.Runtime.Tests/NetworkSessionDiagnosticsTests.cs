@@ -1,13 +1,168 @@
 using System;
+using System.Diagnostics;
 using AbilityKit.Network.Abstractions;
 using AbilityKit.Network.Protocol;
 using AbilityKit.Network.Runtime;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AbilityKit.Network.Runtime.Tests;
 
-public sealed class NetworkSessionDiagnosticsTests
+public sealed class NetworkSessionDiagnosticsTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(50, false)]
+    [InlineData(50, true)]
+    public async Task Pre_dispatch_timing_follows_the_matching_response_not_callback_order(
+        int holdMilliseconds, bool cancelQueued)
+    {
+        var transport = new TestTransport();
+        var io = new ManualSessionDispatcher();
+        var callbacks = new TimedCallbackDispatcher();
+        using var connection = new ConnectionManager(() => transport, null, callbacks, io);
+        using var client = new RequestClient(connection, RawRequestResponseEnvelopeCodec.Instance);
+        connection.Open("127.0.0.1", 4000);
+        transport.RaiseConnected();
+        io.Drain();
+        callbacks.Queue.Drain();
+        using var cancellation = new CancellationTokenSource();
+        var decoder = LengthPrefixedFrameCodec.Instance.CreateDecoder();
+        var first = Send(cancellation.Token);
+        var second = Send(default);
+        Assert.NotEqual(first.Header.Seq, second.Header.Seq);
+        var secondWindow = Receive(second.Header, 22);
+        var firstWindow = Receive(first.Header, 11);
+        Assert.False(first.Request.IsCompleted);
+        Assert.False(second.Request.IsCompleted);
+        Assert.Null(callbacks.Current);
+        if (cancelQueued) cancellation.Cancel();
+        var holdStart = Stopwatch.GetTimestamp();
+        if (holdMilliseconds > 0) await Task.Delay(holdMilliseconds);
+        var holdEnd = Stopwatch.GetTimestamp();
+        callbacks.Queue.RunNext();
+        Assert.NotNull(second.Sample.Dispatch);
+        var secondBody = await second.Request;
+        Check(second.Sample, secondWindow, Stopwatch.GetTimestamp());
+        Assert.Equal(new byte[] { 22 }, secondBody.ToArray());
+        Assert.Null(first.Sample.Dispatch);
+        Assert.Null(callbacks.Current);
+        callbacks.Queue.RunNext();
+        Assert.Null(callbacks.Current);
+        if (cancelQueued)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.Request);
+            Assert.Null(first.Sample.Dispatch);
+            Assert.Equal(0, first.Sample.Ready);
+        }
+        else
+        {
+            var firstBody = await first.Request;
+            Check(first.Sample, firstWindow, Stopwatch.GetTimestamp());
+            Assert.Equal(new byte[] { 11 }, firstBody.ToArray());
+            Assert.True(second.Sample.Ready <= first.Sample.Dispatch!.Value.Started);
+        }
+
+        (NetworkPacketHeader Header, Task<ArraySegment<byte>> Request, RequestSample Sample) Send(CancellationToken token)
+        {
+            var sample = new RequestSample();
+            var task = client.SendRequestAsync(42, new ArraySegment<byte>(new byte[] { 1 }),
+                TimeSpan.FromSeconds(5), token, ready =>
+                {
+                    sample.Dispatch = callbacks.Current;
+                    sample.Ready = ready;
+                });
+            decoder.Append(transport.LastSent!.Value);
+            Assert.True(decoder.TryRead(out var header, out _));
+            return (header, task, sample);
+        }
+
+        (long Received, long BeforeDecode, long AfterDecode) Receive(NetworkPacketHeader sent, byte body)
+        {
+            var response = new NetworkPacketHeader(NetworkPacketFlags.Response, sent.OpCode, sent.Seq, 1);
+            var frame = LengthPrefixedFrameCodec.Instance.Encode(response, new ArraySegment<byte>(new[] { body }));
+            var received = Stopwatch.GetTimestamp();
+            transport.Receive(frame);
+            var beforeDecode = Stopwatch.GetTimestamp();
+            io.Drain();
+            return (received, beforeDecode, Stopwatch.GetTimestamp());
+        }
+
+        void Check(RequestSample sample, (long Received, long BeforeDecode, long AfterDecode) window, long resumed)
+        {
+            Assert.NotNull(sample.Dispatch);
+            var (posted, started) = sample.Dispatch.Value;
+            Assert.InRange(posted, window.BeforeDecode, window.AfterDecode);
+            Assert.True(sample.Sent <= window.Received && posted <= holdStart && holdEnd <= started);
+            Assert.InRange(sample.Ready, started, resumed);
+            Assert.True(started - posted >= holdEnd - holdStart);
+            var sendToReceive = window.Received - sample.Sent;
+            var receiveToPost = posted - window.Received;
+            var queue = started - posted;
+            var complete = sample.Ready - started;
+            var continuation = resumed - sample.Ready;
+            Assert.Equal(resumed - sample.Sent, sendToReceive + receiveToPost + queue + complete + continuation);
+            var milliseconds = 1000d / Stopwatch.Frequency;
+            output.WriteLine("hold={0}ms send_to_receive={1:F3}ms receive_to_post={2:F3}ms queue={3:F3}ms callback_to_ready={4:F3}ms ready_to_resume={5:F3}ms",
+                holdMilliseconds, sendToReceive * milliseconds, receiveToPost * milliseconds, queue * milliseconds,
+                complete * milliseconds, continuation * milliseconds);
+        }
+    }
+
+    private sealed class RequestSample
+    {
+        internal readonly long Sent = Stopwatch.GetTimestamp();
+        internal (long Posted, long Started)? Dispatch;
+        internal long Ready;
+    }
+
+    private sealed class TimedCallbackDispatcher : IDispatcher
+    {
+        internal ManualSessionDispatcher Queue { get; } = new();
+        internal (long Posted, long Started)? Current { get; private set; }
+
+        public void Post(Action action)
+        {
+            var posted = Stopwatch.GetTimestamp();
+            Queue.Post(() =>
+            {
+                var previous = Current;
+                Current = (posted, Stopwatch.GetTimestamp());
+                try { action(); }
+                finally { Current = previous; }
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Decoded_response_waits_for_callback_dispatch_before_request_completion()
+    {
+        var transport = new TestTransport();
+        var io = new ManualSessionDispatcher();
+        var callbacks = new ManualSessionDispatcher();
+        using var connection = new ConnectionManager(() => transport, null, callbacks, io);
+        using var client = new RequestClient(connection, RawRequestResponseEnvelopeCodec.Instance);
+        connection.Open("127.0.0.1", 4000);
+        transport.RaiseConnected();
+        io.Drain();
+        callbacks.Drain();
+        long ready = 0;
+        var request = client.SendRequestAsync(42, new ArraySegment<byte>(new byte[] { 1 }),
+            TimeSpan.FromSeconds(5), default, timestamp => ready = timestamp);
+        var decoder = LengthPrefixedFrameCodec.Instance.CreateDecoder();
+        decoder.Append(transport.LastSent!.Value);
+        Assert.True(decoder.TryRead(out var sent, out _));
+        var response = new NetworkPacketHeader(NetworkPacketFlags.Response, sent.OpCode, sent.Seq, 1);
+        transport.Receive(LengthPrefixedFrameCodec.Instance.Encode(response, new ArraySegment<byte>(new byte[] { 7 })));
+        io.Drain();
+        Assert.False(request.IsCompleted);
+        Assert.Equal(0, ready);
+        var beforeDispatch = System.Diagnostics.Stopwatch.GetTimestamp();
+        callbacks.Drain();
+        Assert.True(ready >= beforeDispatch);
+        Assert.Equal(new byte[] { 7 }, (await request).ToArray());
+    }
+
     [Fact]
     public void CountersTrackFramedBytesAndCompletePacketsAcrossPartialReceives()
     {

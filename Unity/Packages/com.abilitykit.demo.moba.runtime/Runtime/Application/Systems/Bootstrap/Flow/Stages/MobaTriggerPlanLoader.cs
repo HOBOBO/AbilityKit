@@ -26,24 +26,28 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
         }
 
         /// <summary>
-        /// 候选显式提供单文件装配回调；目录仍完整走原合并与校验顺序。
+        /// 候选首项为文件时由回调直接构建首次合并结果；目录及后续覆盖仍按原顺序合入。
         /// </summary>
         internal static TriggerPlanJsonDatabase LoadCandidate(IFileSystemTextLoader source,
             MobaTriggerPlanLoadProfile profile, TriggerPlanJsonDatabase.ICueFactory cueFactory,
-            Action<TriggerPlanJsonDatabase, string> loadFile)
+            Action<TriggerPlanJsonDatabase, string, bool> loadFile)
         {
             var database = new TriggerPlanJsonDatabase { CueFactory = cueFactory };
+            var first = true;
             foreach (var entry in profile.Entries)
             {
                 if (string.IsNullOrEmpty(entry.Path)) continue;
                 if (entry.IsDirectory)
                     LoadDirectory(database, new TriggerPlanDirectoryLoader(source), entry, cueFactory, profile.FailFastOnDirectoryLoad);
+                else if (first)
+                    loadFile(database, entry.Path, true);
                 else
                 {
                     var loaded = new TriggerPlanJsonDatabase { CueFactory = cueFactory };
-                    loadFile(loaded, entry.Path);
+                    loadFile(loaded, entry.Path, false);
                     database.MergeFrom(loaded, replaceExisting: true);
                 }
+                first = false;
             }
             return database;
         }

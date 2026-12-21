@@ -108,7 +108,7 @@ namespace AbilityKit.Game.Flow
         TObservation Read();
     }
 
-    internal enum LocalStateSyncCastResult { Ignored, AuthorityOnly, CandidateFailed, Published }
+    internal enum LocalStateSyncCastResult { Ignored, AuthorityOnly, CandidateFailed, Published, Deferred }
 
     /// <summary>
     /// 最近一次有效提交的恢复、清理失败阶段或证明缺口；仅供诊断，不参与准入。
@@ -228,13 +228,16 @@ namespace AbilityKit.Game.Flow
         internal const int RemoteDirectionHorizon = 2;
         private readonly Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> _create;
         private readonly SortedDictionary<int, LocalStateSyncTickInputs> _history = new();
-        private readonly List<(int Tick, long Sequence, LocalStateSyncInputBarrier Barrier)> _pending = new();
+        private readonly List<(int Tick, long Sequence, LocalStateSyncInputBarrier Barrier, LocalStateSyncTickInputs Directions)> _pending = new();
         private ILocalStateSyncCastWorld<TAnchor, TObservation> _published;
         private TObservation _authority;
         private TObservation _observation;
         private bool _disposed;
         private bool _steppingPublishedWorld;
         private long _predictionEpoch;
+        private LocalStateSyncCastAnchor<TAnchor, TObservation>? _deferred;
+        internal bool DeferNetworkCandidate { get; set; }
+        internal long? DeferredRevision => _deferred?.Stamp.Revision;
         private long _revision;
         private long _lastInput;
         private int _remoteActorId, _remoteVersion;
@@ -251,7 +254,14 @@ namespace AbilityKit.Game.Flow
         }
 
         internal LocalStateSyncCastScope Scope { get; }
-        internal ILocalStateSyncCastWorld<TAnchor, TObservation> PublishedWorld => _published;
+        internal ILocalStateSyncCastWorld<TAnchor, TObservation> PublishedWorld
+        {
+            get
+            {
+                UsageTrace?.Record("WorldRead", ClockTick);
+                return _published;
+            }
+        }
         internal bool HasBaseline => _revision > 0;
         internal bool MovementEnabled { get; }
         internal int ProjectileMask { get; }
@@ -265,7 +275,62 @@ namespace AbilityKit.Game.Flow
         internal long LastInputSequence => _lastInput;
         internal bool HasInputBarrier => _pending.Exists(input => input.Barrier != LocalStateSyncInputBarrier.None);
         internal bool HasPrediction => _published != null;
-        internal TObservation Observation => _observation;
+        internal long PublishedRevision { get; private set; }
+        internal TObservation Observation
+        {
+            get
+            {
+                UsageTrace?.Record("ObservationRead", ClockTick);
+                return _observation;
+            }
+        }
+
+        /// <summary>
+        /// 仅隔离实验装配。按发布时的修订号追踪当前候选，后续提交不能改写旧候选的归属。
+        /// 退役指撤下发布引用，不代表释放已成功；恢复期间的追平不计作发布后推进。
+        /// </summary>
+        internal sealed class CandidateUsageTrace
+        {
+            internal readonly List<(long Snapshot, string Kind, int Tick, long Timestamp)> Events = new();
+            internal readonly List<(long Snapshot, string Kind, long Sequence, int OriginalTick, int Tick,
+                long TerminalThrough, float MoveX, float MoveZ, bool Rejected, long Timestamp)> Movements = new();
+            private long _active;
+
+            internal void TraceMoves(long snapshot, string kind, IReadOnlyList<LocalStateSyncTickCommand> commands,
+                int tick, long terminalThrough, bool rejected = false)
+            {
+                for (var index = 0; index < commands.Count; index++)
+                {
+                    var command = commands[index];
+                    if (command.Move is { } move)
+                        Movements.Add((snapshot, kind, command.Sequence, command.Tick, tick, terminalThrough,
+                            move.MoveX, move.MoveZ, rejected, Stopwatch.GetTimestamp()));
+                }
+            }
+
+            internal void TraceTerminal(long revision, int tick, long through) =>
+                Movements.Add((revision, "Terminal", 0, 0, tick, through, 0, 0, false, Stopwatch.GetTimestamp()));
+
+            internal void Publish(long revision, int tick)
+            {
+                Retire(tick);
+                _active = revision;
+                Record("Published", tick);
+            }
+
+            internal void Record(string kind, int tick)
+            {
+                if (_active > 0) Events.Add((_active, kind, tick, Stopwatch.GetTimestamp()));
+            }
+
+            internal void Retire(int tick)
+            {
+                Record("Retired", tick);
+                _active = 0;
+            }
+        }
+
+        internal CandidateUsageTrace UsageTrace { get; set; }
         internal string LastInputRejection { get; private set; }
         internal Exception LastCandidateFailure { get; private set; }
         internal LocalStateSyncCastRecoveryFailure LastRecoveryFailure { get; private set; }
@@ -362,12 +427,15 @@ namespace AbilityKit.Game.Flow
                 !Scope.Matches(in scope) || commands == null || commands.Count > PendingLimit - _pending.Count ||
                 !LocalStateSyncTickInputs.TrySeal(in scope, tick, commands, _lastInput, MovementEnabled, out var input))
                 return false;
+            var directions = input.IsDirectionOnly ? input : null;
+            _deferred = null;
             foreach (var command in input)
             {
-                _pending.Add((tick, command.Sequence, command.Barrier));
+                _pending.Add((tick, command.Sequence, command.Barrier, directions));
                 _lastInput = command.Sequence;
             }
             _history.Add(tick, input);
+            UsageTrace?.TraceMoves(_revision, "Submitted", input, tick, TerminalThrough);
             _history.Remove(tick - HistoryLimit);
             ClockTick = tick;
             while (_remoteDirections is { Count: > 0 } && _remoteDirections.Keys[0] < tick - HistoryLimit)
@@ -380,6 +448,7 @@ namespace AbilityKit.Game.Flow
             }
             var world = _published;
             if (world == null) return true;
+            UsageTrace?.Record(input.Count == 0 ? "EmptyStep" : "InputStep", tick);
             var stepEpoch = _predictionEpoch;
             _steppingPublishedWorld = true;
             try
@@ -393,6 +462,7 @@ namespace AbilityKit.Game.Flow
                     _observation = observation;
                     _hasPublishedRemoteDirection = _hasPublishedRemoteDirection && TryResolveRemoteDirection(tick, out _);
                     LastInputRejection = rejection;
+                    UsageTrace?.TraceMoves(PublishedRevision, "Predicted", input, tick, TerminalThrough, rejection != null);
                     return true;
                 }
                 LastCandidateFailure = new InvalidOperationException($"已发布施法在 Tick {tick} 推进失败。");
@@ -424,16 +494,18 @@ namespace AbilityKit.Game.Flow
             {
                 var reason = command.Barrier == LocalStateSyncInputBarrier.None
                     ? LocalStateSyncInputBarrier.PredictionPaused : command.Barrier;
-                _pending.Add((sampledTick, command.Sequence, reason));
+                _pending.Add((sampledTick, command.Sequence, reason, null));
                 _lastInput = command.Sequence;
             }
+            UsageTrace?.TraceMoves(_revision, "AuthorityOnly", input, sampledTick, TerminalThrough);
             Suspend();
             return true;
         }
 
         internal LocalStateSyncCastResult Adopt(in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor,
             LocalStateSyncCastTerminalProof? terminal, bool retainPredictionUntilReady = false,
-            bool requireInputFreeReplay = false, bool withdrawPreviousOnFailure = false, bool allowPrediction = true)
+            bool requireInputFreeReplay = false, bool withdrawPreviousOnFailure = false, bool allowPrediction = true,
+            bool deferCandidate = false)
         {
             var stamp = anchor.Stamp;
             if (_disposed || !Scope.Matches(in stamp.Scope) || stamp.Revision <= _revision || stamp.Tick < AuthorityTick)
@@ -441,7 +513,9 @@ namespace AbilityKit.Game.Flow
 
             var firstCommit = _revision == 0;
             var previousWorld = _published;
-            var keepPrevious = retainPredictionUntilReady && previousWorld != null && stamp.Tick <= ClockTick;
+            var defer = deferCandidate && !requireInputFreeReplay;
+            var keepPrevious = !defer && retainPredictionUntilReady && previousWorld != null && stamp.Tick <= ClockTick;
+            _deferred = null;
             TrimCommittedReplayTicks(stamp.Tick);
             _revision = stamp.Revision;
             AuthorityTick = stamp.Tick;
@@ -456,12 +530,14 @@ namespace AbilityKit.Game.Flow
             LastInputRejection = null;
             LastReplay = Array.Empty<(int, long?, TObservation, string, IReadOnlyList<LocalStateSyncTickCommand>)>();
             var retired = keepPrevious || Suspend();
-            if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
+            if (_disposed || _predictionEpoch != expectedEpoch || _revision != stamp.Revision ||
+                AuthorityTick != stamp.Tick || ClockTick != targetTick) return LocalStateSyncCastResult.Ignored;
             if (terminal is not { } proof || !stamp.Matches(in proof.Stamp) ||
                 proof.Through < TerminalThrough || proof.Through < 0 || (!firstCommit && proof.Through > _lastInput) ||
                 _pending.Exists(input => input.Sequence <= proof.Through && input.Tick > stamp.Tick))
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.TerminalProof);
 
+            if (proof.Through > TerminalThrough) UsageTrace?.TraceTerminal(stamp.Revision, stamp.Tick, proof.Through);
             TerminalThrough = proof.Through;
             _lastInput = Math.Max(_lastInput, TerminalThrough);
             _pending.RemoveAll(input => input.Sequence <= TerminalThrough);
@@ -470,16 +546,50 @@ namespace AbilityKit.Game.Flow
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputBarrier);
             if (!allowPrediction)
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PredictionPaused);
+            if (defer)
+            {
+                _deferred = anchor;
+                return LocalStateSyncCastResult.Deferred;
+            }
+            return RestoreCandidate(in anchor, previousWorld, keepPrevious, requireInputFreeReplay, withdrawPreviousOnFailure);
+
+            LocalStateSyncCastResult Reject(LocalStateSyncCastResult result, LocalStateSyncCastRecoveryFailure reason)
+            {
+                LastRecoveryFailure = reason;
+                if (withdrawPreviousOnFailure && keepPrevious) Suspend();
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// 仅消费一次已经提交并通过终结证明的最新截面，不重新提交基线或裁剪输入。
+        /// 暂停、新提交和推进均撤销旧截面；调用方负责在构建前后重新检查时钟。
+        /// </summary>
+        internal LocalStateSyncCastResult RestoreDeferred(long revision)
+        {
+            if (_disposed || _deferred is not { } anchor || _revision != revision || anchor.Stamp.Revision != revision)
+                return LocalStateSyncCastResult.Ignored;
+            _deferred = null;
+            return RestoreCandidate(in anchor, null, false, false, false);
+        }
+
+        private LocalStateSyncCastResult RestoreCandidate(in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor,
+            ILocalStateSyncCastWorld<TAnchor, TObservation> previousWorld, bool keepPrevious,
+            bool requireInputFreeReplay, bool withdrawPreviousOnFailure)
+        {
+            var stamp = anchor.Stamp;
+            var expectedEpoch = _predictionEpoch;
+            var targetTick = ClockTick;
             var replayTicks = targetTick - stamp.Tick;
             if (replayTicks > HistoryLimit)
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.HistoryWindow);
-            if (_pending.Exists(input => input.Tick <= stamp.Tick))
-                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline);
             if (requireInputFreeReplay && _pending.Count != 0)
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputFreeReplayRequired);
             for (var offset = 1; offset <= replayTicks; offset++)
                 if (!_history.ContainsKey(stamp.Tick + offset))
                     return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.MissingReplayTick);
+            if (!TryPlanOvertakenDirections(stamp.Tick, targetTick, out var rebased))
+                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline);
 
             ILocalStateSyncCastWorld<TAnchor, TObservation> candidate = null;
             var published = false;
@@ -510,7 +620,8 @@ namespace AbilityKit.Game.Flow
                 {
                     if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                     var tick = stamp.Tick + offset + 1;
-                    var input = _history[tick].After(TerminalThrough);
+                    var input = rebased != null && rebased.TryGetValue(tick, out var directions)
+                        ? directions : _history[tick].After(TerminalThrough);
                     remoteCovered = remoteCovered && TryResolveRemoteDirection(tick, out _);
                     if (!TryStep(candidate, input, out var rejection))
                         throw new InvalidOperationException($"施法候选在 Tick {tick} 追平失败。");
@@ -532,7 +643,12 @@ namespace AbilityKit.Game.Flow
                 var publishStart = measure ? Stopwatch.GetTimestamp() : 0;
                 var previous = _published;
                 var next = candidate;
-                _published = next;
+            _published = next;
+            PublishedRevision = stamp.Revision;
+            UsageTrace?.Publish(stamp.Revision, targetTick);
+            if (UsageTrace is { } trace)
+                foreach (var step in steps)
+                    trace.TraceMoves(stamp.Revision, "Replayed", step.Commands, step.Tick, TerminalThrough, step.Rejection != null);
                 published = true;
                 candidate = null;
                 _observation = observation;
@@ -605,6 +721,33 @@ namespace AbilityKit.Game.Flow
                 _history.Remove(tick);
         }
 
+        private bool TryPlanOvertakenDirections(int baseline, int target,
+            out Dictionary<int, LocalStateSyncTickInputs> plan)
+        {
+            plan = null;
+            if (_pending.Count == 0 || _pending[0].Tick > baseline) return true;
+            var firstTick = _pending[0].Tick;
+            if (!MovementEnabled || target - firstTick >= HistoryLimit) return false;
+
+            var lastExecution = baseline;
+            LocalStateSyncTickInputs previous = null;
+            foreach (var pending in _pending)
+            {
+                if (pending.Tick > baseline) return pending.Tick > lastExecution;
+                var batch = pending.Directions;
+                if (batch == null) return false;
+                if (ReferenceEquals(previous, batch)) continue;
+                var offset = pending.Tick - firstTick + 1;
+                if (offset > target - baseline) return false;
+                lastExecution = baseline + offset;
+                if (_history[lastExecution].Count != 0) return false;
+                plan ??= new Dictionary<int, LocalStateSyncTickInputs>();
+                plan.Add(lastExecution, batch.ReplayDirectionsAt(lastExecution, TerminalThrough));
+                previous = batch;
+            }
+            return true;
+        }
+
         private bool TryStep(ILocalStateSyncCastWorld<TAnchor, TObservation> world,
             LocalStateSyncTickInputs inputs, out string rejection)
         {
@@ -629,9 +772,12 @@ namespace AbilityKit.Game.Flow
 
         internal bool Suspend()
         {
+            _deferred = null;
             _predictionEpoch = unchecked(_predictionEpoch + 1);
             var previous = _published;
             _published = null;
+            UsageTrace?.Retire(ClockTick);
+            PublishedRevision = 0;
             _hasPublishedRemoteDirection = false;
             _observation = _authority;
             LastInputRejection = null;

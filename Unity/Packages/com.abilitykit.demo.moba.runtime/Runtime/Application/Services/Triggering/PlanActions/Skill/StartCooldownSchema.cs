@@ -1,30 +1,21 @@
-using System;
-using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Services;
-using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    public sealed class StartCooldownSchema : MobaPlanActionSchemaBase<StartCooldownArgs>
+    public sealed partial class StartCooldownSchema
     {
-        public static readonly StartCooldownSchema Instance = new StartCooldownSchema();
-
-        protected override string ActionName => Systems.TriggeringConstants.Actions.StartCooldown;
-
-        public override StartCooldownArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
+        /// <summary>
+        /// 普通参数解析完成后，只为非正数的技能身份字段读取原事件载荷。
+        /// </summary>
+        private static StartCooldownArgs CreateArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "skill_id", "skillid", AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.SkillSemanticId)] int skillId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "skill_slot", "skillslot", "slot")] int skillSlot,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "cooldown_ms", "cooldownms", "duration_ms", "durationms")] int cooldownMs,
+            ExecCtx<IWorldResolver> ctx, in TriggerActionParseContext parseContext)
         {
-            return ParseArgs(namedArgs, ctx, default(TriggerActionParseContext));
-        }
-
-        public override StartCooldownArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx, in TriggerActionParseContext parseContext)
-        {
-            var skillId = ReadInt(namedArgs, ctx, 0, "skill_id", "skillid");
-            var skillSlot = ReadInt(namedArgs, ctx, 0, "skill_slot", "skillslot", "slot");
-            var cooldownMs = ReadInt(namedArgs, ctx, 0, "cooldown_ms", "cooldownms", "duration_ms", "durationms");
-
             if (skillId <= 0)
             {
                 skillId = ReadCurrentPayloadInt(ctx, in parseContext, SkillRulePayloadFields.SkillId, SkillRulePayloadFields.FieldId);
@@ -36,11 +27,6 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             }
 
             return new StartCooldownArgs(skillId, skillSlot, cooldownMs);
-        }
-
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-        {
-            return RequireNumericValue(args, "cooldown_ms", out error, "cooldown_ms", "cooldownms", "duration_ms", "durationms");
         }
 
     }

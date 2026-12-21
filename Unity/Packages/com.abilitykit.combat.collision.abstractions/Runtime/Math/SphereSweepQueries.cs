@@ -93,14 +93,16 @@ namespace AbilityKit.Core.Mathematics
             var contactRadius = expandedRadius + MathUtil.Epsilon;
             if (distSq <= contactRadius * contactRadius)
             {
-                // 贴边/已穿透：分离法向沿“障碍心→球心”（指向移动体）。开方/归一化走定点内核。
+                /*
+                 * 接触或初始重叠时，从障碍球心指向移动球心求分离法线，并使用定点运算归一化。
+                 */
                 var dFixed = DeterministicMathBridge.ToFixed(d);
                 var len = DeterministicMath.Sqrt(dFixed.SqrMagnitude);
                 if (len <= DeterministicMathBridge.Epsilon)
                 {
-                    // The mover is exactly at the sphere center. There is no outward
-                    // contact normal; report no blocking hit so an already-overlapped
-                    // mover can recover instead of projecting every escape input to zero.
+                    /*
+                     * 两球球心重合时没有唯一的分离法线；不报告阻挡，让移动球能够脱离重叠。
+                     */
                     distance = 0f;
                     worldNormal = Vec3.Zero;
                     return false;
@@ -146,15 +148,18 @@ namespace AbilityKit.Core.Mathematics
             var contactRadius = expandedRadius + MathUtil.Epsilon;
             if (distSq <= contactRadius * contactRadius)
             {
-                // 贴边/已穿透：分离法向沿“capsules 线段最近点→球心”。开方/归一化走定点内核。
+                /*
+                 * 接触或初始重叠时，从胶囊轴线最近点指向移动球心求分离法线，使用定点运算归一化。
+                 */
                 var ab = obstacle.B - obstacle.A;
                 var closest = obstacle.A + ab * t;
                 var dFixed = DeterministicMathBridge.ToFixed(start - closest);
                 var len = DeterministicMath.Sqrt(dFixed.SqrMagnitude);
                 if (len <= DeterministicMathBridge.Epsilon)
                 {
-                    // See the sphere case above: the capsule axis has no unique radial
-                    // normal at its center, so permit the recovery step to leave it.
+                    /*
+                     * 球心位于胶囊轴线上时没有唯一的径向法线；不报告阻挡，以允许分离。
+                     */
                     distance = 0f;
                     worldNormal = Vec3.Zero;
                     return false;
@@ -188,10 +193,10 @@ namespace AbilityKit.Core.Mathematics
                 return false;
             }
 
-            // CollisionQueries intentionally uses an AABB fallback for the cylindrical
-            // body. That fallback has no face normal, but motion sliding needs the
-            // radial normal at the actual hit point. Reconstruct it from the closest
-            // point on the capsule axis so side impacts do not fall back to -direction.
+            /*
+             * 胶囊射线的外包盒回退不提供法线。用估计命中位置到胶囊轴线的径向向量补算法线，
+             * 避免处理侧碰滑动时一律退回到移动方向的反向。
+             */
             if (n.SqrMagnitude <= MathUtil.Epsilon)
             {
                 var hitPoint = start + direction * distance;

@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using AbilityKit.Attributes.Core;
 using AbilityKit.Deterministic;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using Entitas;
 using Entitas.CodeGeneration.Attributes;
 
@@ -16,12 +17,19 @@ namespace AbilityKit.Demo.Moba.Components
 
     public enum ResourceType
     {
+        [MobaPlanActionOption("无")]
         None = 0,
+        [MobaPlanActionOption("生命值")]
         Hp,
+        [MobaPlanActionOption("法力")]
         Mana,
+        [MobaPlanActionOption("怒气")]
         Rage,
+        [MobaPlanActionOption("能量")]
         Energy,
+        [MobaPlanActionOption("弹药")]
         Ammo,
+        [MobaPlanActionOption("连击点")]
         ComboPoint,
     }
 

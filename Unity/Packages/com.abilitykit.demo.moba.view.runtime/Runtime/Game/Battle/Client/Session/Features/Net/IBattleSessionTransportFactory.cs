@@ -60,6 +60,7 @@ namespace AbilityKit.Game.Flow
                     plan.RemoteSyncCapabilities?.Capabilities.MaximumSchemaVersion >= FixedBaselineStateSyncProtocol.SchemaVersion,
                 UseScopedStateSyncInput = useScopedInput,
                 UseStateSyncSkillRecovery = useScopedInput && gateway.UseStateSyncSkillRecovery,
+                UseStateSyncInputBatch = useScopedInput && gateway.UseStateSyncInputBatch,
                 ScopedInputPlayerId = localPlayerId,
                 ScopedInputWorldId = useScopedInput ? NetworkIdCodec.Numeric.Encode(new WorldId(plan.World.WorldId)) : 0
             });

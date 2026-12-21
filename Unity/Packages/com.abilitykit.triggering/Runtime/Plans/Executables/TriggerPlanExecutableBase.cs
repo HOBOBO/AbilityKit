@@ -23,6 +23,11 @@ namespace AbilityKit.Triggering.Runtime.Plan
         public float Weight { get; }
 
         /// <summary>
+        /// 静态诊断使用的进入条件存在标记，不对条件求值。
+        /// </summary>
+        public bool HasEntryCondition => _condition != null;
+
+        /// <summary>
         /// 保存可选的进入条件和相对权重，不在构造时求值；非正权重归一为一。
         /// </summary>
         protected TriggerPlanExecutableBase(ITriggerPlanCondition condition = null, float weight = 1f)

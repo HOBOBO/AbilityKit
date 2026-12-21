@@ -15,6 +15,67 @@ namespace AbilityKit.Ability.Editor.Tests
     public sealed class TriggerAuthoringRuntimeExporterTests
     {
         [Test]
+        public void PresenceValidator_UsesFlattenedKeysInValidationAndPrevalidatedExport()
+        {
+            const string actionType = "presence_contract";
+            const string message = "second list item is required";
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            var catalog = TriggerTypeDescriptorCatalog.CreateProjectDefaults();
+            catalog.Register(new TriggerTypeDescriptor(TriggerNodeKind.Action, actionType, "Presence", "Action/Test", 0, 0, true,
+                new TriggerParameterDescriptor("envelope", TriggerValueType.Object, false, TriggerValueSourceMask.Constant,
+                    TriggerParameterAccess.Read, null, new[] { new TriggerParameterDescriptor("items", TriggerValueType.IntegerList, false) }),
+                new TriggerParameterDescriptor("dynamic", TriggerValueType.Number, false))
+            {
+                RuntimeArgumentPresenceValidator = names =>
+                {
+                    keys = new HashSet<string>(names, StringComparer.Ordinal);
+                    return keys.Contains("envelope_items1") ? null : message;
+                }
+            });
+            var list = new TriggerValueRefData
+            {
+                Type = TriggerValueType.IntegerList, Source = TriggerValueSource.Constant,
+                IntegerListValue = new List<long> { 0, 7 }
+            };
+            var node = new TriggerNodeData
+            {
+                Kind = TriggerNodeKind.Action, Type = actionType,
+                Arguments =
+                {
+                    Arg("envelope", new TriggerValueRefData
+                    {
+                        Type = TriggerValueType.Object, Source = TriggerValueSource.Constant,
+                        Fields = { Arg("items", list) }
+                    }),
+                    Arg("dynamic", new TriggerValueRefData { Type = TriggerValueType.Number, Source = TriggerValueSource.Expression, Expression = "1" })
+                }
+            };
+            var module = CreateModule(node);
+            var context = new TriggerAuthoringValidationContext { Types = catalog };
+            var immediate = TriggerAuthoringValidator.Validate(module, context);
+            Assert.That(TriggerAuthoringValidator.HasErrors(immediate), Is.False, FormatDiagnostics(immediate));
+            Assert.That(keys, Is.EquivalentTo(new[] { "envelope_items", "envelope_items1", "dynamic" }));
+            var exported = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, immediate);
+            Assert.That(exported.Success, Is.True, exported.BuildMessage());
+            Assert.That(keys, Is.EquivalentTo(new[] { "envelope_items", "envelope_items1", "dynamic" }));
+
+            list.IntegerListValue.RemoveAt(1);
+            immediate = TriggerAuthoringValidator.Validate(module, context);
+            Assert.That(immediate, Has.Some.Matches<TriggerAuthoringDiagnostic>(item => item.Code == "TRG1215" && item.Message == message));
+            var rejected = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(rejected.Success, Is.False);
+            Assert.That(rejected.Diagnostics, Has.Some.Matches<TriggerAuthoringDiagnostic>(item => item.Code == "TRG1215" && item.Message == message));
+            Assert.That(keys, Is.EquivalentTo(new[] { "envelope_items", "dynamic" }));
+
+            list.IntegerListValue.Clear();
+            TriggerAuthoringValidator.Validate(module, context);
+            Assert.That(keys, Is.EquivalentTo(new[] { "dynamic" }));
+            rejected = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(rejected.Success, Is.False);
+            Assert.That(keys, Is.EquivalentTo(new[] { "dynamic" }));
+        }
+
+        [Test]
         public void BuildPrevalidated_ReusesSuppliedDiagnosticsWithoutWeakeningDefaultBuild()
         {
             var module = CreateModule(DebugLog("prevalidated"));

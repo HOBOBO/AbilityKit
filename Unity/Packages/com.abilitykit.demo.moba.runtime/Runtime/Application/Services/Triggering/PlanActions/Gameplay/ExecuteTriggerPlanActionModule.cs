@@ -9,9 +9,11 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.ExecuteTrigger,
+        AuthoringDisplayName = "执行触发器", AuthoringCategory = "Action/Flow")]
     public readonly struct ExecuteTriggerArgs
     {
-        public ExecuteTriggerArgs(int triggerId)
+        public ExecuteTriggerArgs([MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "trigger_id", "triggerId")] int triggerId)
         {
             TriggerId = triggerId;
         }
@@ -19,26 +21,10 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public int TriggerId { get; }
     }
 
-    public sealed class ExecuteTriggerSchema : MobaPlanActionSchemaBase<ExecuteTriggerArgs>
-    {
-        public static readonly ExecuteTriggerSchema Instance = new ExecuteTriggerSchema();
-
-        protected override string ActionName => TriggeringConstants.Actions.ExecuteTrigger;
-
-        public override ExecuteTriggerArgs ParseArgs(
-            Dictionary<string, ActionArgValue> namedArgs,
-            ExecCtx<IWorldResolver> ctx)
-        {
-            return new ExecuteTriggerArgs(ReadInt(namedArgs, ctx, 0, "trigger_id", "triggerId"));
-        }
-
-        public override bool TryValidateArgs(
-            ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args,
-            out string error)
-        {
-            return RequireNumericValue(args, "trigger_id", out error, "trigger_id", "triggerId");
-        }
-    }
+    /// <summary>
+    /// 由触发器调用参数声明生成的动作 Schema。
+    /// </summary>
+    public sealed partial class ExecuteTriggerSchema { }
 
     [PlanActionModule(order: MobaPlanActionModuleOrders.ExecuteTrigger)]
     public sealed class ExecuteTriggerPlanActionModule :

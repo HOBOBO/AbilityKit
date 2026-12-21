@@ -3,10 +3,14 @@ using AbilityKit.Demo.Moba.Acceptance.LiveSim;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Console;
 using AbilityKit.Demo.Moba.Console.Battle.Config;
+using AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.Behavior;
 using AbilityKit.Demo.Moba.Services.Buffs;
+using AbilityKit.Demo.Moba.Services.Projectile;
+using AbilityKit.Demo.Moba.Services.Triggering;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Game.Test.UnitTest;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Protocol.Moba;
@@ -19,6 +23,12 @@ using System.Reflection;
 using AbilityKit.Deterministic;
 using AbilityKit.Trace;
 using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Runtime;
+using AbilityKit.Triggering.Runtime.Config;
+using AbilityKit.Triggering.Runtime.Config.Plans;
+using AbilityKit.Triggering.Runtime.Plan;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Smoke;
@@ -85,10 +95,12 @@ public sealed class LuxRuntimeTests
         Assert.Equal(2,b.Count(MobaExecutionKind.DamageApply,30070201));
     }
 
-    [Fact]
-    public void Passive_consumes_only_current_caster_version_with_current_ap()
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Passive_consumes_only_current_caster_version_with_current_ap(SyncMode syncMode)
     {
-        using var b = new Battle();
+        using var b = new Battle(syncMode);
         var enemy=b.Spawn("a",1001,2,100,103);
         var other=b.Spawn("other",3007,1,110,100);
         var buffs=b.Services.Resolve<MobaBuffService>();
@@ -317,6 +329,90 @@ public sealed class LuxRuntimeTests
         Assert.Equal(0,b.Setup.CountActorBuffs(target,30070090));
     }
 
+    [Theory]
+    [InlineData(SyncMode.Lockstep, null, 0d)]
+    [InlineData(SyncMode.SnapshotAuthority, null, 0d)]
+    [InlineData(SyncMode.Lockstep, "[{\"value\":5},{\"value\":8}]", 13d)]
+    [InlineData(SyncMode.SnapshotAuthority, "[{\"value\":5},{\"value\":8}]", 13d)]
+    public void Source_buff_only_writes_magnitude_on_successful_claim(SyncMode syncMode, string? terms, double claimedMagnitude)
+    {
+        const int buffId = 30070090;
+        const int refreshTriggerId = 99070101;
+        const int claimTriggerId = 99070102;
+        using var battle = new Battle(syncMode);
+        var target = battle.Spawn("target", 1001, 2, 100, 103);
+        var services = battle.Services;
+        var buffs = services.Resolve<MobaBuffService>();
+        var plans = services.Resolve<TriggerPlanJsonDatabase>();
+        var gateway = services.Resolve<MobaTriggerExecutionGateway>();
+        var magnitude = new BlackboardWriteTarget(MobaSkillRuntimeTriggerBoards.Cast,
+            BlackboardIdMapper.KeyId("skill_runtime.cast.source_buff_magnitude"), BlackboardKeyType.Double, "");
+        var result = new BlackboardWriteTarget(MobaSkillRuntimeTriggerBoards.Cast,
+            BlackboardIdMapper.KeyId("skill_runtime.cast.source_buff_result"), BlackboardKeyType.Int, "");
+        RegisterPlan(refreshTriggerId, claim: false);
+        RegisterPlan(claimTriggerId, claim: true);
+
+        var root = services.Resolve<MobaExecutionContextRegistry>().Create(new MobaExecutionContextCreateRequest(
+            MobaExecutionKind.SkillCast, claimTriggerId, battle.Caster, target));
+        var cast = services.Resolve<MobaSkillCastRuntimeService>().Create(new MobaSkillCastRuntimeCreateRequest(
+            claimTriggerId, 1, 1, 1, battle.Caster, target, new Vec3(100, 0, 103), Vec3.Forward, root.ContextId));
+        var resolver = new MobaSkillRuntimeBlackboardResolver(cast.Blackboard, 0, target, root.ContextId);
+        Assert.True(resolver.TryResolve(magnitude.BoardId, out var board));
+        Assert.True(buffs.ApplyBuffImmediate(target, buffId, battle.Caster, 6000));
+        Assert.True(buffs.TryReadSourceBuff(target, buffId, battle.Caster, out var beforeRefresh));
+
+        board.SetDouble(magnitude.KeyId, 123d);
+        Execute(refreshTriggerId);
+        Assert.False(buffs.TryClaimSourceBuff(in beforeRefresh));
+        Assert.True(buffs.TryReadSourceBuff(target, buffId, battle.Caster, out _));
+        AssertOutputs(1, 123d);
+
+        Execute(claimTriggerId);
+        Assert.False(buffs.TryReadSourceBuff(target, buffId, battle.Caster, out _));
+        AssertOutputs(1, claimedMagnitude);
+
+        board.SetDouble(magnitude.KeyId, 456d);
+        Execute(claimTriggerId);
+        AssertOutputs(0, 456d);
+
+        void RegisterPlan(int triggerId, bool claim)
+        {
+            var args = new Dictionary<string, ActionArgValue>
+            {
+                ["buff_id"] = ActionArgValue.OfConst(buffId, "buff_id"),
+                ["claim"] = ActionArgValue.OfConst(claim ? 1 : 0, "claim"),
+                ["result"] = ActionArgValue.OfBlackboardTarget(result, "result"),
+                ["magnitude_result"] = ActionArgValue.OfBlackboardTarget(magnitude, "magnitude_result")
+            };
+            if (terms != null) args["magnitude_terms"] = ActionArgValue.OfString(terms, "magnitude_terms");
+            var call = new ActionCallPlan(SourceBuffSchema.Instance.ActionId, 0, default, default, args,
+                EActionScheduleMode.Immediate, 0, -1, true, EActionExecutionPolicy.Immediate);
+            var plan = new TriggerPlan<object>(phase: 0, priority: 0, triggerId: triggerId, actions: new[] { call });
+            plans.AddRecord(new TriggerPlanJsonDatabase.Record(triggerId, string.Empty, 0, TriggerPlanScope.Global,
+                in plan, TriggerPlanExecutableDsl.Action(call)));
+        }
+
+        void Execute(int triggerId)
+        {
+            var payload = new AreaEventArgs
+            {
+                EventId = "area.terminal", OwnerActorId = battle.Caster, TargetActorId = target,
+                TemplateId = triggerId, SourceContextId = root.ContextId, RootContextId = root.ContextId,
+                OwnerContextId = root.ContextId, SkillRuntimeHandle = cast.Handle
+            };
+            var request = MobaTriggerExecutionRequest<AreaEventArgs>.Create(triggerId, payload, "source-buff-output-test");
+            gateway.ExecuteDirectTrigger(in request);
+        }
+
+        void AssertOutputs(int expectedResult, double expectedMagnitude)
+        {
+            Assert.True(board.TryGetInt(result.KeyId, out var actualResult));
+            Assert.Equal(expectedResult, actualResult);
+            Assert.True(board.TryGetDouble(magnitude.KeyId, out var actualMagnitude));
+            Assert.Equal(expectedMagnitude, actualMagnitude);
+        }
+    }
+
     [Fact]
     public void Source_mark_identity_and_claim_eligibility_restore_with_the_whole_world()
     {
@@ -362,9 +458,11 @@ public sealed class LuxRuntimeTests
         public LiveSimSetupActionExecutor Setup {get;}
         public int Caster {get;}
         public AbilityKit.Ability.World.DI.IWorldResolver Services=>bootstrap.RuntimeServices!;
-        public Battle()
+        public Battle(SyncMode syncMode = SyncMode.Lockstep)
         {
-            bootstrap=new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault(),additionalModules:new[]{new MobaTraceAdapterModule()});
+            var config = BattleStartConfig.CreateDefault();
+            config.SyncMode = syncMode;
+            bootstrap=new ConsoleBattleBootstrapper(config,additionalModules:new[]{new MobaTraceAdapterModule()});
             bootstrap.Initialize();bootstrap.Start();
             for(var i=0;i<8&&bootstrap.Context.EcsWorld==null;i++)bootstrap.Tick();
             bootstrap.SetupBattle();for(var i=0;i<10;i++)bootstrap.Tick();

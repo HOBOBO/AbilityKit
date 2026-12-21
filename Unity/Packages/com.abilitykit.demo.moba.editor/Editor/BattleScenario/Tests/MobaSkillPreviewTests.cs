@@ -61,11 +61,45 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var flat = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan);
             var root = new SequenceTriggerPlanExecutable(new ITriggerPlanExecutable[]
             {
-                new RepeatTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage), 2)
+                new RepeatTriggerPlanExecutable(new SucceedTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage)), 2),
+                new FailTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage))
             });
             var tree = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan, root);
-            Assert.That(MobaProjectileDraft.ActionIds(flat), Is.EqualTo(new[] { shoot.Id.Value }));
-            Assert.That(MobaProjectileDraft.ActionIds(tree), Is.EqualTo(new[] { damage.Id.Value }));
+            var names = new Dictionary<int, string> { [damage.Id.Value] = "give_damage" };
+            var flatChoice = MobaProjectileDraft.DescribeRule(flat, null, names, false, null);
+            var treeChoice = MobaProjectileDraft.DescribeRule(tree, null, names, false, null);
+            Assert.That(flatChoice.HasShot, Is.True);
+            Assert.That(treeChoice.HasShot, Is.False);
+            Assert.That(treeChoice.Actions, Is.EqualTo("give_damage"));
+            var branch = new IfTriggerPlanExecutable(null, new SucceedTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage)),
+                new FailTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(shoot)));
+            var branched = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan, branch);
+            var branchChoice = MobaProjectileDraft.DescribeRule(branched, null, names, false, null);
+            Assert.That(branchChoice.HasShot, Is.True);
+            Assert.That(branchChoice.Actions, Is.EqualTo("发射投射物 (shoot_projectile)、give_damage"));
+        }
+
+        [Test]
+        public void HfsmRequestRules_UseEffectiveTreeAndOnlyObservedRuleIds()
+        {
+            var request = new ActionCallPlan(TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter));
+            var damage = new ActionCallPlan(TriggeringConstants.GetActionId(TriggeringConstants.Actions.GiveDamage));
+            var rules = new TriggerPlanJsonDatabase();
+            Add(71, request);
+            Add(72, request, new ActionCallTriggerPlanExecutable(damage));
+            Add(73, damage, new IfTriggerPlanExecutable(null, new ActionCallTriggerPlanExecutable(damage),
+                new RepeatTriggerPlanExecutable(new FailTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(request)), 2)));
+            Add(74, request);
+
+            Assert.That(MobaBattleScenarioCapture.FindHfsmRequestRules(rules, new[] { 0, 71, 72, 73, 73, 999 }),
+                Is.EqualTo(new[] { 71, 73 }));
+            Assert.That(MobaBattleScenarioCapture.FindHfsmRequestRules(rules, Array.Empty<int>()), Is.Empty);
+
+            void Add(int id, ActionCallPlan action, ITriggerPlanExecutable root = null)
+            {
+                var plan = new TriggerPlan<object>(0, 0, id, actions: new[] { action });
+                rules.AddRecord(new TriggerPlanJsonDatabase.Record(id, "", 0, default, in plan, root));
+            }
         }
 
         [Test]

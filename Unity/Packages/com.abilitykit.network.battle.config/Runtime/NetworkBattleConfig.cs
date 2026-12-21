@@ -46,7 +46,10 @@ namespace AbilityKit.Network.Battle.Config
         };
 
         private long _nextCommandSequence;
-        private Guid _stateSyncInputGeneration;
+        /// <summary>
+        /// 当前连接用于输入、订阅和下行证明匹配的同一代际。
+        /// </summary>
+        public Guid StateSyncInputGeneration => _o.StateSyncInputGeneration;
         private bool _protocolPresetApplied;
         private string _roomGatewayBattleId;
         private string _roomGatewayRoomId;
@@ -233,8 +236,10 @@ namespace AbilityKit.Network.Battle.Config
             {
                 if (requestObj is not SubmitInputRequest req)
                     throw new ArgumentException("Expected SubmitInputRequest.", nameof(requestObj));
-                return new SequencedInput(req, unchecked((ulong)Interlocked.Increment(ref _nextCommandSequence)),
-                    _stateSyncInputGeneration);
+                var generation = StateSyncInputGeneration;
+                var sequence = generation == Guid.Empty ? unchecked((ulong)Interlocked.Increment(ref _nextCommandSequence))
+                    : _o.NextStateSyncInputSequence(generation);
+                return new SequencedInput(req, sequence, generation);
             };
             _o.RewriteSubmitInputFrame = (requestObj, frame) =>
             {
@@ -276,7 +281,7 @@ namespace AbilityKit.Network.Battle.Config
                 serializeSubmitInput: requestObj =>
                 {
                     if (requestObj is not SequencedInput sequenced) return default;
-                    if (sequenced.InputGeneration != _stateSyncInputGeneration)
+                    if (sequenced.InputGeneration != StateSyncInputGeneration)
                         throw new InvalidOperationException("Input belongs to a different command producer.");
                     var req = sequenced.Request;
                     var wire = new WireSubmitBattleInputReq
@@ -379,7 +384,6 @@ namespace AbilityKit.Network.Battle.Config
             if (generation == Guid.Empty) throw new ArgumentOutOfRangeException(nameof(generation));
             if (receivesMovementProof && receivesSkillRecovery)
                 throw new ArgumentException("Select one independent prediction envelope.");
-            _stateSyncInputGeneration = generation;
             _o.StateSyncInputGeneration = generation;
             _o.OpPostAuthentication = receivesSkillRecovery ? RoomGatewayOpCodes.SubscribeStateSyncSkillRecovery : receivesMovementProof
                 ? RoomGatewayOpCodes.SubscribeStateSyncMovementProof : RoomGatewayOpCodes.SubscribeScopedStateSync;
@@ -402,7 +406,7 @@ namespace AbilityKit.Network.Battle.Config
                     },
                     WorldId = worldId,
                     PlayerId = playerId,
-                    InputGeneration = generation
+                    InputGeneration = StateSyncInputGeneration
                 });
             return this;
         }

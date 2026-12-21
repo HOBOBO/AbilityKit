@@ -11,6 +11,7 @@ public sealed class BattleInputSecurityOptions
     public int BurstInputs { get; set; } = 90;
     public int MaxGatewayTrackedKeys { get; set; } = 4096;
     public int MaxBattleTrackedPlayers { get; set; } = 256;
+    public int MaxRetiredInputGenerationsPerPlayer { get; set; } = 256;
     public int GatewayIdleStateTtlSeconds { get; set; } = 300;
 
     public BattleInputSecurityOptions Snapshot() => new()
@@ -22,6 +23,7 @@ public sealed class BattleInputSecurityOptions
         BurstInputs = BurstInputs,
         MaxGatewayTrackedKeys = MaxGatewayTrackedKeys,
         MaxBattleTrackedPlayers = MaxBattleTrackedPlayers,
+        MaxRetiredInputGenerationsPerPlayer = MaxRetiredInputGenerationsPerPlayer,
         GatewayIdleStateTtlSeconds = GatewayIdleStateTtlSeconds
     };
 
@@ -37,6 +39,7 @@ public sealed class BattleInputSecurityOptions
         AddPositiveFailure(failures, nameof(BurstInputs), options.BurstInputs);
         AddPositiveFailure(failures, nameof(MaxGatewayTrackedKeys), options.MaxGatewayTrackedKeys);
         AddPositiveFailure(failures, nameof(MaxBattleTrackedPlayers), options.MaxBattleTrackedPlayers);
+        AddPositiveFailure(failures, nameof(MaxRetiredInputGenerationsPerPlayer), options.MaxRetiredInputGenerationsPerPlayer);
         AddPositiveFailure(failures, nameof(GatewayIdleStateTtlSeconds), options.GatewayIdleStateTtlSeconds);
         return failures;
     }

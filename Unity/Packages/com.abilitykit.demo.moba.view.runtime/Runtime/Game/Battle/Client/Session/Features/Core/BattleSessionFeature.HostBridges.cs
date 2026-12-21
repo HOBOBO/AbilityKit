@@ -94,7 +94,8 @@ namespace AbilityKit.Game.Flow
         {
             if (!_plan.UsesStateSyncAuthority || !_plan.Gateway.UseScopedStateSyncInput ||
                 !_plan.Gateway.UseStateSyncSkillRecovery || _ctx == null || _session?.NetworkTransport == null ||
-                _plan.RunModeOptions.EnableInputReplay || negotiatedVersion is not (3 or 4))
+                _plan.RunModeOptions.EnableInputReplay || negotiatedVersion is not (3 or 4) ||
+                _plan.Gateway.UseStateSyncInputBatch != (negotiatedVersion == 4))
                 throw new InvalidOperationException("网络预测需要显式的状态同步技能恢复会话与完整协商。");
             var interval = _plan.TimeSync.IntervalMs > 0 ? _plan.TimeSync.IntervalMs / 1000d : 1d;
             var options = new LocalStateSyncPredictionClock.Options(GetFixedDeltaSeconds(), safetySeconds, interval);
@@ -109,7 +110,9 @@ namespace AbilityKit.Game.Flow
                     _plan.Gateway.BattleId, GatewayRoomPreparationHelper.ResolveJoinRoomId(_plan),
                     negotiatedVersion, _unityDispatcher);
                 recovery.BindNetworkPredictionRoundTripSource(session,
-                    new AuthoritativeStateRecoveryRuntime.StateSyncBattleClockClient(_session.NetworkTransport), _plan.TimeSync);
+                    new AuthoritativeStateRecoveryRuntime.StateSyncBattleClockClient(_session.NetworkTransport, DispatchTrace), _plan.TimeSync);
+                recovery.SetNetworkHudRebind(next => AttachHostedNetworkHudBattleCast(in next, createWorld,
+                    fingerprint, firstSlot, secondSlot, negotiatedVersion, projectileMask, movementEnabled, safetySeconds));
                 _stateSyncPredictionPresentation = new StateSyncPredictionPresentation(_ctx, session);
                 return session;
             }

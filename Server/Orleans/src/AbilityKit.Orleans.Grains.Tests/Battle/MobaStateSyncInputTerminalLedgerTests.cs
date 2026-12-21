@@ -6,6 +6,38 @@ namespace AbilityKit.Orleans.Grains.Tests.Battle;
 
 public sealed class MobaStateSyncInputTerminalLedgerTests
 {
+    [Fact]
+    public void FreshProducer_ProvidesOnlyScopedSkillZeroUntilFirstCommitAndNeverMasksAGap()
+    {
+        var ledger = new MobaStateSyncInputTerminalLedger();
+        var connection = Guid.NewGuid();
+        var initial = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 2, connection, out _, initial));
+        ledger.BeginInputGeneration(1, connection, initial);
+        Assert.True(ledger.TryReadSkillRecovery(1, 9, 2, connection, out var zero, initial));
+        Assert.Equal(0L, zero);
+        Assert.False(ledger.TryRead(1, 9, 2, connection, out _, initial));
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 2, Guid.NewGuid(), out _, initial));
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 2, connection, out _, next));
+        Assert.False(ledger.TryReadSkillRecovery(2, 9, 2, connection, out _, initial));
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 0, connection, out _, initial));
+        ledger.ObserveCommitted(1, 9, 2, connection, 2, MobaFrameInputDisposition.Executed, initial);
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 2, connection, out _, initial));
+        ledger.BeginInputGeneration(1, connection, next);
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 2, connection, out _, initial));
+        Assert.True(ledger.TryReadSkillRecovery(1, 9, 2, connection, out zero, next));
+        Assert.Equal(0L, zero);
+        ledger.ObserveCommitted(1, 9, 2, connection, 1, MobaFrameInputDisposition.Executed, next);
+        Assert.True(ledger.TryReadSkillRecovery(1, 9, 2, connection, out var through, next));
+        Assert.Equal(1L, through);
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 3, connection, out _, next));
+        var invalidated = Guid.NewGuid();
+        ledger.BeginInputGeneration(1, connection, invalidated);
+        ledger.Invalidate(1);
+        Assert.False(ledger.TryReadSkillRecovery(1, 9, 2, connection, out _, invalidated));
+    }
+
     private static readonly Guid OriginalConnection = Guid.NewGuid();
 
     [Fact]

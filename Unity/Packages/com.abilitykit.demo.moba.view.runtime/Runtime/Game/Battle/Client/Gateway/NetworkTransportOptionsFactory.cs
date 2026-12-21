@@ -14,6 +14,8 @@ using AbilityKit.Network.Room;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Battle.Requests;
 using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Protocol.Catalog;
+using AbilityKit.Protocol.Generated;
 using MobaOpCodes = AbilityKit.Protocol.Moba.MobaOpCodes;
 using AbilityKit.Protocol.Moba.Generated.GatewayFrameSync;
 using AbilityKit.Protocol.Room;
@@ -42,6 +44,10 @@ namespace AbilityKit.Game.Battle
         /// 显式选择技能恢复订阅；仅声明接收能力，领域准入另行检查。
         /// </summary>
         public bool UseStateSyncSkillRecovery { get; set; }
+        /// <summary>
+        /// 仅对启用独立输入代际的 v4 技能恢复连接要求批输入协议协商。
+        /// </summary>
+        public bool UseStateSyncInputBatch { get; set; }
         public ulong ScopedInputWorldId { get; set; }
         public uint ScopedInputPlayerId { get; set; }
         public Func<string>? GetReliableEventEpoch { get; set; }
@@ -154,18 +160,19 @@ namespace AbilityKit.Game.Battle
                         .WithSnapshotDeserializer(payload =>
                         {
                             var wire = WireRoomGatewayBinary.Deserialize<WireStateSyncSnapshotPush>(payload);
+                            var currentGeneration = config.StateSyncInputGeneration;
                             if (wire.SchemaVersion == WireStateSyncSkillRecoveryPayload.SchemaVersion)
                             {
                                 if (scopedGeneration == Guid.Empty || !options.UseStateSyncSkillRecovery) return null;
                                 var skills = WireStateSyncSkillRecoveryCodec.Decode(wire.Payload);
-                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in skills, scopedGeneration,
+                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in skills, currentGeneration,
                                     scopedWorldId, scopedPlayerId);
                             }
                             if (wire.SchemaVersion == WireStateSyncCollisionMovementPayload.SchemaVersion)
                             {
                                 if (scopedGeneration == Guid.Empty) return null;
                                 var collision = WireStateSyncCollisionMovementCodec.Decode(wire.Payload);
-                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in collision, scopedGeneration,
+                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in collision, currentGeneration,
                                     scopedWorldId, scopedPlayerId);
                             }
                             if (wire.SchemaVersion == WireStateSyncMovementPayload.SchemaVersion)
@@ -173,7 +180,7 @@ namespace AbilityKit.Game.Battle
                                 if (scopedGeneration == Guid.Empty || wire.Payload == null || wire.Payload.Length == 0)
                                     return null;
                                 var scoped = WireRoomGatewayBinary.Deserialize<WireStateSyncMovementPayload>(wire.Payload.AsSpan());
-                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in scoped, scopedGeneration,
+                                return GatewayStateSyncSnapshotMapper.MapScoped(in wire, in scoped, currentGeneration,
                                     scopedWorldId, scopedPlayerId);
                             }
                             if ((wire.SchemaVersion == FixedBaselineStateSyncProtocol.SchemaVersion) != useFixedBaseline)
@@ -200,7 +207,28 @@ namespace AbilityKit.Game.Battle
                 transportOptions.ResolveSubmitInputRetryFrameLead = (response, roundTrip) =>
                     ResolveFrameSyncRetryLead(response.ReasonCode, roundTrip, tickRate, transportOptions.SubmitInputRetryFrameLead);
             }
+            else if (options.UseStateSyncInputBatch)
+            {
+                if (scopedGeneration == Guid.Empty || !options.UseStateSyncSkillRecovery)
+                    throw new ArgumentException("批输入需要独立输入代际和技能恢复订阅。", nameof(options));
+                transportOptions.OpNegotiateProtocol = 1;
+                transportOptions.SerializeProtocolAdvertisement = () => new ArraySegment<byte>(
+                    ProtocolCatalogAdvertisementCodec.Encode(ProtocolCatalogAdvertisement.FromCatalogs(BuiltInProtocolCatalogs.All)));
+                transportOptions.ValidateProtocolAdvertisement = ValidateBatchProtocol;
+            }
             return transportOptions;
+        }
+
+        private static void ValidateBatchProtocol(ArraySegment<byte> payload)
+        {
+            if (!ProtocolCatalogAdvertisementCodec.TryDecode(payload.AsSpan(), out var remote, out var error))
+                throw new InvalidOperationException("无法解析战斗协议目录：" + error);
+            if (!BuiltInProtocolCatalogs.CreateRegistry().TryNegotiateAdvertisement(remote!, out var result) ||
+                !result!.Catalogs.TryGetValue(AbilityKit.Protocol.Moba.MobaProtocolDecoderModule.CatalogId, out var moba) ||
+                !moba.SelectedSchemaVersions.TryGetValue("skill-recovery-execution-movement.push", out var recovery) || recovery != 4 ||
+                !moba.SelectedSchemaVersions.TryGetValue("state-input-batch.request", out var request) || request != 1 ||
+                !moba.SelectedSchemaVersions.TryGetValue("state-input-batch.response", out var response) || response != 1)
+                throw new InvalidOperationException("战斗连接未协商到 v4 恢复与批输入请求、响应能力。");
         }
 
         private static int _moveSequence;

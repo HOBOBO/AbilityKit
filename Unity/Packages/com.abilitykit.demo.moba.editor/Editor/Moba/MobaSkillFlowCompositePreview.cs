@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.ActionSchema;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
-using Newtonsoft.Json.Linq;
+using AbilityKit.Triggering.Runtime.Plan;
 using UnityEditor;
 using UnityEngine;
+using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaStaticPlanReader;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
@@ -134,71 +136,56 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private bool _castReference;
         private float _travel;
 
-        internal static Snapshot Build(SkillTimelinePhaseDTO timeline, Func<int, JObject> findTrigger, SkillAssetDto presentation = null)
+        internal static Snapshot Build(SkillTimelinePhaseDTO timeline, MobaExplainPublishedContent content, SkillAssetDto presentation = null)
         {
-            var events = (timeline?.Events ?? Array.Empty<SkillTimelineEventDTO>())
-                .Where(item => item != null && (item.EffectId > 0 || item.RequestCastAction))
-                .OrderBy(item => item.AtMs)
+            var events = MobaSkillFlowTimelineBinding.ReadPoints(timeline)
+                .Where(item => MobaSkillFlowTimelineBinding.EffectTriggerId(item) > 0 || item.RequestCastAction)
                 .ToArray();
             var snapshot = new Snapshot
             {
                 DurationMs = Math.Max(0, timeline?.DurationMs ?? 0),
                 CastActionRequestMs = events.FirstOrDefault(item => item.RequestCastAction)?.AtMs,
                 Presentation = ReadPresentation(presentation),
-                Markers = events.Select(item =>
-                {
-                    if (item.RequestCastAction) return (item.AtMs, 0, "HFSM · 请求施法动作");
-                    var rule = findTrigger?.Invoke(item.EffectId);
-                    var name = rule?.Value<string>("Name") ?? rule?.Value<string>("name");
-                    return (item.AtMs, item.EffectId,
-                        string.IsNullOrWhiteSpace(name) ? $"Trigger #{item.EffectId}" : name);
-                }).ToArray(),
             };
 
             var motions = new List<MotionSegment>();
+            var markers = new List<(int AtMs, int TriggerId, string Name)>();
             foreach (var item in events)
             {
-                if (item.RequestCastAction) continue;
-                var rule = findTrigger?.Invoke(item.EffectId);
-                foreach (var action in ActionsOf(rule))
+                if (item.RequestCastAction)
                 {
-                    if (!TryReadMotion(action, out var kind)) continue;
-                    var duration = Mathf.Max(1, Mathf.RoundToInt(ReadNumber(action, "duration_ms") ?? DefaultDuration(kind)));
-                    var speed = ReadNumber(action, "speed");
-                    var distance = ReadNumber(action, "distance");
-                    var moveToAim = ReadBool(action, "move_to_aim_position") == true;
-                    var approximate = false;
-                    if (!distance.HasValue)
-                    {
-                        distance = speed.HasValue ? speed.Value * duration / 1000f : null;
-                        if (!distance.HasValue && moveToAim)
-                        {
-                            distance = PreviewAimDistance;
-                            approximate = true;
-                        }
-                    }
-
-                    if (!distance.HasValue)
-                    {
-                        distance = kind == MotionKind.Pull ? PreviewPullDistance : 0f;
-                        approximate = true;
-                    }
-
-                    if (kind == MotionKind.Jump) distance = 0f;
-                    motions.Add(new MotionSegment
-                    {
-                        TriggerId = item.EffectId,
-                        StartMs = Math.Max(0, item.AtMs),
-                        EndMs = Math.Max(item.AtMs + 1, item.AtMs + duration),
-                        Kind = kind,
-                        Distance = Mathf.Max(0f, distance.Value),
-                        Approximate = approximate || kind is MotionKind.Blink or MotionKind.Pull,
-                        Description = MotionDescription(kind, duration, distance.Value, approximate),
-                    });
+                    markers.Add((item.AtMs, 0, "HFSM · 请求施法动作"));
+                    continue;
                 }
+                var rule = content?.Find(MobaExplainPublishedContent.Triggers, item.EffectId);
+                var name = rule?.Value<string>("Name") ?? rule?.Value<string>("name");
+                if (string.IsNullOrWhiteSpace(name)) name = $"Trigger #{item.EffectId}";
+                if (content == null || !content.TryGetTriggerPlan(item.EffectId, out var record))
+                    name += " · 未加载计划";
+                else if (MobaEffectiveTriggerActions.Enumerate(record, "trigger").Any(leaf => TryReadMotion(leaf.Action, out _)))
+                {
+                    if (!TryGetImmediateSequence(record, out var actions))
+                        name += " · 位移需实演（条件/调度/执行结构）";
+                    else
+                    {
+                        var segments = new List<MotionSegment>();
+                        var complete = true;
+                        foreach (var action in actions)
+                        {
+                            if (!TryReadMotion(action, out var kind)) continue;
+                            if (TryBuildMotion(action, kind, item.EffectId, item.AtMs, out var segment)) segments.Add(segment);
+                            else complete = false;
+                        }
+                        if (complete && segments.Count(segment => segment.Kind is MotionKind.Dash or MotionKind.Blink) <= 1)
+                            motions.AddRange(segments);
+                        else name += " · 位移需实演（参数或多位移组合）";
+                    }
+                }
+                markers.Add((item.AtMs, item.EffectId, name));
             }
 
             snapshot.Motions = motions.ToArray();
+            snapshot.Markers = markers.ToArray();
             return snapshot;
         }
 
@@ -567,31 +554,24 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             Handles.EndGUI();
         }
 
-        private static IEnumerable<JObject> ActionsOf(JObject rule)
+        private static bool TryReadMotion(ActionCallPlan action, out MotionKind kind)
         {
-            var actions = rule?["Actions"] as JArray ?? rule?["actions"] as JArray;
-            return actions?.OfType<JObject>() ?? Enumerable.Empty<JObject>();
-        }
-
-        private static bool TryReadMotion(JObject action, out MotionKind kind)
-        {
-            var type = action?.Value<string>("type") ?? string.Empty;
-            if (type == TriggeringConstants.Actions.Dash || IsAction(action, TriggeringConstants.DashId.Value))
+            if (action.Id.Value == TriggeringConstants.DashId.Value)
             {
                 kind = MotionKind.Dash;
                 return true;
             }
-            if (type == TriggeringConstants.Actions.Blink || IsAction(action, TriggeringConstants.BlinkId.Value))
+            if (action.Id.Value == TriggeringConstants.BlinkId.Value)
             {
                 kind = MotionKind.Blink;
                 return true;
             }
-            if (type == TriggeringConstants.Actions.Pull || IsAction(action, TriggeringConstants.PullId.Value))
+            if (action.Id.Value == TriggeringConstants.PullId.Value)
             {
                 kind = MotionKind.Pull;
                 return true;
             }
-            if (type == TriggeringConstants.Actions.Jump || IsAction(action, TriggeringConstants.JumpId.Value))
+            if (action.Id.Value == TriggeringConstants.JumpId.Value)
             {
                 kind = MotionKind.Jump;
                 return true;
@@ -600,41 +580,45 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             return false;
         }
 
-        private static bool IsAction(JObject action, int id) => action?["ActionId"]?.Value<int>() == id ||
-            action?["actionId"]?.Value<int>() == id;
-
-        private static float? ReadNumber(JObject action, string name)
+        /// <summary>
+        /// 仅展示可读取关键常量的位移请求；实际碰撞、目标、方向和运动仲裁由实演验证。
+        /// </summary>
+        private static bool TryBuildMotion(ActionCallPlan action, MotionKind kind, int triggerId, int atMs, out MotionSegment segment)
         {
-            var value = action?[name] ?? action?[ToPascal(name)];
-            if (value == null) value = (action?["Args"] ?? action?["args"])?[name];
-            if (value is JObject obj) value = obj["ConstValue"] ?? obj["constValue"];
-            if (value == null || value.Type is not (JTokenType.Float or JTokenType.Integer)) return null;
-            return value.Value<float>();
+            segment = null;
+            var duration = kind == MotionKind.Blink ? 1d : ConstantNumber(action, "duration_ms");
+            if (!duration.HasValue || duration.Value <= 0 || duration.Value > int.MaxValue - Math.Max(0, atMs) - 1) return false;
+            if (kind != MotionKind.Pull && !(ConstantNumber(action, "apply_to_caster") >= 0.5)) return false;
+            var speed = ConstantNumber(action, "speed");
+            var moveToAim = ConstantNumber(action, "move_to_aim_position");
+            double? distance = kind switch
+            {
+                MotionKind.Blink => ConstantNumber(action, "distance"),
+                MotionKind.Dash when moveToAim >= 0.5 => PreviewAimDistance,
+                MotionKind.Dash when moveToAim.HasValue && speed > 0 => speed * duration / 1000d,
+                MotionKind.Pull when speed > 0 => speed * duration / 1000d,
+                MotionKind.Jump when ConstantNumber(action, "height") > 0 => 0d,
+                _ => null,
+            };
+            if (!distance.HasValue || distance.Value < 0 || distance.Value > float.MaxValue ||
+                (kind != MotionKind.Jump && distance.Value == 0)) return false;
+            var milliseconds = Math.Max(1, (int)Math.Round(duration.Value));
+            var approximate = kind is MotionKind.Blink or MotionKind.Pull || (kind == MotionKind.Dash && moveToAim >= 0.5);
+            segment = new MotionSegment
+            {
+                TriggerId = triggerId,
+                StartMs = Math.Max(0, atMs),
+                EndMs = Math.Max(0, atMs) + milliseconds,
+                Kind = kind,
+                Distance = (float)distance.Value,
+                Approximate = approximate,
+                Description = MotionDescription(kind, milliseconds, (float)distance.Value, approximate),
+            };
+            return true;
         }
-
-        private static bool? ReadBool(JObject action, string name)
-        {
-            var value = action?[name] ?? action?[ToPascal(name)];
-            if (value == null) value = (action?["Args"] ?? action?["args"])?[name];
-            if (value is JObject obj) value = obj["ConstValue"] ?? obj["constValue"];
-            if (value == null) return null;
-            if (value.Type == JTokenType.Boolean) return value.Value<bool>();
-            return value.Type is JTokenType.Float or JTokenType.Integer && Mathf.Abs(value.Value<float>()) > 0.5f;
-        }
-
-        private static string ToPascal(string name) => string.IsNullOrEmpty(name) ? name :
-            char.ToUpperInvariant(name[0]) + name.Substring(1);
-
-        private static int DefaultDuration(MotionKind kind) => kind switch
-        {
-            MotionKind.Blink => 1,
-            MotionKind.Pull => 300,
-            MotionKind.Jump => 350,
-            _ => 350,
-        };
 
         private static string MotionDescription(MotionKind kind, int duration, float distance, bool approximate) =>
-            $"{MotionName(kind)} {duration} ms · {distance:0.0}m" + (approximate ? "（固定预览距离）" : string.Empty);
+            $"{MotionName(kind)} {duration} ms · {distance:0.0}m" + (approximate ? "（近似预览）" : string.Empty);
 
         private static string MotionName(MotionKind kind) => kind switch
         {

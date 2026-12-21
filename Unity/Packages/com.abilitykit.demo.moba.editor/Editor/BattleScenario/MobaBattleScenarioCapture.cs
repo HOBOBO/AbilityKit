@@ -31,7 +31,6 @@ using AbilityKit.Network.Battle.Projection;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Scenario;
-using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using Newtonsoft.Json;
 
@@ -151,19 +150,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             {
                 if (focusedActiveSkillId <= 0 || observations == null ||
                     !world.Services.TryResolve<TriggerPlanJsonDatabase>(out var rules)) return Array.Empty<int>();
-                var actionId = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter);
-                return observations.Events.Where(item => item.Kind == BattleDiagnosticEventKind.TriggerAnalysis)
-                    .Select(item => item.Payload.TryGetTriggerAnalysis(out var trigger) ? trigger.TriggerId : 0)
-                    .Where(id => id > 0).Distinct()
-                    .Where(id => rules.TryGetRecordByTriggerId(id, out var rule) && (rule.ExecutionRoot switch
-                    {
-                        null => rule.Plan.Actions?.Any(action => action.Id.Value == actionId.Value) == true,
-                        ActionCallTriggerPlanExecutable call => IsHfsmAction(call),
-                        SequenceTriggerPlanExecutable sequence => sequence.Children.OfType<ActionCallTriggerPlanExecutable>().Any(IsHfsmAction),
-                        _ => false
-                    })).ToArray();
-
-                bool IsHfsmAction(ActionCallTriggerPlanExecutable call) => call.Action.Id.Value == actionId.Value;
+                return FindHfsmRequestRules(rules, observations.Events
+                    .Where(item => item.Kind == BattleDiagnosticEventKind.TriggerAnalysis)
+                    .Select(item => item.Payload.TryGetTriggerAnalysis(out var trigger) ? trigger.TriggerId : 0));
             }
 
             int ToFrames(int milliseconds) => (int)Math.Ceiling(milliseconds * (double)execution.TickRate / 1000);
@@ -192,6 +181,19 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
                 frames.Add(sample(new FrameIndex(frame)));
                 buffPreview?.Observe();
             }
+        }
+
+        /// <summary>
+        /// 从已观测到的规则中筛选可能包含 HFSM 请求的规则，不证明具体动作已执行。
+        /// </summary>
+        internal static IReadOnlyCollection<int> FindHfsmRequestRules(TriggerPlanJsonDatabase rules,
+            IEnumerable<int> observedTriggerIds)
+        {
+            var actionId = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter).Value;
+            return observedTriggerIds.Where(id => id > 0).Distinct()
+                .Where(id => rules.TryGetRecordByTriggerId(id, out var rule) &&
+                    MobaEffectiveTriggerActions.Enumerate(rule, $"trigger[{id}]")
+                        .Any(leaf => leaf.Action.Id.Value == actionId)).ToArray();
         }
 
         private static (BattleDiagnosticDefinitionKind Kind, int Id)[] DescribeCaseObjects(MobaBattleScenarioAssertions assertions) =>

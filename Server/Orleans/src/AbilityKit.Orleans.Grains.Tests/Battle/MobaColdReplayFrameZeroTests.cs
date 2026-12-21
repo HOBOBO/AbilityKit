@@ -28,6 +28,21 @@ namespace AbilityKit.Orleans.Grains.Tests.Battle;
 
 public sealed partial class MobaColdReplayFrameZeroTests(ITestOutputHelper output)
 {
+    private static (byte[] Overhead, byte[] ActiveCueSet) DecodePlayerProjection(StateSyncPush state)
+    {
+        Assert.Equal(MobaStateSyncPlayerBaselineCodec.OpCode, state.PayloadOpCode);
+        Assert.Equal(MobaStateSyncPlayerBaselineCodec.SchemaVersion, state.SchemaVersion);
+        var baseline = MobaStateSyncPlayerBaselineCodec.Decode(state.Payload!);
+        Assert.Single(baseline.Players);
+        Assert.Equal(MobaStateSyncCuePayloadCodec.OpCode, baseline.ProjectionOpCode);
+        Assert.Equal(MobaStateSyncCuePayloadCodec.CarrierSchemaVersion, baseline.ProjectionSchemaVersion);
+        Assert.True(MobaStateSyncCuePayloadCodec.TryDecode(baseline.Projection, out var opCode,
+            out var schema, out var overhead, out var activeCueSet));
+        Assert.Equal(MobaStateSyncOverheadPayloadCodec.OpCode, opCode);
+        Assert.Equal(MobaStateSyncOverheadPayloadCodec.SchemaVersion, schema);
+        return (overhead, activeCueSet);
+    }
+
     /// <summary>
     /// 验证真实服务端适配器在状态投影中携带同帧活动集，并保留 HFSM 负载。
     /// </summary>
@@ -44,17 +59,13 @@ public sealed partial class MobaColdReplayFrameZeroTests(ITestOutputHelper outpu
 
         var state = Assert.IsAssignableFrom<IFixedBaselineBattleSnapshotSource>(session)
             .CaptureFixedBaselineProjection(1, frame.Value);
-        Assert.Equal(MobaStateSyncCuePayloadCodec.OpCode, state.PayloadOpCode);
-        Assert.Equal(MobaStateSyncCuePayloadCodec.CarrierSchemaVersion, state.SchemaVersion);
-        Assert.True(MobaStateSyncCuePayloadCodec.TryDecode(state.Payload!, out var projectionOpCode,
-            out var projectionSchema, out var projection, out var activeCueSet));
-        Assert.Equal(MobaStateSyncOverheadPayloadCodec.OpCode, projectionOpCode);
-        var overhead = MobaStateSyncOverheadPayloadCodec.Decode(projection);
+        var (payload, activeCueSet) = DecodePlayerProjection(state);
+        var overhead = MobaStateSyncOverheadPayloadCodec.Decode(payload);
         Assert.NotEmpty(MobaActorIndicatorSnapshotCodec.Deserialize(overhead.Indicators));
         Assert.NotNull(MobaShieldStateSnapshotCodec.Deserialize(overhead.Shields));
-        projectionOpCode = overhead.ProjectionOpCode;
-        projectionSchema = overhead.ProjectionSchemaVersion;
-        projection = overhead.Projection;
+        var projectionOpCode = overhead.ProjectionOpCode;
+        var projectionSchema = overhead.ProjectionSchemaVersion;
+        var projection = overhead.Projection;
         Assert.Contains(projectionOpCode, new[] { MobaCharacterHfsmRollbackProvider.DefaultKey, MobaCharacterHfsmWireCodec.CompressedOpCode });
         Assert.Equal(projectionOpCode == MobaCharacterHfsmWireCodec.CompressedOpCode
             ? MobaCharacterHfsmWireCodec.CompressedSchemaVersion : 2, projectionSchema);

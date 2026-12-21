@@ -1,5 +1,6 @@
 ﻿using AbilityKit.Ability.Host.Extensions.Server.BattleHost;
 using AbilityKit.Orleans.Contracts.Battle;
+using AbilityKit.Orleans.Grains.Battle.Gameplay;
 
 namespace AbilityKit.Orleans.Grains.Battle;
 
@@ -17,6 +18,59 @@ internal sealed class BattleInputBatchAdmission(BattleInputAdmissionGuard guard,
         internal readonly Dictionary<ulong, Receipt> Receipts = new();
     }
     private readonly Dictionary<uint, History> _players = new();
+    private readonly Dictionary<uint, StateSyncPreparedRecipient> _bindings = new();
+    private readonly Dictionary<uint, HashSet<Guid>> _retired = new();
+
+    internal bool Bind(StateSyncPreparedRecipient target, IStateSyncInputGenerationRuntime runtime)
+    {
+        var player = target.PlayerId;
+        if (player == 0 || string.IsNullOrEmpty(target.BindingId) || target.SubscriptionGeneration == Guid.Empty ||
+            target.ConnectionGeneration == Guid.Empty || target.InputGeneration == Guid.Empty)
+            throw new InvalidOperationException("Invalid or retired StateSync input generation.");
+
+        var existing = _bindings.TryGetValue(player, out var previous);
+        if (existing && previous.InputGeneration == target.InputGeneration)
+        {
+            if (previous.ConnectionGeneration != target.ConnectionGeneration)
+                throw new InvalidOperationException("A new connection requires a fresh input generation.");
+            _bindings[player] = target;
+            return false;
+        }
+        if (!existing && _bindings.Count >= options.MaxBattleTrackedPlayers)
+            throw new InvalidOperationException("StateSync input binding capacity exceeded.");
+        if (_retired.TryGetValue(player, out var retired) &&
+            (retired.Contains(target.InputGeneration) || retired.Count >= options.MaxRetiredInputGenerationsPerPlayer))
+            throw new InvalidOperationException("StateSync input generation retired or rotation limit reached.");
+        runtime.BeginInputGeneration(player, target.ConnectionGeneration, target.InputGeneration);
+        if (existing)
+        {
+            retired ??= _retired[player] = new HashSet<Guid>();
+            retired.Add(previous.InputGeneration);
+        }
+        _bindings[player] = target;
+        _players.Remove(player);
+        guard.ResetSequences(player);
+        return true;
+    }
+
+    internal void Unbind(StateSyncPreparedRecipient target)
+    {
+        if (!_bindings.TryGetValue(target.PlayerId, out var current) || current != target) return;
+        _bindings[target.PlayerId] = current with { SubscriptionGeneration = Guid.Empty };
+        Remove(target.PlayerId);
+    }
+
+    internal bool IsCurrent(BattleInputItem input) => _bindings.TryGetValue(input.PlayerId, out var current)
+        ? current.SubscriptionGeneration != Guid.Empty && current.ConnectionGeneration == input.SourceConnectionGeneration &&
+          current.InputGeneration == input.InputGeneration
+        : input.InputGeneration == Guid.Empty;
+
+    internal IReadOnlyList<BattleInputItem> FilterScheduled(IReadOnlyList<BattleInputItem> inputs)
+    {
+        for (var index = 0; index < inputs.Count; index++)
+            if (!IsCurrent(inputs[index])) return inputs.Where(IsCurrent).ToArray();
+        return inputs;
+    }
 
     internal BattleInputSubmitResult Submit(int requestedTick, int currentTick, int actor, int version,
         IReadOnlyList<BattleInputItem> inputs, long nowTicks, Func<BattleInputFrameScheduleResult> schedule,
@@ -25,6 +79,7 @@ internal sealed class BattleInputBatchAdmission(BattleInputAdmissionGuard guard,
         BattleInputSubmitResult Reject(string status) => new(false, requestedTick, requestedTick, currentTick, status, string.Empty);
         if (inputs == null || inputs.Count is < 1 or > 8 || inputs[0] == null) return Reject("RejectedInvalidBatch");
         var first = inputs[0];
+        if (_bindings.ContainsKey(first.PlayerId) && !IsCurrent(first)) return Reject("RejectedBatchSource");
         var source = new Source(first.SourceConnectionGeneration, first.InputGeneration, actor, version);
         if (first.PlayerId == 0 || source.Connection == Guid.Empty || source.Generation == Guid.Empty || actor <= 0 || version <= 0)
             return Reject("RejectedInvalidBatchIdentity");
@@ -56,7 +111,8 @@ internal sealed class BattleInputBatchAdmission(BattleInputAdmissionGuard guard,
                 return Reject("RejectedBatchContentMismatch");
             return new(true, requestedTick, receipt.Tick, receipt.ServerTick, receipt.Status, string.Empty);
         }
-        var admission = guard.PrepareBatch(first.PlayerId, inputs, nowTicks, newSource, out var commit);
+        var admission = guard.PrepareBatch(first.PlayerId, inputs, nowTicks,
+            newSource && !_bindings.ContainsKey(first.PlayerId), out var commit);
         if (!admission.Accepted) return Reject(admission.StatusCode);
         if (history == null && _players.Count >= options.MaxBattleTrackedPlayers) return Reject("RejectedBatchCapacity");
         /*
@@ -93,5 +149,10 @@ internal sealed class BattleInputBatchAdmission(BattleInputAdmissionGuard guard,
     {
         if (_players.TryGetValue(playerId, out var history)) history.Receipts.Clear();
     }
-    internal void Clear() => _players.Clear();
+    internal void Clear()
+    {
+        _players.Clear();
+        _bindings.Clear();
+        _retired.Clear();
+    }
 }

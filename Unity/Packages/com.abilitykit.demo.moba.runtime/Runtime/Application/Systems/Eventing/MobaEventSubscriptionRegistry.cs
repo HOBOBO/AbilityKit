@@ -15,11 +15,20 @@ namespace AbilityKit.Demo.Moba.Systems
         private readonly Dictionary<string, Type> _exact = new Dictionary<string, Type>(StringComparer.Ordinal);
         private readonly List<PrefixEntry> _prefixes = new List<PrefixEntry>(8);
 
-        public MobaEventSubscriptionRegistry()
+        public MobaEventSubscriptionRegistry() : this(generatedOnly: false)
+        {
+        }
+
+        /// <summary>
+        /// 作者化目录只消费正式生成映射，不受动态发现或开发期反射回退开关影响。
+        /// </summary>
+        internal static MobaEventSubscriptionRegistry CreateGeneratedOnly() => new MobaEventSubscriptionRegistry(generatedOnly: true);
+
+        private MobaEventSubscriptionRegistry(bool generatedOnly)
         {
             if (MobaGeneratedEventMappingManifest.Register(this) > 0)
             {
-                if (AppContext.TryGetSwitch(
+                if (!generatedOnly && AppContext.TryGetSwitch(
                         "AbilityKit.Moba.EnableDynamicEventMappingDiscovery",
                         out var dynamicDiscoveryEnabled) && dynamicDiscoveryEnabled)
                 {
@@ -36,13 +45,24 @@ namespace AbilityKit.Demo.Moba.Systems
 #if !UNITY_EDITOR && !DEVELOPMENT_BUILD
             reflectionFallbackDisabled = true;
 #endif
-            if (reflectionFallbackDisabled)
+            if (generatedOnly || reflectionFallbackDisabled)
             {
                 throw new InvalidOperationException(
                     "The generated MOBA event mapping manifest is empty and reflection fallback is disabled.");
             }
 
             DiscoverAndRegister();
+        }
+
+        /// <summary>
+        /// 枚举实际登记的精确与前缀绑定，不展开运行时事件后缀，也不暴露可修改集合。
+        /// </summary>
+        internal IEnumerable<(string EventIdOrPrefix, Type ArgsType, bool IsPrefix)> EnumerateMappings()
+        {
+            foreach (var mapping in _exact)
+                yield return (mapping.Key, mapping.Value, false);
+            foreach (var mapping in _prefixes)
+                yield return (mapping.Prefix, mapping.ArgsType, true);
         }
 
         private readonly struct PrefixEntry

@@ -22,6 +22,123 @@ namespace AbilityKit.Triggering.Tests
         private const string RuntimeRevisionSource = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":4100,\"EventName\":\"test:revision\"}]}";
 
         [Test]
+        public void RuntimeParsedTemplate_CopiesAllValueFieldsAndOwnsEveryMutableReference()
+        {
+            var source = (TriggerPlanJsonDatabase.TriggerPlanDatabaseDto)CreateSample(
+                typeof(TriggerPlanJsonDatabase.TriggerPlanDatabaseDto), 0);
+            var before = JToken.FromObject(source);
+            var template = TriggerPlanJsonDatabase.RuntimeParsedTemplate.Capture(source, 8 * 1024 * 1024);
+            Assert.That(template, Is.Not.Null);
+            var first = template.CreateValue();
+            var second = template.CreateValue();
+            Assert.That(JToken.DeepEquals(before, JToken.FromObject(first)), Is.True);
+            Assert.That(JToken.DeepEquals(before, JToken.FromObject(second)), Is.True);
+            AssertIndependent(source, first);
+            AssertIndependent(first, second);
+            source.Strings.Clear();
+            first.Triggers.Clear();
+            second.Blackboards.Clear();
+            Assert.That(JToken.DeepEquals(before, JToken.FromObject(template.CreateValue())), Is.True,
+                "任何交付对象均不能污染私有模板，包括首次源 DTO");
+        }
+
+        [Test]
+        public void RuntimeParsedTemplate_DeclinesByteNodeDepthAndCyclicGraphs()
+        {
+            var value = new TriggerPlanJsonDatabase.TriggerPlanDatabaseDto();
+            Assert.That(TriggerPlanJsonDatabase.RuntimeParsedTemplate.Capture(value, 1), Is.Null);
+            value.Triggers = new List<TriggerPlanJsonDatabase.TriggerPlanDto>(
+                new TriggerPlanJsonDatabase.TriggerPlanDto[32768]);
+            Assert.That(TriggerPlanJsonDatabase.RuntimeParsedTemplate.Capture(value, 8 * 1024 * 1024), Is.Null);
+            var node = new TriggerPlanJsonDatabase.ExecutionNodeDto();
+            node.Children = new List<TriggerPlanJsonDatabase.ExecutionNodeDto> { node };
+            value.Triggers = new List<TriggerPlanJsonDatabase.TriggerPlanDto> {
+                new TriggerPlanJsonDatabase.TriggerPlanDto { ExecutionRoot = node } };
+            Assert.That(TriggerPlanJsonDatabase.RuntimeParsedTemplate.Capture(value, 8 * 1024 * 1024), Is.Null);
+            node.Children.Clear();
+            for (var i = 0; i < 128; i++)
+            {
+                var child = new TriggerPlanJsonDatabase.ExecutionNodeDto();
+                node.Children = new List<TriggerPlanJsonDatabase.ExecutionNodeDto> { child };
+                node = child;
+            }
+            Assert.That(TriggerPlanJsonDatabase.RuntimeParsedTemplate.Capture(value, 8 * 1024 * 1024), Is.Null);
+        }
+
+        [Test]
+        public void RuntimeDocument_TemplateLimitFallsBackToTextAndKeepsPublishedMeaning()
+        {
+            var json = "{\"FormatVersion\":1,\"Triggers\":[],\"Strings\":{" +
+                string.Join(",", Enumerable.Range(1, 17000).Select(i => "\"" + i + "\":\"value\"")) + "}}";
+            var reference = new TriggerPlanJsonDatabase();
+            reference.LoadFromJson(json);
+            Assert.That(reference.LastDocumentLoadTiming.HasValue, Is.False);
+            var database = new TriggerPlanJsonDatabase();
+            database.LoadFromJson(json, "large", null, out var document);
+            Assert.That(document, Is.Not.Null);
+            Assert.That(document.ParsedValueBytes, Is.Zero);
+            database.LoadFromJson(json, "large", document, out var reused);
+            Assert.That(reused, Is.SameAs(document));
+            Assert.That(database.LastDocumentLoadTiming.Value.TemplateHit, Is.False);
+            Assert.That(database.ContentRevision, Is.EqualTo(reference.ContentRevision));
+            Assert.That(database.TryGetString(17000, out var text), Is.True);
+            Assert.That(text, Is.EqualTo("value"));
+        }
+
+        /* 仅测试使用反射生成各字段非默认值；生产模板复制按显式值族执行。 */
+        private static object CreateSample(Type type, int depth)
+        {
+            if (type == typeof(string)) return "字段-" + depth;
+            if (type == typeof(bool)) return depth % 2 == 0;
+            if (type.IsEnum) return Enum.ToObject(type, 1);
+            if (type.IsPrimitive) return System.Convert.ChangeType(17 + depth, type);
+            if (depth > 7) return null;
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
+            {
+                var list = (System.Collections.IList)Activator.CreateInstance(type);
+                list.Add(CreateSample(type.GenericTypeArguments[0], depth + 1));
+                list.Add(null);
+                return list;
+            }
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>))
+            {
+                var dictionary = (System.Collections.IDictionary)Activator.CreateInstance(type);
+                dictionary.Add(CreateSample(type.GenericTypeArguments[0], depth + 1),
+                    CreateSample(type.GenericTypeArguments[1], depth + 1));
+                return dictionary;
+            }
+            Assert.That(type.IsSealed, Is.True, "新增值族必须先声明独立复制合同");
+            var value = Activator.CreateInstance(type);
+            foreach (var field in type.GetFields())
+            {
+                var sample = CreateSample(field.FieldType, depth + 1);
+                if (field.FieldType == typeof(bool)) sample = !(bool)field.GetValue(value);
+                field.SetValue(value, sample);
+            }
+            return value;
+        }
+
+        private static void AssertIndependent(object source, object copy)
+        {
+            if (source == null) { Assert.That(copy, Is.Null); return; }
+            var type = source.GetType();
+            if (type == typeof(string) || type.IsValueType) return;
+            Assert.That(copy, Is.Not.SameAs(source), type.FullName);
+            if (source is System.Collections.IDictionary map)
+            {
+                var other = (System.Collections.IDictionary)copy;
+                foreach (var key in map.Keys) AssertIndependent(map[key], other[key]);
+            }
+            else if (source is System.Collections.IList list)
+            {
+                var other = (System.Collections.IList)copy;
+                for (var i = 0; i < list.Count; i++) AssertIndependent(list[i], other[i]);
+            }
+            else foreach (var field in type.GetFields())
+                AssertIndependent(field.GetValue(source), field.GetValue(copy));
+        }
+
+        [Test]
         public void RuntimeDocument_DoesNotShareMutableArgumentsOrMaterializedBlackboards()
         {
             var json = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":1,\"Actions\":[{\"ActionId\":2," +
@@ -33,6 +150,8 @@ namespace AbilityKit.Triggering.Tests
             first.LoadFromJson(json, "first", null, out var document);
             second.LoadFromJson(json, "second", document, out var reused);
             Assert.That(reused, Is.SameAs(document));
+            Assert.That(document.ParsedValueBytes, Is.GreaterThan(0));
+            Assert.That(second.LastDocumentLoadTiming.Value.TemplateHit, Is.True);
             first.Records[0].Plan.Actions[0].Args.Clear();
             Assert.That(second.Records[0].Plan.Actions[0].Args.ContainsKey("amount"), Is.True);
 
@@ -54,10 +173,14 @@ namespace AbilityKit.Triggering.Tests
             Assert.That(secondOwner.TryGetInt(2, out var ownerValue), Is.True);
             Assert.That(globalValue, Is.EqualTo(4));
             Assert.That(ownerValue, Is.EqualTo(5));
+            var third = new TriggerPlanJsonDatabase();
+            third.LoadFromJson(json, "third", document, out _);
+            Assert.That(third.Records[0].Plan.Actions[0].Args.ContainsKey("amount"), Is.True);
+            Assert.That(third.Blackboards[0].Keys[0].IntValue, Is.EqualTo(4));
         }
 
         [Test]
-        public void RuntimeDocument_ReusesOnlyStaticTextAndPreservesRecordOrderAndIsolation()
+        public void RuntimeDocument_ReusesParsedValuesAndPreservesRecordOrderAndIsolation()
         {
             var json = "{\"FormatVersion\":1,\"Triggers\":[{\"TriggerId\":1,\"Priority\":2,\"ExecutionRoot\":{\"Kind\":\"Sequence\",\"Children\":[]}}," +
                 "{\"TriggerId\":1,\"Priority\":7}],\"Blackboards\":[{\"BoardId\":1,\"Scope\":\"global\",\"Keys\":[{\"KeyId\":2,\"Type\":\"Int\",\"IntValue\":4}]}]}";

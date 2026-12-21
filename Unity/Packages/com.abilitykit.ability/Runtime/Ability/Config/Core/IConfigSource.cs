@@ -34,16 +34,25 @@ namespace AbilityKit.Ability.Config
     /// </summary>
     public sealed class EmptyConfigSource : IConfigSource
     {
+        /// <summary>
+        /// 可共享的空配置源实例。
+        /// </summary>
         public static readonly EmptyConfigSource Instance = new EmptyConfigSource();
 
         private EmptyConfigSource() { }
 
+        /// <summary>
+        /// 始终返回假并输出空文本引用。
+        /// </summary>
         public bool TryGetText(string path, out string text)
         {
             text = null;
             return false;
         }
 
+        /// <summary>
+        /// 始终返回假并输出空字节数组引用。
+        /// </summary>
         public bool TryGetBytes(string path, out byte[] bytes)
         {
             bytes = null;

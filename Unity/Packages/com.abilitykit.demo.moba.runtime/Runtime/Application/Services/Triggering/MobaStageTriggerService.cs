@@ -40,7 +40,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
         private const string CueKindProjectile = "Projectile";
         private const string EventProjectileSpawn = "projectile.spawn";
         private const string EventProjectileTick = "projectile.tick";
-        private const string EventProjectileExit = "projectile.exit";
+        private const string EventProjectileExit = ProjectileEventArgs.ExitEventId;
         private const string EventProjectileHit = "projectile.hit";
 
         [WorldInject(required: false)] private MobaConfigDatabase _configs = null;
@@ -211,7 +211,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
                             var parameter = parameters[i];
                             if (string.IsNullOrWhiteSpace(parameter.Name)) continue;
                             payload.SetSkillParameter(
-                                MobaBattlePayloadFields.FieldId("skill_level_" + parameter.Name),
+                                MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.SkillParameterPathPrefix + parameter.Name),
                                 parameter.Value);
                         }
                     }

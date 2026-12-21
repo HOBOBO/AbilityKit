@@ -31,6 +31,9 @@ namespace AbilityKit.Ability.Config
     /// </summary>
     public interface ITextAssetDirectoryLoader
     {
+        /// <summary>
+        /// 枚举指定资源目录下匹配模式的文本资源路径；路径格式与匹配方式由宿主实现定义。
+        /// </summary>
         IEnumerable<string> GetTextAssetPaths(string directory, string pattern);
     }
 }

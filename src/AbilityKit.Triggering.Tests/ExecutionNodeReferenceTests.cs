@@ -6,6 +6,55 @@ namespace AbilityKit.Triggering.Tests;
 
 public sealed class ExecutionNodeReferenceTests
 {
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    public void Parsed_document_rebuilds_module_references_and_defaults_for_each_world(string unusedActions)
+    {
+        var json = $$"""
+            { "FormatVersion": 1, "Triggers": [],
+              "Templates": { "effect": {
+                "Parameters": null, "Defaults": null,
+                "Nodes": { "leaf": { "Kind": "Action", "Action": { "ActionId": 13 } } },
+                "Behaviors": { "alias": { "NodeRef": "LEAF" } },
+                "Triggers": [null, { "TriggerId": 1, "EventName": "cast", "Actions": {{unusedActions}},
+                  "ExecutionRoot": { "Kind": "Sequence", "Children": [
+                    { "BehaviorRef": "ALIAS" }, { "NodeRef": "LEAF" } ] } }] } },
+              "ModuleInstances": [null, { "Id": "first", "TemplateId": "EFFECT", "TriggerIdOffset": 100,
+                "EventNamePrefix": "local:", "Bindings": null }],
+              "TemplateInstances": [{ "Id": "second", "TemplateId": "effect", "TriggerIdOffset": 200 }],
+              "Blackboards": null, "Strings": null }
+            """;
+        var reference = new TriggerPlanJsonDatabase();
+        reference.LoadFromJson(json);
+        var cold = new TriggerPlanJsonDatabase();
+        cold.LoadFromJson(json, "cold", null, out var document);
+        Assert.NotNull(document);
+        Assert.True(document.ParsedValueBytes > 0);
+        var roots = new List<ITriggerPlanExecutable>();
+        foreach (var database in new[] { cold, new TriggerPlanJsonDatabase(), new TriggerPlanJsonDatabase() })
+        {
+            if (!ReferenceEquals(database, cold))
+            {
+                database.LoadFromJson(json, "warm", document, out var reused);
+                Assert.Same(document, reused);
+                Assert.True(database.LastDocumentLoadTiming!.Value.TemplateHit);
+            }
+            Assert.Equal(reference.ContentRevision, database.ContentRevision);
+            Assert.Equal(new[] { 101, 201 }, database.Records.Select(row => row.TriggerId));
+            Assert.Equal(new[] { "local:cast", "cast" }, database.Records.Select(row => row.EventName));
+            foreach (var record in database.Records)
+            {
+                var root = Assert.IsType<SequenceTriggerPlanExecutable>(record.ExecutionRoot);
+                Assert.Equal(new[] { 13, 13 }, root.Children.Select(child =>
+                    Assert.IsType<ActionCallTriggerPlanExecutable>(child).Action.Id.Value));
+                Assert.NotSame(root.Children[0], root.Children[1]);
+                Assert.DoesNotContain(roots, previous => ReferenceEquals(previous, root));
+                roots.Add(root);
+            }
+        }
+    }
+
     [Fact]
     public void Resolves_case_insensitive_references_in_field_order_without_sharing_runtime_nodes()
     {

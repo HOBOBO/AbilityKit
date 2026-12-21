@@ -11,27 +11,27 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("resolve_cast_area", AuthoringDisplayName = "结算施法区域", AuthoringCategory = "Action/Skill")]
     public readonly struct ResolveCastAreaArgs
     {
         public readonly int TerminalTriggerId;
         public readonly int MaturationMs;
         public readonly bool PendingOnly, OwnedArea;
-        public ResolveCastAreaArgs(int triggerId, int maturationMs, bool pendingOnly = false, bool ownedArea = false)
+        public ResolveCastAreaArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "terminal_trigger_id", DisplayName = "terminal trigger")] int triggerId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, false, "maturation_ms")] int maturationMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "pending_only")] bool pendingOnly = false,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0d, false, "owned_area")] bool ownedArea = false)
         {
             if (triggerId <= 0 || maturationMs < 0) throw new ArgumentOutOfRangeException(nameof(triggerId));
             TerminalTriggerId = triggerId; MaturationMs = maturationMs; PendingOnly = pendingOnly; OwnedArea = ownedArea;
         }
     }
 
-    public sealed class ResolveCastAreaSchema : MobaPlanActionSchemaBase<ResolveCastAreaArgs>
-    {
-        public static readonly ResolveCastAreaSchema Instance = new ResolveCastAreaSchema();
-        protected override string ActionName => "resolve_cast_area";
-        public override ResolveCastAreaArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx) =>
-            new ResolveCastAreaArgs(ReadInt(args, ctx, 0, "terminal_trigger_id"), ReadInt(args, ctx, 0, "maturation_ms"), ReadBool(args, ctx, false, "pending_only"), ReadBool(args, ctx, false, "owned_area"));
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error) =>
-            RequireNumericValue(args, "terminal trigger", out error, "terminal_trigger_id");
-    }
+    /// <summary>
+    /// 由施法区域结算参数声明生成的动作 Schema。
+    /// </summary>
+    public sealed partial class ResolveCastAreaSchema { }
 
     [PlanActionModule(order: MobaPlanActionModuleOrders.ResolveCastArea)]
     public sealed class ResolveCastAreaPlanActionModule : MobaPlanActionModuleBase<ResolveCastAreaArgs, ResolveCastAreaPlanActionModule>

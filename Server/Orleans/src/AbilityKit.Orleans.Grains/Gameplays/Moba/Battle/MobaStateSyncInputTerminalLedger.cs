@@ -12,6 +12,13 @@ internal sealed class MobaStateSyncInputTerminalLedger
     private const int MaximumPendingTerminals = 64;
     private readonly Dictionary<uint, PlayerTerminals> _players = new();
 
+    internal void BeginInputGeneration(uint playerId, Guid connectionGeneration, Guid inputGeneration)
+    {
+        if (playerId == 0 || connectionGeneration == Guid.Empty || inputGeneration == Guid.Empty)
+            throw new ArgumentException("输入换代需要完整的玩家和生产者身份。");
+        _players[playerId] = new PlayerTerminals(0, 0, connectionGeneration, inputGeneration);
+    }
+
     internal void ObserveCommitted(uint player, int actorId, int lifetime, Guid sourceConnectionGeneration, ulong sequence,
         MobaFrameInputDisposition disposition, Guid inputGeneration = default)
     {
@@ -23,6 +30,9 @@ internal sealed class MobaStateSyncInputTerminalLedger
         }
         if (!_players.TryGetValue(player, out var state))
             _players.Add(player, state = new PlayerTerminals(actorId, lifetime, sourceConnectionGeneration, inputGeneration));
+        else if (state.AwaitingFirstInput && state.SourceConnectionGeneration == sourceConnectionGeneration &&
+            state.InputGeneration == inputGeneration)
+            _players[player] = state = new PlayerTerminals(actorId, lifetime, sourceConnectionGeneration, inputGeneration);
 
         if (state.ActorId != actorId || state.Lifetime != lifetime || sourceConnectionGeneration == Guid.Empty ||
             state.SourceConnectionGeneration != sourceConnectionGeneration || state.InputGeneration != inputGeneration ||
@@ -67,6 +77,17 @@ internal sealed class MobaStateSyncInputTerminalLedger
         state.Invalid = true;
     }
 
+    internal bool TryReadSkillRecovery(uint player, int actorId, int lifetime, Guid expectedSourceConnectionGeneration,
+        out long terminalThrough, Guid expectedInputGeneration)
+    {
+        terminalThrough = 0;
+        if (expectedInputGeneration == Guid.Empty) return false;
+        if (_players.TryGetValue(player, out var state) && state.AwaitingFirstInput)
+            return actorId > 0 && lifetime > 0 && state.SourceConnectionGeneration == expectedSourceConnectionGeneration &&
+                state.InputGeneration == expectedInputGeneration;
+        return TryRead(player, actorId, lifetime, expectedSourceConnectionGeneration, out terminalThrough, expectedInputGeneration);
+    }
+
     internal bool TryRead(uint player, int actorId, int lifetime, Guid expectedSourceConnectionGeneration,
         out long terminalThrough, Guid expectedInputGeneration = default)
     {
@@ -91,6 +112,7 @@ internal sealed class MobaStateSyncInputTerminalLedger
         internal readonly HashSet<ulong> BeyondPrefix = new();
         internal ulong Through;
         internal bool Invalid;
+        internal bool AwaitingFirstInput => !Invalid && ActorId == 0 && InputGeneration != Guid.Empty;
     }
 }
 

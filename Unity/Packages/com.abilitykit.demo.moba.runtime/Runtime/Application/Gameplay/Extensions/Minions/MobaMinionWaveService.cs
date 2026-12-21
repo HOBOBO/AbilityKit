@@ -4,7 +4,6 @@ using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.Config;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Attributes;
@@ -42,6 +41,8 @@ namespace AbilityKit.Demo.Moba.Gameplay
         private const float DefaultSafeSpacing = 1.5f;
         private const long DefaultStallTimeoutMs = 1_000L;
         private const float ProgressTieEpsilon = 0.0001f;
+        private static readonly MobaBoundTriggerEvent<MobaMinionBaseDamageEvent> BaseDamageEvent =
+            new(MobaMinionEvents.BaseDamage);
 
         private readonly MobaGameplayService _gameplay;
         private readonly IMobaActorSpawnService _spawn;
@@ -593,14 +594,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
         private void PublishBaseDamage(in MobaMinionBaseDamageEvent payload)
         {
             if (_eventBus == null) return;
-            var eventId = TriggeringIdUtil.GetEventEid(MobaMinionEvents.BaseDamage);
-            _eventBus.Publish(new EventKey<MobaMinionBaseDamageEvent>(eventId), in payload);
-            var objectKey = new EventKey<object>(eventId);
-            if (_eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = payload;
-                _eventBus.Publish(objectKey, in boxed);
-            }
+            BaseDamageEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
         }
 
         private void SweepMissingActors()

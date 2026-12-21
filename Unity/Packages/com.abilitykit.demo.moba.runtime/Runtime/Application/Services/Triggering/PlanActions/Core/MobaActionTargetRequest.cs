@@ -14,43 +14,69 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
     public enum MobaActionTargetSourceCode
     {
+        [MobaPlanActionOption("上下文目标")]
         ContextTarget = SearchTargetProviderKind.ContextTarget,
+        [MobaPlanActionOption("自身")]
         Self = SearchTargetProviderKind.Caster,
+        [MobaPlanActionOption("指定实体")]
         ExplicitActor = SearchTargetProviderKind.ExplicitTarget,
+        [MobaPlanActionOption("全部实体")]
         AllActors = SearchTargetProviderKind.AllActors,
+        [MobaPlanActionOption("同队实体")]
         SameTeam = SearchTargetProviderKind.SameTeam,
+        [MobaPlanActionOption("敌方实体")]
         EnemyTeam = SearchTargetProviderKind.EnemyTeam,
+        [MobaPlanActionOption("主类型")]
         MainType = SearchTargetProviderKind.MainType,
+        [MobaPlanActionOption("单位子类型")]
         UnitSubType = SearchTargetProviderKind.UnitSubType,
+        [MobaPlanActionOption("自己的活体召唤物（参数：召唤模板 ID）")]
         OwnedLivingSummons = SearchTargetProviderKind.OwnedLivingSummons,
+        [MobaPlanActionOption("查询模板")]
         SearchQueryTemplate = 1000,
     }
 
     public enum MobaActionTargetFilterCode
     {
+        [MobaPlanActionOption("无")]
         None = 0,
+        [MobaPlanActionOption("要求有效 ID")]
         RequireValidId = SearchTargetRuleKind.RequireValidId,
+        [MobaPlanActionOption("要求位置信息")]
         RequireHasPosition = SearchTargetRuleKind.RequireHasPosition,
+        [MobaPlanActionOption("圆形范围")]
         CircleShape = SearchTargetRuleKind.CircleShape,
+        [MobaPlanActionOption("扇形范围")]
         SectorShape = SearchTargetRuleKind.SectorShape,
+        [MobaPlanActionOption("排除施法者")]
         ExcludeCaster = SearchTargetRuleKind.ExcludeCaster,
+        [MobaPlanActionOption("排除上下文目标")]
         ExcludeContextTarget = SearchTargetRuleKind.ExcludeExplicitTarget,
+        [MobaPlanActionOption("白名单")]
         Whitelist = SearchTargetRuleKind.Whitelist,
+        [MobaPlanActionOption("黑名单")]
         Blacklist = SearchTargetRuleKind.Blacklist,
     }
 
     public enum MobaActionTargetOrderCode
     {
+        [MobaPlanActionOption("无")]
         None = 0,
+        [MobaPlanActionOption("固定为零")]
         Zero = SearchTargetScorerKind.Zero,
+        [MobaPlanActionOption("随机")]
         Random = SearchTargetScorerKind.SeededHashRandom,
+        [MobaPlanActionOption("距施法者距离")]
         DistanceToCaster = SearchTargetScorerKind.DistanceToCaster,
+        [MobaPlanActionOption("距上下文目标距离")]
         DistanceToContextTarget = SearchTargetScorerKind.DistanceToExplicitTarget,
     }
 
     public enum MobaActionTargetSelectCode
     {
+        [MobaPlanActionOption("前 K 个")]
         TopK = SearchTargetSelectorKind.TopKByScore,
+        [MobaPlanActionOption("流式选择前 K 个")]
         StreamingTopK = SearchTargetSelectorKind.StreamingTopKByScore,
     }
 

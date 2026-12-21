@@ -237,7 +237,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             const int delayedMs = 350;
             dash.AtMs = delayedMs;
             passive.AtMs = delayedMs;
-            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, id => content.Find(MobaExplainPublishedContent.Triggers, id), visuals);
+            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, content, visuals);
             Assert.That(snapshot.Motions.Single().StartMs, Is.EqualTo(delayedMs));
             Assert.That(MobaSkillFlowCompositePreview.DistanceAt(snapshot, delayedMs - 1), Is.Zero);
             Assert.That(MobaSkillFlowCompositePreview.DistanceAt(snapshot, delayedMs + 100), Is.GreaterThan(0f));
@@ -270,9 +270,49 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         [Test]
         public void EffectPointLabel_DistinguishesHfsmRequestFromEffectAtTheSameTime()
         {
-            var request = JObject.Parse("{\"Name\":\"Windup\",\"actions\":[{\"type\":\"set_hfsm_parameter\"}]}");
-            Assert.That(MobaSkillFlowTimelineBinding.DescribeEffectPoint(11, 350, request), Is.EqualTo("350 ms · HFSM 请求 #11 · Windup"));
-            Assert.That(MobaSkillFlowTimelineBinding.DescribeEffectPoint(12, 350, null), Is.EqualTo("350 ms · 执行效果 #12"));
+            var content = HfsmContent(11);
+            Assert.That(MobaSkillFlowTimelineBinding.DescribeEffectPoint(11, 350, content), Is.EqualTo("350 ms · HFSM 请求 #11 · Windup"));
+            Assert.That(MobaSkillFlowTimelineBinding.DescribeEffectPoint(12, 350, content), Is.EqualTo("350 ms · 执行效果 #12"));
+        }
+
+        [Test]
+        public void TimelineReadModel_SeparatesCastRequestsAndInvalidEffectsFromRuleLinks()
+        {
+            var effect = new SkillTimelineEventDTO { AtMs = 200, EffectId = 11 };
+            var request = new SkillTimelineEventDTO { AtMs = 100, RequestCastAction = true, EffectId = 99 };
+            var hfsRequest = new SkillTimelineEventDTO { AtMs = 200, EffectId = 12 };
+            var empty = new SkillTimelineEventDTO { AtMs = 150 };
+            var invalid = new SkillTimelineEventDTO { AtMs = 160, EffectId = -1 };
+            var timeline = new SkillTimelinePhaseDTO
+            {
+                Events = new[] { effect, null, request, hfsRequest, empty, invalid },
+            };
+            var content = HfsmContent(12, 99);
+
+            var points = MobaSkillFlowTimelineBinding.ReadPoints(timeline).ToArray();
+            Assert.That(points, Is.EqualTo(new[] { request, empty, invalid, effect, hfsRequest }));
+            Assert.That(points.Select(MobaSkillFlowTimelineBinding.EffectTriggerId), Is.EqualTo(new[] { 0, 0, 0, 11, 12 }));
+            Assert.That(points.Select(point => MobaSkillFlowTimelineBinding.DescribePoint(point, content)).ToArray(), Is.EqualTo(new[]
+            {
+                "100 ms · HFSM 请求施法动作",
+                "150 ms · 执行效果 #0",
+                "160 ms · 执行效果 #-1",
+                "200 ms · 执行效果 #11",
+                "200 ms · HFSM 请求 #12 · Windup",
+            }));
+            Assert.That(MobaSkillFlowTimelineBinding.ReadHfsmRequests(timeline, content), Is.EqualTo(new[] { request, hfsRequest }));
+            Assert.That(MobaSkillFlowTimelineBinding.ReadHfsmRequests(null, content), Is.Empty);
+            Assert.That(request.EffectId, Is.EqualTo(99));
+        }
+
+        private static MobaExplainPublishedContent HfsmContent(params int[] ids)
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = JObject.FromObject(new { Triggers = ids.Select(id => new { TriggerId = id, Name = "Windup",
+                Actions = new[] { new { ActionId = TriggeringConstants.GetActionId(TriggeringConstants.Actions.SetHfsmParameter).Value } } }) });
+            content.Load(table => table == MobaExplainPublishedContent.Triggers ? aggregate.ToString() : "[]");
+            Assert.That(content.Issues, Is.Empty);
+            return content;
         }
 
         [Test]
@@ -348,7 +388,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             var source = $"{MobaSkillFlowTimelineBinding.Folder}/skill_{skillId}.json";
             var sourcePath = MobaExplainPublishedContent.Absolute(source);
             var timeline = MobaSkillFlowTimelineBinding.ReadExport(sourcePath, out var visuals, out var export);
-            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, id => content.Find(MobaExplainPublishedContent.Triggers, id), visuals);
+            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, content, visuals);
             Assert.That(snapshot.Presentation, Has.Length.EqualTo(1));
             Assert.That(snapshot.Presentation[0].Label, Is.EqualTo("特效 #90035003"));
             var model = MobaSkillFlowWorkbench.FindPreviewModel(content, skillId);
@@ -400,6 +440,30 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void Build_OrdersEqualTimeMarkersWithoutLookingUpCastRequestsOrEmptyEffects()
+        {
+            var timeline = new SkillTimelinePhaseDTO
+            {
+                DurationMs = 500,
+                Events = new[]
+                {
+                    new SkillTimelineEventDTO { AtMs = 200, EffectId = 31 },
+                    null,
+                    new SkillTimelineEventDTO { AtMs = 100, EffectId = 99, RequestCastAction = true },
+                    new SkillTimelineEventDTO { AtMs = 150 },
+                    new SkillTimelineEventDTO { AtMs = 200, EffectId = 32 },
+                },
+            };
+            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, null);
+
+            Assert.That(snapshot.CastActionRequestMs, Is.EqualTo(100));
+            Assert.That(snapshot.Markers.Select(marker => marker.TriggerId), Is.EqualTo(new[] { 0, 31, 32 }));
+            Assert.That(snapshot.Markers[0].Name, Does.Not.Contain("未加载计划"));
+            Assert.That(snapshot.Markers.Skip(1).All(marker => marker.Name.Contains("未加载计划")), Is.True);
+            Assert.That(MobaSkillFlowCompositePreview.Build(null, null).Markers, Is.Empty);
+        }
+
+        [Test]
         public void Build_ReadsNamedDashAndCreatesApproximatePreviewSegment()
         {
             var timeline = new SkillTimelinePhaseDTO
@@ -412,7 +476,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 'actions': [{ 'type': 'dash', 'duration_ms': 350, 'move_to_aim_position': true }]
             }");
 
-            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, id => id == 17 ? rule : null);
+            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, NamedMotionContent(rule));
 
             Assert.That(snapshot.Motions, Has.Length.EqualTo(1));
             Assert.That(snapshot.Motions[0].TriggerId, Is.EqualTo(17));
@@ -432,6 +496,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             };
             var rule = new JObject
             {
+                ["TriggerId"] = 18,
                 ["Actions"] = new JArray
                 {
                     new JObject
@@ -439,14 +504,14 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                         ["ActionId"] = (int)TriggeringConstants.DashId.Value,
                         ["Args"] = new JObject
                         {
-                            ["speed"] = new JObject { ["ConstValue"] = 10f },
-                            ["duration_ms"] = new JObject { ["ConstValue"] = 400f },
+                            ["speed"] = new JObject { ["Kind"] = "Const", ["ConstValue"] = 10f },
+                            ["duration"] = new JObject { ["Kind"] = "Const", ["ConstValue"] = 400f },
                         },
                     },
                 },
             };
 
-            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, id => id == 18 ? rule : null);
+            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, CompiledMotionContent(rule));
 
             Assert.That(snapshot.Motions, Has.Length.EqualTo(1));
             Assert.That(snapshot.Motions[0].EndMs, Is.EqualTo(500));
@@ -466,10 +531,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     new SkillTimelineEventDTO { AtMs = 700, EffectId = 18 },
                 },
             };
-            var first = JObject.Parse(@"{ 'actions': [{ 'type': 'dash', 'duration_ms': 200, 'distance': 2 }] }");
-            var second = JObject.Parse(@"{ 'actions': [{ 'type': 'blink', 'duration_ms': 1, 'distance': 3 }] }");
-            var snapshot = MobaSkillFlowCompositePreview.Build(timeline,
-                id => id == 17 ? first : id == 18 ? second : null);
+            var first = JObject.Parse(@"{ 'id': 17, 'actions': [{ 'type': 'dash', 'duration_ms': 200, 'speed': 10 }] }");
+            var second = JObject.Parse(@"{ 'id': 18, 'actions': [{ 'type': 'blink', 'dist': 3 }] }");
+            var snapshot = MobaSkillFlowCompositePreview.Build(timeline, NamedMotionContent(first, second));
 
             var sample = MobaSkillFlowCompositePreview.SampleAt(snapshot, 21);
 
@@ -479,6 +543,70 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(sample.ActiveMotions[0].Kind,
                 Is.EqualTo(MobaSkillFlowCompositePreview.MotionKind.Blink));
             Assert.That(sample.TriggeredMarkers, Has.Length.EqualTo(2));
+        }
+
+        [TestCase("Sequence", true)]
+        [TestCase("Succeed", false)]
+        [TestCase("Random", false)]
+        public void Build_UsesEffectiveTreeWithoutTreatingPossibleActionsAsImmediate(string kind, bool immediate)
+        {
+            var action = JObject.Parse(@"{ 'Args': { 'speed': { 'Kind':'Const', 'ConstValue':10 }, 'duration_ms': { 'Kind':'Const', 'ConstValue':200 } } }");
+            action["ActionId"] = TriggeringConstants.DashId.Value;
+            var rule = new JObject
+            {
+                ["TriggerId"] = 17,
+                ["Actions"] = new JArray(action.DeepClone()),
+                ["ExecutionRoot"] = new JObject { ["Kind"] = kind, ["Children"] = new JArray(
+                    new JObject { ["Kind"] = "Action", ["Action"] = action }) },
+            };
+            var snapshot = MobaSkillFlowCompositePreview.Build(MotionTimeline(), CompiledMotionContent(rule));
+            Assert.That(snapshot.Motions, Has.Length.EqualTo(immediate ? 1 : 0));
+            Assert.That(snapshot.Markers.Single().Name.Contains("需实演"), Is.EqualTo(!immediate));
+        }
+
+        [TestCase("Delayed", "{ 'Kind':'Const', 'ConstValue':10 }", false)]
+        [TestCase("Immediate", "{ 'Kind':'Const', 'ConstValue':10, 'Offset':2 }", false)]
+        [TestCase("Immediate", "{ 'Kind':'PayloadField', 'FieldId':1, 'ConstValue':10 }", false)]
+        [TestCase("Immediate", "{ 'Kind':'Const', 'ConstValue':10 }", true)]
+        public void Build_DoesNotGuessScheduledOrDynamicMotion(string schedule, string speed, bool immediate)
+        {
+            var action = new JObject
+            {
+                ["ActionId"] = TriggeringConstants.DashId.Value,
+                ["ScheduleMode"] = schedule,
+                ["ScheduleParam"] = 100,
+                ["Args"] = new JObject { ["speed"] = JObject.Parse(speed),
+                    ["duration_ms"] = new JObject { ["Kind"] = "Const", ["ConstValue"] = 200 } },
+            };
+            var snapshot = MobaSkillFlowCompositePreview.Build(MotionTimeline(), CompiledMotionContent(
+                new JObject { ["TriggerId"] = 17, ["Actions"] = new JArray(action) }));
+            Assert.That(snapshot.Motions, Has.Length.EqualTo(immediate ? 1 : 0));
+            Assert.That(snapshot.Markers.Single().Name.Contains("需实演"), Is.EqualTo(!immediate));
+        }
+
+        private static SkillTimelinePhaseDTO MotionTimeline() => new SkillTimelinePhaseDTO
+        {
+            DurationMs = 1000,
+            Events = new[] { new SkillTimelineEventDTO { AtMs = 100, EffectId = 17 } },
+        };
+
+        private static MobaExplainPublishedContent CompiledMotionContent(params JObject[] rules)
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = new JObject { ["Triggers"] = new JArray(rules) };
+            content.Load(table => table == MobaExplainPublishedContent.Triggers ? aggregate.ToString() : "[]");
+            Assert.That(content.Issues, Is.Empty);
+            return content;
+        }
+
+        private static MobaExplainPublishedContent NamedMotionContent(params JObject[] rules)
+        {
+            var content = new MobaExplainPublishedContent();
+            var sources = rules.ToDictionary(rule => $"ability/rules/{rule.Value<int>("id")}.json", rule => rule.ToString());
+            content.Load(table => table == MobaExplainPublishedContent.Triggers ? "{\"Triggers\":[]}" : "[]",
+                sources.Keys, path => sources[path]);
+            Assert.That(content.Issues, Is.Empty);
+            return content;
         }
     }
 }

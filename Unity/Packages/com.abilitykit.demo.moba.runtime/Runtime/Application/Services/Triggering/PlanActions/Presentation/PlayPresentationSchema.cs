@@ -1,50 +1,33 @@
-using System;
-using System.Collections.Generic;
-using AbilityKit.Demo.Moba.Config.Core;
-using AbilityKit.Ability.World.DI;
-using AbilityKit.Triggering.Registry;
-using AbilityKit.Triggering.Runtime;
-using AbilityKit.Triggering.Runtime.Plan;
-using AbilityKit.Demo.Moba.Systems;
-
-
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
-    public sealed class PlayPresentationSchema : MobaPlanActionSchemaBase<PlayPresentationArgs>
+    /// <summary>
+    /// 将生成的配置参数组装为既有表现请求，保留参数类型的公开构造方式。
+    /// </summary>
+    public sealed partial class PlayPresentationSchema
     {
-        private static readonly string[] TemplateIdAliases = { "template_id", "templateid", "id" };
-        private static readonly string[] TargetModeAliases = { "target_mode", "targetmode", "target" };
-        private static readonly string[] DurationMsAliases = { "duration_ms", "durationms" };
-        private static readonly string[] StopAliases = { "stop" };
-        private static readonly string[] XAliases = { "x" };
-        private static readonly string[] YAliases = { "y" };
-        private static readonly string[] ZAliases = { "z" };
-        private static readonly string[] ScaleAliases = { "scale" };
-        private static readonly string[] RadiusAliases = { "radius" };
-
-        public static readonly PlayPresentationSchema Instance = new PlayPresentationSchema();
-
-        protected override string ActionName => TriggeringConstants.Actions.PlayPresentation;
-
-        public override PlayPresentationArgs ParseArgs(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
+        private static PlayPresentationArgs CreateArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "template_id", "templateid", "id",
+                RequirePresenceOnly = true, DisplayName = "templateId")] int templateId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "target_mode", "targetmode", "target")] int targetMode,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "duration_ms", "durationms")] int durationMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BoolNonZero, 0, false, "stop")] bool stop,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "x")] float positionX,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "y")] float positionY,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "z")] float positionZ,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1, false, "scale")] float scale,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "radius")] float radius)
         {
-            return new PlayPresentationArgs(ReadInt(namedArgs, ctx, 0, TemplateIdAliases))
+            return new PlayPresentationArgs(templateId)
             {
-                TargetMode = ReadInt(namedArgs, ctx, 0, TargetModeAliases),
-                RequestKey = null,
-                DurationMs = ReadInt(namedArgs, ctx, 0, DurationMsAliases),
-                Stop = ReadBoolNonZero(namedArgs, ctx, false, StopAliases),
-                X = ReadFloat(namedArgs, ctx, 0f, XAliases),
-                Y = ReadFloat(namedArgs, ctx, 0f, YAliases),
-                Z = ReadFloat(namedArgs, ctx, 0f, ZAliases),
-                Scale = ReadFloat(namedArgs, ctx, 1f, ScaleAliases),
-                Radius = ReadFloat(namedArgs, ctx, 0f, RadiusAliases)
+                TargetMode = targetMode,
+                DurationMs = durationMs,
+                Stop = stop,
+                X = positionX,
+                Y = positionY,
+                Z = positionZ,
+                Scale = scale,
+                Radius = radius,
             };
-        }
-
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-        {
-            return RequireAny(args, "templateId", out error, TemplateIdAliases);
         }
     }
 }

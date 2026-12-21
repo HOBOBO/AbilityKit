@@ -1349,140 +1349,19 @@ namespace AbilityKit.Ability.Editor.Utilities
                 ActionId = RuntimeStableStringId.Get("action:" + node.Type),
                 Args = new Dictionary<string, TriggerAuthoringRuntimeValueRefDto>(StringComparer.Ordinal)
             };
-            var arguments = new List<TriggerArgumentData>(node.Arguments ?? new List<TriggerArgumentData>());
-            arguments.Sort((left, right) => string.Compare(left?.Name, right?.Name, StringComparison.Ordinal));
-            for (var i = 0; i < arguments.Count; i++)
+            foreach (var argument in TriggerAuthoringArgumentPathResolver.EnumerateRuntimeActionArguments(node.Arguments, path, diagnostics))
             {
-                var argument = arguments[i];
-                if (argument == null || string.IsNullOrWhiteSpace(argument.Name)) continue;
-                var argumentPath = path + ".arguments." + argument.Name;
-                var writeTarget = IsWriteParameter(descriptor, argument.Name);
-                if (argument.Value != null && argument.Value.Source == TriggerValueSource.Constant &&
-                    argument.Value.Type == TriggerValueType.IntegerList)
-                {
-                    var values = argument.Value.IntegerListValue;
-                    if (values == null || values.Count == 0)
-                    {
-                        AddError(diagnostics, "TRG2031", argumentPath, "导出 Runtime Plan 时，IntegerList 常量必须至少包含一个值。");
-                        continue;
-                    }
-                    for (var valueIndex = 0; valueIndex < values.Count; valueIndex++)
-                        AddRuntimeActionArgument(
-                            diagnostics,
-                            action.Args,
-                            valueIndex == 0 ? argument.Name : argument.Name + valueIndex.ToString(CultureInfo.InvariantCulture),
-                            Const(values[valueIndex]),
-                            argumentPath);
-                    continue;
-                }
-
-                if (argument.Value != null && argument.Value.Type == TriggerValueType.Object)
-                {
-                    CompileObjectActionArgument(
-                        compileContext,
-                        argument.Name,
-                        argument.Value,
-                        argumentPath,
-                        context,
-                        strings,
-                        diagnostics,
-                        action.Args);
-                    continue;
-                }
-
-                var typedActionValue = string.Equals(node.Type, "set_var", StringComparison.Ordinal) &&
+                var writeTarget = !argument.Nested && IsWriteParameter(descriptor, argument.Name);
+                var typedActionValue = !argument.Nested && string.Equals(node.Type, "set_var", StringComparison.Ordinal) &&
                                        string.Equals(argument.Name, "value", StringComparison.Ordinal);
-                var valueRef = CompileValue(
-                    compileContext,
-                    argument.Value,
-                    argumentPath,
-                    context,
-                    strings,
-                    diagnostics,
-                    true,
-                    writeTarget,
-                    typedActionValue);
+                var valueRef = argument.ListItem.HasValue ? Const(argument.ListItem.Value) : CompileValue(
+                    compileContext, argument.Value, argument.Path, context, strings, diagnostics, true, writeTarget, typedActionValue);
                 if (valueRef != null)
-                    AddRuntimeActionArgument(diagnostics, action.Args, argument.Name, valueRef, argumentPath);
+                    AddRuntimeActionArgument(diagnostics, action.Args, argument.Name, valueRef, argument.Path);
             }
+            descriptor.ValidateRuntimeArgumentPresence(diagnostics, path, action.Args.Keys);
             action.Arity = Math.Min(2, action.Args.Count);
             return action;
-        }
-
-        private static void CompileObjectActionArgument(
-            RuntimeTriggerCompileContext compileContext,
-            string rootName,
-            TriggerValueRefData value,
-            string path,
-            TriggerAuthoringValidationContext context,
-            SortedDictionary<int, string> strings,
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
-            IDictionary<string, TriggerAuthoringRuntimeValueRefDto> output)
-        {
-            if (value == null)
-            {
-                AddError(diagnostics, "TRG2050", path, "导出 Runtime Plan 时必须设置值。");
-                return;
-            }
-            if (value.Source != TriggerValueSource.Constant)
-            {
-                AddError(diagnostics, "TRG2080", path + ".source",
-                    "仅当 Object 值为常量字段容器时，Runtime Plan 导出才能展开对象参数。");
-                return;
-            }
-
-            var fields = new List<TriggerArgumentData>(value.Fields ?? new List<TriggerArgumentData>());
-            fields.Sort((left, right) => string.Compare(left?.Name, right?.Name, StringComparison.Ordinal));
-            for (var i = 0; i < fields.Count; i++)
-            {
-                var field = fields[i];
-                if (field == null || string.IsNullOrWhiteSpace(field.Name)) continue;
-                var fieldPath = path + ".fields." + field.Name;
-                var runtimeName = TriggerAuthoringArgumentPathResolver.ComposeRuntimeArgumentName(rootName, field.Name);
-                if (field.Value != null && field.Value.Source == TriggerValueSource.Constant &&
-                    field.Value.Type == TriggerValueType.IntegerList)
-                {
-                    var values = field.Value.IntegerListValue;
-                    if (values == null || values.Count == 0)
-                    {
-                        AddError(diagnostics, "TRG2031", fieldPath, "导出 Runtime Plan 时，IntegerList 常量必须至少包含一个值。");
-                        continue;
-                    }
-                    for (var valueIndex = 0; valueIndex < values.Count; valueIndex++)
-                        AddRuntimeActionArgument(
-                            diagnostics,
-                            output,
-                            valueIndex == 0 ? runtimeName : runtimeName + valueIndex.ToString(CultureInfo.InvariantCulture),
-                            Const(values[valueIndex]),
-                            fieldPath);
-                    continue;
-                }
-
-                if (field.Value != null && field.Value.Type == TriggerValueType.Object)
-                {
-                    CompileObjectActionArgument(
-                        compileContext,
-                        runtimeName,
-                        field.Value,
-                        fieldPath,
-                        context,
-                        strings,
-                        diagnostics,
-                        output);
-                    continue;
-                }
-
-                var valueRef = CompileValue(
-                    compileContext,
-                    field.Value,
-                    fieldPath,
-                    context,
-                    strings,
-                    diagnostics,
-                    true);
-                if (valueRef != null)
-                    AddRuntimeActionArgument(diagnostics, output, runtimeName, valueRef, fieldPath);
-            }
         }
 
         private static void AddRuntimeActionArgument(

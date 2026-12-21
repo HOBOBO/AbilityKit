@@ -132,10 +132,17 @@ namespace AbilityKit.Network.Battle
         /// 协议无关的原始请求通道：重连恢复流程（如帧同步 CatchUp）用它发送类型化封装之外的
         /// 请求并取回响应负载；推送类回复仍走 <see cref="RawServerPushReceived"/>。
         /// </summary>
-        public async System.Threading.Tasks.Task<byte[]> SendBattleRecoveryRequestAsync(
+        public System.Threading.Tasks.Task<byte[]> SendBattleRecoveryRequestAsync(
             uint opCode,
             byte[] payload,
-            TimeSpan timeout)
+            TimeSpan timeout) => SendBattleRecoveryRequestAsync(opCode, payload, timeout, null);
+
+        /// <summary>
+        /// 在请求匹配并解包后同步观察本地单调时间戳。未提供此能力的请求客户端不回调；
+        /// 观察者不能阻塞派发，观察异常不改变原请求的完成结果。
+        /// </summary>
+        public async System.Threading.Tasks.Task<byte[]> SendBattleRecoveryRequestAsync(
+            uint opCode, byte[] payload, TimeSpan timeout, Action<long> onResponseReady)
         {
             ThrowIfDisposed();
             if (opCode == 0)
@@ -143,10 +150,14 @@ namespace AbilityKit.Network.Battle
                 throw new ArgumentException("An opcode is required.", nameof(opCode));
             }
 
-            var response = await _sdkClient.SendRawRequestAsync(
-                opCode,
-                payload ?? Array.Empty<byte>(),
-                timeout).ConfigureAwait(false);
+            var body = payload ?? Array.Empty<byte>();
+            var response = await (onResponseReady == null
+                ? _sdkClient.SendRawRequestAsync(opCode, body, timeout)
+                : _sdkClient.SendRawRequestAsync(opCode, new ArraySegment<byte>(body), timeout, default, timestamp =>
+                {
+                    try { onResponseReady(timestamp); }
+                    catch (Exception exception) { Log.Exception(exception, "[NetworkTransport] 恢复请求计时失败。"); }
+                })).ConfigureAwait(false);
             return response.Count == 0 ? Array.Empty<byte>() : response.ToArray();
         }
 
@@ -574,6 +585,74 @@ namespace AbilityKit.Network.Battle
                 .Build();
         }
 
+        /// <summary>
+        /// 将本地预测绑定校验与原传输编号串行化，避免重连在两者之间切换生产者。
+        /// </summary>
+        public object PrepareScopedStateSyncInput(Guid expectedGeneration, object request)
+        {
+            lock (_authenticationGate)
+            {
+                if (expectedGeneration == Guid.Empty || expectedGeneration != _options.StateSyncInputGeneration)
+                    throw new InvalidOperationException("状态同步输入绑定已退役。");
+                return _options.PrepareSubmitInput(request);
+            }
+        }
+
+        /// <summary>
+        /// 已确定旧代存在未入队的永久缺号时，在当前连接重新订阅。只有新订阅应答通过才重新开放传输；
+        /// 返回值只标识输入生产者，不代表新代完整快照已提交。
+        /// </summary>
+        public async Task<Guid> RecoverScopedStateSyncInputAsync(Guid expectedGeneration, TimeSpan timeout)
+        {
+            int generation;
+            Guid producer;
+            TaskCompletionSource<bool> completion;
+            lock (_authenticationGate)
+            {
+                ThrowIfDisposed();
+                if (!_authenticationStarted || !IsAuthenticated || expectedGeneration == Guid.Empty ||
+                    expectedGeneration != _options.StateSyncInputGeneration || timeout <= TimeSpan.Zero ||
+                    _options.OpPostAuthentication == 0 || _options.SerializePostAuthenticationWithReliableEventCursor == null ||
+                    _options.ValidatePostAuthenticationResponse == null)
+                    throw new InvalidOperationException("当前连接不能恢复指定的状态同步输入代际。");
+                BeginAuthenticationGenerationLocked();
+                _authenticationStarted = true;
+                generation = _authenticationGeneration;
+                completion = _authenticationCompletion;
+                _options.BeginStateSyncConnection();
+                producer = _options.StateSyncInputGeneration;
+            }
+            try
+            {
+                var payload = SerializeSubscription();
+                if (!IsCurrentAuthenticationGeneration(generation, completion)) throw new OperationCanceledException();
+                var response = await _sdkClient.SendRawRequestAsync(_options.OpPostAuthentication, payload, timeout)
+                    .ConfigureAwait(false);
+                if (!IsCurrentAuthenticationGeneration(generation, completion)) throw new OperationCanceledException();
+                _options.ValidatePostAuthenticationResponse(response);
+                if (!TryCompleteAuthentication(generation, completion)) throw new OperationCanceledException();
+                return producer;
+            }
+            catch (Exception failure)
+            {
+                TryFailAuthentication(generation, completion, failure);
+                throw;
+            }
+        }
+
+        private ArraySegment<byte> SerializeSubscription()
+        {
+            if (_options.SerializePostAuthenticationWithReliableEventCursor != null)
+            {
+                var epoch = _options.GetReliableEventEpoch?.Invoke() ?? string.Empty;
+                var lastAck = Math.Max(0L, _options.GetReliableEventLastAcknowledgedSequence?.Invoke() ?? 0L);
+                return _options.SerializePostAuthenticationWithReliableEventCursor(epoch, lastAck);
+            }
+            if (_options.SerializePostAuthentication == null)
+                throw new InvalidOperationException("SerializePostAuthentication is not configured.");
+            return _options.SerializePostAuthentication();
+        }
+
         private void OnConnected()
         {
             int generation;
@@ -585,6 +664,7 @@ namespace AbilityKit.Network.Battle
                     BeginAuthenticationGenerationLocked();
                 }
 
+                _options.BeginStateSyncConnection();
                 _connectionAttemptPending = false;
                 _authenticationStarted = true;
                 generation = _authenticationGeneration;
@@ -614,27 +694,22 @@ namespace AbilityKit.Network.Battle
                 }
 
                 if (!IsCurrentAuthenticationGeneration(generation, completion)) return;
+                if (_options.OpNegotiateProtocol != 0)
+                {
+                    if (_options.SerializeProtocolAdvertisement == null || _options.ValidateProtocolAdvertisement == null)
+                        throw new InvalidOperationException("Protocol negotiation requires a serializer and validator.");
+
+                    var advertisement = _options.SerializeProtocolAdvertisement();
+                    var remote = await _sdkClient.SendRawRequestAsync(_options.OpNegotiateProtocol, advertisement);
+                    if (!IsCurrentAuthenticationGeneration(generation, completion)) return;
+                    _options.ValidateProtocolAdvertisement(remote);
+                    if (!IsCurrentAuthenticationGeneration(generation, completion)) return;
+                }
+
                 if (_options.OpPostAuthentication != 0)
                 {
-                    ArraySegment<byte> subscribePayload;
-                    if (_options.SerializePostAuthenticationWithReliableEventCursor != null)
-                    {
-                        var epoch = _options.GetReliableEventEpoch?.Invoke() ?? string.Empty;
-                        var lastAck = Math.Max(
-                            0L,
-                            _options.GetReliableEventLastAcknowledgedSequence?.Invoke() ?? 0L);
-                        subscribePayload = _options.SerializePostAuthenticationWithReliableEventCursor.Invoke(
-                            epoch,
-                            lastAck);
-                    }
-                    else
-                    {
-                        if (_options.SerializePostAuthentication == null)
-                            throw new InvalidOperationException("SerializePostAuthentication is not configured.");
-
-                        subscribePayload = _options.SerializePostAuthentication.Invoke();
-                    }
-
+                    var subscribePayload = SerializeSubscription();
+                    if (!IsCurrentAuthenticationGeneration(generation, completion)) return;
                     var response = await _sdkClient.SendRawRequestAsync(_options.OpPostAuthentication, subscribePayload);
                     if (!IsCurrentAuthenticationGeneration(generation, completion)) return;
                     _options.ValidatePostAuthenticationResponse?.Invoke(response);

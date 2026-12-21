@@ -43,6 +43,48 @@ public sealed class RoomGatewayStateSyncInputPresetTests
     }
 
     [Fact]
+    public void ScopedInput_ReconnectRotatesSubscriptionAndSequence_WhileResubscribeKeepsBoth()
+    {
+        var initial = Guid.NewGuid();
+        var options = new NetworkBattleConfig()
+            .WithGateway("mem", 1)
+            .WithTransportFactory(() => AbilityKit.Network.Transport.InMemory.InMemoryTransport.CreateConnectedPair().Item1)
+            .WithSession("token", "battle-1", "room-1")
+            .UseRoomGatewayProtocol("battle-1", "room-1")
+            .UseFixedBaselineStateSyncSubscription()
+            .UseRoomGatewayStateSyncInput("battle-1", player => uint.Parse(player.Value), world => ulong.Parse(world.Value))
+            .UseScopedStateSyncInput(987654321, 42, initial, receivesMovementProof: true)
+            .WithSnapshotDeserializer(_ => new object())
+            .Build();
+        WireSubscribeScopedStateSyncReq Subscribe() => WireRoomGatewayBinary.Deserialize<WireSubscribeScopedStateSyncReq>(
+            options.SerializePostAuthenticationWithReliableEventCursor("events", 19));
+        options.OpRenewSession = 0;
+        options.OpPostAuthentication = 0;
+        using var transport = new NetworkTransport(options);
+        transport.Connect();
+        Assert.True(transport.IsAuthenticated);
+        Assert.Equal(initial, Subscribe().InputGeneration);
+        var old = Assert.IsType<SequencedInput>(transport.PrepareScopedStateSyncInput(initial, SampleInput()));
+        Assert.Equal(1ul, old.CommandSequence);
+        Assert.Equal(initial, Subscribe().InputGeneration);
+        Assert.Equal(2ul, Assert.IsType<SequencedInput>(options.PrepareSubmitInput(SampleInput())).CommandSequence);
+        transport.Disconnect();
+        transport.Connect();
+        Assert.True(transport.IsAuthenticated);
+        var fresh = Subscribe();
+        Assert.NotEqual(Guid.Empty, fresh.InputGeneration);
+        Assert.NotEqual(initial, fresh.InputGeneration);
+        Assert.Equal("events", fresh.Subscription.EventEpoch);
+        Assert.Equal(19L, fresh.Subscription.LastEventAck);
+        Assert.Throws<InvalidOperationException>(() => transport.PrepareScopedStateSyncInput(initial, SampleInput()));
+        Assert.Throws<InvalidOperationException>(() => options.SerializeSubmitInput(old));
+        var prepared = transport.PrepareScopedStateSyncInput(fresh.InputGeneration, SampleInput());
+        var wire = WireRoomGatewayBinary.Deserialize<WireSubmitScopedStateSyncInputReq>(options.SerializeSubmitInput(prepared));
+        Assert.Equal(fresh.InputGeneration, wire.InputGeneration);
+        Assert.Equal(1ul, wire.Input.CommandSequence);
+    }
+
+    [Fact]
     public void Serialize_ProducesWireSubmitBattleInputReq_WithAllFieldsMapped()
     {
         var options = BuildOptions();

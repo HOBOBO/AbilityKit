@@ -1,10 +1,15 @@
 using AbilityKit.Demo.Moba.Services.Motion;
+using AbilityKit.Demo.Moba.Systems;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
     /// <summary>
     /// dash Action 的强类型参数。
     /// </summary>
+    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Dash, FactoryMethod = "CreateArgs", AdditionalValidation = true,
+        AuthoringDisplayName = "冲刺", AuthoringCategory = "Action/Motion", AuthoringDisplayAfter = DashSchema.HitTriggerPlanIdName,
+        AuthoringDisplayFields = new[] { DashSchema.CollisionSelectionName, DashSchema.StopOnCollisionName,
+            DashSchema.MotionGroupIdName, DashSchema.MoveToAimPositionName, DashSchema.PassThroughWallsName })]
     public readonly struct DashArgs
     {
         /// <summary>

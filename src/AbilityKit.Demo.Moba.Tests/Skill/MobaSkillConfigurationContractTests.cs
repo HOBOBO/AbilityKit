@@ -7,6 +7,10 @@ using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Console.Bootstrap;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Gameplay.Triggering;
+using AbilityKit.Demo.Moba.Services.Projectile;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
+using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Combat.Projectile;
@@ -14,6 +18,7 @@ using AbilityKit.Ability.World.DI;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
+using AbilityKit.Triggering.Payload;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Skill;
@@ -203,6 +208,74 @@ public sealed class MobaSkillConfigurationContractTests
     }
 
     [Fact]
+    public void Nested_flow_checks_configured_window_callbacks_and_keeps_timeline_diagnostic_order()
+    {
+        const int triggerId = 9904004;
+        var configs = CreateConfigDatabase(cost: 0, phases: new[]
+        {
+            new SkillPhaseDTO
+            {
+                Type = (int)SkillPhaseType.Sequence,
+                Children = new[]
+                {
+                    new SkillPhaseDTO
+                    {
+                        Type = (int)SkillPhaseType.Repeat,
+                        Repeat = new SkillRepeatPhaseDTO
+                        {
+                            RepeatCount = 2,
+                            Phase = new SkillPhaseDTO
+                            {
+                                Type = (int)SkillPhaseType.Window,
+                                Window = new SkillWindowPhaseDTO
+                                {
+                                    Kind = (int)SkillWindowKind.Timed,
+                                    WindowId = "timed",
+                                    DurationMs = 100,
+                                    TickTriggerIds = new[] { triggerId },
+                                },
+                            },
+                        },
+                    },
+                    new SkillPhaseDTO
+                    {
+                        Type = (int)SkillPhaseType.Timeline,
+                        Timeline = new SkillTimelinePhaseDTO
+                        {
+                            DurationMs = 100,
+                            Events = new[]
+                            {
+                                new SkillTimelineEventDTO { RequestCastAction = true, EffectId = triggerId },
+                                null,
+                                new SkillTimelineEventDTO { AtMs = -1, EffectId = 0 },
+                                new SkillTimelineEventDTO { AtMs = 25, EffectId = triggerId },
+                            },
+                        },
+                    },
+                    new SkillPhaseDTO
+                    {
+                        Type = (int)SkillPhaseType.Delay,
+                        Delay = new SkillDelayPhaseDTO(),
+                        RulePlan = new SkillRulePlanPhaseDTO { TriggerIds = new[] { triggerId } },
+                        Children = new[] { CreateRulePlanPhase("inactive", triggerId) },
+                    },
+                },
+            },
+        });
+        var report = Validate(configs, CreateTriggerDatabase(triggerId, TriggerPlanScope.OwnerBound));
+        const string prefix = "skill.9901001.castFlow.9903001.phases[0].children";
+        Assert.Equal(new[]
+        {
+            "[0].repeat.phase.window.tickTriggerIds[0]",
+            "[1].timeline.events[0]",
+            "[1].timeline.events[2].atMs",
+            "[1].timeline.events[2].effectId",
+            "[1].timeline.events[3].effectId",
+        }, report.Entries.Where(entry => entry.Path.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(entry => entry.Path.Substring(prefix.Length)));
+    }
+
+    [Fact]
     public void Area_direct_trigger_owner_bound_scope_blocks_startup()
     {
         const int triggerId = 9904005;
@@ -226,6 +299,45 @@ public sealed class MobaSkillConfigurationContractTests
             entry.Code == "moba.skill.contract.invalid_trigger_scope");
         Assert.True(error.BlocksStartup);
         Assert.Equal("aoe.9905001.onEnterTriggerIds[0]", error.Path);
+    }
+
+    [Fact]
+    public void Flat_trigger_references_preserve_scope_duplicates_and_scalar_paths()
+    {
+        const int global = 9904011;
+        const int owner = 9904012;
+        var configs = new MobaConfigDatabase();
+        var result = configs.ReloadFromDtoArrays(new Dictionary<Type, Array>
+        {
+            [typeof(PassiveSkillDTO)] = new[] { new PassiveSkillDTO { Id = 1, TriggerIds = new[] { global } } },
+            [typeof(BuffDTO)] = new[] { new BuffDTO { Id = 2, TriggerIds = new[] { global }, OnAddEffects = new[] { owner }, OnRemoveEffects = new[] { owner }, OnIntervalEffects = new[] { owner } } },
+            [typeof(ContinuousProcessDTO)] = new[] { new ContinuousProcessDTO { Id = 3, TriggerIds = new[] { global }, IntervalTriggerIds = new[] { owner } } },
+            [typeof(GameplayDTO)] = new[] { new GameplayDTO { Id = 4, TriggerIds = new[] { owner } } },
+            [typeof(ProjectileDTO)] = new[]
+            {
+                new ProjectileDTO { Id = 5, OnHitEffectId = owner, OnSpawnTriggerIds = new[] { owner }, OnHitTriggerIds = new[] { owner, owner }, OnTickTriggerIds = new[] { owner }, OnArrivalTriggerIds = new[] { owner }, OnExitTriggerIds = new[] { owner } },
+                new ProjectileDTO { Id = 6, OnHitEffectId = -1 },
+            },
+            [typeof(AoeDTO)] = new[] { new AoeDTO { Id = 7, OnDelayTriggerIds = new[] { owner }, OnEnterTriggerIds = new[] { owner }, OnExitTriggerIds = new[] { owner }, OnCrossTriggerIds = new[] { owner }, OnIntervalTriggerIds = new[] { owner } } },
+        }, strict: false);
+        Assert.True(result.Succeeded, result.Error);
+        var plans = CreateTriggerDatabase(global, TriggerPlanScope.Global);
+        var plan = new TriggerPlan<object>(0, 0, owner);
+        plans.AddRecord(new TriggerPlanJsonDatabase.Record(owner, string.Empty, 0, TriggerPlanScope.OwnerBound, in plan));
+        var report = Validate(configs, plans);
+        var errors = report.Entries.Where(entry => entry.Code == "moba.skill.contract.invalid_trigger_scope").Select(entry => entry.Path).ToArray();
+        Assert.Equal(new[]
+        {
+            "passiveSkill.1.triggerIds[0]", "buff.2.onAddEffects[0]", "buff.2.onRemoveEffects[0]", "buff.2.onIntervalEffects[0]", "buff.2.triggerIds[0]",
+            "continuousProcess.3.intervalTriggerIds[0]", "continuousProcess.3.triggerIds[0]",
+            "projectile.5.onHitEffectId", "projectile.5.onSpawnTriggerIds[0]", "projectile.5.onHitTriggerIds[0]", "projectile.5.onHitTriggerIds[1]",
+            "projectile.5.onTickTriggerIds[0]", "projectile.5.onArrivalTriggerIds[0]", "projectile.5.onExitTriggerIds[0]",
+            "aoe.7.onDelayTriggerIds[0]", "aoe.7.onEnterTriggerIds[0]", "aoe.7.onExitTriggerIds[0]", "aoe.7.onCrossTriggerIds[0]", "aoe.7.onIntervalTriggerIds[0]",
+            "gameplay.4.triggerIds[0]",
+        }, errors);
+        Assert.Equal("projectile.5.onHitTriggerIds[1]", Assert.Single(report.Entries, entry => entry.Code == "moba.skill.contract.duplicate_trigger_reference").Path);
+        Assert.DoesNotContain(report.Entries, entry => entry.Path == "projectile.6.onHitEffectId");
+        Assert.Equal(19, MobaTableTriggerReferenceCatalog.Tables.Sum(table => table.Fields.Count));
     }
 
     [Fact]
@@ -403,6 +515,137 @@ public sealed class MobaSkillConfigurationContractTests
         Assert.True(accessor.TryGet(in pipelineContext, cooldownField, out int cooldownMs));
         Assert.Equal(35, cost);
         Assert.Equal(2400, cooldownMs);
+    }
+
+    [Fact]
+    public void Generated_dynamic_field_catalog_uses_current_config_not_process_registration()
+    {
+        var first = CreateConfigDatabase(0, Array.Empty<SkillPhaseDTO>(), paramNames: new[] { "review_catalog_first" }, paramsValues: new[] { 3f });
+        var second = CreateConfigDatabase(0, Array.Empty<SkillPhaseDTO>(), paramNames: new[] { "review_catalog_second" }, paramsValues: new[] { 4f });
+        var unknownSupport = new MobaPayloadReadSupport(null);
+        var firstSupport = new MobaPayloadReadSupport(first);
+        var secondSupport = new MobaPayloadReadSupport(second);
+        foreach (var payload in new[] { typeof(SkillPipelineContext), typeof(SkillCastContext), typeof(ProjectileHitArgs) })
+        {
+            Assert.True(MobaGeneratedPayloadAccessorManifest.TryGetDynamicFields(payload, out var catalog));
+            var firstId = SkillRulePayloadFields.FieldId(catalog.Prefix + "review_catalog_first");
+            var secondId = SkillRulePayloadFields.FieldId(catalog.Prefix + "review_catalog_second");
+            var firstFields = catalog.CollectFieldIds(first);
+            var secondFields = catalog.CollectFieldIds(second);
+            var descriptor = Assert.Single(catalog.EnumerateFields(second));
+            Assert.Equal(catalog.Prefix + "review_catalog_second", descriptor.Path);
+            Assert.Equal(secondId, descriptor.Id);
+            Assert.Equal(payload != typeof(ProjectileHitArgs), descriptor.SupportsInt);
+            Assert.Null(descriptor.FieldIdLabel);
+            Assert.Contains(firstId, firstFields);
+            Assert.DoesNotContain(firstId, secondFields);
+            Assert.Contains(secondId, secondFields);
+            Assert.False(unknownSupport.TryGetSupport(payload, firstId, MobaPayloadFieldReadKind.Double, out _));
+            Assert.True(firstSupport.TryGetSupport(payload, firstId, MobaPayloadFieldReadKind.Double, out var supported) && supported);
+            Assert.True(secondSupport.TryGetSupport(payload, firstId, MobaPayloadFieldReadKind.Double, out supported) && !supported);
+            Assert.True(secondSupport.TryGetSupport(payload, secondId, MobaPayloadFieldReadKind.Double, out supported) && supported);
+            Assert.True(secondSupport.TryGetSupport(payload, secondId, MobaPayloadFieldReadKind.Int, out supported));
+            Assert.Equal(payload != typeof(ProjectileHitArgs), supported);
+        }
+        Assert.False(MobaProjectileHitPayloadAccessor.SupportsField(MobaBattlePayloadFields.FieldId("skill_level_review_catalog_first")));
+    }
+
+    [Fact]
+    public void Projectile_dynamic_support_is_world_local_and_reloadable_without_changing_snapshot_reads()
+    {
+        var first = CreateConfigDatabase(0, Array.Empty<SkillPhaseDTO>(), paramNames: new[] { "first" }, paramsValues: new[] { 3f });
+        var second = CreateConfigDatabase(0, Array.Empty<SkillPhaseDTO>(), paramNames: new[] { "second" }, paramsValues: new[] { 4f });
+        var firstRegistry = new PayloadAccessorRegistry();
+        var secondRegistry = new PayloadAccessorRegistry();
+        MobaGeneratedPayloadAccessorManifest.Register(firstRegistry, () => first);
+        MobaGeneratedPayloadAccessorManifest.Register(secondRegistry, () => second);
+        var firstId = MobaBattlePayloadFields.FieldId("skill_level_first");
+        var secondId = MobaBattlePayloadFields.FieldId("skill_level_second");
+        Assert.True(firstRegistry.TryIsFieldSupported(typeof(ProjectileHitArgs), firstId, out var supported) && supported);
+        Assert.True(secondRegistry.TryIsFieldSupported(typeof(ProjectileHitArgs), firstId, out supported) && !supported);
+        Assert.True(secondRegistry.TryIsFieldSupported(typeof(ProjectileHitArgs), secondId, out supported) && supported);
+        Assert.True(firstRegistry.TryIsIntFieldSupported(typeof(ProjectileHitArgs), firstId, out supported) && !supported);
+        var payload = new ProjectileHitArgs();
+        payload.SetSkillParameter(firstId, 3.5d);
+        Assert.True(firstRegistry.TryGetDouble(in payload, firstId, out var value));
+        Assert.Equal(3.5d, value);
+        var result = first.ReloadFromDtoArrays(new Dictionary<Type, Array>
+        {
+            [typeof(SkillDTO)] = new[] { new SkillDTO { Id = SkillId, LevelTableId = LevelTableId } },
+            [typeof(SkillLevelTableDTO)] = new[] { new SkillLevelTableDTO { Id = LevelTableId, ParamNames = new[] { "second" }, Levels = new[] { new SkillLevelDTO { Params = new[] { 4f } } } } }
+        }, strict: false);
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(firstRegistry.TryIsFieldSupported(typeof(ProjectileHitArgs), firstId, out supported) && !supported);
+        Assert.True(firstRegistry.TryIsFieldSupported(typeof(ProjectileHitArgs), secondId, out supported) && supported);
+        Assert.True(firstRegistry.TryGetDouble(in payload, firstId, out value));
+        Assert.Equal(3.5d, value);
+        Assert.False(firstRegistry.TryGetInt(in payload, firstId, out _));
+        Assert.False(secondRegistry.TryGetDouble(in payload, secondId, out _));
+        var noConfig = new PayloadAccessorRegistry();
+        MobaGeneratedPayloadAccessorManifest.Register(noConfig);
+        Assert.False(noConfig.TryIsFieldSupported(typeof(ProjectileHitArgs), firstId, out _));
+        Assert.False(new MobaPayloadReadSupport(null, noConfig).IsUnsupported(typeof(ProjectileHitArgs), firstId));
+        Assert.True(new MobaPayloadReadSupport(first).IsUnsupported(typeof(ProjectileHitArgs), firstId));
+        Assert.False(new MobaPayloadReadSupport(first).IsUnsupported(typeof(ProjectileHitArgs), secondId));
+    }
+
+    [Fact]
+    public void Generated_skill_payloads_share_config_parameter_contract_across_typed_and_wrapped_reads()
+    {
+        var configs = CreateConfigDatabase(0, Array.Empty<SkillPhaseDTO>(), paramNames: new[] { "sample" }, paramsValues: new[] { 3.5f });
+        var services = new TestWorldResolver(configs);
+        var pipelineAccessor = new SkillPipelineContextPayloadAccessor(services);
+        var castAccessor = new SkillCastContextPayloadAccessor(services);
+        var registry = new PayloadAccessorRegistry();
+        pipelineAccessor.Register(registry);
+        castAccessor.Register(registry);
+        var objectAccessor = new MobaObjectPayloadAccessor(registry);
+        objectAccessor.Register();
+        var fieldId = SkillRulePayloadFields.FieldId("skill.param.sample");
+        var unknownId = SkillRulePayloadFields.FieldId("skill.param.missing");
+        foreach (var payloadType in new[] { typeof(SkillPipelineContext), typeof(SkillCastContext) })
+        {
+            Assert.True(registry.TryIsFieldSupported(payloadType, fieldId, out var supported) && supported);
+            Assert.True(registry.TryIsFieldSupported(payloadType, unknownId, out supported) && !supported);
+            Assert.True(MobaGeneratedPayloadAccessorManifest.TryGetFields(payloadType, out var fields));
+            Assert.Equal(payloadType == typeof(SkillPipelineContext) ? 13 : 5, fields.Count);
+            Assert.DoesNotContain(fields, field => field.Id == fieldId);
+        }
+        var request = new SkillCastRequest(SkillId, 2, 101, 202, Vec3.Zero, Vec3.Forward,
+            services, null, null, null);
+        var cast = new SkillCastContext();
+        cast.Initialize(in request, skillLevel: 1);
+        var pipeline = new SkillPipelineContext();
+        pipeline.Initialize(new object(), in request, cast);
+        Assert.True(registry.TryGetDouble(in cast, fieldId, out var castNumber));
+        Assert.True(registry.TryGetDouble(in pipeline, fieldId, out var pipelineNumber));
+        Assert.Equal(3.5d, castNumber);
+        Assert.Equal(castNumber, pipelineNumber);
+        foreach (var payload in new object[] { cast, pipeline, EffectContextWrapper.Wrap(pipeline) })
+        {
+            Assert.True(registry.TryGetDouble<object>(in payload, fieldId, out var number));
+            Assert.Equal(3.5d, number);
+            Assert.True(registry.TryGetInt<object>(in payload, fieldId, out var integer));
+            Assert.Equal(4, integer);
+            Assert.False(registry.TryGetDouble<object>(in payload, unknownId, out _));
+        }
+        Assert.False(pipelineAccessor.TryGet(in pipeline, SkillRulePayloadFields.FieldId(SkillRulePayloadFields.SkillCost), out double _));
+        Assert.False(pipelineAccessor.TryGet(in pipeline, SkillRulePayloadFields.FieldId(SkillRulePayloadFields.CasterMana), out int _));
+        var result = configs.ReloadFromDtoArrays(new Dictionary<Type, Array>
+        {
+            [typeof(SkillDTO)] = new[] { new SkillDTO { Id = SkillId, LevelTableId = LevelTableId } },
+            [typeof(SkillLevelTableDTO)] = new[] { new SkillLevelTableDTO { Id = LevelTableId, ParamNames = new[] { "replacement" }, Levels = new[] { new SkillLevelDTO { Params = new[] { 8.25f } } } } },
+        }, strict: false);
+        Assert.True(result.Succeeded, result.Error);
+        var replacementId = SkillRulePayloadFields.FieldId("skill.param.replacement");
+        Assert.False(castAccessor.SupportsRuntimeField(fieldId));
+        Assert.False(pipelineAccessor.SupportsRuntimeField(fieldId));
+        Assert.True(castAccessor.SupportsRuntimeField(replacementId));
+        Assert.True(pipelineAccessor.SupportsRuntimeField(replacementId));
+        Assert.True(registry.TryGetDouble(in cast, replacementId, out castNumber));
+        Assert.True(registry.TryGetDouble(in pipeline, replacementId, out pipelineNumber));
+        Assert.Equal(8.25d, castNumber);
+        Assert.Equal(castNumber, pipelineNumber);
     }
 
     [Theory]

@@ -3,7 +3,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// 声明击杀计分动作的参数，供生成的运行时 Schema 和编辑器复用。
     /// </summary>
-    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.AwardTeamKillScore)]
+    [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.AwardTeamKillScore,
+        AuthoringDisplayName = "英雄击杀计分", AuthoringCategory = "Action/Gameplay")]
     public readonly struct AwardTeamKillScoreArgs
     {
         public readonly int KeyBaseId;

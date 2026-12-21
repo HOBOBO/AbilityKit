@@ -290,18 +290,27 @@ namespace AbilityKit.Demo.Moba.Components
 
     public enum ShieldStackingPolicy
     {
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("独立叠加")]
         Independent = 0,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("合并同护盾与来源")]
         MergeSameShieldAndSource = 1,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("刷新同护盾与来源")]
         RefreshSameShieldAndSource = 2,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("替换较低优先级")]
         ReplaceLowerPriority = 3,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("Merge same shield and original cast")]
         MergeSameShieldAndCast = 4,
     }
 
     public enum ShieldConsumePolicy
     {
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("优先级后按最早")]
         PriorityThenOldest = 0,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("优先级后按最新")]
         PriorityThenNewest = 1,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("最早优先")]
         OldestFirst = 2,
+        [AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOption("最新优先")]
         NewestFirst = 3,
     }
 

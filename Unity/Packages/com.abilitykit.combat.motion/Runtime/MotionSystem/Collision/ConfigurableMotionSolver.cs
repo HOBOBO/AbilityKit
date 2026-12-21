@@ -5,13 +5,30 @@ using AbilityKit.Core.Mathematics;
 
 namespace AbilityKit.Combat.MotionSystem.Collision
 {
+    /// <summary>
+    /// 按本帧约束修正期望位移，处理水平限位、行进扫掠、滑动及终点重叠；不提交位置。
+    /// </summary>
     public sealed class ConfigurableMotionSolver : IMotionSolver
     {
+        /// <summary>
+        /// 根据移动体、当前状态和本帧管线输出来提供约束。
+        /// </summary>
+        /// <param name="moverId">当前移动体的标识。</param>
+        /// <param name="state">尚未应用本帧位置增量的运动状态。</param>
+        /// <param name="input">各来源合成后的期望位移和管线选定的碰撞策略。</param>
+        /// <param name="dt">本帧步长，单位为秒。</param>
+        /// <returns>本帧采用的基础约束；管线选定的碰撞策略可以覆盖其中的碰撞配置。</returns>
         public delegate MotionConstraints ConstraintsProvider(int moverId, in MotionState state, in MotionOutput input, float dt);
 
         private readonly IMotionCollisionWorld _world;
         private readonly ConstraintsProvider _constraints;
 
+        /// <summary>
+        /// 绑定可选的碰撞后端、约束提供器与诊断接收方。
+        /// </summary>
+        /// <param name="world">碰撞查询后端；空引用时跳过碰撞查询。</param>
+        /// <param name="constraints">动态约束提供器；空引用时使用禁用的基础约束。</param>
+        /// <param name="diagnostics">可选的同步诊断接收方。</param>
         public ConfigurableMotionSolver(IMotionCollisionWorld world, ConstraintsProvider constraints, IMotionSolverDiagnostics diagnostics = null)
         {
             _world = world;
@@ -19,8 +36,15 @@ namespace AbilityKit.Combat.MotionSystem.Collision
             Diagnostics = diagnostics;
         }
 
+        /// <summary>
+        /// 获取或设置诊断接收方；空引用不派发诊断，接收方抛出的异常不会被求解器吞掉。
+        /// </summary>
         public IMotionSolverDiagnostics Diagnostics { get; set; }
 
+        /// <summary>
+        /// 先按基础限位约束修正水平位移，再用管线覆盖策略或基础碰撞约束解析位移。
+        /// </summary>
+        /// <remarks>约束提供器异常时通知诊断并回退到禁用的基础约束；已选定的管线碰撞覆盖仍可生效。</remarks>
         public MotionSolveResult Solve(int id, in MotionState state, in MotionOutput input, float dt)
         {
             var constraints = ResolveConstraints(id, in state, in input, dt);

@@ -518,6 +518,7 @@ namespace AbilityKit.Game.Flow
         }
 
         internal bool PendingStateImport => _replication.PendingStateImport;
+        internal long? RemotePlaybackTick => _replication.InterpolationController?.GetInterpolationDiagnostics().RemotePlaybackTicks;
         internal IActorProjectionProducer ResolveCommittedProjection() =>
             (_worldRecovery as BattleAuthoritativeWorldRecoveryPort)?.ResolveCommittedProjection();
         internal Task PendingExecution => _operation.PendingExecution;
@@ -836,11 +837,9 @@ namespace AbilityKit.Game.Flow
                 var scope = session.Scope;
                 var configs = ((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).AuthorityWorld.Services
                     .Resolve<AbilityKit.Demo.Moba.Config.Core.MobaConfigDatabase>();
-                if (session.MovementEnabled && (snapshot.SkillRecovery is not { } movementProof ||
-                    AbilityKit.Protocol.Moba.StateSync.MobaSkillRecoveryMotionCodec.ReadVersion(movementProof.CopySection()) != 4))
-                    throw new InvalidOperationException("移动候选需要同次完整 v4 恢复截面。");
                 var value = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in snapshot, in materialized,
-                    in scope, configs, _localBinding?.NetworkFingerprint, session.ProjectileMask, _localBinding.FirstSlot, _localBinding.SecondSlot);
+                    in scope, configs, _localBinding?.NetworkFingerprint, session.ProjectileMask, _localBinding.FirstSlot,
+                    _localBinding.SecondSlot, requireMovement: session.MovementEnabled);
                 var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
                     in value.Stamp, value.Cut, value.Cut.Observe());
                 if (measure) decoded = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -848,8 +847,10 @@ namespace AbilityKit.Game.Flow
                 var binding = _localBinding;
                 var allowPrediction = binding.NetworkInputFailure == null &&
                     (binding.Clock == null || binding.Clock.Evaluate(_timingClock.NowSeconds, session.ClockTick).Available);
+                session.UsageTrace?.Record(allowPrediction ? "NextSnapshot:Ready" : "NextSnapshot:Blocked", session.ClockTick);
                 result = session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: allowPrediction,
-                    withdrawPreviousOnFailure: true, allowPrediction: allowPrediction);
+                    withdrawPreviousOnFailure: true, allowPrediction: allowPrediction,
+                    deferCandidate: session.DeferNetworkCandidate);
                 return;
             }
             catch (InvalidOperationException failure)
@@ -1209,7 +1210,13 @@ namespace AbilityKit.Game.Flow
                 FinishStateImport(snapshot.Frame);
             if (!_operation.IsCurrent(generation)) return;
 
+            if (observeCommitted == null && _localBinding?.NetworkInputFailure is StateSyncNetworkBattleInput.InputGapException)
+            {
+                TryRebindNetworkHud(in snapshot);
+                if (!_operation.IsCurrent(generation)) return;
+            }
             if (observeCommitted != null) observeCommitted(materialized);
+            else if (_localBinding?.NetworkInputFailure is StateSyncNetworkBattleInput.InputGapException) _localBinding.Suspend();
             else if (_localBinding?.NetworkFingerprint != null) AdoptCommittedNetworkSkill(in snapshot, in materialized);
             else AdoptHostedAuthorityOnly(in snapshot, in materialized);
             if (!_operation.IsCurrent(generation)) return;
@@ -1365,6 +1372,12 @@ namespace AbilityKit.Game.Flow
         {
             if (!_replication.IsBuilt || !_operation.ConnectionRecoveryPending) return;
             var generation = _operation.Generation;
+            if (_localBinding is { NetworkFingerprint: not null } binding &&
+                _replication.Transport?.Options.StateSyncInputGeneration != binding.Scope.InputGeneration)
+            {
+                RetireLocalCast();
+                if (!_operation.IsCurrent(generation)) return;
+            }
             _operation.ConnectionRecoveryPending = false;
             if (!RequireFullStateBaseline()) return;
             ReportAndExecute(
@@ -1643,11 +1656,16 @@ namespace AbilityKit.Game.Flow
             internal Task PendingRetirement { get; private set; } = Task.CompletedTask;
             internal double ClockBoundSeconds;
             internal Exception NetworkInputFailure;
+            internal Action<LocalStateSyncCastScope> RebindNetworkHud;
+            internal Guid AwaitingProducer;
             internal Func<int, long, IReadOnlyList<LocalStateSyncTickCommand>> ReadNetworkInput;
             internal Action<LocalStateSyncTickInputs> SendNetworkInput;
+            internal Action<bool> CaptureNetworkInput;
             /* 仅保存最近一次非空批次的消费点事实，不保留命令或参与准入。 */
             internal (int Tick, long Sequence, int Count, bool AuthorityOnly, bool HadPrediction,
-                bool CommandBarrier, LocalStateSyncPredictionClock.Decision Clock)? LastNetworkInput;
+                bool CommandBarrier, LocalStateSyncPredictionClock.Decision Clock,
+                LocalStateSyncPredictionClock.Timing? Budget)? LastNetworkInput;
+            internal LocalStateSyncPredictionClock.Timing? LastNetworkBudget;
             /* 最近一次网络候选交付的纯值诊断；计时不包括此前权威导入及之后的表现处理。 */
             internal (long SnapshotId, int Tick, double StartedSeconds, double CompletedSeconds,
                 long Decode, long Adopt, long Total, long AllocatedBytes, int Gc0, int Gc1, int Gc2,
@@ -1720,10 +1738,14 @@ namespace AbilityKit.Game.Flow
                 RosterAdmission = null;
                 Clock = null;
                 NetworkInputFailure = null;
+                RebindNetworkHud = null;
+                AwaitingProducer = Guid.Empty;
                 ReadNetworkInput = null;
                 SendNetworkInput = null;
+                CaptureNetworkInput = null;
                 LastNetworkInput = null;
                 LastNetworkRecovery = null;
+                LastNetworkBudget = null;
                 NetworkFingerprint = null;
                 _hasBaseline = _hasPrediction = null;
                 Exception failure = null;

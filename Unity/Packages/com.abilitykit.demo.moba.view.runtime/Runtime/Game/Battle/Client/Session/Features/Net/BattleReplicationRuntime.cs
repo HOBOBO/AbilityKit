@@ -421,7 +421,7 @@ namespace AbilityKit.Game.Flow
             in MobaSyncControllerContext context)
         {
             return new MobaClientAuthoritativeInterpolationSyncController(
-                MobaRemoteInterpolationPlayback.CreateFrameTimelineConfig(context.TickRate));
+                new MobaRemoteInterpolationPlayback(context.TickRate));
         }
 
         private bool IsCurrent(int generation, NetworkTransport transport)

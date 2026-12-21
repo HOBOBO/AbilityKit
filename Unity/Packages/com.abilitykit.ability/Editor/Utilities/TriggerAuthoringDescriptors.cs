@@ -173,6 +173,8 @@ namespace AbilityKit.Ability.Editor.Utilities
         public IReadOnlyList<TriggerParameterOption> Options { get; }
         public string SemanticId { get; }
         public TriggerParameterSemanticPolicy SemanticPolicy { get; }
+        internal TriggerValueType PayloadFieldReadType { get; set; } = TriggerValueType.Integer;
+        internal Type PayloadFieldReadOn { get; set; }
     }
 
     public enum TriggerParameterAccess
@@ -233,6 +235,20 @@ namespace AbilityKit.Ability.Editor.Utilities
         public int MaxChildren { get; }
         public bool RuntimeSupported { get; }
         public IReadOnlyList<TriggerParameterDescriptor> Parameters { get; }
+
+        /// <summary>
+        /// 动作扩展提供的运行时参数键存在性校验。输入为展开后的键，不含求值结果；
+        /// 返回首条错误或 null，不替代参数类型、来源及语义引用校验。
+        /// </summary>
+        public Func<IReadOnlyCollection<string>, string> RuntimeArgumentPresenceValidator { get; set; }
+
+        internal void ValidateRuntimeArgumentPresence(ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            string path, IReadOnlyCollection<string> keys)
+        {
+            var error = RuntimeArgumentPresenceValidator?.Invoke(keys);
+            if (error != null)
+                diagnostics.Add(new TriggerAuthoringDiagnostic("TRG1215", TriggerAuthoringDiagnosticSeverity.Error, path + ".arguments", error));
+        }
     }
 
     public sealed class TriggerTypeDescriptorCatalog
@@ -1092,7 +1108,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 TriggerEventDefinitionData eventDefinition = null;
                 if (effectiveTrigger.EntryMode == TriggerEntryMode.Event &&
                     !string.IsNullOrWhiteSpace(effectiveTrigger.Event) && context.Events != null &&
-                    !context.Events.TryResolve(effectiveTrigger.Event, out eventDefinition))
+                    !context.Events.TryResolveForAuthoring(effectiveTrigger.Event, out eventDefinition))
                 {
                     AddError(diagnostics, "TRG1400", path + ".event", $"未知事件：{effectiveTrigger.Event}。");
                 }
@@ -1971,6 +1987,14 @@ namespace AbilityKit.Ability.Editor.Utilities
                 if (!found)
                     AddError(diagnostics, "TRG1213", path + ".arguments",
                         $"参数组“{group}”至少需要设置一项：{string.Join(", ", choices)}。");
+            }
+
+            if (expectedKind == TriggerNodeKind.Action && descriptor.RuntimeArgumentPresenceValidator != null)
+            {
+                var runtimeKeys = new List<string>();
+                foreach (var argument in TriggerAuthoringArgumentPathResolver.EnumerateRuntimeActionArguments(nodeArguments, path, null))
+                    if (argument.Value != null) runtimeKeys.Add(argument.Name);
+                descriptor.ValidateRuntimeArgumentPresence(diagnostics, path, runtimeKeys);
             }
 
             for (var i = 0; i < children.Count; i++)

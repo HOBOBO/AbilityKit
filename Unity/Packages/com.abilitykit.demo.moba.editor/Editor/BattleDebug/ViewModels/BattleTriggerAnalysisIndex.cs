@@ -4,13 +4,16 @@ using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.EnvironmentModel;
+using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Buffs;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using static AbilityKit.Demo.Moba.Config.Core.MobaConfigPaths;
+using EntryKind = AbilityKit.Demo.Moba.Services.MobaTriggerEntryKind;
 
 namespace AbilityKit.Game.Editor
 {
@@ -23,60 +26,36 @@ namespace AbilityKit.Game.Editor
         private readonly Dictionary<int, Evidence> _evidence = new();
         private static readonly Lazy<MobaEventSubscriptionRegistry> EventTypes = new(() => new MobaEventSubscriptionRegistry());
 
-        /// <summary>
-        /// 已核对的引用入口；未知不代表没有调用方，也不推断订阅或载荷。
-        /// </summary>
-        internal enum EntryKind
+        private static (string Label, Func<string, string> UnavailableField) DescribeEntryContract(EntryKind entry) => entry switch
         {
-            Unknown,
-            ProjectileHit,
-            ProjectileLifecycle,
-            ProjectileExit,
-            AreaStage,
-            PassiveSubscription,
-            SkillRulePlan,
-            SkillTimeline,
-            SkillWindow
+            EntryKind.ProjectileHit => ("投射物命中直调（Global）", null),
+            EntryKind.ProjectileLifecycle => ("投射物生成／到达／周期直调（Global）",
+                field => field == MobaBattlePayloadFields.ProjectileExitReason ? "退场原因只在投射物退场直调中可读。" : null),
+            EntryKind.ProjectileExit => ("投射物退场直调（Global）", null),
+            EntryKind.AreaStage => ("区域阶段直调（Global）",
+                field => field is MobaBattlePayloadFields.AreaResidenceMs or MobaBattlePayloadFields.AreaResidenceRatio
+                    ? "区域阶段直调没有停留采样；施法区域结算是另一条调用路径。" : null),
+            EntryKind.BuffStage => ("Buff 阶段直调（Global）", null),
+            EntryKind.PassiveSubscription => ("被动事件订阅（OwnerBound）", null),
+            EntryKind.SkillRulePlan => ("技能 RulePlan 门禁（Global）", null),
+            EntryKind.SkillTimeline => ("技能 Timeline 效果直调（Global，解包效果上下文）", null),
+            EntryKind.SkillWindow => ("技能 Window 回调（Global）", null),
+            _ => ("入口未核对", null)
+        };
+
+        internal static Type ResolvePayloadType(EntryKind entry, TriggerPlanJsonDatabase.Record record)
+        {
+            if (entry == EntryKind.PassiveSubscription && record.TriggerId > 0 && record.Scope == TriggerPlanScope.OwnerBound &&
+                record.EventId != 0 && !string.IsNullOrEmpty(record.EventName) &&
+                EventTypes.Value.TryGetArgsType(record.EventName, out var payloadType)) return payloadType;
+            return MobaTableTriggerReferenceCatalog.ResolveDirectPayloadType(entry);
         }
 
-        internal static EntryKind TableEntry(string table, string field) => (table, field) switch
-        {
-            (ProjectilesFile, nameof(ProjectileMO.OnHitEffectId) or nameof(ProjectileMO.OnHitTriggerIds)) => EntryKind.ProjectileHit,
-            (ProjectilesFile, nameof(ProjectileMO.OnSpawnTriggerIds) or nameof(ProjectileMO.OnTickTriggerIds) or
-                nameof(ProjectileMO.OnArrivalTriggerIds)) => EntryKind.ProjectileLifecycle,
-            (ProjectilesFile, nameof(ProjectileMO.OnExitTriggerIds)) => EntryKind.ProjectileExit,
-            (AoesFile, nameof(AoeMO.OnDelayTriggerIds) or nameof(AoeMO.OnEnterTriggerIds) or nameof(AoeMO.OnCrossTriggerIds) or
-                nameof(AoeMO.OnExitTriggerIds) or nameof(AoeMO.OnIntervalTriggerIds)) => EntryKind.AreaStage,
-            (PassiveSkillsFile, nameof(PassiveSkillMO.TriggerIds)) => EntryKind.PassiveSubscription,
-            _ => EntryKind.Unknown
-        };
-
-        internal static Type ResolvePayloadType(EntryKind entry, TriggerPlanJsonDatabase.Record record) => entry switch
-        {
-            EntryKind.ProjectileHit => typeof(ProjectileHitArgs),
-            EntryKind.ProjectileLifecycle or EntryKind.ProjectileExit => typeof(ProjectileEventArgs),
-            EntryKind.AreaStage => typeof(AreaEventArgs),
-            EntryKind.SkillRulePlan or EntryKind.SkillTimeline or EntryKind.SkillWindow => typeof(SkillPipelineContext),
-            EntryKind.PassiveSubscription when record.TriggerId > 0 && record.Scope == TriggerPlanScope.OwnerBound &&
-                record.EventId != 0 && !string.IsNullOrEmpty(record.EventName) &&
-                EventTypes.Value.TryGetArgsType(record.EventName, out var payloadType) => payloadType,
-            _ => null
-        };
+        internal static string UnavailableAtStage(EntryKind entry, string field) => DescribeEntryContract(entry).UnavailableField?.Invoke(field);
 
         internal static string DescribeEntry(EntryKind entry, TriggerPlanJsonDatabase.Record record)
         {
-            var label = entry switch
-            {
-                EntryKind.ProjectileHit => "投射物命中直调（Global）",
-                EntryKind.ProjectileLifecycle => "投射物生成／到达／周期直调（Global）",
-                EntryKind.ProjectileExit => "投射物退场直调（Global）",
-                EntryKind.AreaStage => "区域阶段直调（Global）",
-                EntryKind.PassiveSubscription => "被动事件订阅（OwnerBound）",
-                EntryKind.SkillRulePlan => "技能 RulePlan 门禁（Global）",
-                EntryKind.SkillTimeline => "技能 Timeline 效果直调（Global，解包效果上下文）",
-                EntryKind.SkillWindow => "技能 Window 回调（Global）",
-                _ => "入口未核对"
-            };
+            var label = DescribeEntryContract(entry).Label;
             var payloadType = ResolvePayloadType(entry, record);
             return payloadType == null
                 ? $"{label} · 载荷类型未知"
@@ -100,43 +79,7 @@ namespace AbilityKit.Game.Editor
                     AddPhases(cast.Phases, new Location(SkillFlowsFile, cast.Id, $"技能 #{skill.Id} / 施放 Flow #{cast.Id}", "Phases"));
             }
 
-            foreach (var passive in All<PassiveSkillMO>(config))
-                Add(passive.TriggerIds, new Location(PassiveSkillsFile, passive.Id, $"被动 #{passive.Id}", nameof(passive.TriggerIds)));
-            foreach (var buff in All<BuffMO>(config))
-            {
-                var row = new Location(BuffsFile, buff.Id, $"Buff #{buff.Id}");
-                Add(buff.TriggerIds, row.Field(nameof(buff.TriggerIds)));
-                Add(buff.OnAddEffects, row.Field(nameof(buff.OnAddEffects)));
-                Add(buff.OnRemoveEffects, row.Field(nameof(buff.OnRemoveEffects)));
-                Add(buff.OnIntervalEffects, row.Field(nameof(buff.OnIntervalEffects)));
-            }
-            foreach (var process in All<ContinuousProcessMO>(config))
-            {
-                var row = new Location(ContinuousProcessesFile, process.Id, $"Continuous #{process.Id}");
-                Add(process.TriggerIds, row.Field(nameof(process.TriggerIds)));
-                Add(process.IntervalTriggerIds, row.Field(nameof(process.IntervalTriggerIds)));
-            }
-            foreach (var gameplay in All<GameplayMO>(config))
-                Add(gameplay.TriggerIds, new Location(GameplaysFile, gameplay.Id, $"玩法 #{gameplay.Id}", nameof(gameplay.TriggerIds)));
-            foreach (var projectile in All<ProjectileMO>(config))
-            {
-                var row = new Location(ProjectilesFile, projectile.Id, $"投射物 #{projectile.Id}");
-                Add(projectile.OnSpawnTriggerIds, row.Field(nameof(projectile.OnSpawnTriggerIds)));
-                Add(projectile.OnHitTriggerIds, row.Field(nameof(projectile.OnHitTriggerIds)));
-                Add(projectile.OnHitEffectId, row.Field(nameof(projectile.OnHitEffectId)));
-                Add(projectile.OnTickTriggerIds, row.Field(nameof(projectile.OnTickTriggerIds)));
-                Add(projectile.OnArrivalTriggerIds, row.Field(nameof(projectile.OnArrivalTriggerIds)));
-                Add(projectile.OnExitTriggerIds, row.Field(nameof(projectile.OnExitTriggerIds)));
-            }
-            foreach (var area in All<AoeMO>(config))
-            {
-                var row = new Location(AoesFile, area.Id, $"区域 #{area.Id}");
-                Add(area.OnDelayTriggerIds, row.Field(nameof(area.OnDelayTriggerIds)));
-                Add(area.OnEnterTriggerIds, row.Field(nameof(area.OnEnterTriggerIds)));
-                Add(area.OnExitTriggerIds, row.Field(nameof(area.OnExitTriggerIds)));
-                Add(area.OnCrossTriggerIds, row.Field(nameof(area.OnCrossTriggerIds)));
-                Add(area.OnIntervalTriggerIds, row.Field(nameof(area.OnIntervalTriggerIds)));
-            }
+            MobaTableTriggerReferences.VisitPublished(config, Add);
         }
 
         private void AddPhases(IReadOnlyList<SkillPhaseDTO> phases, Location parent, bool consumed = true)
@@ -151,26 +94,15 @@ namespace AbilityKit.Game.Editor
             if (phase == null) return;
             var path = row.FieldPath;
             var kind = consumed ? (SkillPhaseType)phase.Type : default;
-            var rulePlanEntry = kind == SkillPhaseType.RulePlan ? EntryKind.SkillRulePlan : EntryKind.Unknown;
-            Add(phase.RulePlan?.TriggerIds, row.Field(path + ".RulePlan.TriggerIds", phase.PhaseId, entry: rulePlanEntry));
-            var timelineEntry = kind == SkillPhaseType.Timeline ? EntryKind.SkillTimeline : EntryKind.Unknown;
-            if (phase.Timeline?.Events != null)
-                for (var index = 0; index < phase.Timeline.Events.Length; index++)
-                {
-                    var item = phase.Timeline.Events[index];
-                    if (item != null) Add(item.EffectId, row.Field($"{path}.Timeline.Events[{index}].EffectId", phase.PhaseId, item.AtMs, timelineEntry));
-                }
-            if (phase.Window is { } window)
+            foreach (var field in MobaSkillFlowTriggerReferences.ReadPhase(phase, includeInactive: true))
             {
-                var windowEntry = kind == SkillPhaseType.Window ? EntryKind.SkillWindow : EntryKind.Unknown;
-                var tickEntry = (SkillWindowKind)window.Kind == SkillWindowKind.Channel && window.ChannelIntervalMs > 0
-                    ? windowEntry : EntryKind.Unknown;
-                Add(window.OpenTriggerIds, row.Field(path + ".Window.OpenTriggerIds", phase.PhaseId, entry: windowEntry));
-                Add(window.TickTriggerIds, row.Field(path + ".Window.TickTriggerIds", phase.PhaseId, entry: tickEntry));
-                Add(window.CloseTriggerIds, row.Field(path + ".Window.CloseTriggerIds", phase.PhaseId, entry: windowEntry));
+                var location = row.Field(path + "." + field.Path(camelCase: false), phase.PhaseId,
+                    field.TimelineEvent?.AtMs, consumed ? field.Entry : EntryKind.Unknown);
+                if (field.TimelineEvent is { } item) Add(item.EffectId, location);
+                else Add(field.Ids, location);
             }
-            AddPhases(phase.Children, row.Field(path + ".Children"), kind is SkillPhaseType.Sequence or SkillPhaseType.Parallel or SkillPhaseType.Race);
-            AddPhase(phase.Repeat?.Phase, row.Field(path + ".Repeat.Phase"), kind == SkillPhaseType.Repeat);
+            AddPhases(phase.Children, row.Field(path + "." + nameof(SkillPhaseDTO.Children)), MobaSkillFlowTriggerReferences.UsesChildList(kind));
+            AddPhase(phase.Repeat?.Phase, row.Field(path + "." + nameof(SkillPhaseDTO.Repeat) + "." + nameof(SkillRepeatPhaseDTO.Phase)), kind == SkillPhaseType.Repeat);
         }
 
         private static IEnumerable<T> All<T>(MobaConfigDatabase config) where T : class =>
@@ -211,7 +143,7 @@ namespace AbilityKit.Game.Editor
                 FieldPath = fieldPath;
                 PhaseId = phaseId;
                 AtMs = atMs;
-                Entry = entry == EntryKind.Unknown ? TableEntry(table, fieldPath) : entry;
+                Entry = entry == EntryKind.Unknown ? MobaTableTriggerReferences.Entry(table, fieldPath) : entry;
             }
 
             internal Location Field(string path, string phaseId = null, int? atMs = null, EntryKind entry = EntryKind.Unknown) =>

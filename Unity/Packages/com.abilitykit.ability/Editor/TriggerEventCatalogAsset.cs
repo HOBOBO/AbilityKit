@@ -15,10 +15,10 @@ namespace AbilityKit.Ability.Editor
         [OdinSerialize, NonSerialized, LabelText("事件定义"), ListDrawerSettings(ShowIndexLabels = true)]
         public List<TriggerEventDefinitionData> Events = new List<TriggerEventDefinitionData>();
 
-        [Button("加载 MOBA 默认配置")]
+        [Button("加载 MOBA 作者化补充")]
         private void LoadMobaDefaults()
         {
-            Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
+            Events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
         }
 
         [Button("扫描程序集")]

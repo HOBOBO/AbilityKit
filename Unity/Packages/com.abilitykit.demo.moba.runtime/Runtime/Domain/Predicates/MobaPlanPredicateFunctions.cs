@@ -9,6 +9,7 @@ using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
+using static AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaTriggerAuthoringSemanticIds;
 
 namespace AbilityKit.Demo.Moba.Predicates
 {
@@ -26,42 +27,102 @@ namespace AbilityKit.Demo.Moba.Predicates
         public static readonly FunctionId TargetIsFlyingProjectileFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.TargetIsFlyingProjectile));
         public static readonly FunctionId SourceTargetTagRulesFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.SourceTargetTagRules));
 
+        private static readonly (string Code, string Message) InvalidRuleGroupId =
+            ("TRG2025", "标签规则组 ID 必须是已配置的正整数常量。");
+
         /// <summary>
-        /// 无参数条件的函数键、作者化元数据和执行委托。编辑器与运行时消费同一声明。
-        /// 需要参数转换或特殊计划节点的条件仍使用独立编译逻辑。
+        /// 全部计划谓词的函数键及执行委托声明；可直接作者化的函数同时声明显示名和固定槽位。
+        /// 需要参数转换或特殊计划节点时，编辑器显式选择函数，不推断业务语义。
         /// </summary>
-        internal static IReadOnlyList<ParameterlessPredicate> ParameterlessPredicates { get; } = Array.AsReadOnly(new ParameterlessPredicate[]
+        internal static IReadOnlyList<PredicateFunction> Predicates { get; } = Array.AsReadOnly(new PredicateFunction[]
         {
-            new(CombatPredicateContracts.Function.OwnerMatchesPayloadSource, "所有者匹配事件来源", OwnerMatchesPayloadSource),
-            new(CombatPredicateContracts.Function.OwnerMatchesPayloadTarget, "所有者匹配事件目标", OwnerMatchesPayloadTarget),
-            new(CombatPredicateContracts.Function.OwnerSameTeamAsPayloadSource, "所有者与事件来源同队", OwnerSameTeamAsPayloadSource),
-            new(CombatPredicateContracts.Function.OwnerEnemyToPayloadTarget, "所有者与事件目标敌对", OwnerEnemyToPayloadTarget),
-            new(CombatPredicateContracts.Function.TargetIsFlyingProjectile, "目标是飞行投射物", TargetIsFlyingProjectile),
+            new(CombatPredicateContracts.Function.HasQueryTarget, HasQueryTarget, "查询存在目标", "Condition/Combat",
+                new ConstantIdSlot(CombatPredicateContracts.Argument.QueryTemplateId, SearchQuerySemanticId,
+                    ("TRG2026", "目标存在查询需要有效的正整数查询模板常量。"))),
+            new(CombatPredicateContracts.Function.HasBuff, HasBuff),
+            new(CombatPredicateContracts.Function.HasBuffOwner, HasBuffOwner),
+            new(CombatPredicateContracts.Function.OwnerMatchesPayloadSource, OwnerMatchesPayloadSource, "所有者匹配事件来源"),
+            new(CombatPredicateContracts.Function.OwnerMatchesPayloadTarget, OwnerMatchesPayloadTarget, "所有者匹配事件目标"),
+            new(CombatPredicateContracts.Function.OwnerSameTeamAsPayloadSource, OwnerSameTeamAsPayloadSource, "所有者与事件来源同队"),
+            new(CombatPredicateContracts.Function.OwnerEnemyToPayloadTarget, OwnerEnemyToPayloadTarget, "所有者与事件目标敌对"),
+            new(CombatPredicateContracts.Function.TargetIsFlyingProjectile, TargetIsFlyingProjectile, "目标是飞行投射物"),
+            new(CombatPredicateContracts.Function.PayloadActorType, (payload, args, ctx) => PayloadActorType(payload, args, ctx, false)),
+            new(CombatPredicateContracts.Function.PayloadSourceActorType, (payload, args, ctx) => PayloadActorType(payload, args, ctx, true)),
+            new(CombatPredicateContracts.Function.SourceTargetTagRules, SourceTargetTagRules, "来源与目标标签规则", "Condition/Combat",
+                new ConstantIdSlot(CombatPredicateContracts.Argument.SourceRuleGroupId, TagRuleGroupSemanticId, InvalidRuleGroupId, required: false),
+                new ConstantIdSlot(CombatPredicateContracts.Argument.TargetRuleGroupId, TagRuleGroupSemanticId, InvalidRuleGroupId, required: false),
+                requireAny: ("TRG2024", "来源与目标至少需要一个标签规则组。")),
         });
 
         /// <summary>
-        /// 无参数函数的键以 predicate: 开头，后缀即作者化节点类型。
+        /// 从同一函数目录投影可直接作者化的固定函数条件，不单独维护第二份清单。
         /// </summary>
-        internal readonly struct ParameterlessPredicate
+        internal static IEnumerable<PredicateFunction> DirectAuthoringPredicates
         {
-            private const string FunctionPrefix = "predicate:";
+            get
+            {
+                foreach (var predicate in Predicates)
+                    if (predicate.NodeType != null)
+                        yield return predicate;
+            }
+        }
 
+        /// <summary>
+        /// 正整数配置引用占用一个固定槽位；元数据供编辑器投影，不参与运行时校验或执行。
+        /// </summary>
+        internal sealed class ConstantIdSlot
+        {
+            internal readonly string Name;
+            internal readonly string SemanticId;
+            internal readonly bool Required;
+            internal readonly (string Code, string Message) Diagnostic;
+
+            internal ConstantIdSlot(string name, string semanticId, (string Code, string Message) diagnostic, bool required = true)
+            {
+                Name = name;
+                SemanticId = semanticId;
+                Diagnostic = diagnostic;
+                Required = required;
+            }
+        }
+
+        /// <summary>
+        /// 函数键决定稳定 ID；显式声明显示名的函数使用键后缀作为直接作者化节点类型。
+        /// 槽位与组约束只用于直接作者化，不改变已有计划参数契约。
+        /// </summary>
+        internal readonly struct PredicateFunction
+        {
             internal readonly string FunctionKey;
             internal readonly string NodeType;
             internal readonly string DisplayName;
+            internal readonly string Category;
+            internal readonly ConstantIdSlot Left;
+            internal readonly ConstantIdSlot Right;
+            internal readonly (string Code, string Message)? RequireAny;
             internal readonly FunctionId Id;
             internal readonly Predicate2<object, IWorldResolver> Evaluate;
 
-            internal ParameterlessPredicate(string functionKey, string displayName, Predicate2<object, IWorldResolver> evaluate)
+            internal PredicateFunction(string functionKey, Predicate2<object, IWorldResolver> evaluate, string displayName = null,
+                string category = "Condition/Context", ConstantIdSlot left = null, ConstantIdSlot right = null,
+                (string Code, string Message)? requireAny = null)
             {
-                if (string.IsNullOrEmpty(functionKey) || !functionKey.StartsWith(FunctionPrefix, StringComparison.Ordinal) || functionKey.Length == FunctionPrefix.Length)
-                    throw new ArgumentException("A parameterless predicate requires a non-empty 'predicate:' function key.", nameof(functionKey));
+                var prefix = CombatPredicateContracts.Function.Prefix;
+                if (string.IsNullOrEmpty(functionKey) || !functionKey.StartsWith(prefix, StringComparison.Ordinal) || functionKey.Length == prefix.Length)
+                    throw new ArgumentException("A predicate requires a non-empty 'predicate:' function key.", nameof(functionKey));
+                if (left == null && (right != null || requireAny.HasValue))
+                    throw new ArgumentException("A direct condition needs a left slot before a right slot or group constraint.", nameof(left));
+                if (left != null && string.IsNullOrEmpty(displayName))
+                    throw new ArgumentException("A direct condition with slots requires an authoring display name.", nameof(displayName));
 
                 FunctionKey = functionKey;
-                NodeType = functionKey.Substring(FunctionPrefix.Length);
+                NodeType = displayName == null ? null : functionKey.Substring(prefix.Length);
                 DisplayName = displayName;
+                Category = displayName == null ? null : category;
+                Left = left;
+                Right = right;
+                RequireAny = requireAny;
                 Id = new FunctionId(StableStringId.Get(functionKey));
-                Evaluate = evaluate;
+                Evaluate = evaluate ?? throw new ArgumentNullException(nameof(evaluate));
             }
         }
 
@@ -69,16 +130,8 @@ namespace AbilityKit.Demo.Moba.Predicates
         {
             if (functions == null) return;
 
-            functions.Register<Predicate2<object, IWorldResolver>>(HasQueryTargetFunctionId, HasQueryTarget, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(HasBuffFunctionId, HasBuff, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(HasBuffOwnerFunctionId, HasBuffOwner, isDeterministic: true);
-            foreach (var predicate in ParameterlessPredicates)
+            foreach (var predicate in Predicates)
                 functions.Register(predicate.Id, predicate.Evaluate, isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(PayloadActorTypeFunctionId,
-                (payload, args, ctx) => PayloadActorType(payload, args, ctx, false), isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(PayloadSourceActorTypeFunctionId,
-                (payload, args, ctx) => PayloadActorType(payload, args, ctx, true), isDeterministic: true);
-            functions.Register<Predicate2<object, IWorldResolver>>(SourceTargetTagRulesFunctionId, SourceTargetTagRules, isDeterministic: true);
         }
 
         private static bool HasQueryTarget(object triggerArgs, NamedArgsDict args, ExecCtx<IWorldResolver> ctx)
@@ -287,8 +340,8 @@ namespace AbilityKit.Demo.Moba.Predicates
         {
             if (triggerArgs is MobaTriggerConditionContext conditionContext) triggerArgs = conditionContext.Payload;
             if (triggerArgs is MobaCombatExecutionContext executionContext) triggerArgs = executionContext.Payload;
-            var mainType = ReadInt(args, "0");
-            var subType = ReadInt(args, "1");
+            var mainType = ReadInt(args, CombatPredicateContracts.Argument.FirstPosition);
+            var subType = ReadInt(args, CombatPredicateContracts.Argument.SecondPosition);
             if (!Enum.IsDefined(typeof(EntityMainType), mainType) || mainType <= 0 ||
                 !Enum.IsDefined(typeof(UnitSubType), subType)) return false;
             var resolved = source

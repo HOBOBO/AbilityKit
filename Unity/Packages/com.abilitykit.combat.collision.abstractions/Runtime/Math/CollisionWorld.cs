@@ -4,32 +4,80 @@ using AbilityKit.Combat.Collision;
 
 namespace AbilityKit.Core.Mathematics
 {
+    /// <summary>
+    /// 碰撞世界分配的本地句柄；不代表业务实体身份，不能跨世界使用。
+    /// </summary>
     public readonly struct ColliderId : IEquatable<ColliderId>
     {
+        /// <summary>
+        /// 句柄的原始整数值；内置世界从一开始分配。
+        /// </summary>
         public readonly int Value;
 
+        /// <summary>
+        /// 包装原始句柄值，不检查它是否属于某个世界。
+        /// </summary>
         public ColliderId(int value)
         {
             Value = value;
         }
 
+        /// <summary>
+        /// 比较句柄整数值，不验证关联碰撞体是否存活。
+        /// </summary>
         public bool Equals(ColliderId other) => Value == other.Value;
+        /// <summary>
+        /// 判断对象是否为具有相同整数值的碰撞句柄。
+        /// </summary>
         public override bool Equals(object obj) => obj is ColliderId other && Equals(other);
+        /// <summary>
+        /// 使用句柄整数值作为哈希值。
+        /// </summary>
         public override int GetHashCode() => Value;
+        /// <summary>
+        /// 返回句柄整数值的文本表示。
+        /// </summary>
         public override string ToString() => Value.ToString();
 
+        /// <summary>
+        /// 表示未分配句柄的默认值。
+        /// </summary>
         public static ColliderId Invalid => default;
+        /// <summary>
+        /// 判断两个句柄的整数值是否相同。
+        /// </summary>
         public static bool operator ==(ColliderId lhs, ColliderId rhs) => lhs.Value == rhs.Value;
+        /// <summary>
+        /// 判断两个句柄的整数值是否不同。
+        /// </summary>
         public static bool operator !=(ColliderId lhs, ColliderId rhs) => lhs.Value != rhs.Value;
     }
 
+    /// <summary>
+    /// 射线或形状扫掠命中的碰撞体与世界空间查询结果。
+    /// </summary>
     public readonly struct RaycastHit
     {
+        /// <summary>
+        /// 被命中的碰撞体句柄。
+        /// </summary>
         public readonly ColliderId Collider;
+        /// <summary>
+        /// 从射线起点或扫掠体初始中心到命中位置的查询距离。
+        /// </summary>
         public readonly float Distance;
+        /// <summary>
+        /// 射线的交点，或扫掠体到达命中时的中心位置，不一定是障碍表面的接触点。
+        /// </summary>
         public readonly Vec3 Point;
+        /// <summary>
+        /// 命中检测返回的世界空间法线；近似查询返回其代理几何的法线。
+        /// </summary>
         public readonly Vec3 Normal;
 
+        /// <summary>
+        /// 保存调用方已经求得的命中数据，不校验距离或归一化法线。
+        /// </summary>
         public RaycastHit(ColliderId collider, float distance, in Vec3 point, in Vec3 normal)
         {
             Collider = collider;
@@ -38,6 +86,9 @@ namespace AbilityKit.Core.Mathematics
             Normal = normal;
         }
 
+        /// <summary>
+        /// 表示没有命中的默认结果；应以查询返回值判定命中。
+        /// </summary>
         public static RaycastHit Invalid => default;
     }
 
@@ -56,8 +107,6 @@ namespace AbilityKit.Core.Mathematics
     /// </summary>
     public interface ICollisionWorld
     {
-        // ============ 实体管理 ============
-
         /// <summary>
         /// 添加碰撞体
         /// </summary>
@@ -92,10 +141,8 @@ namespace AbilityKit.Core.Mathematics
         /// </summary>
         bool Update(ColliderId id, in Transform3 transform, in ColliderShape localShape);
 
-        // ============ 查询 ============
-
         /// <summary>
-        /// 射线检测
+        /// 查找最大距离内通过查询过滤器的最近射线命中。
         /// </summary>
         /// <param name="ray">射线</param>
         /// <param name="maxDistance">最大距离</param>
@@ -105,15 +152,13 @@ namespace AbilityKit.Core.Mathematics
         bool Raycast(in Ray3 ray, float maxDistance, in Combat.Collision.LayerFilter filter, out RaycastHit hit);
 
         /// <summary>
-        /// 球体重叠检测
+        /// 查询世界空间球体的三维重叠；这不是水平圆盘查询。
         /// </summary>
         /// <param name="sphere">球体</param>
         /// <param name="filter">层过滤器</param>
-        /// <param name="results">结果列表</param>
-        /// <returns>命中数量</returns>
+        /// <param name="results">接收追加结果的非空列表；调用方负责清空旧结果。</param>
+        /// <returns>本次追加的碰撞体数量。</returns>
         int OverlapSphere(in Sphere sphere, in Combat.Collision.LayerFilter filter, List<ColliderId> results);
-
-        // ============ 层关系 ============
 
         /// <summary>
         /// 检查两个层之间是否应该检测碰撞
@@ -133,14 +178,36 @@ namespace AbilityKit.Core.Mathematics
         bool GetLayer(ColliderId id, out int layerId);
     }
 
+    /// <summary>
+    /// 描述只进行平移、不改变姿态的有向盒扫掠起点。
+    /// </summary>
     public readonly struct OrientedBoxSweep
     {
+        /// <summary>
+        /// 移动盒开始扫掠时的世界空间中心。
+        /// </summary>
         public readonly Vec3 Center;
+        /// <summary>
+        /// 世界空间中的盒体右轴。
+        /// </summary>
         public readonly Vec3 Right;
+        /// <summary>
+        /// 世界空间中的盒体上轴。
+        /// </summary>
         public readonly Vec3 Up;
+        /// <summary>
+        /// 世界空间中的盒体前轴。
+        /// </summary>
         public readonly Vec3 Forward;
+        /// <summary>
+        /// 分别沿右、上、前轴的非负半尺寸。
+        /// </summary>
         public readonly Vec3 HalfExtents;
 
+        /// <summary>
+        /// 保存初始中心，分别归一化三个轴并将负半尺寸分量按零处理。
+        /// </summary>
+        /// <remarks>调用方需提供正交轴；构造过程不对三个轴重新正交化。</remarks>
         public OrientedBoxSweep(in Vec3 center, in Vec3 right, in Vec3 up, in Vec3 forward, in Vec3 halfExtents)
         {
             Center = center;
@@ -154,8 +221,20 @@ namespace AbilityKit.Core.Mathematics
         }
     }
 
+    /// <summary>
+    /// 可选的有向盒平移扫掠能力，独立于基础射线查询。
+    /// </summary>
     public interface IOrientedBoxSweepCollisionWorld
     {
+        /// <summary>
+        /// 从盒体初始中心沿指定方向平移盒体，返回距离上限内最近的命中。
+        /// </summary>
+        /// <param name="box">世界空间的初始中心、局部轴和半尺寸。</param>
+        /// <param name="direction">扫掠方向，不表示位移长度。</param>
+        /// <param name="maxDistance">允许的最大平移距离。</param>
+        /// <param name="filter">候选碰撞体的层和句柄过滤条件。</param>
+        /// <param name="hit">命中结果，位置表示命中时的盒体中心。</param>
+        /// <returns>找到匹配的命中时返回真。</returns>
         bool SweepOrientedBox(
             in OrientedBoxSweep box,
             in Vec3 direction,
@@ -165,12 +244,24 @@ namespace AbilityKit.Core.Mathematics
     }
 
     /// <summary>
-    /// 支持球形移动体扫掠的碰撞世界。把"半径 r 的球沿方向扫掠是否命中"归约为
-    /// "球心射线对每个障碍按 r 做 Minkowski 膨胀后做射线检测"——对 OBB/AABB/球精确
-    /// （OBB 保留旋转），胶囊沿用既有近似。供 MOBA 圆形移动体使用。
+    /// 可选的球体平移扫掠能力，沿球心路径测试按移动球半径扩张的障碍。
     /// </summary>
+    /// <remarks>
+    /// 内置实现对球体使用扩张球；对盒体使用轴向扩张近似边角，有向盒保留原旋转；
+    /// 对胶囊使用扩张胶囊，并沿用胶囊射线检测的近似。
+    /// </remarks>
     public interface ISphereSweepCollisionWorld
     {
+        /// <summary>
+        /// 沿给定方向扫掠球体，返回距离上限内最近的命中。
+        /// </summary>
+        /// <param name="start">球心的起始世界坐标。</param>
+        /// <param name="direction">扫掠方向，不表示位移长度。</param>
+        /// <param name="maxDistance">球心的最大移动距离。</param>
+        /// <param name="radius">移动球体的半径。</param>
+        /// <param name="filter">候选碰撞体的层和句柄过滤条件。</param>
+        /// <param name="hit">命中结果，位置表示命中时的球心。</param>
+        /// <returns>找到匹配的命中时返回真。</returns>
         bool SweepSphere(
             in Vec3 start,
             in Vec3 direction,
@@ -180,8 +271,14 @@ namespace AbilityKit.Core.Mathematics
             out RaycastHit hit);
     }
 
+    /// <summary>
+    /// 逐项遍历存活碰撞体的内置世界；不使用空间广相索引。
+    /// </summary>
     public sealed class NaiveCollisionWorld : ICollisionWorld, IColliderBoundsSource, IOrientedBoxSweepCollisionWorld, ISphereSweepCollisionWorld, IShapeOverlapCollisionWorld, Combat.Collision.ICollisionLayerRelation, ICollisionShapeSnapshotSource
     {
+        /// <summary>
+        /// 保存注册的局部形状、世界变换和存活状态。
+        /// </summary>
         private struct Entry
         {
             public Transform3 Transform;
@@ -195,30 +292,41 @@ namespace AbilityKit.Core.Mathematics
         private readonly CollisionShapeRevisions _shapeRevisions = new CollisionShapeRevisions();
         private readonly Combat.Collision.CollisionLayerMatrix _layerMatrix;
 
+        /// <summary>
+        /// 创建不含碰撞体的世界，并初始化默认层关系。
+        /// </summary>
         public NaiveCollisionWorld()
         {
             _layerMatrix = new Combat.Collision.CollisionLayerMatrix();
         }
 
-        // ============ ICollisionLayerRelation 实现 ============
-
+        /// <summary>
+        /// 同时更新两个方向的层关系，不修改已登记的碰撞体。
+        /// </summary>
         public void SetRelation(int layerA, int layerB, CollisionResponse response)
         {
             _layerMatrix.SetRelation(layerA, layerB, response);
         }
 
+        /// <summary>
+        /// 获取两个层的配置关系；越界层返回忽略。
+        /// </summary>
         public CollisionResponse GetRelation(int layerA, int layerB)
         {
             return _layerMatrix.GetRelation(layerA, layerB);
         }
 
+        /// <summary>
+        /// 判断层对是否允许检测，重叠与阻挡均返回真。
+        /// </summary>
         public bool ShouldDetect(int layerA, int layerB)
         {
             return _layerMatrix.ShouldDetect(layerA, layerB);
         }
 
-        // ============ ICollisionWorld 实现 ============
-
+        /// <summary>
+        /// 注册带世界变换的局部碰撞形状，返回此世界新分配的句柄。
+        /// </summary>
         public ColliderId Add(in Transform3 transform, in ColliderShape localShape, int layerId)
         {
             var id = new ColliderId(_nextId++);
@@ -227,6 +335,9 @@ namespace AbilityKit.Core.Mathematics
             return id;
         }
 
+        /// <summary>
+        /// 将存活条目标为已移除；句柄不存在或已失效时返回假。
+        /// </summary>
         public bool Remove(ColliderId id)
         {
             var idx = id.Value - 1;
@@ -239,6 +350,9 @@ namespace AbilityKit.Core.Mathematics
             return true;
         }
 
+        /// <summary>
+        /// 替换存活碰撞体的世界变换，保留局部形状和层。
+        /// </summary>
         public bool UpdateTransform(ColliderId id, in Transform3 transform)
         {
             var idx = id.Value - 1;
@@ -251,6 +365,9 @@ namespace AbilityKit.Core.Mathematics
             return true;
         }
 
+        /// <summary>
+        /// 替换存活碰撞体的局部形状，保留变换和层。
+        /// </summary>
         public bool UpdateShape(ColliderId id, in ColliderShape localShape)
         {
             var idx = id.Value - 1;
@@ -263,6 +380,9 @@ namespace AbilityKit.Core.Mathematics
             return true;
         }
 
+        /// <summary>
+        /// 更新存活碰撞体的层；层变化会更新新旧两层的形状修订。
+        /// </summary>
         public bool UpdateLayer(ColliderId id, int layerId)
         {
             var idx = id.Value - 1;
@@ -275,6 +395,9 @@ namespace AbilityKit.Core.Mathematics
             return true;
         }
 
+        /// <summary>
+        /// 同时更新存活碰撞体的世界变换和局部形状，保留原层。
+        /// </summary>
         public bool Update(ColliderId id, in Transform3 transform, in ColliderShape localShape)
         {
             var idx = id.Value - 1;
@@ -310,6 +433,9 @@ namespace AbilityKit.Core.Mathematics
             return _shapeRevisions.Read(includeMask);
         }
 
+        /// <summary>
+        /// 查找存活碰撞体的层；句柄不存在或已移除时返回假。
+        /// </summary>
         public bool GetLayer(ColliderId id, out int layerId)
         {
             layerId = 0;
@@ -321,11 +447,17 @@ namespace AbilityKit.Core.Mathematics
             return true;
         }
 
+        /// <summary>
+        /// 查询矩阵是否允许检测指定层对，不检查几何是否相交。
+        /// </summary>
         public bool ShouldCollide(int layerA, int layerB)
         {
             return _layerMatrix.ShouldDetect(layerA, layerB);
         }
 
+        /// <summary>
+        /// 遍历符合过滤条件的形状，返回最大距离内最近的射线命中。
+        /// </summary>
         public bool Raycast(in Ray3 ray, float maxDistance, in Combat.Collision.LayerFilter filter, out RaycastHit hit)
         {
             var best = float.PositiveInfinity;
@@ -361,6 +493,9 @@ namespace AbilityKit.Core.Mathematics
             return false;
         }
 
+        /// <summary>
+        /// 遍历候选形状并返回盒体在距离上限内的最近平移命中。
+        /// </summary>
         public bool SweepOrientedBox(in OrientedBoxSweep box, in Vec3 direction, float maxDistance, in Combat.Collision.LayerFilter filter, out RaycastHit hit)
         {
             var dir = DeterministicMathBridge.Normalize(in direction);
@@ -401,6 +536,9 @@ namespace AbilityKit.Core.Mathematics
             return false;
         }
 
+        /// <summary>
+        /// 遍历候选形状并返回球心在距离上限内的最近扫掠命中。
+        /// </summary>
         public bool SweepSphere(in Vec3 start, in Vec3 direction, float maxDistance, float radius, in Combat.Collision.LayerFilter filter, out RaycastHit hit)
         {
             var dir = DeterministicMathBridge.Normalize(in direction);
@@ -440,6 +578,9 @@ namespace AbilityKit.Core.Mathematics
             return false;
         }
 
+        /// <summary>
+        /// 对世界空间球体与各候选形状做三维重叠检测，按句柄升序追加并返回本次命中数。
+        /// </summary>
         public int OverlapSphere(in Sphere sphere, in Combat.Collision.LayerFilter filter, List<ColliderId> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -461,6 +602,9 @@ namespace AbilityKit.Core.Mathematics
             return count;
         }
 
+        /// <summary>
+        /// 按水平轮廓与候选形状的近似包络判断重叠，按句柄升序追加并返回本次命中数。
+        /// </summary>
         public int OverlapShape(in OverlapShapeQuery shape, in Combat.Collision.LayerFilter filter, List<ColliderId> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -488,6 +632,9 @@ namespace AbilityKit.Core.Mathematics
             return count;
         }
 
+        /// <summary>
+        /// 以世界空间中心和近似包络半径描述各存活形状，按句柄升序追加到列表。
+        /// </summary>
         public void CopyColliderBounds(List<ColliderBounds> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -636,30 +783,82 @@ namespace AbilityKit.Core.Mathematics
     }
 
     /// <summary>
-    /// Broadphase-backed overlap query for area effects. The query is expressed on
-    /// the XZ plane; implementations may use the collider's conservative bounds
-    /// for the final narrow phase.
+    /// 区域在水平 XZ 平面上使用的查询轮廓类型；实现可以用候选碰撞体的包络近似判断重叠。
     /// </summary>
     public enum OverlapShapeKind
     {
+        /// <summary>
+        /// 以锚点为圆心、以外半径为边界的圆盘。
+        /// </summary>
         Circle = 0,
+        /// <summary>
+        /// 以锚点为圆心、以朝向为中轴的扇区。
+        /// </summary>
         Sector = 1,
+        /// <summary>
+        /// 以朝向确定纵轴，锚点可位于中心或起始边中点的矩形。
+        /// </summary>
         Rectangle = 2,
+        /// <summary>
+        /// 以锚点为圆心、由内外半径围成的圆环。
+        /// </summary>
         Ring = 3,
     }
 
+    /// <summary>
+    /// 描述世界空间中的水平范围查询；所用尺寸随形状类型而定，不包含增长或旋转时间轴。
+    /// </summary>
     public readonly struct OverlapShapeQuery
     {
+        /// <summary>
+        /// 决定使用哪些尺寸、方向和锚点规则的范围类型。
+        /// </summary>
         public readonly OverlapShapeKind Kind;
+        /// <summary>
+        /// 查询的世界空间锚点；对端点矩形表示起始边中点，对其他轮廓表示中心。
+        /// </summary>
         public readonly Vec3 Anchor;
+        /// <summary>
+        /// 归一化后的输入朝向，用于确定扇区中轴或矩形纵轴；调用方应提供水平朝向。
+        /// </summary>
         public readonly Vec3 Forward;
+        /// <summary>
+        /// 径向形状的非负外半径，也用于推导缺省的矩形尺寸。
+        /// </summary>
         public readonly float Radius;
+        /// <summary>
+        /// 圆环内半径，限制在零与外半径之间。
+        /// </summary>
         public readonly float InnerRadius;
+        /// <summary>
+        /// 从扇区中轴到边缘的夹角，单位为度，范围为零至一百八十。
+        /// </summary>
         public readonly float HalfAngleDeg;
+        /// <summary>
+        /// 矩形横向完整宽度，两侧相对纵轴对称。
+        /// </summary>
         public readonly float Width;
+        /// <summary>
+        /// 矩形纵向完整长度，不是半长度。
+        /// </summary>
         public readonly float Length;
+        /// <summary>
+        /// 为真时矩形从锚点沿前向延伸整个长度；为假时矩形以锚点居中。其他形状不使用此标记。
+        /// </summary>
         public readonly bool AnchorAtOrigin;
 
+        /// <summary>
+        /// 创建范围查询并约束尺寸；矩形的非正宽度和长度各自回退到外半径的两倍。
+        /// </summary>
+        /// <param name="kind">要查询的范围类型。</param>
+        /// <param name="anchor">世界空间的中心或矩形起始边中点。</param>
+        /// <param name="forward">用于确定轮廓方向的向量。</param>
+        /// <param name="radius">外半径，负值按零处理。</param>
+        /// <param name="halfAngleDeg">扇区半角，单位为度。</param>
+        /// <param name="width">矩形完整宽度。</param>
+        /// <param name="length">矩形完整长度。</param>
+        /// <param name="anchorAtOrigin">矩形是否从起始边向前延伸。</param>
+        /// <param name="innerRadius">圆环内半径，不超过外半径。</param>
         public OverlapShapeQuery(
             OverlapShapeKind kind,
             in Vec3 anchor,
@@ -688,8 +887,18 @@ namespace AbilityKit.Core.Mathematics
         }
     }
 
+    /// <summary>
+    /// 可选的范围重叠查询能力；非圆形 Area 需要宿主碰撞世界显式实现此接口。
+    /// </summary>
     public interface IShapeOverlapCollisionWorld
     {
+        /// <summary>
+        /// 将与给定轮廓重叠的碰撞体追加到调用方的列表。
+        /// </summary>
+        /// <param name="shape">当前时刻的世界空间查询轮廓，不表示沿时间的扫掠。</param>
+        /// <param name="filter">候选碰撞体的层和句柄过滤条件。</param>
+        /// <param name="results">接收追加结果的非空列表；调用方负责清空旧结果。</param>
+        /// <returns>本次追加的碰撞体数量。</returns>
         int OverlapShape(
             in OverlapShapeQuery shape,
             in Combat.Collision.LayerFilter filter,

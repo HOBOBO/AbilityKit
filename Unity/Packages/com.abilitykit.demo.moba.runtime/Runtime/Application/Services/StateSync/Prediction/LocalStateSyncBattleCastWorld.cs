@@ -30,6 +30,53 @@ using AbilityKit.Triggering.Runtime.Plan.Json;
 namespace AbilityKit.Game.Flow
 {
     /// <summary>
+    /// 显式网络预测绑定的首次装配。只交付尚未导入截面的私有初始世界一次；
+    /// 后续请求仍经原工厂创建独立世界。绑定失败或提前退役只释放未交付的实例。
+    /// </summary>
+    internal sealed class LocalStateSyncCandidateBootstrap : IDisposable
+    {
+        private Func<EntitasWorld> _create;
+        private EntitasWorld _ready;
+        internal LocalStateSyncSkillRecoverySettings Settings { get; }
+
+        internal LocalStateSyncCandidateBootstrap(Func<EntitasWorld> create)
+        {
+            _create = create ?? throw new ArgumentNullException(nameof(create));
+            var world = create() ?? throw new InvalidOperationException("候选初始化未返回世界。");
+            try
+            {
+                Settings = world.Services.Resolve<LocalStateSyncSkillRecoverySettings>() ??
+                    throw new InvalidOperationException("候选初始化缺少技能恢复设置。");
+                _ready = world;
+            }
+            catch
+            {
+                world.Dispose();
+                throw;
+            }
+        }
+
+        internal EntitasWorld Take()
+        {
+            var create = _create ?? throw new ObjectDisposedException(nameof(LocalStateSyncCandidateBootstrap));
+            var world = _ready;
+            _ready = null;
+            return world ?? create();
+        }
+
+        /// <summary>
+        /// 撤销工厂入口，不触及已移交给候选恢复链的世界。
+        /// </summary>
+        public void Dispose()
+        {
+            _create = null;
+            var world = _ready;
+            _ready = null;
+            world?.Dispose();
+        }
+    }
+
+    /// <summary>
     /// 已结算截面的槽位装载身份与绝对冷却，不携带活跃施法或资源事务。
     /// </summary>
     internal readonly struct LocalStateSyncCastSlot

@@ -5,9 +5,12 @@ using System.Linq;
 using AbilityKit.Ability.Explain;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Diagnostics;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Triggering.Runtime.Plan;
 using Newtonsoft.Json.Linq;
 using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaExplainPublishedContent;
+using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaStaticPlanReader;
 using static AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
@@ -17,16 +20,16 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         private static readonly (string Table, string Title)[] ObjectGroups =
             { (Buffs, "Buff"), (Areas, "区域（AOE）"), (Projectiles, "投射物"), (Launchers, "发射器") };
 
-        private static readonly (string Action, string Table, string Role, string[] Args)[] ObjectActions =
+        private static readonly (string Action, string Table, string Role, string Field)[] ObjectActions =
         {
-            (AddBuff, Buffs, "施加", new[] { "buffids", "buff_ids", "buffid", "buff_id", "id", "ids" }),
-            (RemoveBuff, Buffs, "移除", new[] { "buff_id", "buffid", "id" }),
-            (SourceBuff, Buffs, "读取 / 按条件消耗来源 Buff", new[] { "buff_id" }),
-            (SpawnArea, Areas, "创建", new[] { "area_id", "areaid", "aoe_id", "aoeid", "id" }),
-            (SpawnAreaBatch, Areas, "批量创建", new[] { "area_id", "areaid", "aoe_id", "aoeid", "id" }),
-            (SpawnAreaPattern, Areas, "图案创建", new[] { "area_id", "areaid", "aoe_id", "aoeid", "id" }),
-            (ShootProjectile, Projectiles, "发射", new[] { "projectile_id", "projectileid", "projectile" }),
-            (ShootProjectile, Launchers, "使用", new[] { "launcher_id", "launcherid", "launcher" })
+            (AddBuff, Buffs, "施加", "buff_ids"),
+            (RemoveBuff, Buffs, "移除", "buff_id"),
+            (SourceBuff, Buffs, "读取 / 按条件消耗来源 Buff", "buff_id"),
+            (SpawnArea, Areas, "创建", "area_id"),
+            (SpawnAreaBatch, Areas, "批量创建", "area_id"),
+            (SpawnAreaPattern, Areas, "图案创建", "area_id"),
+            (ShootProjectile, Projectiles, "发射", "projectile_id"),
+            (ShootProjectile, Launchers, "使用", "launcher_id")
         };
 
         private static readonly (string Field, string Event)[] BuffEvents =
@@ -76,12 +79,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 if (remaining-- <= 0 || depth >= 10 || !activeTriggers.Add(id)) { limited = true; return; }
                 try
                 {
-                    var row = _content.Find(Triggers, id);
-                    if (row == null) return;
-                    var actions = row["ExecutionRoot"] is JObject execution
-                        ? execution.Descendants().OfType<JObject>().Where(item => item["ActionId"] != null)
-                        : (row["Actions"] as JArray)?.OfType<JObject>() ?? Enumerable.Empty<JObject>();
-                    foreach (var action in actions)
+                    if (!_content.TryGetTriggerPlan(id, out var rule)) return;
+                    foreach (var (action, _) in MobaEffectiveTriggerActions.Enumerate(rule, $"trigger[{id}]"))
                     {
                         foreach (var reference in ReadObjectReferences(action))
                         {
@@ -180,27 +179,18 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             return card;
         }
 
-        private static IEnumerable<(string Action, string Table, string Role, int Id, string Field)> ReadObjectReferences(JObject action)
+        private static IEnumerable<(string Action, string Table, string Role, int Id, string Field)> ReadObjectReferences(ActionCallPlan action)
         {
-            if (action["Args"] is not JObject args || action["ActionId"]?.Type != JTokenType.Integer) yield break;
-            var actionId = action.Value<int>("ActionId");
+            var args = action.Args;
+            if (args == null) yield break;
             foreach (var reference in ObjectActions)
             {
-                if (actionId != TriggeringConstants.GetActionId(reference.Action).Value) continue;
-                var field = reference.Args.FirstOrDefault(name => args.GetValue(name, StringComparison.OrdinalIgnoreCase) != null);
-                if (field == null) continue;
-                yield return (reference.Action, reference.Table, reference.Role,
-                    ConstantId(args.GetValue(field, StringComparison.OrdinalIgnoreCase)), field);
+                if (action.Id.Value != TriggeringConstants.GetActionId(reference.Action).Value) continue;
+                var referencedIds = new HashSet<int>();
+                foreach (var (field, id) in ConfiguredIds(action, reference.Field))
+                    if (id == 0 || referencedIds.Add(id))
+                        yield return (reference.Action, reference.Table, reference.Role, id, field);
             }
-        }
-
-        private static int ConstantId(JToken token)
-        {
-            if (token is not JObject argument || argument.Value<string>("Kind") != "Const" ||
-                argument["ConstValue"]?.Type is not (JTokenType.Integer or JTokenType.Float)) return 0;
-            if ((argument.Value<double?>("Scale") ?? 1) != 1) return 0;
-            var value = argument.Value<double>("ConstValue");
-            return value > 0 && value < int.MaxValue && value == Math.Truncate(value) ? (int)value : 0;
         }
 
         internal const string TemplateAreaRadius = "使用模板默认半径";
@@ -209,11 +199,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         /// <summary>
         /// 只解释单次 spawn_area 的发布参数，不求值运行时引用或推断分支已执行。
         /// </summary>
-        internal static string ReadSpawnAreaRadius(JObject action)
+        internal static string ReadSpawnAreaRadius(ActionCallPlan action)
         {
-            if (action["Args"] is not JObject args ||
-                !TryFindUniqueArgument(args, out _, "radius", "radius_override", "radiusoverride") ||
-                ConstantNumber(args, "radius", "radius_override", "radiusoverride") is not double number)
+            if (ConstantNumber(action, "radius") is not double number)
                 return UnknownAreaRadius;
             var value = (float)number;
             if (float.IsNaN(value) || float.IsInfinity(value)) return UnknownAreaRadius;
@@ -221,19 +209,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         }
 
         private static string FormatRadius(float radius) => radius.ToString("G", CultureInfo.InvariantCulture);
-
-        private static bool TryFindUniqueArgument(JObject args, out JToken value, params string[] aliases)
-        {
-            value = null;
-            if (args == null) return false;
-            foreach (var property in args.Properties())
-            {
-                if (!aliases.Contains(property.Name, StringComparer.OrdinalIgnoreCase)) continue;
-                if (value != null) return false;
-                value = property.Value;
-            }
-            return true;
-        }
 
         private static BattleDiagnosticDefinitionKind DiagnosticDefinition(string table) => table switch
         {

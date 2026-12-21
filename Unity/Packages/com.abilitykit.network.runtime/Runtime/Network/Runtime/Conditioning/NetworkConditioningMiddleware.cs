@@ -26,6 +26,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
             public long DeliverAtMs;
             public long ObservedAtMs;
             public long Sequence;
+            public long DecisionOrdinal;
             public bool Inbound;
             public NetworkPacketHeader Header;
             public byte[] Payload = Array.Empty<byte>();
@@ -57,6 +58,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
         private long? _lastOutboundScheduleOverrunMs;
         private int _decisionCount;
         private int _decisionNext;
+        private long _decisionOrdinal;
         private long? _scenarioStartMs;
         private long _clearGeneration;
 
@@ -218,6 +220,13 @@ namespace AbilityKit.Network.Runtime.Conditioning
                         lock (_gate)
                         {
                             if (generation != _clearGeneration) continue;
+                            if (_decisions != null && _decisionOrdinal - packet.DecisionOrdinal <= _decisions.Length)
+                            {
+                                var slot = (int)(packet.DecisionOrdinal % _decisions.Length);
+                                var decision = _decisions[slot];
+                                _decisions[slot] = new NetworkConditionDecision(decision.ObservedAtMs, decision.DeliverAtMs,
+                                    decision.Inbound, decision.OpCode, decision.Sequence, decision.DropReason, decision.Reordered, nowMs);
+                            }
                             if (packet.Inbound)
                             {
                                 _inboundDelivered++;
@@ -381,7 +390,7 @@ namespace AbilityKit.Network.Runtime.Conditioning
             if (_preserveOrder && profile.BaseLatencyMs == 0 && profile.JitterMs == 0 && profile.BandwidthKbps == 0 &&
                 profile.PacketLossRate == 0d && profile.ReorderRate == 0d && switchBarrier == 0)
             {
-                RecordDecision(now, now, inbound, header, NetworkConditionDropReason.None);
+                RecordDecision(now, now, inbound, header, NetworkConditionDropReason.None, dispatchedAtMs: now);
                 if (inbound)
                 {
                     _inboundDelivered++;
@@ -459,16 +468,18 @@ namespace AbilityKit.Network.Runtime.Conditioning
             packet.PayloadLength = payload.Count;
             packet.Next = next;
             _pending.Add(packet);
+            packet.DecisionOrdinal = _decisionOrdinal;
             RecordDecision(now, packet.DeliverAtMs, inbound, header, NetworkConditionDropReason.None, reordered);
             return true;
         }
 
         private void RecordDecision(long now, long deliverAt, bool inbound, NetworkPacketHeader header,
-            NetworkConditionDropReason dropReason, bool reordered = false)
+            NetworkConditionDropReason dropReason, bool reordered = false, long? dispatchedAtMs = null)
         {
             if (_decisions == null) return;
             _decisions[_decisionNext] = new NetworkConditionDecision(now, deliverAt, inbound,
-                header.OpCode, header.Seq, dropReason, reordered);
+                header.OpCode, header.Seq, dropReason, reordered, dispatchedAtMs);
+            _decisionOrdinal++;
             _decisionNext = (_decisionNext + 1) % _decisions.Length;
             if (_decisionCount < _decisions.Length) _decisionCount++;
         }

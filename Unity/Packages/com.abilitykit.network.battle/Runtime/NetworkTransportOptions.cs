@@ -22,11 +22,72 @@ namespace AbilityKit.Network.Battle
         public uint OpRenewSession;
         public string SessionToken;
         public Func<string, ArraySegment<byte>> SerializeRenewSession;
+        /// <summary>
+        /// 每条物理连接续期后、订阅前的可选协议协商操作码；零表示无需协商。
+        /// </summary>
+        public uint OpNegotiateProtocol;
+        /// <summary>
+        /// 为本次连接构建协议声明。
+        /// </summary>
+        public Func<ArraySegment<byte>> SerializeProtocolAdvertisement;
+        /// <summary>
+        /// 校验本次连接的能力交集；抛出异常时不订阅，也不开放输入。
+        /// </summary>
+        public Action<ArraySegment<byte>> ValidateProtocolAdvertisement;
         public uint OpPostAuthentication;
         /// <summary>
         /// 此传输选用的状态同步输入代际；空值表示使用原输入与订阅入口。
         /// </summary>
-        public Guid StateSyncInputGeneration;
+        public Guid StateSyncInputGeneration
+        {
+            get { lock (_inputGate) return _inputGeneration; }
+            set
+            {
+                lock (_inputGate)
+                {
+                    if (_inputGeneration == value) return;
+                    if (_producerConnected) throw new InvalidOperationException("连接建立后不能直接替换输入代际。");
+                    _inputGeneration = value;
+                    _inputSequence = 0;
+                }
+            }
+        }
+
+        private readonly object _inputGate = new object();
+        private Guid _inputGeneration;
+        private ulong _inputSequence;
+        private bool _producerConnected;
+
+        /// <summary>
+        /// 首次连接沿用装配代际；后续物理连接必须在订阅和输入开放前更换生产者。
+        /// </summary>
+        internal void BeginStateSyncConnection()
+        {
+            lock (_inputGate)
+            {
+                if (_inputGeneration == Guid.Empty) return;
+                if (_producerConnected)
+                {
+                    _inputGeneration = Guid.NewGuid();
+                    _inputSequence = 0;
+                }
+                _producerConnected = true;
+            }
+        }
+
+        /// <summary>
+        /// 仅为当前状态同步生产者分配序号。已退役的输入不能占用新代首号。
+        /// </summary>
+        public ulong NextStateSyncInputSequence(Guid expectedGeneration)
+        {
+            lock (_inputGate)
+            {
+                if (expectedGeneration == Guid.Empty || expectedGeneration != _inputGeneration)
+                    throw new InvalidOperationException("状态同步输入生产者已失效。");
+                return checked(++_inputSequence);
+            }
+        }
+
         public Func<ArraySegment<byte>> SerializePostAuthentication;
         public Func<string, long, ArraySegment<byte>> SerializePostAuthenticationWithReliableEventCursor;
         /// <summary>

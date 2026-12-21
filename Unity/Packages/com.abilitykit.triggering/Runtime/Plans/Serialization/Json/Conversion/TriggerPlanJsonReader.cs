@@ -16,14 +16,21 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             string json, string sourceName, Func<TriggerCueDescriptor, ITriggerCue> createCue,
             out TriggerPlanJsonDatabase.TriggerPlanDatabaseDto dto, out TriggerPlanJsonFormat format)
         {
+            dto = Parse(json, sourceName, out format);
+            return Read(dto, createCue);
+        }
+
+        internal static TriggerPlanJsonDatabase.TriggerPlanDatabaseDto Parse(
+            string json, string sourceName, out TriggerPlanJsonFormat format)
+        {
             if (string.IsNullOrEmpty(json))
                 throw new InvalidOperationException($"Trigger plan json is empty: {sourceName ?? "<json>"}");
 
             var result = _parser.Parse(json, sourceName);
-            dto = result.Dto;
+            var dto = result.Dto;
             format = result.Format;
             if (result.Success && dto != null)
-                return Read(dto, createCue);
+                return dto;
 
             var error = result.FirstError;
             var message = string.IsNullOrEmpty(error.Message)
@@ -33,41 +40,49 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         }
 
         internal static TriggerPlanRecordStore<TriggerPlanJsonDatabase.Record> Read(
-            TriggerPlanJsonDatabase.TriggerPlanDatabaseDto dto, Func<TriggerCueDescriptor, ITriggerCue> createCue)
+            TriggerPlanJsonDatabase.TriggerPlanDatabaseDto dto, Func<TriggerCueDescriptor, ITriggerCue> createCue,
+            TriggerPlanJsonDatabase.DocumentLoadMeasurement timing = null)
         {
-            dto = TriggerPlanModuleExpander.Expand(dto);
-            var store = new TriggerPlanRecordStore<TriggerPlanJsonDatabase.Record>(
-                record => (record.TriggerId, record.ExecutionRoot), dto?.Strings, dto?.Blackboards);
-            if (dto?.Triggers == null) return store;
-
-            var referenceCatalog = new Lazy<TriggerPlanExecutionNodeReferenceCatalog>(
-                () => new TriggerPlanExecutionNodeReferenceCatalog(dto), isThreadSafe: false);
-
-            foreach (var trigger in dto.Triggers)
+            var started = timing != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            try { dto = TriggerPlanModuleExpander.Expand(dto); }
+            finally { if (timing != null) timing.Expand = System.Diagnostics.Stopwatch.GetTimestamp() - started; }
+            started = timing != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            try
             {
-                if (trigger == null || trigger.TriggerId <= 0) continue;
+                var store = new TriggerPlanRecordStore<TriggerPlanJsonDatabase.Record>(
+                    record => (record.TriggerId, record.ExecutionRoot), dto?.Strings, dto?.Blackboards,
+                    timing?.TemplateHit == true ? dto?.Triggers?.Count ?? 0 : 0);
+                if (dto?.Triggers == null) return store;
 
-                var eventId = trigger.EventId;
-                if (eventId == 0 && !string.IsNullOrEmpty(trigger.EventName))
-                    eventId = StableStringId.Get("event:" + trigger.EventName);
+                var referenceCatalog = new Lazy<TriggerPlanExecutionNodeReferenceCatalog>(
+                    () => new TriggerPlanExecutionNodeReferenceCatalog(dto), isThreadSafe: false);
 
-                var cueDescriptor = new TriggerCueDescriptor(
-                    kind: trigger.CueId,
-                    cueId: trigger.CueId,
-                    primaryAssetId: trigger.CuePrimaryAssetId,
-                    secondaryAssetId: trigger.CueSecondaryAssetId,
-                    payload: trigger.CuePayload);
-                var cue = createCue(cueDescriptor) ?? NullTriggerCue.Instance;
-                var (plan, executionRoot) = TriggerPlanConverter.Convert(trigger, referenceCatalog, cue);
-                var scope = Enum.IsDefined(typeof(TriggerPlanScope), trigger.Scope)
-                    ? trigger.Scope
-                    : TriggerPlanScope.Global;
-                var record = new TriggerPlanJsonDatabase.Record(
-                    trigger.TriggerId, trigger.EventName, eventId, scope, in plan, executionRoot);
-                store.Append(in record);
+                foreach (var trigger in dto.Triggers)
+                {
+                    if (trigger == null || trigger.TriggerId <= 0) continue;
+
+                    var eventId = trigger.EventId;
+                    if (eventId == 0 && !string.IsNullOrEmpty(trigger.EventName))
+                        eventId = StableStringId.Get("event:" + trigger.EventName);
+
+                    var cueDescriptor = new TriggerCueDescriptor(
+                        kind: trigger.CueId,
+                        cueId: trigger.CueId,
+                        primaryAssetId: trigger.CuePrimaryAssetId,
+                        secondaryAssetId: trigger.CueSecondaryAssetId,
+                        payload: trigger.CuePayload);
+                    var cue = createCue(cueDescriptor) ?? NullTriggerCue.Instance;
+                    var (plan, executionRoot) = TriggerPlanConverter.Convert(trigger, referenceCatalog, cue);
+                    var scope = trigger.Scope is TriggerPlanScope.Global or TriggerPlanScope.OwnerBound ||
+                        Enum.IsDefined(typeof(TriggerPlanScope), trigger.Scope) ? trigger.Scope : TriggerPlanScope.Global;
+                    var record = new TriggerPlanJsonDatabase.Record(
+                        trigger.TriggerId, trigger.EventName, eventId, scope, in plan, executionRoot);
+                    store.Append(in record);
+                }
+
+                return store;
             }
-
-            return store;
+            finally { if (timing != null) timing.Convert = System.Diagnostics.Stopwatch.GetTimestamp() - started; }
         }
     }
 }

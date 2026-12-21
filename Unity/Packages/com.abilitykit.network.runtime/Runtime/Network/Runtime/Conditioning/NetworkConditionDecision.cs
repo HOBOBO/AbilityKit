@@ -14,7 +14,12 @@ namespace AbilityKit.Network.Runtime.Conditioning
     {
         public NetworkConditionDecision(long observedAtMs, long deliverAtMs, bool inbound,
             uint opCode, uint sequence, NetworkConditionDropReason dropReason, bool reordered)
+            : this(observedAtMs, deliverAtMs, inbound, opCode, sequence, dropReason, reordered, null) { }
+
+        internal NetworkConditionDecision(long observedAtMs, long deliverAtMs, bool inbound,
+            uint opCode, uint sequence, NetworkConditionDropReason dropReason, bool reordered, long? dispatchedAtMs)
         {
+            DispatchedAtMs = dispatchedAtMs;
             ObservedAtMs = observedAtMs;
             DeliverAtMs = deliverAtMs;
             Inbound = inbound;
@@ -26,6 +31,10 @@ namespace AbilityKit.Network.Runtime.Conditioning
 
         public long ObservedAtMs { get; }
         public long DeliverAtMs { get; }
+        /// <summary>
+        /// 直接放行或出队所属的驱动时刻，不是套接字完成时间；丢弃和仍在排队时为空。
+        /// </summary>
+        public long? DispatchedAtMs { get; }
         public bool Inbound { get; }
         public uint OpCode { get; }
         public uint Sequence { get; }

@@ -18,6 +18,8 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
         public Vec3 Position;
         public Vec3 Direction;
         public ProjectileExitReason ExitReason;
+        internal const string ExitEventId = "projectile.exit";
+        public bool HasExitReason => EventId == ExitEventId;
 
         /// <summary>
         /// 格挡退出的接触碰撞体；不把格挡方当作普通命中目标。

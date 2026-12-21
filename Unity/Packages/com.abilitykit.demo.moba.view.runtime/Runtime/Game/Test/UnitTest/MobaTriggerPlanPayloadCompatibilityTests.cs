@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Continuous;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
@@ -32,7 +33,6 @@ namespace AbilityKit.Game.Test.UnitTest
         public void ValidateDatabase_RejectsFieldUnsupportedByConcreteEventArgs()
         {
             var report = ValidatePayloadField<AttackInfo>(
-                MobaBattlePayloadAccessor.SupportsAttackInfoField,
                 MobaBattlePayloadFields.DamageValue);
 
             AssertReportContainsCode(report, "moba.trigger.plan.payload_field_incompatible");
@@ -43,11 +43,51 @@ namespace AbilityKit.Game.Test.UnitTest
         public void ValidateDatabase_AcceptsFieldSupportedByConcreteEventArgs()
         {
             var report = ValidatePayloadField<DamageResult>(
-                MobaBattlePayloadAccessor.SupportsDamageResultField,
                 MobaBattlePayloadFields.DamageValue);
 
             AssertReportDoesNotContainCode(report, "moba.trigger.plan.payload_field_incompatible");
             Assert.AreEqual(0, report.ErrorCount, report.FormatAllEntries());
+        }
+
+        [TestCase(MobaBattlePayloadFields.TargetHp)]
+        [TestCase(MobaBattlePayloadFields.TargetMaxHp)]
+        public void ValidateDatabase_RejectsUndeclaredCalculationHealthFields(string fieldName)
+        {
+            var report = ValidatePayloadField<AttackCalcInfo>(fieldName);
+            AssertReportContainsCode(report, "moba.trigger.plan.payload_field_incompatible");
+            Assert.IsTrue(report.ShouldBlockStartup);
+        }
+
+        [TestCase(MobaBattlePayloadFields.TargetActorId)]
+        [TestCase(MobaBattlePayloadFields.FinalDamage)]
+        [TestCase(MobaBattlePayloadFields.HpDamage)]
+        public void ValidateDatabase_AcceptsDeclaredCalculationFields(string fieldName)
+        {
+            var report = ValidatePayloadField<AttackCalcInfo>(fieldName);
+            AssertReportDoesNotContainCode(report, "moba.trigger.plan.payload_field_incompatible");
+            Assert.AreEqual(0, report.ErrorCount, report.FormatAllEntries());
+        }
+
+        [TestCase("summon_actor_id")]
+        [TestCase("summon_id")]
+        [TestCase("owner_actor_id")]
+        [TestCase("root_owner_actor_id")]
+        [TestCase("reason")]
+        public void ValidateDatabase_AcceptsDeclaredSummonFields(string fieldName)
+        {
+            var report = ValidatePayloadField<SummonEventPayload>(fieldName);
+            AssertReportDoesNotContainCode(report, "moba.trigger.plan.payload_field_incompatible");
+            Assert.AreEqual(0, report.ErrorCount, report.FormatAllEntries());
+        }
+
+        [TestCase("source_actor_id")]
+        [TestCase("target_actor_id")]
+        [TestCase("damage_value")]
+        public void ValidateDatabase_RejectsUndeclaredSummonFields(string fieldName)
+        {
+            var report = ValidatePayloadField<SummonEventPayload>(fieldName);
+            AssertReportContainsCode(report, "moba.trigger.plan.payload_field_incompatible");
+            Assert.IsTrue(report.ShouldBlockStartup);
         }
 
         [Test]
@@ -55,9 +95,9 @@ namespace AbilityKit.Game.Test.UnitTest
         {
             var actorFieldId = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.UnitActorId);
             var payload = new UnitEventPayload(1234, Team.Team1, EntityMainType.Unit, UnitSubType.Hero, default, 3003);
-            var accessor = new MobaBattlePayloadAccessor();
+            var accessor = new MobaUnitEventPayloadAccessor();
 
-            Assert.IsTrue(MobaBattlePayloadAccessor.SupportsUnitEventField(actorFieldId));
+            Assert.IsTrue(MobaUnitEventPayloadAccessor.SupportsField(actorFieldId));
             Assert.IsTrue(accessor.TryGet(in payload, actorFieldId, out int actorId));
             Assert.AreEqual(1234, actorId);
             Assert.IsTrue(accessor.TryGet(in payload, actorFieldId, out double actorIdAsNumber));
@@ -69,9 +109,9 @@ namespace AbilityKit.Game.Test.UnitTest
         public void ProjectileHitPayloadAccessor_ExposesRollbackFlightSnapshotFields()
         {
             var registry = new PayloadAccessorRegistry();
-            var accessor = new MobaBattlePayloadAccessor();
-            registry.RegisterIntAccessor<ProjectileHitArgs>(accessor, MobaBattlePayloadAccessor.SupportsProjectileHitField);
-            registry.RegisterDoubleAccessor<ProjectileHitArgs>(accessor, MobaBattlePayloadAccessor.SupportsProjectileHitField);
+            var accessor = new MobaProjectileHitPayloadAccessor();
+            registry.RegisterIntAccessor<ProjectileHitArgs>(accessor, MobaProjectileHitPayloadAccessor.SupportsIntField);
+            registry.RegisterDoubleAccessor<ProjectileHitArgs>(accessor, MobaProjectileHitPayloadAccessor.SupportsField);
 
             var payload = new ProjectileHitArgs
             {
@@ -97,9 +137,9 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsTrue(registry.TryGetDouble(in boxed,
                 MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.ProjectileSpawnPositionZ), out var spawnZ));
             Assert.AreEqual(3d, spawnZ);
-            Assert.IsTrue(MobaBattlePayloadAccessor.SupportsProjectileHitField(
+            Assert.IsTrue(MobaProjectileHitPayloadAccessor.SupportsField(
                 MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.ProjectileDistanceTravelled)));
-            Assert.IsFalse(MobaBattlePayloadAccessor.SupportsProjectileHitField(
+            Assert.IsFalse(MobaProjectileHitPayloadAccessor.SupportsField(
                 MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetHp)));
         }
 
@@ -340,7 +380,9 @@ namespace AbilityKit.Game.Test.UnitTest
                 .WithOwnerContext(1002)
                 .WithSkillRuntime(in runtimeHandle)
                 .Build();
-            var links = new MobaProjectileLinkService();
+            var links = WorldTestInjector.For(new MobaProjectileLinkService())
+                .With(new MobaSkillCastRuntimeService())
+                .Build();
 
             links.BindLauncherSource(launcherActorId, in source);
             links.BindLauncherRetain(launcherActorId, in retainHandle);
@@ -485,7 +527,9 @@ namespace AbilityKit.Game.Test.UnitTest
 
             var exception = Assert.Throws<InvalidOperationException>(() =>
                 payload.TryResolveContextSource(out _));
-            StringAssert.Contains("Conflicting formal context providers", exception.Message);
+            StringAssert.Contains("Conflicting execution provenance", exception.Message);
+            StringAssert.Contains("field=sourceContextId", exception.Message);
+            StringAssert.Contains("current=3002, incoming=4002", exception.Message);
         }
 
         [Test]
@@ -614,15 +658,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     skillRuntimeHandle: default,
                     frame: 0);
                 var continuous = new BorrowedContextContinuous(context);
-                var binderType = typeof(MobaContinuousManager).Assembly.GetType(
-                    "AbilityKit.Demo.Moba.Services.MobaContinuousContextLifecycleBinder",
-                    throwOnError: true);
-                var binder = (IContinuousLifecycleBinder)Activator.CreateInstance(
-                    binderType,
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                    binder: null,
-                    args: new object[] { trace, null },
-                    culture: null);
+                var binder = new MobaContinuousContextLifecycleBinder();
 
                 binder.OnEnded(continuous, ContinuousEndReason.Completed, manager: null);
 
@@ -636,7 +672,6 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         private static MobaRuntimeValidationReport ValidatePayloadField<TArgs>(
-            Func<int, bool> supportsField,
             string fieldName)
         {
             var fieldId = MobaBattlePayloadFields.FieldId(fieldName);
@@ -661,20 +696,7 @@ namespace AbilityKit.Game.Test.UnitTest
             eventRegistry.RegisterExact<TArgs>(EventName);
 
             var payloadRegistry = new PayloadAccessorRegistry();
-            var battleAccessor = new MobaBattlePayloadAccessor();
-            if (typeof(TArgs) == typeof(AttackInfo))
-            {
-                payloadRegistry.RegisterIntAccessor<AttackInfo>(battleAccessor, supportsField);
-            }
-            else if (typeof(TArgs) == typeof(DamageResult))
-            {
-                payloadRegistry.RegisterIntAccessor<DamageResult>(battleAccessor, supportsField);
-                payloadRegistry.RegisterDoubleAccessor<DamageResult>(battleAccessor, supportsField);
-            }
-            else
-            {
-                Assert.Fail("Unsupported test event args type: " + typeof(TArgs).Name);
-            }
+            MobaGeneratedPayloadAccessorManifest.Register(payloadRegistry);
 
             var report = new MobaRuntimeValidationReport();
             MobaTriggerPlanIntegrityValidator.ValidateDatabase(

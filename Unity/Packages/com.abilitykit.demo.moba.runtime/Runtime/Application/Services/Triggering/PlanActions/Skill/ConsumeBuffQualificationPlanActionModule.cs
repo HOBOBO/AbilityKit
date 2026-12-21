@@ -9,22 +9,19 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("consume_buff_qualification", AuthoringDisplayName = "消费来源强化资格", AuthoringCategory = "Action/Skill")]
     public readonly struct ConsumeBuffQualificationArgs
     {
         public readonly int HitTriggerId;
-        public ConsumeBuffQualificationArgs(int id)
+        public ConsumeBuffQualificationArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "hit_trigger_id", DisplayName = "hit trigger")] int id)
         { if (id <= 0) throw new ArgumentOutOfRangeException(nameof(id)); HitTriggerId = id; }
     }
 
-    public sealed class ConsumeBuffQualificationSchema : MobaPlanActionSchemaBase<ConsumeBuffQualificationArgs>
-    {
-        public static readonly ConsumeBuffQualificationSchema Instance = new ConsumeBuffQualificationSchema();
-        protected override string ActionName => "consume_buff_qualification";
-        public override ConsumeBuffQualificationArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx) =>
-            new ConsumeBuffQualificationArgs(ReadInt(args, ctx, 0, "hit_trigger_id"));
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error) =>
-            RequireNumericValue(args, "hit trigger", out error, "hit_trigger_id");
-    }
+    /// <summary>
+    /// 由来源强化资格参数声明生成的动作 Schema。
+    /// </summary>
+    public sealed partial class ConsumeBuffQualificationSchema { }
 
     /// <summary>Explicit contact callback; does not subscribe to HP damage results.</summary>
     [PlanActionModule(order: MobaPlanActionModuleOrders.ConsumeBuffQualification)]

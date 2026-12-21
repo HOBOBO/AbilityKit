@@ -6,6 +6,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// consume_resource 动作的强类型参数，用于技能释放时消耗资源。
     /// </summary>
+    [GenerateMobaPlanActionSchema("consume_resource", AuthoringDisplayName = "消耗资源", AuthoringCategory = "Action/Resource",
+        AuthoringDisplayAfter = "amount", AuthoringDisplayFields = new[] { "resource_type" })]
     public readonly struct ConsumeResourceArgs
     {
         /// <summary>
@@ -23,7 +25,10 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         /// </summary>
         public readonly string FailMessageKey;
 
-        public ConsumeResourceArgs(ResourceType resourceType, float amount, string failMessageKey = null)
+        public ConsumeResourceArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)ResourceType.Mana, false, "resource_type", "resourcetype", "type", ValidateEnum = false, AuthoringOptionEnum = typeof(ResourceType))] ResourceType resourceType,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "amount", "cost", "value")] float amount,
+            [MobaPlanActionArg(MobaPlanActionArgKind.ConstructorDefault, 0, false)] string failMessageKey = null)
         {
             ResourceType = resourceType;
             Amount = amount;

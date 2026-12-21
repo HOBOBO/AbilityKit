@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Triggering.Registry;
@@ -8,29 +6,20 @@ using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [GenerateMobaPlanActionSchema("sample_skill_parameter", AuthoringDisplayName = "采样当前已学技能参数", AuthoringCategory = "Action/Skill")]
     public readonly struct SampleSkillParameterArgs
     {
         public readonly int SkillId;
         public readonly string Parameter;
         public readonly BlackboardWriteTarget Result;
-        public SampleSkillParameterArgs(int skillId, string parameter, BlackboardWriteTarget result)
+        public SampleSkillParameterArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "skill_id", RequirePresenceOnly = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.SkillSemanticId)] int skillId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.String, 0, true, "parameter", RequirePresenceOnly = true)] string parameter,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardNumberOutput, 0, true, "result", RequirePresenceOnly = true, AuthoringRequired = false)] BlackboardWriteTarget result)
         { SkillId = skillId; Parameter = parameter; Result = result; }
     }
 
-    public sealed class SampleSkillParameterSchema : MobaPlanActionSchemaBase<SampleSkillParameterArgs>
-    {
-        public static readonly SampleSkillParameterSchema Instance = new SampleSkillParameterSchema();
-        protected override string ActionName => "sample_skill_parameter";
-        public override SampleSkillParameterArgs ParseArgs(Dictionary<string, ActionArgValue> args, ExecCtx<IWorldResolver> ctx)
-        {
-            TryReadBlackboardTarget(args, out var result, "result");
-            return new SampleSkillParameterArgs(ReadInt(args, ctx, 0, "skill_id"),
-                MobaEffectMagnitudeSchemaReader.ReadString(args, in ctx, "parameter"), result);
-        }
-        public override bool TryValidateArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-            => RequireAny(args, "skill_id", out error, "skill_id") &&
-               RequireAny(args, "parameter", out error, "parameter") && RequireAny(args, "result", out error, "result");
-    }
+    public sealed partial class SampleSkillParameterSchema { }
 
     [PlanActionModule(order: 10)]
     public sealed class SampleSkillParameterPlanActionModule : MobaPlanActionModuleBase<SampleSkillParameterArgs, SampleSkillParameterPlanActionModule>

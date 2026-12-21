@@ -1,5 +1,6 @@
 using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Demo.Moba.Gameplay.Triggering
 {
@@ -17,6 +18,11 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
         public const string WinTeamIdField = "win_team_id";
         public const string TeamIdField = "team_id";
         public const string ScoreField = "score";
+
+        /// <summary>
+        /// 使用与触发计划一致的载荷字段 ID。
+        /// </summary>
+        public static int FieldId(string fieldName) => StableStringId.Get("payload:" + fieldName);
 
         public static EventKey<GameplayLifecycleEventArgs> GetKey(string eventName)
         {

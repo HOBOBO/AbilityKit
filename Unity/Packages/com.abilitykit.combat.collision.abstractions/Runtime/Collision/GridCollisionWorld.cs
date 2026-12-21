@@ -22,6 +22,9 @@ namespace AbilityKit.Combat.Collision
         private readonly CollisionLayerMatrix _layerMatrix;
         private int[] _queryResults;
 
+        /// <summary>
+        /// 保存网格碰撞体的注册数据；广相索引另外保存世界包围盒。
+        /// </summary>
         private struct Entry
         {
             public Transform3 Transform;
@@ -30,6 +33,9 @@ namespace AbilityKit.Combat.Collision
             public bool Alive;
         }
 
+        /// <summary>
+        /// 按格子尺寸和初始条目容量创建空世界，并设置默认层关系。
+        /// </summary>
         public GridCollisionWorld(float cellSize = 4f, int initialCapacity = 64)
         {
             _broadphase = new GridBroadphase(cellSize, initialCapacity);
@@ -40,23 +46,33 @@ namespace AbilityKit.Combat.Collision
             _queryResults = new int[initialCapacity];
         }
 
-        // ============ ICollisionLayerRelation 实现 ============
-
+        /// <summary>
+        /// 对称设置两个层的响应，不改变网格中的碰撞体和查询掩码。
+        /// </summary>
         public void SetRelation(int layerA, int layerB, CollisionResponse response)
         {
             _layerMatrix.SetRelation(layerA, layerB, response);
         }
 
+        /// <summary>
+        /// 获取两个层的配置关系；越界层返回忽略。
+        /// </summary>
         public CollisionResponse GetRelation(int layerA, int layerB)
         {
             return _layerMatrix.GetRelation(layerA, layerB);
         }
 
+        /// <summary>
+        /// 判断指定层对是否允许检测，阻挡与重叠都返回真。
+        /// </summary>
         public bool ShouldDetect(int layerA, int layerB)
         {
             return _layerMatrix.ShouldDetect(layerA, layerB);
         }
 
+        /// <summary>
+        /// 按句柄升序向列表追加所有存活碰撞体的世界中心和近似包络半径。
+        /// </summary>
         public void CopyColliderBounds(List<ColliderBounds> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -69,6 +85,9 @@ namespace AbilityKit.Combat.Collision
             }
         }
 
+        /// <summary>
+        /// 按句柄升序追加存活碰撞体的世界形状，并返回本次追加数。
+        /// </summary>
         public int CopyWorldShapes(List<CollisionWorldDebugShape> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -86,8 +105,9 @@ namespace AbilityKit.Combat.Collision
             return count;
         }
 
-        // ============ ICollisionWorld 实现 ============
-
+        /// <summary>
+        /// 登记局部形状和世界变换，将世界包围盒写入网格并返回新句柄。
+        /// </summary>
         public ColliderId Add(in Transform3 transform, in ColliderShape localShape, int layerId)
         {
             var id = new ColliderId(_nextId++);
@@ -115,6 +135,9 @@ namespace AbilityKit.Combat.Collision
             return id;
         }
 
+        /// <summary>
+        /// 移除存活条目及其广相索引；句柄不存在或已失效时返回假。
+        /// </summary>
         public bool Remove(ColliderId id)
         {
             var idx = id.Value - 1;
@@ -127,6 +150,9 @@ namespace AbilityKit.Combat.Collision
             return true;
         }
 
+        /// <summary>
+        /// 更新存活条目的世界变换并刷新网格包围盒，不修改局部形状或层。
+        /// </summary>
         public bool UpdateTransform(ColliderId id, in Transform3 transform)
         {
             var idx = id.Value - 1;
@@ -140,6 +166,9 @@ namespace AbilityKit.Combat.Collision
             return true;
         }
 
+        /// <summary>
+        /// 更新存活条目的局部形状并刷新网格包围盒，不修改变换或层。
+        /// </summary>
         public bool UpdateShape(ColliderId id, in ColliderShape localShape)
         {
             var idx = id.Value - 1;
@@ -153,6 +182,9 @@ namespace AbilityKit.Combat.Collision
             return true;
         }
 
+        /// <summary>
+        /// 更新存活条目的层，改变层时同步更新新旧两层的形状修订。
+        /// </summary>
         public bool UpdateLayer(ColliderId id, int layerId)
         {
             var idx = id.Value - 1;
@@ -164,6 +196,9 @@ namespace AbilityKit.Combat.Collision
             return true;
         }
 
+        /// <summary>
+        /// 同时替换存活条目的世界变换和局部形状，并刷新网格包围盒。
+        /// </summary>
         public bool Update(ColliderId id, in Transform3 transform, in ColliderShape localShape)
         {
             var idx = id.Value - 1;
@@ -201,6 +236,9 @@ namespace AbilityKit.Combat.Collision
             return _shapeRevisions.Read(includeMask);
         }
 
+        /// <summary>
+        /// 查找存活碰撞体的层；句柄不存在或已失效时返回假。
+        /// </summary>
         public bool GetLayer(ColliderId id, out int layerId)
         {
             layerId = 0;
@@ -212,11 +250,17 @@ namespace AbilityKit.Combat.Collision
             return true;
         }
 
+        /// <summary>
+        /// 查询层矩阵是否允许检测，不进行实际几何判断。
+        /// </summary>
         public bool ShouldCollide(int layerA, int layerB)
         {
             return _layerMatrix.ShouldDetect(layerA, layerB);
         }
 
+        /// <summary>
+        /// 从网格候选中返回过滤后的最近射线命中；没有命中时返回假。
+        /// </summary>
         public bool Raycast(in Ray3 ray, float maxDistance, in LayerFilter filter, out RaycastHit hit)
         {
             var candidates = CollectCandidates(in ray, maxDistance, _queryResults);
@@ -255,6 +299,9 @@ namespace AbilityKit.Combat.Collision
             return false;
         }
 
+        /// <summary>
+        /// 从网格候选中筛出与世界空间球体重叠的碰撞体，追加到列表并返回本次追加数。
+        /// </summary>
         public int OverlapSphere(in Sphere sphere, in LayerFilter filter, List<ColliderId> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -284,6 +331,10 @@ namespace AbilityKit.Combat.Collision
             return resultCount;
         }
 
+        /// <summary>
+        /// 用网格收集候选，再按水平轮廓与候选包围盒的近似包络判断重叠。
+        /// </summary>
+        /// <remarks>结果按候选遍历顺序追加；返回值仅统计本次查询的追加数。</remarks>
         public int OverlapShape(in OverlapShapeQuery shape, in LayerFilter filter, List<ColliderId> results)
         {
             if (results == null) throw new ArgumentNullException(nameof(results));
@@ -365,7 +416,9 @@ namespace AbilityKit.Combat.Collision
                 var dot = Vec3.Dot(relative, forward) / radial;
                 var halfAngle = shape.HalfAngleDeg * (float)(Math.PI / 180.0);
                 var cos = DeterministicMathBridge.Cos(halfAngle);
-                // Inflate the angular boundary by the collider's conservative radius.
+                /*
+                 * 用包络半径放宽扇区夹角，避免只按碰撞体中心判定而漏掉跨越角边的候选。
+                 */
                 if (padding > 0f)
                 {
                     var tangentDenominator = MathUtil.Sqrt(MathUtil.Max(0f, radial * radial - padding * padding));
@@ -385,6 +438,9 @@ namespace AbilityKit.Combat.Collision
                 && Math.Abs(localRight) <= halfWidth + padding;
         }
 
+        /// <summary>
+        /// 用移动盒的扫掠包围盒收集网格候选，返回距离上限内最近的有向盒平移命中。
+        /// </summary>
         public bool SweepOrientedBox(in OrientedBoxSweep box, in Vec3 direction, float maxDistance, in LayerFilter filter, out RaycastHit hit)
         {
             var dir = DeterministicMathBridge.Normalize(in direction);
@@ -394,7 +450,9 @@ namespace AbilityKit.Combat.Collision
                 return false;
             }
 
-            // 扫掠路径 + 盒半范围的保守 AABB，用于 broadphase 取候选。
+            /*
+             * 沿路径两端的世界坐标扩张查询盒。此处直接使用半尺寸分量，未投影旋转后的盒轴。
+             */
             var far = box.Center + dir * maxDistance;
             var he = box.HalfExtents;
             var queryAabb = new Aabb(
@@ -440,6 +498,9 @@ namespace AbilityKit.Combat.Collision
             return false;
         }
 
+        /// <summary>
+        /// 用球体扫掠的包围盒收集网格候选，返回距离上限内最近的球体扫掠命中。
+        /// </summary>
         public bool SweepSphere(in Vec3 start, in Vec3 direction, float maxDistance, float radius, in LayerFilter filter, out RaycastHit hit)
         {
             var dir = DeterministicMathBridge.Normalize(in direction);
@@ -449,7 +510,9 @@ namespace AbilityKit.Combat.Collision
                 return false;
             }
 
-            // 扫掠路径 + 球半径的保守 AABB，用于 broadphase 取候选。
+            /*
+             * 沿球心路径的各坐标轴向外扩张半径，得到网格候选的查询包围盒。
+             */
             var far = start + dir * maxDistance;
             var ext = new Vec3(radius, radius, radius);
             var queryAabb = new Aabb(Vec3.Min(start, far) - ext, Vec3.Max(start, far) + ext);
@@ -519,9 +582,9 @@ namespace AbilityKit.Combat.Collision
                     return new Aabb(min - new Vec3(worldShape.Capsule.Radius, worldShape.Capsule.Radius, worldShape.Capsule.Radius),
                         max + new Vec3(worldShape.Capsule.Radius, worldShape.Capsule.Radius, worldShape.Capsule.Radius));
                 case ColliderShapeType.OBB:
-                    // OBB 的世界 AABB：half extents = 各 OBB 本地轴（世界系）在三个世界轴上的
-                    // 绝对投影之和。修复前 OBB 落到 default 分支，返回原点零尺寸 AABB，导致
-                    // broadphase 永远查不到 OBB 碰撞体——旋转矩形障碍因此对所有查询"隐形"。
+                    /*
+                     * 将旋转后各盒轴的半尺寸向量投影到世界轴，累加绝对值得到世界包围盒的半尺寸。
+                     */
                     worldShape.Obb.GetAxes(out var obbRight, out var obbUp, out var obbForward);
                     var obbHe = worldShape.Obb.HalfExtents;
                     var obbExt = new Vec3(

@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services.Attributes;
 using Xunit;
@@ -35,6 +34,62 @@ public sealed class AttributeWorldServicesModuleTests
         Assert.Equal(1, implementation.DisposeCount);
         Assert.Equal(0, ((TestMultiContractService)fromSecondScope).DisposeCount);
     }
+
+    [Fact]
+    public void Cached_plan_respects_each_builders_overrides_and_disposal_boundary()
+    {
+        AttributeWorldServicesModule.ClearCache();
+        var assemblies = new[] { typeof(AttributeWorldServicesModuleTests).Assembly };
+        var prefixes = new[] { typeof(AttributeWorldServicesModuleTests).Namespace! };
+        AttributeWorldServicesModule Module() => new(WorldServiceProfile.Default, assemblies, prefixes);
+
+        using var supplied = new TestMultiContractService();
+        using var first = new WorldContainerBuilder().RegisterExternalInstance<ITestPrimaryPort>(supplied)
+            .AddModule(Module()).Build();
+        using var second = new WorldContainerBuilder().AddModule(Module()).Build();
+        using var firstScope = first.CreateScope();
+        using var secondScope = second.CreateScope();
+        var firstService = firstScope.Resolve<TestMultiContractService>();
+        var secondService = secondScope.Resolve<TestMultiContractService>();
+        Assert.Same(supplied, firstScope.Resolve<ITestPrimaryPort>());
+        Assert.Same(firstService, firstScope.Resolve<ITestSecondaryPort>());
+        Assert.Same(secondService, secondScope.Resolve<ITestPrimaryPort>());
+        Assert.Same(secondService, secondScope.Resolve<ITestSecondaryPort>());
+        Assert.NotSame(firstService, secondService);
+        firstScope.Dispose();
+        first.Dispose();
+        Assert.Equal(1, firstService.DisposeCount);
+        Assert.Equal(0, supplied.DisposeCount);
+        Assert.Equal(0, secondService.DisposeCount);
+    }
+
+    [Fact]
+    public void Mixed_lifetimes_keep_independent_contracts_and_singletons_local_to_each_container()
+    {
+        var module = new AttributeWorldServicesModule(WorldServiceProfile.Default,
+            new[] { typeof(MixedService).Assembly }, new[] { typeof(MixedService).Namespace! });
+        var builder = new WorldContainerBuilder().AddModule(module);
+        Assert.DoesNotContain(builder.Registrations, item => item.ServiceType == typeof(MixedService));
+        using var first = builder.Build();
+        using var second = new WorldContainerBuilder().AddModule(module).Build();
+        using var firstScope = first.CreateScope();
+        using var nextScope = first.CreateScope();
+        using var otherScope = second.CreateScope();
+        var singleton = firstScope.Resolve<ISingletonPort>();
+        var scoped = firstScope.Resolve<IScopedPort>();
+        Assert.NotSame(singleton, scoped);
+        Assert.Same(singleton, nextScope.Resolve<ISingletonPort>());
+        Assert.NotSame(singleton, otherScope.Resolve<ISingletonPort>());
+        Assert.Same(scoped, firstScope.Resolve<IScopedPort>());
+        Assert.NotSame(scoped, nextScope.Resolve<IScopedPort>());
+    }
+
+    public interface ISingletonPort { }
+    public interface IScopedPort { }
+
+    [WorldService(typeof(ISingletonPort), WorldLifetime.Singleton)]
+    [WorldService(typeof(IScopedPort), WorldLifetime.Scoped)]
+    public sealed class MixedService : ISingletonPort, IScopedPort { }
 
     public interface ITestPrimaryPort
     {

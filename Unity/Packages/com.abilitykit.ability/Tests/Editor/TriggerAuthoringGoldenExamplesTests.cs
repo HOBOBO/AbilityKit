@@ -65,7 +65,7 @@ namespace AbilityKit.Ability.Editor.Tests
             var eventCatalog = ScriptableObject.CreateInstance<TriggerEventCatalogAsset>();
             var blackboardCatalog = ScriptableObject.CreateInstance<TriggerGlobalBlackboardCatalogAsset>();
             var templateCatalog = ScriptableObject.CreateInstance<TriggerAuthoringTemplateCatalogAsset>();
-            eventCatalog.Events = TriggerAuthoringProjectDefaults.CreateMobaEvents();
+            eventCatalog.Events = CreateSampleEvents();
             blackboardCatalog.Keys = TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys();
             project.SetCatalogs(eventCatalog, blackboardCatalog, templateCatalog);
             _tracked.Add(project);
@@ -142,10 +142,19 @@ namespace AbilityKit.Ability.Editor.Tests
             return new TriggerAuthoringValidationContext
             {
                 Types = TriggerTypeDescriptorCatalog.CreateForProject(null),
-                Events = new TriggerEventDescriptorCatalog(TriggerAuthoringProjectDefaults.CreateMobaEvents()),
+                Events = new TriggerEventDescriptorCatalog(CreateSampleEvents()),
                 GlobalBlackboard = new TriggerGlobalBlackboardDescriptorCatalog(
                     TriggerAuthoringProjectDefaults.CreateMobaBlackboardKeys())
             };
+        }
+
+        private static List<TriggerEventDefinitionData> CreateSampleEvents()
+        {
+            var events = TriggerAuthoringProjectDefaults.CreateMobaEventOverrides();
+            var damage = events.Find(definition => definition.Id == "damage.apply.after");
+            damage.PayloadType = "DamageResult";
+            damage.PayloadFields.Add(new TriggerPayloadFieldData { Path = "target_hp", Type = TriggerValueType.Number });
+            return events;
         }
 
         private static string FormatDiagnostics(IReadOnlyList<TriggerAuthoringDiagnostic> diagnostics)

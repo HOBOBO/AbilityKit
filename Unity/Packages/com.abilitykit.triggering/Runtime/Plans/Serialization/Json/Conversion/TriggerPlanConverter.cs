@@ -14,7 +14,7 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         {
             var values = new TriggerPlanJsonValueConverter(dto.Template);
             var plan = ConvertPlan(dto, cue, in values);
-            var executionRoot = TriggerPlanExecutionNodeConverter.ConvertExecutionRoot(dto, in values, referenceCatalog);
+            var executionRoot = TriggerPlanExecutionNodeConverter.ConvertExecutionRoot(dto, plan.Actions, in values, referenceCatalog);
             return (plan, executionRoot);
         }
 

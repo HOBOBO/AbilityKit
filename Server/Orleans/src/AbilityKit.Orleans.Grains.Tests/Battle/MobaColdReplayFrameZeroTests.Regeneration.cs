@@ -33,9 +33,7 @@ public sealed partial class MobaColdReplayFrameZeroTests
         Assert.InRange((after - before).ToDouble(), 1.599, 1.601);
         var projection = Assert.IsAssignableFrom<IFixedBaselineBattleSnapshotSource>(session)
             .CaptureFixedBaselineProjection(1, 30);
-        Assert.True(MobaStateSyncCuePayloadCodec.TryDecode(projection.Payload!, out var op,
-            out _, out var payload, out _));
-        Assert.Equal(MobaStateSyncOverheadPayloadCodec.OpCode, op);
+        var (payload, _) = DecodePlayerProjection(projection);
         var overhead = MobaStateSyncOverheadPayloadCodec.Decode(payload);
         var mana = Assert.Single(MobaActorIndicatorSnapshotCodec.Deserialize(overhead.Indicators),
             row => row.ActorId == 1 && row.IndicatorId == 2);
