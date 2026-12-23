@@ -295,7 +295,14 @@ namespace AbilityKit.Ability.Config
                 {
                     var entry = group.Tables[i];
 
-                    if (!ConfigLoadInputs.TryReadGroup(groups, groupIndex, group, entry.FilePath, out var bytes, out var text))
+                    byte[] bytes;
+                    string text;
+                    bool found;
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("config.read"))
+#endif
+                        found = ConfigLoadInputs.TryReadGroup(groups, groupIndex, group, entry.FilePath, out bytes, out text);
+                    if (!found)
                     {
                         var fail = ConfigReloadResult.Fail(DefaultKey, _version,
                             $"Config not found: {entry.FilePath} in any group");
@@ -308,10 +315,16 @@ namespace AbilityKit.Ability.Config
                     {
                         if (bytes != null && bytes.Length > 0)
                         {
+#if NET10_0_OR_GREATER
+                            using var decode = AbilityKit.Diagnostics.ThreadStage.Begin("config.binary");
+#endif
                             arr = group.Deserializer.DeserializeFromBytes(bytes, entry.DtoType);
                         }
                         else if (!string.IsNullOrEmpty(text))
                         {
+#if NET10_0_OR_GREATER
+                            using var decode = AbilityKit.Diagnostics.ThreadStage.Begin("config.text");
+#endif
                             arr = group.Deserializer.DeserializeFromText(text, entry.DtoType);
                         }
                         else
@@ -334,6 +347,9 @@ namespace AbilityKit.Ability.Config
                 }
             }
 
+#if NET10_0_OR_GREATER
+            using var publish = AbilityKit.Diagnostics.ThreadStage.Begin("config.publish");
+#endif
             return CommitFullReload(prepared);
         }
 
@@ -436,8 +452,14 @@ namespace AbilityKit.Ability.Config
 
             internal void Add(ConfigTableDefinition definition, Array dtos)
             {
-                DtoTables[definition.DtoType] = ConfigTableMaterializer.CreateDtoTableFromDtos(definition, dtos);
-                EntryTables[definition.EntryType] = ConfigTableMaterializer.CreateAndPopulateTable(definition, dtos);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.dtoTable"))
+#endif
+                    DtoTables[definition.DtoType] = ConfigTableMaterializer.CreateDtoTableFromDtos(definition, dtos);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.entryTable"))
+#endif
+                    EntryTables[definition.EntryType] = ConfigTableMaterializer.CreateAndPopulateTable(definition, dtos);
             }
         }
     }

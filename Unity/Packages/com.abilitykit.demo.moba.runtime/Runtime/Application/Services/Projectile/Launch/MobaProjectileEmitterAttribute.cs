@@ -4,7 +4,7 @@ using AbilityKit.Demo.Moba;
 namespace AbilityKit.Demo.Moba.Services.Projectile.Launch
 {
     /// <summary>
-    /// 将一个投射物发射序列标记为指定投射物发射器类型的实现。
+    /// 标记供外部程序集扫描的投射物发射序列；内置工厂由注册表显式装配。
     /// </summary>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
     public sealed class MobaProjectileEmitterAttribute : Attribute

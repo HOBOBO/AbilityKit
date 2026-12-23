@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
-using AbilityKit.Core.Pooling;
+using System.Threading;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Motion;
@@ -25,15 +25,25 @@ namespace AbilityKit.Demo.Moba.Rollback
         public const int DefaultKey = 10001;
         internal const int CurrentVersion = 5;
 
-        private static readonly ObjectPool<List<MobaActorMotionRollbackEntry>> s_entryListPool = Pools.GetPool(
-            createFunc: () => new List<MobaActorMotionRollbackEntry>(16),
-            onRelease: list => list.Clear(),
-            defaultCapacity: 8,
-            maxSize: 64,
-            collectionCheck: false);
-
         private readonly MobaActorRegistry _registry;
+        private Scratch _available;
 
+        /// <summary>
+        /// 单次采集、预检或恢复独占的值缓冲，避免重入时覆盖已经校验的条目。
+        /// </summary>
+        private sealed class Scratch
+        {
+            internal MobaActorMotionRollbackEntry[] Entries = Array.Empty<MobaActorMotionRollbackEntry>();
+            internal readonly HashSet<int> Ids = new HashSet<int>();
+            internal readonly MobaEntitasEntityRollbackProvider.RosterReader Roster = new MobaEntitasEntityRollbackProvider.RosterReader();
+        }
+
+        private Scratch Rent() => Interlocked.Exchange(ref _available, null) ?? new Scratch();
+        private void Release(Scratch scratch) => Interlocked.CompareExchange(ref _available, scratch, null);
+
+        /// <summary>
+        /// 使用当前世界的注册表解析移动组件。
+        /// </summary>
         public MobaActorMotionRollbackProvider(MobaActorRegistry registry)
         {
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -53,74 +63,72 @@ namespace AbilityKit.Demo.Moba.Rollback
             Import(frame, payload);
         }
 
-        public void AddStateHash(FrameIndex frame, ref MobaStateHashBuilder hash)
+        private void Capture(Scratch scratch)
         {
-            var entries = s_entryListPool.Get();
-            try
+            var ids = _registry.CopyActorIdsInOrder();
+            var count = 0;
+            foreach (var actorId in ids)
             {
-                foreach (var kv in _registry.Entries)
-                {
-                    var actorId = kv.Key;
-                    var e = kv.Value;
-                    if (e == null) continue;
-                    if (!e.hasMotion) continue;
-                    entries.Add(CreateEntry(actorId, e));
-                }
-
-                entries.Sort((a, b) => a.ActorId.CompareTo(b.ActorId));
-                hash.AddInt(Key);
-                hash.AddInt(entries.Count);
-
-                for (int i = 0; i < entries.Count; i++)
-                {
-                    var it = entries[i];
-                    AddEntryHash(it, ref hash);
-                }
+                if (!_registry.TryGetRegistered(actorId, out var actor) || !actor.hasMotion) continue;
+                if (count == scratch.Entries.Length) Array.Resize(ref scratch.Entries, ids.Count);
+                scratch.Entries[count++] = CreateEntry(actorId, actor);
             }
-            finally
-            {
-                s_entryListPool.Release(entries);
-            }
+            if (count != scratch.Entries.Length) Array.Resize(ref scratch.Entries, count);
         }
 
-        public byte[] Export(FrameIndex frame)
+        /// <summary>
+        /// 全部条目校验通过后，按 ActorId 升序累加原有字段哈希。
+        /// </summary>
+        public void AddStateHash(FrameIndex frame, ref MobaStateHashBuilder hash)
         {
-            var entries = s_entryListPool.Get();
+            var scratch = Rent();
             try
             {
-                foreach (var kv in _registry.Entries)
-                {
-                    var actorId = kv.Key;
-                    var e = kv.Value;
-                    if (e == null) continue;
-                    if (!e.hasMotion) continue;
-                    entries.Add(CreateEntry(actorId, e));
-                }
+                Capture(scratch);
+                hash.AddInt(Key);
+                hash.AddInt(scratch.Entries.Length);
+                foreach (ref readonly var entry in scratch.Entries.AsSpan()) AddEntryHash(in entry, ref hash);
+            }
+            finally { Release(scratch); }
+        }
 
-                entries.Sort((a, b) => a.ActorId.CompareTo(b.ActorId));
-                var payloadEntries = entries.Count == 0 ? Array.Empty<MobaActorMotionRollbackEntry>() : entries.ToArray();
-                return MemoryPackSerializer.Serialize(new MobaActorMotionRollbackPayload(CurrentVersion, payloadEntries));
-            }
-            finally
+        /// <summary>
+        /// 按稳定身份顺序导出独立持有的 v5 快照。
+        /// </summary>
+        public byte[] Export(FrameIndex frame)
+        {
+            var scratch = Rent();
+            try
             {
-                s_entryListPool.Release(entries);
+                Capture(scratch);
+                return MemoryPackSerializer.Serialize(new MobaActorMotionRollbackPayload(CurrentVersion, scratch.Entries));
             }
+            finally { Release(scratch); }
         }
 
         /// <summary>
         /// 单份导入前校验版本、全部条目和现有 Motion 组件，失败时不写入任何 Actor。
         /// </summary>
-        public void ValidateImport(FrameIndex frame, byte[] payload) => Read(payload, null);
+        public void ValidateImport(FrameIndex frame, byte[] payload)
+        {
+            var scratch = Rent();
+            try { Read(payload, scratch, null); }
+            finally { Release(scratch); }
+        }
 
         /// <summary>
         /// 全快照预检可读取目标实体名单；基础组件骨架由既有 Command 恢复。
         /// </summary>
         public void ValidateSnapshot(RollbackSnapshotPreflightContext context)
         {
-            HashSet<int> projected = null;
-            if (context.TryGetPayload(MobaEntitasEntityRollbackProvider.DefaultKey, out var entities))
-                projected = MobaEntitasEntityRollbackProvider.ReadSnapshotActorIds(entities.ToArray());
-            Read(context.RequirePayload(Key).ToArray(), projected);
+            var scratch = Rent();
+            try
+            {
+                var projected = context.TryGetPayload(MobaEntitasEntityRollbackProvider.DefaultKey, out var entities)
+                    ? scratch.Roster.ReadIds(entities.Span) : null;
+                Read(context.RequirePayload(Key).Span, scratch, projected);
+            }
+            finally { Release(scratch); }
         }
 
         /// <summary>
@@ -128,27 +136,36 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public void Import(FrameIndex frame, byte[] payload)
         {
-            var p = Read(payload, null);
-            for (int i = 0; i < p.Entries.Length; i++)
+            var scratch = Rent();
+            try
             {
-                var it = p.Entries[i];
-                if (_registry.TryGet(it.ActorId, out var e) && e != null)
-                {
-                    SyncMotionKinematics(e, in it);
-                }
+                Read(payload, scratch, null);
+                foreach (ref readonly var entry in scratch.Entries.AsSpan())
+                    if (_registry.TryGet(entry.ActorId, out var actor)) SyncMotionKinematics(actor, in entry);
             }
+            finally { Release(scratch); }
         }
 
-        private MobaActorMotionRollbackPayload Read(byte[] payload, HashSet<int> projected)
+        private void Read(ReadOnlySpan<byte> payload, Scratch scratch, HashSet<int> projected)
         {
-            if (payload == null || payload.Length == 0 || payload.Length > 16 * 1024 * 1024)
+            if (payload.IsEmpty || payload.Length > 16 * 1024 * 1024)
                 throw new InvalidOperationException("Missing or oversized ActorMotion rollback payload.");
-            var state = MemoryPackSerializer.Deserialize<MobaActorMotionRollbackPayload>(payload);
-            if (state.Version != CurrentVersion || state.Entries == null ||
-                !payload.AsSpan().SequenceEqual(MemoryPackSerializer.Serialize(state)))
-                throw new InvalidOperationException("Unsupported or invalid ActorMotion rollback payload; v5 is required.");
-            var ids = new HashSet<int>();
-            foreach (var entry in state.Entries)
+            using var state = MemoryPackReaderOptionalStatePool.Rent(null);
+            var reader = new MemoryPackReader(payload, state);
+            try
+            {
+                if (!reader.TryReadObjectHeader(out var members) || members != 2 || reader.ReadUnmanaged<int>() != CurrentVersion)
+                    throw new InvalidOperationException("Unsupported or invalid ActorMotion rollback payload; v5 is required.");
+                var entries = scratch.Entries;
+                reader.ReadUnmanagedArray(ref entries);
+                if (entries == null || reader.Remaining != 0)
+                    throw new InvalidOperationException("Unsupported or invalid ActorMotion rollback payload; v5 is required.");
+                scratch.Entries = entries;
+            }
+            finally { reader.Dispose(); }
+            var ids = scratch.Ids;
+            ids.Clear();
+            foreach (ref readonly var entry in scratch.Entries.AsSpan())
             {
                 ValidateEntry(in entry);
                 if (!ids.Add(entry.ActorId))
@@ -163,11 +180,10 @@ namespace AbilityKit.Demo.Moba.Rollback
                 else if (projected == null)
                     throw new InvalidOperationException("ActorMotion target is missing after structural restoration.");
             }
-            foreach (var pair in _registry.Entries)
-                if (pair.Value != null && pair.Value.hasMotion &&
-                    (projected == null || projected.Contains(pair.Key)) && !ids.Contains(pair.Key))
+            foreach (var actorId in _registry.CopyActorIdsInOrder())
+                if (_registry.TryGetRegistered(actorId, out var actor) && actor.hasMotion &&
+                    (projected == null || projected.Contains(actorId)) && !ids.Contains(actorId))
                     throw new InvalidOperationException("ActorMotion target membership is incomplete.");
-            return state;
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
@@ -389,7 +405,10 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         internal void Validate()
         {
-            if (Equals(default(MobaMotionHitTriggerRollbackState))) return;
+            if (TriggerId == 0 && SourceActorId == 0 && SourceConfigId == 0 && EffectContextId == 0 &&
+                EffectConfigId == 0 && ScopeTriggerId == 0 && ScopeSourceActorId == 0 && ScopeTargetActorId == 0 &&
+                !IsRoot && CurrentActionIndex == 0 && CurrentActionContextId == 0 && CurrentActionId == 0 &&
+                SkillRuntimeId == 0 && SkillRuntimeGeneration == 0 && SkillRuntimeRootContextId == 0) return;
             if (!ToRuntime().IsValid ||
                 (SkillRuntimeId != 0 || SkillRuntimeGeneration != 0 || SkillRuntimeRootContextId != 0) &&
                 !new MobaSkillCastRuntimeHandle(SkillRuntimeId, SkillRuntimeGeneration, SkillRuntimeRootContextId).IsValid)

@@ -55,10 +55,11 @@ namespace AbilityKit.Ability.Editor.Utilities
             var project = ScriptableObject.CreateInstance<TriggerAuthoringProjectAsset>();
             project.SetCatalogs(eventCatalog, blackboardCatalog, templateCatalog);
             project.SetExtensionIds(new[] { "abilitykit.demo.moba" });
-            project.SetRuntimeOutputRoot("Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers");
+            var projectPath = AssetDatabase.GenerateUniqueAssetPath(directory + "/" + baseName + ".asset");
+            project.SetRuntimeOutputRoot(directory + "/" + Path.GetFileNameWithoutExtension(projectPath) + ".RuntimePreview");
             AssetDatabase.CreateAsset(
                 project,
-                AssetDatabase.GenerateUniqueAssetPath(directory + "/" + baseName + ".asset"));
+                projectPath);
             AssetDatabase.SaveAssets();
             return project;
         }

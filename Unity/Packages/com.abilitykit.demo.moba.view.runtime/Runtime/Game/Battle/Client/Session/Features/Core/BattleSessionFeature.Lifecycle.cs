@@ -123,7 +123,6 @@ namespace AbilityKit.Game.Flow
 
         private void ClearFeatureReferences()
         {
-            _stateSyncPredictionPresentation = null;
             _ctx = null;
             _flow = null;
             _phaseCtx = default;

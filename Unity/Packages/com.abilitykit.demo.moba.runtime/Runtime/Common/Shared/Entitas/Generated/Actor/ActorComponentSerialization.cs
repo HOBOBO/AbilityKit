@@ -47,17 +47,25 @@ public static class ActorComponentSerialization {
                 w.Write(p.Value.Map == null ? -1 : p.Value.Map.Count);
                 if (p.Value.Map != null) {
                     if (p.Value.Map.GetType() != typeof(System.Collections.Generic.Dictionary<AbilityKit.Demo.Moba.Components.ResourceType, AbilityKit.Demo.Moba.Components.ResourceState>) || !object.ReferenceEquals(p.Value.Map.Comparer, System.Collections.Generic.EqualityComparer<AbilityKit.Demo.Moba.Components.ResourceType>.Default)) throw new System.IO.InvalidDataException("Unsupported dictionary runtime shape or comparer.");
-                    var keysValueMap = new System.Collections.Generic.List<AbilityKit.Demo.Moba.Components.ResourceType>(p.Value.Map.Keys);
-                    keysValueMap.Sort();
-                    foreach (var keyValueMap in keysValueMap) {
-                        if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.ResourceType), keyValueMap)) throw new System.IO.InvalidDataException("Unknown enum value.");
-                        w.Write((int)(keyValueMap));
-                        w.Write(p.Value.Map[keyValueMap] != null);
-                        if (p.Value.Map[keyValueMap] != null) {
-                            w.Write(p.Value.Map[keyValueMap].Current.RawValue);
-                            w.Write(p.Value.Map[keyValueMap].LastMax.RawValue);
-                            w.Write(p.Value.Map[keyValueMap].MaxAttribute.RawId);
+                    var keysValueMap = System.Buffers.ArrayPool<int>.Shared.Rent(p.Value.Map.Count);
+                    try {
+                        var countValueMap = 0;
+                        foreach (var pairValueMap in p.Value.Map) keysValueMap[countValueMap++] = (int)pairValueMap.Key;
+                        System.Array.Sort(keysValueMap, 0, countValueMap);
+                        for (var indexValueMap = 0; indexValueMap < countValueMap; indexValueMap++) {
+                            var keyValueMap = (AbilityKit.Demo.Moba.Components.ResourceType)keysValueMap[indexValueMap];
+                            if (!EnumValues<AbilityKit.Demo.Moba.Components.ResourceType>.Defined.Contains(keyValueMap)) throw new System.IO.InvalidDataException("Unknown enum value.");
+                            w.Write((int)(keyValueMap));
+                            var itemValueMap = p.Value.Map[keyValueMap];
+                            w.Write(itemValueMap != null);
+                            if (itemValueMap != null) {
+                                w.Write(itemValueMap.Current.RawValue);
+                                w.Write(itemValueMap.LastMax.RawValue);
+                                w.Write(itemValueMap.MaxAttribute.RawId);
+                            }
                         }
+                    } finally {
+                        System.Buffers.ArrayPool<int>.Shared.Return(keysValueMap);
                     }
                 }
             }
@@ -67,7 +75,7 @@ public static class ActorComponentSerialization {
         if (e.hasSkillCastCancelRequest) {
             var p = e.skillCastCancelRequest;
             w.Write(p.Frame);
-            if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.SkillCancelReason), p.Reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
+            if (!EnumValues<AbilityKit.Demo.Moba.Components.SkillCancelReason>.Defined.Contains(p.Reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
             w.Write((int)(p.Reason));
         }
         w.Write(e.hasSkillCastDestroyRequest);
@@ -75,7 +83,7 @@ public static class ActorComponentSerialization {
             var p = e.skillCastDestroyRequest;
             w.Write(p.RequestFrame);
             w.Write(p.MinConfirmedFrame);
-            if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.SkillDestroyReason), p.Reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
+            if (!EnumValues<AbilityKit.Demo.Moba.Components.SkillDestroyReason>.Defined.Contains(p.Reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
             w.Write((int)(p.Reason));
         }
         w.Write(e.isSkillCastRunningTag);
@@ -148,7 +156,7 @@ public static class ActorComponentSerialization {
             var p = e.actorDespawnRequest;
             w.Write(p.RequestFrame);
             w.Write(p.MinConfirmedFrame);
-            if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.ActorDespawnReason), p.Reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
+            if (!EnumValues<AbilityKit.Demo.Moba.Components.ActorDespawnReason>.Defined.Contains(p.Reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
             w.Write((int)(p.Reason));
             w.Write(p.SourceActorId);
             w.Write(p.SourceContextId);
@@ -166,6 +174,13 @@ public static class ActorComponentSerialization {
     }
 
     public static void Restore(global::ActorEntity e, System.IO.BinaryReader r) {
+        RestoreForInspection(e, r, null, null);
+    }
+
+    /// <summary>
+    /// 仅对指定的单层字典组件校验而不挂载；其余组件正常恢复。键集合由调用方独占并使用默认比较器。
+    /// </summary>
+    internal static void RestoreForInspection(global::ActorEntity e, System.IO.BinaryReader r, System.Type validateOnly, System.Collections.Generic.HashSet<int> inspectionKeys) {
         if (r.ReadBoolean()) {
             var endTimeMs = r.ReadInt64();
             e.ReplaceLifetime(endTimeMs);
@@ -200,14 +215,34 @@ public static class ActorComponentSerialization {
         } else if (e.hasProjectileLauncher) {
             e.RemoveProjectileLauncher();
         }
-        if (r.ReadBoolean()) {
+        if (validateOnly == typeof(global::AbilityKit.Demo.Moba.Components.ResourceContainerComponent)) {
+            if (r.ReadBoolean()) {
+                if (ReadPresence(r)) {
+                    var valueMapCount = ReadCollectionCount(r);
+                    if (valueMapCount > EnumValues<AbilityKit.Demo.Moba.Components.ResourceType>.Defined.Count) throw new System.IO.InvalidDataException("Too many distinct enum keys.");
+                    inspectionKeys.Clear();
+                    for (var valueMapIndex = 0; valueMapIndex < valueMapCount; valueMapIndex++) {
+                        var valueMapKey = (AbilityKit.Demo.Moba.Components.ResourceType)r.ReadInt32();
+                        if (!EnumValues<AbilityKit.Demo.Moba.Components.ResourceType>.Defined.Contains(valueMapKey)) throw new System.IO.InvalidDataException("Unknown enum value.");
+                        if (!inspectionKeys.Add((int)valueMapKey)) throw new System.IO.InvalidDataException("Duplicate dictionary key.");
+                        if (ReadPresence(r)) {
+                            AbilityKit.Deterministic.Fixed64.FromRaw(r.ReadInt64());
+                            AbilityKit.Deterministic.Fixed64.FromRaw(r.ReadInt64());
+                            AbilityKit.Attributes.Core.AttributeId.FromRaw(r.ReadInt32());
+                        }
+                    }
+                }
+                r.ReadBoolean();
+            }
+        } else if (r.ReadBoolean()) {
             var value = ReadPresence(r) ? new AbilityKit.Demo.Moba.Components.ResourceContainer() : null;
             if (value != null) {
                 var valueMapCount = ReadCollectionCount(r);
-                var valueMap = valueMapCount == -1 ? null : new System.Collections.Generic.Dictionary<AbilityKit.Demo.Moba.Components.ResourceType, AbilityKit.Demo.Moba.Components.ResourceState>();
+                if (valueMapCount > EnumValues<AbilityKit.Demo.Moba.Components.ResourceType>.Defined.Count) throw new System.IO.InvalidDataException("Too many distinct enum keys.");
+                var valueMap = valueMapCount == -1 ? null : new System.Collections.Generic.Dictionary<AbilityKit.Demo.Moba.Components.ResourceType, AbilityKit.Demo.Moba.Components.ResourceState>(valueMapCount);
                 for (var valueMapIndex = 0; valueMapIndex < valueMapCount; valueMapIndex++) {
                     var valueMapKey = (AbilityKit.Demo.Moba.Components.ResourceType)r.ReadInt32();
-                    if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.ResourceType), valueMapKey)) throw new System.IO.InvalidDataException("Unknown enum value.");
+                    if (!EnumValues<AbilityKit.Demo.Moba.Components.ResourceType>.Defined.Contains(valueMapKey)) throw new System.IO.InvalidDataException("Unknown enum value.");
                     if (valueMap.ContainsKey(valueMapKey)) throw new System.IO.InvalidDataException("Duplicate dictionary key.");
                     var valueMapValue = ReadPresence(r) ? new AbilityKit.Demo.Moba.Components.ResourceState() : null;
                     if (valueMapValue != null) {
@@ -230,7 +265,7 @@ public static class ActorComponentSerialization {
         if (r.ReadBoolean()) {
             var frame = r.ReadInt32();
             var reason = (AbilityKit.Demo.Moba.Components.SkillCancelReason)r.ReadInt32();
-            if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.SkillCancelReason), reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
+            if (!EnumValues<AbilityKit.Demo.Moba.Components.SkillCancelReason>.Defined.Contains(reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
             e.ReplaceSkillCastCancelRequest(frame, reason);
         } else if (e.hasSkillCastCancelRequest) {
             e.RemoveSkillCastCancelRequest();
@@ -239,7 +274,7 @@ public static class ActorComponentSerialization {
             var requestFrame = r.ReadInt32();
             var minConfirmedFrame = r.ReadInt32();
             var reason = (AbilityKit.Demo.Moba.Components.SkillDestroyReason)r.ReadInt32();
-            if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.SkillDestroyReason), reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
+            if (!EnumValues<AbilityKit.Demo.Moba.Components.SkillDestroyReason>.Defined.Contains(reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
             e.ReplaceSkillCastDestroyRequest(requestFrame, minConfirmedFrame, reason);
         } else if (e.hasSkillCastDestroyRequest) {
             e.RemoveSkillCastDestroyRequest();
@@ -329,7 +364,7 @@ public static class ActorComponentSerialization {
             var requestFrame = r.ReadInt32();
             var minConfirmedFrame = r.ReadInt32();
             var reason = (AbilityKit.Demo.Moba.Components.ActorDespawnReason)r.ReadInt32();
-            if (!System.Enum.IsDefined(typeof(AbilityKit.Demo.Moba.Components.ActorDespawnReason), reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
+            if (!EnumValues<AbilityKit.Demo.Moba.Components.ActorDespawnReason>.Defined.Contains(reason)) throw new System.IO.InvalidDataException("Unknown enum value.");
             var sourceActorId = r.ReadInt32();
             var sourceContextId = r.ReadInt64();
             e.ReplaceActorDespawnRequest(requestFrame, minConfirmedFrame, reason, sourceActorId, sourceContextId);
@@ -348,6 +383,10 @@ public static class ActorComponentSerialization {
         } else if (e.hasSkillCastRetention) {
             e.RemoveSkillCastRetention();
         }
+    }
+
+    private static class EnumValues<T> where T : struct, System.Enum {
+        internal static readonly System.Collections.Generic.HashSet<T> Defined = new System.Collections.Generic.HashSet<T>((T[])System.Enum.GetValues(typeof(T)));
     }
 
     private static bool ReadPresence(System.IO.BinaryReader r) {

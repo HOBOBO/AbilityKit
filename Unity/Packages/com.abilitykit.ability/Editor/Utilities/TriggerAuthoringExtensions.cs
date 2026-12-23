@@ -23,8 +23,12 @@ namespace AbilityKit.Ability.Editor.Utilities
     /// </summary>
     internal interface ITriggerAuthoringPayloadOptionsProvider
     {
-        IReadOnlyList<TriggerPayloadFieldData> GetConfiguredEventFields(string eventName, TriggerEventDefinitionData definition);
-        IReadOnlyList<TriggerAuthoringPayloadFieldId> GetEventFieldIds(string eventName, TriggerEventDefinitionData definition);
+        /// <summary>
+        /// 为实际规则入口提供替换载荷描述；返回空表示沿用目录描述。
+        /// </summary>
+        TriggerEventDefinitionData ResolveEventPayload(TriggerDefinitionData trigger, TriggerEventDefinitionData definition);
+        IReadOnlyList<TriggerPayloadFieldData> GetConfiguredEventFields(TriggerDefinitionData trigger, TriggerEventDefinitionData definition);
+        IReadOnlyList<TriggerAuthoringPayloadFieldId> GetEventFieldIds(TriggerDefinitionData trigger, TriggerEventDefinitionData definition);
     }
 
     /// <summary>
@@ -102,6 +106,14 @@ namespace AbilityKit.Ability.Editor.Utilities
     public interface ITriggerAuthoringConditionCompiler
     {
         void Compile(TriggerAuthoringConditionCompilerContext context);
+    }
+
+    /// <summary>
+    /// 已注册的条件编译器可同时实现参数校验；仅检查作者化输入，不执行谓词或生成计划节点。
+    /// </summary>
+    public interface ITriggerAuthoringConditionArgumentValidator
+    {
+        void ValidateArguments(TriggerAuthoringConditionArgumentContext context);
     }
 
     public sealed class TriggerAuthoringReferenceOption
@@ -198,44 +210,28 @@ namespace AbilityKit.Ability.Editor.Utilities
         public string BlackboardScope { get; }
     }
 
-    public sealed class TriggerAuthoringConditionCompilerContext
+    /// <summary>
+    /// 条件参数校验与编译共用的读取和诊断入口；调用方不得修改作者化节点。
+    /// </summary>
+    public class TriggerAuthoringConditionArgumentContext
     {
         private readonly ICollection<TriggerAuthoringDiagnostic> _diagnostics;
-        private readonly Func<bool, string[], TriggerAuthoringRuntimeValueRefDto> _compileArgument;
-        private readonly Action<string, TriggerAuthoringRuntimeValueRefDto, TriggerAuthoringRuntimeValueRefDto> _emitFunction;
-        private readonly Action<bool> _emitConstant;
-        private readonly Action<string, string, double, string> _emitPayloadScaledComparison;
         private readonly Action<string, string, string> _reportError;
 
-        internal TriggerAuthoringConditionCompilerContext(
+        internal TriggerAuthoringConditionArgumentContext(
             TriggerNodeData node,
             string path,
             ICollection<TriggerAuthoringDiagnostic> diagnostics,
-            Func<bool, string[], TriggerAuthoringRuntimeValueRefDto> compileArgument,
-            Action<string, TriggerAuthoringRuntimeValueRefDto, TriggerAuthoringRuntimeValueRefDto> emitFunction,
-            Action<bool> emitConstant,
-            Action<string, string, double, string> emitPayloadScaledComparison,
             Action<string, string, string> reportError)
         {
             Node = node;
             Path = path ?? string.Empty;
             _diagnostics = diagnostics;
-            _compileArgument = compileArgument;
-            _emitFunction = emitFunction;
-            _emitConstant = emitConstant;
-            _emitPayloadScaledComparison = emitPayloadScaledComparison;
             _reportError = reportError;
         }
 
         public TriggerNodeData Node { get; }
         public string Path { get; }
-
-        public TriggerAuthoringRuntimeValueRefDto CompileArgument(
-            bool required,
-            params string[] aliases)
-        {
-            return _compileArgument(required, aliases ?? Array.Empty<string>());
-        }
 
         public bool HasArgument(params string[] aliases)
         {
@@ -260,6 +256,41 @@ namespace AbilityKit.Ability.Editor.Utilities
             return true;
         }
 
+        public void ReportError(string code, string pathSuffix, string message)
+        {
+            _reportError(code, pathSuffix, message);
+        }
+    }
+
+    public sealed class TriggerAuthoringConditionCompilerContext : TriggerAuthoringConditionArgumentContext
+    {
+        private readonly Func<bool, string[], TriggerAuthoringRuntimeValueRefDto> _compileArgument;
+        private readonly Action<string, TriggerAuthoringRuntimeValueRefDto, TriggerAuthoringRuntimeValueRefDto> _emitFunction;
+        private readonly Action<bool> _emitConstant;
+        private readonly Action<string, string, double, string> _emitPayloadScaledComparison;
+
+        internal TriggerAuthoringConditionCompilerContext(
+            TriggerNodeData node,
+            string path,
+            ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            Func<bool, string[], TriggerAuthoringRuntimeValueRefDto> compileArgument,
+            Action<string, TriggerAuthoringRuntimeValueRefDto, TriggerAuthoringRuntimeValueRefDto> emitFunction,
+            Action<bool> emitConstant,
+            Action<string, string, double, string> emitPayloadScaledComparison,
+            Action<string, string, string> reportError)
+            : base(node, path, diagnostics, reportError)
+        {
+            _compileArgument = compileArgument;
+            _emitFunction = emitFunction;
+            _emitConstant = emitConstant;
+            _emitPayloadScaledComparison = emitPayloadScaledComparison;
+        }
+
+        public TriggerAuthoringRuntimeValueRefDto CompileArgument(bool required, params string[] aliases)
+        {
+            return _compileArgument(required, aliases ?? Array.Empty<string>());
+        }
+
         public void EmitFunction(
             string functionKey,
             TriggerAuthoringRuntimeValueRefDto left = null,
@@ -282,10 +313,6 @@ namespace AbilityKit.Ability.Editor.Utilities
             _emitPayloadScaledComparison(leftPayloadField, rightPayloadField, rightScale, compareOp);
         }
 
-        public void ReportError(string code, string pathSuffix, string message)
-        {
-            _reportError(code, pathSuffix, message);
-        }
     }
 
     public sealed class TriggerAuthoringExtensionContext

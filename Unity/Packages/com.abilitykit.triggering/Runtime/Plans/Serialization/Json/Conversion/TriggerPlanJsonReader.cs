@@ -16,7 +16,10 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             string json, string sourceName, Func<TriggerCueDescriptor, ITriggerCue> createCue,
             out TriggerPlanJsonDatabase.TriggerPlanDatabaseDto dto, out TriggerPlanJsonFormat format)
         {
-            dto = Parse(json, sourceName, out format);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.parse"))
+#endif
+                dto = Parse(json, sourceName, out format);
             return Read(dto, createCue);
         }
 
@@ -44,11 +47,20 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             TriggerPlanJsonDatabase.DocumentLoadMeasurement timing = null)
         {
             var started = timing != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            try { dto = TriggerPlanModuleExpander.Expand(dto); }
+            try
+            {
+#if NET10_0_OR_GREATER
+                using var expand = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.expand");
+#endif
+                dto = TriggerPlanModuleExpander.Expand(dto);
+            }
             finally { if (timing != null) timing.Expand = System.Diagnostics.Stopwatch.GetTimestamp() - started; }
             started = timing != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try
             {
+#if NET10_0_OR_GREATER
+                using var build = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.build");
+#endif
                 var store = new TriggerPlanRecordStore<TriggerPlanJsonDatabase.Record>(
                     record => (record.TriggerId, record.ExecutionRoot), dto?.Strings, dto?.Blackboards,
                     timing?.TemplateHit == true ? dto?.Triggers?.Count ?? 0 : 0);
@@ -56,6 +68,7 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
 
                 var referenceCatalog = new Lazy<TriggerPlanExecutionNodeReferenceCatalog>(
                     () => new TriggerPlanExecutionNodeReferenceCatalog(dto), isThreadSafe: false);
+                var detail = timing?.MeasureRecords == true ? timing : null;
 
                 foreach (var trigger in dto.Triggers)
                 {
@@ -71,13 +84,24 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
                         primaryAssetId: trigger.CuePrimaryAssetId,
                         secondaryAssetId: trigger.CueSecondaryAssetId,
                         payload: trigger.CuePayload);
+                    var cueStarted = detail != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     var cue = createCue(cueDescriptor) ?? NullTriggerCue.Instance;
-                    var (plan, executionRoot) = TriggerPlanConverter.Convert(trigger, referenceCatalog, cue);
+                    if (detail != null) detail.CueFactory += System.Diagnostics.Stopwatch.GetTimestamp() - cueStarted;
+                    var (plan, executionRoot) = TriggerPlanConverter.Convert(trigger, referenceCatalog, cue, detail);
                     var scope = trigger.Scope is TriggerPlanScope.Global or TriggerPlanScope.OwnerBound ||
                         Enum.IsDefined(typeof(TriggerPlanScope), trigger.Scope) ? trigger.Scope : TriggerPlanScope.Global;
                     var record = new TriggerPlanJsonDatabase.Record(
                         trigger.TriggerId, trigger.EventName, eventId, scope, in plan, executionRoot);
-                    store.Append(in record);
+                    var appendStarted = detail != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.appendIndex"))
+#endif
+                        store.Append(in record);
+                    if (detail != null)
+                    {
+                        detail.Append += System.Diagnostics.Stopwatch.GetTimestamp() - appendStarted;
+                        detail.Records++;
+                    }
                 }
 
                 return store;

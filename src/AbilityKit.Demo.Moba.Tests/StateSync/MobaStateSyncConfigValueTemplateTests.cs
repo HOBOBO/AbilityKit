@@ -210,15 +210,21 @@ public sealed class MobaStateSyncConfigValueTemplateTests(Xunit.Abstractions.ITe
         }
     }
 
-    [Fact]
-    public void Production_all_tables_match_original_and_every_hot_table_is_materialized()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Production_all_tables_match_original_and_every_hot_table_is_materialized(bool compileWriters)
     {
         var assets = new Resources();
         var expected = ReadOriginal(assets);
-        using var holder = new LocalCandidateConfigDescriptionReuse();
+        using var holder = new LocalCandidateConfigDescriptionReuse(LocalCandidateConfigDescriptionReuse.MaxEntries,
+            LocalCandidateConfigDescriptionReuse.MaxPayloadBytes, reuseParsedValues: true, compileWriters: compileWriters);
         var first = Read(holder, assets);
         Assert.Equal(0, holder.ValueHits);
+        var writers = holder.CompiledWriterCount;
+        Assert.Equal(compileWriters && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled, writers > 0);
         var second = Read(holder, assets);
+        Assert.Equal(writers, holder.CompiledWriterCount);
         Assert.Equal(expected.Count, holder.ValueHits);
         Assert.Equal(0, holder.UnsupportedTables);
         Assert.Equal(0, holder.LastDecodeTicks);
@@ -233,6 +239,8 @@ public sealed class MobaStateSyncConfigValueTemplateTests(Xunit.Abstractions.ITe
         var third = Read(holder, assets);
         foreach (var type in expected.Keys)
             Assert.Equal(JsonConvert.SerializeObject(expected[type]), JsonConvert.SerializeObject(third[type]));
+        holder.Dispose();
+        Assert.Equal(0, holder.CompiledWriterCount);
     }
 
     [Fact]

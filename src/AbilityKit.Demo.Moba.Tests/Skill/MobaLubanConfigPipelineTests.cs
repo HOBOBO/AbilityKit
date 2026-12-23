@@ -24,6 +24,53 @@ public sealed class MobaLubanConfigPipelineTests
     private static readonly int[] HeroIds = { 1001, 1002, 1003, 1004, 1005, 1006, 1007 };
 
     [Fact]
+    public void Generated_tables_match_published_binary_inventory_without_legacy_mirrors()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, "Unity", "Packages")))
+            root = root.Parent;
+        Assert.NotNull(root);
+
+        var unityResources = Path.Combine(root!.FullName, "Unity", "Packages",
+            "com.abilitykit.demo.moba.view.runtime", "Resources");
+        var consoleConfigs = Path.Combine(root.FullName, "src", "AbilityKit.Demo.Moba.Console", "Configs");
+        var unityTables = LoadTables(Path.Combine(unityResources, "luban", "moba_bytes"));
+        var consoleTables = LoadTables(Path.Combine(consoleConfigs, "luban", "moba_bytes"));
+        Assert.Equal(unityTables, consoleTables);
+
+        var legacyDocuments = new[]
+        {
+            "ability_trigger_plans_source.json", "ability_trigger_plans_source_example.json",
+            "ability_triggers.json", "trigger_manifest.json", "trigger_source_manifest.json",
+            "trigger_sources/trigger_sources.json", "triggering_event_map.json"
+        };
+        foreach (var ability in new[] { Path.Combine(unityResources, "ability"), Path.Combine(consoleConfigs, "luban", "ability") })
+        {
+            Assert.True(File.Exists(Path.Combine(ability, "ability_trigger_plans.json")));
+            Assert.All(legacyDocuments, name => Assert.False(File.Exists(Path.Combine(ability, name)), name));
+        }
+        Assert.Empty(Directory.Exists(Path.Combine(consoleConfigs, "ability"))
+            ? Directory.EnumerateFiles(Path.Combine(consoleConfigs, "ability"), "*", SearchOption.AllDirectories)
+            : Array.Empty<string>());
+
+        static string[] LoadTables(string directory)
+        {
+            var loaded = new HashSet<string>(StringComparer.Ordinal);
+            var tables = new moba_luban.Tables(name =>
+            {
+                Assert.True(loaded.Add(name), name);
+                return Luban.ByteBuf.Wrap(File.ReadAllBytes(Path.Combine(directory, name + ".bytes")));
+            });
+            Assert.NotEmpty(tables.Skills.DataList);
+            Assert.DoesNotContain("ability_nodes", loaded);
+            var names = loaded.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            Assert.Equal(names, Directory.EnumerateFiles(directory, "*.bytes")
+                .Select(Path.GetFileNameWithoutExtension).OrderBy(name => name, StringComparer.Ordinal));
+            return names;
+        }
+    }
+
+    [Fact]
     public void Published_model_animation_facts_match_binary_and_jinx_actions_use_shared_references()
     {
         var assets = new ConsoleTextAssetLoader();
@@ -442,9 +489,10 @@ public sealed class MobaLubanConfigPipelineTests
             "luban/ability/rules/release/skill_release_default.json"
         })
         {
-            Assert.True(assets.TryLoadText(rulePath, out var ruleJson));
-            expectedIds.Add(JObject.Parse(ruleJson).Value<int>("id"));
+            Assert.False(assets.TryLoadText(rulePath, out _));
         }
+        Assert.Contains(900101011, expectedIds);
+        Assert.Contains(900101012, expectedIds);
         Assert.Equal(expectedIds.Distinct().OrderBy(id => id),
             triggers.Records.Select(record => record.TriggerId).OrderBy(id => id));
         Assert.True(triggers.TryGetRecordByTriggerId(10070011, out _));

@@ -158,6 +158,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         internal sealed class DocumentLoadMeasurement
         {
             internal long Decode, Copy, Expand, Convert;
+            internal bool MeasureRecords { get; set; }
+            internal long CueFactory, FlatPlan, ExecutionRoot, Append;
+            internal int Records;
             internal bool TemplateHit;
         }
 
@@ -480,7 +483,11 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             var store = TriggerPlanJsonReader.Read(json, sourceName, CreateCue, out var dto, out var format);
             var canReuse = isCacheCandidate && format == TriggerPlanJsonFormat.Runtime && JsonConvert.DefaultSettings == null;
             var cached = canReuse ? revisionCache.Find(json) : null;
-            var revision = cached ?? ComputeRevision(dto);
+            string revision;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.revision"))
+#endif
+                revision = cached ?? ComputeRevision(dto);
             /*
              * 读取、转换或计算内容版本失败时，不把候选存储暴露为当前生效内容。
              */

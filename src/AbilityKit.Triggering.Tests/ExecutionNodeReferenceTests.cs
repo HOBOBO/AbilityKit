@@ -6,6 +6,29 @@ namespace AbilityKit.Triggering.Tests;
 
 public sealed class ExecutionNodeReferenceTests
 {
+    [Fact]
+    public void Conversion_measurements_count_only_valid_rows_and_rebind_cues_on_every_read()
+    {
+        const string json = """
+            { "FormatVersion": 1, "Triggers": [null, { "TriggerId": 0 },
+              { "TriggerId": 1, "Actions": [{ "ActionId": 13 }] },
+              { "TriggerId": 2, "Actions": [{ "ActionId": 17 }] }] }
+            """;
+        var dto = TriggerPlanJsonReader.Parse(json, "conversion", out _);
+        var template = TriggerPlanJsonDatabase.RuntimeParsedTemplate.Capture(dto, 1024 * 1024);
+        Assert.NotNull(template);
+        for (var iteration = 0; iteration < 2; iteration++)
+        {
+            var calls = 0;
+            var timing = new TriggerPlanJsonDatabase.DocumentLoadMeasurement { MeasureRecords = true };
+            template.Read(_ => { calls++; return null!; }, timing, firstMerge: true);
+            Assert.True(timing.TemplateHit);
+            Assert.Equal(2, timing.Records);
+            Assert.Equal(timing.Records, calls);
+            Assert.InRange(timing.CueFactory + timing.FlatPlan + timing.ExecutionRoot + timing.Append, 0L, timing.Convert);
+        }
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("[]")]

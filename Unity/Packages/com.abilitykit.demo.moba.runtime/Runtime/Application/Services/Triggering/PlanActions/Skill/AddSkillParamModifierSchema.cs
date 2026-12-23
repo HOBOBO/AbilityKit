@@ -22,13 +22,5 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// </summary>
     public sealed partial class AddSkillParamModifierSchema
     {
-        private static AddSkillParamModifierArgs CreateArgs(
-            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "parameter_id", "parameter", "param_id", RequirePresenceOnly = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.ModifierParameterSemanticId)] int parameterId,
-            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)ModifierOp.Add, false, "operation", "op", ValidateEnum = false, AuthoringOptionEnum = typeof(SkillParamModifierAuthoringOp))] SkillParamModifierAuthoringOp operation,
-            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, true, "value", "amount", RequirePresenceOnly = true)] float value,
-            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "source_id", "source", RequirePresenceOnly = true)] int sourceId,
-            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 10, false, "priority")] int priority,
-            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target")] in MobaActionTargetRequest targetRequest)
-            => new AddSkillParamModifierArgs(parameterId, (ModifierOp)operation, value, sourceId, priority, in targetRequest);
     }
 }

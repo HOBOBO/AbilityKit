@@ -1,4 +1,5 @@
 using AbilityKit.Demo.Moba.Share;
+using AbilityKit.Game.Platform.Unity.Presentation;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -107,7 +108,7 @@ namespace AbilityKit.Game.Flow.Battle.Hud
 
             // Tag colors and labels come from the presentation catalog keyed by
             // the published tag definition ID.
-            if (_isTag && BattleHudStatusCueFilter.TryResolveTagPresentation(in entry, out var tagPresentation))
+            if (_isTag && BattleTagPresentationResolver.TryResolve(in entry, out var tagPresentation))
             {
                 _tintColor = new Color(
                     tagPresentation.ColorR,

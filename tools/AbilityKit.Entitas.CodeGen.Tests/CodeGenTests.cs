@@ -750,6 +750,163 @@ public sealed class TempSandbox : IDisposable
     }
 }
 
+public sealed class GeneratedNameScopeTests
+{
+    [Theory]
+    [InlineData("SharedInstance", "Contexts.sharedInstance")]
+    [InlineData("_sharedInstance", "Contexts._sharedInstance")]
+    [InlineData("AllContexts", "Contexts.allContexts")]
+    [InlineData("actor", "Contexts.actor")]
+    [InlineData("ACTOR", "Actor")]
+    public void RejectsConflictingContextNames(string name, string conflict)
+    {
+        using var sandbox = new TempSandbox();
+        var config = JsonSerializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(sandbox.ConfigPath))!;
+        config["contexts"] = new[] { "Actor", name };
+        sandbox.WriteConfig(JsonSerializer.Serialize(config));
+        var exit = CodeGenRunner.Run(new RunOptions(ConfigPath: sandbox.ConfigPath, ValidateOnly: true), sandbox.Sink);
+        Assert.Equal(Diagnostics.ExitCodes.UsageOrConfig, exit);
+        Assert.Contains(sandbox.Sink.Lines, line => line.Contains(name) && line.Contains(conflict));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ComponentPathsIncludePreservedFiles(bool firstCustom, bool secondCustom)
+    {
+        using var sandbox = new TempSandbox();
+        WriteCaseVariant(sandbox);
+        var pin = PinFile.LoadOrEmpty(sandbox.PinPath);
+        pin.Contexts["Actor"].Components[0].Custom = firstCustom;
+        pin.Contexts["Actor"].Components.Add(new PinFile.PinComponent { Name = "BaseLine", Custom = secondCustom });
+        pin.Save(sandbox.PinPath);
+        var exit = CodeGenRunner.Run(new RunOptions(ConfigPath: sandbox.ConfigPath, ValidateOnly: true), sandbox.Sink);
+        Assert.Equal(Diagnostics.ExitCodes.SourceValidation, exit);
+        Assert.Contains(sandbox.Sink.Lines, line => line.Contains("ActorBaselineComponent.cs")
+            && line.Contains("ActorBaseLineComponent.cs") && line.Contains("Variant.cs"));
+    }
+
+    [Fact]
+    public void CaseCollisionDoesNotUpdatePinOrOverwritePreservedFile()
+    {
+        using var sandbox = new TempSandbox(config => config["scanner"] = "roslyn");
+        WriteCaseVariant(sandbox);
+        var pin = PinFile.LoadOrEmpty(sandbox.PinPath);
+        pin.Contexts["Actor"].Components[0].Custom = true;
+        pin.Save(sandbox.PinPath);
+        var before = File.ReadAllText(sandbox.PinPath);
+        var preserved = sandbox.Abs("generated/Actor/Components/ActorBaselineComponent.cs");
+        File.WriteAllText(preserved, "handwritten");
+        var exit = CodeGenRunner.Run(new RunOptions(ConfigPath: sandbox.ConfigPath, UpdatePin: true,
+            Write: true, OutDir: sandbox.Abs("generated"), ForceGeneratedDir: true), sandbox.Sink);
+        Assert.Equal(Diagnostics.ExitCodes.SourceValidation, exit);
+        Assert.Equal(before, File.ReadAllText(sandbox.PinPath));
+        Assert.Equal("handwritten", File.ReadAllText(preserved));
+    }
+
+    [Fact]
+    public void SkippedComponentsAndDistinctPropertyNamesRemainValid()
+    {
+        using var sandbox = new TempSandbox(config => config["contexts"] = new[] { "Actor", "Class", "Reset", "Sharedinstance" });
+        WriteCaseVariant(sandbox);
+        var pin = PinFile.LoadOrEmpty(sandbox.PinPath);
+        pin.Contexts["Actor"].Components.Add(new PinFile.PinComponent { Name = "BaseLine", Generate = false });
+        pin.Save(sandbox.PinPath);
+        Assert.Equal(Diagnostics.ExitCodes.Ok, sandbox.Run(out _));
+    }
+
+    private static void WriteCaseVariant(TempSandbox sandbox) =>
+        sandbox.WriteFile("Variant.cs", File.ReadAllText(sandbox.Abs("components/BaselineComponent.cs"))
+            .ReplaceLineEndings("\n").Replace("BaselineComponent", "BaseLineComponent"));
+}
+
+public sealed class GeneratedMemberTests
+{
+    [Theory]
+    [InlineData("regex", "HasBaseline", "ActorEntity.hasBaseline")]
+    [InlineData("roslyn", "HasBaseline", "ActorEntity.hasBaseline")]
+    [InlineData("roslyn", "_matcherBaseline", "ActorMatcher._matcherBaseline")]
+    [InlineData("regex", "IsReady", "ActorEntity.isReady")]
+    [InlineData("roslyn", "ReadyComponent", "ActorEntity.readyComponent")]
+    public void RejectsOverlappingMembers(string scanner, string name, string member)
+    {
+        using var sandbox = new TempSandbox(config => config["scanner"] = scanner);
+        Add(sandbox, "Ready", fields: "");
+        Add(sandbox, name);
+        Assert.Equal(Diagnostics.ExitCodes.SourceValidation, sandbox.Run(out var sink));
+        var first = member.Contains("Baseline") ? "Baseline" : "Ready";
+        Assert.Contains(sink.Lines, line => line.Contains(member) && line.Contains(first + "Component.cs")
+            && line.Contains(name + "Component.cs"));
+    }
+
+    [Theory]
+    [InlineData("AllOf", "ActorMatcher", false)]
+    [InlineData("AnyOf", "ActorMatcher", false)]
+    [InlineData("ActorMatcher", "ActorMatcher", false)]
+    [InlineData("ActorComponentsLookup", "ActorComponentsLookup", false)]
+    [InlineData("TotalComponents", "ActorComponentsLookup", true)]
+    [InlineData("componentNames", "ActorComponentsLookup", false)]
+    [InlineData("componentTypes", "ActorComponentsLookup", false)]
+    public void RejectsTemplateMembers(string name, string type, bool custom)
+    {
+        using var sandbox = new TempSandbox();
+        Add(sandbox, name, custom: custom);
+        Assert.Equal(Diagnostics.ExitCodes.SourceValidation, sandbox.Run(out var sink));
+        Assert.Contains(sink.Lines, line => line.Contains(type + "." + name) && line.Contains(name + "Component.cs"));
+    }
+
+    [Fact]
+    public void OnlyActualMembersInTheSameTypeAndContextConflict()
+    {
+        using var sandbox = new TempSandbox(config => config["contexts"] = new[] { "Actor", "World" });
+        Add(sandbox, "AllOf", custom: true);
+        Add(sandbox, "TotalComponents", generate: false);
+        Add(sandbox, "HasBaseline", fields: "");
+        Add(sandbox, "IsBaseline");
+        Add(sandbox, "ComponentNames");
+        sandbox.WriteFile("Other.cs", "using Entitas;\nnamespace Other\n{\n[World]\npublic sealed class HasBaselineComponent : IComponent\n{\npublic int Value;\n}\n}");
+        var pin = PinFile.LoadOrEmpty(sandbox.PinPath);
+        pin.Contexts["World"] = new PinFile.PinContext { Components = { new() { Name = "HasBaseline" } } };
+        pin.Save(sandbox.PinPath);
+        Assert.Equal(Diagnostics.ExitCodes.Ok, CodeGenRunner.Run(
+            new RunOptions(ConfigPath: sandbox.ConfigPath, ValidateOnly: true), sandbox.Sink));
+    }
+
+    [Fact]
+    public void DuplicateShortNameReportsBothDefinitions()
+    {
+        using var sandbox = new TempSandbox();
+        sandbox.WriteFile("Other.cs", "using Entitas;\nnamespace Other\n{\n[Actor]\npublic sealed class BaselineComponent : IComponent\n{\n}\n}");
+        Assert.Equal(Diagnostics.ExitCodes.SourceValidation, sandbox.Run(out var sink));
+        Assert.Contains(sink.Lines, line => line.Contains("Actor.Baseline") && line.Contains("Other.cs")
+            && line.Contains("BaselineComponent.cs"));
+    }
+
+    [Fact]
+    public void FailedUpdateLeavesPinAndOutputUntouched()
+    {
+        using var sandbox = new TempSandbox();
+        sandbox.WriteComponent("HasBaseline", "public int Value;");
+        var original = File.ReadAllText(sandbox.PinPath);
+        var exit = CodeGenRunner.Run(new RunOptions(ConfigPath: sandbox.ConfigPath, UpdatePin: true,
+            Write: true, OutDir: sandbox.Abs("generated"), ForceGeneratedDir: true), sandbox.Sink);
+        Assert.Equal(Diagnostics.ExitCodes.SourceValidation, exit);
+        Assert.Equal(original, File.ReadAllText(sandbox.PinPath));
+        Assert.False(File.Exists(sandbox.Abs("generated/Actor/Components/ActorHasBaselineComponent.cs")));
+    }
+
+    private static void Add(TempSandbox sandbox, string name, string fields = "public int Value;",
+        bool custom = false, bool generate = true)
+    {
+        sandbox.WriteComponent(name, fields);
+        var pin = PinFile.LoadOrEmpty(sandbox.PinPath);
+        pin.Contexts["Actor"].Components.Add(new PinFile.PinComponent { Name = name, Custom = custom, Generate = generate });
+        pin.Save(sandbox.PinPath);
+    }
+}
+
 internal static class TapExtension
 {
     public static T Tap<T>(this T self, Action<T> action)
@@ -762,6 +919,203 @@ internal static class TapExtension
 /// <summary>Roslyn 扫描器与 regex 扫描器的 parity：同一真实仓库配置下，生成物必须逐文件一致。</summary>
 public sealed class ScannerParityTests
 {
+    [Theory]
+    [InlineData("using Contracts;", "Payload", "public readonly record struct\nPayload(int Count);")]
+    [InlineData("using Contracts;", "Payload", "public struct /* data */ Payload { }")]
+    [InlineData("using Contracts;", "Payload", "public delegate void Payload(int count);")]
+    [InlineData("global using Alias = global::Contracts.Payload;", "Alias", "public struct Payload { }")]
+    [InlineData("using Data = global::Contracts;", "Data.Payload", "public struct Payload { }")]
+    [InlineData("using Data = Contracts;", "Data::Payload", "public struct Payload { }")]
+    [InlineData("", "global::Contracts.Payload", "public struct @Payload { }")]
+    [InlineData("using Contracts;", "Payload", @"public struct P\u0061yload { }")]
+    [InlineData("using Contracts;", "Payload", @"public delegate void P\U00000061yload(int count);")]
+    public void RoslynClosure_ResolvesExternalDeclarations(string import, string fieldType, string declaration)
+    {
+        using var sandbox = new TempSandbox();
+        File.WriteAllText(sandbox.Abs("index/Types.cs"), $"namespace Contracts; {declaration}");
+        sandbox.WriteFile("BaselineComponent.cs", $$"""
+            {{import}}
+            using Entitas;
+            namespace Sandbox.Components;
+            [Actor] public sealed class BaselineComponent : IComponent
+            {
+                public System.Collections.Generic.List<{{fieldType}}[]> Items;
+            }
+            """);
+
+        var result = new RoslynComponentScanner().ScanAll(new[] { sandbox.Abs("components") });
+        Assert.Empty(result.PlainTypes);
+        Assert.Equal("System.Collections.Generic.List<Contracts.Payload[]>",
+            Assert.Single(Assert.Single(result.Components).Fields).TypeText);
+    }
+
+    [Theory]
+    [InlineData("index/obj", "namespace Contracts; public struct Payload { }")]
+    [InlineData("index", "namespace Contracts; // public struct Payload { }")]
+    [InlineData("unrelated", "namespace Other; public struct Payload { }")]
+    [InlineData("unrelated", "namespace Contracts; public struct Payload<T> { }")]
+    public void RoslynClosure_ExcludesUnrelatedGlobalImports(string directory, string declaration)
+    {
+        using var sandbox = new TempSandbox();
+        sandbox.WriteFile("Imports.cs", "global using Contracts;");
+        sandbox.WriteComponent("Baseline", "public Payload Data;");
+        File.WriteAllText(sandbox.Abs("index/Types.cs"), "namespace Contracts; public struct Payload { }");
+        Directory.CreateDirectory(sandbox.Abs(directory));
+        File.WriteAllText(sandbox.Abs(directory + "/Other.cs"), $"global using Payload = System.Int32; {declaration}");
+
+        var result = new RoslynComponentScanner().ScanAll(new[] { sandbox.Abs("components") });
+        Assert.Equal("Contracts.Payload", Assert.Single(Assert.Single(result.Components).Fields).TypeText);
+    }
+
+    [Fact]
+    public void RoslynClosure_RefreshesExternalDeclarationsWithoutFileNameHints()
+    {
+        using var sandbox = new TempSandbox();
+        sandbox.WriteFile("Imports.cs", "global using First; global using Second;");
+        sandbox.WriteComponent("Baseline", "public Payload Data;");
+        var path = sandbox.Abs("index/Types.cs");
+        var dirs = new[] { sandbox.Abs("components") };
+        var scanner = new RoslynComponentScanner();
+        foreach (var scope in new[] { "First", "Second" })
+        {
+            File.WriteAllText(path, $"namespace {scope}; public struct Payload {{ }}");
+            var result = scanner.ScanAll(dirs);
+            Assert.Equal(scope + ".Payload", Assert.Single(Assert.Single(result.Components).Fields).TypeText);
+        }
+    }
+
+    [Fact]
+    public void RoslynClosure_DoesNotLeavePackagesOrImportUnrelatedSiblings()
+    {
+        using var sandbox = new TempSandbox();
+        var components = sandbox.Abs("Packages/Demo/Components");
+        Directory.CreateDirectory(components);
+        File.WriteAllText(Path.Combine(components, "Sample.cs"), """
+            using Entitas;
+            namespace Game { namespace Data {
+                using Types;
+                public sealed class SampleComponent : IComponent { public Packet<int> Field; }
+            } }
+            """);
+        File.WriteAllText(sandbox.Abs("Packages/Demo/Types.cs"), "namespace Game.Types; public struct Packet<T> { }");
+        File.WriteAllText(sandbox.Abs("index/Other.cs"), "namespace Game.Data; public struct Packet<T> { }");
+        var result = new RoslynComponentScanner().ScanAll(new[] { components });
+        Assert.Equal("Game.Types.Packet<int>", Assert.Single(Assert.Single(result.Components).Fields).TypeText);
+    }
+
+    [Fact]
+    public void ModelBuilder_UsesOneCombinedScanForComponentsAndPlainTypes()
+    {
+        using var sandbox = new TempSandbox();
+        sandbox.WriteFile("Payload.cs", "namespace Sandbox.Components; public struct Payload { public int Count; }");
+        var (_, _, config) = ConfigLocator.Load(sandbox.ConfigPath);
+        var scanner = new CountingScanner();
+
+        var build = ModelBuilder.Build(config, sandbox.Root, PinFile.LoadOrEmpty(sandbox.PinPath), sandbox.Sink, scanner);
+
+        Assert.Equal(1, scanner.Calls);
+        Assert.False(build.HasDrift, string.Join("\n", build.DriftFailures));
+        Assert.Contains("Sandbox.Components.Payload", build.Model!.SerializablePlainTypes.Keys);
+    }
+
+    private sealed class CountingScanner : IComponentSourceScanner
+    {
+        public int Calls { get; private set; }
+        public bool ProvidesResolvedFieldTypes => true;
+
+        public (List<Scanner.RawComponent> Components, List<Scanner.RawPlainType> PlainTypes) ScanAll(IReadOnlyList<string> sourceDirs)
+        {
+            Calls++;
+            return new RoslynComponentScanner().ScanAll(sourceDirs);
+        }
+
+        public List<Scanner.RawComponent> Scan(IEnumerable<string> sourceDirs) => throw new NotSupportedException();
+        public List<Scanner.RawPlainType> ScanPlainTypes(IEnumerable<string> sourceDirs) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void RoslynScanAll_RefreshesBothResultsWhenSourcesChange()
+    {
+        using var sandbox = new TempSandbox();
+        var scanner = new RoslynComponentScanner();
+        var dirs = new[] { sandbox.Abs("components") };
+        var before = scanner.ScanAll(dirs);
+        Assert.Equal("Value", Assert.Single(Assert.Single(before.Components).Fields).Name);
+        Assert.Empty(before.PlainTypes);
+
+        sandbox.WriteComponent("Baseline", "public Payload Data;");
+        sandbox.WriteFile("Payload.cs", "namespace Sandbox.Components; public struct Payload { public int Count; }");
+        var after = scanner.ScanAll(dirs);
+        var field = Assert.Single(Assert.Single(after.Components).Fields);
+        Assert.Equal("Data", field.Name);
+        Assert.Equal("Sandbox.Components.Payload", field.TypeText);
+        Assert.Equal("Payload", Assert.Single(after.PlainTypes).Name);
+    }
+
+    [Fact]
+    public void RoslynMetrics_ArePerScanAndCountOnlyDistinctFiles()
+    {
+        using var sandbox = new TempSandbox();
+        var components = sandbox.Abs("Packages/Components");
+        Directory.CreateDirectory(components);
+        var source = Path.Combine(components, "BaselineComponent.cs");
+        File.WriteAllText(source, "using Entitas; public sealed class BaselineComponent : IComponent { public Contracts.Payload Data; }");
+        File.WriteAllText(sandbox.Abs("Packages/Types.cs"), "namespace Contracts; public struct Payload { }");
+        File.WriteAllText(sandbox.Abs("Packages/Other.cs"), "namespace Other; public struct Payload { }");
+        File.WriteAllText(sandbox.Abs("Packages/Empty.cs"), "");
+        var reports = new List<RoslynComponentScanner.ScanMetrics>();
+        var scanner = new RoslynComponentScanner { ReportMetrics = reports.Add };
+        var dirs = new[] { components, components };
+        scanner.ScanAll(dirs);
+        var first = Assert.Single(reports);
+        Assert.Equal(1, first.ComponentFiles);
+        Assert.Equal(3, first.DependencyFilesRead);
+        Assert.Equal(2, first.CandidatesParsed);
+        Assert.Equal(1, first.DependenciesIncluded);
+        Assert.True(first.Total >= first.DependencyPrefilterElapsed + first.Parse + first.BindAndExtract);
+
+        File.WriteAllText(source, "using Entitas; public sealed class BaselineComponent : IComponent { public int Count; }");
+        scanner.ScanAll(dirs);
+        Assert.Equal(2, reports.Count);
+        Assert.Equal(0, reports[1].DependencyFilesRead);
+        Assert.Equal(0, reports[1].CandidatesParsed);
+        Assert.Equal(0, reports[1].DependenciesIncluded);
+        Assert.Equal(3, first.DependencyFilesRead);
+    }
+
+    [Fact]
+    public void RoslynClosure_PreservesBindingsAndMetricsAcrossBatches()
+    {
+        using var sandbox = new TempSandbox();
+        var components = sandbox.Abs("Packages/Components");
+        Directory.CreateDirectory(components);
+        var fields = new List<string>();
+        var expected = new List<string>();
+        for (var index = 0; index < 300; index++)
+        {
+            var name = $"Payload{index}";
+            var referenced = index % 25 == 0;
+            File.WriteAllText(sandbox.Abs($"Packages/Types{index}.cs"), referenced
+                ? $"namespace Contracts; public struct {name} {{ }}"
+                : "namespace Other; public struct Unused { }");
+            if (!referenced) continue;
+            fields.Add($"public {name} Field{index};");
+            expected.Add("Contracts." + name);
+        }
+        File.WriteAllText(Path.Combine(components, "Sample.cs"),
+            "using Entitas; using Contracts; public sealed class SampleComponent : IComponent { " + string.Join(" ", fields) + " }");
+        var reports = new List<RoslynComponentScanner.ScanMetrics>();
+        var scanner = new RoslynComponentScanner { ReportMetrics = reports.Add };
+        for (var run = 0; run < 2; run++)
+        {
+            var result = scanner.ScanAll(new[] { components });
+            Assert.Equal(expected, Assert.Single(result.Components).Fields.Select(field => field.TypeText));
+            Assert.Equal(300, reports[run].DependencyFilesRead);
+            Assert.Equal(expected.Count, reports[run].CandidatesParsed);
+            Assert.Equal(expected.Count, reports[run].DependenciesIncluded);
+        }
+    }
+
     [Fact]
     public void RoslynVsRegex_IdenticalGeneratedOutput()
     {
@@ -777,13 +1131,21 @@ public sealed class ScannerParityTests
         foreach (var scannerName in new[] { "regex", "roslyn" })
         {
             config.Scanner = scannerName;
+            RoslynComponentScanner.ScanMetrics? metrics = null;
+            var scanner = scannerName == "roslyn" ? new RoslynComponentScanner { ReportMetrics = report => metrics = report } : null;
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            var build = ModelBuilder.Build(config, repoRoot, pin, sink);
+            var build = ModelBuilder.Build(config, repoRoot, pin, sink, scanner);
             Assert.False(build.HasDrift, string.Join("\n", build.DriftFailures));
             var files = Pipeline.Pipeline.CreateDefault().Run(build.Model!, new Pipeline.PipelineContext(repoRoot, config));
             watch.Stop();
             filesByScanner[scannerName] = files.Ordered.Select(f => (f.Path, f.Content)).ToList();
             Console.WriteLine($"[parity] {scannerName}: {files.Count} 文件, {watch.ElapsedMilliseconds}ms");
+            if (metrics != null)
+            {
+                Console.WriteLine($"[scan] components={metrics.ComponentFiles} read={metrics.DependencyFilesRead} parsed={metrics.CandidatesParsed} included={metrics.DependenciesIncluded} " +
+                    $"readWorkMs={metrics.Read.TotalMilliseconds:F1} filterWorkMs={metrics.Filter.TotalMilliseconds:F1} prefilterMs={metrics.DependencyPrefilterElapsed.TotalMilliseconds:F1} " +
+                    $"parseMs={metrics.Parse.TotalMilliseconds:F1} bindExtractMs={metrics.BindAndExtract.TotalMilliseconds:F1} totalMs={metrics.Total.TotalMilliseconds:F1}");
+            }
         }
 
         var regex = filesByScanner["regex"];

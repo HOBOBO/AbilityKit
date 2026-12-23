@@ -6,16 +6,16 @@ namespace AbilityKit.Demo.Moba.CodeGen
     {
         public static readonly DiagnosticDescriptor InvalidRegistrationManifestRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.InvalidRegistrationManifestRuleId,
-            title: "Invalid generated registration",
-            messageFormat: "Generated registration '{0}' is invalid: {1}",
+            title: "Invalid MOBA registration",
+            messageFormat: "MOBA registration '{0}' is invalid: {1}",
             category: "AbilityKit.Moba",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
 
         public static readonly DiagnosticDescriptor DuplicateRegistrationManifestKeyRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.DuplicateRegistrationManifestKeyRuleId,
-            title: "Duplicate generated registration key",
-            messageFormat: "Generated registration key '{0}' is declared by both '{1}' and '{2}'",
+            title: "Duplicate MOBA registration key",
+            messageFormat: "MOBA registration key '{0}' is declared by both '{1}' and '{2}'",
             category: "AbilityKit.Moba",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -111,7 +111,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public static readonly DiagnosticDescriptor InvalidPlanActionModuleShapeRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.InvalidPlanActionModuleShapeRuleId,
             title: "Plan action module must be concrete",
-            messageFormat: "Plan action module '{0}' must be non-abstract and non-generic",
+            messageFormat: "Plan action module '{0}' must be concrete, non-generic and accessible to the manifest",
             category: "AbilityKit.Moba",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -127,7 +127,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public static readonly DiagnosticDescriptor MissingPlanActionConstructorRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.MissingPlanActionConstructorRuleId,
             title: "Plan action module needs a parameterless constructor",
-            messageFormat: "Plan action module '{0}' must have a parameterless constructor accessible from generated code",
+            messageFormat: "Plan action module '{0}' must have a public parameterless constructor for the manifest's new() constraint",
             category: "AbilityKit.Moba",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -143,7 +143,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public static readonly DiagnosticDescriptor InvalidPlanActionNameRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.InvalidPlanActionNameRuleId,
             title: "Invalid plan action name",
-            messageFormat: "Plan action name '{0}' declared by '{1}' is empty or duplicated",
+            messageFormat: "Plan action name '{0}' declared by '{1}' is empty or duplicated; use a non-empty, unique action name",
             category: "AbilityKit.Moba",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -212,6 +212,38 @@ namespace AbilityKit.Demo.Moba.CodeGen
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
 
+        public static readonly DiagnosticDescriptor PreferBoundTriggerEventRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.PreferBoundTriggerEventRuleId,
+            title: "Use a typed MOBA trigger event binding",
+            messageFormat: "Reuse the domain's static typed binding (Bound / Key) for fixed MOBA trigger event '{0}' instead of resolving or creating it at the call site",
+            category: "AbilityKit.Moba",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor InvalidBoundTriggerEventPayloadRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.InvalidBoundTriggerEventPayloadRuleId,
+            title: "Match the MOBA trigger event catalog payload",
+            messageFormat: "Fixed MOBA trigger event '{0}' binds payload '{1}' but the event catalog specifies '{2}'",
+            category: "AbilityKit.Moba",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor DuplicateBoundTriggerEventRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.DuplicateBoundTriggerEventRuleId,
+            title: "Reuse the existing fixed MOBA trigger event binding",
+            messageFormat: "Fixed MOBA trigger event '{0}' already has a typed binding '{1}'; reuse one binding instead of declaring '{2}'",
+            category: "AbilityKit.Moba",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor PreferBoundTriggerEventPublishRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.PreferBoundTriggerEventPublishRuleId,
+            title: "Publish through the MOBA trigger event binding",
+            messageFormat: "Publish through the bound event's typed or explicit dual-channel entry instead of publishing its key directly",
+            category: "AbilityKit.Moba",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
         public static readonly DiagnosticDescriptor DuplicateEventMappingRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.DuplicateEventMappingRuleId,
             title: "Duplicate MOBA event mapping",
@@ -240,6 +272,17 @@ namespace AbilityKit.Demo.Moba.CodeGen
             id: MobaDiagnosticIds.DuplicateTargetQueryFactoryCodeRuleId,
             title: "Duplicate target query factory code",
             messageFormat: "Target query {0} code '{1}' is declared by both '{2}' and '{3}'",
+            category: "AbilityKit.Moba",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        /// <summary>
+        /// 仅在拥有生成清单的程序集检查内置查询类别是否齐备。
+        /// </summary>
+        public static readonly DiagnosticDescriptor IncompleteTargetQueryFactoryManifestRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.IncompleteTargetQueryFactoryManifestRuleId,
+            title: "Incomplete MOBA target query factory manifest",
+            messageFormat: "The generated MOBA target query factory manifest is missing factory kinds: {0}",
             category: "AbilityKit.Moba",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
@@ -335,7 +378,18 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public static readonly DiagnosticDescriptor EntitasComponentBlobFieldRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.EntitasComponentBlobFieldRuleId,
             title: "Entitas component field is a non-whitelisted reference type",
-            messageFormat: "Entitas component '{0}' field '{1}' of type '{2}' is not a plain-value type; mark [EntitasBlob] on the component/field/type to declare blob debt (rollback goes to a dedicated provider), or restructure to plain fields",
+            messageFormat: "Entitas component '{0}' field '{1}' of type '{2}' is not a plain-value type; restructure to plain fields or declare [EntitasBlob] on the component/field/type and verify rollback coverage separately",
+            category: "AbilityKit.Moba.Architecture",
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        /// <summary>
+        /// 提示无法由生成的组件写入代码赋值的字段。
+        /// </summary>
+        public static readonly DiagnosticDescriptor EntitasComponentStorageRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.EntitasComponentStorageRuleId,
+            title: "Generated Entitas component field must be writable",
+            messageFormat: "Entitas component '{0}' field '{1}' must be a writable instance field for generated assignments; remove static, const or readonly, or move shared data outside the component",
             category: "AbilityKit.Moba.Architecture",
             defaultSeverity: DiagnosticSeverity.Warning,
             isEnabledByDefault: true);
@@ -343,7 +397,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public static readonly DiagnosticDescriptor EntitasComponentNonPublicFieldRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.EntitasComponentNonPublicFieldRuleId,
             title: "Entitas component field is not public",
-            messageFormat: "Entitas component '{0}' field '{1}' is not public and will be silently skipped by code generation",
+            messageFormat: "Entitas component '{0}' field '{1}' is not public; component code generation requires public fields",
             category: "AbilityKit.Moba.Architecture",
             defaultSeverity: DiagnosticSeverity.Warning,
             isEnabledByDefault: true);

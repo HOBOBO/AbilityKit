@@ -22,6 +22,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
         private readonly int _entryLimit;
         private readonly int _payloadLimit;
         private readonly bool _reuseParsedValues;
+        private readonly bool _compileWriters;
         private ResourceVersion _version;
         private bool _disposed;
         private bool _loading;
@@ -29,13 +30,15 @@ namespace AbilityKit.Demo.Moba.Config.Core
         internal LocalCandidateConfigDescriptionReuse(int entryLimit = MaxEntries, int payloadLimit = MaxPayloadBytes)
             : this(entryLimit, payloadLimit, true) { }
 
-        internal LocalCandidateConfigDescriptionReuse(int entryLimit, int payloadLimit, bool reuseParsedValues)
+        internal LocalCandidateConfigDescriptionReuse(int entryLimit, int payloadLimit, bool reuseParsedValues,
+            bool compileWriters = false)
         {
             if (entryLimit < 1 || entryLimit > MaxEntries) throw new ArgumentOutOfRangeException(nameof(entryLimit));
             if (payloadLimit < 1 || payloadLimit > MaxPayloadBytes) throw new ArgumentOutOfRangeException(nameof(payloadLimit));
             _entryLimit = entryLimit;
             _payloadLimit = payloadLimit;
             _reuseParsedValues = reuseParsedValues;
+            _compileWriters = compileWriters;
         }
 
         internal int Hits { get; private set; }
@@ -46,6 +49,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
         internal long LastFreezeTicks { get; private set; }
         internal long LastMaterializeTicks { get; private set; }
         internal int ValueHits { get; private set; }
+        internal int CompiledWriterCount => _version?.Codec?.CompiledWriterCount ?? 0;
         internal int UnsupportedTables { get; private set; }
         internal string LastUnsupportedType { get; private set; }
         internal long RetainedPayloadBytes => _version?.PayloadBytes ?? 0;
@@ -110,7 +114,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
                     LastVerificationTicks = Stopwatch.GetTimestamp() - started;
                     if (!matches) resources = null;
                 }
-                resources ??= new ResourceVersion(_entryLimit, _payloadLimit, _reuseParsedValues);
+                resources ??= new ResourceVersion(_entryLimit, _payloadLimit, _reuseParsedValues, _compileWriters);
                 resources.BeginRead(assets);
                 var groups = MobaLubanConfigGroups.Create(resources, Tables).ToArray();
                 for (var index = 0; index < groups.Length; index++)
@@ -170,11 +174,11 @@ namespace AbilityKit.Demo.Moba.Config.Core
             internal long PayloadBytes => _payload;
             internal void Invalidate() => Retainable = false;
 
-            internal ResourceVersion(int entryLimit, int payloadLimit, bool reuseParsedValues)
+            internal ResourceVersion(int entryLimit, int payloadLimit, bool reuseParsedValues, bool compileWriters)
             {
                 _entryLimit = entryLimit;
                 _payloadLimit = payloadLimit;
-                if (reuseParsedValues) Codec = new LocalCandidateConfigValueCodec(ReservePayload);
+                if (reuseParsedValues) Codec = new LocalCandidateConfigValueCodec(ReservePayload, compileWriters);
             }
 
             internal void BeginRead(ITextAssetLoader source) => _source = source;

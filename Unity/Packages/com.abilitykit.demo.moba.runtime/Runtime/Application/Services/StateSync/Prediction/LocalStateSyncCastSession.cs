@@ -225,6 +225,19 @@ namespace AbilityKit.Game.Flow
     {
         private const int HistoryLimit = 32;
         private const int PendingLimit = 64;
+        private bool _experimentPausedHolds;
+        internal bool PausedHoldExperimentEnabled => _experimentPausedHolds;
+        internal int PausedHoldPublications { get; private set; }
+        internal string PausedHoldDecision { get; private set; }
+        internal long PausedHoldSequence { get; private set; }
+        internal long PausedHoldRevision { get; private set; }
+
+        internal void EnablePausedHoldExperiment()
+        {
+            if (_disposed || HasBaseline || !MovementEnabled)
+                throw new InvalidOperationException("同向暂停恢复实验只能在移动会话首次基线前启用。");
+            _experimentPausedHolds = true;
+        }
         internal const int RemoteDirectionHorizon = 2;
         private readonly Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> _create;
         private readonly SortedDictionary<int, LocalStateSyncTickInputs> _history = new();
@@ -245,11 +258,13 @@ namespace AbilityKit.Game.Flow
         private bool _hasPublishedRemoteDirection;
 
         internal LocalStateSyncCastSession(in LocalStateSyncCastScope scope,
-            Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> create, bool movementEnabled = false, int projectileMask = 0)
+            Func<ILocalStateSyncCastWorld<TAnchor, TObservation>> create, bool movementEnabled = false, int projectileMask = 0,
+            bool experimentPausedHolds = false)
         {
             Scope = scope;
             _create = create ?? throw new ArgumentNullException(nameof(create));
             MovementEnabled = movementEnabled;
+            _experimentPausedHolds = movementEnabled && experimentPausedHolds;
             ProjectileMask = projectileMask;
         }
 
@@ -441,7 +456,7 @@ namespace AbilityKit.Game.Flow
             while (_remoteDirections is { Count: > 0 } && _remoteDirections.Keys[0] < tick - HistoryLimit)
                 _remoteDirections.RemoveAt(0);
             LastInputRejection = null;
-            if (HasInputBarrier)
+            if (HasInputBarrier && !TryContinuePausedHold(ref input))
             {
                 Suspend();
                 return true;
@@ -481,7 +496,7 @@ namespace AbilityKit.Game.Flow
 
         /// <summary>
         /// 时钟等待或暂停时仍记录已发送输入的身份，复用原 pending 容量与终结规则。
-        /// 不推进 C、不制造空历史；没有执行过的输入必须先由权威终结后才可恢复。
+        /// 不推进 C、不制造空历史；仅隔离实验保留连续同向输入，等待新基线重新验证。
         /// </summary>
         internal bool RecordAuthorityInputs(in LocalStateSyncCastScope scope, int sampledTick,
             IReadOnlyList<LocalStateSyncTickCommand> commands)
@@ -490,11 +505,15 @@ namespace AbilityKit.Game.Flow
                 sampledTick <= AuthorityTick || commands == null || commands.Count == 0 ||
                 commands.Count > PendingLimit - _pending.Count ||
                 !LocalStateSyncTickInputs.TrySeal(in scope, sampledTick, commands, _lastInput, MovementEnabled, out var input)) return false;
+            var held = _experimentPausedHolds && (long)sampledTick == (long)ClockTick + 1 &&
+                input.Count == 1 && input[0].Move is { } move && (move.MoveX != 0 || move.MoveZ != 0) &&
+                _pending.Count > 0 && _pending[^1].Tick < sampledTick && _pending[^1].Directions is { Count: 1 } previous &&
+                previous[0].Move is { } prior && prior.MoveX == move.MoveX && prior.MoveZ == move.MoveZ;
             foreach (var command in input)
             {
                 var reason = command.Barrier == LocalStateSyncInputBarrier.None
                     ? LocalStateSyncInputBarrier.PredictionPaused : command.Barrier;
-                _pending.Add((sampledTick, command.Sequence, reason, null));
+                _pending.Add((sampledTick, command.Sequence, reason, held ? input : null));
                 _lastInput = command.Sequence;
             }
             UsageTrace?.TraceMoves(_revision, "AuthorityOnly", input, sampledTick, TerminalThrough);
@@ -514,7 +533,8 @@ namespace AbilityKit.Game.Flow
             var firstCommit = _revision == 0;
             var previousWorld = _published;
             var defer = deferCandidate && !requireInputFreeReplay;
-            var keepPrevious = !defer && retainPredictionUntilReady && previousWorld != null && stamp.Tick <= ClockTick;
+            var keepPrevious = !defer && retainPredictionUntilReady && previousWorld != null && stamp.Tick <= ClockTick &&
+                !(_experimentPausedHolds && HasInputBarrier);
             _deferred = null;
             TrimCommittedReplayTicks(stamp.Tick);
             _revision = stamp.Revision;
@@ -525,6 +545,9 @@ namespace AbilityKit.Game.Flow
             _authority = anchor.Observation;
             LastCandidateFailure = null;
             LastRecoveryFailure = LocalStateSyncCastRecoveryFailure.None;
+            PausedHoldDecision = null;
+            PausedHoldSequence = 0;
+            PausedHoldRevision = stamp.Revision;
             LastRecoveryTiming = null;
             LastRestoreTiming = null;
             LastInputRejection = null;
@@ -543,7 +566,11 @@ namespace AbilityKit.Game.Flow
             _pending.RemoveAll(input => input.Sequence <= TerminalThrough);
             if (!retired) return Reject(LocalStateSyncCastResult.CandidateFailed, LocalStateSyncCastRecoveryFailure.PreviousWorldRelease);
             if (HasInputBarrier)
-                return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputBarrier);
+            {
+                if (!_experimentPausedHolds || !CanRecoverPausedHolds(in anchor))
+                    return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputBarrier);
+                PausedHoldDecision = "Admitted";
+            }
             if (!allowPrediction)
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PredictionPaused);
             if (defer)
@@ -588,8 +615,23 @@ namespace AbilityKit.Game.Flow
             for (var offset = 1; offset <= replayTicks; offset++)
                 if (!_history.ContainsKey(stamp.Tick + offset))
                     return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.MissingReplayTick);
-            if (!TryPlanOvertakenDirections(stamp.Tick, targetTick, out var rebased))
+            if (!TryPlanOvertakenDirections(in anchor, targetTick, out var rebased))
                 return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline);
+            if (_experimentPausedHolds && HasInputBarrier)
+            {
+                foreach (var pending in _pending)
+                {
+                    if (pending.Barrier == LocalStateSyncInputBarrier.None || pending.Tick > targetTick) continue;
+                    if (_history[pending.Tick].Count != 0 || rebased?.ContainsKey(pending.Tick) == true)
+                    {
+                        PausedHoldDecision = "HistoryConflict";
+                        PausedHoldSequence = pending.Sequence;
+                        return Reject(LocalStateSyncCastResult.AuthorityOnly, LocalStateSyncCastRecoveryFailure.InputBarrier);
+                    }
+                    rebased ??= new Dictionary<int, LocalStateSyncTickInputs>();
+                    rebased.Add(pending.Tick, pending.Directions);
+                }
+            }
 
             ILocalStateSyncCastWorld<TAnchor, TObservation> candidate = null;
             var published = false;
@@ -654,6 +696,7 @@ namespace AbilityKit.Game.Flow
                 _observation = observation;
                 _hasPublishedRemoteDirection = remoteCovered;
                 LastReplay = steps;
+                if (_experimentPausedHolds && HasInputBarrier) PausedHoldPublications++;
                 var releaseStart = measure ? Stopwatch.GetTimestamp() : 0;
                 if (measure && next is ILocalStateSyncRestoreDiagnostics restored) LastRestoreTiming = restored.RestoreTiming;
                 if (measure) LastRecoveryTiming = (replayStart - restoreStart, publishStart - replayStart, replayTicks,
@@ -721,13 +764,72 @@ namespace AbilityKit.Game.Flow
                 _history.Remove(tick);
         }
 
-        private bool TryPlanOvertakenDirections(int baseline, int target,
+        private bool CanRecoverPausedHolds(in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor)
+        {
+            if (!CanCompressHeldPair(in anchor, true, out var reason, out var sequence))
+            {
+                PausedHoldDecision = reason;
+                PausedHoldSequence = sequence;
+                return false;
+            }
+            var previous = 0;
+            foreach (var pending in _pending)
+            {
+                string rejection = null;
+                if (pending.Tick <= previous) rejection = "TickOrder";
+                else if ((long)pending.Tick > (long)ClockTick + 1) rejection = "BeyondHead";
+                else if (pending.Barrier != LocalStateSyncInputBarrier.None && pending.Barrier != LocalStateSyncInputBarrier.PredictionPaused)
+                    rejection = "OtherBarrier";
+                else if (pending.Barrier == LocalStateSyncInputBarrier.PredictionPaused && pending.Tick <= anchor.Stamp.Tick)
+                    rejection = "OvertakenPause";
+                if (rejection != null)
+                {
+                    PausedHoldDecision = rejection;
+                    PausedHoldSequence = pending.Sequence;
+                    return false;
+                }
+                previous = pending.Tick;
+            }
+            return true;
+        }
+
+        private bool TryContinuePausedHold(ref LocalStateSyncTickInputs input)
+        {
+            if (!_experimentPausedHolds || _published == null) return false;
+            var last = _pending[^1];
+            if (input.Count == 0)
+            {
+                if (last.Tick == input.Tick) input = last.Directions;
+                return true;
+            }
+            return input.Count == 1 && input[0].Move is { } move && _pending.Count > 1 &&
+                _pending[^2].Tick < input.Tick && _pending[^2].Directions is { Count: 1 } previous &&
+                previous[0].Move is { } held && held.MoveX == move.MoveX && held.MoveZ == move.MoveZ;
+        }
+
+        private bool TryPlanOvertakenDirections(in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor, int target,
             out Dictionary<int, LocalStateSyncTickInputs> plan)
         {
+            var baseline = anchor.Stamp.Tick;
             plan = null;
             if (_pending.Count == 0 || _pending[0].Tick > baseline) return true;
             var firstTick = _pending[0].Tick;
             if (!MovementEnabled || target - firstTick >= HistoryLimit) return false;
+
+            if (_pending.Count >= 3 && _pending[1].Tick <= baseline && _pending[2].Tick > baseline &&
+                _pending[2].Tick - baseline >= 3 && _pending[1].Tick - firstTick + 1 >= _pending[2].Tick - baseline &&
+                _pending[1].Tick - firstTick + 1 <= target - baseline && CanCompressHeldPair(in anchor, false, out _, out _))
+            {
+                var firstExecution = baseline + 1;
+                var secondExecution = _pending[2].Tick - 1;
+                if (_history[firstExecution].Count != 0 || _history[secondExecution].Count != 0) return false;
+                plan = new Dictionary<int, LocalStateSyncTickInputs>(2)
+                {
+                    [firstExecution] = _pending[0].Directions.ReplayDirectionsAt(firstExecution, TerminalThrough),
+                    [secondExecution] = _pending[1].Directions.ReplayDirectionsAt(secondExecution, TerminalThrough)
+                };
+                return true;
+            }
 
             var lastExecution = baseline;
             LocalStateSyncTickInputs previous = null;
@@ -746,6 +848,58 @@ namespace AbilityKit.Game.Flow
                 previous = batch;
             }
             return true;
+        }
+
+        private bool CanCompressHeldPair(in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor, bool allowEmptyFlight,
+            out string reason, out long sequence)
+        {
+            sequence = 0;
+            reason = "MissingRoster";
+            if (anchor.State is not LocalStateSyncBattleCastCut cut || cut.Roster == null) return false;
+            reason = "CutTickMismatch";
+            if (cut.Tick != anchor.Stamp.Tick) return false;
+            reason = "Windup";
+            if (cut.Windup != null) return false;
+            if (cut.Projectile != null || cut.Roster.Flight != null)
+            {
+                reason = "ProjectileOrHit";
+                if (cut.Projectile?.ActorId != null || cut.Projectile?.Hit != null) return false;
+                reason = "EmptyProjectileCut";
+                if (!allowEmptyFlight || !ReferenceEquals(cut.Projectile, cut.Roster.Flight) ||
+                    !cut.Roster.MatchesEmptyFlight(in anchor.Stamp, ProjectileMask)) return false;
+            }
+            sequence = _pending[0].Sequence;
+            reason = DirectionFailure(_pending[0].Barrier);
+            if (_pending[0].Directions is not { Count: 1 } first || first[0].Move is not { } held) return false;
+            if (!cut.Roster.CanCompressHeldDirection(in anchor.Stamp, held.MoveX, held.MoveZ))
+            {
+                reason = !cut.Roster.Matches(in anchor.Stamp) ? "RosterStamp" :
+                    !cut.Roster.SupportsLocalMovementInput ? "MovementUnsupported" :
+                    cut.Roster.ActiveRunnerCount != 0 ? "ActiveRunner" : "AuthorityDirection";
+                return false;
+            }
+            foreach (var pending in _pending)
+            {
+                sequence = pending.Sequence;
+                if (pending.Directions is not { Count: 1 } batch || batch[0].Move is not { } move)
+                {
+                    reason = DirectionFailure(pending.Barrier);
+                    return false;
+                }
+                if (move.MoveX == held.MoveX && move.MoveZ == held.MoveZ) continue;
+                reason = move.MoveX == 0 && move.MoveZ == 0 ? "Stop" : "DirectionChange";
+                return false;
+            }
+            reason = null;
+            sequence = 0;
+            return true;
+
+            static string DirectionFailure(LocalStateSyncInputBarrier barrier) => barrier switch
+            {
+                LocalStateSyncInputBarrier.PredictionPaused => "NotRetained",
+                LocalStateSyncInputBarrier.None => "NotSingleMove",
+                _ => "OtherBarrier"
+            };
         }
 
         private bool TryStep(ILocalStateSyncCastWorld<TAnchor, TObservation> world,

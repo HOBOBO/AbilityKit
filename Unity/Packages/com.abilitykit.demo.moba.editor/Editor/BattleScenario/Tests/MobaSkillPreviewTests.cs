@@ -65,18 +65,18 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 new FailTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage))
             });
             var tree = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan, root);
-            var names = new Dictionary<int, string> { [damage.Id.Value] = "give_damage" };
+            var names = new Dictionary<int, string> { [shoot.Id.Value] = "shoot_projectile", [damage.Id.Value] = "give_damage" };
             var flatChoice = MobaProjectileDraft.DescribeRule(flat, null, names, false, null);
             var treeChoice = MobaProjectileDraft.DescribeRule(tree, null, names, false, null);
             Assert.That(flatChoice.HasShot, Is.True);
             Assert.That(treeChoice.HasShot, Is.False);
-            Assert.That(treeChoice.Actions, Is.EqualTo("give_damage"));
+            Assert.That(treeChoice.Actions, Is.EqualTo("造成伤害 (give_damage)"));
             var branch = new IfTriggerPlanExecutable(null, new SucceedTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(damage)),
                 new FailTriggerPlanExecutable(new ActionCallTriggerPlanExecutable(shoot)));
             var branched = new TriggerPlanJsonDatabase.Record(77, "", 0, default, in plan, branch);
             var branchChoice = MobaProjectileDraft.DescribeRule(branched, null, names, false, null);
             Assert.That(branchChoice.HasShot, Is.True);
-            Assert.That(branchChoice.Actions, Is.EqualTo("发射投射物 (shoot_projectile)、give_damage"));
+            Assert.That(branchChoice.Actions, Is.EqualTo("发射投射物 (shoot_projectile)、造成伤害 (give_damage)"));
         }
 
         [Test]

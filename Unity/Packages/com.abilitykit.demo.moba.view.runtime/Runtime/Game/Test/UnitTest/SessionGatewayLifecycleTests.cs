@@ -252,12 +252,12 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
-        public void ResourceRulesEnumeration_DoesNotCreateFlattenedAliasesForNestedAssets()
+        public void ResourceRulesEnumeration_DoesNotRetainMigratedDefaultRules()
         {
             var loader = new AbilityKit.Demo.Moba.View.Config.ResourcesTextAssetLoader();
             var paths = new List<string>(loader.GetTextAssetPaths("ability/rules", "**/*.json"));
-            Assert.That(paths, Does.Contain("ability/rules/commit/skill_commit_default"));
-            Assert.That(paths, Does.Contain("ability/rules/release/skill_release_default"));
+            Assert.That(paths, Does.Not.Contain("ability/rules/commit/skill_commit_default"));
+            Assert.That(paths, Does.Not.Contain("ability/rules/release/skill_release_default"));
             Assert.That(paths, Does.Not.Contain("ability/rules/skill_commit_default"));
             Assert.That(paths, Does.Not.Contain("ability/rules/skill_release_default"));
             foreach (var path in paths) Assert.That(loader.TryLoadText(path, out _), Is.True, path);

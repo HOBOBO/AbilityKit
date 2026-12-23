@@ -117,7 +117,7 @@ namespace AbilityKit.Demo.Moba.Console
         {
             _enableInteractiveInput = enableInteractiveInput;
             _recordConfig = recordConfig ?? new RecordConfig();
-            _modules = new List<IWorldModule> { new Bootstrap.ConsoleConfigModule() };
+            _modules = new List<IWorldModule>();
 
             if (additionalModules != null)
             {
@@ -188,7 +188,8 @@ namespace AbilityKit.Demo.Moba.Console
         {
             Log.System($"Initializing... Plan: {_context.Plan}");
             _profileSession = MobaConsoleProfiling.TryBeginSession("moba-console-battle");
-            ConfigureWorld();
+            using (_profileSession?.Measure("moba.host.configure"))
+                ConfigureWorld();
             // ECS 世界现在由 BattleEntityFeature 在 InMatchPhase.OnEnter() 时创建
             // 不再在此处初始化
             LogBattleConfig();
@@ -196,23 +197,29 @@ namespace AbilityKit.Demo.Moba.Console
 
         private void ConfigureWorld()
         {
-            var builder = new WorldContainerBuilder();
-
-            foreach (var module in _modules)
+            WorldContainerBuilder builder;
+            using (_profileSession?.Measure("moba.build.register"))
             {
-                module.Configure(builder);
+                builder = new WorldContainerBuilder();
+                new Bootstrap.ConsoleConfigModule(_profileSession).Configure(builder);
+                foreach (var module in _modules)
+                    module.Configure(builder);
             }
 
-            var container = builder.Build();
+            IWorldResolver container;
+            using (_profileSession?.Measure("moba.build.container"))
+                container = builder.Build();
 
             if (_mobaConfig == null)
             {
-                _mobaConfig = container.Resolve<MobaConfigDatabase>();
+                using (_profileSession?.Measure("moba.build.resolveConfig"))
+                    _mobaConfig = container.Resolve<MobaConfigDatabase>();
                 Log.System($"MobaConfig resolved: {_mobaConfig.GetTable<AbilityKit.Demo.Moba.Config.BattleDemo.MO.CharacterMO>().Count} characters");
             }
 
             var effectService = new ConsoleEffectExecutionService();
-            CreateRuntimeWorld();
+            using (_profileSession?.Measure("moba.build.runtimeWorld"))
+                CreateRuntimeWorld();
             _worldResolver = _runtimeWorld?.Services ?? container;
         }
 
@@ -220,23 +227,26 @@ namespace AbilityKit.Demo.Moba.Console
         {
             if (_runtimeWorld != null) return;
 
-            MobaBootstrapFlowModule.EnsureInitialized();
+            using (_profileSession?.Measure("moba.build.bootstrapFlow"))
+                MobaBootstrapFlowModule.EnsureInitialized();
 
             var launchSpec = _config.BuildLaunchSpec();
             var registry = new WorldTypeRegistry().RegisterEntitasWorld(launchSpec.WorldType);
             _runtimeWorldManager = new WorldManager(new RegistryWorldFactory(registry));
 
-            var builder = WorldServiceContainerFactory.CreateWithAttributes(
-                WorldServiceProfile.All,
-                new[]
-                {
-                    typeof(WorldServiceContainerFactory).Assembly,
-                    typeof(MobaWorldBootstrapModule).Assembly,
-                    typeof(ConsoleBattleBootstrapper).Assembly
-                },
-                new[] { "AbilityKit" });
+            WorldContainerBuilder builder;
+            using (_profileSession?.Measure("moba.build.serviceAttributes"))
+                builder = WorldServiceContainerFactory.CreateWithAttributes(
+                    WorldServiceProfile.All,
+                    new[]
+                    {
+                        typeof(WorldServiceContainerFactory).Assembly,
+                        typeof(MobaWorldBootstrapModule).Assembly,
+                        typeof(ConsoleBattleBootstrapper).Assembly
+                    },
+                    new[] { "AbilityKit" });
 
-            builder.AddModule(new Bootstrap.ConsoleConfigModule());
+            builder.AddModule(new Bootstrap.ConsoleConfigModule(_profileSession));
             foreach (var module in _modules)
             {
                 if (module is Bootstrap.ConsoleConfigModule) continue;
@@ -266,9 +276,13 @@ namespace AbilityKit.Demo.Moba.Console
             _hostNetwork.Connections.OnClientConnected += OnHostClientConnected;
             _hostNetwork.Start();
 
-            _runtimeWorld = _hostRuntime.CreateWorld(options);
-            _hostClient = _hostNetwork.CreateClientConnection();
-            _hostClient.Open("inprocess", 1);
+            using (_profileSession?.Measure("moba.build.createWorld"))
+                _runtimeWorld = _hostRuntime.CreateWorld(options);
+            using (_profileSession?.Measure("moba.build.connectClient"))
+            {
+                _hostClient = _hostNetwork.CreateClientConnection();
+                _hostClient.Open("inprocess", 1);
+            }
             Log.System($"[Bootstrapper] Runtime world initialized: {_runtimeWorld.Id} ({_runtimeWorld.WorldType})");
         }
 
@@ -327,6 +341,7 @@ namespace AbilityKit.Demo.Moba.Console
 
         public void Start()
         {
+            using var stage = _profileSession?.Measure("moba.host.start");
             Log.System("Starting...");
 
             // 设置 BattleFlow 的 Context
@@ -375,6 +390,7 @@ namespace AbilityKit.Demo.Moba.Console
 
         public void Stop()
         {
+            using var stage = _profileSession?.Measure("moba.host.stop");
             Log.System("Stopping...");
             _running = false;
             _flow.Stop();
@@ -387,6 +403,7 @@ namespace AbilityKit.Demo.Moba.Console
             _runtimeWorld?.Services?.TryResolve(out frameGuard);
             if (frameGuard != null && !frameGuard.CanAdvance) return;
 
+            using var tick = _profileSession?.BeginTick(_context.LastFrame + 1);
             var now = DateTime.Now;
             var elapsed = deltaTime > 0f ? deltaTime : (now - _lastTick).TotalSeconds;
             _lastTick = now;
@@ -399,10 +416,17 @@ namespace AbilityKit.Demo.Moba.Console
             StepFrameTime((float)elapsed);
 
             // 由 PhaseHost -> InMatchPhase -> FeatureHost 管理 Features
-            _flow.Tick((float)elapsed);
-            _hostNetwork?.Tick();
-            _hostClient?.Tick((float)elapsed);
-            _hostRuntime?.Tick((float)elapsed);
+            using (_profileSession?.Measure("moba.host.flow", _context.LastFrame))
+                _flow.Tick((float)elapsed);
+            using (_profileSession?.Measure("moba.host.simulation", _context.LastFrame))
+            {
+                using (_profileSession?.Measure("moba.simulation.network", _context.LastFrame))
+                    _hostNetwork?.Tick();
+                using (_profileSession?.Measure("moba.simulation.client", _context.LastFrame))
+                    _hostClient?.Tick((float)elapsed);
+                using (_profileSession?.Measure("moba.simulation.runtime", _context.LastFrame))
+                    _hostRuntime?.Tick((float)elapsed);
+            }
             if (frameGuard != null && !frameGuard.CanCommit)
             {
                 /*
@@ -420,6 +444,7 @@ namespace AbilityKit.Demo.Moba.Console
             // _inputFeature.Tick(_context, (float)elapsed);
             // _hudFeature.Tick(_context, (float)elapsed);
 
+            using var output = _profileSession?.Measure("moba.host.output", _context.LastFrame);
             _presentationVfxManager.SetLogicTime(_syncAdapter?.LogicTimeSeconds ?? _totalTime);
             _battleView.Tick((float)elapsed);
             _syncAdapter?.Tick((float)elapsed);
@@ -504,6 +529,7 @@ namespace AbilityKit.Demo.Moba.Console
 
         public void SetupBattle()
         {
+            using var stage = _profileSession?.Measure("moba.host.setup");
             Log.System("Setting up battle...");
 
             TransitionTo("Connect");

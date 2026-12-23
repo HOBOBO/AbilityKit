@@ -1,5 +1,10 @@
 using System.IO;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages;
+using AbilityKit.Demo.Moba.View.Config;
+using AbilityKit.Game.Battle.Moba.Config;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using NUnit.Framework;
 
 namespace AbilityKit.Game.Test.UnitTest
@@ -7,10 +12,16 @@ namespace AbilityKit.Game.Test.UnitTest
     public abstract class MobaAcceptanceTestBase
     {
         protected const string ExpectationDirectory = "Unity/Packages/com.abilitykit.demo.moba.view.runtime/Runtime/Game/Test/Expectations";
-        protected const string SkillsPath = "Unity/Packages/com.abilitykit.demo.moba.view.runtime/Resources/moba/skills.json";
-        protected const string SkillFlowsPath = "Unity/Packages/com.abilitykit.demo.moba.view.runtime/Resources/moba/skill_flows.json";
-        protected const string SkillTriggerDirectory = "Unity/Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/triggers/skills";
         protected const string ArtifactDirectory = "local/Logs/moba-acceptance";
+
+        protected static (MobaConfigDatabase Configs, TriggerPlanJsonDatabase Plans) LoadPublishedContent()
+        {
+            var assets = new ResourcesTextAssetLoader();
+            var configs = MobaConfigLoader.LoadDefault(assets);
+            var plans = MobaTriggerPlanLoader.Load(new MobaTriggerPlanDatabaseFactory.EtFileSystemAdapter(assets),
+                MobaTriggerPlanLoadProfile.Default, cueFactory: null);
+            return (configs, plans);
+        }
 
         protected static MobaAcceptanceSummary RunExpectationFile(string expectationPath, bool exportArtifacts = true)
         {

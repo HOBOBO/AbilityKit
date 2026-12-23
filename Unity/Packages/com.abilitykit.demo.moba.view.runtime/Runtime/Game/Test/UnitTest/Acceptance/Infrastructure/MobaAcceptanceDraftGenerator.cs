@@ -1,48 +1,44 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using AbilityKit.Ability.Config.Source;
+using System.Linq;
+using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Share.Config;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Triggering.Runtime.Config.Plans;
+using AbilityKit.Triggering.Runtime.Plan;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using UnityEngine;
 
 namespace AbilityKit.Game.Test.UnitTest
 {
     public static class MobaAcceptanceDraftGenerator
     {
-        public const string GeneratedFrom = "config-draft-generator-v2";
+        public const string GeneratedFrom = "config-draft-generator-v3";
 
         public static MobaAcceptanceExpectation GenerateContractDraftForSkill(
             int skillId,
-            string skillsPath,
-            string skillFlowsPath,
-            string triggerDirectory,
+            MobaConfigDatabase configs,
+            TriggerPlanJsonDatabase plans,
             string caseIdSuffix = "contract_draft")
         {
-            var resolvedSkillsPath = ResolveRequiredFile(skillsPath, "Skill config missing.");
-            var resolvedSkillFlowsPath = ResolveRequiredFile(skillFlowsPath, "Skill flow config missing.");
-            var resolvedTriggerDirectory = MobaAcceptanceRunner.ResolveProjectRelativePath(triggerDirectory);
-            if (!Directory.Exists(resolvedTriggerDirectory))
-            {
-                throw new DirectoryNotFoundException("Skill trigger directory missing: " + resolvedTriggerDirectory);
-            }
-
-            var skills = DeserializeArray<SkillDTO>(resolvedSkillsPath);
-            var skill = FindById(skills, skillId, item => item.Id);
-            if (skill == null) throw new InvalidOperationException("Skill entry missing for skill " + skillId + ".");
+            if (!configs.TryGetSkill(skillId, out var skill)) throw new InvalidOperationException("Skill entry missing for skill " + skillId + ".");
             if (skill.CastFlowId <= 0) throw new InvalidOperationException("CastFlowId is not configured for skill " + skillId + ".");
 
-            var skillFlows = DeserializeArray<SkillFlowDTO>(resolvedSkillFlowsPath);
-            var flow = FindById(skillFlows, skill.CastFlowId, item => item.Id);
-            if (flow == null)
+            if (!configs.TryGetSkillFlow(skill.CastFlowId, out var flow))
             {
                 throw new InvalidOperationException("Skill flow " + skill.CastFlowId + " referenced by skill " + skillId + " is missing.");
             }
 
             var effectIds = new List<int>();
             var directTriggerIds = new List<int>();
-            CollectPhaseReferences(flow.Phases, effectIds, directTriggerIds);
+            foreach (var reference in EnumerateReferences(flow.Phases))
+            {
+                RequireGlobalPlan(plans, skillId, reference.Id);
+                AddUniquePositive(reference.Entry == MobaTriggerEntryKind.SkillTimeline ? effectIds : directTriggerIds, reference.Id);
+            }
             if (effectIds.Count == 0 && directTriggerIds.Count == 0)
             {
                 throw new InvalidOperationException("No effect or trigger references configured for skill " + skillId + ".");
@@ -58,12 +54,16 @@ namespace AbilityKit.Game.Test.UnitTest
             var loadedTriggerIds = new List<int>();
             MobaAcceptanceProjectileExpectation primaryProjectile = null;
 
+            var actionNames = new PlanActionModuleRegistry().Descriptors.ToDictionary(
+                descriptor => TriggeringConstants.GetActionId(descriptor.ActionName).Value,
+                descriptor => descriptor.ActionName);
             for (var i = 0; i < effectIds.Count; i++)
             {
                 LoadTriggerContracts(
                     effectIds[i],
                     effectIds[i],
-                    resolvedTriggerDirectory,
+                    plans,
+                    actionNames,
                     expectedActions,
                     mustContain,
                     relationships,
@@ -77,7 +77,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 LoadTriggerContracts(
                     0,
                     directTriggerIds[i],
-                    resolvedTriggerDirectory,
+                    plans,
+                    actionNames,
                     expectedActions,
                     mustContain,
                     relationships,
@@ -86,16 +87,11 @@ namespace AbilityKit.Game.Test.UnitTest
                     ref primaryProjectile);
             }
 
-            if (effectContracts.Count == 0)
-            {
-                throw new InvalidOperationException("No configured trigger file found for skill " + skillId + ".");
-            }
-
             var primaryContract = FindPrimaryContract(effectContracts);
             return new MobaAcceptanceExpectation
             {
                 caseId = "skill_" + skillId + "_" + caseIdSuffix,
-                description = "Generated lightweight acceptance contract draft for skill " + skillId + ".",
+                description = "Static candidate acceptance draft for skill " + skillId + "; review conditional branches and runtime outcomes before promotion.",
                 worldId = "skill_" + skillId + "_draft_world",
                 tickRate = 30,
                 accelerated = true,
@@ -128,13 +124,12 @@ namespace AbilityKit.Game.Test.UnitTest
 
         public static string ExportContractDraftForSkill(
             int skillId,
-            string skillsPath,
-            string skillFlowsPath,
-            string triggerDirectory,
+            MobaConfigDatabase configs,
+            TriggerPlanJsonDatabase plans,
             string outputDirectory,
             string caseIdSuffix = "contract_draft")
         {
-            var draft = GenerateContractDraftForSkill(skillId, skillsPath, skillFlowsPath, triggerDirectory, caseIdSuffix);
+            var draft = GenerateContractDraftForSkill(skillId, configs, plans, caseIdSuffix);
             return ExportContractDraft(draft, outputDirectory);
         }
 
@@ -151,64 +146,60 @@ namespace AbilityKit.Game.Test.UnitTest
             return outputPath;
         }
 
-        private static string ResolveRequiredFile(string path, string message)
+        internal static int[] FindTimelineEffectSkillIds(MobaConfigDatabase configs, TriggerPlanJsonDatabase plans)
         {
-            var resolvedPath = MobaAcceptanceRunner.ResolveProjectRelativePath(path);
-            if (!File.Exists(resolvedPath)) throw new FileNotFoundException(message, resolvedPath);
-            return resolvedPath;
-        }
-
-        private static T[] DeserializeArray<T>(string path)
-        {
-            var items = JsonConvert.DeserializeObject<T[]>(File.ReadAllText(path));
-            if (items == null) throw new InvalidOperationException("Failed to deserialize config array: " + path);
-            return items;
-        }
-
-        private static T FindById<T>(T[] items, int id, Func<T, int> idSelector) where T : class
-        {
-            for (var i = 0; i < items.Length; i++)
+            var result = new List<int>();
+            foreach (var skill in configs.GetAllSkills())
             {
-                if (items[i] != null && idSelector(items[i]) == id) return items[i];
+                if (skill.CastFlowId <= 0) continue;
+                if (!configs.TryGetSkillFlow(skill.CastFlowId, out var flow))
+                    throw new InvalidOperationException($"Skill {skill.Id} references missing flow {skill.CastFlowId}.");
+                var hasTimeline = false;
+                foreach (var reference in EnumerateReferences(flow.Phases))
+                {
+                    if (reference.Entry != MobaTriggerEntryKind.SkillTimeline) continue;
+                    RequireGlobalPlan(plans, skill.Id, reference.Id);
+                    hasTimeline = true;
+                }
+                if (hasTimeline) result.Add(skill.Id);
             }
-
-            return null;
+            result.Sort();
+            return result.ToArray();
         }
 
-        private static void CollectPhaseReferences(
-            SkillPhaseDTO[] phases,
-            List<int> effectIds,
-            List<int> triggerIds)
+        private static IEnumerable<(int Id, MobaTriggerEntryKind Entry)> EnumerateReferences(IReadOnlyList<SkillPhaseDTO> phases)
         {
-            if (phases == null) return;
-            for (var i = 0; i < phases.Length; i++)
+            if (phases == null) yield break;
+            foreach (var phase in phases)
             {
-                var phase = phases[i];
                 if (phase == null) continue;
-
-                var events = phase.Timeline != null ? phase.Timeline.Events : null;
-                if (events != null)
+                foreach (var field in MobaSkillFlowTriggerReferences.ReadPhase(phase))
                 {
-                    for (var eventIndex = 0; eventIndex < events.Length; eventIndex++)
-                    {
-                        AddUniquePositive(effectIds, events[eventIndex] != null ? events[eventIndex].EffectId : 0);
-                    }
+                    if (field.Entry == MobaTriggerEntryKind.Unknown) continue;
+                    if (field.TimelineEvent != null) yield return (field.TimelineEvent.EffectId, field.Entry);
+                    else if (field.Ids != null)
+                        foreach (var id in field.Ids) yield return (id, field.Entry);
                 }
-
-                var ruleTriggerIds = phase.RulePlan != null ? phase.RulePlan.TriggerIds : null;
-                AddUniquePositive(triggerIds, ruleTriggerIds);
-                CollectPhaseReferences(phase.Children, effectIds, triggerIds);
-                if (phase.Repeat != null && phase.Repeat.Phase != null)
-                {
-                    CollectPhaseReferences(new[] { phase.Repeat.Phase }, effectIds, triggerIds);
-                }
+                if (MobaSkillFlowTriggerReferences.UsesChildList((SkillPhaseType)phase.Type))
+                    foreach (var reference in EnumerateReferences(phase.Children)) yield return reference;
+                if (phase.Type == (int)SkillPhaseType.Repeat && phase.Repeat?.Phase != null)
+                    foreach (var reference in EnumerateReferences(new[] { phase.Repeat.Phase })) yield return reference;
             }
+        }
+
+        private static void RequireGlobalPlan(TriggerPlanJsonDatabase plans, int skillId, int triggerId)
+        {
+            if (triggerId <= 0 || !plans.TryGetRecordByTriggerId(triggerId, out var record))
+                throw new InvalidOperationException($"Skill {skillId} references missing trigger plan {triggerId}.");
+            if (record.Scope != TriggerPlanScope.Global)
+                throw new InvalidOperationException($"Skill {skillId} requires global trigger plan {triggerId}, but found {record.Scope}.");
         }
 
         private static void LoadTriggerContracts(
             int effectId,
-            int fileId,
-            string triggerDirectory,
+            int triggerId,
+            TriggerPlanJsonDatabase plans,
+            IReadOnlyDictionary<int, string> actionNames,
             List<MobaAcceptanceActionExpectation> allActions,
             List<MobaAcceptanceTraceExpectation> mustContain,
             List<MobaAcceptanceRelationshipExpectation> relationships,
@@ -216,152 +207,53 @@ namespace AbilityKit.Game.Test.UnitTest
             List<int> loadedTriggerIds,
             ref MobaAcceptanceProjectileExpectation primaryProjectile)
         {
-            var triggerPath = Path.Combine(triggerDirectory, "trigger_" + fileId + ".json");
-            if (!File.Exists(triggerPath)) return;
-
-            var source = JsonConvert.DeserializeObject<TriggerSourceConfig>(File.ReadAllText(triggerPath));
-            if (source == null || source.Triggers == null) return;
-
-            for (var i = 0; i < source.Triggers.Count; i++)
+            if (!plans.TryGetRecordByTriggerId(triggerId, out var record))
+                throw new InvalidOperationException($"Missing trigger plan {triggerId}.");
+            AddUniquePositive(loadedTriggerIds, record.TriggerId);
+            var actions = new List<MobaAcceptanceActionExpectation>();
+            MobaAcceptanceProjectileExpectation projectile = null;
+            if (effectId > 0) AddUniqueTrace(mustContain, "EffectExecution", effectId, 0);
+            foreach (var leaf in MobaEffectiveTriggerActions.Enumerate(record, $"trigger/{triggerId}"))
             {
-                var trigger = source.Triggers[i];
-                if (trigger == null || trigger.Id <= 0) continue;
-
-                AddUniquePositive(loadedTriggerIds, trigger.Id);
-                var actions = new List<MobaAcceptanceActionExpectation>();
-                MobaAcceptanceProjectileExpectation projectile = null;
+                var action = leaf.Action;
+                var id = action.Id.Value;
+                if (!actionNames.TryGetValue(id, out var type))
+                    throw new InvalidOperationException($"Unknown action {id} at {leaf.Path}.");
+                var expectation = new MobaAcceptanceActionExpectation { actionId = id, type = type };
+                actions.Add(expectation);
+                allActions.Add(expectation);
                 if (effectId > 0)
                 {
-                    AddUniqueTrace(mustContain, "EffectExecution", effectId, 0);
+                    AddUniqueTrace(mustContain, "EffectAction", id, effectId);
+                    AddRelationship(relationships, effectId, "EffectAction", id);
+                    AddSemanticExpectations(action, effectId, mustContain, relationships, ref projectile);
                 }
-
-                CollectActions(trigger.Actions, effectId, actions, allActions, mustContain, relationships, ref projectile);
-                contracts.Add(new MobaAcceptanceEffectExpectation
-                {
-                    effectId = effectId,
-                    triggerId = trigger.Id,
-                    expectedActions = actions.ToArray(),
-                    expectedProjectile = projectile
-                });
-                if (primaryProjectile == null && projectile != null) primaryProjectile = projectile;
             }
-        }
-
-        private static void CollectActions(
-            List<SourceActionConfig> sourceActions,
-            int effectId,
-            List<MobaAcceptanceActionExpectation> contractActions,
-            List<MobaAcceptanceActionExpectation> allActions,
-            List<MobaAcceptanceTraceExpectation> mustContain,
-            List<MobaAcceptanceRelationshipExpectation> relationships,
-            ref MobaAcceptanceProjectileExpectation projectile)
-        {
-            if (sourceActions == null) return;
-            for (var i = 0; i < sourceActions.Count; i++)
+            contracts.Add(new MobaAcceptanceEffectExpectation
             {
-                var action = sourceActions[i];
-                if (action == null) continue;
-                if (!string.IsNullOrEmpty(action.Type))
-                {
-                    var actionId = StableActionId(action.Type);
-                    var expectation = new MobaAcceptanceActionExpectation { actionId = actionId, type = action.Type };
-                    contractActions.Add(expectation);
-                    allActions.Add(expectation);
-                    if (effectId > 0)
-                    {
-                        AddUniqueTrace(mustContain, "EffectAction", actionId, effectId);
-                        AddRelationship(relationships, effectId, "EffectAction", actionId);
-                        AddSemanticExpectations(action, effectId, mustContain, relationships, ref projectile);
-                    }
-                }
-
-                CollectActions(action.Items, effectId, contractActions, allActions, mustContain, relationships, ref projectile);
-            }
+                effectId = effectId,
+                triggerId = record.TriggerId,
+                expectedActions = actions.ToArray(),
+                expectedProjectile = projectile
+            });
+            if (primaryProjectile == null && projectile != null) primaryProjectile = projectile;
         }
 
         private static void AddSemanticExpectations(
-            SourceActionConfig action,
+            ActionCallPlan action,
             int effectId,
             List<MobaAcceptanceTraceExpectation> mustContain,
             List<MobaAcceptanceRelationshipExpectation> relationships,
             ref MobaAcceptanceProjectileExpectation projectile)
         {
-            var type = action.Type;
-            if (string.Equals(type, "add_buff", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("BuffApply", ReadIntArgs(action.Args, "buff_id", "buffId", "buff_ids", "buffIds"), effectId, mustContain, relationships);
-            else if (string.Equals(type, "remove_buff", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("BuffRemove", ReadIntArgs(action.Args, "buff_id", "buffId", "buff_ids", "buffIds"), effectId, mustContain, relationships);
-            else if (string.Equals(type, "spawn_area", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("AreaSpawn", ReadIntArgs(action.Args, "area_id", "areaId", "aoe_id", "aoeId"), effectId, mustContain, relationships);
-            else if (string.Equals(type, "summon", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "spawn_summon", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("SummonSpawn", ReadIntArgs(action.Args, "summon_id", "summonId", "unit_id", "unitId"), effectId, mustContain, relationships);
-            else if (string.Equals(type, "give_damage", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "take_damage", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("DamageAttack", ReadIntArgs(action.Args, "reason_param", "reasonParam", "damage_id", "damageId"), effectId, mustContain, relationships);
-            else if (string.Equals(type, "heal", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("DamageApply", ReadIntArgs(action.Args, "reason_param", "reasonParam", "heal_id", "healId"), effectId, mustContain, relationships);
-            else if (string.Equals(type, "play_presentation", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "play_effect", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "play_sound", StringComparison.OrdinalIgnoreCase))
-                AddTraceExpectations("PresentationPlay", ReadIntArgs(action.Args, "presentation_id", "presentationId", "effect_id", "effectId", "sound_id", "soundId"), effectId, mustContain, relationships);
-
-            if (string.Equals(type, "shoot_projectile", StringComparison.OrdinalIgnoreCase)
-                && TryReadFirstIntArg(action.Args, out var projectileId, "projectileId", "projectile_id")
-                && TryReadFirstIntArg(action.Args, out var launcherId, "launcherId", "launcher_id"))
+            foreach (var candidate in MobaStaticPlanReader.EnumerateTraceCandidates(action))
             {
-                projectile = new MobaAcceptanceProjectileExpectation { launcherId = launcherId, projectileId = projectileId };
-                AddTraceExpectations("ProjectileLaunch", new[] { projectileId }, effectId, mustContain, relationships);
+                var kind = candidate.Kind.ToString();
+                AddUniqueTrace(mustContain, kind, candidate.ConfigId, effectId);
+                AddRelationship(relationships, effectId, kind, candidate.ConfigId);
+                if (candidate.Kind == MobaExecutionKind.ProjectileLaunch && candidate.RelatedId > 0)
+                    projectile = new MobaAcceptanceProjectileExpectation { launcherId = candidate.RelatedId, projectileId = candidate.ConfigId };
             }
-        }
-
-        private static int[] ReadIntArgs(Dictionary<string, object> args, params string[] names)
-        {
-            var values = new List<int>();
-            if (args == null) return values.ToArray();
-            for (var i = 0; i < names.Length; i++)
-            {
-                if (TryGetArg(args, names[i], out var value)) AddIntegers(value, values);
-            }
-
-            return values.ToArray();
-        }
-
-        private static bool TryReadFirstIntArg(Dictionary<string, object> args, out int value, params string[] names)
-        {
-            var values = ReadIntArgs(args, names);
-            value = values.Length > 0 ? values[0] : 0;
-            return value > 0;
-        }
-
-        private static bool TryGetArg(Dictionary<string, object> args, string name, out object value)
-        {
-            foreach (var pair in args)
-            {
-                if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = pair.Value;
-                    return true;
-                }
-            }
-
-            value = null;
-            return false;
-        }
-
-        private static void AddIntegers(object value, List<int> values)
-        {
-            if (value == null) return;
-            if (value is JArray array)
-            {
-                for (var i = 0; i < array.Count; i++) AddIntegers(array[i], values);
-                return;
-            }
-
-            if (value is JValue scalar && scalar.Value != null)
-            {
-                AddIntegers(scalar.Value, values);
-                return;
-            }
-
-            if (value is long longValue && longValue > 0 && longValue <= int.MaxValue) AddUniquePositive(values, (int)longValue);
-            else if (value is int intValue) AddUniquePositive(values, intValue);
         }
 
         private static MobaAcceptanceEffectExpectation FindPrimaryContract(List<MobaAcceptanceEffectExpectation> contracts)
@@ -372,22 +264,6 @@ namespace AbilityKit.Game.Test.UnitTest
             }
 
             return contracts[0];
-        }
-
-        private static void AddTraceExpectations(
-            string kind,
-            int[] configIds,
-            int effectId,
-            List<MobaAcceptanceTraceExpectation> mustContain,
-            List<MobaAcceptanceRelationshipExpectation> relationships)
-        {
-            if (string.IsNullOrEmpty(kind) || configIds == null) return;
-            for (var i = 0; i < configIds.Length; i++)
-            {
-                if (configIds[i] <= 0) continue;
-                AddUniqueTrace(mustContain, kind, configIds[i], effectId);
-                AddRelationship(relationships, effectId, kind, configIds[i]);
-            }
         }
 
         private static void AddUniqueTrace(List<MobaAcceptanceTraceExpectation> traces, string kind, int configId, int underEffectId)
@@ -427,12 +303,6 @@ namespace AbilityKit.Game.Test.UnitTest
             if (value > 0 && !values.Contains(value)) values.Add(value);
         }
 
-        private static void AddUniquePositive(List<int> values, int[] source)
-        {
-            if (source == null) return;
-            for (var i = 0; i < source.Length; i++) AddUniquePositive(values, source[i]);
-        }
-
         private static string SanitizeFileName(string value)
         {
             var chars = value == null ? Array.Empty<char>() : value.ToCharArray();
@@ -446,26 +316,5 @@ namespace AbilityKit.Game.Test.UnitTest
             return filtered.Count > 0 ? new string(filtered.ToArray()) : "contract_draft";
         }
 
-        private static int StableActionId(string actionType)
-        {
-            return StableHash32("action:" + actionType);
-        }
-
-        private static int StableHash32(string value)
-        {
-            unchecked
-            {
-                const uint offsetBasis = 2166136261u;
-                const uint prime = 16777619u;
-                var hash = offsetBasis;
-                for (var i = 0; i < value.Length; i++)
-                {
-                    hash ^= value[i];
-                    hash *= prime;
-                }
-
-                return (int)(hash & 0x7FFFFFFF);
-            }
-        }
     }
 }

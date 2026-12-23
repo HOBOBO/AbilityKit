@@ -194,6 +194,58 @@ public sealed class NetworkConditionScenarioTests
         Assert.Equal(now, Assert.Single(direct.SnapshotDecisions()).DispatchedAtMs);
     }
 
+    [Theory]
+    [InlineData(0, 0, 0, 0, 230, 0)]
+    [InlineData(160, 300, 120, 0, 350, 70)]
+    [InlineData(200, 300, 0, 70, 300, 70)]
+    [InlineData(230, 300, 0, 70, 300, 70)]
+    [InlineData(231, 300, 0, 0, 230, 0)]
+    public void Independent_conditioning_clock_separates_queue_overrun_from_host_callback_wait(
+        int stallStart, int stallEnd, int sendOverrun, int receiveOverrun, int hostRtt, int independentWait)
+    {
+        var host = RunRoundTrip(false);
+        var independent = RunRoundTrip(true);
+        Assert.Equal((sendOverrun, receiveOverrun, 0, hostRtt), host);
+        Assert.Equal((0, 0, independentWait, 230 + independentWait), independent);
+
+        (int SendOverrun, int ReceiveOverrun, int CallbackWait, int Rtt) RunRoundTrip(bool independentClock)
+        {
+            int now = 0;
+            var scenario = new NetworkConditionScenario(new NetworkConditionProfile(180, 0, 0, 0, 0),
+                new NetworkConditionScenario.Phase(0, 1000, new NetworkConditionProfile(40, 0, 0, 0, 0),
+                    NetworkConditionDirection.Inbound));
+            var middleware = new NetworkConditioningMiddleware(scenario, () => now,
+                decisionCapacity: 2, preserveOrder: true);
+            var callbacks = new Queue<Action>();
+            int replyAt = -1, posted = -1, received = -1;
+            Send(middleware, false, 7, 1, (_, _) => replyAt = now + 10);
+            for (; now <= 500; now++)
+            {
+                bool hostReady = now < stallStart || now >= stallEnd;
+                if (now == replyAt)
+                {
+                    Send(middleware, true, 7, 1, (_, _) =>
+                    {
+                        posted = now;
+                        callbacks.Enqueue(() => received = now);
+                    });
+                }
+                if (independentClock || hostReady) middleware.Advance(now);
+                if (hostReady && callbacks.TryDequeue(out var callback)) callback();
+            }
+
+            Assert.Empty(callbacks);
+            Assert.Equal(0, middleware.GetStats().PendingCount);
+            var decisions = middleware.SnapshotDecisions();
+            Assert.Equal(2, decisions.Length);
+            Assert.Equal(180L, decisions[0].DeliverAtMs);
+            Assert.Equal(replyAt + 40L, decisions[1].DeliverAtMs);
+            Assert.Equal((long)posted, decisions[1].DispatchedAtMs);
+            return (checked((int)(decisions[0].DispatchedAtMs!.Value - decisions[0].DeliverAtMs)),
+                checked((int)(posted - decisions[1].DeliverAtMs)), received - posted, received);
+        }
+    }
+
     private static void Send(NetworkConditioningMiddleware middleware, bool inbound, uint opCode, uint seq,
         Action<NetworkPacketHeader, ArraySegment<byte>> next)
     {

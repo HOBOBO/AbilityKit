@@ -1110,7 +1110,7 @@ namespace AbilityKit.Game.Flow
                 _context = context;
                 _eventBus = eventBus;
                 _damageSubscription = eventBus?.Subscribe(
-                    new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted)),
+                    DamagePipelineEvents.Bound.HealthCommitted.Key,
                     AddDamage);
                 _actorId = 0;
                 _entityVersion = 0;

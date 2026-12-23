@@ -44,6 +44,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 
         internal IReadOnlyList<ExplainIssue> Issues => _issues;
 
+        internal bool TriggerPlansAvailable => _plans != null;
+
         internal IReadOnlyList<TriggerPlanJsonDatabase.Record> TriggerPlans =>
             _plans?.Records ?? Array.Empty<TriggerPlanJsonDatabase.Record>();
 

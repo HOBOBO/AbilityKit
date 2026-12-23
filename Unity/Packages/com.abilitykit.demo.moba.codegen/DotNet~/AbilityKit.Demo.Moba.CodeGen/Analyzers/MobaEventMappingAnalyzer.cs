@@ -23,14 +23,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
             {
                 var attributeType = startContext.Compilation.GetTypeByMetadataName(
                     MobaEventMappingContract.AttributeMetadataName);
-                if (attributeType == null)
+                var memberType = startContext.Compilation.GetTypeByMetadataName(MobaEventMappingContract.PrefixMemberMetadataName);
+                if (attributeType == null && memberType == null)
                 {
                     return;
                 }
 
                 var mappings = new ConcurrentBag<MobaEventMapping>();
                 startContext.RegisterSymbolAction(
-                    symbolContext => AnalyzeNamedType(symbolContext, attributeType, mappings),
+                    symbolContext => AnalyzeNamedType(symbolContext, attributeType, memberType, mappings),
                     SymbolKind.NamedType);
                 startContext.RegisterCompilationEndAction(endContext => ReportDuplicates(endContext, mappings));
             });
@@ -38,7 +39,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         private static void AnalyzeNamedType(
             SymbolAnalysisContext context,
-            INamedTypeSymbol attributeType,
+            INamedTypeSymbol? attributeType,
+            INamedTypeSymbol? memberType,
             ConcurrentBag<MobaEventMapping> mappings)
         {
             if (!(context.Symbol is INamedTypeSymbol type) ||
@@ -47,27 +49,34 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return;
             }
 
-            foreach (var attribute in type.GetAttributes().Where(candidate =>
-                         SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attributeType)))
-            {
-                if (!MobaEventMappingContract.TryCreateMapping(type, attribute, out var mapping, out var error))
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        MobaDiagnosticRules.InvalidEventMappingRule,
-                        GetLocation(type),
-                        type.Name,
-                        error));
-                    continue;
-                }
-
+            foreach (var mapping in MobaEventMappingContract.CollectMappings(type, attributeType, memberType,
+                         (location, error) => context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidEventMappingRule, location, type.Name, error))))
                 mappings.Add(mapping);
-            }
         }
 
         private static void ReportDuplicates(
             CompilationAnalysisContext context,
             IEnumerable<MobaEventMapping> mappings)
         {
+            foreach (var group in MobaEventMappingContract.FindBindingConflicts(mappings))
+            {
+                var entries = group.OrderBy(binding => binding.EventName, StringComparer.Ordinal).ToArray();
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidEventMappingRule,
+                    entries[1].Location, new[] { entries[0].Location }, null,
+                    entries[1].Mapping.OwnerType.Name, $"BindingMember '{group.Key}' is declared for multiple event IDs"));
+            }
+            foreach (var (binding, shadow) in MobaEventMappingContract.FindShadowedBindings(mappings.ToArray()))
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidEventMappingRule,
+                    binding.Location, new[] { shadow.DeclarationLocation }, null, binding.Mapping.OwnerType.Name,
+                    $"MobaTriggerPrefixMember '{binding.EventName}' is shadowed by mapping '{shadow.EventId}'"));
+            foreach (var group in MobaEventMappingContract.FindGlobalObjectConflicts(mappings))
+            {
+                var entries = group.OrderBy(mapping => mapping.QualifiedOwnerTypeName, StringComparer.Ordinal)
+                    .ThenBy(MobaEventMappingContract.GetDuplicateKey, StringComparer.Ordinal).ToArray();
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidEventMappingRule,
+                    GetLocation(entries[1].OwnerType), entries[1].OwnerType.Name,
+                    $"global object channel for '{group.Key}' is declared more than once"));
+            }
             foreach (var group in mappings.GroupBy(
                          MobaEventMappingContract.GetDuplicateKey,
                          StringComparer.Ordinal))

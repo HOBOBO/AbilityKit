@@ -143,7 +143,7 @@ Log.DisableTrace();                        // 新增：等于 SetMinLevel(LogLev
 |---------|------|---------|
 | `Configs/moba/` | 业务运行时（characters/skills/buffs 等） | `ConsoleConfigLoader.MobaConfigDir = "moba"` |
 | `Configs/luban/` | Luban 生成 | `ConsoleLubanConfigLoader`（`resourcesDir = "luban/moba"`） |
-| `Configs/ability/` | 触发器规则（trigger_*.json / rules / trigger_sources） | （Plan JSON） |
+| `Configs/luban/ability/` | 正式触发器聚合（ability_trigger_plans.json）及可选 rules 目录 | （Plan JSON） |
 
 ### `Configs/moba/` 当前清单（精选；新增项标 NEW）
 

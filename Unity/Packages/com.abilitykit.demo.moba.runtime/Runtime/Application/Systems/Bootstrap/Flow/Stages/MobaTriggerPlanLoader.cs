@@ -120,8 +120,15 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
                     CueFactory = cueFactory,
                     ThrowOnFileParseError = failFastOnDirectoryLoad
                 };
-                var rules = directoryLoader.LoadDirectory(entry.Path, pattern, options);
-                db.MergeFrom(rules, replaceExisting: true);
+                TriggerPlanJsonDatabase rules;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.directory"))
+#endif
+                    rules = directoryLoader.LoadDirectory(entry.Path, pattern, options);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.merge"))
+#endif
+                    db.MergeFrom(rules, replaceExisting: true);
                 MobaRuntimeLog.Info(MobaRuntimeLogModule.Bootstrap, MobaRuntimeLogPurpose.Configuration, nameof(MobaTriggerPlanLoader), $"{entry.Name} merged with override enabled. total records={db.Records?.Count ?? 0}");
             }
             catch (Exception ex)

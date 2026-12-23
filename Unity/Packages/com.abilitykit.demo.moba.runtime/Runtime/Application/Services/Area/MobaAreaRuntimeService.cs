@@ -920,7 +920,7 @@ namespace AbilityKit.Demo.Moba.Services.Area
 
     public static class MobaAreaClaimQualification
     {
-        private const int DefinedMask = (1 << (int)UnitSubType.Bullet) - 1;
+        internal const int DefinedMask = (1 << (int)UnitSubType.Bullet) - 1;
 
         public static bool IsValidMask(double mask) =>
             !double.IsNaN(mask) && !double.IsInfinity(mask) &&

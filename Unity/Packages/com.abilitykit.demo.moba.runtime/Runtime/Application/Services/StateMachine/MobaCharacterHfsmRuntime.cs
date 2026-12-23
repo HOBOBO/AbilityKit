@@ -674,6 +674,9 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
 
         private void UpdateAimScope(int frame, in Vec3 aimPos, in Vec3 aimDir)
         {
+#if NET10_0_OR_GREATER
+            using var aim = AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.aim");
+#endif
             var state = _bindings.State(_action.Path);
             var scope = state?.AimScope;
             if (string.IsNullOrEmpty(scope) || !_facts.Alive || MobaCharacterHfsmProfile.EvaluateFact(_facts, "controlled"))
@@ -766,6 +769,9 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
             _machineTicking = true;
             try
             {
+#if NET10_0_OR_GREATER
+                using var advance = AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.advance");
+#endif
                 _machine.Tick(frame, time);
             }
             finally
@@ -821,7 +827,11 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 do
                 {
                     _reevaluateRequested = false;
-                    _machine.ReevaluateCurrentFrame();
+#if NET10_0_OR_GREATER
+                    using var pass = AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.pass");
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.transitions"))
+#endif
+                        _machine.ReevaluateCurrentFrame();
                     UpdateAction(_machine.CurrentFrame);
                     UpdateAimScope(_machine.CurrentFrame, _facts.AimPos, _facts.AimDir);
                 }
@@ -939,7 +949,14 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
 
         private void UpdateAction(int frame, long acceptedTimelineCast = 0)
         {
-            var path = string.Join("/", _machine.GetActivePath());
+            string path;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.path"))
+#endif
+                path = _machine.GetActivePathText(_action.Path);
+#if NET10_0_OR_GREATER
+            using var project = AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.project");
+#endif
             var state = _bindings.State(path);
             var policy = state?.CastContext ?? "None";
             var kindMatches = state == null || state.CastKind == "Any" ||

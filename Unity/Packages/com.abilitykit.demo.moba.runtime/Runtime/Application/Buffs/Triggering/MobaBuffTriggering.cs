@@ -3,11 +3,16 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Triggering
     using System;
     using System.Collections.Generic;
     using AbilityKit.Demo.Moba.Events.Buff;
+    using AbilityKit.Demo.Moba.Systems;
 
     /// <summary>
     /// Buff 触发事件命名集中定义，避免配置、事件发布和表现桥接各自拼接字符串。
     /// </summary>
-    public static class MobaBuffTriggering
+    [MobaTriggerEvent(MobaBuffTriggering.Prefixes.Buff, typeof(BuffEventArgs), isPrefix: true)]
+    [MobaTriggerEvent(MobaBuffTriggering.Events.ApplyOrRefresh, typeof(BuffEventArgs), BindingMember = nameof(MobaBuffTriggering.Events.ApplyOrRefresh))]
+    [MobaTriggerEvent(MobaBuffTriggering.Events.Remove, typeof(BuffEventArgs), BindingMember = nameof(MobaBuffTriggering.Events.Remove))]
+    [MobaTriggerEvent(MobaBuffTriggering.Events.Interval, typeof(BuffEventArgs), BindingMember = nameof(MobaBuffTriggering.Events.Interval))]
+    public static partial class MobaBuffTriggering
     {
         public static class Prefixes
         {
@@ -45,12 +50,8 @@ namespace AbilityKit.Demo.Moba.Services.Buffs.Triggering
             }
         }
 
-        internal static class Bound
+        internal static partial class Bound
         {
-            internal static readonly MobaBoundTriggerEvent<BuffEventArgs> ApplyOrRefresh = new(Events.ApplyOrRefresh);
-            internal static readonly MobaBoundTriggerEvent<BuffEventArgs> Remove = new(Events.Remove);
-            internal static readonly MobaBoundTriggerEvent<BuffEventArgs> Interval = new(Events.Interval);
-
             internal static IReadOnlyList<EffectEvent> BindEffects(string eventName, IReadOnlyList<int> effectIds)
             {
                 if (effectIds.Count == 0) return Array.Empty<EffectEvent>();

@@ -73,6 +73,30 @@ public sealed class SnapshotRoutingTests
     }
 
     [Fact]
+    public void Dispatcher_disposal_during_callback_preserves_other_consumers_and_nested_dispatch()
+    {
+        using var dispatcher = new FrameSnapshotDispatcher();
+        dispatcher.Register<int>(7, DecodeByte);
+        var received = new List<string>();
+        IDisposable? owner = null;
+        IDisposable? retired = null;
+        owner = dispatcher.Subscribe<int>(7, (_, value) =>
+        {
+            received.Add($"owner-{value}");
+            owner!.Dispose();
+            retired!.Dispose();
+            dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(7, new byte[] { 4 })));
+        });
+        retired = dispatcher.Subscribe<int>(7, (_, value) => received.Add($"retired-{value}"));
+        using var other = dispatcher.Subscribe<int>(7, (_, value) => received.Add($"other-{value}"));
+
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(7, new byte[] { 3 })));
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(7, new byte[] { 5 })));
+
+        Assert.Equal(new[] { "owner-3", "other-4", "other-3", "other-5" }, received);
+    }
+
+    [Fact]
     public void Pipeline_stage_stops_dispatch_after_repeated_dispose()
     {
         var dispatcher = new FrameSnapshotDispatcher();
@@ -231,6 +255,145 @@ public sealed class SnapshotRoutingTests
             Assert.Null(routing.ExternalDispatcher);
             Assert.NotNull(routing.Snapshots);
         }
+    }
+
+    [Fact]
+    public void Pipeline_removal_during_stage_preserves_independent_and_nested_dispatch()
+    {
+        using var dispatcher = new FrameSnapshotDispatcher();
+        using var pipeline = new SnapshotPipeline(new object(), dispatcher);
+        pipeline.Register<int>(9, DecodeByte);
+        var received = new List<string>();
+        IDisposable? first = null;
+        IDisposable? retired = null;
+        first = pipeline.AddStage<int>(9, 0, (_, _, value) =>
+        {
+            received.Add($"first-{value}");
+            first!.Dispose();
+            retired!.Dispose();
+            dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 4 })));
+            throw new InvalidOperationException("isolated stage failure");
+        });
+        retired = pipeline.AddStage<int>(9, 1, (_, _, value) => received.Add($"retired-{value}"));
+        using var other = pipeline.AddStage<int>(9, 2, (_, _, value) => received.Add($"other-{value}"));
+
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 3 })));
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 5 })));
+
+        Assert.Equal(new[] { "first-3", "other-4", "other-3", "other-5" }, received);
+    }
+
+    [Fact]
+    public void Pipeline_addition_is_visible_to_nested_and_next_dispatch_only()
+    {
+        using var dispatcher = new FrameSnapshotDispatcher();
+        using var pipeline = new SnapshotPipeline(new object(), dispatcher);
+        pipeline.Register<int>(9, DecodeByte);
+        var received = new List<string>();
+        var added = false;
+        using var first = pipeline.AddStage<int>(9, 0, (_, _, value) =>
+        {
+            received.Add($"first-{value}");
+            if (added) return;
+            added = true;
+            pipeline.AddStage<int>(9, -1, (_, _, next) => received.Add($"added-{next}"));
+            dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 4 })));
+        });
+        using var last = pipeline.AddStage<int>(9, 1, (_, _, value) => received.Add($"last-{value}"));
+
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 3 })));
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 5 })));
+
+        Assert.Equal(new[] { "first-3", "added-4", "first-4", "last-4", "last-3", "added-5", "first-5", "last-5" }, received);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pipeline_disposal_stops_current_and_nested_dispatch_without_stopping_external_consumers(bool duringDecode)
+    {
+        using var dispatcher = new FrameSnapshotDispatcher();
+        using var pipeline = new SnapshotPipeline(new object(), dispatcher);
+        var received = new List<string>();
+        dispatcher.Register<int>(9, DecodeByte);
+        using var external = dispatcher.Subscribe<int>(9, (_, value) => received.Add($"external-{value}"));
+        pipeline.Register<int>(9, (in WorldStateSnapshot snapshot, out int value) =>
+        {
+            value = snapshot.Payload[0];
+            if (duringDecode) pipeline.Dispose();
+            return true;
+        });
+        using var first = pipeline.AddStage<int>(9, 0, (_, _, _) =>
+        {
+            received.Add("first");
+            pipeline.Dispose();
+            dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 4 })));
+        });
+        using var last = pipeline.AddStage<int>(9, 1, (_, _, _) => received.Add("last"));
+
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 3 })));
+        pipeline.Dispose();
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 5 })));
+
+        Assert.Equal(duringDecode ? new[] { "external-3", "external-5" }
+            : new[] { "first", "external-4", "external-3", "external-5" }, received);
+        Assert.Throws<ObjectDisposedException>(() => pipeline.Register<int>(9, DecodeByte));
+        Assert.Throws<ObjectDisposedException>(() => pipeline.AddStage<int>(9, 2, (_, _, _) => { }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Build_pipeline_condition_is_rechecked_after_decode_and_between_stages(bool duringDecode)
+    {
+        using var dispatcher = new FrameSnapshotDispatcher();
+        var current = true;
+        var decodes = 0;
+        var received = new List<string>();
+        var registry = SnapshotRoutingBuilder.From((decoders, pipelineDecoders, stages, commands) =>
+        {
+            decoders.RegisterDecoder<int>(9, DecodeByte);
+            pipelineDecoders.RegisterDecoder<int>(9, (in WorldStateSnapshot snapshot, out int value) =>
+            {
+                decodes++;
+                value = snapshot.Payload[0];
+                if (duringDecode) current = false;
+                return true;
+            });
+            stages.AddPipelineStage<int>(9, 0, (_, _, _) =>
+            {
+                received.Add("first");
+                current = false;
+                dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 4 })));
+            });
+            stages.AddPipelineStage<int>(9, 1, (_, _, _) => received.Add("last"));
+            commands.RegisterCmdHandler<int>(9, (_, _, value) => received.Add($"command-{value}"));
+        });
+        using var routing = SnapshotRoutingBuilder.Build(new object(), dispatcher, new[] { registry }, null, () => current);
+
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 3 })));
+        dispatcher.Feed(new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 5 })));
+
+        Assert.Equal(1, decodes);
+        Assert.Equal(duringDecode ? new[] { "command-3", "command-5" }
+            : new[] { "first", "command-4", "command-3", "command-5" }, received);
+    }
+
+    [Fact]
+    public void Pipeline_decoder_failure_propagates_and_does_not_corrupt_later_dispatch()
+    {
+        using var dispatcher = new FrameSnapshotDispatcher();
+        using var pipeline = new SnapshotPipeline(new object(), dispatcher);
+        var error = new InvalidOperationException("decode failed");
+        pipeline.Register<int>(9, (in WorldStateSnapshot _, out int value) => throw error);
+        var received = 0;
+        using var stage = pipeline.AddStage<int>(9, 0, (_, _, _) => received++);
+        var envelope = new TestEnvelope(new WorldStateSnapshot(9, new byte[] { 3 }));
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(() => dispatcher.Feed(envelope)));
+        pipeline.Register<int>(9, DecodeByte);
+        dispatcher.Feed(envelope);
+        Assert.Equal(1, received);
     }
 
     private static bool DecodeIncrementedByte(in WorldStateSnapshot snapshot, out int value)

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using AbilityKit.Ability.Host;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Game.Platform.Unity.Presentation;
+using AbilityKit.Protocol.Moba;
 using AbilityKit.World.ECS;
 using UnityEngine;
 using EC = AbilityKit.World.ECS;
@@ -36,6 +38,7 @@ namespace AbilityKit.Game.Flow
         private readonly BattleHudSessionModel _session = new BattleHudSessionModel();
 
         private BattleHudAimPreview _aimPreview;
+        private long _snapshotConsumerRevision;
 
         public BattleHudFeature()
             : this(null)
@@ -90,6 +93,7 @@ namespace AbilityKit.Game.Flow
 
         public void OnDetach(in GamePhaseContext ctx)
         {
+            _snapshotConsumerRevision++;
             var context = ctx;
             BattleFeatureResourceCleanup.ReleaseAll(
                 () => { _snapshotController?.Dispose(); _snapshotController = null; },
@@ -166,7 +170,12 @@ namespace AbilityKit.Game.Flow
                 return;
             }
             var launchSpec = _ctx.Plan.LaunchSpec;
-            if (launchSpec.Players == null || launchSpec.Players.Length == 0) return;
+            /*
+             * 完整权威名单可以晚于启动载荷到达，也可以替换启动名单。
+             * 判断与模板投影使用同一份有效名单，避免启动时无玩家而永久跳过绑定。
+             */
+            var effectivePlayers = _ctx.BuildEffectivePlayerLoadouts();
+            if (effectivePlayers == null || effectivePlayers.Length == 0) return;
 
             var worldId = !string.IsNullOrEmpty(_ctx.Plan.World.WorldId)
                 ? _ctx.Plan.World.WorldId
@@ -180,7 +189,7 @@ namespace AbilityKit.Game.Flow
                 launchSpec.TickRate,
                 launchSpec.InputDelayFrames,
                 playersLoadout: BattleEnterGameSnapshotMapper.MapLoadouts(
-                _ctx.BuildEffectivePlayerLoadouts()));
+                effectivePlayers));
 
             ApplySkillButtonTemplates(res);
         }
@@ -203,13 +212,22 @@ namespace AbilityKit.Game.Flow
             {
                 next.Bind(_canvasController.Root, state);
                 next.SetLocalActorId(_session.LocalActorId);
+                /*
+                 * 旧模块释放成功前，新模块仍由本次准备过程拥有；
+                 * 任何交接失败都释放新模块，避免遗留 UI 与状态订阅。
+                 */
+                _gameplayHud?.Dispose();
             }
-            catch
+            catch (Exception bindFailure)
             {
-                next.Dispose();
+                try { next.Dispose(); }
+                catch (Exception cleanupFailure)
+                {
+                    throw new AggregateException("HUD module binding and rollback failed.",
+                        bindFailure, cleanupFailure);
+                }
                 throw;
             }
-            _gameplayHud?.Dispose();
             _gameplayHud = next;
             _gameplayHudModuleId = moduleId;
             _gameplayHudState = state;
@@ -221,10 +239,11 @@ namespace AbilityKit.Game.Flow
             EnsureSnapshotSubscription();
         }
 
-        private void EnsureSnapshotSubscription()
+        private bool EnsureSnapshotSubscription()
         {
-            if (_snapshotController == null || _snapshotController.IsBoundTo(_ctx)) return;
+            if (_snapshotController == null || _snapshotController.IsBoundTo(_ctx)) return false;
 
+            _snapshotConsumerRevision++;
             _snapshotController.Bind(_ctx, OnEnterGameSnapshot, OnDamageEventSnapshot,
                 OnSkillStateSnapshot, null, OnPresentationCueSnapshot);
             _binder?.ResetOverheadBaseline();
@@ -233,7 +252,7 @@ namespace AbilityKit.Game.Flow
                 (frame, data) => _binder?.OnActorSpawns(frame, data),
                 (frame, data) => _binder?.OnActorDespawns(frame, data),
                 (frame, data) => _binder?.OnShieldStates(frame, data));
-            RequestPresentationBaseline();
+            return RequestPresentationBaseline();
         }
 
         /// <summary>Enables the opt-in L1 HUD/input capture for local diagnosis.</summary>
@@ -262,18 +281,32 @@ namespace AbilityKit.Game.Flow
         public bool IsInputCaptureActive => _inputController?.IsCaptureActive == true;
 
         /// <summary>
-        /// Replays the latest persistent presentation state after the HUD is shown
-        /// again or its view bindings have been rebuilt. The snapshot arrives on the
-        /// next normal battle snapshot collection.
+        /// StateSync 请求会话向当前 HUD 初始化最近成功提交的持久截面。
+        /// FrameSync 沿用世界后续采集请求；返回真不代表两条链具有相同投递时机。
         /// </summary>
         public bool RefreshPresentationState()
         {
-            EnsureSnapshotSubscription();
+            if (_snapshotController?.IsBoundTo(_ctx) != true)
+                return EnsureSnapshotSubscription();
             return RequestPresentationBaseline();
         }
 
         private bool RequestPresentationBaseline()
         {
+            if (_ctx?.Plan.UsesStateSyncAuthority == true)
+            {
+                if (_ctx is not IBattleHudCommittedStateSource source) return false;
+                var stateContext = _ctx;
+                var controller = _snapshotController;
+                var binder = _binder;
+                var input = _inputController;
+                var revision = ++_snapshotConsumerRevision;
+                return source.TryInitializeCommittedHud(
+                    () => ReferenceEquals(_ctx, stateContext) && ReferenceEquals(_snapshotController, controller) &&
+                        ReferenceEquals(_binder, binder) && ReferenceEquals(_inputController, input) &&
+                        revision == _snapshotConsumerRevision && controller?.IsBoundTo(stateContext) == true,
+                    ApplyCommittedHudInitialization);
+            }
             if (_ctx is not BattleContext context || !context.TryGetRuntimeWorld(out var world) || world?.Services == null ||
                 !world.Services.TryResolve(out MobaSnapshotRouter router) || router == null ||
                 !router.RequestActiveBaseline())
@@ -282,6 +315,27 @@ namespace AbilityKit.Game.Flow
             _binder?.ClearPresentationCues();
             _inputController?.ClearPresentationCues();
             return true;
+        }
+
+        private void ApplyCommittedHudInitialization(int frame, WorldStateSnapshot snapshot)
+        {
+            switch (snapshot.OpCode)
+            {
+                case MobaOpCodes.Snapshot.SkillState:
+                    OnSkillStateSnapshot(SkillStateSnapshotDecoder.Decode(snapshot.Payload));
+                    break;
+                case MobaOpCodes.Snapshot.PresentationCue:
+                    var cues = PresentationCueSnapshotDecoder.Decode(snapshot.Payload);
+                    _binder?.OnPresentationCues(cues, initializePersistentState: true);
+                    _inputController?.ApplyBuffCues(cues, _session.LocalActorId);
+                    break;
+                case MobaOpCodes.Snapshot.ShieldState:
+                    _binder?.OnShieldStates(frame, ShieldStateSnapshotDecoder.Decode(snapshot.Payload));
+                    break;
+                case MobaOpCodes.Snapshot.ActorIndicatorState:
+                    _binder?.OnActorIndicators(frame, ActorIndicatorSnapshotDecoder.Decode(snapshot.Payload), _session.LocalActorId);
+                    break;
+            }
         }
 
         private void OnEnterGameSnapshot(BattleEnterGameSnapshot res)

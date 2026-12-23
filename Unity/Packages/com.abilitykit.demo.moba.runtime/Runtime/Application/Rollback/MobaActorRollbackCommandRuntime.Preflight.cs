@@ -55,8 +55,11 @@ namespace AbilityKit.Demo.Moba.Rollback
         }
 
         internal HashSet<int> FindLiveSummonDiscards(Func<int, bool> targetContains)
+            => FindLiveSummonDiscards(targetContains, new HashSet<int>());
+
+        internal HashSet<int> FindLiveSummonDiscards(Func<int, bool> targetContains, HashSet<int> candidates)
         {
-            var candidates = new HashSet<int>();
+            candidates.Clear();
             if (!RetainsNaturalExpiry) return candidates;
             foreach (var actor in _context.GetEntities())
             {

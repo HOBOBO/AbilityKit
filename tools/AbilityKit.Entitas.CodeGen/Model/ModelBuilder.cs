@@ -25,29 +25,37 @@ public static class ModelBuilder
     {
         var warnings = new List<string>();
 
-        sink.Info($"[1/4] 构建类型索引（roots: {string.Join(", ", config.TypeIndex.Roots)}）…");
-        var typeIndex = TypeIndex.Build(
-            config.TypeIndex.Roots.Select(r => config.Resolve(repoRoot, r)),
-            config.TypeIndex.SkipDirs);
-        sink.Info($"      索引完成：{typeIndex.Count} 个短名。");
-
-        sink.Info("[2/4] 扫描组件定义…");
-        var sourceDirs = config.Sources.Components.Select(r => config.Resolve(repoRoot, r)).ToList();
         var scannerImpl = scanner ?? (config.Scanner == "roslyn"
             ? new RoslynComponentScanner()
             : (IComponentSourceScanner)new Scanner());
+        Dictionary<string, HashSet<string>>? typeIndex = null;
+        if (scannerImpl.ProvidesResolvedFieldTypes)
+        {
+            sink.Info("[1/4] 扫描器直接解析字段类型，跳过短名索引。");
+        }
+        else
+        {
+            sink.Info($"[1/4] 构建类型索引（roots: {string.Join(", ", config.TypeIndex.Roots)}）…");
+            typeIndex = TypeIndex.Build(
+                config.TypeIndex.Roots.Select(r => config.Resolve(repoRoot, r)),
+                config.TypeIndex.SkipDirs);
+            sink.Info($"      索引完成：{typeIndex.Count} 个短名。");
+        }
+
+        sink.Info("[2/4] 扫描组件定义…");
+        var sourceDirs = config.Sources.Components.Select(r => config.Resolve(repoRoot, r)).ToList();
         sink.Info($"      扫描器: {scannerImpl.GetType().Name}");
-        var rawComponents = scannerImpl.Scan(sourceDirs);
+        var (rawComponents, rawPlainTypes) = scannerImpl.ScanAll(sourceDirs);
 
         // 普通类型（嵌套数据类/枚举）：字段解析后供序列化生成器展开。
         var plainTypes = new Dictionary<string, PlainTypeInfo>(StringComparer.Ordinal);
-        foreach (var t in scannerImpl.ScanPlainTypes(sourceDirs))
+        foreach (var t in rawPlainTypes)
         {
             var fields = new List<FieldInfo>();
             foreach (var f in t.UnsupportedShape == null ? t.Fields : new List<Scanner.RawField>())
             {
                 fields.Add(new FieldInfo(
-                    scannerImpl.ProvidesResolvedFieldTypes
+                    typeIndex is null
                         ? f.TypeText
                         : TypeResolver.Resolve(f.TypeText, t.Namespace, t.Usings, typeIndex, f.SourceFile, f.Line),
                     f.Name));
@@ -81,7 +89,7 @@ public static class ModelBuilder
             var fields = new List<FieldInfo>();
             foreach (var f in raw.Fields)
             {
-                var fqn = scannerImpl.ProvidesResolvedFieldTypes
+                var fqn = typeIndex is null
                     ? f.TypeText
                     : TypeResolver.Resolve(f.TypeText, raw.Namespace, raw.Usings, typeIndex, f.SourceFile, f.Line);
                 fields.Add(new FieldInfo(fqn, f.Name));
@@ -131,13 +139,26 @@ public static class ModelBuilder
         foreach (var ctx in config.Contexts)
         {
             var info = new ContextInfo(ctx);
+            var apiPaths = new Dictionary<string, ComponentInfo>(StringComparer.OrdinalIgnoreCase);
             var byName = definitions.Where(d => d.Contexts.Contains(ctx))
-                .ToDictionary(d => d.ComponentName, StringComparer.Ordinal);
+                .ToLookup(d => d.ComponentName, StringComparer.Ordinal);
             foreach (var p in (pin.Contexts.TryGetValue(ctx, out var pc) ? pc.Components : new List<PinFile.PinComponent>()))
             {
                 if (!p.Generate) continue;
-                byName.TryGetValue(p.Name, out var def);
-                if (def is null) continue; // 前面对账已拦截
+                var matches = byName[p.Name];
+                if (matches.Count() > 1)
+                    throw new CodeGenException($"{ctx}.{p.Name} 组件短名重复：" +
+                        string.Join("、", matches.Select(match => $"{match.ClassFqn}（{match.SourceFile}）")),
+                        ExitCodes.SourceValidation);
+                var def = matches.Single();
+                var apiPath = info.ComponentApiPath(p.Name);
+                if (!apiPaths.TryAdd(apiPath, def))
+                {
+                    var previous = apiPaths[apiPath];
+                    throw new CodeGenException($"组件 API 路径忽略大小写后冲突：" +
+                        $"{info.ComponentApiPath(previous.ComponentName)}（{previous.SourceFile}）与 {apiPath}（{def.SourceFile}）",
+                        ExitCodes.SourceValidation);
+                }
 
                 var hasSerializeFlag = p.Serialize;
                 var hasCoverage = !string.IsNullOrWhiteSpace(p.Coverage);
@@ -168,8 +189,9 @@ public static class ModelBuilder
                     }
                 }
 
-                if (p.Custom) preserved.Add($"{ctx}/Components/{ctx}{p.Name}Component.cs");
+                if (p.Custom) preserved.Add(apiPath);
             }
+            ValidateGeneratedMembers(info);
             modelContexts.Add(info);
         }
 
@@ -215,6 +237,43 @@ public static class ModelBuilder
             DriftFailures = failures,
             Warnings = warnings,
         };
+    }
+
+    private static void ValidateGeneratedMembers(ContextInfo context)
+    {
+        var entity = context.Name + "Entity";
+        var matcher = context.Name + "Matcher";
+        var lookup = context.Name + "ComponentsLookup";
+        var owners = new Dictionary<(string Type, string Member), ComponentInfo?>
+        {
+            [(matcher, "AllOf")] = null,
+            [(matcher, "AnyOf")] = null,
+            [(lookup, "TotalComponents")] = null,
+            [(lookup, "componentNames")] = null,
+            [(lookup, "componentTypes")] = null,
+        };
+
+        foreach (var component in context.Components)
+        {
+            var definition = component.Definition!;
+            Register(lookup, component.Name, definition);
+            if (component.Custom) continue;
+            Register(matcher, component.Name, definition);
+            Register(matcher, Templates.MatcherField(component.Name), definition);
+            foreach (var member in Templates.EntityMembers(definition))
+                Register(entity, member, definition);
+        }
+
+        void Register(string type, string identifier, ComponentInfo definition)
+        {
+            var member = identifier.TrimStart('@');
+            if (member != type && owners.TryAdd((type, member), definition)) return;
+            owners.TryGetValue((type, member), out var previous);
+            var owner = previous != null ? $"{previous.ClassFqn}（{previous.SourceFile}）"
+                : member == type ? "包含类型名" : "模板保留成员";
+            throw new CodeGenException($"生成成员 {type}.{member} 冲突：{owner} 与 " +
+                $"{definition.ClassFqn}（{definition.SourceFile}）", ExitCodes.SourceValidation);
+        }
     }
 
     private static bool IsValidCoverage(string coverage) =>

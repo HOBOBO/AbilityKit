@@ -11,7 +11,7 @@
 
 ### 2. 确认事件源
 
-- moba 技能事件：`MobaSkillTriggering.Publish(eventId, ctx, failReason)` → 转发到第二套 EventBus
+- moba 技能事件：`MobaSkillTriggering.Publish(boundEvent, ctx, failReason)` → 转发到触发器 EventBus，`boundEvent` 取自 `MobaSkillTriggering.Bound`
 - BUFF 事件：`BuffEventPublisher.PublishApplyOrRefresh` / `PublishRemove` / `PublishInterval`（事件名常量在 `MobaBuffTriggering.Events`）
 - 伤害事件：`DamagePipelineService` 的 9 个阶段（damage.attack.created / before_calc / calc.begin / after_base / after_mitigate / after_shield / final / apply.before / apply.after）
 
@@ -52,7 +52,7 @@ SkillCastCoordinator.TryCastSkill / CastSkill
         → StartPreCast → (完成则) StartCast
           → new SkillPipelineContext().Initialize(instance, req, triggerContext)
           → pipeline.Start(castConfig, context) → run.Tick(0f)
-          → MobaSkillTriggering.Publish(Events.CastStart/Complete/Fail/Interrupt, ctx)
+          → MobaSkillTriggering.Publish(Bound.CastStart/Complete/Fail/Interrupt, ctx)
 (每帧) MobaSkillPipelineStepSystem → SkillRunnerRegistry.Step(actorId) → runner.Step(dt)
   → SkillRulePlanPhase.OnInstantExecute
     → MobaTriggerPlanExecutor.ExecuteRulePlan(triggerId, context)

@@ -12,6 +12,110 @@ using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
+[Collection("Moba rollback allocation measurements")]
+public sealed class MobaMotionSnapshotAllocationTests(Xunit.Abstractions.ITestOutputHelper output)
+{
+    private static readonly FrameIndex Frame = new(10);
+
+    private long Measure(string name, Action action)
+    {
+        const int iterations = 1024;
+        for (var index = 0; index < 256; index++) action();
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < iterations; index++) action();
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        output.WriteLine($"Motion {name}: {(double)bytes / iterations:F2} B/op");
+        return bytes;
+    }
+
+    private static RollbackSnapshotPreflightContext Snapshot(MobaActorMotionRollbackProvider provider, byte[] payload, int[] roster)
+    {
+        var entities = MemoryPack.MemoryPackSerializer.Serialize(new MobaEntitasEntityRollbackPayload(
+            2, roster.Length + 1, roster, new long[] { 1 }, Enumerable.Repeat(1, roster.Length).ToArray()));
+        return new RollbackSnapshotPreflightContext(Frame, new[]
+        {
+            new WorldRollbackSnapshotEntry(provider.Key, payload),
+            new WorldRollbackSnapshotEntry(MobaEntitasEntityRollbackProvider.DefaultKey, entities)
+        }, new Dictionary<int, IRollbackStateProvider> { [provider.Key] = provider });
+    }
+
+    [Fact]
+    public void Motion_rejects_invalid_snapshots_before_writing_and_reloads_same_size_payloads()
+    {
+        var actors = new MobaActorRegistry();
+        var provider = new MobaActorMotionRollbackProvider(actors);
+        var actor = new ActorContext().CreateEntity();
+        actor.AddActorId(1);
+        actor.AddMotion(null, default, default, null, null, null, true, default);
+        actors.Register(1, actor);
+        var original = provider.Export(Frame);
+        static byte[] Encode(params MobaActorMotionRollbackEntry[] entries) =>
+            MemoryPack.MemoryPackSerializer.Serialize(new MobaActorMotionRollbackPayload(5, entries));
+        var changed = new MobaActorMotionRollbackEntry(1, new Vec3(2, 0, 3), 4);
+        var valid = Encode(changed);
+        var other = new MobaActorMotionRollbackEntry(2, default, 1);
+        var invalidHit = new MobaMotionHitTriggerRollbackState(0, 0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0, 0, 1);
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode(changed, changed)));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode(changed, other)));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode(new MobaActorMotionRollbackEntry(1, default, 0, invalidHit))));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode()));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode(null!)));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, valid.Append((byte)0).ToArray()));
+        Assert.ThrowsAny<Exception>(() => provider.Import(Frame, valid[..^1]));
+        Assert.Throws<InvalidOperationException>(() => provider.ValidateSnapshot(Snapshot(provider, valid, new[] { 2 })));
+        Assert.Throws<InvalidOperationException>(() => provider.ValidateSnapshot(Snapshot(provider, valid, new[] { 1, 1 })));
+        provider.ValidateSnapshot(Snapshot(provider, Encode(changed, other), new[] { 1, 2 }));
+        provider.ValidateSnapshot(Snapshot(provider, valid, new[] { 1 }));
+        Assert.Equal(original, provider.Export(Frame));
+        provider.Import(Frame, valid);
+        Assert.Equal(valid, provider.Export(Frame));
+        provider.Import(Frame, original);
+        Assert.Equal(original, provider.Export(Frame));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(32)]
+    public void Motion_snapshot_allocates_only_owned_output_after_warmup(int count)
+    {
+        var context = new ActorContext();
+        var actors = new MobaActorRegistry();
+        var provider = new MobaActorMotionRollbackProvider(actors);
+        var expected = new MobaActorMotionRollbackEntry[count];
+        for (var id = count + 1; id > 0; id--)
+        {
+            var actor = context.CreateEntity();
+            actor.AddActorId(id);
+            actors.Register(id, actor);
+            if (id > count) continue;
+            actor.AddMotion(null, default, default, null, null, null, true, default);
+            actor.motion.State.Time = id;
+            actor.motion.State.Velocity = new Vec3(id, 0, -id);
+            expected[id - 1] = new MobaActorMotionRollbackEntry(id, actor.motion.State.Velocity, id);
+        }
+        var payload = provider.Export(Frame);
+        var original = MemoryPack.MemoryPackSerializer.Serialize(new MobaActorMotionRollbackPayload(5, expected));
+        Assert.Equal(original, payload);
+        var snapshot = Snapshot(provider, payload, Enumerable.Range(1, count + 1).ToArray());
+        var hash = new MobaStateHashBuilder(123);
+        output.WriteLine($"Motion actors: {count}");
+        var export = Measure("export", () => provider.Export(Frame));
+        var owned = Measure("owned", () => GC.KeepAlive(new byte[payload.Length]));
+        var hashing = Measure("hash", () => provider.AddStateHash(Frame, ref hash));
+        var validate = Measure("validate", () => provider.ValidateImport(Frame, payload));
+        var projected = Measure("snapshot", () => provider.ValidateSnapshot(snapshot));
+        var import = Measure("import", () => provider.Import(Frame, payload));
+        Assert.Equal(original, payload);
+        Assert.Equal(original, provider.Export(Frame));
+        Assert.Equal(owned, export);
+        Assert.Equal(0, hashing);
+        Assert.Equal(0, validate);
+        Assert.Equal(0, projected);
+        Assert.Equal(0, import);
+    }
+}
+
 public sealed partial class MobaSkillLifecycleRollbackPreparationTests
 {
     [Theory]

@@ -45,6 +45,16 @@ namespace AbilityKit.Game.Flow
         private readonly int _nextSourceId;
         internal int ActiveMotionCount => _sources.Length;
 
+        internal bool MatchesOwnerDirection(in LocalStateSyncCastStamp stamp, float dx, float dz)
+        {
+            if (!_stamp.Matches(in stamp) || (dx == 0f && dz == 0f)) return false;
+            foreach (var actor in _actors)
+                if (actor.Id == stamp.Scope.ActorId)
+                    return actor.Version == stamp.Scope.EntityVersion && actor.Input is { } input &&
+                        input.X == dx && input.Z == dz;
+            return false;
+        }
+
         /// <summary>
         /// 跨名单首期只允许成员拥有自己的持续对象；涉及其他角色的对象仍由同名单恢复支持。
         /// </summary>

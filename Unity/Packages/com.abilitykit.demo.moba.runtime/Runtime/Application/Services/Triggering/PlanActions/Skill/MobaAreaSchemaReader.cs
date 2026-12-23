@@ -6,7 +6,6 @@ using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
-using AbilityKit.Triggering.Variables.Numeric;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
@@ -16,7 +15,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     internal abstract class MobaAreaSchemaReader : MobaPlanActionSchemaBase<object>
     {
         internal const string ClaimMaskName = "claim_unit_sub_type_mask";
-        private const string ClaimMaskError = "claim_unit_sub_type_mask must be an integer selecting only defined UnitSubType bits.";
+        internal const string ClaimMaskError = "claim_unit_sub_type_mask must be an integer selecting only defined UnitSubType bits.";
         private const string InitialWidth = "initial_width";
         private const string InitialLength = "initial_length";
         private const string GrowthFrames = "rectangle_growth_frames";
@@ -86,19 +85,5 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             return (int)claimMask;
         }
 
-        internal static bool ValidateClaimMask(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-        {
-            foreach (var pair in args)
-                if (pair.Key == ClaimMaskName &&
-                    (pair.Value.Kind != ActionArgKind.NumericValue ||
-                     pair.Value.Ref.Kind == ENumericValueRefKind.Const &&
-                     !MobaAreaClaimQualification.IsValidMask(pair.Value.Ref.ConstValue)))
-                {
-                    error = ClaimMaskError;
-                    return false;
-                }
-            error = null;
-            return true;
-        }
     }
 }

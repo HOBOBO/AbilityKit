@@ -93,7 +93,16 @@ Unity Editor 构建检查器和 Roslyn Analyzer 各自实现配置读取，不�
 - 禁止程序集引用；
 - 未匹配约束项。
 
-当前规则包含 AK1001、AK1002、AK1003。Analyzer 开启并发分析并忽略生成代码，诊断路径独立于 Unity Editor 构建检查器。
+上述约束规则包含 AK1001、AK1002、AK1003。Analyzer 开启并发分析并忽略生成代码，诊断路径独立于 Unity Editor 构建检查器。
+
+`ConfigTableDefinitionAnalyzer`（AK1004）与 `TriggerPlanUsageAnalyzer`（AK1005、AK1006）依据编译中的类型和成员符号检查调用点，不依赖命名空间约束配置，也不生成代码。后者保护 Triggering 的正式装配契约：
+
+| 诊断 | 触发条件与修复 |
+| --- | --- |
+| AK1005（错误） | 构造同一泛型类型的 `ExecCtx`，从同一个局部变量或参数复制控制和其余已显式传入的非作用域字段，且仅替换业务上下文、黑板和集合解析器。改用 `WithBlackboards` 或 `WithExecutionScope`，避免漏传可选执行服务。首次装配、新控制、显式替换其他服务以及跨类型转换不在此规则内。 |
+| AK1006（错误） | 将普通 `PlannedTrigger`（单参数或显式空执行根）直接传给 `TriggerRunner.Register`，或在同一块内相邻两条语句中创建并仅使用一次该局部执行器完成注册，且阶段、优先级明确来自构造时的同一个计划局部变量或参数。必须改用 `RegisterPlan` 以获得统一装配检查。底层注册仍可用于自定义触发器、不同排序或非空执行委托；计划直接执行也不受限制。 |
+
+规则仅在相应正式 API 可解析时启用，对其他程序集中的消费者同样生效；不按类型短名猜测，不分析生成代码、动态调用或配置内容。AK1006 对局部执行器只跟踪相邻声明及完整注册语句，利用操作树核对局部符号及引用次数，不推断别名、分支、跨方法流转或复用实例。局部注册的接收者和事件 Key 限于无显式调用的简单读取（不含静态字段读取）；直接构造注册允许在所有计划读取之前求值接收者和事件 Key，不对可能改变计划读取顺序的复杂表达式报错。未诊断不代表装配规范已满足。诊断定位于错误的构造或注册表达式，每处由一个 Analyzer 报告。回归使用现有 `src/AbilityKit.Analyzer.Configuration.Tests` 中的语义测试及 `moba-codegen` gate，Release 构建同步包根 DLL，实际宿主编译另行验证。
 
 ### 6.1 注入责任
 
@@ -111,15 +120,26 @@ Unity Editor 构建检查器和 Roslyn Analyzer 各自实现配置读取，不�
 包内同时存在：
 
 - 根目录 `AbilityKit.Analyzer.Plugin.dll`；
-- `DotNet~/bin/Debug` 产物；
-- `DotNet~/bin/Release` 产物；
+- `DotNet~/AbilityKit.Analyzer/bin/Debug` 本地调试产物；
+- `DotNet~/AbilityKit.Analyzer/bin/Release` 发布产物；
 - Roslyn 及其依赖 DLL。
 
-源码、构建产物和 Unity 实际加载插件之间没有在本文档范围内确认自动同步机制。发布或升级 Analyzer 时必须记录：
+仅正常的 Release 构建（包含项目引用触发的构建）将 `AbilityKit.Analyzer.Plugin.dll` 复制到包根并核对 SHA256。Debug、设计时和跳过编译器执行的构建不发布。复制不涉及依赖 DLL 或 Unity 的 `.meta` 文件。
+
+在包根运行以下命令，把 `<运行目录>` 替换为仓库 `local/Logs/` 下已创建的本次运行目录。检查现有包时先单独执行第一条命令，它不构建也不复制；若任一 DLL 缺失或两者内容不同，检查失败。确认要更新包根时再执行第二条。
+
+```powershell
+dotnet msbuild 'DotNet~/AbilityKit.Analyzer/AbilityKit.Analyzer.csproj' -t:VerifyUnityAnalyzer -p:Configuration=Release *> '<运行目录>/verify.log'
+dotnet build 'DotNet~/AbilityKit.Analyzer/AbilityKit.Analyzer.csproj' -c Release *> '<运行目录>/release.log'
+```
+
+校验通过只证明包根 DLL 与本地 Release 输出一致，不证明输出已包含最新源码，也不证明 Unity 已加载插件。
+
+构建完成后仍需单独确认 Unity 导入和加载结果。发布或升级 Analyzer 时必须记录：
 
 - 使用的源码提交和构建配置；
 - 根目录插件 DLL 的生成来源；
-- Debug/Release 目录是否与加载 DLL 同步；
+- 包根 DLL 是否与 Release 输出一致，宿主是否加载了预期版本；
 - 依赖 DLL 的版本和复制策略；
 - Unity 与独立 .NET 消费方分别加载了哪一份产物。
 
@@ -170,5 +190,5 @@ Unity Editor 构建检查器和 Roslyn Analyzer 各自实现配置读取，不�
 1. 统一三条运行面的配置发现路径和版本记录；
 2. 对 asmdef 异常从静默日志升级为可观测失败；
 3. 增加 Roslyn 诊断、AdditionalFiles 缺失和 Unity 构建阻断的自动测试；
-4. 建立插件 DLL 与 Debug/Release 产物的单一构建来源和一致性校验；
+4. 在宿主侧核对实际加载的插件与已校验的 Release 产物；
 5. 把配置完整性和 Analyzer 版本锁定接入 CI 后，再升级 E4-E5。

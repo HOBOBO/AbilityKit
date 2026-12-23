@@ -7,7 +7,7 @@
 - **事件名 / EventKey**：例如 `MobaSkillTriggering.Events.CastComplete` 或 `MobaBuffTriggering.Events.Apply`；新引擎下若用 `EventKey<TArgs>`，需要知道 `TArgs` 类型（如 `BuffEventArgs`）
 - **触发器 triggerId / 配置来源**：
   - moba JSON：`Configs/moba/skills.json` / `skill_flows.json` / `passive_skills.json`
-  - Plan JSON：`Configs/ability/trigger_*.json` / `TriggerPlanJsonDatabase`
+  - Plan JSON：`Configs/luban/ability/ability_trigger_plans.json` / `TriggerPlanJsonDatabase`
   - Luban：`Configs/luban/*.json`
 - **触发对象**：caster/target actorId 或 ActorEntity
 - **期望时序**：同帧生效 vs 下一帧生效（影响 EventBus 模式选择：Immediate vs Queued+Flush）

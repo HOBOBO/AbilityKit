@@ -4,6 +4,7 @@ using AbilityKit.Demo.Moba.Console.Bootstrap;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
+using AbilityKit.Demo.Moba.Predicates;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
@@ -11,7 +12,11 @@ using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages;
 using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Payload;
+using AbilityKit.Triggering.Registry;
+using AbilityKit.Triggering.Runtime;
+using AbilityKit.Triggering.Runtime.Behavior.Predicates;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
@@ -28,6 +33,164 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
     private const string AggregatePath = "ability/ability_trigger_plans.json";
     private const string RuleDirectory = "ability/rules";
     private const string RulePath = RuleDirectory + "/nested/override.json";
+
+    [Theory]
+    [InlineData("give_damage", true)]
+    [InlineData("add_shield", true)]
+    [InlineData("heal", true)]
+    [InlineData("consume_resource", false)]
+    public void Static_composite_parameters_are_read_only_for_declared_action_groups(string name, bool supported)
+    {
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson($$"""
+            {"Triggers":[{"TriggerId":1,"Actions":[{"ActionId":{{TriggeringConstants.GetActionId(name).Value}},
+              "Args":{"target_query_id":{"Kind":"Const","ConstValue":11},"magnitude_value":{"Kind":"Const","ConstValue":4} } }] } ] }
+            """);
+        Assert.True(database.TryGetRecordByTriggerId(1, out var record));
+        var action = Assert.Single(record.Plan.Actions);
+        Assert.Equal(supported, MobaStaticPlanReader.DeclaresAuthoringKind(action, MobaPlanActionArgKind.TargetRequest));
+        Assert.Equal(supported ? 11 : (int?)null, MobaStaticPlanReader.ConfiguredTargetQueryId(action));
+        Assert.Equal(supported, MobaStaticPlanReader.HasConfiguredMagnitude(action));
+    }
+
+    [Theory]
+    [InlineData("{}", 0)]
+    [InlineData("{'query_template_id':{'Kind':'PayloadField','FieldId':1}}", null)]
+    [InlineData("{'query_template_id':{'Kind':'Const','ConstValue':11},'target_query_id':{'Kind':'Const','ConstValue':12}}", null)]
+    [InlineData("{'target_query_id':{'Kind':'Const','ConstValue':11,'Offset':1}}", null)]
+    public void Static_target_query_does_not_guess_dynamic_or_ambiguous_references(string arguments, int? expected)
+    {
+        var database = new TriggerPlanJsonDatabase();
+        var aggregate = new JObject { ["Triggers"] = new JArray(new JObject { ["TriggerId"] = 1,
+            ["Actions"] = new JArray(new JObject { ["ActionId"] = TriggeringConstants.GetActionId("give_damage").Value,
+                ["Args"] = JObject.Parse(arguments) }) }) };
+        database.LoadFromJson(aggregate.ToString());
+        Assert.True(database.TryGetRecordByTriggerId(1, out var record));
+        Assert.Equal(expected, MobaStaticPlanReader.ConfiguredTargetQueryId(Assert.Single(record.Plan.Actions)));
+    }
+
+    [Theory]
+    [InlineData("spawn_area", true)]
+    [InlineData("spawn_area_batch", true)]
+    [InlineData("spawn_area_pattern", true)]
+    [InlineData("remove_area", false)]
+    public void Static_parameter_declaration_distinguishes_shared_area_radius_from_unsupported_fields(string name, bool declaresRadius)
+    {
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson($$"""
+            {"Triggers":[{"TriggerId":1,"Actions":[{"ActionId":{{TriggeringConstants.GetActionId(name).Value}},
+              "Args":{"radiusOverride_1":{"Kind":"Const","ConstValue":4} } }] } ] }
+            """);
+        Assert.True(database.TryGetRecordByTriggerId(1, out var record));
+        var action = Assert.Single(record.Plan.Actions);
+        Assert.Equal(declaresRadius, MobaStaticPlanReader.DeclaresParameter(action, "radius"));
+        Assert.Equal(declaresRadius ? 4d : (double?)null, MobaStaticPlanReader.ConstantNumber(action, "radius"));
+    }
+
+    [Fact]
+    public void Effective_event_and_predicate_metadata_reflect_compiled_and_source_records()
+    {
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson("""
+            {"Triggers":[
+              {"TriggerId":809,"EventName":"test.passive.named","Predicate":{"Kind":"expr","Nodes":[{"Kind":"Const","ConstValue":true}]}},
+              {"TriggerId":810,"EventId":123,"Predicate":{"Kind":"expr","Nodes":[]}},
+              {"TriggerId":811,"EventId":456}
+            ]}
+            """);
+        var overlay = new TriggerPlanJsonDatabase();
+        overlay.LoadFromJson("""
+            {"id":811,"event":"test.passive.override","actions":[{"type":"consume_resource","amount":1}]}
+            """, RulePath);
+        database.MergeFrom(overlay, replaceExisting: true);
+        Assert.True(database.TryGetRecordByTriggerId(809, out var named));
+        Assert.Equal("test.passive.named", named.EventName);
+        Assert.NotEqual(0, named.EventId);
+        Assert.True(named.Plan.HasPredicate);
+        Assert.True(database.TryGetRecordByTriggerId(810, out var empty));
+        Assert.Equal(123, empty.EventId);
+        Assert.False(empty.Plan.HasPredicate);
+        Assert.True(database.TryGetRecordByTriggerId(811, out var replaced));
+        Assert.Equal("test.passive.override", replaced.EventName);
+        Assert.NotEqual(456, replaced.EventId);
+    }
+
+    [Fact]
+    public void Moba_plan_conditions_do_not_require_object_predicate_subclasses()
+    {
+        Assert.DoesNotContain(typeof(MobaPlanPredicateFunctions).Assembly.GetTypes(),
+            type => !type.IsAbstract && typeof(AutoPredicate).IsAssignableFrom(type));
+    }
+
+    [Theory]
+    [InlineData(CombatPredicateContracts.Function.HasBuff, 123, 1)]
+    [InlineData(CombatPredicateContracts.Function.HasBuffOwner, 123, 1)]
+    [InlineData(CombatPredicateContracts.Function.OwnerMatchesPayloadSource, 0, 0)]
+    [InlineData(CombatPredicateContracts.Function.OwnerMatchesPayloadTarget, 0, 0)]
+    [InlineData(CombatPredicateContracts.Function.TargetIsFlyingProjectile, 0, 0)]
+    public void Runtime_conditions_load_as_registered_plan_functions_and_payload_comparisons(string functionKey, int left, int right)
+    {
+        const int triggerId = 990101;
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson($$"""
+            {
+              "FormatVersion": 1,
+              "Triggers": [{
+                "TriggerId": {{triggerId}}, "EventName": "damage.attack.before_calc", "Scope": 1,
+                "Predicate": {"Kind": "expr", "Nodes": [
+                  {"Kind": "Function", "FunctionId": {{StableStringId.Get(functionKey)}}, "FunctionArity": 2,
+                   "Left": {"Kind": "Const", "ConstValue": {{left}} }, "Right": {"Kind": "Const", "ConstValue": {{right}} } },
+                  {"Kind": "CompareNumeric", "CompareOp": "LessThan",
+                   "Left": {"Kind": "PayloadField", "FieldId": {{MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetHp)}} },
+                   "Right": {"Kind": "PayloadField", "FieldId": {{MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetMaxHp)}}, "HasScale": true, "Scale": 0.35} },
+                  {"Kind": "And"}
+                ]}
+              }]
+            }
+            """, "predicate-runtime-contract");
+
+        Assert.True(database.TryGetRecordByTriggerId(triggerId, out var record));
+        Assert.Equal(TriggerPlanScope.OwnerBound, record.Scope);
+        var nodes = record.Plan.PredicateExpr.Nodes;
+        Assert.Equal(new[] { EBoolExprNodeKind.Function, EBoolExprNodeKind.CompareNumeric, EBoolExprNodeKind.And },
+            nodes.Select(node => node.Kind));
+        var function = nodes[0];
+        Assert.Equal(StableStringId.Get(functionKey), function.FunctionId.Value);
+        Assert.Equal(2, function.FunctionArity);
+        Assert.Equal((double)left, function.Left.ConstValue);
+        Assert.Equal((double)right, function.Right.ConstValue);
+        var functions = new FunctionRegistry();
+        MobaPlanPredicateFunctions.Register(functions);
+        Assert.True(functions.TryGet<Predicate2<object, IWorldResolver>>(function.FunctionId, out _, out var deterministic));
+        Assert.True(deterministic);
+        var comparison = nodes[1];
+        Assert.Equal(AbilityKit.Triggering.Runtime.Config.ECompareOp.LessThan, comparison.CompareOp);
+        Assert.Equal(MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetHp), comparison.Left.FieldId);
+        Assert.Equal(MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.TargetMaxHp), comparison.Right.FieldId);
+        Assert.True(comparison.Right.HasScale);
+        Assert.Equal(0.35d, comparison.Right.Scale);
+    }
+
+    [Theory]
+    [InlineData("health_percent")]
+    [InlineData("has_buff")]
+    [InlineData("owner_matches_payload_source")]
+    [InlineData("owner_matches_payload_target")]
+    [InlineData("target_is_flying_projectile")]
+    public void Legacy_moba_source_conditions_do_not_reintroduce_runtime_conversion(string type)
+    {
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson(Plan(7));
+        var previousRecords = database.Records;
+        var error = Assert.Throws<InvalidOperationException>(() => database.LoadFromJson($$"""
+            {"triggers": [{"id": 990101, "event": "damage.attack.before_calc", "scope": "owner",
+                "conditions": [{"type": "{{type}}", "buff_id": 123}],
+                "actions": [{"type": "debug_log", "message": "legacy"}]}]}
+            """, "retired-moba-source"));
+
+        Assert.Contains($"Unsupported condition type: {type}", error.Message);
+        Assert.Same(previousRecords, database.Records);
+    }
 
     [Theory]
     [InlineData("set_gameplay_var", "field_id_2", "base_damage", "damage.attack.before_calc", true)]
@@ -148,6 +311,35 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
         MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, events, new PayloadAccessorRegistry(), report);
         Assert.Equal(rejected, report.Entries.Any(entry => entry.Code == "moba.trigger.plan.payload_field_incompatible"));
         Assert.DoesNotContain(report.Entries, entry => entry.Code == "moba.trigger.plan.event_unregistered");
+    }
+
+    [Fact]
+    public void Heal_before_integrity_checks_the_payload_of_each_subscription_scope()
+    {
+        var events = MobaEventSubscriptionRegistry.CreateGeneratedOnly();
+        Assert.True(events.TryGetArgsType(HealPipelineEvents.BeforeApply, out var argsType));
+        Assert.Equal(typeof(MobaHealRequest), argsType);
+        var actionId = TriggeringConstants.AdvanceGameplayCounterId;
+        ActionSchemaRegistry.Register<AdvanceGameplayCounterArgs, IWorldResolver>(AdvanceGameplayCounterSchema.Instance);
+        var call = ActionCallPlan.WithArgs(actionId, new Dictionary<string, ActionArgValue>
+        {
+            ["threshold"] = ActionArgValue.Of(NumericValueRefDsl.Payload(MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.RequestedValue)), "threshold")
+        });
+        var database = new TriggerPlanJsonDatabase();
+        AddRule(990106, HealPipelineEvents.BeforeApply, TriggerPlanScope.Global);
+        AddRule(990107, HealPipelineEvents.BeforeApply, TriggerPlanScope.OwnerBound);
+        AddRule(990108, HealPipelineEvents.AfterApply, TriggerPlanScope.Global);
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, events, new PayloadAccessorRegistry(), report);
+        var diagnostic = Assert.Single(report.Entries, entry => entry.Code == "moba.trigger.plan.payload_field_incompatible");
+        Assert.Contains("990106", diagnostic.Path);
+        Assert.DoesNotContain(report.Entries, entry => entry.Code == "moba.trigger.plan.event_unregistered");
+
+        void AddRule(int id, string name, TriggerPlanScope scope)
+        {
+            var plan = new TriggerPlan<object>(0, 0, id, actions: new[] { call });
+            database.AddRecord(new TriggerPlanJsonDatabase.Record(id, name, TriggeringIdUtil.GetEventEid(name), scope, in plan));
+        }
     }
 
     [Fact]
@@ -666,14 +858,56 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
     {
         using var input = new FixtureDirectory();
         input.Write(RulePath, Plan(7));
+        input.Write("ability/ability_trigger_plans_source.json", Plan(9));
 
         var factoryError = Assert.Throws<InvalidOperationException>(() =>
             LoadMobaFactory(new ResourceTreeInput(input.Root)));
         Assert.Contains(AggregatePath, factoryError.Message);
 
         input.Write("luban/" + RulePath, Plan(7));
+        input.Write("luban/ability/ability_trigger_plans_source.json", Plan(9));
         var consoleError = Assert.ThrowsAny<Exception>(() => LoadConsole(input.Root));
         Assert.Contains("luban/" + AggregatePath, consoleError.ToString());
+    }
+
+    [Fact]
+    public void Default_hosts_and_candidate_only_consume_aggregate_and_rules()
+    {
+        using var input = new FixtureDirectory();
+        const string sharedRule = """
+            {"id":101,"priority":7,"event":"","conditions":[],"actions":[]}
+            """;
+        const string legacyRule = """
+            {"id":101,"priority":9,"event":"","conditions":[],"actions":[]}
+            """;
+        foreach (var prefix in new[] { "", "luban/" })
+        {
+            input.Write(prefix + AggregatePath, Plan(1));
+            input.Write(prefix + RulePath, sharedRule);
+            input.Write(prefix + "ability/ability_triggers.json", Plan(9));
+            input.Write(prefix + "ability/ability_trigger_plans_source.json", legacyRule);
+            input.Write(prefix + "ability/triggers/skills/trigger_101.json", legacyRule);
+            input.Write(prefix + "ability/trigger_source_manifest.json", """
+                {"entries":[{"trigger_id":101,"category":"skills"}]}
+                """);
+            input.Write(prefix + "ability/trigger_manifest.json", """
+                {"entries":[{"trigger_id":101,"path":"skills/trigger_101.json","category":"skills"}]}
+                """);
+        }
+        var loader = new ResourceTreeInput(input.Root);
+        using var documents = new LocalCandidateTriggerDocumentReuse();
+
+        foreach (var database in new[] { LoadMobaFactory(loader), LoadConsole(input.Root),
+            LoadMobaFactory(loader, documents), LoadMobaFactory(loader, documents) })
+        {
+            var record = Assert.Single(database.Records);
+            Assert.Equal(101, record.TriggerId);
+            Assert.Equal(7, record.Plan.Priority);
+        }
+
+        input.Write("ability/triggers/skills/trigger_101.json", Plan(10));
+        Assert.Equal(7, Assert.Single(LoadMobaFactory(loader, documents).Records).Plan.Priority);
+        Assert.Equal(1, documents.Hits);
     }
 
     [Theory]
@@ -766,14 +1000,29 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
         var resourcePaths = SourcePaths(resourceInput);
         var consolePaths = SourcePaths(consoleInput);
         Assert.Equal(resourcePaths, consolePaths);
-        Assert.NotEmpty(resourcePaths.Skip(1));
 
         var sourcesById = new Dictionary<int, List<string>>();
         foreach (var path in resourcePaths)
         {
             Assert.True(resourceInput.TryLoadText(path, out var resourceJson), path);
             Assert.True(consoleInput.TryLoadText(path, out var consoleJson), path);
-            Assert.True(JToken.DeepEquals(JToken.Parse(resourceJson), JToken.Parse(consoleJson)), $"Published source differs: {path}");
+            var resourceDocument = JToken.Parse(resourceJson);
+            Assert.True(JToken.DeepEquals(resourceDocument, JToken.Parse(consoleJson)), $"Published source differs: {path}");
+            if (path == AggregatePath)
+            {
+                var aggregate = Assert.IsType<JObject>(resourceDocument);
+                Assert.NotNull(aggregate["FormatVersion"]);
+                Assert.IsType<JArray>(aggregate["Triggers"]);
+            }
+            else
+            {
+                var document = Assert.IsAssignableFrom<JContainer>(resourceDocument);
+                var legacyNodes = document.DescendantsAndSelf().OfType<JObject>().Where(node =>
+                    node["type"] is JValue { Type: JTokenType.String } type && type.Value<string>() is
+                        "health_percent" or "has_buff" or "owner_matches_payload_source" or
+                        "owner_matches_payload_target" or "target_is_flying_projectile").ToArray();
+                Assert.True(legacyNodes.Length == 0, $"Rule {path} uses a legacy MOBA-specific Source condition; compile it with project authoring instead.");
+            }
 
             var sourceDatabase = new TriggerPlanJsonDatabase();
             sourceDatabase.LoadFromJson(resourceJson, path);
@@ -787,6 +1036,8 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
 
         var resourceDb = LoadMobaFactory(resourceInput);
         var consoleDb = LoadConsole(consoleConfigs);
+        foreach (var defaultRuleId in new[] { 900101011, 900101012 })
+            Assert.Equal(new[] { AggregatePath }, sourcesById[defaultRuleId]);
         var expectedIds = sourcesById.Keys.OrderBy(id => id).ToArray();
         Assert.Equal(expectedIds, resourceDb.Records.Select(record => record.TriggerId).OrderBy(id => id));
         Assert.Equal(expectedIds, consoleDb.Records.Select(record => record.TriggerId).OrderBy(id => id));

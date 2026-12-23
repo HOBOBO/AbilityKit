@@ -24,7 +24,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         public override void Initialize(AnalysisContext context)
         {
-            context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+            context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze);
             context.EnableConcurrentExecution();
             context.RegisterCompilationStartAction(StartAnalysis);
         }
@@ -37,179 +37,90 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 MobaPlanActionContract.ModuleBaseMetadataName);
             var schemaBaseType = context.Compilation.GetTypeByMetadataName(
                 MobaPlanActionContract.SchemaBaseMetadataName);
-            if (attributeType == null || moduleBaseType == null || schemaBaseType == null)
+            if (attributeType != null && moduleBaseType != null)
             {
-                return;
+                context.RegisterSymbolAction(symbolContext => AnalyzeModule(symbolContext, attributeType, moduleBaseType),
+                    SymbolKind.NamedType);
             }
+            if (schemaBaseType == null) return;
 
             var actionNames = new ConcurrentBag<ActionNameInfo>();
-            context.RegisterSymbolAction(
-                symbolContext => AnalyzeType(
-                    symbolContext,
-                    attributeType,
-                    moduleBaseType),
-                SymbolKind.NamedType);
-            context.RegisterSyntaxNodeAction(
-                syntaxContext => AnalyzeActionNameProperty(syntaxContext, schemaBaseType, actionNames),
+            context.RegisterSyntaxNodeAction(nodeContext => AnalyzeActionName(nodeContext, schemaBaseType, actionNames),
                 SyntaxKind.PropertyDeclaration);
-
             context.RegisterCompilationEndAction(endContext => ReportDuplicateActionNames(endContext, actionNames));
         }
 
-        private static void AnalyzeType(
-            SymbolAnalysisContext context,
-            INamedTypeSymbol attributeType,
-            INamedTypeSymbol moduleBaseType)
+        private static void AnalyzeModule(SymbolAnalysisContext context, INamedTypeSymbol attributeType, INamedTypeSymbol moduleBaseType)
         {
             var type = (INamedTypeSymbol)context.Symbol;
-            if (type.TypeKind != TypeKind.Class)
-            {
-                return;
-            }
-
-            var attribute = type.GetAttributes().FirstOrDefault(candidate =>
-                SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attributeType));
-            var constructedBase = MobaPlanActionContract.FindConstructedBase(type, moduleBaseType);
-            if (attribute == null && constructedBase == null)
-            {
-                return;
-            }
-
-            var location = GetLocation(type);
-            if (constructedBase == null)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    MobaDiagnosticRules.InvalidPlanActionModuleRule,
-                    location,
-                    type.Name));
-                return;
-            }
-
-            if (attribute == null)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    MobaDiagnosticRules.MissingPlanActionModuleAttributeRule,
-                    location,
-                    type.Name));
-                return;
-            }
-
-            if (!MobaPlanActionContract.HasValidShape(type))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    MobaDiagnosticRules.InvalidPlanActionModuleShapeRule,
-                    location,
-                    type.Name));
-            }
-
-            if (!MobaPlanActionContract.HasValidSelfType(type, constructedBase))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    MobaDiagnosticRules.InvalidPlanActionSelfTypeRule,
-                    location,
-                    type.Name));
-            }
-
-            if (!MobaPlanActionContract.HasAccessibleParameterlessConstructor(type))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    MobaDiagnosticRules.MissingPlanActionConstructorRule,
-                    location,
-                    type.Name));
-            }
-
+            if (type.TypeKind != TypeKind.Class) return;
+            var problem = MobaPlanActionContract.ValidateModule(context.Compilation, type, attributeType, moduleBaseType, out _);
+            if (problem != null) context.ReportDiagnostic(Diagnostic.Create(problem, GetLocation(type), type.Name));
         }
 
-        private static void AnalyzeActionNameProperty(
-            SyntaxNodeAnalysisContext context,
-            INamedTypeSymbol schemaBaseType,
+        /// <summary>
+        /// 读取实际参与编译的重写，不把未成功生成的 Args 声明当作已注册动作。
+        /// </summary>
+        private static void AnalyzeActionName(SyntaxNodeAnalysisContext context, INamedTypeSymbol schemaBaseType,
             ConcurrentBag<ActionNameInfo> actionNames)
         {
             var declaration = (PropertyDeclarationSyntax)context.Node;
             if (declaration.Identifier.ValueText != "ActionName" ||
                 !(context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is IPropertySymbol property) ||
-                MobaPlanActionContract.FindConstructedBase(property.ContainingType, schemaBaseType) == null ||
-                !TryGetPropertyExpression(property, out var expression))
-            {
-                return;
-            }
-
+                !property.IsOverride || !TryGetPropertyExpression(declaration, out var expression)) return;
+            var type = property.ContainingType;
+            var schema = MobaPlanActionContract.FindConstructedBase(type, schemaBaseType);
+            if (schema == null) return;
             var constant = context.SemanticModel.GetConstantValue(expression, context.CancellationToken);
-            if (!constant.HasValue || !(constant.Value is string actionName))
-            {
-                return;
-            }
+            if (!constant.HasValue || !(constant.Value is string actionName)) return;
 
             var location = declaration.Identifier.GetLocation();
             if (string.IsNullOrWhiteSpace(actionName))
             {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    MobaDiagnosticRules.InvalidPlanActionNameRule,
-                    location,
-                    "<empty>",
-                    property.ContainingType.Name));
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidPlanActionNameRule,
+                    location, "<empty>", type.Name));
                 return;
             }
 
-            actionNames.Add(new ActionNameInfo(actionName, property.ContainingType.Name, location));
+            var origin = FindActionDeclaration(schema.TypeArguments[0], type, actionName);
+            actionNames.Add(new ActionNameInfo(actionName, type.ToDisplayString(), origin ?? location, origin != null));
         }
 
-        private static bool TryGetPropertyExpression(IPropertySymbol property, out ExpressionSyntax expression)
+        private static Location? FindActionDeclaration(ITypeSymbol args, INamedTypeSymbol type, string actionName)
         {
-            expression = null!;
-            if (property == null)
+            foreach (var attribute in args.GetAttributes())
             {
-                return false;
+                var values = attribute.ConstructorArguments;
+                if (values.Length == 0 || !string.Equals(values[0].Value as string, actionName, StringComparison.Ordinal)) continue;
+                var name = attribute.AttributeClass?.ToDisplayString();
+                if ((name == MobaPlanActionContract.SchemaAttributeName && type.Name == MobaPlanActionContract.GetSchemaName(args.Name) &&
+                     SymbolEqualityComparer.Default.Equals(type.ContainingNamespace, args.ContainingNamespace)) ||
+                    (name == MobaPlanActionContract.VariantAttributeName && values.Length > 1 &&
+                     SymbolEqualityComparer.Default.Equals(values[1].Value as INamedTypeSymbol, type)))
+                    return attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation();
             }
+            return null;
+        }
 
-            foreach (var syntaxReference in property.DeclaringSyntaxReferences)
-            {
-                if (!(syntaxReference.GetSyntax() is PropertyDeclarationSyntax declaration))
-                {
-                    continue;
-                }
-
-                if (declaration.ExpressionBody != null)
-                {
-                    expression = declaration.ExpressionBody.Expression;
-                    return true;
-                }
-
-                var getter = declaration.AccessorList?.Accessors
-                    .FirstOrDefault(accessor => accessor.Keyword.ValueText == "get");
-                if (getter?.ExpressionBody != null)
-                {
-                    expression = getter.ExpressionBody.Expression;
-                    return true;
-                }
-
-                var returnStatement = getter?.Body?.Statements.OfType<ReturnStatementSyntax>().FirstOrDefault();
-                if (returnStatement?.Expression != null)
-                {
-                    expression = returnStatement.Expression;
-                    return true;
-                }
-            }
-
-            return false;
+        private static bool TryGetPropertyExpression(PropertyDeclarationSyntax declaration, out ExpressionSyntax expression)
+        {
+            var getter = declaration.AccessorList?.Accessors.FirstOrDefault(accessor => accessor.IsKind(SyntaxKind.GetAccessorDeclaration));
+            var singleReturn = getter?.Body?.Statements.Count == 1 ? getter.Body.Statements[0] as ReturnStatementSyntax : null;
+            expression = (declaration.ExpressionBody?.Expression ?? getter?.ExpressionBody?.Expression ?? singleReturn?.Expression)!;
+            return expression != null;
         }
 
         private static void ReportDuplicateActionNames(
             CompilationAnalysisContext context,
             IEnumerable<ActionNameInfo> actionNames)
         {
-            foreach (var duplicateGroup in actionNames
-                         .GroupBy(item => item.ActionName, StringComparer.Ordinal)
-                         .Where(group => group.Count() > 1))
+            foreach (var group in actionNames.GroupBy(item => item.ActionName, StringComparer.Ordinal))
             {
-                foreach (var item in duplicateGroup)
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        MobaDiagnosticRules.InvalidPlanActionNameRule,
-                        item.Location,
-                        item.ActionName,
-                        item.TypeName));
-                }
+                if (!group.Skip(1).Any() || group.All(item => item.FromSchema)) continue;
+                var ordered = group.OrderBy(item => item.FromSchema).ThenBy(item => item.TypeName, StringComparer.Ordinal).ToArray();
+                var first = ordered[0];
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidPlanActionNameRule,
+                    first.Location, ordered.Skip(1).Select(item => item.Location), null, first.ActionName, first.TypeName));
             }
         }
 
@@ -220,16 +131,18 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         private sealed class ActionNameInfo
         {
-            public ActionNameInfo(string actionName, string typeName, Location location)
+            public ActionNameInfo(string actionName, string typeName, Location location, bool fromSchema)
             {
                 ActionName = actionName;
                 TypeName = typeName;
                 Location = location;
+                FromSchema = fromSchema;
             }
 
             public string ActionName { get; }
             public string TypeName { get; }
             public Location Location { get; }
+            public bool FromSchema { get; }
         }
     }
 }

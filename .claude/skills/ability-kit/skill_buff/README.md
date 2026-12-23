@@ -15,7 +15,7 @@ SkillCastCoordinator.TryCastSkill / CastSkill
         → StartPreCast → (完成则) StartCast
           → new SkillPipelineContext().Initialize(instance, req, triggerContext)
           → pipeline.Start(castConfig, context) → run.Tick(0f)
-          → MobaSkillTriggering.Publish(Events.CastStart/Complete/Fail/Interrupt, ctx)
+          → MobaSkillTriggering.Publish(Bound.CastStart/Complete/Fail/Interrupt, ctx)
 (每帧) MobaSkillPipelineStepSystem → SkillRunnerRegistry.Step(actorId) → runner.Step(dt)
   → SkillRulePlanPhase.OnInstantExecute
     → MobaTriggerPlanExecutor.ExecuteRulePlan(triggerId, context)

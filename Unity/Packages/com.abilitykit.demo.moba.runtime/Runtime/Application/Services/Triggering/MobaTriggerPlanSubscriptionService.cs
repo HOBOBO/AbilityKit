@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using AbilityKit.Core.Logging;
 using AbilityKit.Core.Pooling;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using AbilityKit.Triggering.Runtime.Plan;
@@ -20,12 +18,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
     [WorldService(typeof(MobaTriggerPlanSubscriptionService))]
     public sealed class MobaTriggerPlanSubscriptionService : IWorldInitializable, IWorldDeinitializable, IMobaOwnerKeySource
     {
-        private static readonly MethodInfo s_registerTypedAsMethod = typeof(MobaTriggerPlanSubscriptionService)
-            .GetMethod(nameof(RegisterTypedAs), BindingFlags.Instance | BindingFlags.NonPublic);
-
         [WorldInject] private TriggerPlanJsonDatabase _db = null;
         [WorldInject] private TriggerRunner<AbilityKit.Ability.World.DI.IWorldResolver> _runner = null;
-        [WorldInject] private AbilityKit.Triggering.Eventing.IEventBus _planEventBus = null;
         [WorldInject(required: false)] private MobaEventSubscriptionRegistry _eventRegistry = null;
         [WorldInject(required: false)] private MobaOwnerBoundTriggerGateService _ownerBoundGates = null;
         [WorldInject(required: false)] private MobaEffectExecutionService _effects = null;
@@ -261,37 +255,6 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
                 throw new InvalidOperationException($"Owner-bound trigger missing typed event args mapping. triggerId={record.TriggerId} eventName={record.EventName}");
             }
 
-            if (s_registerTypedAsMethod == null)
-            {
-                throw new MissingMethodException(nameof(MobaTriggerPlanSubscriptionService), nameof(RegisterTypedAs));
-            }
-
-            try
-            {
-                var method = s_registerTypedAsMethod.MakeGenericMethod(argsType);
-                var registration = (IDisposable)method.Invoke(
-                    this,
-                    new object[] { ownerKey, record.EventId, record.Plan, record.ExecutionRoot, ownerBlackboards });
-                if (registration == null)
-                {
-                    throw new InvalidOperationException($"Owner-bound trigger typed registration returned null. triggerId={record.TriggerId} eventName={record.EventName} eid={record.EventId}");
-                }
-
-                return registration;
-            }
-            catch (TargetInvocationException ex) when (ex.InnerException != null)
-            {
-                throw ex.InnerException;
-            }
-        }
-
-        private IDisposable RegisterTypedAs<TArgs>(
-            long ownerKey,
-            int eventId,
-            TriggerPlan<object> plan,
-            ITriggerPlanExecutable executionRoot,
-            IBlackboardResolver ownerBlackboards)
-        {
             if (_ownerBoundGates == null)
             {
                 throw new InvalidOperationException("Owner-bound trigger registration requires MobaOwnerBoundTriggerGateService.");
@@ -302,25 +265,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
                 throw new InvalidOperationException("Owner-bound trigger registration requires MobaEffectExecutionService.");
             }
 
-            var typedPlan = plan.AsArgs<TArgs>();
-            PlannedTrigger<TArgs, IWorldResolver>.ExecutionRootDelegate executeRoot = null;
-            if (executionRoot != null)
-            {
-                executeRoot = (in TArgs args, in ExecCtx<IWorldResolver> ctx) =>
-                    executionRoot.Execute(args, in ctx);
-            }
-
-            var inner = new PlannedTrigger<TArgs, IWorldResolver>(typedPlan, executeRoot);
-            var trigger = new GatedOwnerBoundTrigger<TArgs>(
-                ownerKey,
-                inner,
-                _ownerBoundGates,
-                _effects,
-                ownerBlackboards,
-                RecordEvaluation);
-
-            var key = new EventKey<TArgs>(eventId);
-            return _runner.Register(key, trigger, typedPlan.Phase, typedPlan.Priority);
+            var decorator = new OwnerBoundPlanDecorator(this, ownerKey, ownerBlackboards);
+            return _runner.RegisterPlan(record.EventId, argsType, in record.Plan, record.ExecutionRoot, decorator);
         }
 
         public void Stop(long ownerKey)
@@ -446,6 +392,28 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
             for (int i = 0; i < keys.Count; i++) Stop(keys[i]);
         }
 
+        /// <summary>
+        /// 仅包装当前所有者的计划执行器；类型转换和订阅装配由 Triggering 负责。
+        /// </summary>
+        private sealed class OwnerBoundPlanDecorator : ITriggerPlanDecorator<IWorldResolver>
+        {
+            private readonly MobaTriggerPlanSubscriptionService _service;
+            private readonly long _ownerKey;
+            private readonly IBlackboardResolver _blackboards;
+
+            public OwnerBoundPlanDecorator(MobaTriggerPlanSubscriptionService service, long ownerKey, IBlackboardResolver blackboards)
+            {
+                _service = service;
+                _ownerKey = ownerKey;
+                _blackboards = blackboards;
+            }
+
+            /// <inheritdoc />
+            public ITrigger<TArgs, IWorldResolver> Decorate<TArgs>(PlannedTrigger<TArgs, IWorldResolver> trigger)
+                => new GatedOwnerBoundTrigger<TArgs>(_ownerKey, trigger, _service._ownerBoundGates,
+                    _service._effects, _blackboards, _service.RecordEvaluation);
+        }
+
         private sealed class GatedOwnerBoundTrigger<TArgs> : ITrigger<TArgs, IWorldResolver>, ITriggerWithId
         {
             private readonly long _ownerKey;
@@ -494,7 +462,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
 
                 using (_gates.BeginEvaluationScope(in source))
                 {
-                    var ownerCtx = WithBlackboards(in ctx, _ownerBlackboards);
+                    var ownerCtx = ctx.WithBlackboards(_ownerBlackboards);
                     var planPassed = _inner.Evaluate(in args, in ownerCtx);
                     _recordEvaluation?.Invoke(_ownerKey, _triggerId, true, true, planPassed);
                     return planPassed;
@@ -506,33 +474,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
                 if (!_gates.CanExecute(_ownerKey, _triggerId)) return;
                 if (!_gates.TryGetExecutionSource(_ownerKey, _triggerId, out var source)) return;
 
-                var ownerCtx = WithBlackboards(in ctx, _ownerBlackboards);
+                var ownerCtx = ctx.WithBlackboards(_ownerBlackboards);
                 if (_effects.ExecuteOwnerBoundTriggerActions(_triggerId, args, in ownerCtx, in source, _inner))
                 {
                     _gates.Complete(_ownerKey, _triggerId);
                 }
             }
 
-            private static ExecCtx<IWorldResolver> WithBlackboards(
-                in ExecCtx<IWorldResolver> ctx,
-                IBlackboardResolver blackboards)
-            {
-                return new ExecCtx<IWorldResolver>(
-                    ctx.Context,
-                    ctx.EventBus,
-                    ctx.Functions,
-                    ctx.Actions,
-                    blackboards,
-                    ctx.Payloads,
-                    ctx.StronglyTypedPayloads,
-                    ctx.IdNames,
-                    ctx.NumericDomains,
-                    ctx.NumericFunctions,
-                    ctx.Policy,
-                    ctx.Control,
-                    ctx.FlatActionScheduler,
-                    ctx.Collections);
-            }
         }
 
         public void Dispose()

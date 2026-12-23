@@ -30,8 +30,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 MobaBattleRouteContract.RouteManifestMetadataName);
             var inputManifestType = context.Compilation.GetTypeByMetadataName(
                 MobaBattleRouteContract.InputManifestMetadataName);
-            if (routeAttributeType == null || inputAttributeType == null || inputHandlerType == null ||
-                routeManifestType == null || inputManifestType == null ||
+            if (routeManifestType == null || inputManifestType == null ||
                 !routeManifestType.Locations.Any(location => location.IsInSource) ||
                 !inputManifestType.Locations.Any(location => location.IsInSource))
             {
@@ -40,25 +39,29 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
             var routes = new List<RouteMapping>();
             var inputs = new List<InputMapping>();
+            var declaredRoutes = 0;
+            var declaredInputs = 0;
             var seenTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             foreach (var type in receiver.Types)
             {
-                if (!seenTypes.Add(type)) continue;
+                if (routeAttributeType == null || !seenTypes.Add(type)) continue;
 
                 var attributes = type.GetAttributes().Where(attribute =>
                     MobaBattleRouteContract.IsOrDerivesFrom(attribute.AttributeClass, routeAttributeType));
                 foreach (var routeAttribute in attributes)
                 {
+                    declaredRoutes++;
                     if (SymbolEqualityComparer.Default.Equals(routeAttribute.AttributeClass, routeAttributeType))
                     {
-                        if (TryCreateDirectRoute(type, routeAttribute, out var route, out var error))
+                        if (TryCreateDirectRoute(type, routeAttribute, out var route, out _))
                         {
                             routes.Add(route);
                         }
                     }
                     else if (SymbolEqualityComparer.Default.Equals(routeAttribute.AttributeClass, inputAttributeType))
                     {
-                        if (TryCreateInputRoute(type, routeAttribute, inputHandlerType, out var route, out var input, out var error))
+                        declaredInputs++;
+                        if (inputHandlerType != null && TryCreateInputRoute(type, routeAttribute, inputHandlerType, out var route, out var input, out _))
                         {
                             routes.Add(route);
                             inputs.Add(input);
@@ -67,25 +70,30 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 }
             }
 
-            RemoveDuplicateRoutes(routes);
-            RemoveDuplicateInputs(inputs);
+            /*
+             * 输入处理器同时贡献 RuntimeInput 路由，统一按路由键判重，覆盖直接路由与输入特性的交叉冲突。
+             * 两张清单共用完整性结论，不能只发布冲突后剩下的一侧。
+             */
+            var isComplete = declaredInputs > 0 && inputs.Count == declaredInputs && routes.Count == declaredRoutes &&
+                !routes.GroupBy(route => MobaBattleRouteContract.GetRouteKey(route.Kind, route.OpCode), StringComparer.Ordinal)
+                    .Any(group => group.Count() > 1);
             routes.Sort(CompareRoutes);
             inputs.Sort(CompareInputs);
-            if (routes.Count == 0)
+            if (declaredRoutes == 0)
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     MobaDiagnosticRules.EmptyBattleRouteManifestRule,
                     routeManifestType.Locations.FirstOrDefault(location => location.IsInSource) ?? Location.None));
             }
 
-            if (inputs.Count == 0)
+            if (declaredInputs == 0 || inputHandlerType == null)
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     MobaDiagnosticRules.EmptyInputHandlerManifestRule,
                     inputManifestType.Locations.FirstOrDefault(location => location.IsInSource) ?? Location.None));
             }
 
-            context.AddSource("MobaGeneratedBattleRouteManifest.g.cs", GenerateSource(routes, inputs));
+            context.AddSource("MobaGeneratedBattleRouteManifest.g.cs", GenerateSource(routes, inputs, isComplete));
         }
 
         private static bool TryCreateDirectRoute(
@@ -180,35 +188,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
             return true;
         }
 
-        private static void RemoveDuplicateRoutes(List<RouteMapping> routes)
-        {
-            var duplicateKeys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var group in routes.GroupBy(
-                         route => MobaBattleRouteContract.GetRouteKey(route.Kind, route.OpCode),
-                         StringComparer.Ordinal))
-            {
-                var entries = group.OrderBy(route => route.QualifiedOwnerTypeName, StringComparer.Ordinal).ToArray();
-                if (entries.Length <= 1) continue;
-                duplicateKeys.Add(MobaBattleRouteContract.GetRouteKey(entries[0].Kind, entries[0].OpCode));
-            }
-
-            routes.RemoveAll(route => duplicateKeys.Contains(
-                MobaBattleRouteContract.GetRouteKey(route.Kind, route.OpCode)));
-        }
-
-        private static void RemoveDuplicateInputs(List<InputMapping> inputs)
-        {
-            var duplicateOpCodes = new HashSet<int>();
-            foreach (var group in inputs.GroupBy(input => input.OpCode))
-            {
-                var entries = group.OrderBy(input => input.QualifiedHandlerTypeName, StringComparer.Ordinal).ToArray();
-                if (entries.Length <= 1) continue;
-                duplicateOpCodes.Add(entries[0].OpCode);
-            }
-
-            inputs.RemoveAll(input => duplicateOpCodes.Contains(input.OpCode));
-        }
-
         private static int CompareRoutes(RouteMapping left, RouteMapping right)
         {
             var kind = left.Kind.CompareTo(right.Kind);
@@ -229,7 +208,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         private static string GenerateSource(
             IReadOnlyList<RouteMapping> routes,
-            IReadOnlyList<InputMapping> inputs)
+            IReadOnlyList<InputMapping> inputs,
+            bool isComplete)
         {
             var source = new StringBuilder();
             source.AppendLine("// <auto-generated/>");
@@ -239,14 +219,24 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("    {");
             source.AppendLine("        static partial void AddGenerated(MobaBattleRouteRegistry registry, ref int count)");
             source.AppendLine("        {");
-            foreach (var route in routes)
+            if (!isComplete)
             {
-                source.Append("            if (registry.Register(new MobaBattleRouteDescriptor(")
-                    .Append(route.OpCode).Append(", (MobaBattleRouteKind)").Append(route.Kind)
-                    .Append(", typeof(").Append(route.QualifiedOwnerTypeName).Append("), ")
-                    .Append(FormatType(route.PayloadType)).Append(", ")
-                    .Append(FormatType(route.HandlerType)).Append(", ")
-                    .Append(FormatString(route.Name)).AppendLine("))) count++;");
+                source.AppendLine("            throw new global::System.InvalidOperationException(\"Incomplete MOBA battle route manifest.\");");
+            }
+            else
+            {
+                foreach (var route in routes)
+                {
+                    source.Append("            if (registry.Register(new MobaBattleRouteDescriptor(")
+                        .Append(route.OpCode).Append(", (MobaBattleRouteKind)").Append(route.Kind)
+                        .Append(", typeof(").Append(route.QualifiedOwnerTypeName).Append("), ")
+                        .Append(FormatType(route.PayloadType)).Append(", ")
+                        .Append(FormatType(route.HandlerType)).Append(", ")
+                        .Append(FormatString(route.Name)).AppendLine("))) count++;");
+                }
+
+                source.Append("            if (count != ").Append(routes.Count)
+                    .AppendLine(") throw new global::System.InvalidOperationException(\"MOBA battle route registration rejected.\");");
             }
 
             source.AppendLine("        }");
@@ -256,10 +246,20 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("    {");
             source.AppendLine("        static partial void AddGenerated(MobaInputCommandHandlerRegistry registry, ref int count)");
             source.AppendLine("        {");
-            foreach (var input in inputs)
+            if (!isComplete)
             {
-                source.Append("            if (registry.TryRegisterGenerated(").Append(input.OpCode)
-                    .Append(", typeof(").Append(input.QualifiedHandlerTypeName).AppendLine("))) count++;");
+                source.AppendLine("            throw new global::System.InvalidOperationException(\"Incomplete MOBA input handler manifest.\");");
+            }
+            else
+            {
+                foreach (var input in inputs)
+                {
+                    source.Append("            if (registry.TryRegisterGenerated(").Append(input.OpCode)
+                        .Append(", typeof(").Append(input.QualifiedHandlerTypeName).AppendLine("))) count++;");
+                }
+
+                source.Append("            if (count != ").Append(inputs.Count)
+                    .AppendLine(") throw new global::System.InvalidOperationException(\"MOBA input handler registration rejected.\");");
             }
 
             source.AppendLine("        }");

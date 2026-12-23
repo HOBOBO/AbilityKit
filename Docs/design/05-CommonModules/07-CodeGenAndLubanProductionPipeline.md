@@ -33,7 +33,7 @@
 | [配置 registry](../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Infrastructure/Config/BattleDemo/MobaConfigRegistry.cs) | 项目表目录与运行时使用 |
 | [契约测试工程](../../../Unity/Packages/com.abilitykit.demo.moba.codegen/DotNet~/AbilityKit.Demo.Moba.CodeGen.Tests/AbilityKit.Demo.Moba.CodeGen.Tests.csproj) | Roslyn compilation tests；不再把该工程写为待建立 |
 
-生成域以目录为准，包括配置、PlanAction manifest/Schema、Payload、事件、目标查询、投射物、引导/注册、World/回滚、快照及战斗路由等；不维护“固定十组”的静态计数。Unity 实际使用包根带 `RoslynAnalyzer` 标签的 DLL，不直接执行包内 csproj。工程存在、构建成功、DLL 与当前源码对应、消费编译产生预期结果应分别验收。
+生成域以目录为准，包括配置、PlanAction manifest/Schema、Payload、事件、目标查询、引导/注册、World/回滚、快照及战斗路由等；不维护“固定十组”的静态计数。投射物内置发射器已改为显式注册，外部保留特性检查和程序集扫描。Unity 实际使用包根带 `RoslynAnalyzer` 标签的 DLL，不直接执行包内 csproj。工程存在、构建成功、DLL 与当前源码对应、消费编译产生预期结果应分别验收。
 
 ### 2.2 Luban 与发布
 

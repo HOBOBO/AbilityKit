@@ -13,10 +13,266 @@ using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
-public sealed class MobaResourceComponentRecoveryTests
+public sealed class MobaResourceComponentRecoveryTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static readonly FrameIndex Frame = new(10);
     private const long Marker = 765432109876543L;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Component_codec_steady_state_allocations(bool withResources)
+    {
+        var context = new ActorContext();
+        var entity = context.CreateEntity();
+        entity.AddActorId(1);
+        entity.AddSkillCastCancelRequest(10, Enum.GetValues<SkillCancelReason>()[0]);
+        if (withResources)
+            entity.AddResourceContainer(new ResourceContainer
+            {
+                Map = new()
+                {
+                    [ResourceType.Mana] = State(23, 41, 2),
+                    [ResourceType.Hp] = State(11, 17, 1),
+                    [ResourceType.None] = null!
+                }
+            }, true);
+        var provider = new MobaEntitasComponentRollbackProvider(context);
+        var target = new ActorContext().CreateEntity();
+        using var stream = new MemoryStream(512);
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true);
+        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
+        var write = Measure("Write", () =>
+        {
+            stream.SetLength(0);
+            ActorComponentSerialization.Write(entity, writer);
+        });
+        var restore = Measure("Restore", () =>
+        {
+            stream.Position = 0;
+            ActorComponentSerialization.Restore(target, reader);
+        });
+        MeasureExport(provider);
+        output.WriteLine($"Bytes: {Convert.ToHexString(stream.ToArray())}");
+        Assert.Equal(stream.Length, stream.Position);
+        Assert.Equal(entity.skillCastCancelRequest.Reason, target.skillCastCancelRequest.Reason);
+        Assert.Equal(withResources, target.hasResourceContainer);
+        Assert.Equal(0, write);
+        if (!withResources) Assert.Equal(0, restore);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(32)]
+    public void Export_and_hash_reuse_scratch_without_mutating_snapshots(int count)
+    {
+        var context = new ActorContext();
+        context.CreateEntity();
+        var provider = new MobaEntitasComponentRollbackProvider(context);
+        var empty = provider.Export(Frame);
+        for (var id = count; id > 0; id--)
+        {
+            var entity = context.CreateEntity();
+            if (id % 2 == 0) entity.AddActorId(id);
+            else entity.AddSkillCastInstanceId(id);
+            if (id % 3 == 0) entity.AddSkillCastCancelRequest(10, SkillCancelReason.Interrupted);
+        }
+        var first = provider.Export(Frame);
+        var original = first.ToArray();
+        var entries = MemoryPackSerializer.Deserialize<MobaEntitasComponentRollbackPayload>(first).Entries;
+        Assert.Equal(count, entries.Length);
+        Assert.Equal(entries.OrderBy(entry => entry.ActorId).ThenBy(entry => entry.CastId).ToArray(), entries);
+        var extra = context.CreateEntity();
+        extra.AddActorId(100);
+        extra.AddResourceContainer(new ResourceContainer { Map = new() { [(ResourceType)999] = null! } }, false);
+        Assert.Throws<InvalidDataException>(() => provider.Export(Frame));
+        extra.resourceContainer.Value.Map.Clear();
+        Assert.NotEqual(original, provider.Export(Frame));
+        extra.RemoveActorId();
+        Assert.Equal(original, provider.ExportState(Frame));
+        Assert.Equal(original, first);
+        Assert.Empty(MemoryPackSerializer.Deserialize<MobaEntitasComponentRollbackPayload>(empty).Entries);
+        MeasureExport(provider);
+    }
+
+    private void MeasureExport(MobaEntitasComponentRollbackProvider provider)
+    {
+        var payload = provider.Export(Frame);
+        var expected = new MobaStateHashBuilder(123);
+        expected.AddInt(provider.Key);
+        expected.AddInt(payload.Length);
+        foreach (var value in payload) expected.AddByte(value);
+        var actual = new MobaStateHashBuilder(123);
+        provider.AddStateHash(Frame, ref actual);
+        Assert.Equal(expected.Value, actual.Value);
+        output.WriteLine($"Payload: {payload.Length} bytes, hash {actual.Value}");
+        var export = Measure("Export", () => provider.Export(Frame));
+        var hash = Measure("Hash", () => provider.AddStateHash(Frame, ref actual));
+        var owned = Measure("Owned array", () => GC.KeepAlive(new byte[payload.Length]));
+        Assert.Equal(owned, export);
+        Assert.Equal(0, hash);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(32, false)]
+    [InlineData(32, true)]
+    public void Recovery_scratch_has_bounded_steady_state_allocations(int count, bool resources)
+    {
+        var context = new ActorContext();
+        var provider = new MobaEntitasComponentRollbackProvider(context);
+        for (var id = 1; id <= count; id++)
+        {
+            var entity = context.CreateEntity();
+            entity.AddActorId(id);
+            if (resources) entity.AddResourceContainer(new ResourceContainer
+            {
+                Map = new() { [ResourceType.Hp] = State(11, 17, 1), [ResourceType.Mana] = State(23, 41, 2), [ResourceType.None] = null! }
+            }, true);
+        }
+        var payload = provider.Export(Frame);
+        output.WriteLine($"Actors: {count}, resources: {resources}");
+        Measure("Reference decode", () => MemoryPackSerializer.Deserialize<MobaEntitasComponentRollbackPayload>(payload));
+        var validate = Measure("Validate", () => provider.ValidateImport(Frame, payload));
+        var import = Measure("Import", () => provider.Import(Frame, payload));
+        Assert.Equal(payload, provider.Export(Frame));
+        Assert.Equal(0, validate);
+        var entry = MemoryPackSerializer.Deserialize<MobaEntitasComponentRollbackPayload>(payload).Entries[0];
+        var target = new ActorContext().CreateEntity();
+        using var reader = new BinaryReader(new MemoryStream(entry.Data));
+        var owned = Measure("Owned restore", () =>
+        {
+            reader.BaseStream.Position = 0;
+            ActorComponentSerialization.Restore(target, reader);
+        });
+        Assert.True(owned <= MeasurementIterations * (resources ? 384L : 0L));
+        Assert.Equal(count * owned, import);
+    }
+
+    [Fact]
+    public void Repeated_import_detaches_shared_containers_maps_and_states_even_for_identical_snapshots()
+    {
+        var context = new ActorContext();
+        var first = context.CreateEntity();
+        var second = context.CreateEntity();
+        first.AddActorId(1);
+        second.AddActorId(2);
+        var shared = new ResourceContainer { Map = new() { [ResourceType.Hp] = State(11, 17, 1) } };
+        first.AddResourceContainer(shared, true);
+        second.AddResourceContainer(shared, true);
+        var provider = new MobaEntitasComponentRollbackProvider(context);
+        var payload = provider.Export(Frame);
+        provider.Import(Frame, payload);
+        var previous = first.resourceContainer.Value;
+        Assert.NotSame(shared, previous);
+        Assert.NotSame(shared.Map, previous.Map);
+        Assert.NotSame(shared.Map[ResourceType.Hp], previous.Map[ResourceType.Hp]);
+        Assert.NotSame(previous.Map[ResourceType.Hp], second.resourceContainer.Value.Map[ResourceType.Hp]);
+        provider.Import(Frame, payload);
+        var current = first.resourceContainer.Value;
+        Assert.NotSame(previous, current);
+        Assert.NotSame(previous.Map, current.Map);
+        Assert.NotSame(previous.Map[ResourceType.Hp], current.Map[ResourceType.Hp]);
+        previous.Map[ResourceType.Hp].Current = Fixed64.Zero;
+        previous.Map.Clear();
+        Assert.Equal(payload, provider.Export(Frame));
+    }
+
+    [Fact]
+    public void Full_resource_map_import_allocates_only_the_presized_owned_graph()
+    {
+        var types = Enum.GetValues<ResourceType>().Distinct().ToArray();
+        ResourceContainer CreateContainer(int capacity)
+        {
+            var container = new ResourceContainer { Map = new(capacity) };
+            foreach (var type in types) container.Map.Add(type, State(11, 17, 1));
+            return container;
+        }
+        var context = new ActorContext();
+        var entity = context.CreateEntity();
+        entity.AddActorId(1);
+        entity.AddResourceContainer(CreateContainer(0), true);
+        var provider = new MobaEntitasComponentRollbackProvider(context);
+        var payload = provider.Export(Frame);
+        Measure("Growing map", () => GC.KeepAlive(CreateContainer(0)));
+        var owned = Measure("Presized map", () => GC.KeepAlive(CreateContainer(types.Length)));
+        var validate = Measure("Full map validate", () => provider.ValidateImport(Frame, payload));
+        var import = Measure("Full map import", () => provider.Import(Frame, payload));
+        Assert.Equal(payload, provider.Export(Frame));
+        Assert.Equal(0, validate);
+        Assert.Equal(owned, import);
+    }
+
+    [Fact]
+    public void Recovery_reloads_same_size_values_and_resizes_after_invalid_input()
+    {
+        var context = new ActorContext();
+        var entity = context.CreateEntity();
+        entity.AddActorId(7);
+        entity.AddLifetime(10);
+        var provider = new MobaEntitasComponentRollbackProvider(context);
+        var first = provider.Export(Frame);
+        var saved = first.ToArray();
+        entity.ReplaceLifetime(20);
+        var second = provider.Export(Frame);
+        Assert.Equal(first.Length, second.Length);
+        provider.Import(Frame, first);
+        Assert.Equal(10, entity.lifetime.EndTimeMs);
+        provider.Import(Frame, second);
+        Assert.Equal(20, entity.lifetime.EndTimeMs);
+        var extra = context.CreateEntity();
+        extra.AddSkillCastInstanceId(42);
+        extra.AddSkillCastRetention(9);
+        entity.RemoveLifetime();
+        var mixed = provider.Export(Frame);
+        provider.Import(Frame, mixed);
+        Assert.ThrowsAny<Exception>(() => provider.Import(Frame, mixed[..^1]));
+        Assert.Equal(mixed, provider.Export(Frame));
+        provider.Import(Frame, first);
+        Assert.Equal(10, entity.lifetime.EndTimeMs);
+        Assert.Equal(saved, first);
+    }
+
+    [Fact]
+    public void Failed_late_preflight_keeps_live_state_and_allows_a_clean_retry()
+    {
+        var context = new ActorContext();
+        var first = context.CreateEntity();
+        first.AddActorId(1);
+        var second = context.CreateEntity();
+        second.AddActorId(2);
+        var provider = new MobaEntitasComponentRollbackProvider(context, true);
+        var valid = provider.Export(Frame);
+        var malformed = MemoryPackSerializer.Deserialize<MobaEntitasComponentRollbackPayload>(valid);
+        malformed.Entries[1].Data[^(sizeof(int) * 3 + sizeof(byte))] ^= 1;
+        first.AddResourceContainer(new ResourceContainer { Map = new() }, true);
+        var failure = Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, MemoryPackSerializer.Serialize(malformed)));
+        Assert.Contains("Unsupported Entitas component metadata", failure.Message);
+        Assert.True(first.hasResourceContainer);
+        second.RemoveActorId();
+        provider.ValidateImport(Frame, valid);
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, valid));
+        Assert.True(first.hasResourceContainer);
+        second.AddActorId(2);
+        provider.Import(Frame, valid);
+        Assert.Equal(valid, provider.Export(Frame));
+    }
+
+    private const int MeasurementIterations = 2048;
+
+    private long Measure(string operation, Action action)
+    {
+        const int iterations = MeasurementIterations;
+        for (var index = 0; index < 256; index++) action();
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < iterations; index++) action();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        output.WriteLine($"{operation}: {(double)allocated / iterations:F2} B/op, {elapsed.TotalNanoseconds / iterations:F0} ns/op");
+        return allocated;
+    }
 
     [Theory]
     [InlineData(0, false)]
@@ -152,6 +408,80 @@ public sealed class MobaResourceComponentRecoveryTests
         Assert.Equal(0, failure.ProviderCount);
         Assert.Equal(0, early.Imports);
         Assert.Equal(live, provider.Export(Frame));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(32)]
+    public void Hp_snapshot_allocates_only_owned_output_after_warmup(int count)
+    {
+        var context = new ActorContext();
+        var actors = new MobaActorRegistry();
+        var entries = new MobaActorHpRollbackEntry[count];
+        for (var id = count; id > 0; id--)
+        {
+            var entity = context.CreateEntity();
+            entity.AddActorId(id);
+            var attributes = new AttributeContext();
+            var group = attributes.GetGroupFor(MobaAttributeIds.HP);
+            entity.AddAttributeGroup(group, attributes);
+            group.SetBase(MobaAttributeIds.HP, id + 0.5f);
+            actors.Register(id, entity);
+            entries[id - 1] = new MobaActorHpRollbackEntry(id, id + 0.5f);
+        }
+        var skipped = context.CreateEntity();
+        skipped.AddActorId(count + 1);
+        actors.Register(count + 1, skipped);
+        var provider = new MobaActorHpRollbackProvider(actors);
+        var payload = provider.Export(Frame);
+        var expected = MemoryPackSerializer.Serialize(new MobaActorHpRollbackPayload(
+            MobaActorHpRollbackProvider.CurrentPayloadVersion, entries));
+        Assert.Equal(expected, payload);
+        output.WriteLine($"HP actors: {count}");
+        var export = Measure("HP export", () => provider.Export(Frame));
+        var owned = Measure("HP owned", () => GC.KeepAlive(new byte[payload.Length]));
+        var validate = Measure("HP validate", () => provider.ValidateImport(Frame, payload));
+        var import = Measure("HP import", () => provider.Import(Frame, payload));
+        Assert.Equal(expected, payload);
+        Assert.Equal(expected, provider.Export(Frame));
+        Assert.Equal(owned, export);
+        Assert.Equal(0, validate);
+        Assert.Equal(0, import);
+    }
+
+    [Fact]
+    public void Hp_recovery_retries_after_bad_payload_and_resolves_all_targets_before_writing()
+    {
+        var actors = new MobaActorRegistry();
+        var entity = new ActorContext().CreateEntity();
+        entity.AddActorId(1);
+        var attributes = new AttributeContext();
+        var group = attributes.GetGroupFor(MobaAttributeIds.HP);
+        entity.AddAttributeGroup(group, attributes);
+        actors.Register(1, entity);
+        var provider = new MobaActorHpRollbackProvider(actors);
+        static byte[] Encode(params MobaActorHpRollbackEntry[] entries) => MemoryPackSerializer.Serialize(
+            new MobaActorHpRollbackPayload(MobaActorHpRollbackProvider.CurrentPayloadVersion, entries));
+        var first = new MobaActorHpRollbackEntry(1, 50);
+        var saved = Encode(first);
+        provider.Import(Frame, saved);
+        var original = provider.Export(Frame);
+        var changed = new MobaActorHpRollbackEntry(1, 90);
+        var missing = Encode(changed, new MobaActorHpRollbackEntry(2, 20));
+        provider.ValidateImport(Frame, missing);
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, missing));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode(changed, first)));
+        Assert.Throws<InvalidOperationException>(() => provider.ValidateImport(Frame, Encode(new MobaActorHpRollbackEntry(1, float.NaN))));
+        Assert.ThrowsAny<Exception>(() => provider.Import(Frame, saved[..^1]));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(Frame, Encode(null!)));
+        Assert.Equal(saved, provider.Export(Frame));
+        provider.Import(Frame, Encode());
+        provider.Import(Frame, Encode(changed));
+        Assert.Equal(Encode(changed), provider.Export(Frame));
+        provider.Import(Frame, saved);
+        Assert.Equal(saved, original);
+        Assert.Equal(saved, provider.Export(Frame));
     }
 
     [Fact]

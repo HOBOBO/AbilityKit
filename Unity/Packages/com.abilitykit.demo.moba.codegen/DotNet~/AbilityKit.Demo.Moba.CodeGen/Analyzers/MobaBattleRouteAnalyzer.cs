@@ -150,7 +150,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return;
             }
 
-            if (!MobaBattleRouteContract.HasPublicParameterlessConstructor(type))
+            if (!GeneratedCodeSymbolRules.HasPublicParameterlessConstructor(type))
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     MobaDiagnosticRules.MissingInputHandlerFallbackConstructorRule,

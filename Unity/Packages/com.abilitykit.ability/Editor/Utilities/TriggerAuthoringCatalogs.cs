@@ -46,7 +46,7 @@ namespace AbilityKit.Ability.Editor.Utilities
 
         public IReadOnlyList<TriggerEventDefinitionData> Definitions => _definitions;
 
-        internal IReadOnlyList<TriggerPayloadFieldData> GetReadablePayloadFields(string eventId, TriggerEventDefinitionData definition)
+        internal IReadOnlyList<TriggerPayloadFieldData> GetReadablePayloadFields(TriggerDefinitionData trigger, TriggerEventDefinitionData definition)
         {
             if (definition == null) return Array.Empty<TriggerPayloadFieldData>();
             IReadOnlyList<TriggerPayloadFieldData> declared = definition.PayloadFields ?? new List<TriggerPayloadFieldData>();
@@ -54,7 +54,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (_payloadOptions != null)
                 foreach (var provider in _payloadOptions.Value)
                 {
-                    var configured = provider.GetConfiguredEventFields(eventId, definition);
+                    var configured = provider.GetConfiguredEventFields(trigger, definition);
                     if (configured == null || configured.Count == 0) continue;
                     fields ??= new List<TriggerPayloadFieldData>(declared);
                     foreach (var field in configured)
@@ -63,22 +63,42 @@ namespace AbilityKit.Ability.Editor.Utilities
             return fields ?? declared;
         }
 
-        internal IEnumerable<IReadOnlyList<TriggerAuthoringPayloadFieldId>> GetFieldIdContracts(string eventId, TriggerEventDefinitionData definition)
+        internal IEnumerable<IReadOnlyList<TriggerAuthoringPayloadFieldId>> GetFieldIdContracts(TriggerDefinitionData trigger, TriggerEventDefinitionData definition)
         {
             if (definition == null || _payloadOptions == null) yield break;
             foreach (var provider in _payloadOptions.Value)
             {
-                var fields = provider.GetEventFieldIds(eventId, definition);
+                var fields = provider.GetEventFieldIds(trigger, definition);
                 if (fields != null) yield return fields;
             }
         }
 
-        internal bool TryResolveForAuthoring(string eventId, out TriggerEventDefinitionData definition)
+        internal bool TryResolveForRule(TriggerDefinitionData trigger, out TriggerEventDefinitionData definition)
         {
-            if (!TryResolve(eventId, out definition)) return false;
-            var fields = GetReadablePayloadFields(eventId, definition);
-            if (fields.Count == (definition.PayloadFields?.Count ?? 0)) return true;
-            definition = new TriggerEventDefinitionData
+            definition = null;
+            if (trigger == null || trigger.EntryMode != TriggerEntryMode.Event || !TryResolve(trigger.Event, out definition)) return false;
+            if (_payloadOptions != null)
+                foreach (var provider in _payloadOptions.Value)
+                {
+                    var resolved = provider.ResolveEventPayload(trigger, definition);
+                    if (resolved == null) continue;
+                    definition = resolved;
+                    break;
+                }
+            return true;
+        }
+
+        internal bool TryResolveForAuthoring(TriggerDefinitionData trigger, out TriggerEventDefinitionData definition)
+        {
+            if (!TryResolveForRule(trigger, out definition)) return false;
+            var fields = GetReadablePayloadFields(trigger, definition);
+            if (fields.Count != (definition.PayloadFields?.Count ?? 0))
+                definition = WithPayload(definition, definition.PayloadType, fields);
+            return true;
+        }
+
+        internal static TriggerEventDefinitionData WithPayload(TriggerEventDefinitionData definition, string payloadType,
+            IReadOnlyList<TriggerPayloadFieldData> fields) => new TriggerEventDefinitionData
             {
                 Id = definition.Id,
                 MatchMode = definition.MatchMode,
@@ -87,11 +107,9 @@ namespace AbilityKit.Ability.Editor.Utilities
                 Description = definition.Description,
                 AllowExternal = definition.AllowExternal,
                 Deterministic = definition.Deterministic,
-                PayloadType = definition.PayloadType,
+                PayloadType = payloadType,
                 PayloadFields = fields.ToList()
             };
-            return true;
-        }
 
         public bool TryResolve(string eventId, out TriggerEventDefinitionData definition)
         {

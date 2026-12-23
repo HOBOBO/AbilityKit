@@ -39,6 +39,16 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 .ToArray();
         }
 
+        /// <summary>
+        /// 按完整契约检查内置工厂，避免缺失特性或接口的类别在符号解析时被静默跳过。
+        /// </summary>
+        public static string[] GetMissingKinds(IReadOnlyList<MobaTargetQueryFactoryMapping> mappings)
+        {
+            return Definitions.Select(definition => definition.Kind)
+                .Except(mappings.Select(mapping => mapping.Definition.Kind), System.StringComparer.Ordinal)
+                .ToArray();
+        }
+
         public static bool TryCreateMapping(
             INamedTypeSymbol type,
             MobaResolvedTargetQueryFactoryDefinition definition,
@@ -74,7 +84,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             INamedTypeSymbol interfaceType,
             out string error)
         {
-            if (type.IsAbstract || type.IsGenericType)
+            if (!GeneratedCodeSymbolRules.IsConcreteNonGeneric(type))
             {
                 error = "the type must be concrete and non-generic";
                 return false;
@@ -86,42 +96,19 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return false;
             }
 
-            if (!IsAccessibleFromGeneratedCode(type))
+            if (!GeneratedCodeSymbolRules.CanReferenceType(type))
             {
                 error = "the type must be accessible from generated code";
                 return false;
             }
 
-            if (!type.InstanceConstructors.Any(IsAccessibleParameterlessConstructor))
+            if (!GeneratedCodeSymbolRules.HasAssemblyAccessibleParameterlessConstructor(type))
             {
                 error = "the type must have a parameterless constructor accessible from generated code";
                 return false;
             }
 
             error = null!;
-            return true;
-        }
-
-        private static bool IsAccessibleParameterlessConstructor(IMethodSymbol constructor)
-        {
-            return constructor.Parameters.Length == 0 &&
-                   (constructor.DeclaredAccessibility == Accessibility.Public ||
-                    constructor.DeclaredAccessibility == Accessibility.Internal ||
-                    constructor.DeclaredAccessibility == Accessibility.ProtectedOrInternal);
-        }
-
-        private static bool IsAccessibleFromGeneratedCode(INamedTypeSymbol type)
-        {
-            for (var current = type; current != null; current = current.ContainingType)
-            {
-                if (current.DeclaredAccessibility != Accessibility.Public &&
-                    current.DeclaredAccessibility != Accessibility.Internal &&
-                    current.DeclaredAccessibility != Accessibility.ProtectedOrInternal)
-                {
-                    return false;
-                }
-            }
-
             return true;
         }
     }

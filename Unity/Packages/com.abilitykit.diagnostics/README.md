@@ -58,7 +58,7 @@ using (ProfilerHub.Current.Sample("battle.tick"))
 
 保留 `EditorProfiler` 但采集等级为 `Off`（或 `Enabled` 为 false）时，热路径 `Begin`、`Record` 和事件调用通过不可变门禁直接返回，不获取聚合锁，使运行时开关保持低开销；完全不安装诊断的部署仍可使用 `NullProfiler`。
 
-详细跨度和时长聚合在同一会话边界提交，再由有界线程本地跨度缓冲汇总至时间轴，在请求快照或停止会话时合并。合并保留每个缓冲内的完成顺序；跨线程顺序仅为诊断证据，不构成同步契约。
+详细跨度和时长聚合在同一会话边界提交，再由有界线程本地跨度缓冲汇总至时间轴，在请求快照或停止会话时合并。每线程最多暂存 256 条跨度；长会话可在帧间调用 `EditorProfiler.FlushPending()`，在聚合锁内合并已完成的跨度和指标，不复制快照、不结束活动作用域。合并不恢复已丢数据，也不扩大总容量，仍需检查 `SpansDropped` 和 `MetricOperationsDropped`。合并保留每个缓冲内的完成顺序；跨线程顺序仅为诊断证据，不构成同步契约。
 
 计数器及量值写入有界线程本地操作缓冲，在读取、快照、会话保存和停止前合并。缓冲满时新操作替换最旧操作；丢失量通过 `ProfilerSnapshot.MetricOperationsDropped` 及 JSON/CSV 导出公开。
 

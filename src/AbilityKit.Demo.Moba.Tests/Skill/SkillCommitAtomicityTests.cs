@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Components;
+using AbilityKit.Demo.Moba.Console;
+using AbilityKit.Demo.Moba.Console.Battle.Config;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Services.EntityManager;
@@ -22,6 +25,7 @@ namespace AbilityKit.Demo.Moba.Tests.Skill;
 
 public sealed class SkillCommitAtomicityTests
 {
+    private const int ReleaseTriggerId = 900101011;
     private const int CommitTriggerId = 900101012;
     private const int CasterActorId = 17;
     private const int SkillId = 1001;
@@ -323,6 +327,64 @@ public sealed class SkillCommitAtomicityTests
         Assert.Equal(AbilityKit.Deterministic.Fixed64.FromInt32(75), resource.Current);
         Assert.Equal(321, skill.CooldownDurationMs);
         Assert.Equal(654L, skill.CooldownEndTimeMs);
+    }
+
+    [Theory]
+    [InlineData(75, 0, true)]
+    [InlineData(20, 0, true)]
+    [InlineData(19, 0, false)]
+    [InlineData(75, 1, false)]
+    public void Published_default_rules_preserve_release_and_commit_behavior(int mana, int cooldownRemaining, bool expected)
+    {
+        using var battle = new ConsoleBattleBootstrapper(BattleStartConfig.CreateDefault());
+        battle.Initialize();
+        battle.Start();
+        for (var index = 0; index < 8 && battle.Context.EcsWorld == null; index++) battle.Tick();
+        battle.SetupBattle();
+        for (var index = 0; index < 10; index++) battle.Tick();
+        var services = battle.RuntimeServices!;
+        Assert.NotNull(services);
+        var caster = services.Resolve<MobaActorRegistry>().Entries.First(entry => entry.Value != null &&
+            entry.Value.hasResourceContainer && entry.Value.resourceContainer.Value.Map.ContainsKey(ResourceType.Mana) &&
+            entry.Value.hasSkillLoadout && entry.Value.skillLoadout.ActiveSkills.Any(skill => skill != null && skill.SkillId > 0));
+        var resource = caster.Value.resourceContainer.Value.Map[ResourceType.Mana];
+        var skills = caster.Value.skillLoadout.ActiveSkills;
+        var skillIndex = Array.FindIndex(skills, skill => skill != null && skill.SkillId > 0);
+        var skill = skills[skillIndex];
+        var time = services.Resolve<IFrameTime>();
+        var now = MobaSkillRuntimeAccess.GetCurrentTimeMs(time);
+        resource.Current = AbilityKit.Deterministic.Fixed64.FromInt32(mana);
+        skill.CooldownEndTimeMs = now + cooldownRemaining;
+        var eventBus = services.Resolve<IEventBus>();
+        var effects = services.Resolve<MobaEffectExecutionService>();
+        var executor = new MobaTriggerPlanExecutor(services, services.Resolve<TriggerPlanJsonDatabase>(), eventBus,
+            services.Resolve<FunctionRegistry>(), services.Resolve<ActionRegistry>(), services.Resolve<IPayloadAccessorRegistry>(), effects);
+        var request = new SkillCastRequest(skill.SkillId, skill.ResolveSlot(skillIndex), caster.Key, 0,
+            Vec3.Zero, Vec3.Forward, services, eventBus, casterUnit: null, targetUnit: null);
+        var cast = new SkillCastContext();
+        cast.Initialize(in request, skillLevel: 1);
+        cast.ResolvedConfiguration = new ResolvedSkillCastConfiguration(skill.SkillId, 1, ResourceType.Mana, 20, 1000, true);
+        var context = new SkillPipelineContext();
+        context.Initialize(new object(), in request, cast);
+        var source = services.Resolve<MobaExecutionContextRegistry>().Create(new MobaExecutionContextCreateRequest(
+            MobaExecutionKind.SkillCast, skill.SkillId, caster.Key, 0, frame: time.Frame.Value));
+        context.SetSourceContextId(source.ContextId);
+        Assert.True(context.TryGetCombatExecutionContext(out _));
+        var release = new SkillRulePlanPhase(new AbilityPipelinePhaseId("release"),
+            new SkillRulePlanPhaseDTO { TriggerIds = new[] { ReleaseTriggerId }, AbortOnFailure = true }, executor);
+        release.Execute(context);
+        Assert.Equal(!expected, context.IsAborted);
+        Assert.Equal(AbilityKit.Deterministic.Fixed64.FromInt32(mana), resource.Current);
+        Assert.Equal(now + cooldownRemaining, skill.CooldownEndTimeMs);
+        if (!expected) return;
+
+        var commit = new SkillRulePlanPhase(new AbilityPipelinePhaseId("commit"),
+            new SkillRulePlanPhaseDTO { TriggerIds = new[] { CommitTriggerId }, AbortOnFailure = true }, executor);
+        commit.Execute(context);
+        Assert.False(context.IsAborted, context.FailReason);
+        Assert.Equal(AbilityKit.Deterministic.Fixed64.FromInt32(mana - 20), resource.Current);
+        Assert.Equal(1000, skill.CooldownDurationMs);
+        Assert.Equal(now + 1000L, skill.CooldownEndTimeMs);
     }
 
     private static SkillPipelineContext CreatePipelineContext(

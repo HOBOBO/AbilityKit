@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Core.Mathematics;
@@ -86,8 +87,8 @@ namespace AbilityKit.Game.Test.UnitTest
             string worldId = "skill_config_test_world",
             string worldType = DefaultWorldType,
             string playerId = DefaultPlayerId,
-            int attributeTemplateId = 1001,
-            int heroId = 1,
+            int attributeTemplateId = 0,
+            int heroId = 0,
             int basicAttackSkillId = 0,
             int tickRate = 30,
             int inputDelayFrames = 0,
@@ -96,6 +97,9 @@ namespace AbilityKit.Game.Test.UnitTest
         {
             if (skillIds == null) throw new ArgumentNullException(nameof(skillIds));
 
+            var assets = new ResourcesTextAssetLoader();
+            var configs = MobaConfigLoader.LoadDefault(assets);
+            var resolved = ResolveFixtureHero(configs, heroId, skillIds, attributeTemplateId, basicAttackSkillId);
             var typedPlayerId = new PlayerId(playerId);
             var launchSpec = BuildLaunchSpec(
                 worldId: new WorldId(worldId),
@@ -106,13 +110,11 @@ namespace AbilityKit.Game.Test.UnitTest
                     new MobaPlayerLoadout(
                         typedPlayerId,
                         teamId: 1,
-                        heroId: heroId,
-                        attributeTemplateId: attributeTemplateId,
+                        heroId: resolved.HeroId,
+                        attributeTemplateId: resolved.AttributeTemplate.Id,
                         level: 1,
-                        basicAttackSkillId: basicAttackSkillId > 0
-                            ? basicAttackSkillId
-                            : ResolveBasicAttackSkillId(heroId, attributeTemplateId),
-                        skillIds: skillIds,
+                        basicAttackSkillId: resolved.BasicAttackSkillId,
+                        skillIds: resolved.ActiveSkillIds,
                         spawnIndex: 0,
                         unitSubType: (int)UnitSubType.Hero,
                         mainType: (int)EntityMainType.Unit,
@@ -123,7 +125,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 },
                 tickRate: tickRate,
                 inputDelayFrames: inputDelayFrames);
-            var world = CreateHeadlessMobaWorld(new WorldId(worldId), worldType, in launchSpec, out var worlds, validationMode);
+            var world = CreateHeadlessMobaWorld(new WorldId(worldId), worldType, in launchSpec, assets, configs, out var worlds, validationMode);
 
             return new MobaSkillConfigTestHarness(worlds, world, typedPlayerId, fixedDelta, tickRate, launchSpec.ToGameStartSpec());
         }
@@ -159,7 +161,9 @@ namespace AbilityKit.Game.Test.UnitTest
                 ? playerId
                 : ResolvePrimaryPlayerId(expectation, scenarioActors);
             var typedPlayerId = new PlayerId(resolvedPlayerId);
-            var players = BuildPlayerLoadouts(expectation, scenarioActors, typedPlayerId, inputDelayFrames);
+            var assets = new ResourcesTextAssetLoader();
+            var configs = MobaConfigLoader.LoadDefault(assets);
+            var players = BuildPlayerLoadouts(configs, expectation, scenarioActors, typedPlayerId);
             var launchSpec = BuildLaunchSpec(
                 worldId: new WorldId(resolvedWorldId),
                 worldType: worldType,
@@ -167,7 +171,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 players: players,
                 tickRate: resolvedTickRate,
                 inputDelayFrames: inputDelayFrames);
-            var world = CreateHeadlessMobaWorld(new WorldId(resolvedWorldId), worldType, in launchSpec, out var worlds);
+            var world = CreateHeadlessMobaWorld(new WorldId(resolvedWorldId), worldType, in launchSpec, assets, configs, out var worlds);
 
             return new MobaSkillConfigTestHarness(worlds, world, typedPlayerId, fixedDelta, resolvedTickRate, launchSpec.ToGameStartSpec(), scenario, scenarioActors);
         }
@@ -972,6 +976,8 @@ namespace AbilityKit.Game.Test.UnitTest
             WorldId worldId,
             string worldType,
             in MobaBattleLaunchSpec launchSpec,
+            ResourcesTextAssetLoader assets,
+            MobaConfigDatabase configs,
             out WorldManager worlds,
             MobaRuntimeValidationMode validationMode = MobaRuntimeValidationMode.ManualOnly)
         {
@@ -994,7 +1000,8 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 Mode = validationMode,
             });
-            builder.RegisterInstance<AbilityKit.Ability.Config.ITextAssetLoader>((AbilityKit.Ability.Config.ITextAssetLoader)Activator.CreateInstance(typeof(ResourcesTextAssetLoader), new object[] { null }));
+            builder.RegisterInstance<AbilityKit.Ability.Config.ITextAssetLoader>(assets);
+            builder.RegisterInstance(configs);
             builder.TryRegister<IFrameTime>(WorldLifetime.Singleton, _ => new FrameTime());
             builder.TryRegister<ICollisionService>(WorldLifetime.Singleton, _ => new CollisionService(new CollisionWorldOptions { BroadphaseType = BroadphaseType.Grid, GridCellSize = 4f }));
 
@@ -1364,7 +1371,7 @@ namespace AbilityKit.Game.Test.UnitTest
             return DefaultPlayerId;
         }
 
-        private static MobaPlayerLoadout[] BuildPlayerLoadouts(MobaAcceptanceExpectation expectation, MobaAcceptanceActorExpectation[] scenarioActors, PlayerId fallbackPlayerId, int inputDelayFrames)
+        private static MobaPlayerLoadout[] BuildPlayerLoadouts(MobaConfigDatabase configs, MobaAcceptanceExpectation expectation, MobaAcceptanceActorExpectation[] scenarioActors, PlayerId fallbackPlayerId)
         {
             var players = new List<MobaPlayerLoadout>();
             if (scenarioActors != null)
@@ -1375,25 +1382,18 @@ namespace AbilityKit.Game.Test.UnitTest
                     if (actor == null || string.IsNullOrEmpty(actor.playerId)) continue;
 
                     var skillIds = ResolveActorSkillIds(expectation, actor);
-                    var heroId = actor.heroId > 0 ? actor.heroId : 1;
-                    var attributeTemplateId = actor.attributeTemplateId > 0 ? actor.attributeTemplateId : 1001;
-                    if (skillIds.Length == 0)
-                    {
-                        skillIds = ResolveDefaultSkillIds(heroId, attributeTemplateId);
-                    }
+                    var resolved = ResolveFixtureHero(configs, actor.heroId, skillIds, actor.attributeTemplateId, actor.basicAttackSkillId);
 
                     var spawnPosition = actor.spawnPosition;
                     var hasSpawnPosition = actor.hasSpawnPosition || spawnPosition != null ? 1 : 0;
                     players.Add(new MobaPlayerLoadout(
                         new PlayerId(actor.playerId),
                         teamId: actor.teamId > 0 ? actor.teamId : 1,
-                        heroId: heroId,
-                        attributeTemplateId: attributeTemplateId,
+                        heroId: resolved.HeroId,
+                        attributeTemplateId: resolved.AttributeTemplate.Id,
                         level: actor.level > 0 ? actor.level : 1,
-                        basicAttackSkillId: actor.basicAttackSkillId > 0
-                            ? actor.basicAttackSkillId
-                            : ResolveBasicAttackSkillId(heroId, attributeTemplateId),
-                        skillIds: skillIds,
+                        basicAttackSkillId: resolved.BasicAttackSkillId,
+                        skillIds: resolved.ActiveSkillIds,
                         spawnIndex: actor.spawnIndex,
                         unitSubType: actor.unitSubType != 0 ? actor.unitSubType : (int)UnitSubType.Hero,
                         mainType: actor.mainType != 0 ? actor.mainType : (int)EntityMainType.Unit,
@@ -1409,19 +1409,18 @@ namespace AbilityKit.Game.Test.UnitTest
                 var configuredSkillId = expectation != null && expectation.config != null
                     ? expectation.config.skillId
                     : 0;
-                var heroId = configuredSkillId > 0 ? configuredSkillId / 10000 : 1;
-                var attributeTemplateId = heroId > 1 ? heroId : 1001;
                 var skillIds = configuredSkillId > 0
                     ? new[] { configuredSkillId }
                     : Array.Empty<int>();
+                var resolved = ResolveFixtureHero(configs, 0, skillIds, 0, 0);
                 players.Add(new MobaPlayerLoadout(
                     fallbackPlayerId,
                     teamId: 1,
-                    heroId: heroId,
-                    attributeTemplateId: attributeTemplateId,
+                    heroId: resolved.HeroId,
+                    attributeTemplateId: resolved.AttributeTemplate.Id,
                     level: 1,
-                    basicAttackSkillId: ResolveBasicAttackSkillId(heroId, attributeTemplateId),
-                    skillIds: skillIds,
+                    basicAttackSkillId: resolved.BasicAttackSkillId,
+                    skillIds: resolved.ActiveSkillIds,
                     spawnIndex: 0,
                     unitSubType: (int)UnitSubType.Hero,
                     mainType: (int)EntityMainType.Unit,
@@ -1434,25 +1433,37 @@ namespace AbilityKit.Game.Test.UnitTest
             return players.ToArray();
         }
 
-        private static int ResolveBasicAttackSkillId(int heroId, int attributeTemplateId)
+        /// <summary>
+        /// 显式角色使用正式装配契约；省略角色时仅接受能够唯一匹配正式技能槽的测试请求。
+        /// 属性与普攻参数是可选的配置核对项，不是运行时覆盖入口。
+        /// </summary>
+        internal static MobaResolvedHeroLoadout ResolveFixtureHero(MobaConfigDatabase configs, int heroId,
+            IReadOnlyList<int> skillIds, int attributeTemplateId, int basicAttackSkillId)
         {
-            if (heroId == 1001 || attributeTemplateId == 1001) return 10010001;
-            if (heroId == 1002 || attributeTemplateId == 1002) return 10020001;
-            if (heroId == 1003 || attributeTemplateId == 1003) return 10030001;
-            if (heroId == 1004 || attributeTemplateId == 1004) return 10040011;
-            if (heroId == 1005 || attributeTemplateId == 1005) return 10050001;
-            if (heroId == 1006 || attributeTemplateId == 1006) return 10060001;
-            return 1;
-        }
-
-        private static int[] ResolveDefaultSkillIds(int heroId, int attributeTemplateId)
-        {
-            if (heroId == 1002 || attributeTemplateId == 1002)
+            if (heroId <= 0)
             {
-                return new[] { 10020101, 10020201, 10020301 };
+                if (skillIds == null || skillIds.Count == 0)
+                    throw new InvalidOperationException("Acceptance fixture requires a hero or configured skill slots.");
+                var candidates = new List<int>();
+                foreach (var character in configs.GetAllCharacters())
+                {
+                    if (!MobaResolvedHeroLoadoutResolver.TryResolve(configs, character.Id, out var candidate, out _)) continue;
+                    var slots = new HashSet<int>(candidate.ActiveSkillIds) { candidate.BasicAttackSkillId };
+                    for (var index = 1; index < candidate.Character.AdditionalSkillSlots.Count; index += 2)
+                        slots.Add(candidate.Character.AdditionalSkillSlots[index]);
+                    if (skillIds.All(slots.Contains)) candidates.Add(character.Id);
+                }
+                if (candidates.Count != 1)
+                    throw new InvalidOperationException($"Acceptance fixture skills [{string.Join(", ", skillIds)}] match {candidates.Count} heroes [{string.Join(", ", candidates)}]; specify heroId explicitly.");
+                heroId = candidates[0];
             }
-
-            return Array.Empty<int>();
+            if (!MobaResolvedHeroLoadoutResolver.TryResolve(configs, heroId, out var resolved, out var error))
+                throw new InvalidOperationException($"Acceptance fixture hero {heroId}: {error}");
+            if (attributeTemplateId > 0 && attributeTemplateId != resolved.AttributeTemplate.Id)
+                throw new InvalidOperationException($"Acceptance fixture hero {heroId}: attribute template {attributeTemplateId} does not match configured {resolved.AttributeTemplate.Id}.");
+            if (basicAttackSkillId > 0 && basicAttackSkillId != resolved.BasicAttackSkillId)
+                throw new InvalidOperationException($"Acceptance fixture hero {heroId}: basic attack {basicAttackSkillId} does not match configured {resolved.BasicAttackSkillId}.");
+            return resolved;
         }
 
         private static Vec3 ToVec3(MobaAcceptanceVector3Expectation value)

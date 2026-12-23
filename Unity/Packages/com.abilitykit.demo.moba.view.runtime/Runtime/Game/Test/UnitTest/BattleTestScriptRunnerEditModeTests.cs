@@ -219,6 +219,33 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
+        public void AcceptanceFixture_InfersHeroFromConfiguredSlotsAndUsesPublishedLoadout()
+        {
+            const int skillId = 30070201;
+            using var harness = MobaSkillConfigTestHarness.CreateForSinglePlayer(new[] { skillId }, worldId: "fixture_published_loadout");
+            var hero = harness.Config.GetCharacter(3007);
+            Assert.That(hero, Is.Not.Null);
+            var template = harness.Config.GetAttributeTemplate(hero.AttributeTemplateId);
+            harness.EnterGameAndWarmup();
+            var actor = harness.AssertActorEntity(harness.AssertPlayerActorBound());
+            Assert.That(actor.skillLoadout.HeroId, Is.EqualTo(hero.Id));
+            harness.AssertSlotSkill(1, skillId);
+            harness.AssertSlotSkill(template.ActiveSkills.Count + 1, template.BasicAttackSkillId);
+        }
+
+        [Test]
+        public void AcceptanceFixture_RejectsUnknownSkillAndMismatchedExplicitLoadout()
+        {
+            var configs = MobaConfigLoader.LoadDefault();
+            Assert.That(Assert.Throws<InvalidOperationException>(() => MobaSkillConfigTestHarness.ResolveFixtureHero(configs, 0, new[] { int.MaxValue }, 0, 0)).Message,
+                Does.Contain("match 0 heroes"));
+            Assert.That(Assert.Throws<InvalidOperationException>(() => MobaSkillConfigTestHarness.ResolveFixtureHero(configs, 1001, Array.Empty<int>(), 1002, 0)).Message,
+                Does.Contain("attribute template"));
+            Assert.That(Assert.Throws<InvalidOperationException>(() => MobaSkillConfigTestHarness.ResolveFixtureHero(configs, 1001, Array.Empty<int>(), 0, 10020001)).Message,
+                Does.Contain("basic attack"));
+        }
+
+        [Test]
         public void MoziPassive_UsesGenericCounterTriggerPlanAndFourthHitMeleeAttack()
         {
             const int passiveCounterTriggerId = 10040001;
@@ -235,7 +262,6 @@ namespace AbilityKit.Game.Test.UnitTest
                 (int)TriggeringConstants.PullId.Value,
                 (int)TriggeringConstants.AddBuffId.Value,
                 (int)TriggeringConstants.DebugLogId.Value);
-            AssertPackageResourceExists("ability/triggers/passives/trigger_10040000.json");
         }
 
         [Test]
@@ -267,10 +293,23 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsFalse(Directory.Exists(Path.Combine("Assets", "Resources")), "MOBA resources must not be duplicated under Assets/Resources.");
             AssertPackageResourceExists("moba/characters.json");
             AssertPackageResourceExists("moba/battle_start.json");
-            AssertPackageResourceExists("ability/triggers/passives/trigger_10030000.json");
-            AssertPackageResourceExists("ability/triggers/passives/trigger_10040000.json");
-            AssertPackageResourceExists("ability/triggers/skills/trigger_10030101.json");
-            AssertPackageResourceExists("ability/triggers/skills/trigger_10040101.json");
+            AssertPublishedTriggerResources();
+        }
+
+        [Test]
+        public void MobaTriggerPublication_ContainsNoHistoricalFragments()
+        {
+            AssertPublishedTriggerResources();
+            Assert.IsFalse(Directory.Exists(Path.Combine("Assets", "Resources", "ability", "triggers")));
+        }
+
+        private static void AssertPublishedTriggerResources()
+        {
+            AssertPackageResourceExists("luban/moba_bytes/skills.bytes");
+            AssertPackageResourceExists("moba/skill_flows.json");
+            AssertPackageResourceExists("ability/ability_trigger_plans.json");
+            Assert.IsFalse(Directory.Exists(Path.Combine("Packages", "com.abilitykit.demo.moba.view.runtime", "Resources", "ability", "triggers")),
+                "Historical trigger fragments must not be published as runtime resources.");
         }
 
         [Test]

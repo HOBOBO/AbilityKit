@@ -43,10 +43,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     continue;
                 }
 
-                var attribute = type.GetAttributes().FirstOrDefault(candidate =>
-                    SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attributeType));
-                if (attribute == null ||
-                    !MobaPlanActionContract.IsValidForGeneration(type, moduleBaseType))
+                if (MobaPlanActionContract.ValidateModule(context.Compilation, type, attributeType, moduleBaseType,
+                        out var attribute) != null || attribute == null)
                 {
                     continue;
                 }

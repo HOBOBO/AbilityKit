@@ -72,23 +72,25 @@ namespace AbilityKit.Game.Test.UnitTest
                 Assert.That(StateSyncNetworkBattleInput.Rejection(status), Is.TypeOf<InvalidOperationException>());
         }
 
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void StateSyncPresentation_OnlyReplacesLocalBuffDomain(bool predicts, bool expired)
+        [TestCase(false, false, true)]
+        [TestCase(true, false, true)]
+        [TestCase(true, true, true)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, false)]
+        public void StateSyncPresentation_OnlyReplacesLocalBuffDomain(bool predicts, bool expired, bool covered)
         {
             var authority = new[] { Cue("local", 7, 3), Cue("remote", 8, 3), Cue("other-domain", 7, 1),
                 new MobaPresentationCueSnapshotEntry { SnapshotKind = 2 } };
             var predicted = !predicts ? null : expired ? Array.Empty<MobaPresentationCueSnapshotEntry>() :
                 new[] { Cue("local", 7, 3), Cue("predicted-only", 7, 3), Cue("remote-predicted", 8, 3), Cue("unsupported", 7, 1) };
-            var actual = StateSyncPredictionPresentation.Merge(authority, predicted, 7);
+            var actual = StateSyncPredictionPresentation.Merge(authority, predicted, 7, covered);
             var keys = actual.Where(item => !string.IsNullOrEmpty(item.InstanceKey)).Select(item => item.InstanceKey).ToArray();
             Assert.That(keys, Does.Contain("remote"));
             Assert.That(keys, Does.Contain("other-domain"));
             Assert.That(keys, Does.Not.Contain("remote-predicted"));
             Assert.That(keys, Does.Not.Contain("unsupported"));
-            Assert.That(keys.Count(key => key == "local"), Is.EqualTo(predicts && expired ? 0 : 1));
-            Assert.That(keys.Contains("predicted-only"), Is.EqualTo(predicts && !expired));
+            Assert.That(keys.Count(key => key == "local"), Is.EqualTo(predicts && covered && expired ? 0 : 1));
+            Assert.That(keys.Contains("predicted-only"), Is.EqualTo(predicts && covered && !expired));
             Assert.That(actual.Last().SnapshotKind, Is.EqualTo(2));
 
             MobaPresentationCueSnapshotEntry Cue(string key, int actor, int domain) =>
@@ -212,6 +214,822 @@ namespace AbilityKit.Game.Test.UnitTest
         private sealed class TimingClock : ISessionTickClock
         {
             public double NowSeconds { get; set; }
+        }
+
+        /// <summary>
+        /// 恢复运行时与正式路由、View Adapter、HUD 消费者组合：
+        /// 重连只在权威提交后发布，旧路由退役且重复刷新不会重复安装消费者。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CommittedPresentation_ReconnectRebindsViewAndHudAfterAuthorityCommits(bool replaceSink)
+        {
+            using var fixture = new Fixture();
+            fixture.Context.Plan = BattleStartPlanBuilder.ForWorld("reconnect-view", "battle", "client", "p1", 30, 0)
+                .WithSync(BattleSyncMode.SnapshotAuthority, BattleViewEventSourceMode.SnapshotOnly).Build();
+            fixture.BeginGeneration();
+            using var firstRoute = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var oldSnapshots = firstRoute.Snapshots;
+            var firstSink = new DebugBattleViewEventSink(8);
+            var nextSink = replaceSink ? new DebugBattleViewEventSink(8) : firstSink;
+            var view = (IViewFeatureRuntime)new ConfirmedBattleViewFeature(fixture.Context);
+            view.EventSink = firstSink;
+            var adapters = new ViewEventAdapterLifecycle();
+            using var hud = new BattleHudSnapshotController();
+            var cues = 0;
+            var shields = 0;
+            var handlers = new BattleHudSnapshotHandlers(null, null, null,
+                _ => shields++, _ => cues++, null, null, null);
+            var cuePayload = MobaPresentationCueSnapshotCodec.Serialize(new[]
+            {
+                new MobaPresentationCueSnapshotEntry
+                {
+                    SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd
+                }
+            });
+            var stream = Guid.NewGuid();
+            GatewayStateSyncSnapshot Snapshot(long id, long baseline, int frame) =>
+                new GatewayStateSyncSnapshot(1UL, frame, 0, baseline == 0, new[] { ActorSnapshot(7, frame) },
+                    eventEpoch: "reconnect-view", usesFixedBaseline: true, stateStreamGeneration: stream,
+                    snapshotId: id, baseSnapshotId: baseline, presentationCueBaseline: cuePayload,
+                    playerSkillBaseline: BuildPlayerBaseline(new[] { ActorSnapshot(7, frame) }),
+                    shieldStateBaseline: MobaShieldStateSnapshotCodec.Serialize(Array.Empty<MobaShieldStateSnapshotEntry>()));
+            try
+            {
+                adapters.Attach(view);
+                Assert.That(hud.Bind(fixture.Context, in handlers), Is.True);
+                fixture.Runtime.HandleSnapshot(Snapshot(1, 0, 10));
+                Assert.That(firstSink.Total, Is.EqualTo(1));
+                Assert.That(cues, Is.EqualTo(1));
+                Assert.That(shields, Is.EqualTo(1));
+                fixture.Runtime.HandleConnectionClosed();
+                firstRoute.Dispose();
+                adapters.Refresh(view);
+                Assert.That(view.SnapshotAdapter, Is.Null);
+                Assert.That(hud.Bind(fixture.Context, in handlers), Is.False);
+                fixture.Runtime.HandleConnectionEstablished();
+                using var replacement = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+                view.EventSink = nextSink;
+                adapters.Refresh(view);
+                var adapter = view.SnapshotAdapter;
+                adapters.Refresh(view);
+                Assert.That(view.SnapshotAdapter, Is.SameAs(adapter));
+                Assert.That(hud.Bind(fixture.Context, in handlers), Is.True);
+                Assert.That(hud.Bind(fixture.Context, in handlers), Is.True);
+
+                fixture.Runtime.HandleSnapshot(Snapshot(2, 1, 11));
+                Assert.That(fixture.Runtime.PendingStateImport, Is.True);
+                fixture.World.ImportSucceeds = false;
+                fixture.Runtime.HandleSnapshot(Snapshot(3, 0, 12));
+                Assert.That(cues, Is.EqualTo(1), "缺基线及导入失败不能发布到已重绑消费者。");
+                Assert.That(shields, Is.EqualTo(1));
+                fixture.World.ImportSucceeds = true;
+                fixture.Runtime.HandleSnapshot(Snapshot(4, 0, 13));
+                Assert.That(fixture.Runtime.PendingStateImport, Is.False);
+                Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(13));
+                Assert.That(cues, Is.EqualTo(2));
+                Assert.That(shields, Is.EqualTo(2));
+                Assert.That(nextSink.Total, Is.EqualTo(replaceSink ? 1 : 2));
+                oldSnapshots.Feed(new FramePacket(default, new FrameIndex(99), null,
+                    new WorldStateSnapshot(MobaOpCodes.Snapshot.PresentationCue, cuePayload)));
+                Assert.That(firstSink.Total, Is.EqualTo(replaceSink ? 1 : 2));
+                Assert.That(nextSink.Total, Is.EqualTo(replaceSink ? 1 : 2));
+                Assert.That(cues, Is.EqualTo(2));
+            }
+            finally { adapters.Detach(view); }
+        }
+
+        /// <summary>
+        /// 真实世界导入、正式路由和完整 HUD 连通：晚到、换绑、重连与解除绑定
+        /// 均从已提交玩家基线恢复按钮、冷却和状态，不依赖启动名单兜底。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CommittedPresentation_ActualHudFollowsLateBindingAndReconnect(bool startupRoster)
+        {
+            var launch = default(MobaBattleLaunchSpec);
+            if (startupRoster)
+            {
+                var config = LocalTypedWorldInstaller.LoadConfig();
+                Assert.That(MobaResolvedHeroLoadoutResolver.TryResolve(config, 1001, out var resolved, out var error), Is.True, error);
+                var player = new PlayerId("p1");
+                launch = new MobaBattleLaunchSpec("hud", "hud", "hud", MobaBattleWorldBlueprint.Type, "hud", player,
+                    mapId: 1, gameplayId: 1, ruleSetId: 0, configVersion: 0, protocolVersion: 0, randomSeed: 123,
+                    tickRate: 30, inputDelayFrames: 0, launchMode: MobaBattleLaunchMode.ViewFastEnter,
+                    syncMode: MobaBattleLaunchSyncMode.StateSync, authorityMode: MobaBattleLaunchAuthorityMode.LocalAuthority,
+                    players: new[] { new MobaPlayerLoadout(player, 1, 1001, 1001, 1,
+                        resolved.BasicAttackSkillId, resolved.ActiveSkillIds, 0) });
+            }
+            var plan = CreateLocalProofPlan(launchSpec: launch);
+            using var session = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(session, worlds);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var firstRoute = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            using var hud = new CommittedHudConsumer(fixture.Context);
+            var stream = Guid.NewGuid();
+            fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 1, 10, 0));
+            Assert.That(hud.Input.SkillSpecs, Is.Empty);
+            Assert.That(hud.Input.InputUi.SkillButtonCount, Is.Zero);
+
+            var late = HudSnapshot(stream, 2, 11, 7);
+            fixture.Runtime.HandleSnapshot(late);
+            Assert.That(fixture.Runtime.PendingStateImport, Is.False);
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(11));
+            Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(11));
+            AssertCommittedHud(hud, late, "8", true);
+
+            var switched = HudSnapshot(stream, 3, 12, 8, 3003, disabled: true, buff: false);
+            fixture.Runtime.HandleSnapshot(switched);
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(8));
+            AssertCommittedHud(hud, switched, "禁用", false);
+
+            fixture.Runtime.HandleConnectionClosed();
+            var retired = firstRoute.Snapshots;
+            firstRoute.Dispose();
+            hud.Tick();
+            fixture.Runtime.HandleConnectionEstablished();
+            using var nextRoute = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            hud.Tick();
+            var recovered = HudSnapshot(stream, 4, 13, 8, 3003);
+            fixture.Runtime.HandleSnapshot(recovered);
+            Assert.That(fixture.Runtime.PendingStateImport, Is.False);
+            AssertCommittedHud(hud, recovered, "8", true);
+            var views = hud.Input.InputUi.SkillViews.ToArray();
+            var revision = fixture.Context.RuntimePlayerLoadoutRevision;
+            fixture.Runtime.HandleSnapshot(recovered);
+            hud.Tick();
+            Assert.That(fixture.Context.RuntimePlayerLoadoutRevision, Is.EqualTo(revision));
+            Assert.That(hud.Input.InputUi.SkillViews, Is.EqualTo(views));
+            retired.Feed(new FramePacket(default, new FrameIndex(99), null,
+                new WorldStateSnapshot(MobaOpCodes.Snapshot.PresentationCue,
+                    MobaPresentationCueSnapshotCodec.Serialize(new[] { new MobaPresentationCueSnapshotEntry {
+                        SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd } }))));
+            AssertCommittedHud(hud, recovered, "8", true);
+
+            fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 5, 14, 0));
+            Assert.That(fixture.Context.LocalActorId, Is.Zero);
+            Assert.That(hud.Input.SkillSpecs, Is.Empty);
+            Assert.That(hud.Input.SkillLevels, Is.Empty);
+            Assert.That(hud.Input.InputUi.SkillButtonCount, Is.Zero);
+            Assert.That(hud.Input.InputUi.SkillBuffStatusBar.transform.Cast<Transform>()
+                .Any(item => item.gameObject.activeSelf), Is.False);
+        }
+
+        /// <summary>
+        /// 失败注入只替换世界恢复端口；完整 HUD 不得观察尚未提交的玩家与技能状态。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CommittedPresentation_ActualHudKeepsCommittedStateOnRecoveryFailure(bool failImport)
+        {
+            var plan = CreateLocalProofPlan();
+            using var fixture = new Fixture();
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            using var hud = new CommittedHudConsumer(fixture.Context);
+            var stream = Guid.NewGuid();
+            var first = HudSnapshot(stream, 1, 10, 7);
+            fixture.Runtime.HandleSnapshot(first);
+            AssertCommittedHud(hud, first, "8", true);
+            if (failImport)
+            {
+                fixture.Runtime.HandleConnectionClosed();
+                fixture.Runtime.HandleConnectionEstablished();
+            }
+            var next = HudSnapshot(stream, 2, 11, 8, 3003, disabled: true, buff: false);
+            fixture.World.ImportSucceeds = !failImport;
+            fixture.World.CommitSucceeds = failImport;
+            fixture.Runtime.HandleSnapshot(next);
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(7));
+            AssertCommittedHud(hud, first, "8", true);
+            Assert.That(hud.Refresh(), Is.False, "失败提交后的全量恢复门禁撤销旧截面的补发资格。");
+            using (var mounted = new CommittedHudConsumer(fixture.Context))
+                Assert.That(mounted.Input.SkillLevels, Is.Empty, "新 HUD 不能读到失败快照或门禁前缓存。");
+            fixture.World.ImportSucceeds = true;
+            fixture.World.CommitSucceeds = true;
+            fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 3, 12, 8, 3003, disabled: true, buff: false));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(8));
+            AssertCommittedHud(hud, next, "禁用", false);
+            Assert.That(hud.Refresh(), Is.True);
+        }
+
+        /// <summary>
+        /// 两名玩家可使用相同技能；主控选择和条目顺序都不能让远端禁用状态覆盖本地技能。
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void CommittedPresentation_ActualHudFiltersRemoteAndSwitchesControl(bool sameHero, bool reverse)
+        {
+            var plan = CreateLocalProofPlan();
+            using var session = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(session, worlds);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            using var hud = new CommittedHudConsumer(fixture.Context);
+            var stream = Guid.NewGuid();
+            var first = HudSnapshot(stream, 1, 10, 7);
+            var second = HudSnapshot(stream, 1, 10, 8, sameHero ? 1001 : 3003, disabled: true, buff: false);
+            var combined = CombineHudSnapshots(stream, 1, 10, first, second, reverse);
+            fixture.Runtime.HandleSnapshot(combined);
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(7));
+            Assert.That(Resolve<IFrameTime>(fixture.PlaybackWorld).Frame.Value, Is.EqualTo(10));
+            AssertCommittedHud(hud, first, "8", true);
+            var revision = fixture.Context.RuntimePlayerLoadoutRevision;
+
+            /*
+             * 只在本地受控夹具改变主控身份；实际 Actor 选择仍由下一次正式提交解析，
+             * 不把本测试解释为服务器允许切换认证玩家。
+             */
+            fixture.Context.LocalControlPlayerId = "p2";
+            fixture.Runtime.HandleSnapshot(CombineHudSnapshots(stream, 2, 11, first, second, !reverse));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(8));
+            Assert.That(fixture.Context.RuntimePlayerLoadoutRevision, Is.EqualTo(revision));
+            AssertCommittedHud(hud, second, "禁用", false);
+
+            fixture.Context.LocalControlPlayerId = "p1";
+            fixture.Runtime.HandleSnapshot(CombineHudSnapshots(stream, 3, 12, first, second, reverse));
+            Assert.That(fixture.Context.LocalActorId, Is.EqualTo(7));
+            AssertCommittedHud(hud, first, "8", true);
+
+            fixture.Context.LocalControlPlayerId = "unbound";
+            fixture.Runtime.HandleSnapshot(CombineHudSnapshots(stream, 4, 13, first, second, !reverse));
+            Assert.That(fixture.Context.LocalActorId, Is.Zero);
+            Assert.That(hud.Input.SkillSpecs, Is.Empty, "不能凭远端技能与旧模板相同推断本地角色。");
+            Assert.That(hud.Input.SkillLevels, Is.Empty);
+            Assert.That(hud.Input.InputUi.SkillButtonCount, Is.Zero);
+            Assert.That(hud.Input.InputUi.SkillBuffStatusBar.transform.Cast<Transform>()
+                .Any(item => item.gameObject.activeSelf), Is.False);
+        }
+
+        /// <summary>
+        /// 无预测的 StateSync 消费者重挂定向读取最近成功提交的截面，
+        /// 不依赖世界采集、下一次收包或全局重播。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CommittedPresentation_ActualHudRemountInitializesCommittedBaseline(bool commitWhileDetached)
+        {
+            var plan = CreateLocalProofPlan();
+            using var session = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            var clock = new TimingClock { NowSeconds = 100d };
+            using var fixture = new Fixture(session, worlds, timingClock: clock);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var stream = Guid.NewGuid();
+            var committed = HudSnapshot(stream, 1, 10, 7);
+            var oldHud = new CommittedHudConsumer(fixture.Context);
+            try
+            {
+                fixture.Runtime.HandleSnapshot(committed);
+                AssertCommittedHud(oldHud, committed, "8", true);
+            }
+            finally { oldHud.Dispose(); }
+            Assert.That(oldHud.Input, Is.Null);
+            if (commitWhileDetached)
+            {
+                committed = HudSnapshot(stream, 2, 11, 8, 3003, disabled: true, buff: false);
+                fixture.Runtime.HandleSnapshot(committed);
+            }
+            /* 绑定真实远端世界，排除仅因夹具没有暴露世界而导致刷新不可用的假阳性。 */
+            fixture.Context.BindRuntimeSession(session, null, fixture.PlaybackWorld);
+            using var mounted = new CommittedHudConsumer(fixture.Context);
+            var baseline = MobaStateSyncPlayerBaselineCodec.Decode(committed.PlayerSkillBaseline);
+            var expectedSkills = MobaSkillStateSnapshotCodec.Deserialize(baseline.Skills);
+            Assert.That(mounted.Input.SkillSpecs.Values.Select(spec => spec.SkillId),
+                Is.EquivalentTo(expectedSkills.Select(skill => skill.SkillId)));
+            AssertCommittedHud(mounted, committed, commitWhileDetached ? "禁用" : "8", !commitWhileDetached);
+            Assert.That(mounted.Refresh(), Is.True);
+            mounted.Tick();
+            fixture.Runtime.HandleSnapshot(committed);
+            AssertCommittedHud(mounted, committed, commitWhileDetached ? "禁用" : "8", !commitWhileDetached);
+            var next = HudSnapshot(stream, 3, 12, committed.Actors[0].ActorId,
+                committed.Actors[0].Code, disabled: commitWhileDetached, buff: !commitWhileDetached);
+            fixture.Runtime.HandleSnapshot(next);
+            AssertCommittedHud(mounted, next, commitWhileDetached ? "禁用" : "8", !commitWhileDetached);
+            Assert.That(oldHud.Input, Is.Null, "退出的消费者不能被新提交重新激活。");
+        }
+
+        [TestCase(2d, 6000, 3f)]
+        [TestCase(9d, 0, 0f)]
+        public void CommittedPresentation_DirectedInitializationAgesCopiedChannelsWithoutBroadcast(
+            double elapsed, int cooldown, float buffRemaining)
+        {
+            var plan = CreateLocalProofPlan();
+            var clock = new TimingClock { NowSeconds = 100d };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var snapshot = HudSnapshot(Guid.NewGuid(), 1, 10, 7);
+            var players = MobaStateSyncPlayerBaselineCodec.Decode(snapshot.PlayerSkillBaseline);
+            var skills = MobaSkillStateSnapshotCodec.Deserialize(players.Skills);
+            for (var i = 0; i < skills.Length; i++)
+            {
+                skills[i].MaxCharges = 3;
+                skills[i].CurrentCharges = 1;
+                skills[i].ChargeRecoveryRemainingMs = 4000;
+                skills[i].SharedCooldownRemainingMs = 3000;
+                skills[i].GlobalCooldownRemainingMs = 1000;
+            }
+            var shields = MobaShieldStateSnapshotCodec.Serialize(new[] {
+                new MobaShieldStateSnapshotEntry { ActorId = 7, CurrentShield = 42, Capacity = 50 } });
+            var indicators = MobaActorIndicatorSnapshotCodec.Serialize(new[] {
+                new MobaActorIndicatorSnapshotEntry { ActorId = 7, LayoutId = 1, IndicatorId = 1,
+                    Current = 75, Max = 100, HasMax = true, Availability = 1 } });
+            snapshot = new GatewayStateSyncSnapshot(1UL, 10, 0, true, snapshot.Actors,
+                eventEpoch: "epoch-1", usesFixedBaseline: true, stateStreamGeneration: snapshot.StateStreamGeneration,
+                snapshotId: 1, playerSkillBaseline: MobaStateSyncPlayerBaselineCodec.Encode(players.ProjectionOpCode,
+                    players.ProjectionSchemaVersion, players.Projection, players.Players, MobaSkillStateSnapshotCodec.Serialize(skills)),
+                presentationCueBaseline: snapshot.PresentationCueBaseline, shieldStateBaseline: shields,
+                actorIndicatorBaseline: indicators);
+            var broadcasts = 0;
+            route.Snapshots.SnapshotReceived += (_, _) => broadcasts++;
+            fixture.Runtime.HandleSnapshot(snapshot);
+            var committedBroadcasts = broadcasts;
+            Assert.That(committedBroadcasts, Is.GreaterThan(0));
+            /*
+             * 输入载荷和读取结果均可被调用方修改，但不能改变会话保存的截面。
+             */
+            Array.Clear(snapshot.PlayerSkillBaseline, 0, snapshot.PlayerSkillBaseline.Length);
+            Array.Clear(snapshot.PresentationCueBaseline, 0, snapshot.PresentationCueBaseline.Length);
+            Array.Clear(shields, 0, shields.Length);
+            Array.Clear(indicators, 0, indicators.Length);
+            clock.NowSeconds += elapsed;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var received = new List<int>();
+                Assert.That(fixture.Context.TryInitializeCommittedHud(() => true, (frame, channel) =>
+                {
+                    Assert.That(frame, Is.EqualTo(10));
+                    received.Add(channel.OpCode);
+                    switch (channel.OpCode)
+                    {
+                        case MobaOpCodes.Snapshot.SkillState:
+                            var entry = MobaSkillStateSnapshotCodec.Deserialize(channel.Payload)[0];
+                            Assert.That(entry.CooldownRemainingMs, Is.EqualTo(cooldown));
+                            Assert.That(entry.CooldownEndTimeMs - entry.ServerTimeMs, Is.EqualTo(cooldown));
+                            Assert.That(entry.Availability, Is.EqualTo(cooldown > 0 ?
+                                MobaSkillAvailabilityState.CoolingDown : MobaSkillAvailabilityState.Available));
+                            Assert.That(entry.ChargeRecoveryRemainingMs, Is.EqualTo(Math.Max(0, 4000 - elapsed * 1000)));
+                            Assert.That(entry.SharedCooldownRemainingMs, Is.EqualTo(Math.Max(0, 3000 - elapsed * 1000)));
+                            Assert.That(entry.GlobalCooldownRemainingMs, Is.EqualTo(0));
+                            Assert.That(entry.CurrentCharges, Is.EqualTo(1), "展示不能推算权威充能次数。");
+                            break;
+                        case MobaOpCodes.Snapshot.PresentationCue:
+                            var cues = MobaPresentationCueSnapshotCodec.Deserialize(channel.Payload);
+                            Assert.That(cues.Length, Is.EqualTo(buffRemaining > 0 ? 2 : 1));
+                            if (buffRemaining > 0)
+                            {
+                                Assert.That(cues[0].RemainingSeconds, Is.EqualTo(buffRemaining));
+                                Assert.That(cues[0].ElapsedSeconds, Is.EqualTo(3f));
+                            }
+                            Assert.That(cues.Last().SnapshotKind, Is.EqualTo(2));
+                            break;
+                        case MobaOpCodes.Snapshot.ShieldState:
+                            Assert.That(MobaShieldStateSnapshotCodec.Deserialize(channel.Payload)[0].CurrentShield, Is.EqualTo(42));
+                            break;
+                        case MobaOpCodes.Snapshot.ActorIndicatorState:
+                            Assert.That(MobaActorIndicatorSnapshotCodec.Deserialize(channel.Payload)[0].Current, Is.EqualTo(75));
+                            break;
+                    }
+                    Array.Clear(channel.Payload, 0, channel.Payload.Length);
+                }), Is.True);
+                Assert.That(received, Is.EqualTo(new[] { MobaOpCodes.Snapshot.SkillState,
+                    MobaOpCodes.Snapshot.PresentationCue, MobaOpCodes.Snapshot.ShieldState,
+                    MobaOpCodes.Snapshot.ActorIndicatorState }));
+            }
+            Assert.That(broadcasts, Is.EqualTo(committedBroadcasts), "定向读取不能重复广播给原消费者。");
+        }
+
+        [TestCase("consumer")]
+        [TestCase("route")]
+        [TestCase("generation")]
+        [TestCase("disconnect")]
+        [TestCase("control")]
+        [TestCase("version")]
+        [TestCase("port")]
+        [TestCase("commit")]
+        public void CommittedPresentation_DirectedInitializationStopsOnReentrantInvalidation(string change)
+        {
+            var plan = CreateLocalProofPlan();
+            using var fixture = new Fixture();
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var stream = Guid.NewGuid();
+            fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 1, 10, 7));
+            var consumerCurrent = true;
+            var received = new List<int>();
+            Assert.That(fixture.Context.TryInitializeCommittedHud(() => consumerCurrent, (_, channel) =>
+            {
+                received.Add(channel.OpCode);
+                switch (change)
+                {
+                    case "consumer": consumerCurrent = false; break;
+                    case "route": fixture.Context.BindSnapshotRouting(fixture.Context.FrameSnapshots,
+                        fixture.Context.SnapshotPipeline, fixture.Context.CmdHandler); break;
+                    case "generation": fixture.BeginGeneration(plan: plan); break;
+                    case "disconnect": fixture.Runtime.HandleConnectionClosed(); break;
+                    case "control": fixture.Context.LocalControlPlayerId = "p2"; break;
+                    case "version": fixture.Context.ObserveActorSpawnIdentity(7, 2); break;
+                    case "port": fixture.Context.ClearRuntimeSession(); break;
+                    case "commit": fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 2, 11, 7)); break;
+                }
+            }), Is.False);
+            Assert.That(received, Is.EqualTo(new[] { MobaOpCodes.Snapshot.SkillState }));
+        }
+
+        [Test]
+        public void CommittedPresentation_DirectedInitializationRejectsRecoveryIdentityAndPrediction()
+        {
+            var plan = CreateLocalProofPlan();
+            var clock = new TimingClock { NowSeconds = 100d };
+            var inputGeneration = Guid.NewGuid();
+            using var session = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(session, worlds, inputGeneration, timingClock: clock);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            bool Read() => fixture.Context.TryInitializeCommittedHud(() => true, (_, _) => { });
+            Assert.That(Read(), Is.False);
+            var stream = Guid.NewGuid();
+            fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 1, 10, 7));
+            Assert.That(Read(), Is.True);
+            fixture.Context.LocalControlPlayerId = "p2";
+            Assert.That(Read(), Is.False);
+            fixture.Context.LocalControlPlayerId = "p1";
+            fixture.Context.LocalActorId = 8;
+            Assert.That(Read(), Is.False);
+            fixture.Context.LocalActorId = 7;
+            clock.NowSeconds = 99d;
+            Assert.That(Read(), Is.False);
+            clock.NowSeconds = double.NaN;
+            Assert.That(Read(), Is.False);
+            clock.NowSeconds = 101d;
+            Assert.That(Read(), Is.True);
+            var scope = new LocalStateSyncCastScope(fixture.Runtime.LocalReplayGeneration,
+                1, stream, inputGeneration, 7, 7, 1);
+            fixture.Runtime.AttachLocalBattleCast(in scope, 1f / 30, () => null);
+            Assert.That(Read(), Is.False, "即使尚无候选，显式预测绑定也不能读权威 HUD 缓存。");
+            fixture.Runtime.HandleConnectionClosed();
+            Assert.That(Read(), Is.False);
+            fixture.Runtime.HandleConnectionEstablished();
+            Assert.That(Read(), Is.False);
+            fixture.BeginGeneration(plan: plan);
+            Assert.That(Read(), Is.False);
+        }
+
+        [TestCase(2d, "6", true)]
+        [TestCase(9d, null, false)]
+        public void CommittedPresentation_ActualHudRemountUsesElapsedTime(double elapsed, string cooldown, bool buff)
+        {
+            var plan = CreateLocalProofPlan();
+            var clock = new TimingClock { NowSeconds = 100d };
+            using var session = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(session, worlds, timingClock: clock);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            fixture.Runtime.HandleSnapshot(HudSnapshot(Guid.NewGuid(), 1, 10, 7));
+            clock.NowSeconds += elapsed;
+            using var hud = new CommittedHudConsumer(fixture.Context);
+            Assert.That(hud.Input.SkillLevels.Count, Is.GreaterThan(0));
+            foreach (var button in hud.Input.InputUi.SkillViews)
+            {
+                var text = (UnityEngine.UI.Text)button.GetType().GetField("_cooldownText",
+                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(button);
+                Assert.That(text.gameObject.activeSelf, Is.EqualTo(cooldown != null));
+                if (cooldown != null) Assert.That(text.text, Is.EqualTo(cooldown));
+            }
+            var bar = hud.Input.InputUi.SkillBuffStatusBar;
+            Assert.That(bar.transform.Cast<Transform>().Count(item => item.gameObject.activeSelf), Is.EqualTo(buff ? 1 : 0));
+            if (buff)
+                Assert.That(bar.transform.Find("Buff0/CountdownRing").GetComponent<UnityEngine.UI.Image>().fillAmount,
+                    Is.EqualTo(3f / 6f).Within(.001f));
+        }
+
+        [Test]
+        public void CommittedPresentation_DirectedInitializationDoesNotInventMissingChannelsOrReplayEvents()
+        {
+            var plan = CreateLocalProofPlan();
+            var clock = new TimingClock { NowSeconds = 100d };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var stream = Guid.NewGuid();
+            var snapshot = HudSnapshot(stream, 1, 10, 7);
+            var cues = MobaPresentationCueSnapshotCodec.Deserialize(snapshot.PresentationCueBaseline).ToList();
+            cues.Insert(0, new MobaPresentationCueSnapshotEntry { OwnerKind = "Tag", CueKind = "Tag",
+                TargetActorId = 7, InstanceKey = "tag:7:1", Stage = 20, SnapshotKind = 1,
+                Lifetime = 2, RemainingSeconds = 0f });
+            cues.Insert(0, new MobaPresentationCueSnapshotEntry { OwnerKind = "Effect", CueKind = "Effect",
+                TargetActorId = 7, InstanceKey = "event:7:1", Stage = 20, SnapshotKind = 1, Lifetime = 1 });
+            cues.Insert(0, new MobaPresentationCueSnapshotEntry { OwnerKind = "Buff", CueKind = "Buff",
+                TargetActorId = 7, InstanceKey = "delta:7:1", Stage = 20, SnapshotKind = 0, Lifetime = 2 });
+            snapshot = new GatewayStateSyncSnapshot(1UL, 10, 0, true, snapshot.Actors,
+                eventEpoch: "epoch-1", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: 1,
+                playerSkillBaseline: snapshot.PlayerSkillBaseline,
+                presentationCueBaseline: MobaPresentationCueSnapshotCodec.Serialize(cues.ToArray()));
+            fixture.Runtime.HandleSnapshot(snapshot);
+            clock.NowSeconds += 9d;
+            Assert.That(fixture.Context.TryInitializeCommittedHud(() => true, (_, channel) =>
+            {
+                if (channel.OpCode != MobaOpCodes.Snapshot.PresentationCue) return;
+                var active = MobaPresentationCueSnapshotCodec.Deserialize(channel.Payload);
+                Assert.That(active.Length, Is.EqualTo(2));
+                Assert.That(active[0].InstanceKey, Is.EqualTo("tag:7:1"), "无计时 Tag 不能按过期 Buff 删除。");
+            }), Is.True);
+            snapshot = new GatewayStateSyncSnapshot(1UL, 11, 0, true, snapshot.Actors,
+                eventEpoch: "epoch-1", usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: 2,
+                playerSkillBaseline: snapshot.PlayerSkillBaseline);
+            fixture.Runtime.HandleSnapshot(snapshot);
+            var channels = new List<int>();
+            Assert.That(fixture.Context.TryInitializeCommittedHud(() => true,
+                (_, channel) => channels.Add(channel.OpCode)), Is.True);
+            Assert.That(channels, Is.EqualTo(new[] { MobaOpCodes.Snapshot.SkillState }),
+                "缺失通道不合成空集，也不拼接上一提交的 Cue。");
+        }
+
+        [Test]
+        public void CommittedPresentation_ActualHudInitializationRestoresOverheadWithoutFloatingText()
+        {
+            var plan = CreateLocalProofPlan();
+            var clock = new TimingClock { NowSeconds = 100d };
+            using var fixture = new Fixture(timingClock: clock);
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var snapshot = HudSnapshot(Guid.NewGuid(), 1, 10, 7);
+            var cues = MobaPresentationCueSnapshotCodec.Deserialize(snapshot.PresentationCueBaseline).ToList();
+            cues.Insert(0, new MobaPresentationCueSnapshotEntry { OwnerKind = "Tag", CueKind = "Tag",
+                TargetActorId = 7, InstanceKey = "tag:7:1002", Stage = 20, SnapshotKind = 1, Lifetime = 2 });
+            snapshot = new GatewayStateSyncSnapshot(1UL, 10, 0, true, snapshot.Actors, eventEpoch: "epoch-1",
+                usesFixedBaseline: true, stateStreamGeneration: snapshot.StateStreamGeneration, snapshotId: 1,
+                playerSkillBaseline: snapshot.PlayerSkillBaseline,
+                presentationCueBaseline: MobaPresentationCueSnapshotCodec.Serialize(cues.ToArray()),
+                shieldStateBaseline: MobaShieldStateSnapshotCodec.Serialize(new[] {
+                    new MobaShieldStateSnapshotEntry { ActorId = 7, CurrentShield = 42, Capacity = 50 } }),
+                actorIndicatorBaseline: MobaActorIndicatorSnapshotCodec.Serialize(new[] {
+                    new MobaActorIndicatorSnapshotEntry { ActorId = 7, LayoutId = 2, IndicatorId = 1,
+                        Current = 75, Max = 100, HasMax = true, Availability = 1 } }));
+            fixture.Runtime.HandleSnapshot(snapshot);
+            var actorRoot = new GameObject("CommittedHudActorPosition");
+            BattleViewActorTransformRegistry.Set(7, actorRoot.transform);
+            try
+            {
+                using var hud = new CommittedHudConsumer(fixture.Context);
+                var overhead = hud.Root.GetComponentInChildren<BattleHudOverheadView>(true);
+                Assert.That(overhead, Is.Not.Null);
+                Assert.That(overhead.HealthFill.fillAmount, Is.EqualTo(.75f).Within(.001f));
+                Assert.That(overhead.ShieldFill.fillAmount, Is.EqualTo(.42f).Within(.001f));
+                Assert.That(overhead.ShieldFill.gameObject.activeSelf, Is.True);
+                Assert.That(hud.FloatingCount, Is.Zero, "初始化不能播放正常 Tag Started 的霸体飘字。");
+                Assert.That(hud.Refresh(), Is.True);
+                Assert.That(hud.FloatingCount, Is.Zero);
+                Assert.That(overhead.HealthFill.fillAmount, Is.EqualTo(.75f).Within(.001f));
+            }
+            finally
+            {
+                BattleViewActorTransformRegistry.Remove(7);
+                UnityEngine.Object.DestroyImmediate(actorRoot);
+            }
+        }
+
+        [Test]
+        public void CommittedPresentation_DirectedInitializationStopsAfterActualHudDisposal()
+        {
+            var plan = CreateLocalProofPlan();
+            using var fixture = new Fixture();
+            fixture.Context.Plan = plan;
+            fixture.BeginGeneration(plan: plan);
+            using var route = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            fixture.Runtime.HandleSnapshot(HudSnapshot(Guid.NewGuid(), 1, 10, 7));
+            using var hud = new CommittedHudConsumer(fixture.Context);
+            var received = 0;
+            Assert.That(fixture.Context.TryInitializeCommittedHud(() => hud.Input != null, (_, _) =>
+            {
+                received++;
+                hud.Dispose();
+            }), Is.False);
+            Assert.That(received, Is.EqualTo(1));
+        }
+
+        private static GatewayStateSyncSnapshot CombineHudSnapshots(Guid stream, long id, int frame,
+            GatewayStateSyncSnapshot first, GatewayStateSyncSnapshot second, bool reverse)
+        {
+            var a = MobaStateSyncPlayerBaselineCodec.Decode(first.PlayerSkillBaseline);
+            var b = MobaStateSyncPlayerBaselineCodec.Decode(second.PlayerSkillBaseline);
+            var remote = b.Players[0];
+            remote.PlayerId = "p2";
+            var players = new[] { a.Players[0], remote };
+            var skills = MobaSkillStateSnapshotCodec.Deserialize(a.Skills)
+                .Concat(MobaSkillStateSnapshotCodec.Deserialize(b.Skills)).ToArray();
+            var actors = first.Actors.Concat(second.Actors).ToArray();
+            var cues = MobaPresentationCueSnapshotCodec.Deserialize(first.PresentationCueBaseline)
+                .Concat(MobaPresentationCueSnapshotCodec.Deserialize(second.PresentationCueBaseline))
+                .Where(entry => entry.SnapshotKind != (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd)
+                .ToList();
+            if (reverse)
+            {
+                Array.Reverse(players);
+                Array.Reverse(skills);
+                Array.Reverse(actors);
+                cues.Reverse();
+            }
+            cues.Add(new MobaPresentationCueSnapshotEntry {
+                SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd });
+            return new GatewayStateSyncSnapshot(1UL, frame, 0d, true, actors, eventEpoch: "epoch-1",
+                usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: id,
+                playerSkillBaseline: MobaStateSyncPlayerBaselineCodec.Encode(a.ProjectionOpCode,
+                    a.ProjectionSchemaVersion, a.Projection, players, MobaSkillStateSnapshotCodec.Serialize(skills)),
+                presentationCueBaseline: MobaPresentationCueSnapshotCodec.Serialize(cues.ToArray()));
+        }
+
+        private static GatewayStateSyncSnapshot HudSnapshot(Guid stream, long id, int frame, int actorId,
+            int heroId = 1001, bool disabled = false, bool buff = true)
+        {
+            var actors = actorId <= 0 ? Array.Empty<GatewayStateSyncActorSnapshot>() : new[] {
+                new GatewayStateSyncActorSnapshot(actorId, 10f, 0f, 0f, 0f, 0f, 0f, 100f, 100f,
+                    1, (int)SpawnEntityKind.Character, heroId, 0) };
+            var baseline = MobaStateSyncPlayerBaselineCodec.Decode(BuildPlayerBaseline(actors));
+            var skills = MobaSkillStateSnapshotCodec.Deserialize(baseline.Skills);
+            for (var i = 0; i < skills.Length; i++)
+            {
+                skills[i].Availability = disabled ? MobaSkillAvailabilityState.Disabled : MobaSkillAvailabilityState.CoolingDown;
+                skills[i].CooldownTotalMs = 10000;
+                skills[i].CooldownRemainingMs = 8000;
+                skills[i].CooldownEndTimeMs = 8000;
+            }
+            var cues = new List<MobaPresentationCueSnapshotEntry>();
+            if (actorId > 0 && buff)
+                cues.Add(new MobaPresentationCueSnapshotEntry { OwnerKind = "Buff", CueKind = "Buff",
+                    InstanceKey = $"buff:{actorId}:30020020:99", TargetActorId = actorId, SourceActorId = actorId,
+                    Stage = (int)AbilityKit.Demo.Moba.Share.PresentationCueStage.Started,
+                    SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaseline,
+                    StackCount = 1, MaxStackCount = 1, ElapsedSeconds = 1f, RemainingSeconds = 5f });
+            cues.Add(new MobaPresentationCueSnapshotEntry {
+                SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd });
+            return new GatewayStateSyncSnapshot(1UL, frame, 0d, true, actors, eventEpoch: "epoch-1",
+                usesFixedBaseline: true, stateStreamGeneration: stream, snapshotId: id,
+                playerSkillBaseline: MobaStateSyncPlayerBaselineCodec.Encode(baseline.ProjectionOpCode,
+                    baseline.ProjectionSchemaVersion, baseline.Projection, baseline.Players,
+                    MobaSkillStateSnapshotCodec.Serialize(skills)),
+                presentationCueBaseline: MobaPresentationCueSnapshotCodec.Serialize(cues.ToArray()));
+        }
+
+        private static void AssertCommittedHud(CommittedHudConsumer hud, GatewayStateSyncSnapshot snapshot,
+            string cooldown, bool buff)
+        {
+            var baseline = MobaStateSyncPlayerBaselineCodec.Decode(snapshot.PlayerSkillBaseline);
+            var skills = MobaSkillStateSnapshotCodec.Deserialize(baseline.Skills);
+            Assert.That(hud.Input.SkillSpecs.Values.Select(spec => spec.SkillId),
+                Is.EquivalentTo(skills.Select(skill => skill.SkillId)));
+            Assert.That(hud.Input.InputUi.SkillButtonCount, Is.EqualTo(skills.Length));
+            foreach (var skill in skills)
+            {
+                var button = hud.Input.InputUi.SkillViews.Single(view => view.InputSlot == skill.Slot);
+                Assert.That(button.PresentationName, Is.Not.Empty);
+                Assert.That(hud.Input.SkillLevels[skill.Slot], Is.EqualTo(skill.Level));
+                var text = (UnityEngine.UI.Text)button.GetType().GetField("_cooldownText",
+                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(button);
+                Assert.That(text.gameObject.activeSelf, Is.True);
+                Assert.That(text.text, Is.EqualTo(cooldown));
+            }
+            var bar = hud.Input.InputUi.SkillBuffStatusBar;
+            Assert.That(bar.transform.Cast<Transform>().Count(item => item.gameObject.activeSelf), Is.EqualTo(buff ? 1 : 0));
+            if (buff)
+                Assert.That(bar.transform.Find("Buff0/CountdownRing").GetComponent<UnityEngine.UI.Image>().fillAmount,
+                    Is.EqualTo(5f / 6f).Within(.001f));
+        }
+
+        private sealed class CommittedHudConsumer : IDisposable
+        {
+            private readonly UnityEngine.EventSystems.EventSystem[] _priorSystems =
+                UnityEngine.Object.FindObjectsOfType<UnityEngine.EventSystems.EventSystem>();
+            private readonly BattleHudFeature _hud = new BattleHudFeature();
+            private readonly GamePhaseContext _phase;
+            internal BattleHudInputController Input => (BattleHudInputController)typeof(BattleHudFeature)
+                .GetField("_inputController", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_hud);
+            internal RectTransform Root => ((BattleHudCanvasController)typeof(BattleHudFeature)
+                .GetField("_canvasController", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_hud)).Root;
+            internal int FloatingCount
+            {
+                get
+                {
+                    var binder = typeof(BattleHudFeature).GetField("_binder",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_hud);
+                    var floating = typeof(BattleHudBinder).GetField("_floatingTexts",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(binder);
+                    return ((ICollection)typeof(BattleHudFloatingTextController).GetField("_floating",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(floating)).Count;
+                }
+            }
+
+            internal CommittedHudConsumer(BattleContext context)
+            {
+                var features = new TestFeatureStore();
+                features.Set<IBattleHudPresentationPort>(context);
+                features.Set<IBattleHudInputSink>(context);
+                _phase = new GamePhaseContext(new TestGameHost(), features, null);
+                try { _hud.OnAttach(_phase); }
+                catch { Dispose(); throw; }
+            }
+
+            internal void Tick() => _hud.Tick(_phase, 0f);
+
+            internal bool Refresh() => _hud.RefreshPresentationState();
+
+            public void Dispose()
+            {
+                try { _hud.OnDetach(_phase); }
+                finally
+                {
+                    foreach (var system in UnityEngine.Object.FindObjectsOfType<UnityEngine.EventSystems.EventSystem>())
+                        if (Array.IndexOf(_priorSystems, system) < 0)
+                            UnityEngine.Object.DestroyImmediate(system.gameObject);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 已提交表现的外部回调可重入换代；旧批次不得继续向新会话投递剩余通道。
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void CommittedPresentation_ReentrantGenerationStopsRemainingChannels(bool replaceAtFirstFrame)
+        {
+            using var fixture = new Fixture();
+            using var routing = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            var observed = new List<int>();
+            fixture.BeginGeneration(firstFrameReceived: () =>
+            {
+                if (replaceAtFirstFrame) fixture.BeginGeneration();
+            });
+            routing.Snapshots.SnapshotReceived += (_, snapshot) =>
+            {
+                observed.Add(snapshot.OpCode);
+                if (snapshot.OpCode == MobaOpCodes.Snapshot.ShieldState) fixture.BeginGeneration();
+            };
+            var snapshot = new GatewayStateSyncSnapshot(1UL, 10, 0, true, new[] { ActorSnapshot(7, 10) },
+                eventEpoch: "epoch-1", usesFixedBaseline: true, stateStreamGeneration: Guid.NewGuid(), snapshotId: 1,
+                presentationCueBaseline: MobaPresentationCueSnapshotCodec.Serialize(new[] {
+                    new MobaPresentationCueSnapshotEntry { SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd } }),
+                shieldStateBaseline: MobaShieldStateSnapshotCodec.Serialize(Array.Empty<MobaShieldStateSnapshotEntry>()),
+                actorIndicatorBaseline: MobaActorIndicatorSnapshotCodec.Serialize(Array.Empty<MobaActorIndicatorSnapshotEntry>()));
+            fixture.Runtime.HandleSnapshot(snapshot);
+            Assert.That(observed, Is.EqualTo(replaceAtFirstFrame ? Array.Empty<int>() : new[] {
+                MobaOpCodes.Snapshot.PresentationCue, MobaOpCodes.Snapshot.ShieldState }));
+            Assert.That(fixture.Runtime.CommittedTiming, Is.Null, "换代已清除旧提交的表现锚点。");
+        }
+
+        [TestCase(0, false)]
+        [TestCase(0, true)]
+        [TestCase(MobaOpCodes.Snapshot.PresentationCue, false)]
+        [TestCase(MobaOpCodes.Snapshot.PresentationCue, true)]
+        [TestCase(MobaOpCodes.Snapshot.ShieldState, false)]
+        [TestCase(MobaOpCodes.Snapshot.ShieldState, true)]
+        public void CommittedPresentation_RouteReplacementStopsRemainingChannels(int replaceAt, bool reuseDispatcher)
+        {
+            using var fixture = new Fixture();
+            using var routing = ConfirmedViewSnapshotRuntime.Create(fixture.Context);
+            using var replacement = reuseDispatcher ? null : new SnapshotDispatcher();
+            var originalObserved = new List<int>();
+            var replacementObserved = new List<int>();
+            if (replacement != null)
+                replacement.SnapshotReceived += (_, value) => replacementObserved.Add(value.OpCode);
+            void ReplaceRoute() => fixture.Context.BindSnapshotRouting(replacement ?? routing.Snapshots, null, null);
+            fixture.BeginGeneration(firstFrameReceived: () => { if (replaceAt == 0) ReplaceRoute(); });
+            routing.Snapshots.SnapshotReceived += (_, value) =>
+            {
+                originalObserved.Add(value.OpCode);
+                if (value.OpCode == replaceAt) ReplaceRoute();
+            };
+            var snapshot = new GatewayStateSyncSnapshot(1UL, 10, 0, true, new[] { ActorSnapshot(7, 10) },
+                eventEpoch: "epoch-1", usesFixedBaseline: true, stateStreamGeneration: Guid.NewGuid(), snapshotId: 1,
+                presentationCueBaseline: MobaPresentationCueSnapshotCodec.Serialize(new[] {
+                    new MobaPresentationCueSnapshotEntry { SnapshotKind = (int)AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd } }),
+                shieldStateBaseline: MobaShieldStateSnapshotCodec.Serialize(Array.Empty<MobaShieldStateSnapshotEntry>()),
+                actorIndicatorBaseline: MobaActorIndicatorSnapshotCodec.Serialize(Array.Empty<MobaActorIndicatorSnapshotEntry>()));
+            fixture.Runtime.HandleSnapshot(snapshot);
+            var expected = replaceAt == 0 ? Array.Empty<int>() : replaceAt == MobaOpCodes.Snapshot.PresentationCue
+                ? new[] { MobaOpCodes.Snapshot.PresentationCue }
+                : new[] { MobaOpCodes.Snapshot.PresentationCue, MobaOpCodes.Snapshot.ShieldState };
+            Assert.That(originalObserved, Is.EqualTo(expected));
+            Assert.That(replacementObserved, Is.Empty, "新路由不能接收旧批次的剩余通道。");
+            Assert.That(fixture.Replication.SnapshotAdmission.LastAcceptedFrame, Is.EqualTo(10));
+            Assert.That(fixture.Runtime.CommittedTiming, Is.Not.Null, "表现路由变化不撤销权威提交。");
         }
 
         /// <summary>
@@ -671,9 +1489,18 @@ namespace AbilityKit.Game.Test.UnitTest
         public void NetworkInputRoute_UsesOriginalAllocatorAndRejectsStaleBindings(string routeMode)
             => RunNetworkSkillSection("valid", false, 4, false, routeMode);
 
+        /// <summary>
+        /// 同一提交只发布一个完整活动集；未确认的本地 Buff 不得被中间权威基线撤下。
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StateSyncPresentation_CommitsOneComposedCueBaselineWithoutRetractingPendingBuff(bool failObserver)
+            => RunNetworkSkillSection("valid", false, 4, false, presentationProbe: true, failCueObserver: failObserver);
+
         private void RunNetworkSkillSection(string mode, bool motion, int executionRecipe, bool clocked,
             string routeMode = null, bool zeroStepProbe = false, bool zeroStepPress = false,
-            double? creationCostSeconds = null, bool costAuthorityOnly = false)
+            double? creationCostSeconds = null, bool costAuthorityOnly = false, bool presentationProbe = false,
+            bool failCueObserver = false)
         {
             const float delta = 1f / 30;
             var plan = CreateLocalProofPlan(scoped: true, playerId: "1");
@@ -709,6 +1536,26 @@ namespace AbilityKit.Game.Test.UnitTest
                 movementEnabled: routeMovement, projectileMask: settings.Mask);
             fixture.Runtime.BindHostedBattleCast(session, _ => default);
             fixture.Runtime.BindNetworkSkillRecovery(session, settings.Fingerprint, 2, 3, routeMovement ? 4 : 0);
+            using var cueRouting = presentationProbe ? ConfirmedViewSnapshotRuntime.Create(fixture.Context) : null;
+            var cueBatches = new List<AbilityKit.Demo.Moba.Share.PresentationCueData[]>();
+            var secondaryCueBatches = new List<AbilityKit.Demo.Moba.Share.PresentationCueData[]>();
+            var rawCueCount = 0;
+            var throwCueObserver = false;
+            if (cueRouting != null) cueRouting.Snapshots.SnapshotReceived += (_, snapshot) =>
+            {
+                if (snapshot.OpCode != MobaOpCodes.Snapshot.PresentationCue) return;
+                if (throwCueObserver)
+                {
+                    throwCueObserver = false;
+                    throw new InvalidOperationException("injected-cue-observer-failure");
+                }
+                rawCueCount++;
+            };
+            using var cueSubscription = cueRouting?.Snapshots.Subscribe<AbilityKit.Demo.Moba.Share.PresentationCueData[]>(
+                MobaOpCodes.Snapshot.PresentationCue, (_, entries) => cueBatches.Add(entries));
+            using var secondaryCueSubscription = cueRouting?.Snapshots.Subscribe<AbilityKit.Demo.Moba.Share.PresentationCueData[]>(
+                MobaOpCodes.Snapshot.PresentationCue, (_, entries) => secondaryCueBatches.Add(entries));
+            if (presentationProbe) fixture.Runtime.BindPredictionPresentation(session);
             session.MeasureRecovery = clocked;
             var reads = 0;
             var sends = 0;
@@ -735,6 +1582,45 @@ namespace AbilityKit.Game.Test.UnitTest
             Step(1);
             fixture.Runtime.HandleSnapshot(Snapshot(1, 0));
             Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
+            if (presentationProbe)
+            {
+                fixture.Runtime.PresentPrediction();
+                Assert.That(cueBatches, Has.Count.EqualTo(1), "提交和表现更新必须共用完整 Cue 基线发布入口。");
+                Assert.That(session.Advance(2, null), Is.True);
+                var predictedPress = new SkillInputEvent(2, SkillInputPhase.Press, aimDir: Vec3.Forward,
+                    targetFrame: 3, inputSequence: 1, entityVersion: scope.EntityVersion);
+                Assert.That(session.Advance(3, predictedPress), Is.True);
+                fixture.Runtime.PresentPrediction();
+                var pendingKeys = cueBatches.Last().Where(entry => entry.Domain == AbilityKit.Demo.Moba.Share.PresentationCueDomain.Buff &&
+                    entry.TargetActorId == actorId && entry.SnapshotKind == AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaseline)
+                    .Select(entry => entry.InstanceKey).ToArray();
+                Assert.That(pendingKeys, Is.Not.Empty, "候选必须通过真实技能链产生计时 Buff Cue。");
+                cueBatches.Clear();
+                secondaryCueBatches.Clear();
+                rawCueCount = 0;
+                Step(2);
+                var nextSnapshot = Snapshot(2, 0);
+                throwCueObserver = failCueObserver;
+                if (failCueObserver)
+                    Assert.Throws<InvalidOperationException>(() => fixture.Runtime.HandleSnapshot(nextSnapshot));
+                else fixture.Runtime.HandleSnapshot(nextSnapshot);
+                Assert.That(session.HasPrediction, Is.True, session.LastCandidateFailure?.ToString());
+                Assert.That(fixture.Runtime.CommittedTiming.Value.SnapshotId, Is.EqualTo(2), "表现失败不能撤销权威提交。");
+                fixture.Runtime.PresentPrediction();
+                fixture.Runtime.PresentPrediction();
+                Assert.That(cueBatches, Has.Count.EqualTo(1));
+                Assert.That(secondaryCueBatches, Has.Count.EqualTo(1), "HUD 等其他类型化订阅必须收到相同合并集合。");
+                Assert.That(rawCueCount, Is.EqualTo(1), "原始快照观察者仍能看到最终完整集合。");
+                Assert.That(secondaryCueBatches[0], Is.SameAs(cueBatches[0]));
+                Assert.That(cueBatches[0].Where(entry => entry.SnapshotKind == AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaseline)
+                    .Select(entry => entry.InstanceKey), Is.SupersetOf(pendingKeys), "不得先发布会撤下预测实例的权威中间集合。");
+                Assert.That(cueBatches[0].Last().SnapshotKind, Is.EqualTo(AbilityKit.Demo.Moba.Share.PresentationCueSnapshotKind.ActiveBaselineEnd));
+                fixture.Context.BindSnapshotRouting(cueRouting.Snapshots, fixture.Context.SnapshotPipeline, fixture.Context.CmdHandler);
+                fixture.Runtime.PresentPrediction();
+                Assert.That(cueBatches, Has.Count.EqualTo(2), "同一派发器重新绑定后必须为新路由代际补发基线。");
+                Assert.That(rawCueCount, Is.EqualTo(2));
+                return;
+            }
             if (gapConnection != null)
             {
                 VerifyInputGap();
@@ -1393,9 +2279,12 @@ namespace AbilityKit.Game.Test.UnitTest
                     proof = new GatewayStateSyncSkillRecovery(inputGeneration, 1, 1, scope.Stream, revision + 1, 0,
                         tick, terminal, actorId, scope.EntityVersion, proof.CopySection());
                 var baseline = MobaStateSyncPlayerBaselineCapture.Capture(source.Services, 1, 1, Array.Empty<byte>());
+                byte[] cueBaseline = null;
+                if (presentationProbe && Resolve<MobaPresentationCueSnapshotService>(source).TryCaptureStateSyncBaseline(new FrameIndex(tick), out var cueSnapshot))
+                    cueBaseline = cueSnapshot.Payload;
                 return new GatewayStateSyncSnapshot(1, tick, 0, true, rows, 1, eventEpoch: "epoch-1", usesFixedBaseline: true,
                     stateStreamGeneration: scope.Stream, snapshotId: revision, playerSkillBaseline: baseline,
-                    skillRecovery: fault == "missing-section" ? null : proof);
+                    skillRecovery: fault == "missing-section" ? null : proof, presentationCueBaseline: cueBaseline);
             }
 
             EntitasWorld Build(string name)
@@ -3846,7 +4735,8 @@ namespace AbilityKit.Game.Test.UnitTest
             public void Dispose() { }
         }
 
-        private static BattleStartPlan CreateLocalProofPlan(bool scoped = false, string playerId = "p1")
+        private static BattleStartPlan CreateLocalProofPlan(bool scoped = false, string playerId = "p1",
+            MobaBattleLaunchSpec launchSpec = default)
         {
             var world = new BattleStartPlanWorldOptions("typed-state-playback", "battle", "offline", playerId, 30, 0);
             var sync = new BattleStartPlanSyncOptions(BattleSyncMode.SnapshotAuthority, default, null);
@@ -3855,7 +4745,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 "", 0, 0, "battle", useScopedStateSyncInput: true) : default;
             var authority = new BattleStartPlanAuthorityOptions(false, false);
             var options = new BattleStartPlanOptions(in world, BattleHostMode.GatewayRemote, in sync, in authority, in gateway,
-                default, default, default, default, remoteSyncCapabilities: remote);
+                default, default, default, default, launchSpec: launchSpec, remoteSyncCapabilities: remote);
             return new BattleStartPlan(in options);
         }
 

@@ -6,6 +6,16 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <EntitasTools>$(MSBuildThisFileDirectory)../../../../../tools</EntitasTools>
+  </PropertyGroup>
+  <PropertyGroup Condition="Exists('$(EntitasTools)/AbilityKit.Entitas.CodeGen')">
+    <DefineConstants>$(DefineConstants);MOBA_ENTITAS_REPO_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(EntitasTools)/AbilityKit.Entitas.CodeGen')">
+    <EmbeddedResource Include="$(EntitasTools)/entitas-codegen.moba.json" LogicalName="entitas-codegen.moba.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../AbilityKit.Demo.Moba.CodeGen/AbilityKit.Demo.Moba.CodeGen.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.9.0" />

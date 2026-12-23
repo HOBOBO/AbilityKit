@@ -416,14 +416,7 @@ namespace AbilityKit.Demo.Moba.Services
         {
             var eventBus = _eventBus;
             if (eventBus == null || triggerEvent.Name == null) return;
-            var objectKey = triggerEvent.ObjectKey;
-            var publishObject = eventBus.HasSubscribers(objectKey);
-            if (payload != null) eventBus.Publish(triggerEvent.Key, in payload);
-            if (publishObject)
-            {
-                object untyped = payload;
-                eventBus.Publish(objectKey, in untyped);
-            }
+            triggerEvent.PublishNonNullTypedThenObjectIfInitiallySubscribed(eventBus, in payload);
         }
 
         public static MobaBattleDiagnosticEventDraft CreateDiagnosticDraft(DamageResult result)

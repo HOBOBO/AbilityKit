@@ -44,12 +44,9 @@ namespace AbilityKit.Demo.Moba.Gameplay
             _lifecycle = lifecycle ?? throw new ArgumentNullException(nameof(lifecycle));
             if (events != null)
             {
-                _startedSubscription = events.Subscribe(GameplayTriggerEvents.GetKey(
-                    GameplayTriggerEvents.Started), _ => Reset());
-                _endedSubscription = events.Subscribe(GameplayTriggerEvents.GetKey(
-                    GameplayTriggerEvents.Ended), _ => ClearPending());
-                var respawnId = TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.Respawn);
-                _respawnedSubscription = events.Subscribe(new EventKey<UnitEventPayload>(respawnId),
+                _startedSubscription = events.Subscribe(GameplayTriggerEvents.Bound.Started.Key, _ => Reset());
+                _endedSubscription = events.Subscribe(GameplayTriggerEvents.Bound.Ended.Key, _ => ClearPending());
+                _respawnedSubscription = events.Subscribe(MobaUnitTriggering.Bound.Respawn.Key,
                     payload => _pending.Remove(payload.ActorId));
             }
         }

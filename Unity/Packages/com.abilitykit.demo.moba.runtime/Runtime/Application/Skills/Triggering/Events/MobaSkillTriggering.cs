@@ -3,7 +3,17 @@ using AbilityKit.Demo.Moba.Diagnostics;
 
 namespace AbilityKit.Demo.Moba.Services
 {
-    public static class MobaSkillTriggering
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent("skill.", typeof(SkillCastContext), isPrefix: true)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastStart, nameof(MobaSkillTriggering.Events.PreCastStart))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastComplete, nameof(MobaSkillTriggering.Events.PreCastComplete))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastFail, nameof(MobaSkillTriggering.Events.PreCastFail))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastInterrupt, nameof(MobaSkillTriggering.Events.PreCastInterrupt))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastStart, nameof(MobaSkillTriggering.Events.CastStart))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastComplete, nameof(MobaSkillTriggering.Events.CastComplete))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastFail, nameof(MobaSkillTriggering.Events.CastFail))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastInterrupt, nameof(MobaSkillTriggering.Events.CastInterrupt))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.BasicAttackLaunched, nameof(MobaSkillTriggering.Events.BasicAttackLaunched))]
+    public static partial class MobaSkillTriggering
     {
         public static class Events
         {
@@ -20,19 +30,6 @@ namespace AbilityKit.Demo.Moba.Services
             public const string BasicAttackLaunched = "skill.basic_attack.launched";
         }
 
-        internal static class Bound
-        {
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastStart = new(Events.PreCastStart);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastComplete = new(Events.PreCastComplete);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastFail = new(Events.PreCastFail);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> PreCastInterrupt = new(Events.PreCastInterrupt);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastStart = new(Events.CastStart);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastComplete = new(Events.CastComplete);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastFail = new(Events.CastFail);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> CastInterrupt = new(Events.CastInterrupt);
-            internal static readonly MobaBoundTriggerEvent<SkillCastContext> BasicAttackLaunched = new(Events.BasicAttackLaunched);
-        }
-
         public static class Args
         {
             public const string SkillId = MobaSkillTriggerArgs.SkillId;
@@ -46,22 +43,14 @@ namespace AbilityKit.Demo.Moba.Services
             public const string FailReason = "fail.reason";
         }
 
-        public static void Publish(string eventId, SkillCastContext ctx, string failReason = null)
-        {
-            if (string.IsNullOrEmpty(eventId)) return;
-            PublishCore(eventId, ctx, failReason);
-        }
-
+        /// <summary>
+        /// 发布已绑定的技能事件；失败原因只在本次派发期间覆盖。
+        /// </summary>
         internal static void Publish(MobaBoundTriggerEvent<SkillCastContext> triggerEvent, SkillCastContext ctx, string failReason = null)
-        {
-            PublishCore(triggerEvent.Name, ctx, failReason, triggerEvent);
-        }
-
-        private static void PublishCore(string eventId, SkillCastContext ctx, string failReason,
-            MobaBoundTriggerEvent<SkillCastContext>? boundEvent = null)
         {
             if (ctx == null) return;
 
+            var eventId = triggerEvent.Name;
             ResolveLogger(ctx).LogTriggerEvent(ctx.CasterActorId, ctx.SkillId, ctx.SourceContextId, eventId);
 
             var oldFailReason = ctx.FailReason;
@@ -87,7 +76,6 @@ namespace AbilityKit.Demo.Moba.Services
                     return;
                 }
 
-                var triggerEvent = boundEvent ?? new MobaBoundTriggerEvent<SkillCastContext>(eventId);
                 triggerEvent.PublishTypedThenObjectIfSubscribed(planBus, in ctx);
             }
             catch (System.Exception ex)

@@ -62,12 +62,18 @@ namespace AbilityKit.Demo.Moba.Systems
                 // their generic attack slots produce the same action snapshots
                 // as heroes; no summon/hero identity branch is required.
                 if (!actor.hasSkillLoadout) continue;
+#if NET10_0_OR_GREATER
+                using var actorStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.actor");
+#endif
                 long castInstanceId = 0;
                 var skillId = 0;
                 var skillSlot = 0;
                 var aimPos = AbilityKit.Core.Mathematics.Vec3.Zero;
                 var aimDir = AbilityKit.Core.Mathematics.Vec3.Zero;
                 var castStartFrame = int.MinValue;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.selectCast"))
+#endif
                 for (var j = 0; j < casts.Length; j++)
                 {
                     var cast = casts[j];
@@ -102,6 +108,9 @@ namespace AbilityKit.Demo.Moba.Systems
                     : 0;
                 if (!actor.hasCharacterHfsm)
                 {
+#if NET10_0_OR_GREATER
+                    using var create = AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.create");
+#endif
                     var heroId = actor.hasSkillLoadout ? actor.skillLoadout.HeroId : 0;
                     var definition = actor.hasSummonMeta
                         ? MobaCharacterHfsmProfile.CreateSummonDefinition()
@@ -117,8 +126,11 @@ namespace AbilityKit.Demo.Moba.Systems
                 if (machine == null || frame <= machine.Frame) continue;
                 var time = Fixed64.FromRaw(checked(machine.Time.RawValue +
                     deltaRaw * (frame - machine.Frame)));
-                machine.Tick(frame, time, alive, controlled, moving, castInstanceId, skillId,
-                    skillSlot, basicAttackSlot, in aimPos, in aimDir);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.hfsm.tick"))
+#endif
+                    machine.Tick(frame, time, alive, controlled, moving, castInstanceId, skillId,
+                        skillSlot, basicAttackSlot, in aimPos, in aimDir);
             }
         }
 

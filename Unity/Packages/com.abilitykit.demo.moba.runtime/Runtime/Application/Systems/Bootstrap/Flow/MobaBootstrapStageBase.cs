@@ -144,7 +144,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
     public static class MobaBootstrapStageRegistry
     {
         private static readonly List<MobaBootstrapStageBase> _stages = new();
-        private static readonly object Sync = new object();
+        internal static readonly object Sync = new object();
         private static MobaBootstrapStagePlan _plan;
         private static readonly string[] RequiredStages =
         {
@@ -196,6 +196,8 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
             lock (Sync)
             {
                 if (_plan != null) return _plan;
+                if (MobaBootstrapStageInitializer.IsInitializing)
+                    throw new InvalidOperationException("Cannot freeze MOBA bootstrap stages during initialization.");
                 var plan = MobaBootstrapStagePlan.Create(_stages);
                 var names = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var stage in plan.OrderedStages) names.Add(stage.Name);

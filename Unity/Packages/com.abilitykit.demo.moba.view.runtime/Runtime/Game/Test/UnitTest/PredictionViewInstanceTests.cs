@@ -15,6 +15,52 @@ namespace AbilityKit.Game.Test.UnitTest
 {
     public sealed class PredictionViewInstanceTests
     {
+        /// <summary>
+        /// 主视图仅纠正已有角色姿态；独立视图更新自身角色的字段，稀疏 HP 不覆盖姿态。
+        /// </summary>
+        [Test]
+        public void ProjectionFields_PreservePrimaryLifecycleAndSparseIndependentPose()
+        {
+            var context = ConfirmedViewContextFactory.Create(null, default);
+            try
+            {
+                var primary = new PredictionViewBridge(context.EntityWorld, context.EntityLookup);
+                var independent = new PredictionViewBridge(context.EntityWorld, context.EntityLookup, context);
+                var full = new ActorProjectionData(7, 12, 3, 9, 0, 0, 0, 1,
+                    5, 5, 5, 20, 80, 2, 0, 0, 1, 42, 0, ActorProjectionFields.SpawnInfo);
+                primary.ApplyActor(in full);
+                Assert.That(context.EntityLookup.Count, Is.Zero, "主视图不能替代快照创建实体。");
+                independent.ApplyActor(in full);
+                Assert.That(context.EntityLookup.TryResolve(context.EntityWorld, new BattleNetId(7), out var entity), Is.True);
+                Assert.That(entity.TryGetRef(out BattleTransformComponent transform), Is.True);
+                Assert.That(entity.TryGetRef(out BattleCharacterComponent character), Is.True);
+                Assert.That(transform.Position, Is.EqualTo(new Vector3(12, 3, 9)));
+                Assert.That(character.Hp, Is.EqualTo(20));
+                Assert.That(character.TeamId, Is.EqualTo(2));
+                var scale = transform.Scale;
+                var sparse = new ActorProjectionData(7, 999, 999, 999, 0, 1, 0, 0,
+                    99, 99, 99, 10, 90, 8, 0, 0, 1, 77, 0, ActorProjectionFields.Hp);
+                primary.ApplyActor(in sparse);
+                primary.RemoveActor(7, 10);
+                Assert.That(entity.IsValid, Is.True);
+                Assert.That(character.Hp, Is.EqualTo(20), "主视图的 HP 继续由权威快照维护。");
+                independent.ApplyActor(in sparse);
+                Assert.That(character.Hp, Is.EqualTo(10));
+                Assert.That(character.HpMax, Is.EqualTo(90));
+                Assert.That(character.TeamId, Is.EqualTo(2));
+                Assert.That(character.ModelId, Is.EqualTo(42));
+                Assert.That(transform.Position, Is.EqualTo(new Vector3(12, 3, 9)));
+                Assert.That(transform.Forward, Is.EqualTo(Vector3.forward));
+                Assert.That(transform.Scale, Is.EqualTo(scale));
+                independent.RemoveActor(7, 10);
+                Assert.That(context.EntityLookup.Count, Is.Zero);
+            }
+            finally
+            {
+                ConfirmedViewContextDisposer.Dispose(context, entity => entity.Destroy());
+            }
+        }
+
         [Test]
         public void TwoPredictionProjections_CreateUpdateAndRemoveActorsIndependently()
         {

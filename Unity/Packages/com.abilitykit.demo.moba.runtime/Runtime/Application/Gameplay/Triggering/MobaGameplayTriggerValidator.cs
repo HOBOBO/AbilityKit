@@ -131,6 +131,7 @@ namespace AbilityKit.Demo.Moba.Gameplay.Triggering
             ValidateEvent(record, eventRegistry, path, report, businessId);
             Type payloadType = null;
             eventRegistry?.TryGetArgsType(record.EventName, out payloadType);
+            payloadType = MobaTriggerEventCatalog.ResolveSubscriptionPayloadType(record.EventName, payloadType, record.Scope);
             return ValidatePlan(record, path, report, businessId, fieldId => support.IsUnsupported(payloadType, fieldId));
         }
 

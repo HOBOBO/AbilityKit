@@ -5,6 +5,8 @@ public sealed class ContextInfo(string name)
 {
     public string Name { get; } = name;
     public List<PinnedComponent> Components { get; } = new();
+
+    internal string ComponentApiPath(string componentName) => $"{Name}/Components/{Name}{componentName}Component.cs";
 }
 
 /// <summary>pin 条目 + 对应组件定义（generate:false 的条目没有下游消费方，但仍参与漂移对账）。</summary>

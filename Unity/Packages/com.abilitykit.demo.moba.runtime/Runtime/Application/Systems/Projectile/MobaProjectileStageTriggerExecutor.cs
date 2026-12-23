@@ -6,34 +6,33 @@ using AbilityKit.Demo.Moba.Services;
 
 namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
 {
-    internal static class MobaProjectileStageTriggerExecutor
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Spawn, typeof(ProjectileSpawnEvent), BindingMember = nameof(ProjectileTriggering.Events.Spawn))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Tick, typeof(ProjectileTickEvent), BindingMember = nameof(ProjectileTriggering.Events.Tick))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Exit, typeof(ProjectileExitEvent), BindingMember = nameof(ProjectileTriggering.Events.Exit))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Hit, typeof(ProjectileHitEvent), BindingMember = nameof(ProjectileTriggering.Events.Hit))]
+    internal static partial class MobaProjectileStageTriggerExecutor
     {
-        private static readonly MobaBoundTriggerEvent<ProjectileSpawnEvent> Spawn = new(ProjectileTriggering.Events.Spawn);
-        private static readonly MobaBoundTriggerEvent<ProjectileTickEvent> Tick = new(ProjectileTriggering.Events.Tick);
-        private static readonly MobaBoundTriggerEvent<ProjectileExitEvent> Exit = new(ProjectileTriggering.Events.Exit);
-        private static readonly MobaBoundTriggerEvent<ProjectileHitEvent> Hit = new(ProjectileTriggering.Events.Hit);
-
         public static void ExecuteSpawn(MobaProjectileSyncSystem sys, in ProjectileSpawnEvent evt)
         {
-            Publish(sys, Spawn, in evt);
+            Publish(sys, Bound.Spawn, in evt);
             sys.StageTriggers?.ExecuteProjectileSpawn(evt);
         }
 
         public static void ExecuteTick(MobaProjectileSyncSystem sys, in ProjectileTickEvent evt)
         {
-            Publish(sys, Tick, in evt);
+            Publish(sys, Bound.Tick, in evt);
             sys.StageTriggers?.ExecuteProjectileTick(evt);
         }
 
         public static void ExecuteExit(MobaProjectileSyncSystem sys, in ProjectileExitEvent evt)
         {
-            Publish(sys, Exit, in evt);
+            Publish(sys, Bound.Exit, in evt);
             sys.StageTriggers?.ExecuteProjectileExit(evt);
         }
 
         public static void ExecuteHit(MobaProjectileSyncSystem sys, in ProjectileHitEvent evt, int hitActorId)
         {
-            Publish(sys, Hit, in evt);
+            Publish(sys, Bound.Hit, in evt);
             sys.StageTriggers?.ExecuteProjectileHit(evt, hitActorId);
         }
 
@@ -44,7 +43,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
 
             try
             {
-                eventBus.Publish(triggerEvent.Key, in evt);
+                triggerEvent.PublishTyped(eventBus, in evt);
             }
             catch (Exception ex)
             {

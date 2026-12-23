@@ -28,6 +28,115 @@ namespace AbilityKit.Game.Test.UnitTest
     public sealed class BattleSyncVirtualRouteTests
     {
         [Test]
+        public void BattleSyncFeature_DetachInsideCallbackPreservesOtherConsumer()
+        {
+            var context = BattleContext.Rent();
+            var features = new TestFeatureStore();
+            features.Set(context);
+            var phase = new GamePhaseContext(null, features, null);
+            var feature = new BattleSyncFeature();
+            using var dispatcher = CreateSyncDispatcher();
+            var ownCalls = 0;
+            var otherCalls = 0;
+            context.StateHashSnapshotReceived += (_, __) =>
+            {
+                ownCalls++;
+                feature.OnDetach(phase);
+            };
+            context.BindSnapshotRouting(dispatcher, null, null);
+            try
+            {
+                feature.OnAttach(phase);
+                using var other = dispatcher.Subscribe<StateHashData>(
+                    MobaOpCodes.Snapshot.StateHash, (_, __) => otherCalls++);
+                FeedHash(dispatcher, "detach", 1, 11);
+                FeedHash(dispatcher, "detach", 2, 22);
+                Assert.That(ownCalls, Is.EqualTo(1));
+                Assert.That(otherCalls, Is.EqualTo(2), "退订自身不能跳过后续独立消费者。");
+            }
+            finally
+            {
+                feature.OnDetach(phase);
+                BattleContext.Return(context);
+            }
+        }
+
+        [TestCase(MobaOpCodes.Snapshot.ActorTransform)]
+        [TestCase(MobaOpCodes.Snapshot.StateHash)]
+        public void BattleSyncFeature_PartialSubscriptionFailureCleansAndRetries(int missing)
+        {
+            var context = BattleContext.Rent();
+            var features = new TestFeatureStore();
+            features.Set(context);
+            var phase = new GamePhaseContext(null, features, null);
+            var feature = new BattleSyncFeature();
+            using var dispatcher = CreateSyncDispatcher(missing);
+            var actionDecodes = 0;
+            dispatcher.Register<CharacterActionData[]>(CharacterActionSnapshotRoute.OpCode,
+                (in WorldStateSnapshot _, out CharacterActionData[] value) =>
+                { actionDecodes++; value = null; return true; });
+            var received = new List<uint>();
+            context.StateHashSnapshotReceived += (_, hash) => received.Add(hash);
+            context.BindSnapshotRouting(dispatcher, null, null);
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => feature.OnAttach(phase));
+                dispatcher.Feed(new FramePacket(new WorldId("retry"), new FrameIndex(1), null,
+                    new WorldStateSnapshot(CharacterActionSnapshotRoute.OpCode, Array.Empty<byte>())));
+                Assert.That(actionDecodes, Is.Zero, "失败后不能保留最先安装的订阅。");
+                RegisterSyncRoutes(dispatcher);
+                feature.Tick(phase, 0f);
+                feature.Tick(phase, 0f);
+                FeedHash(dispatcher, "retry", 2, 22);
+                Assert.That(received, Is.EqualTo(new uint[] { 22 }));
+                feature.OnDetach(phase);
+                FeedHash(dispatcher, "retry", 3, 33);
+                Assert.That(received, Has.Count.EqualTo(1));
+            }
+            finally
+            {
+                feature.OnDetach(phase);
+                BattleContext.Return(context);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BattleSyncFeature_RejectsRetiredBindingBeforeNextTick(bool reuseDispatcher)
+        {
+            var context = BattleContext.Rent();
+            var features = new TestFeatureStore();
+            features.Set(context);
+            var phase = new GamePhaseContext(null, features, null);
+            var feature = new BattleSyncFeature();
+            using var first = CreateSyncDispatcher();
+            using var second = reuseDispatcher ? null : CreateSyncDispatcher();
+            var current = second ?? first;
+            var received = new List<uint>();
+            context.StateHashSnapshotReceived += (_, hash) => received.Add(hash);
+            try
+            {
+                var generation = context.BindSnapshotRouting(first, null, null);
+                feature.OnAttach(phase);
+                FeedHash(first, "old-world", 1, 11);
+                context.ClearSnapshotRouting(generation, first);
+                context.BindSnapshotRouting(current, null, null);
+                FeedHash(first, "old-world", 2, 22);
+                Assert.That(received, Is.EqualTo(new uint[] { 11 }), "Tick 重绑前旧订阅已经失效。");
+                feature.Tick(phase, 0f);
+                Assert.That(context.HasRuntimeWorldId, Is.False);
+                FeedHash(current, "new-world", 3, 33);
+                Assert.That(received, Is.EqualTo(new uint[] { 11, 33 }));
+                Assert.That(context.RuntimeWorldId.Value, Is.EqualTo("new-world"));
+            }
+            finally
+            {
+                feature.OnDetach(phase);
+                BattleContext.Return(context);
+            }
+        }
+
+        [Test]
         public void BattleSyncFeature_RebindsAfterSnapshotRouteReplacement()
         {
             var context = BattleContext.Rent();
@@ -70,17 +179,23 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
-        private static FrameSnapshotDispatcher CreateSyncDispatcher()
+        private static FrameSnapshotDispatcher CreateSyncDispatcher(int missing = -1)
         {
             var dispatcher = new FrameSnapshotDispatcher();
+            RegisterSyncRoutes(dispatcher, missing);
+            return dispatcher;
+        }
+
+        private static void RegisterSyncRoutes(FrameSnapshotDispatcher dispatcher, int missing = -1)
+        {
             dispatcher.Register<ActorSpawnData[]>(MobaOpCodes.Snapshot.ActorSpawn,
                 (in WorldStateSnapshot _, out ActorSpawnData[] value) => { value = null; return false; });
-            dispatcher.Register<ActorDespawnData[]>(MobaOpCodes.Snapshot.ActorDespawn,
-                (in WorldStateSnapshot _, out ActorDespawnData[] value) => { value = null; return false; });
-            ActorTransformSnapshotRoute.RegisterDecoder(dispatcher);
-            CharacterActionSnapshotRoute.RegisterDecoder(dispatcher);
-            StateHashSnapshotRoute.RegisterDecoder(dispatcher);
-            return dispatcher;
+            if (missing != MobaOpCodes.Snapshot.ActorDespawn)
+                dispatcher.Register<ActorDespawnData[]>(MobaOpCodes.Snapshot.ActorDespawn,
+                    (in WorldStateSnapshot _, out ActorDespawnData[] value) => { value = null; return false; });
+            if (missing != MobaOpCodes.Snapshot.ActorTransform) ActorTransformSnapshotRoute.RegisterDecoder(dispatcher);
+            if (missing != CharacterActionSnapshotRoute.OpCode) CharacterActionSnapshotRoute.RegisterDecoder(dispatcher);
+            if (missing != MobaOpCodes.Snapshot.StateHash) StateHashSnapshotRoute.RegisterDecoder(dispatcher);
         }
 
         private static void FeedHash(FrameSnapshotDispatcher dispatcher, string worldId, int frame, uint hash)
@@ -167,6 +282,42 @@ assert-sync finalHash eq 6
             Assert.That(first.DeterminismFingerprint, Is.EqualTo(second.DeterminismFingerprint));
             Assert.That(first.BlockedInbound, Is.EqualTo(2));
             Assert.That(first.RuntimeWorldId, Is.EqualTo("virtual-battle-sync"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void VirtualRoute_StageRetirementStopsRemainingStages(bool dispose)
+        {
+            var worldId = new WorldId("virtual-stages");
+            var context = new BattleContext();
+            using var session = new BattleLogicSession(new BattleLogicSessionOptions
+            {
+                Mode = BattleLogicMode.Remote,
+                WorldId = worldId,
+                AutoConnect = false,
+                AutoCreateWorld = false,
+                AutoJoin = false,
+            }, new NoopBattleLogicTransport());
+            using var route = new MobaVirtualBattleSyncRoute(context, session);
+            var snapshots = context.FrameSnapshots;
+            var pipeline = context.SnapshotPipeline;
+            var calls = new List<string>();
+            const int opCode = 98767;
+            snapshots.Register<int>(opCode, (in WorldStateSnapshot _, out int value) => { value = 1; return true; });
+            pipeline.Register<int>(opCode, (in WorldStateSnapshot _, out int value) => { value = 1; return true; });
+            using var first = pipeline.AddStage<int>(opCode, 0, (_, __, ___) =>
+            {
+                calls.Add("first");
+                if (dispose) route.Dispose();
+                else context.BindSnapshotRouting(snapshots, pipeline, context.CmdHandler);
+            });
+            using var last = pipeline.AddStage<int>(opCode, 1, (_, __, ___) => calls.Add("last"));
+            using var independent = snapshots.Subscribe<int>(opCode, (_, __) => calls.Add("independent"));
+            var packet = new FramePacket(worldId, new FrameIndex(1), null,
+                new WorldStateSnapshot(opCode, Array.Empty<byte>()));
+            session.InjectRemoteFrame(packet);
+            snapshots.Feed(packet);
+            CollectionAssert.AreEqual(new[] { "first", "independent", "independent" }, calls);
         }
 
         private static ScenarioObservation RunScenario()

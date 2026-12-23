@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
@@ -12,6 +13,8 @@ using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Shared.Assets;
 using AbilityKit.Game.Flow;
 using AbilityKit.Protocol.Moba;
+using AbilityKit.Core.Logging;
+using AbilityKit.Core.Snapshots.Routing;
 using NUnit.Framework;
 using UnityEngine;
 using BattleLogicSessionOptions = AbilityKit.Game.Battle.BattleLogicSessionOptions;
@@ -285,6 +288,560 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
+        [Test]
+        public void HudProjection_BindsWithoutFullBattleContextAndRejectsReplacedDispatcher()
+        {
+            var source = new ProjectionOnlySource(CreatePlan("projection-only").LaunchSpec);
+            using var first = CreateGameplayDispatcher();
+            using var second = CreateGameplayDispatcher();
+            using var controller = new BattleHudSnapshotController();
+            var remaining = 0;
+            source.Snapshots = first;
+            Assert.That(controller.Bind(source, null, null, null,
+                gameplayClockReceived: clock => remaining = clock.RemainingMilliseconds), Is.True);
+            FeedClock(first, "projection-only", 1, 45000);
+            Assert.That(remaining, Is.EqualTo(45000));
+
+            source.Snapshots = second;
+            Assert.That(controller.IsBoundTo(source), Is.False);
+            FeedClock(first, "projection-only", 2, 40000);
+            Assert.That(remaining, Is.EqualTo(45000));
+            Assert.That(controller.Bind(source, null, null, null,
+                gameplayClockReceived: clock => remaining = clock.RemainingMilliseconds), Is.True);
+            FeedClock(second, "projection-only", 3, 35000);
+            Assert.That(remaining, Is.EqualTo(35000));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GameplayAndOutcome_RejectRetiredBindingAndRebindSameDispatcher(bool replaceDirectly)
+        {
+            var context = BattleContext.Rent();
+            var state = new BattleGameplayPresentationState();
+            var outcome = new BattleOutcomeState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(context);
+            var phase = new GamePhaseContext(null, features, null, state, outcome);
+            var gameplay = new BattleGameplayPresentationFeature();
+            var result = new BattleOutcomeFeature();
+            using var dispatcher = CreateGameplayDispatcher();
+            try
+            {
+                context.Plan = CreatePlan("same-instance");
+                var generation = context.BindSnapshotRouting(dispatcher, null, null);
+                gameplay.OnAttach(phase);
+                result.OnAttach(phase);
+                FeedGameplay(dispatcher, "same-instance", 1, 45000);
+                Assert.That(state.Match.Team1Score, Is.EqualTo(1));
+                Assert.That(outcome.LatestFrame, Is.EqualTo(1));
+
+                if (!replaceDirectly)
+                {
+                    Assert.That(context.ClearSnapshotRouting(generation, dispatcher), Is.True);
+                    FeedGameplay(dispatcher, "same-instance", 2, 40000);
+                    Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(45000));
+                    Assert.That(state.Respawns[0].RemainingMilliseconds, Is.EqualTo(45000));
+                    Assert.That(outcome.LatestFrame, Is.EqualTo(1));
+                }
+                context.BindSnapshotRouting(dispatcher, null, null);
+                FeedGameplay(dispatcher, "same-instance", 3, 35000);
+                Assert.That(state.Match.Team1Score, Is.EqualTo(1));
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(45000));
+                Assert.That(outcome.LatestFrame, Is.EqualTo(1));
+
+                gameplay.Tick(phase, 0);
+                result.Tick(phase, 0);
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(45000));
+                FeedGameplay(dispatcher, "same-instance", 4, 30000);
+                Assert.That(state.Match.Team1Score, Is.EqualTo(4));
+                Assert.That(state.Respawns[0].RemainingMilliseconds, Is.EqualTo(30000));
+                Assert.That(outcome.LatestFrame, Is.EqualTo(4));
+
+                gameplay.OnDetach(phase);
+                result.OnDetach(phase);
+                FeedGameplay(dispatcher, "same-instance", 5, 25000);
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(30000));
+                Assert.That(state.Match.Team1Score, Is.EqualTo(4));
+                Assert.That(outcome.LatestFrame, Is.EqualTo(4));
+            }
+            finally
+            {
+                gameplay.OnDetach(phase);
+                result.OnDetach(phase);
+                BattleContext.Return(context);
+            }
+        }
+
+        [Test]
+        public void GameplayAndOutcome_PureSourceReplacementRejectsOldDispatcherBeforeTick()
+        {
+            var source = new ProjectionOnlySource(CreatePlan("pure-source").LaunchSpec);
+            var state = new BattleGameplayPresentationState();
+            var outcome = new BattleOutcomeState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var phase = new GamePhaseContext(null, features, null, state, outcome);
+            var gameplay = new BattleGameplayPresentationFeature();
+            var result = new BattleOutcomeFeature();
+            using var first = CreateGameplayDispatcher();
+            using var second = CreateGameplayDispatcher();
+            source.Snapshots = first;
+            try
+            {
+                gameplay.OnAttach(phase);
+                result.OnAttach(phase);
+                FeedGameplay(first, "pure-source", 1, 45000);
+                source.Snapshots = second;
+                FeedGameplay(first, "pure-source", 2, 40000);
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(45000));
+                Assert.That(state.Match.Team1Score, Is.EqualTo(1));
+                Assert.That(outcome.LatestFrame, Is.EqualTo(1));
+                gameplay.Tick(phase, 0);
+                result.Tick(phase, 0);
+                FeedGameplay(second, "pure-source", 3, 35000);
+                Assert.That(state.Match.Team1Score, Is.EqualTo(3));
+                Assert.That(outcome.LatestFrame, Is.EqualTo(3));
+            }
+            finally
+            {
+                gameplay.OnDetach(phase);
+                result.OnDetach(phase);
+            }
+        }
+
+        [Test]
+        public void ProjectionModule_DirectBindReplacesStateAndDisposeIsRepeatable()
+        {
+            using var dispatcher = CreateGameplayDispatcher();
+            using var module = new TeamDeathmatchProjectionModule();
+            var first = new BattleGameplayPresentationState();
+            var second = new BattleGameplayPresentationState();
+            first.SetLaunch(1, Array.Empty<MobaPlayerLoadout>(), "p1", matchId: "direct-bind");
+            second.SetLaunch(1, Array.Empty<MobaPlayerLoadout>(), "p1", matchId: "direct-bind");
+            module.Bind(dispatcher, first);
+            FeedGameplay(dispatcher, "direct-bind", 1, 45000);
+            module.Bind(dispatcher, second);
+            module.Bind(dispatcher, second);
+            FeedGameplay(dispatcher, "direct-bind", 2, 40000);
+            Assert.That(first.Match.Team1Score, Is.EqualTo(1));
+            Assert.That(first.Respawns[0].RemainingMilliseconds, Is.EqualTo(45000));
+            Assert.That(second.Match.Team1Score, Is.EqualTo(2));
+            Assert.That(second.Respawns[0].RemainingMilliseconds, Is.EqualTo(40000));
+            module.Dispose();
+            module.Dispose();
+            FeedGameplay(dispatcher, "direct-bind", 3, 35000);
+            Assert.That(second.Match.Team1Score, Is.EqualTo(2));
+            Assert.That(second.Respawns[0].RemainingMilliseconds, Is.EqualTo(40000));
+        }
+
+        [Test]
+        public void ProjectionModule_DirectPartialBindFailureReleasesTokensWithoutHostScope()
+        {
+            using var dispatcher = new FrameSnapshotDispatcher();
+            GameplayMatchSnapshotRoute.RegisterDecoder(dispatcher);
+            using var module = new TeamDeathmatchProjectionModule();
+            var state = new BattleGameplayPresentationState();
+            state.SetLaunch(1, Array.Empty<MobaPlayerLoadout>(), "p1", matchId: "direct-retry");
+            Assert.Throws<InvalidOperationException>(() => module.Bind(dispatcher, state));
+            FeedGameplay(dispatcher, "direct-retry", 1, 45000);
+            Assert.That(state.Deathmatch.HasMatch, Is.False);
+            GameplayRespawnSnapshotRoute.RegisterDecoder(dispatcher);
+            module.Bind(dispatcher, state);
+            FeedGameplay(dispatcher, "direct-retry", 2, 40000);
+            Assert.That(state.Match.Team1Score, Is.EqualTo(2));
+            Assert.That(state.Respawns[0].RemainingMilliseconds, Is.EqualTo(40000));
+        }
+
+        [Test]
+        public void GameplayProjection_RepeatedMountAndTickBindOnceAndCanRemountAfterDetach()
+        {
+            var source = new ProjectionOnlySource(CreatePlan("repeat-mount").LaunchSpec);
+            using var dispatcher = CreateGameplayDispatcher();
+            source.Snapshots = dispatcher;
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var phase = new GamePhaseContext(null, features, null, new BattleGameplayPresentationState());
+            var created = new List<ProbeProjectionModule>();
+            var modules = new GameplayPresentationModuleRegistry().RegisterProjection("team_deathmatch", () =>
+            {
+                var module = new ProbeProjectionModule();
+                created.Add(module);
+                return module;
+            });
+            var feature = new BattleGameplayPresentationFeature(modules: modules);
+            try
+            {
+                feature.OnAttach(phase);
+                feature.OnAttach(phase);
+                feature.Tick(phase, 0);
+                Assert.That(created.Count, Is.EqualTo(1));
+                FeedProbe(dispatcher);
+                Assert.That(created[0].TypedCount, Is.EqualTo(1));
+                Assert.That(created[0].RawCount, Is.EqualTo(1));
+                feature.OnDetach(phase);
+                feature.OnDetach(phase);
+                feature.Tick(phase, 0);
+                FeedProbe(dispatcher);
+                Assert.That(created[0].DisposeCount, Is.EqualTo(1));
+                Assert.That(created[0].TypedCount, Is.EqualTo(1));
+                feature.OnAttach(phase);
+                Assert.That(created.Count, Is.EqualTo(2));
+                FeedProbe(dispatcher);
+                Assert.That(created[0].RawCount, Is.EqualTo(1));
+                Assert.That(created[1].TypedCount, Is.EqualTo(1));
+                Assert.That(created[1].RawCount, Is.EqualTo(1));
+            }
+            finally { feature.OnDetach(phase); }
+            Assert.That(created[1].DisposeCount, Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GameplayProjection_MountWithNewTargetRetiresOldSubscriptions(bool replaceSource)
+        {
+            using var dispatcher = CreateGameplayDispatcher();
+            var firstSource = new ProjectionOnlySource(CreatePlan("mount-target").LaunchSpec) { Snapshots = dispatcher };
+            var secondSource = replaceSource
+                ? new ProjectionOnlySource(CreatePlan("mount-target").LaunchSpec) { Snapshots = dispatcher }
+                : firstSource;
+            var firstState = new BattleGameplayPresentationState();
+            var secondState = replaceSource ? firstState : new BattleGameplayPresentationState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(firstSource);
+            var firstPhase = new GamePhaseContext(null, features, null, firstState);
+            var secondPhase = new GamePhaseContext(null, features, null, secondState);
+            var firstModule = new ProbeProjectionModule();
+            var secondModule = new ProbeProjectionModule();
+            var attempts = 0;
+            var modules = new GameplayPresentationModuleRegistry().RegisterProjection("team_deathmatch",
+                () => ++attempts == 1 ? firstModule : secondModule);
+            var feature = new BattleGameplayPresentationFeature(modules: modules);
+            try
+            {
+                feature.OnAttach(firstPhase);
+                FeedClock(dispatcher, "mount-target", 1, 45000);
+                features.Set<IBattleGameplayPresentationSource>(secondSource);
+                feature.OnAttach(secondPhase);
+                feature.OnAttach(secondPhase);
+                feature.Tick(secondPhase, 0);
+                Assert.That(attempts, Is.EqualTo(2));
+                FeedClock(dispatcher, "mount-target", 2, 40000);
+                FeedProbe(dispatcher);
+                Assert.That(secondState.Clock.RemainingMilliseconds, Is.EqualTo(40000));
+                if (!replaceSource)
+                    Assert.That(firstState.Clock.RemainingMilliseconds, Is.EqualTo(45000));
+                Assert.That(firstModule.DisposeCount, Is.EqualTo(1));
+                Assert.That(firstModule.TypedCount, Is.Zero);
+                Assert.That(firstModule.RawCount, Is.Zero);
+                Assert.That(secondModule.TypedCount, Is.EqualTo(1));
+                Assert.That(secondModule.RawCount, Is.EqualTo(1));
+            }
+            finally { feature.OnDetach(secondPhase); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GameplayProjection_FactoryFailureCleansClockAndCanRetry(bool returnsNull)
+        {
+            using var dispatcher = CreateGameplayDispatcher();
+            var source = new ProjectionOnlySource(CreatePlan("factory-retry").LaunchSpec) { Snapshots = dispatcher };
+            var state = new BattleGameplayPresentationState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var phase = new GamePhaseContext(null, features, null, state);
+            var attempts = 0;
+            var module = new ProbeProjectionModule();
+            var failure = new InvalidOperationException("factory-failed");
+            var modules = new GameplayPresentationModuleRegistry().RegisterProjection("team_deathmatch", () =>
+            {
+                if (++attempts > 1) return module;
+                if (returnsNull) return null;
+                throw failure;
+            });
+            var feature = new BattleGameplayPresentationFeature(modules: modules);
+            try
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => feature.OnAttach(phase));
+                if (returnsNull) StringAssert.Contains("projection module factory returned null: team_deathmatch", error.Message);
+                else Assert.That(error, Is.SameAs(failure));
+                FeedClock(dispatcher, "factory-retry", 1, 45000);
+                Assert.That(state.HasClock, Is.False);
+                feature.Tick(phase, 0);
+                feature.Tick(phase, 0);
+                FeedClock(dispatcher, "factory-retry", 2, 40000);
+                FeedProbe(dispatcher);
+                Assert.That(attempts, Is.EqualTo(2));
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(40000));
+                Assert.That(module.TypedCount, Is.EqualTo(1));
+            }
+            finally { feature.OnDetach(phase); }
+        }
+
+        [TestCase("clock")]
+        [TestCase("match")]
+        [TestCase("respawn")]
+        public void GameplayProjection_MissingRouteCleansPartialBindingAndCanRetry(string missing)
+        {
+            using var dispatcher = new FrameSnapshotDispatcher();
+            if (missing != "clock") GameplayClockSnapshotRoute.RegisterDecoder(dispatcher);
+            if (missing != "match") GameplayMatchSnapshotRoute.RegisterDecoder(dispatcher);
+            if (missing != "respawn") GameplayRespawnSnapshotRoute.RegisterDecoder(dispatcher);
+            var source = new ProjectionOnlySource(CreatePlan("route-retry").LaunchSpec) { Snapshots = dispatcher };
+            var state = new BattleGameplayPresentationState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var phase = new GamePhaseContext(null, features, null, state);
+            var feature = new BattleGameplayPresentationFeature();
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => feature.OnAttach(phase));
+                FeedGameplay(dispatcher, "route-retry", 1, 45000);
+                Assert.That(state.HasClock, Is.False);
+                Assert.That(state.Deathmatch.HasMatch, Is.False);
+                Assert.That(state.Respawns, Is.Empty);
+                if (missing == "clock") GameplayClockSnapshotRoute.RegisterDecoder(dispatcher);
+                if (missing == "match") GameplayMatchSnapshotRoute.RegisterDecoder(dispatcher);
+                if (missing == "respawn") GameplayRespawnSnapshotRoute.RegisterDecoder(dispatcher);
+                feature.Tick(phase, 0);
+                FeedGameplay(dispatcher, "route-retry", 2, 40000);
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(40000));
+                Assert.That(state.Match.Team1Score, Is.EqualTo(2));
+                Assert.That(state.Respawns[0].RemainingMilliseconds, Is.EqualTo(40000));
+            }
+            finally { feature.OnDetach(phase); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GameplayProjection_PartialBindFailureCleansScopeAndCanRetry(bool disposeThrows)
+        {
+            var source = new ProjectionOnlySource(CreatePlan("retry").LaunchSpec);
+            var state = new BattleGameplayPresentationState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var phase = new GamePhaseContext(null, features, null, state);
+            using var dispatcher = CreateGameplayDispatcher();
+            source.Snapshots = dispatcher;
+            var first = new ProbeProjectionModule { FailBind = true, FailDispose = disposeThrows };
+            var second = new ProbeProjectionModule();
+            var attempts = 0;
+            var modules = new GameplayPresentationModuleRegistry().RegisterProjection("team_deathmatch",
+                () => ++attempts == 1 ? first : second);
+            var feature = new BattleGameplayPresentationFeature(modules: modules);
+            var sink = new ProjectionLogSink();
+            var previousSink = Log.Sink;
+            Log.SetSink(sink);
+            try
+            {
+                Assert.That(Assert.Throws<InvalidOperationException>(() => feature.OnAttach(phase)).Message,
+                    Is.EqualTo("projection-bind"));
+                Assert.That(first.DisposeCount, Is.EqualTo(1));
+                Assert.That(sink.Failures.Count, Is.EqualTo(disposeThrows ? 1 : 0));
+                FeedClock(dispatcher, "retry", 1, 45000);
+                FeedProbe(dispatcher);
+                Assert.That(state.HasClock, Is.False);
+                Assert.That(first.TypedCount, Is.Zero);
+                Assert.That(first.RawCount, Is.Zero);
+
+                feature.Tick(phase, 0);
+                feature.Tick(phase, 0);
+                Assert.That(attempts, Is.EqualTo(2));
+                FeedClock(dispatcher, "retry", 2, 40000);
+                FeedProbe(dispatcher);
+                Assert.That(state.Clock.RemainingMilliseconds, Is.EqualTo(40000));
+                Assert.That(second.TypedCount, Is.EqualTo(1));
+                Assert.That(second.RawCount, Is.EqualTo(1));
+                Assert.That(first.TypedCount, Is.Zero);
+                feature.OnDetach(phase);
+                FeedProbe(dispatcher);
+                Assert.That(second.TypedCount, Is.EqualTo(1));
+                Assert.That(second.RawCount, Is.EqualTo(1));
+                Assert.That(second.DisposeCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                feature.OnDetach(phase);
+                Log.SetSink(previousSink);
+            }
+        }
+
+        [Test]
+        public void ProjectionScope_PreparesBeforeBindingAndCannotReactivateRetiredSubscriptions()
+        {
+            var context = new BattleContext();
+            using var dispatcher = CreateGameplayDispatcher();
+            using var scope = new BattleSnapshotSubscriptionScope(dispatcher);
+            var raw = 0;
+            var typed = 0;
+            scope.SnapshotReceived += (_, __) => raw++;
+            scope.Subscribe<GameplayClockData>(GameplayClockSnapshotRoute.OpCode, (_, __) => typed++);
+            FeedClock(dispatcher, "pending", 1, 45000);
+            Assert.That(raw, Is.Zero);
+            Assert.That(typed, Is.Zero);
+            context.BindSnapshotRouting(dispatcher, null, null);
+            var binding = new BattleSnapshotBinding(context, dispatcher);
+            scope.Activate(in binding);
+            FeedClock(dispatcher, "active", 2, 40000);
+            Assert.That(raw, Is.EqualTo(1));
+            Assert.That(typed, Is.EqualTo(1));
+            context.BindSnapshotRouting(dispatcher, null, null);
+            var replacement = new BattleSnapshotBinding(context, dispatcher);
+            Assert.Throws<InvalidOperationException>(() => scope.Activate(in replacement));
+            FeedClock(dispatcher, "retired", 3, 35000);
+            Assert.That(raw, Is.EqualTo(1));
+            Assert.That(typed, Is.EqualTo(1));
+            scope.Dispose();
+            FeedClock(dispatcher, "disposed", 4, 30000);
+            Assert.That(raw, Is.EqualTo(1));
+            Assert.That(typed, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ProjectionScope_RawCallbackRetirementStopsRemainingRawAndTypedCallbacks()
+        {
+            var context = BattleContext.Rent();
+            using var dispatcher = CreateGameplayDispatcher();
+            try
+            {
+                context.Plan = CreatePlan("raw-retirement");
+                var generation = context.BindSnapshotRouting(dispatcher, null, null);
+                var binding = new BattleSnapshotBinding(context, dispatcher);
+                using var scope = new BattleSnapshotSubscriptionScope(in binding);
+                var raw = 0;
+                var typed = 0;
+                scope.SnapshotReceived += (_, __) =>
+                {
+                    raw++;
+                    context.ClearSnapshotRouting(generation, dispatcher);
+                };
+                scope.SnapshotReceived += (_, __) => raw++;
+                scope.Subscribe<GameplayClockData>(GameplayClockSnapshotRoute.OpCode, (_, __) => typed++);
+                FeedClock(dispatcher, "raw-retirement", 1, 45000);
+                Assert.That(raw, Is.EqualTo(1));
+                Assert.That(typed, Is.Zero);
+                context.BindSnapshotRouting(dispatcher, null, null);
+                FeedClock(dispatcher, "raw-retirement", 2, 40000);
+                Assert.That(raw, Is.EqualTo(1));
+                Assert.That(typed, Is.Zero);
+            }
+            finally { BattleContext.Return(context); }
+        }
+
+        [Test]
+        public void Outcome_ReattachWithNewStateStopsWritingPreviousOutcome()
+        {
+            var source = new ProjectionOnlySource(CreatePlan("outcome-target").LaunchSpec);
+            using var dispatcher = CreateGameplayDispatcher();
+            source.Snapshots = dispatcher;
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var first = new BattleOutcomeState();
+            var second = new BattleOutcomeState();
+            var firstPhase = new GamePhaseContext(null, features, null, battleOutcome: first);
+            var secondPhase = new GamePhaseContext(null, features, null, battleOutcome: second);
+            var feature = new BattleOutcomeFeature();
+            try
+            {
+                feature.OnAttach(firstPhase);
+                FeedGameplay(dispatcher, "outcome-target", 1, 45000);
+                feature.OnAttach(secondPhase);
+                feature.OnAttach(secondPhase);
+                feature.Tick(secondPhase, 0);
+                FeedGameplay(dispatcher, "outcome-target", 2, 40000);
+                Assert.That(first.LatestFrame, Is.EqualTo(1));
+                Assert.That(second.LatestFrame, Is.EqualTo(2));
+                feature.OnDetach(secondPhase);
+                FeedGameplay(dispatcher, "outcome-target", 3, 35000);
+                Assert.That(first.LatestFrame, Is.EqualTo(1));
+                Assert.That(second.LatestFrame, Is.EqualTo(2));
+            }
+            finally { feature.OnDetach(secondPhase); }
+        }
+
+        [Test]
+        public void Outcome_FailedSubscriptionCanRetryWithoutChangingIdentityRules()
+        {
+            var source = new ProjectionOnlySource(CreatePlan("outcome-retry").LaunchSpec);
+            using var dispatcher = new FrameSnapshotDispatcher();
+            source.Snapshots = dispatcher;
+            var outcome = new BattleOutcomeState();
+            var features = new TestFeatureStore();
+            features.Set<IBattleGameplayPresentationSource>(source);
+            var phase = new GamePhaseContext(null, features, null, battleOutcome: outcome);
+            var feature = new BattleOutcomeFeature();
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => feature.OnAttach(phase));
+                GameplayMatchSnapshotRoute.RegisterDecoder(dispatcher);
+                feature.Tick(phase, 0);
+                var match = new GameplayMatchData(1, GameplayClockPhase.Ended, 5, 1, 1, 20,
+                    "score", "outcome-retry", 20);
+                dispatcher.Feed(new FramePacket(new WorldId("gameplay-route"), new FrameIndex(20),
+                    Array.Empty<PlayerInputCommand>(), new WorldStateSnapshot(GameplayMatchSnapshotRoute.OpCode,
+                        GameplayMatchSnapshotCodec.Encode(in match))));
+                Assert.That(outcome.HasAuthoritativeResult, Is.True);
+                Assert.That(outcome.Result.WinTeamId, Is.EqualTo(1));
+                Assert.Throws<InvalidOperationException>(() => outcome.SetIdentity(1, "different-match"));
+            }
+            finally { feature.OnDetach(phase); }
+        }
+
+        private sealed class ProjectionLogSink : ILogSink
+        {
+            internal readonly List<Exception> Failures = new List<Exception>();
+            public void Info(string message) { }
+            public void Warning(string message) { }
+            public void Error(string message) => Assert.Fail(message);
+            public void Exception(Exception exception, string message = null) => Failures.Add(exception);
+        }
+
+        /*
+         * 故意不释放模块取得的令牌，用于验证宿主作用域能兜住部分绑定和扩展模块的清理失败。
+         */
+        private sealed class ProbeProjectionModule : IGameplayProjectionModule
+        {
+            internal const int OpCode = 98761;
+            internal bool FailBind;
+            internal bool FailDispose;
+            internal int TypedCount;
+            internal int RawCount;
+            internal int DisposeCount;
+            public void Bind(ISnapshotDispatcher snapshots, BattleGameplayPresentationState state)
+            {
+                snapshots.RegisterDecoder<int>(OpCode, (in WorldStateSnapshot _, out int value) =>
+                {
+                    value = 1;
+                    return true;
+                });
+                snapshots.Subscribe<int>(OpCode, (_, __) => TypedCount++);
+                snapshots.SnapshotReceived += (_, value) => { if (value.OpCode == OpCode) RawCount++; };
+                if (FailBind) throw new InvalidOperationException("projection-bind");
+            }
+            public void Dispose()
+            {
+                DisposeCount++;
+                if (FailDispose) throw new InvalidOperationException("projection-dispose");
+            }
+        }
+
+        private static void FeedProbe(FrameSnapshotDispatcher dispatcher) =>
+            dispatcher.Feed(new FramePacket(new WorldId("gameplay-route"), new FrameIndex(1),
+                Array.Empty<PlayerInputCommand>(), new WorldStateSnapshot(ProbeProjectionModule.OpCode, Array.Empty<byte>())));
+
+        private static void FeedGameplay(FrameSnapshotDispatcher dispatcher, string matchId, int frame, int remaining)
+        {
+            FeedClock(dispatcher, matchId, frame, remaining);
+            var match = new GameplayMatchData(1, GameplayClockPhase.Running, frame, 0, 0, 0,
+                string.Empty, matchId, frame);
+            dispatcher.Feed(new FramePacket(new WorldId("gameplay-route"), new FrameIndex(frame),
+                Array.Empty<PlayerInputCommand>(), new WorldStateSnapshot(GameplayMatchSnapshotRoute.OpCode,
+                    GameplayMatchSnapshotCodec.Encode(in match))));
+            var respawns = new[] { new GameplayRespawnData(1, remaining) };
+            dispatcher.Feed(new FramePacket(new WorldId("gameplay-route"), new FrameIndex(frame),
+                Array.Empty<PlayerInputCommand>(), new WorldStateSnapshot(GameplayRespawnSnapshotRoute.OpCode,
+                    GameplayRespawnSnapshotCodec.Encode(respawns))));
+        }
+
         private sealed class ProjectionOnlySource : IBattleGameplayPresentationSource
         {
             public ProjectionOnlySource(MobaBattleLaunchSpec launchSpec) { LaunchSpec = launchSpec; }
@@ -355,6 +912,84 @@ namespace AbilityKit.Game.Test.UnitTest
 
             StringAssert.Contains("projection",
                 Assert.Throws<InvalidOperationException>(() => registry.ValidateCatalog(catalog)).Message);
+        }
+
+        [TestCase("projection")]
+        [TestCase("HUD")]
+        [TestCase("settlement")]
+        public void Profiles_FormalCompositionRejectsMissingModuleWithoutInvokingFactories(string missing)
+        {
+            var catalog = new GameplayPresentationProfileCatalog(new[]
+            {
+                new GameplayPresentationProfile(2, "arena", "arena", "arena")
+            });
+            var calls = 0;
+            var modules = new GameplayPresentationModuleRegistry();
+            if (missing != "projection") modules.RegisterProjection("arena", () => { calls++; return null; });
+            if (missing != "HUD") modules.RegisterHud("arena", () => { calls++; return null; });
+            if (missing != "settlement") modules.RegisterSettlement("arena", () => { calls++; return null; });
+            var provider = new UnityMobaFeatureFactoryProvider(catalog, modules);
+            var error = Assert.Throws<InvalidOperationException>(() => provider.CreateFeatureFactoryRegistry(
+                () => { calls++; return null; }));
+            StringAssert.Contains("Gameplay 2 " + missing + " module is missing: arena", error.Message);
+            Assert.That(calls, Is.Zero);
+        }
+
+        [TestCase("HUD")]
+        [TestCase("settlement")]
+        public void Profiles_NullModuleFactoryReportsKindAndId(string kind)
+        {
+            var modules = new GameplayPresentationModuleRegistry()
+                .RegisterHud("arena", () => null)
+                .RegisterSettlement("arena", () => null);
+            var error = Assert.Throws<InvalidOperationException>(() =>
+            {
+                if (kind == "HUD") modules.CreateHud("arena");
+                else modules.CreateSettlement("arena");
+            });
+            StringAssert.Contains(kind + " module factory returned null: arena", error.Message);
+        }
+
+        [TestCase("missing-session")]
+        [TestCase("missing-source")]
+        [TestCase("wrong-order")]
+        [TestCase("complete")]
+        public void GameplayProjection_FormalContractValidatesDependenciesBeforeCreatingFeatures(string scenario)
+        {
+            var formal = new UnityMobaFeatureFactoryProvider().CreateFeatureFactoryRegistry(() => null);
+            var contract = formal.GetContract("gameplay_presentation");
+            var calls = 0;
+            var factories = new MobaFeatureFactoryRegistry()
+                .Register("source", (in GamePhaseContext _) => { calls++; return null; },
+                    new MobaFeatureContract(MobaFeatureLifetime.Battle, providedPorts:
+                        scenario == "missing-source" ? Array.Empty<Type>() : new[] { typeof(IBattleGameplayPresentationSource) }))
+                .Register("session", (in GamePhaseContext _) => { calls++; return null; },
+                    new MobaFeatureContract(MobaFeatureLifetime.Battle))
+                .Register("gameplay_presentation", (in GamePhaseContext _) => { calls++; return null; }, contract);
+            var ids = scenario == "missing-session"
+                ? new[] { "source", "gameplay_presentation" }
+                : scenario == "wrong-order"
+                    ? new[] { "source", "gameplay_presentation", "session" }
+                    : new[] { "source", "session", "gameplay_presentation" };
+            /*
+             * 直接验收正式声明与组合校验器，避免标准 Prepare 的固定玩法前置规则
+             * 提前拒绝夹具，遮蔽这里要核对的模块依赖诊断。
+             */
+            const string stateId = "Battle.InMatch";
+            var featuresByState = new Dictionary<string, IReadOnlyList<string>> { [stateId] = ids };
+            var actionsByState = new Dictionary<string, IReadOnlyList<string>> { [stateId] = Array.Empty<string>() };
+            var standard = MobaBattleFlowProfile.CreateStandard().Resolve();
+            var composition = new MobaBattleFlowComposition("projection-acceptance", new[] { stateId },
+                featuresByState, featuresByState, standard.SessionModuleIds, actionsByState, actionsByState,
+                standard.Topology);
+            if (scenario == "complete") Assert.DoesNotThrow(() => composition.ValidateFactories(factories));
+            else
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => composition.ValidateFactories(factories));
+                StringAssert.Contains("gameplay_presentation", error.Message);
+                StringAssert.Contains(scenario == "missing-source" ? nameof(IBattleGameplayPresentationSource) : "session", error.Message);
+            }
+            Assert.That(calls, Is.Zero);
         }
 
         [Test]

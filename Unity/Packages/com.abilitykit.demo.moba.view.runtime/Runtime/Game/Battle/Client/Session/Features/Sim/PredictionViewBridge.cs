@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.Game.Battle.Entity;
+using ActorSpawnKind = AbilityKit.Demo.Moba.Share.ActorSpawnKind;
 using AbilityKit.Network.Battle.Projection;
-using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.World.ECS;
 using UnityEngine;
 
@@ -128,18 +128,11 @@ namespace AbilityKit.Game.Flow
             if (!_viewLookup.TryResolve(_viewWorld, netId, out var viewEntity))
             {
                 if (_viewContext?.EntityFactory == null || !data.Has(ActorProjectionFields.Spawn)) return;
-                viewEntity = data.Kind == (int)SpawnEntityKind.Projectile
-                    ? _viewContext.EntityFactory.CreateProjectile(netId, new BattleNetId(data.OwnerNetId), data.Code)
-                    : data.Kind == (int)SpawnEntityKind.Minion
-                        ? _viewContext.EntityFactory.CreateMinion(netId, data.Code)
-                    : data.Kind == (int)SpawnEntityKind.Summon
-                        ? _viewContext.EntityFactory.CreateSummon(netId, data.Code, new BattleNetId(data.OwnerNetId))
-                        : data.Kind == (int)SpawnEntityKind.Building
-                            ? _viewContext.EntityFactory.CreateBuilding(netId, data.Code)
-                            : _viewContext.EntityFactory.CreateCharacter(netId, data.Code);
+                viewEntity = BattleSnapshotEntityApplier.CreateActor(_viewContext.EntityFactory, netId,
+                    (ActorSpawnKind)data.Kind, data.Code, data.OwnerNetId);
             }
 
-            ApplyTransform(in data, in viewEntity);
+            if (data.Has(ActorProjectionFields.Core)) ApplyTransform(in data, in viewEntity);
             if (_viewContext != null &&
                 viewEntity.TryGetRef(out BattleCharacterComponent character) && character != null)
             {
@@ -156,25 +149,22 @@ namespace AbilityKit.Game.Flow
         private void ApplyTransform(in ActorProjectionData data, in IEntity entity)
         {
             if (!entity.TryGetRef(out BattleTransformComponent viewTransform) || viewTransform == null) return;
-            viewTransform.Position = new Vector3(data.PosX, data.PosY, data.PosZ) + _offset;
-            viewTransform.Forward = RotationToForward(data.RotX, data.RotY, data.RotZ, data.RotW);
-            _viewContext?.DirtyEntities?.Add(entity.Id);
+            BattleSnapshotEntityApplier.ApplyPose(_viewContext, entity, viewTransform,
+                new Vector3(data.PosX, data.PosY, data.PosZ) + _offset,
+                RotationToForward(data.RotX, data.RotY, data.RotZ, data.RotW));
         }
 
         /// <summary>
-        /// The primary view keeps snapshot-owned entities; an independent view owns its actors.
+        /// 主视图保留快照拥有的实体；独立视图只清理自己创建的角色，不推定退场原因。
         /// </summary>
         public void RemoveActor(int actorId, int frame)
         {
             if (_viewContext == null || actorId <= 0) return;
-            var netId = new BattleNetId(actorId);
-            if (_viewLookup.TryResolve(_viewWorld, netId, out var entity) && entity.IsValid)
-                entity.Destroy();
-            _viewLookup.Unbind(netId);
+            BattleSnapshotEntityApplier.RemoveActor(_viewWorld, _viewLookup, actorId);
             _activeActors.Remove(actorId);
         }
 
-        // forward = q * (0,0,1)，与 Transform3.Forward = Rotation.Rotate(Vec3.Forward) 同语义
+        /* forward = q * (0,0,1)，与 Transform3.Forward = Rotation.Rotate(Vec3.Forward) 同语义。 */
         private static Vector3 RotationToForward(float x, float y, float z, float w)
         {
             return new Vector3(

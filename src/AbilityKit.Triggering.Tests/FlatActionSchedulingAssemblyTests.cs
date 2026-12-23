@@ -67,6 +67,143 @@ public sealed class FlatActionSchedulingAssemblyTests
     }
 
     [Fact]
+    public void Typed_and_dynamic_root_registration_share_effective_plan_contract()
+    {
+        var bus = new EventBus();
+        var rootCalls = new List<(string Name, int Value)>();
+        var flatCalls = new List<ActionId>();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), CreateActions(flatCalls));
+        var key = new EventKey<int>(Event.IntId);
+        var control = new TriggerExecutionControlPlan(ETriggerExecutionMode.Once);
+        var firstPlan = new TriggerPlan<object>(0, 10, PlanId, actions: CreateMixedPlan().Actions, executionControl: in control);
+        var secondPlan = new TriggerPlan<object>(0, 1, PlanId + 1, actions: CreateMixedPlan().Actions);
+        var firstRoot = new RecordingRoot("first", rootCalls);
+        var secondRoot = new RecordingRoot("second", rootCalls);
+        var typed = secondPlan.AsArgs<int>();
+
+        using var second = runner.RegisterPlan(key, in typed, secondRoot);
+        using var first = runner.RegisterPlan(key.IntId, typeof(int), in firstPlan, firstRoot);
+        Assert.True(bus.HasSubscribers(key));
+        Assert.False(bus.HasSubscribers(Event));
+        bus.Publish(key, 12);
+        bus.Publish(key, 34);
+        Assert.Equal(new[] { ("first", 12), ("second", 12), ("second", 34) }, rootCalls);
+        Assert.Empty(flatCalls);
+        first.Dispose();
+        second.Dispose();
+        Assert.False(bus.HasSubscribers(key));
+        bus.Publish(key, 56);
+        Assert.Equal(3, rootCalls.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Explicit_null_root_still_requires_flat_action_scheduler(bool dynamicRegistration)
+    {
+        var bus = new EventBus();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), new ActionRegistry());
+        var mixed = CreateMixedPlan();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var registration = dynamicRegistration
+                ? runner.RegisterPlan(Event.IntId, typeof(object), in mixed, executionRoot: null!)
+                : runner.RegisterPlan(Event, in mixed, executionRoot: null!);
+        });
+        AssertMissingManager(error);
+        Assert.False(bus.HasSubscribers(Event));
+    }
+
+    private sealed class RecordingRoot(string name, List<(string Name, int Value)> calls) : ITriggerPlanExecutable
+    {
+        public string Name => name;
+        public ETriggerPlanExecutableKind Kind => ETriggerPlanExecutableKind.Action;
+        public float Weight => 1f;
+
+        public TriggerPlanExecutionResult Execute<TCtx>(object args, in ExecCtx<TCtx> ctx) where TCtx : class
+        {
+            calls.Add((Name, Assert.IsType<int>(args)));
+            return TriggerPlanExecutionResult.Success();
+        }
+    }
+
+    [Fact]
+    public void Decorated_registrations_keep_typed_payload_and_independent_execution_state()
+    {
+        var bus = new EventBus();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), new ActionRegistry());
+        var key = new EventKey<int>(Event.IntId);
+        var calls = new List<(string Name, int Value)>();
+        var control = new TriggerExecutionControlPlan(ETriggerExecutionMode.Once);
+        var plan = new TriggerPlan<object>(0, 1, PlanId, actions: CreateMixedPlan().Actions, executionControl: in control);
+        var typed = plan.AsArgs<int>();
+        var firstDecorator = new PayloadDecorator(12);
+        var secondDecorator = new PayloadDecorator(34);
+
+        using var first = runner.RegisterPlan(key.IntId, typeof(int), in plan, new RecordingRoot("first", calls), firstDecorator);
+        using var second = runner.RegisterPlan(key, in typed, new RecordingRoot("second", calls), secondDecorator);
+        Assert.Equal(typeof(int), firstDecorator.ArgsType);
+        Assert.Equal(typeof(int), secondDecorator.ArgsType);
+        Assert.True(TriggerRunner<object>.TryGetRegistrationOrder(first, out var firstOrder));
+        Assert.True(TriggerRunner<object>.TryGetRegistrationOrder(second, out var secondOrder));
+        Assert.True(firstOrder < secondOrder);
+        bus.Publish(key, 99);
+        bus.Publish(key, 12);
+        bus.Publish(key, 12);
+        bus.Publish(key, 34);
+        bus.Publish(key, 34);
+        Assert.Equal(new[] { ("first", 12), ("second", 34) }, calls);
+        first.Dispose();
+        Assert.True(bus.HasSubscribers(key));
+        second.Dispose();
+        Assert.False(bus.HasSubscribers(key));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Decoration_failure_does_not_register_a_partial_trigger(bool dynamicRegistration)
+    {
+        var bus = new EventBus();
+        var runner = new TriggerRunner<object>(bus, new FunctionRegistry(), new ActionRegistry());
+        var plan = new TriggerPlan<object>(0, 0, PlanId);
+        var decorator = new RejectingDecorator();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var registration = dynamicRegistration
+                ? runner.RegisterPlan(Event.IntId, typeof(object), in plan, null!, decorator)
+                : runner.RegisterPlan(Event, in plan, null!, decorator);
+        });
+        Assert.Same(decorator.Error, error);
+        Assert.False(bus.HasSubscribers(Event));
+    }
+
+    private sealed class PayloadDecorator(int accepted) : ITriggerPlanDecorator<object>
+    {
+        public Type? ArgsType { get; private set; }
+
+        public ITrigger<TArgs, object> Decorate<TArgs>(PlannedTrigger<TArgs, object> trigger)
+        {
+            ArgsType = typeof(TArgs);
+            return new PayloadGate<TArgs>(trigger, accepted);
+        }
+    }
+
+    private sealed class PayloadGate<TArgs>(PlannedTrigger<TArgs, object> inner, int accepted) : ITrigger<TArgs, object>, ITriggerWithId
+    {
+        public int TriggerId => inner.TriggerId;
+        public ITriggerCue Cue => inner.Cue;
+        public bool Evaluate(in TArgs args, in ExecCtx<object> ctx) => Equals(args, accepted) && inner.Evaluate(in args, in ctx);
+        public void Execute(in TArgs args, in ExecCtx<object> ctx) => inner.Execute(in args, in ctx);
+    }
+
+    private sealed class RejectingDecorator : ITriggerPlanDecorator<object>
+    {
+        public InvalidOperationException Error { get; } = new("Decoration rejected.");
+        public ITrigger<TArgs, object> Decorate<TArgs>(PlannedTrigger<TArgs, object> trigger) => throw Error;
+    }
+
+    [Fact]
     public void Assembly_failure_keeps_the_context_of_already_scheduled_actions()
     {
         var bus = new EventBus();

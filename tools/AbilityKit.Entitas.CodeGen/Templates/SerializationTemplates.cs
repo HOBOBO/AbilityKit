@@ -103,6 +103,12 @@ public static class SerializationTemplates
         sb.Append('\n');
         AppendRestore(ctx, serializable, plainTypes, sb);
 
+        if (plainTypes.Values.Any(type => type.IsEnum))
+        {
+            sb.Append("\n    private static class EnumValues<T> where T : struct, System.Enum {\n");
+            sb.Append("        internal static readonly System.Collections.Generic.HashSet<T> Defined = new System.Collections.Generic.HashSet<T>((T[])System.Enum.GetValues(typeof(T)));\n    }\n");
+        }
+
         sb.Append("\n    private static bool ReadPresence(System.IO.BinaryReader r) {\n");
         sb.Append("        var value = r.ReadByte();\n        if (value > 1) throw new System.IO.InvalidDataException(\"Invalid presence marker.\");\n        return value == 1;\n    }\n");
         sb.Append("\n    private static int ReadCollectionCount(System.IO.BinaryReader r) {\n");
@@ -147,7 +153,7 @@ public static class SerializationTemplates
     private static void AppendSingleWrite(string access, FieldInfo f,
         Dictionary<string, PlainTypeInfo> plainTypes, StringBuilder sb, string indent)
     {
-        AppendValueWrite($"{access}.{f.Name}", f.TypeFqn, plainTypes, sb, indent, f.Name);
+        AppendValueWrite($"{access}.{Templates.Identifier(f.Name)}", f.TypeFqn, plainTypes, sb, indent, f.Name);
     }
 
     /// <summary>
@@ -208,11 +214,18 @@ public static class SerializationTemplates
             sb.AppendLine($"{indent}w.Write({expr} == null ? -1 : {expr}.Count);");
             sb.AppendLine($"{indent}if ({expr} != null) {{");
             sb.AppendLine($"{indent}    if ({expr}.GetType() != typeof({t}) || !object.ReferenceEquals({expr}.Comparer, System.Collections.Generic.EqualityComparer<{key}>.Default)) throw new System.IO.InvalidDataException(\"Unsupported dictionary runtime shape or comparer.\");");
-            sb.AppendLine($"{indent}    var keys{path} = new System.Collections.Generic.List<{key}>({expr}.Keys);");
-            sb.AppendLine($"{indent}    keys{path}.Sort();");
-            sb.AppendLine($"{indent}    foreach (var key{path} in keys{path}) {{");
-            AppendValueWrite("key" + path, key, plainTypes, sb, indent + "        ", path + "Key");
-            AppendValueWrite($"{expr}[key{path}]", value, plainTypes, sb, indent + "        ", path + "Value");
+            sb.AppendLine($"{indent}    var keys{path} = System.Buffers.ArrayPool<int>.Shared.Rent({expr}.Count);");
+            sb.AppendLine($"{indent}    try {{");
+            sb.AppendLine($"{indent}        var count{path} = 0;");
+            sb.AppendLine($"{indent}        foreach (var pair{path} in {expr}) keys{path}[count{path}++] = (int)pair{path}.Key;");
+            sb.AppendLine($"{indent}        System.Array.Sort(keys{path}, 0, count{path});");
+            sb.AppendLine($"{indent}        for (var index{path} = 0; index{path} < count{path}; index{path}++) {{");
+            sb.AppendLine($"{indent}            var key{path} = ({key})keys{path}[index{path}];");
+            AppendValueWrite("key" + path, key, plainTypes, sb, indent + "            ", path + "Key");
+            sb.AppendLine($"{indent}            var item{path} = {expr}[key{path}];");
+            AppendValueWrite("item" + path, value, plainTypes, sb, indent + "            ", path + "Value");
+            sb.AppendLine($"{indent}        }}\n{indent}    }} finally {{");
+            sb.AppendLine($"{indent}        System.Buffers.ArrayPool<int>.Shared.Return(keys{path});");
             sb.AppendLine($"{indent}    }}\n{indent}}}");
             return;
         }
@@ -226,19 +239,36 @@ public static class SerializationTemplates
                 indent += "    ";
             }
             foreach (var field in info.Fields)
-                AppendValueWrite(expr + "." + field.Name, field.TypeFqn, plainTypes, sb, indent, path + field.Name);
+                AppendValueWrite(expr + "." + Templates.Identifier(field.Name), field.TypeFqn, plainTypes, sb, indent, path + field.Name);
             if (info.Kind == "class") sb.AppendLine(indent[..^4] + "}");
             return;
         }
 
-        sb.AppendLine($"{indent}if (!System.Enum.IsDefined(typeof({t}), {expr})) throw new System.IO.InvalidDataException(\"Unknown enum value.\");");
+        sb.AppendLine($"{indent}if (!EnumValues<{t}>.Defined.Contains({expr})) throw new System.IO.InvalidDataException(\"Unknown enum value.\");");
         sb.Append(indent).Append("w.Write((int)(").Append(expr).Append("));\n");
+    }
+
+    private static int DictionaryDepth(string type, Dictionary<string, PlainTypeInfo> plainTypes)
+    {
+        if (type.EndsWith("[]", StringComparison.Ordinal)) return DictionaryDepth(type[..^2], plainTypes);
+        if (TryDictionary(type, out _, out var value)) return 1 + DictionaryDepth(value, plainTypes);
+        if (KnownLeafTypes.Contains(type) || !plainTypes.TryGetValue(type, out var data) || data.IsEnum) return 0;
+        return data.Fields.Max(field => DictionaryDepth(field.TypeFqn, plainTypes));
     }
 
     private static void AppendRestore(string ctx, List<PinnedComponent> entries,
         Dictionary<string, PlainTypeInfo> plainTypes, StringBuilder sb)
     {
+        var inspectable = entries.Select(entry => entry.Definition!)
+            .Where(def => def.IsBlob && !def.IsFlag && def.Fields.Max(field => DictionaryDepth(field.TypeFqn, plainTypes)) == 1)
+            .ToHashSet();
         sb.Append("    public static void Restore(global::").Append(ctx).Append("Entity e, System.IO.BinaryReader r) {\n");
+        if (inspectable.Count != 0)
+        {
+            sb.Append("        RestoreForInspection(e, r, null, null);\n    }\n\n");
+            sb.Append("    /// <summary>\n    /// 仅对指定的单层字典组件校验而不挂载；其余组件正常恢复。键集合由调用方独占并使用默认比较器。\n    /// </summary>\n");
+            sb.Append("    internal static void RestoreForInspection(global::").Append(ctx).Append("Entity e, System.IO.BinaryReader r, System.Type validateOnly, System.Collections.Generic.HashSet<int> inspectionKeys) {\n");
+        }
         foreach (var entry in entries)
         {
             var def = entry.Definition!;
@@ -252,11 +282,28 @@ public static class SerializationTemplates
                 continue;
             }
 
-            sb.Append("        if (r.ReadBoolean()) {\n");
             var locals = new List<string>();
+            var used = new HashSet<string>(StringComparer.Ordinal) { "e", "r" };
+            if (inspectable.Count != 0) used.UnionWith(new[] { "validateOnly", "inspectionKeys" });
+            if (inspectable.Contains(def))
+            {
+                var inspectionLocals = new HashSet<string>(used, StringComparer.Ordinal);
+                sb.Append("        if (validateOnly == typeof(global::").Append(def.ClassFqn).Append(")) {\n");
+                sb.Append("            if (r.ReadBoolean()) {\n");
+                foreach (var field in def.Fields)
+                {
+                    var local = AllocateLocal(Templates.LowerFirst(field.Name), inspectionLocals);
+                    AppendValueRestore(local, field.TypeFqn, plainTypes, sb, "                ", inspectionLocals, validateOnly: true);
+                }
+                sb.Append("            }\n        } else ");
+            }
+            else sb.Append("        ");
+            sb.Append("if (r.ReadBoolean()) {\n");
             foreach (var f in def.Fields)
             {
-                AppendSingleRestore(f, plainTypes, sb, "            ", locals);
+                var local = AllocateLocal(Templates.LowerFirst(f.Name), used);
+                AppendValueRestore(local, f.TypeFqn, plainTypes, sb, "            ", used);
+                locals.Add(local);
             }
             sb.Append("            e.Replace").Append(def.ComponentName)
               .Append('(').Append(string.Join(", ", locals)).Append(");\n");
@@ -267,67 +314,84 @@ public static class SerializationTemplates
         sb.Append("    }\n");
     }
 
-    private static void AppendSingleRestore(FieldInfo f, Dictionary<string, PlainTypeInfo> plainTypes,
-        StringBuilder sb, string indent, List<string> locals)
+    private static string AllocateLocal(string preferred, HashSet<string> used)
     {
-        var local = Templates.LowerFirst(f.Name);
-        AppendValueRestore(local, f.TypeFqn, plainTypes, sb, indent);
-        locals.Add(local);
+        var stem = preferred.TrimStart('@');
+        var candidate = stem;
+        for (var suffix = 2; !used.Add(candidate); suffix++) candidate = stem + "_" + suffix;
+        return Templates.Identifier(candidate);
     }
 
     private static void AppendValueRestore(string local, string t,
-        Dictionary<string, PlainTypeInfo> plainTypes, StringBuilder sb, string indent)
+        Dictionary<string, PlainTypeInfo> plainTypes, StringBuilder sb, string indent, HashSet<string> used,
+        bool validateOnly = false)
     {
+        var assignment = validateOnly ? "" : $"var {local} = ";
         if (t == "string")
         {
-            sb.AppendLine($"{indent}var {local} = ReadPresence(r) ? r.ReadString() : null;");
+            sb.AppendLine(validateOnly ? $"{indent}if (ReadPresence(r)) r.ReadString();" : $"{indent}var {local} = ReadPresence(r) ? r.ReadString() : null;");
             return;
         }
         if (PrimitiveReaders.TryGetValue(t, out var reader))
         {
-            sb.AppendLine($"{indent}var {local} = r.{reader}();");
+            sb.AppendLine($"{indent}{assignment}r.{reader}();");
             return;
         }
         var knownLeaf = ReadKnownLeaf(t);
         if (knownLeaf is not null)
         {
-            sb.AppendLine($"{indent}var {local} = {knownLeaf};");
+            sb.AppendLine($"{indent}{assignment}{knownLeaf};");
             return;
         }
         if (t.EndsWith("[]", StringComparison.Ordinal))
         {
             var elem = t[..^2];
-            var count = local + "Count";
-            var index = local + "Index";
+            var count = AllocateLocal(local + "Count", used);
+            var index = AllocateLocal(local + "Index", used);
+            var item = AllocateLocal(local + "Item", used);
             sb.AppendLine($"{indent}var {count} = ReadCollectionCount(r);");
-            sb.AppendLine($"{indent}var {local} = {count} == -1 ? null : new {elem}[{count}];");
+            if (!validateOnly) sb.AppendLine($"{indent}var {local} = {count} == -1 ? null : new {elem}[{count}];");
             sb.AppendLine($"{indent}for (var {index} = 0; {index} < {count}; {index}++) {{");
-            AppendValueRestore(local + "Item", elem, plainTypes, sb, indent + "    ");
-            sb.AppendLine($"{indent}    {local}[{index}] = {local}Item;\n{indent}}}");
+            AppendValueRestore(item, elem, plainTypes, sb, indent + "    ", used, validateOnly);
+            if (!validateOnly) sb.Append($"{indent}    {local}[{index}] = {item};\n");
+            sb.AppendLine(indent + "}");
             return;
         }
         if (TryDictionary(t, out var key, out var value))
         {
-            sb.AppendLine($"{indent}var {local}Count = ReadCollectionCount(r);");
-            sb.AppendLine($"{indent}var {local} = {local}Count == -1 ? null : new {t}();");
-            sb.AppendLine($"{indent}for (var {local}Index = 0; {local}Index < {local}Count; {local}Index++) {{");
-            AppendValueRestore(local + "Key", key, plainTypes, sb, indent + "    ");
-            sb.AppendLine($"{indent}    if ({local}.ContainsKey({local}Key)) throw new System.IO.InvalidDataException(\"Duplicate dictionary key.\");");
-            AppendValueRestore(local + "Value", value, plainTypes, sb, indent + "    ");
-            sb.AppendLine($"{indent}    {local}.Add({local}Key, {local}Value);\n{indent}}}");
+            var count = AllocateLocal(local + "Count", used);
+            var index = AllocateLocal(local + "Index", used);
+            var keyLocal = AllocateLocal(local + "Key", used);
+            var valueLocal = AllocateLocal(local + "Value", used);
+            sb.AppendLine($"{indent}var {count} = ReadCollectionCount(r);");
+            if (key != "int")
+                sb.AppendLine($"{indent}if ({count} > EnumValues<{key}>.Defined.Count) throw new System.IO.InvalidDataException(\"Too many distinct enum keys.\");");
+            if (validateOnly) sb.AppendLine($"{indent}inspectionKeys.Clear();");
+            else
+            {
+                var capacity = key == "int" ? "" : count;
+                sb.AppendLine($"{indent}var {local} = {count} == -1 ? null : new {t}({capacity});");
+            }
+            sb.AppendLine($"{indent}for (var {index} = 0; {index} < {count}; {index}++) {{");
+            AppendValueRestore(keyLocal, key, plainTypes, sb, indent + "    ", used);
+            var duplicate = validateOnly ? $"!inspectionKeys.Add((int){keyLocal})" : $"{local}.ContainsKey({keyLocal})";
+            sb.AppendLine($"{indent}    if ({duplicate}) throw new System.IO.InvalidDataException(\"Duplicate dictionary key.\");");
+            AppendValueRestore(valueLocal, value, plainTypes, sb, indent + "    ", used, validateOnly);
+            if (!validateOnly) sb.Append($"{indent}    {local}.Add({keyLocal}, {valueLocal});\n");
+            sb.AppendLine(indent + "}");
             return;
         }
         if (plainTypes.TryGetValue(t, out var single) && !single.IsEnum)
         {
             var nullable = single.Kind == "class";
-            sb.AppendLine($"{indent}var {local} = {(nullable ? "ReadPresence(r) ? new " + t + "() : null" : "new " + t + "()")};");
-            if (nullable) sb.AppendLine($"{indent}if ({local} != null) {{");
+            if (!validateOnly) sb.AppendLine($"{indent}var {local} = {(nullable ? "ReadPresence(r) ? new " + t + "() : null" : "new " + t + "()")};");
+            if (nullable) sb.AppendLine(validateOnly ? $"{indent}if (ReadPresence(r)) {{" : $"{indent}if ({local} != null) {{");
             var inner = nullable ? indent + "    " : indent;
             foreach (var field in single.Fields)
             {
-                var nested = local + field.Name;
-                AppendValueRestore(nested, field.TypeFqn, plainTypes, sb, inner);
-                sb.AppendLine($"{inner}{local}.{field.Name} = {nested};");
+                var nested = AllocateLocal(local + field.Name, used);
+                AppendValueRestore(nested, field.TypeFqn, plainTypes, sb, inner, used, validateOnly);
+                if (!validateOnly) sb.AppendLine($"{inner}{local}.{Templates.Identifier(field.Name)} = {nested};");
             }
             if (nullable) sb.AppendLine(indent + "}");
             return;
@@ -335,7 +399,7 @@ public static class SerializationTemplates
         if (plainTypes.TryGetValue(t, out var info) && info.IsEnum)
         {
             sb.AppendLine($"{indent}var {local} = ({t})r.ReadInt32();");
-            sb.AppendLine($"{indent}if (!System.Enum.IsDefined(typeof({t}), {local})) throw new System.IO.InvalidDataException(\"Unknown enum value.\");");
+            sb.AppendLine($"{indent}if (!EnumValues<{t}>.Defined.Contains({local})) throw new System.IO.InvalidDataException(\"Unknown enum value.\");");
             return;
         }
         throw new InvalidOperationException($"序列化恢复生成遇到未支持字段类型（校验阶段应已拦截）: {t}");

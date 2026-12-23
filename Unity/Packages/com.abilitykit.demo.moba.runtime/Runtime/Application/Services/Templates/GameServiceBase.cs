@@ -1,7 +1,6 @@
 using System;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Logging;
 
 namespace AbilityKit.Demo.Moba.Services.Templates
@@ -99,7 +98,7 @@ namespace AbilityKit.Demo.Moba.Services.Templates
     }
 
     /// <summary>
-    /// 会发布触发事件的逻辑世界服务基类。
+    /// 装配触发事件总线的逻辑世界服务基类，发布方自行持有领域类型化事件键。
     /// </summary>
     public abstract class LogicWorldEventServiceBase<TService> : LogicWorldInitializableServiceBase<TService>
         where TService : class
@@ -109,25 +108,6 @@ namespace AbilityKit.Demo.Moba.Services.Templates
         protected override void OnServicesReady(IWorldResolver resolver)
         {
             EventBus = resolver.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
-        }
-
-        protected void Publish<T>(string eventId, in T payload) where T : struct
-        {
-            if (EventBus == null)
-            {
-                LogWarning("EventBus is null, cannot publish event");
-                return;
-            }
-
-            var eid = TriggeringIdUtil.GetEventEid(eventId);
-            EventBus.Publish(new EventKey<T>(eid), in payload);
-
-            var objectKey = new EventKey<object>(eid);
-            if (EventBus.HasSubscribers(objectKey))
-            {
-                object boxed = payload;
-                EventBus.Publish(objectKey, in boxed);
-            }
         }
     }
 

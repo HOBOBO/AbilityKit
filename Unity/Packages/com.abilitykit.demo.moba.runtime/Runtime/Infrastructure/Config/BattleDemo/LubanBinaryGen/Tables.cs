@@ -39,7 +39,6 @@ public partial class Tables
     public Brains Brains {get; }
     public ResourceBattleStart ResourceBattleStart {get; }
     public ResourceCharacterViewActions ResourceCharacterViewActions {get; }
-    public AbilityNodes AbilityNodes {get; }
     public Vfx Vfx {get; }
     public ModifierTemplates ModifierTemplates {get; }
     public TagDefinitions TagDefinitions {get; }
@@ -116,7 +115,6 @@ public partial class Tables
         Brains = new Brains(loader("brains"));
         ResourceBattleStart = new ResourceBattleStart(loader("battle_start"));
         ResourceCharacterViewActions = new ResourceCharacterViewActions(loader("character_view_actions"));
-        AbilityNodes = new AbilityNodes(loader("ability_nodes"));
         Vfx = new Vfx(loader("vfx"));
         ModifierTemplates = new ModifierTemplates(loader("modifier_templates"));
         TagDefinitions = new TagDefinitions(loader("tag_definitions"));
@@ -168,7 +166,6 @@ public partial class Tables
         Brains.ResolveRef(this);
         ResourceBattleStart.ResolveRef(this);
         ResourceCharacterViewActions.ResolveRef(this);
-        AbilityNodes.ResolveRef(this);
         Vfx.ResolveRef(this);
         ModifierTemplates.ResolveRef(this);
         TagDefinitions.ResolveRef(this);

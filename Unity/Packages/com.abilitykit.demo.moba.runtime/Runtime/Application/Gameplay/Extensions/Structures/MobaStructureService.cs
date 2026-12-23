@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Attributes;
@@ -151,9 +150,8 @@ namespace AbilityKit.Demo.Moba.Gameplay
 
                 if (_events != null)
                 {
-                    var healthEventId = TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted);
                     _healthCommittedSubscription = _events.Subscribe(
-                        new EventKey<MobaHealthChangeResult>(healthEventId), OnHealthCommitted);
+                        DamagePipelineEvents.Bound.HealthCommitted.Key, OnHealthCommitted);
                 }
             }
             catch
@@ -264,11 +262,13 @@ namespace AbilityKit.Demo.Moba.Gameplay
             if (structure.Destroyed) return;
             var args = new MobaStructureEventArgs(structure.ActorId, structure.StructureId,
                 structure.Kind, structure.TeamId, result.SourceActorId, result.AppliedValue, result.TargetHp);
-            Publish(MobaStructureEvents.Damaged, in args);
+            if (_events != null)
+                MobaStructureEvents.Bound.Damaged.PublishTypedThenObjectIfSubscribed(_events, in args);
             if (result.TargetHp > 0f) return;
 
             structure.Destroyed = true;
-            Publish(MobaStructureEvents.Destroyed, in args);
+            if (_events != null)
+                MobaStructureEvents.Bound.Destroyed.PublishTypedThenObjectIfSubscribed(_events, in args);
         }
 
         private bool TryGetNextTargetInternal(int teamId, out int actorId)
@@ -288,19 +288,6 @@ namespace AbilityKit.Demo.Moba.Gameplay
 
             if (!_baseByTeam.TryGetValue(teamId, out actorId)) return false;
             return _structuresByActor.TryGetValue(actorId, out var baseStructure) && !baseStructure.Destroyed;
-        }
-
-        private void Publish(string eventName, in MobaStructureEventArgs args)
-        {
-            if (_events == null) return;
-            var eid = TriggeringIdUtil.GetEventEid(eventName);
-            _events.Publish(new EventKey<MobaStructureEventArgs>(eid), in args);
-            var objectKey = new EventKey<object>(eid);
-            if (_events.HasSubscribers(objectKey))
-            {
-                object boxed = args;
-                _events.Publish(objectKey, in boxed);
-            }
         }
 
         public void Reset()

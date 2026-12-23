@@ -10,36 +10,18 @@ using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Triggering.Runtime.Plan;
 using Newtonsoft.Json.Linq;
 using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaExplainPublishedContent;
-using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaStaticPlanReader;
-using static AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions;
+using static AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaStaticPlanReader;
+using static AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaTriggerAuthoringSemanticIds;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
     internal sealed partial class MobaExplainWorkbench
     {
-        private static readonly (string Table, string Title)[] ObjectGroups =
-            { (Buffs, "Buff"), (Areas, "区域（AOE）"), (Projectiles, "投射物"), (Launchers, "发射器") };
-
-        private static readonly (string Action, string Table, string Role, string Field)[] ObjectActions =
+        private static readonly (string Table, string Title, string SemanticId)[] ObjectGroups =
         {
-            (AddBuff, Buffs, "施加", "buff_ids"),
-            (RemoveBuff, Buffs, "移除", "buff_id"),
-            (SourceBuff, Buffs, "读取 / 按条件消耗来源 Buff", "buff_id"),
-            (SpawnArea, Areas, "创建", "area_id"),
-            (SpawnAreaBatch, Areas, "批量创建", "area_id"),
-            (SpawnAreaPattern, Areas, "图案创建", "area_id"),
-            (ShootProjectile, Projectiles, "发射", "projectile_id"),
-            (ShootProjectile, Launchers, "使用", "launcher_id")
+            (Buffs, "Buff", BuffSemanticId), (Areas, "区域（AOE）", AreaSemanticId),
+            (Projectiles, "投射物", ProjectileSemanticId), (Launchers, "发射器", ProjectileLauncherSemanticId)
         };
-
-        private static readonly (string Field, string Event)[] BuffEvents =
-            { ("TriggerIds", "Buff 监听"), ("OnAddEffects", "施加时"), ("OnIntervalEffects", "周期"), ("OnRemoveEffects", "移除时") };
-        private static readonly (string Field, string Event)[] AreaEvents =
-            { ("OnDelayTriggerIds", "延时结束"), ("OnEnterTriggerIds", "进入"), ("OnCrossTriggerIds", "穿过"),
-                ("OnIntervalTriggerIds", "周期"), ("OnExitTriggerIds", "离开") };
-        private static readonly (string Field, string Event)[] ProjectileEvents =
-            { ("OnSpawnTriggerIds", "生成"), ("OnHitEffectId", "命中"), ("OnHitTriggerIds", "命中"),
-                ("OnArrivalTriggerIds", "到达"), ("OnExitTriggerIds", "结束") };
 
         private string BuildObjectRelations(ExplainNode root, ExplainResolveResult result, int skillId, bool passive,
             IReadOnlyList<BattleScenarioCaseEntry> cases, Lazy<string> repository,
@@ -93,26 +75,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             }
                             var card = Card(reference.Table, target);
                             var role = $"{reference.Role} {card.Title}";
-                            var radius = reference.Action == SpawnArea ? ReadSpawnAreaRadius(action) : null;
-                            AddOrigin(card, Join(sourcePath, role), id, phase, radius);
+                            AddOrigin(card, Join(sourcePath, role), id, phase, reference.RadiusSource);
                             var objectName = ObjectGroups.First(item => item.Table == reference.Table).Title;
                             var linked = Join(chain, $"{reference.Role}{objectName} #{target}");
                             if (reference.Table != Launchers && card.Severity != ExplainSeverity.Error && depth + 1 > longest.Length)
                                 longest = (depth + 1, linked);
-                            if (reference.Action != AddBuff && reference.Action != ShootProjectile &&
-                                reference.Action != SpawnArea && reference.Action != SpawnAreaBatch && reference.Action != SpawnAreaPattern) continue;
-                            var events = reference.Table == Buffs ? BuffEvents : reference.Table == Areas ? AreaEvents :
-                                reference.Table == Projectiles ? ProjectileEvents : Array.Empty<(string Field, string Event)>();
                             var template = _content.Find(reference.Table, target);
-                            if (template == null) continue;
-                            foreach (var evt in events)
-                            {
-                                var ids = template[evt.Field]?.Type == JTokenType.Integer
-                                    ? new[] { template.Value<int>(evt.Field) } : Ids(template, evt.Field);
-                                foreach (var next in ids.Where(next => next > 0))
-                                    ScanTrigger(next, Join(Join(sourcePath, role), $"{evt.Event} · Trigger #{next}"), phase, depth + 1,
-                                        Join(linked, evt.Event));
-                            }
+                            var callbacks = ReadObjectCallbacks(reference.Table, reference.DeclaredKind, template);
+                            if (callbacks == null) continue;
+                            foreach (var callback in callbacks)
+                                ScanTrigger(callback.TriggerId, Join(Join(sourcePath, role), $"{callback.Event} · Trigger #{callback.TriggerId} [{callback.Field}]"),
+                                    phase, depth + 1, Join(linked, callback.Event));
                         }
                     }
                 }
@@ -179,17 +152,72 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             return card;
         }
 
-        private static IEnumerable<(string Action, string Table, string Role, int Id, string Field)> ReadObjectReferences(ActionCallPlan action)
+        /// <summary>
+        /// 对象依赖、玩法关系和摘要共用回调声明；只枚举创建类引用，按字段去重并保留字段来源。
+        /// </summary>
+        private static IEnumerable<(string Field, string Event, string Title, string SynopsisLead, MobaExecutionKind TraceKind, int TriggerId)>
+            ReadObjectCallbacks(string table, MobaExecutionKind kind, JObject template)
         {
-            var args = action.Args;
-            if (args == null) yield break;
-            foreach (var reference in ObjectActions)
+            if (template == null) return null;
+            var delay = template.Value<int>("DelayMs");
+            var enterLead = delay > 0 ? $"区域布置 {Seconds(delay)}后，" : "";
+            var firstEnter = template.Value<bool>("ConsumeOnFirstEnter");
+            var fields = (table, kind) switch
             {
-                if (action.Id.Value != TriggeringConstants.GetActionId(reference.Action).Value) continue;
-                var referencedIds = new HashSet<int>();
-                foreach (var (field, id) in ConfiguredIds(action, reference.Field))
-                    if (id == 0 || referencedIds.Add(id))
-                        yield return (reference.Action, reference.Table, reference.Role, id, field);
+                (Buffs, MobaExecutionKind.BuffApply) => new[]
+                {
+                    Field("TriggerIds", "Buff 监听"), Field("OnAddEffects", "施加时"),
+                    Field("OnIntervalEffects", "周期"), Field("OnRemoveEffects", "移除时")
+                },
+                (Areas, MobaExecutionKind.AreaSpawn) => new[]
+                {
+                    Field("OnDelayTriggerIds", "延时结束", delay > 0 ? $"区域布置 {Seconds(delay)}后" : null,
+                        delay > 0 ? $"此区域布置 {Seconds(delay)}后，" : "此区域的延时结束时，"),
+                    Field("OnEnterTriggerIds", "进入", firstEnter ? "第一个符合条件的单位进入区域时" : "符合条件的单位进入区域时",
+                        enterLead + (firstEnter ? "第一个符合条件的单位进入时，" : "有符合条件的单位进入时，"), MobaExecutionKind.AreaEnter),
+                    Field("OnCrossTriggerIds", "穿过"), Field("OnIntervalTriggerIds", "周期"), Field("OnExitTriggerIds", "离开")
+                },
+                (Projectiles, MobaExecutionKind.ProjectileLaunch) => new[]
+                {
+                    Field("OnSpawnTriggerIds", "生成"),
+                    Field("OnHitEffectId", "命中", "飞行物命中时", "如果飞行物命中，", MobaExecutionKind.ProjectileHit),
+                    Field("OnHitTriggerIds", "命中", "飞行物命中时", "如果飞行物命中，", MobaExecutionKind.ProjectileHit),
+                    Field("OnArrivalTriggerIds", "到达"), Field("OnExitTriggerIds", "结束", "飞行结束时", "飞行物结束时，")
+                },
+                _ => null
+            };
+            return fields?.SelectMany(field => ReadIds(field.Field).Where(id => id > 0).Distinct().Select(id =>
+                (field.Field, field.Event, field.Title, field.SynopsisLead, field.TraceKind, id)));
+
+            IEnumerable<int> ReadIds(string field) => template[field]?.Type == JTokenType.Integer
+                ? new[] { template.Value<int>(field) } : Ids(template, field);
+
+            static (string Field, string Event, string Title, string SynopsisLead, MobaExecutionKind TraceKind) Field(
+                string name, string label, string title = null, string synopsisLead = null, MobaExecutionKind trace = MobaExecutionKind.None)
+                => (name, label, title ?? (label.EndsWith("时", StringComparison.Ordinal) ? label : label + "时"), synopsisLead, trace);
+        }
+
+        private static IEnumerable<(string Action, string Table, string Role, int Id, string Field, MobaExecutionKind DeclaredKind, MobaExecutionKind TraceKind, string RadiusSource)> ReadObjectReferences(ActionCallPlan action)
+        {
+            var references = EnumerateConfiguredReferences(action).ToArray();
+            var candidates = EnumerateTraceCandidates(action).ToLookup(candidate => (candidate.IdField, candidate.ConfigId));
+            foreach (var group in ObjectGroups)
+            {
+                foreach (var reference in references.Where(item => item.SemanticId == group.SemanticId))
+                {
+                    var kind = DeclaredTraceKind(action, reference.CanonicalField);
+                    var role = kind switch
+                    {
+                        MobaExecutionKind.BuffApply => "施加",
+                        MobaExecutionKind.BuffRemove => "移除",
+                        MobaExecutionKind.AreaSpawn => "创建",
+                        MobaExecutionKind.ProjectileLaunch => "发射",
+                        _ => group.Table == Launchers ? "使用" : "引用"
+                    };
+                    var traceKind = candidates[(reference.CanonicalField, reference.Id)].SingleOrDefault().Kind;
+                    var radiusSource = kind == MobaExecutionKind.AreaSpawn && group.Table == Areas ? ReadSpawnAreaRadius(action) : null;
+                    yield return (reference.ActionName, group.Table, role, reference.Id, reference.Field, kind, traceKind, radiusSource);
+                }
             }
         }
 
@@ -197,10 +225,11 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal const string UnknownAreaRadius = "半径由规则取值，请查看规则";
 
         /// <summary>
-        /// 只解释单次 spawn_area 的发布参数，不求值运行时引用或推断分支已执行。
+        /// 解释声明半径参数的区域生成动作，不求值运行时引用或推断分支已执行。
         /// </summary>
         internal static string ReadSpawnAreaRadius(ActionCallPlan action)
         {
+            if (!DeclaresParameter(action, "radius")) return null;
             if (ConstantNumber(action, "radius") is not double number)
                 return UnknownAreaRadius;
             var value = (float)number;

@@ -77,8 +77,7 @@ namespace AbilityKit.Demo.Moba.Services
             try
             {
                 if (eventBus != null)
-                    _subscription = eventBus.Subscribe(new EventKey<MobaHealthChangeResult>(
-                        TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted)), OnHealthCommitted);
+                    _subscription = eventBus.Subscribe(DamagePipelineEvents.Bound.HealthCommitted.Key, OnHealthCommitted);
             }
             catch (Exception) { }
         }

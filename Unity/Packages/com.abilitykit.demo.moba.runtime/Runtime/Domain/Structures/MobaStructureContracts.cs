@@ -87,7 +87,9 @@ namespace AbilityKit.Demo.Moba.Gameplay.Structures
         public static int FieldId(string fieldName) => StableStringId.Get("payload:" + fieldName);
     }
 
-    public static class MobaStructureEvents
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaStructureEvents.Damaged, typeof(MobaStructureEventArgs), BindingMember = nameof(MobaStructureEvents.Damaged))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaStructureEvents.Destroyed, typeof(MobaStructureEventArgs), BindingMember = nameof(MobaStructureEvents.Destroyed))]
+    public static partial class MobaStructureEvents
     {
         public const string Damaged = "structure.damaged";
         public const string Destroyed = "structure.destroyed";

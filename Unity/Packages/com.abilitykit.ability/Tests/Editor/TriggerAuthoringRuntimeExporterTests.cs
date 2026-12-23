@@ -1,9 +1,12 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Linq;
 using AbilityKit.Ability.Config.Authoring;
 using AbilityKit.Ability.Editor.Utilities;
 using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Runtime.Config.Plans;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Triggering.Runtime.Plan.Json;
 using NUnit.Framework;
@@ -14,6 +17,222 @@ namespace AbilityKit.Ability.Editor.Tests
 {
     public sealed class TriggerAuthoringRuntimeExporterTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Build_ConditionOnlyGlobalCallable_ExportsPredicateWithoutActions(bool useGroup)
+        {
+            var module = CreateConditionOnlyModule();
+            if (useGroup)
+            {
+                module.ConditionGroups.Add(new TriggerNodeGroupData
+                {
+                    Id = "condition.threshold",
+                    Root = module.Triggers[0].Condition
+                });
+                module.Triggers[0].Condition = new TriggerNodeData
+                {
+                    Kind = TriggerNodeKind.Condition, GroupReference = "condition.threshold"
+                };
+            }
+            var context = new TriggerAuthoringValidationContext();
+            var result = TriggerAuthoringRuntimeExporter.Build(module, context);
+            Assert.That(result.Success, Is.True, result.BuildMessage());
+            var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(prevalidated.Success, Is.True, prevalidated.BuildMessage());
+            var json = TriggerAuthoringRuntimeExporter.Serialize(result.Database);
+            Assert.That(TriggerAuthoringRuntimeExporter.Serialize(prevalidated.Database), Is.EqualTo(json));
+            Assert.That(result.Database.Triggers[0].ExecutionRoot, Is.Null);
+            Assert.That(result.Database.Triggers[0].Actions, Is.Empty);
+            var database = new TriggerPlanJsonDatabase();
+            database.LoadFromJson(json);
+            Assert.That(database.TryGetRecordByTriggerId(1001, out var record), Is.True);
+            Assert.That(record.Scope, Is.EqualTo(TriggerPlanScope.Global));
+            Assert.That(record.EventId, Is.Zero);
+            Assert.That(record.Plan.HasPredicate, Is.True);
+            Assert.That(record.Plan.PredicateExpr.Nodes, Has.Length.EqualTo(1));
+            Assert.That(record.Plan.PredicateExpr.Nodes[0].Kind, Is.EqualTo(EBoolExprNodeKind.CompareNumeric));
+            Assert.That(record.Plan.Actions, Is.Empty);
+        }
+
+        [TestCase("event")]
+        [TestCase("owner")]
+        [TestCase("missing-condition")]
+        [TestCase("disabled-condition")]
+        [TestCase("empty-group")]
+        [TestCase("missing-group")]
+        [TestCase("disabled-action")]
+        [TestCase("empty-actions")]
+        public void Build_ConditionOnlyException_DoesNotAcceptInvalidRules(string scenario)
+        {
+            var module = CreateConditionOnlyModule();
+            var trigger = module.Triggers[0];
+            switch (scenario)
+            {
+                case "event":
+                    trigger.EntryMode = TriggerEntryMode.Event;
+                    trigger.Event = "skill.cast";
+                    break;
+                case "owner":
+                    trigger.Scope = "owner";
+                    break;
+                case "missing-condition":
+                    trigger.Condition = null;
+                    break;
+                case "disabled-condition":
+                    trigger.Condition.Enabled = false;
+                    break;
+                case "empty-group":
+                    trigger.Condition = new TriggerNodeData { Kind = TriggerNodeKind.Condition, Type = "all" };
+                    break;
+                case "missing-group":
+                    trigger.Condition = new TriggerNodeData { Kind = TriggerNodeKind.Condition, GroupReference = "missing" };
+                    break;
+                case "disabled-action":
+                    trigger.Actions = DebugLog("disabled");
+                    trigger.Actions.Enabled = false;
+                    break;
+                case "empty-actions":
+                    trigger.Actions = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = "seq" };
+                    break;
+            }
+            var context = new TriggerAuthoringValidationContext();
+            var result = TriggerAuthoringRuntimeExporter.Build(module, context);
+            Assert.That(result.Success, Is.False, result.BuildMessage());
+            var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(prevalidated.Success, Is.False, prevalidated.BuildMessage());
+        }
+
+        private static TriggerAuthoringModuleData CreateConditionOnlyModule()
+        {
+            var module = CreateModule(null);
+            var trigger = module.Triggers[0];
+            trigger.Scope = "global";
+            trigger.EntryMode = TriggerEntryMode.Callable;
+            trigger.Event = null;
+            trigger.Condition = Compare("arg_gt", 5, 2);
+            return module;
+        }
+
+        [Test]
+        public void Build_ConditionOnlyGlobalCallable_RejectsEmptyExtensionCompilerOutput()
+        {
+            const string type = "empty_condition";
+            var catalog = TriggerTypeDescriptorCatalog.CreateProjectDefaults();
+            catalog.Register(new TriggerTypeDescriptor(TriggerNodeKind.Condition, type, "Empty", "Condition/Test", 0, 0));
+            catalog.RegisterConditionCompiler(type, new EmptyConditionCompiler());
+            var module = CreateConditionOnlyModule();
+            module.Triggers[0].Condition = new TriggerNodeData { Kind = TriggerNodeKind.Condition, Type = type };
+            var context = new TriggerAuthoringValidationContext { Types = catalog };
+            var result = TriggerAuthoringRuntimeExporter.Build(module, context);
+            Assert.That(result.Success, Is.False, result.BuildMessage());
+            var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(prevalidated.Success, Is.False, prevalidated.BuildMessage());
+            Assert.That(prevalidated.Diagnostics.Exists(diagnostic => diagnostic.Code == "TRG2005"), Is.True);
+        }
+
+        private sealed class EmptyConditionCompiler : ITriggerAuthoringConditionCompiler
+        {
+            public void Compile(TriggerAuthoringConditionCompilerContext context) { }
+        }
+
+        [TestCase("valid", null)]
+        [TestCase("invalid", "TEST-CONDITION-RANGE")]
+        [TestCase("missing", "TRG1212")]
+        [TestCase("throw", "TRG1220")]
+        public void ConditionArgumentValidation_UsesRegisteredCompilerWithoutEmittingPlan(string mode, string errorCode)
+        {
+            const string type = "validated_condition";
+            var catalog = TriggerTypeDescriptorCatalog.CreateProjectDefaults();
+            var compiler = new ValidatedConditionCompiler(mode == "throw");
+            catalog.Register(new TriggerTypeDescriptor(TriggerNodeKind.Condition, type, "Validated", "Condition/Test", 0, 0,
+                new TriggerParameterDescriptor("amount", TriggerValueType.Number)));
+            catalog.RegisterConditionCompiler(type, compiler);
+            var module = CreateConditionOnlyModule();
+            var condition = new TriggerNodeData { Kind = TriggerNodeKind.Condition, Type = type };
+            module.Triggers[0].Condition = condition;
+            if (mode != "missing") condition.Arguments.Add(new TriggerArgumentData
+            {
+                Name = "amount",
+                Value = new TriggerValueRefData { Type = TriggerValueType.Number, NumberValue = mode == "invalid" ? -1 : 2 },
+            });
+            var context = new TriggerAuthoringValidationContext { Types = catalog };
+            var diagnostics = TriggerAuthoringValidator.Validate(module, context);
+            Assert.That(TriggerAuthoringValidator.HasErrors(diagnostics), Is.EqualTo(errorCode != null), FormatDiagnostics(diagnostics));
+            if (errorCode != null) Assert.That(diagnostics.Exists(item => item.Code == errorCode), Is.True, FormatDiagnostics(diagnostics));
+            Assert.That(compiler.ValidationCalls, Is.EqualTo(mode == "missing" ? 0 : 1));
+            Assert.That(compiler.CompileCalls, Is.Zero);
+            var result = TriggerAuthoringRuntimeExporter.Build(module, context);
+            Assert.That(result.Success, Is.EqualTo(errorCode == null), result.BuildMessage());
+            Assert.That(compiler.CompileCalls, Is.EqualTo(errorCode == null ? 1 : 0));
+        }
+
+        private sealed class ValidatedConditionCompiler : ITriggerAuthoringConditionCompiler, ITriggerAuthoringConditionArgumentValidator
+        {
+            private readonly bool _throwOnValidation;
+            internal int ValidationCalls;
+            internal int CompileCalls;
+
+            internal ValidatedConditionCompiler(bool throwOnValidation) => _throwOnValidation = throwOnValidation;
+
+            private static bool Read(TriggerAuthoringConditionArgumentContext context)
+            {
+                if (context.TryGetConstantNumber(out var value, "amount") && value > 0) return true;
+                context.ReportError("TEST-CONDITION-RANGE", ".arguments.amount", "Amount must be positive.");
+                return false;
+            }
+
+            public void ValidateArguments(TriggerAuthoringConditionArgumentContext context)
+            {
+                ValidationCalls++;
+                if (_throwOnValidation) throw new InvalidOperationException("test argument validator failure");
+                Read(context);
+            }
+
+            public void Compile(TriggerAuthoringConditionCompilerContext context)
+            {
+                CompileCalls++;
+                if (Read(context)) context.EmitConstant(true);
+            }
+        }
+
+        [Test]
+        public void Build_ConditionOnlyGlobalCallableTemplate_ExportsPredicateWithoutActions()
+        {
+            var asset = ScriptableObject.CreateInstance<TriggerAuthoringTemplateAsset>();
+            try
+            {
+                var module = CreateConditionOnlyModule();
+                asset.Template = new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "template.threshold",
+                    TemplateVersion = "1.0.0",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(module.Triggers[0])
+                };
+                var trigger = module.Triggers[0];
+                trigger.Condition = null;
+                trigger.Template = new TriggerTemplateReferenceData { TemplateId = "template.threshold", Version = "1.0.0" };
+                var context = new TriggerAuthoringValidationContext
+                {
+                    Templates = new TriggerTemplateDescriptorCatalog(new[] { asset })
+                };
+                var diagnostics = TriggerAuthoringTemplateValidator.Validate(asset.Template, context);
+                Assert.That(TriggerAuthoringValidator.HasErrors(diagnostics), Is.False, FormatDiagnostics(diagnostics));
+                var result = TriggerAuthoringRuntimeExporter.Build(module, context);
+                Assert.That(result.Success, Is.True, result.BuildMessage());
+                Assert.That(result.Database.Triggers[0].Actions, Is.Empty);
+                Assert.That(result.Database.Triggers[0].Predicate.Nodes, Has.Count.EqualTo(1));
+
+                asset.Template.Definition.Condition = null;
+                diagnostics = TriggerAuthoringTemplateValidator.Validate(asset.Template, context);
+                Assert.That(diagnostics.Exists(diagnostic => diagnostic.Code == "TRG1616"), Is.True);
+                Assert.That(TriggerAuthoringRuntimeExporter.Build(module, context).Success, Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
         [Test]
         public void PresenceValidator_UsesFlattenedKeysInValidationAndPrevalidatedExport()
         {
@@ -73,6 +292,80 @@ namespace AbilityKit.Ability.Editor.Tests
             rejected = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
             Assert.That(rejected.Success, Is.False);
             Assert.That(keys, Is.EquivalentTo(new[] { "dynamic" }));
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void ConstantValidators_UseSeparateFlattenedProjectionsAndIsolateExceptions(bool numericThrows, bool textThrows)
+        {
+            const string actionType = "numeric_contract";
+            var catalog = TriggerTypeDescriptorCatalog.CreateProjectDefaults();
+            var constants = new Dictionary<string, double>();
+            KeyValuePair<string, ActionArgValue>[] texts = null;
+            catalog.Register(new TriggerTypeDescriptor(TriggerNodeKind.Action, actionType, "Numeric", "Action/Test", 0, 0, true,
+                new TriggerParameterDescriptor("envelope", TriggerValueType.Object, false, TriggerValueSourceMask.Constant,
+                    TriggerParameterAccess.Read, null, new[] { new TriggerParameterDescriptor("items", TriggerValueType.IntegerList, false),
+                        new TriggerParameterDescriptor("text", TriggerValueType.String, false) }),
+                new TriggerParameterDescriptor("dynamic", TriggerValueType.Number, false),
+                new TriggerParameterDescriptor("enabled", TriggerValueType.Boolean, false),
+                new TriggerParameterDescriptor("text", TriggerValueType.String, false))
+            {
+                RuntimeNumericConstantValidator = args =>
+                {
+                    constants.Clear();
+                    foreach (var arg in args) constants.Add(arg.Key, arg.Value.Ref.ConstValue);
+                    if (numericThrows) throw new InvalidOperationException("test numeric validation failure");
+                    return constants["envelope_items1"] < 0 ? "negative list item" : null;
+                },
+                RuntimeTextLiteralValidator = args =>
+                {
+                    texts = args;
+                    if (textThrows) throw new InvalidOperationException("test text validation failure");
+                    return null;
+                }
+            });
+            var list = new TriggerValueRefData
+                { Type = TriggerValueType.IntegerList, Source = TriggerValueSource.Constant, IntegerListValue = new List<long> { 0, 7 } };
+            var node = new TriggerNodeData
+            {
+                Kind = TriggerNodeKind.Action, Type = actionType,
+                Arguments =
+                {
+                    Arg("envelope", new TriggerValueRefData { Type = TriggerValueType.Object, Source = TriggerValueSource.Constant,
+                        Fields = { Arg("items", list), Arg("text", new TriggerValueRefData { Type = TriggerValueType.String, StringValue = "nested" }) } }),
+                    Arg("dynamic", new TriggerValueRefData { Type = TriggerValueType.Number, Source = TriggerValueSource.Expression, Expression = "-1" }),
+                    Arg("enabled", new TriggerValueRefData { Type = TriggerValueType.Boolean, Source = TriggerValueSource.Constant, BooleanValue = true }),
+                    Arg("text", new TriggerValueRefData { Type = TriggerValueType.String, Source = TriggerValueSource.Constant, StringValue = "test" })
+                }
+            };
+            var module = CreateModule(node);
+            var context = new TriggerAuthoringValidationContext { Types = catalog };
+            var throws = numericThrows || textThrows;
+            var immediate = TriggerAuthoringValidator.Validate(module, context);
+            Assert.That(TriggerAuthoringValidator.HasErrors(immediate), Is.EqualTo(throws), FormatDiagnostics(immediate));
+            var expected = new Dictionary<string, double>
+                { ["envelope_items"] = 0, ["envelope_items1"] = 7, ["enabled"] = 1, ["text"] = RuntimeStableStringId.Get("str:test"),
+                    ["envelope_text"] = RuntimeStableStringId.Get("str:nested") };
+            var expectedTexts = new[] { ("envelope_text", ActionArgKind.StringValue, "nested"), ("text", ActionArgKind.StringValue, "test") };
+            Assert.That(constants, Is.EquivalentTo(expected));
+            if (!numericThrows) Assert.That(texts.Select(item => (item.Key, item.Value.Kind, item.Value.StringValue)), Is.EquivalentTo(expectedTexts));
+            texts = null;
+            var exported = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(exported.Success, Is.EqualTo(!throws), exported.BuildMessage());
+            Assert.That(constants, Is.EquivalentTo(expected));
+            if (!numericThrows) Assert.That(texts.Select(item => (item.Key, item.Value.Kind, item.Value.StringValue)), Is.EquivalentTo(expectedTexts));
+            if (textThrows)
+            {
+                foreach (var diagnostics in new[] { immediate, exported.Diagnostics })
+                    Assert.That(diagnostics.Single(item => item.Code == "TRG1221").Message, Does.Contain("test text validation failure"));
+            }
+            list.IntegerListValue[1] = -1;
+            var code = numericThrows ? "TRG1221" : "TRG1216";
+            Assert.That(TriggerAuthoringValidator.Validate(module, context), Has.Some.Matches<TriggerAuthoringDiagnostic>(item => item.Code == code));
+            var rejected = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(rejected.Success, Is.False, rejected.BuildMessage());
+            Assert.That(rejected.Diagnostics, Has.Some.Matches<TriggerAuthoringDiagnostic>(item => item.Code == code));
         }
 
         [Test]
@@ -425,6 +718,37 @@ namespace AbilityKit.Ability.Editor.Tests
             Assert.That(value.Fields.Count, Is.EqualTo(1));
             Assert.That(value.Fields[0].Name, Is.EqualTo("amount"));
             Assert.That(value.Fields[0].Value.Type, Is.EqualTo(TriggerValueType.Number));
+        }
+
+        [TestCase(TriggerValueType.Integer, 10d)]
+        [TestCase(TriggerValueType.Number, 1.25d)]
+        [TestCase(TriggerValueType.Boolean, 1d)]
+        public void ValueRefEditor_CreatesIndependentScalarDefaultsFromDescriptor(TriggerValueType type, double initial)
+        {
+            var parameter = new TriggerParameterDescriptor("optional", type, false) { NumericCreationDefault = initial };
+            var projected = parameter.WithName("alias").WithSourceRestriction(TriggerValueSourceMask.Constant, ("TEST", "constant only"));
+            var value = TriggerAuthoringValueRefEditor.CreateDefaultValue(projected);
+            var second = TriggerAuthoringValueRefEditor.CreateDefaultValue(projected);
+            Assert.That(value, Is.Not.SameAs(second));
+            Assert.That(value.Source, Is.EqualTo(TriggerValueSource.Constant));
+            Assert.That(value.Type, Is.EqualTo(type));
+            Assert.That(type switch
+            {
+                TriggerValueType.Integer => (double)value.IntegerValue,
+                TriggerValueType.Boolean => value.BooleanValue ? 1d : 0d,
+                _ => value.NumberValue
+            }, Is.EqualTo(initial));
+        }
+
+        [Test]
+        public void ValueRefEditor_DoesNotSeedOutputOrNonConstantParameter()
+        {
+            var output = new TriggerParameterDescriptor("out", TriggerValueType.Integer, false,
+                TriggerValueSourceMask.All, TriggerParameterAccess.Output) { NumericCreationDefault = 10d };
+            var reference = new TriggerParameterDescriptor("ref", TriggerValueType.Number, false,
+                TriggerValueSourceMask.Payload) { NumericCreationDefault = 2d };
+            Assert.That(TriggerAuthoringValueRefEditor.CreateDefaultValue(output).IntegerValue, Is.Zero);
+            Assert.That(TriggerAuthoringValueRefEditor.CreateDefaultValue(reference).NumberValue, Is.Zero);
         }
 
         [Test]
@@ -960,9 +1284,17 @@ namespace AbilityKit.Ability.Editor.Tests
                     Templates = new TriggerTemplateDescriptorCatalog(new[] { templateAsset })
                 };
 
+                Assert.That(context.Types.TryGet(TriggerNodeKind.Action, "debug_log", out var descriptor), Is.True);
+                var literalChecks = 0;
+                descriptor.RuntimeTextLiteralValidator = args =>
+                {
+                    literalChecks++;
+                    return args.Length != 0 ? "template bindings must not be exposed as action literals" : null;
+                };
                 var result = TriggerAuthoringRuntimeExporter.Build(module, context);
 
                 Assert.That(result.Success, Is.True, result.BuildMessage());
+                Assert.That(literalChecks, Is.GreaterThan(0));
                 var trigger = result.Database.Triggers[0];
                 Assert.That(trigger.Priority, Is.EqualTo(27));
                 Assert.That(trigger.Actions.Count, Is.EqualTo(1));

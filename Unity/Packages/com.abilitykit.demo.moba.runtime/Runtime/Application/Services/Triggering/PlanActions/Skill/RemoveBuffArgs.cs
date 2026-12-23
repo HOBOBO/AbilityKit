@@ -1,6 +1,7 @@
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.BuffRemove, "buff_id")]
     [GenerateMobaPlanActionSchema("remove_buff", AuthoringDisplayName = "移除增益效果", AuthoringCategory = "Action/Buff")]
     public readonly struct RemoveBuffArgs
     {

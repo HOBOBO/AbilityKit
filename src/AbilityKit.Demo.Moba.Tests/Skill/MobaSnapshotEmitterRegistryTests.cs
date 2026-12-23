@@ -20,7 +20,6 @@ public sealed class MobaSnapshotEmitterRegistryTests
 
         var runtimeAssembly = typeof(MobaSnapshotEmitterRegistry).Assembly;
         var reflectedEmitters = runtimeAssembly.GetTypes()
-            .Where(type => !type.IsAbstract && typeof(IMobaSnapshotEmitter).IsAssignableFrom(type))
             .Select(type => (Type: type, Attribute: type.GetCustomAttributes(typeof(MobaSnapshotEmitterAttribute), false)
                 .Cast<MobaSnapshotEmitterAttribute>()
                 .FirstOrDefault()))
@@ -31,6 +30,20 @@ public sealed class MobaSnapshotEmitterRegistryTests
         {
             Assert.True(registry.ContainsRegistration(emitter.Attribute!.Priority, emitter.Type));
         }
+    }
+
+    [Fact]
+    public void GeneratedManifest_RejectsPartialRegistrationButAllowsSharedPriority()
+    {
+        var registry = new MobaSnapshotEmitterRegistry();
+        registry.Register(91, typeof(ExternalSnapshotEmitter));
+        MobaGeneratedSnapshotEmitterManifest.Register(registry);
+        Assert.True(registry.ContainsRegistration(91, typeof(ExternalSnapshotEmitter)));
+        Assert.True(registry.ContainsRegistration(91, typeof(MobaGameplayMatchSnapshotService)));
+
+        var conflict = new MobaSnapshotEmitterRegistry();
+        conflict.Register(91, typeof(MobaGameplayMatchSnapshotService));
+        Assert.Throws<InvalidOperationException>(() => MobaGeneratedSnapshotEmitterManifest.Register(conflict));
     }
 
     [Fact]

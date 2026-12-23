@@ -19,10 +19,7 @@ public sealed class MobaGeneratorTests
         .Select(path => MetadataReference.CreateFromFile(path))
         .ToArray();
 
-    [Fact]
-    public void WorldManifest_IsDeterministicAndSorted()
-    {
-        const string source = """
+    private const string WorldContracts = """
             using System;
             namespace AbilityKit.Ability.World.DI
             {
@@ -36,7 +33,7 @@ public sealed class MobaGeneratorTests
             }
             namespace AbilityKit.Ability.World.Services.Attributes
             {
-                [Flags] public enum WorldServiceProfile { All = -1 }
+                [Flags] public enum WorldServiceProfile { All = -1, Client = 1, Server = 2 }
                 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
                 public sealed class WorldServiceAttribute : Attribute
                 {
@@ -55,8 +52,15 @@ public sealed class MobaGeneratorTests
             namespace Entitas { public interface ISystem { } public interface IContexts { } }
             namespace AbilityKit.Demo.Moba.Systems
             {
-                internal static partial class MobaGeneratedWorldServiceManifest { }
-                internal static partial class MobaGeneratedWorldSystemManifest { }
+                internal static partial class MobaGeneratedWorldServiceManifest
+                {
+                    private static partial void AddGenerated(AbilityKit.Ability.World.DI.WorldContainerBuilder builder,
+                        AbilityKit.Ability.World.Services.Attributes.WorldServiceProfile profile);
+                }
+                internal static partial class MobaGeneratedWorldSystemManifest
+                {
+                    private static partial void AddGenerated(System.Collections.Generic.List<MobaGeneratedWorldSystemDescriptor> descriptors);
+                }
                 internal readonly struct MobaGeneratedWorldSystemDescriptor { }
             }
             namespace AbilityKit.Demo.Moba.Services
@@ -67,16 +71,57 @@ public sealed class MobaGeneratorTests
             }
             """;
 
-        var first = Run(new MobaWorldManifestGenerator(), source);
-        var second = Run(new MobaWorldManifestGenerator(), source);
+    [Fact]
+    public void WorldManifest_IsDeterministicAndSorted()
+    {
+        var first = Run(new MobaWorldManifestGenerator(), WorldContracts);
+        var second = Run(new MobaWorldManifestGenerator(), WorldContracts);
+        Assert.Empty(first.Diagnostics);
         Assert.Equal(first.GeneratedText, second.GeneratedText);
+        CompileReference("World", WorldContracts + first.GeneratedText);
+        Assert.True(first.GeneratedText.LastIndexOf("ZService", StringComparison.Ordinal) <
+                    first.GeneratedText.LastIndexOf("AService", StringComparison.Ordinal));
         Assert.True(first.GeneratedText.IndexOf("AService", StringComparison.Ordinal) < first.GeneratedText.IndexOf("ZService", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void RollbackManifest_ReportsDuplicateKeys()
+    public void WorldManifest_UsesIndividualAliasProfiles()
     {
-        const string source = """
+        const string entries = """
+            namespace AbilityKit.Demo.Moba.Services
+            {
+                using AbilityKit.Ability.World.Services.Attributes;
+                public interface IClient { }
+                public interface IServer { }
+                [WorldService(typeof(IClient), profile: WorldServiceProfile.Client)]
+                [WorldService(typeof(IServer), profile: WorldServiceProfile.Server)]
+                public record Shared : IClient, IServer;
+            }
+            """;
+        var result = Run(new MobaWorldManifestGenerator(), WorldContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        CompileReference("WithProfiles", WorldContracts + entries + result.GeneratedText);
+        var normalized = result.GeneratedText.Replace("\r", "", StringComparison.Ordinal);
+        Assert.Contains("& 1) != 0)\n                builder.TryRegister(typeof(global::AbilityKit.Demo.Moba.Services.IClient)", normalized, StringComparison.Ordinal);
+        Assert.Contains("& 2) != 0)\n                builder.TryRegister(typeof(global::AbilityKit.Demo.Moba.Services.IServer)", normalized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WorldManifest_RejectsInaccessibleSystemConstructorAndMissingServices()
+    {
+        const string invalid = """
+            [AbilityKit.Ability.World.WorldSystem(4)] class BadSystem : Entitas.ISystem
+            {
+                protected BadSystem(Entitas.IContexts contexts, AbilityKit.Ability.World.DI.IWorldResolver resolver) { }
+            }
+            """;
+        var bad = Run(new MobaWorldManifestGenerator(), WorldContracts, invalid);
+        Assert.Equal("AKSG7004", Assert.Single(bad.Diagnostics).Id);
+        var empty = Run(new MobaWorldManifestGenerator(), WorldContracts.Replace("Moba.Services", "Moba.Other", StringComparison.Ordinal));
+        Assert.Equal("AKSG7001", Assert.Single(empty.Diagnostics).Id);
+    }
+
+    private const string RollbackContracts = """
             using System;
             using System.Collections.Generic;
             namespace AbilityKit.Ability.FrameSync.Rollback
@@ -84,24 +129,237 @@ public sealed class MobaGeneratorTests
                 public interface IRollbackStateProvider { }
                 public sealed class RollbackRegistry { }
             }
-            namespace AbilityKit.Ability.World.DI { public interface IWorldResolver { } }
+            namespace AbilityKit.Ability.World.DI { public interface IWorldResolver { bool TryResolve<T>(out T provider); } }
             namespace AbilityKit.Demo.Moba.Rollback
             {
                 [AttributeUsage(AttributeTargets.Class)] public sealed class MobaRollbackProviderAttribute : Attribute
                 { public MobaRollbackProviderAttribute(int key, bool autoResolve = false) { } }
-                public readonly struct MobaGeneratedRollbackProviderDescriptor { }
                 internal static partial class MobaGeneratedRollbackProviderManifest
                 {
-                    static partial void AddGeneratedDescriptors(List<MobaGeneratedRollbackProviderDescriptor> descriptors);
-                    static partial void AddGeneratedResolved(AbilityKit.Ability.World.DI.IWorldResolver services, AbilityKit.Ability.FrameSync.Rollback.RollbackRegistry registry);
+                    static void RegisterProvider(AbilityKit.Ability.FrameSync.Rollback.RollbackRegistry registry, AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider provider, int key) { }
+                    private static partial void AddGeneratedResolved(AbilityKit.Ability.World.DI.IWorldResolver services, AbilityKit.Ability.FrameSync.Rollback.RollbackRegistry registry);
                 }
-                [MobaRollbackProvider(10)] public sealed class First : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
-                [MobaRollbackProvider(10)] public sealed class Second : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
             }
             """;
 
-        var result = Run(new MobaRegistrationManifestGenerator(), source);
-        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.DuplicateRegistrationManifestKeyRuleId);
+    [Theory]
+    [InlineData("[MobaRollbackProvider(10)]", "AKSG7102")]
+    [InlineData("[MobaRollbackProvider(0)]", "AKSG7101")]
+    public void RollbackManifest_ReportsDuplicateOrInvalidKeys(string attribute, string expectedId)
+    {
+        var entries = $$"""
+            namespace AbilityKit.Demo.Moba.Rollback
+            {
+                [MobaRollbackProvider(10)] public sealed class First : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
+                {{attribute}} public sealed class Second : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
+            }
+            """;
+        var result = Run(new MobaRegistrationManifestGenerator(), RollbackContracts, entries);
+        Assert.Equal(expectedId, Assert.Single(result.Diagnostics).Id);
+    }
+
+    [Fact]
+    public void RollbackManifest_EmitsOnlyAutoResolvedProvidersWithoutDescriptorTable()
+    {
+        const string entries = """
+            namespace AbilityKit.Demo.Moba.Rollback
+            {
+                [MobaRollbackProvider(20, true)] public sealed class Later : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
+                [MobaRollbackProvider(10, true)] public sealed class Earlier : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
+                [MobaRollbackProvider(30)] public sealed class Manual : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
+                [System.Obsolete] public sealed class ConditionalManual : AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider { }
+            }
+            """;
+        var result = Run(new MobaRegistrationManifestGenerator(), RollbackContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        Assert.DoesNotContain("Descriptor", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Manual", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("RegisterProvider(registry, provider0, 10)", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("RegisterProvider(registry, provider1, 20)", result.GeneratedText, StringComparison.Ordinal);
+        Assert.True(result.GeneratedText.IndexOf("Earlier", StringComparison.Ordinal) < result.GeneratedText.IndexOf("Later", StringComparison.Ordinal));
+        CompileReference("Rollback", RollbackContracts + entries + result.GeneratedText);
+    }
+
+    private const string ExplicitContracts = """
+        using System;
+        namespace AbilityKit.Demo.Moba.Services.EntityConstruction
+        {
+            public interface IMobaActorInitializerStep { }
+            public sealed class MobaActorInitializerAttribute : Attribute
+            { public MobaActorInitializerAttribute(string id, int order) { } }
+        }
+        namespace AbilityKit.Demo.Moba.Services
+        {
+            public interface IMobaDamagePipelineStage { }
+            public sealed class MobaDamageStageAttribute : Attribute
+            { public MobaDamageStageAttribute(string id, int order, string evt, bool core = false) { } }
+            [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+            public sealed class MobaSkillPhaseAttribute : Attribute
+            { public MobaSkillPhaseAttribute(int phase) { } }
+        }
+        """;
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeRegistrations(string body, bool external = false)
+    {
+        var source = "using AbilityKit.Demo.Moba.Services; using AbilityKit.Demo.Moba.Services.EntityConstruction;\n" + body;
+        var compilation = CSharpCompilation.Create("Test", new[] { CSharpSyntaxTree.ParseText(source, ParseOptions) },
+            References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation = external ? compilation.AddReferences(CompileReference("Runtime", ExplicitContracts))
+            : compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(ExplicitContracts, ParseOptions));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), item => item.Severity == DiagnosticSeverity.Error);
+        return await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new MobaExplicitRegistrationAnalyzer()))
+            .GetAnalyzerDiagnosticsAsync();
+    }
+
+    [Fact]
+    public async Task ExplicitRegistrations_ValidateWithoutManifestShellsOrGeneratedOutput()
+    {
+        const string source = """
+            [MobaActorInitializer("base", 1000)] class Model : IMobaActorInitializerStep { }
+            [MobaDamageStage("base", 1000, "base", true)] class Base : IMobaDamagePipelineStage { }
+            [MobaDamageStage("next", 1001, "next")] class Next : IMobaDamagePipelineStage { }
+            [MobaSkillPhase(1000), MobaSkillPhase(2)] class Phase { }
+            """;
+        Assert.Empty(await AnalyzeRegistrations(source));
+        var result = Run(new MobaRegistrationManifestGenerator(), ExplicitContracts,
+            "using AbilityKit.Demo.Moba.Services; using AbilityKit.Demo.Moba.Services.EntityConstruction;\n" + source,
+            """
+            namespace AbilityKit.Demo.Moba.Services.EntityConstruction { static partial class MobaGeneratedActorInitializerManifest { } }
+            namespace AbilityKit.Demo.Moba.Services {
+                static partial class MobaGeneratedDamageStageManifest { }
+                static partial class MobaGeneratedSkillPhaseManifest { }
+            }
+            """);
+        Assert.Empty(result.Diagnostics);
+        Assert.Empty(result.GeneratedText);
+    }
+
+    [Fact]
+    public async Task ExplicitRegistrations_ReportEachConflictingKeyOnceWithBothSites()
+    {
+        const string source = """
+            [MobaActorInitializer("a", 1)] class Step1 : IMobaActorInitializerStep { }
+            [MobaActorInitializer("a", 1)] class Step2 : IMobaActorInitializerStep { }
+            [MobaDamageStage("b", 1001, "e")] class Damage1 : IMobaDamagePipelineStage { }
+            [MobaDamageStage("b", 1002, "e")] class Damage2 : IMobaDamagePipelineStage { }
+            [MobaSkillPhase(1), MobaSkillPhase(1)] class Phases { }
+            """;
+        var diagnostics = await AnalyzeRegistrations(source);
+        Assert.Equal(5, diagnostics.Length);
+        Assert.All(diagnostics, item =>
+        {
+            Assert.Equal("AKSG7102", item.Id);
+            Assert.True(Assert.Single(item.AdditionalLocations).SourceSpan.Start < item.Location.SourceSpan.Start);
+        });
+        Assert.Empty(await AnalyzeRegistrations(source, external: true));
+    }
+
+    [Fact]
+    public async Task ExplicitRegistrations_RejectInvalidContractsAndReservedBoundaries()
+    {
+        var diagnostics = await AnalyzeRegistrations("""
+            [MobaActorInitializer("step", 1)] class MissingInterface { }
+            [MobaActorInitializer(" ", 2)] class Empty : IMobaActorInitializerStep { }
+            [MobaDamageStage("a", 1001, "")] class EmptyEvent : IMobaDamagePipelineStage { }
+            [MobaDamageStage("b", 2000, "e")] class Reserved : IMobaDamagePipelineStage { }
+            [MobaDamageStage("c", 4000, "f")] class Last : IMobaDamagePipelineStage { }
+            """);
+        Assert.Equal(5, diagnostics.Length);
+        Assert.All(diagnostics, item => Assert.Equal("AKSG7101", item.Id));
+    }
+
+    [Fact]
+    public async Task ProjectileEmitterAnalyzer_UsesExternalDiscoveryContractWithoutManifest()
+    {
+        var runtime = CompileReference("EmitterRuntime", """
+            namespace AbilityKit.Demo.Moba.Services.Projectile.Launch
+            {
+                public interface IMobaProjectileLaunchSequence { }
+                public sealed class MobaProjectileEmitterAttribute : System.Attribute
+                {
+                    public MobaProjectileEmitterAttribute(int kind) { }
+                    public int Priority { get; set; }
+                    public bool IsDefault { get; set; }
+                }
+            }
+            """);
+        const string source = """
+            using AbilityKit.Demo.Moba.Services.Projectile.Launch;
+            public class Extension
+            {
+                [MobaProjectileEmitter(1, IsDefault = true)]
+                private sealed class First : IMobaProjectileLaunchSequence { public First() { } }
+                [MobaProjectileEmitter(1)] public sealed class Second : IMobaProjectileLaunchSequence { }
+                [MobaProjectileEmitter(1, Priority = 2)] public sealed class Higher : IMobaProjectileLaunchSequence { }
+                [MobaProjectileEmitter(2, IsDefault = true)] public sealed class Other : IMobaProjectileLaunchSequence { }
+                [MobaProjectileEmitter(3)] public sealed class Hidden : IMobaProjectileLaunchSequence { internal Hidden() { } }
+                [MobaProjectileEmitter(4)] public class DerivedOnly : IMobaProjectileLaunchSequence { protected internal DerivedOnly() { } }
+                [MobaProjectileEmitter(5)] public class Optional : IMobaProjectileLaunchSequence { public Optional(int value = 0) { } }
+            }
+            """;
+        var compilation = CSharpCompilation.Create("Extension", new[] { CSharpSyntaxTree.ParseText(source, ParseOptions) },
+            References.Append(runtime), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), item => item.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new MobaProjectileEmitterAnalyzer()))
+            .GetAnalyzerDiagnosticsAsync();
+        Assert.Equal(new[] { "AKSG5001", "AKSG5001", "AKSG5001", "AKSG5002", "AKSG5003" }, diagnostics.Select(item => item.Id).OrderBy(id => id));
+        Assert.All(diagnostics.Where(item => item.Id == "AKSG5001"), item =>
+            Assert.Contains("public parameterless constructor", item.GetMessage()));
+    }
+
+    private const string ArchetypeContract = """
+        namespace AbilityKit.Demo.Moba.Services.EntityConstruction
+        {
+            public enum MobaEntityKind { Unknown, Hero, Minion }
+            public sealed class MobaActorArchetypeAttribute : System.Attribute
+            { public MobaActorArchetypeAttribute(MobaEntityKind kind) { } }
+            public sealed class MobaActorArchetypeRegistry
+            {
+                public delegate int Factory(int context, in int info);
+                public void Register(MobaEntityKind kind, Factory factory) { }
+            }
+            public static partial class MobaActorArchetypeAssembler
+            {
+                private static partial void AddGenerated(MobaActorArchetypeRegistry registry);
+            }
+        }
+        """;
+
+    private static string ArchetypeFactory(string kind, string name) => $$"""
+        namespace AbilityKit.Demo.Moba.Services.EntityConstruction
+        {
+            public static partial class MobaActorArchetypeAssembler
+            {
+                [MobaActorArchetype({{kind}})] private static int {{name}}(int context, in int info) => info;
+            }
+        }
+        """;
+
+    [Fact]
+    public void ArchetypeManifest_IsRequiredCompilableAndIndependentOfSourceOrder()
+    {
+        var hero = ArchetypeFactory("MobaEntityKind.Hero", "CreateHero");
+        var minion = ArchetypeFactory("MobaEntityKind.Minion", "CreateMinion");
+        var result = Run(new MobaRegistrationManifestGenerator(), ArchetypeContract, minion, hero);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(result.GeneratedText, Run(new MobaRegistrationManifestGenerator(), ArchetypeContract, hero, minion).GeneratedText);
+        Assert.Equal(2, result.GeneratedText.Split("registry.Register(").Length - 1);
+        var source = ArchetypeContract + "\n" + hero + "\n" + minion;
+        var input = CSharpCompilation.Create("Archetypes", new[] { CSharpSyntaxTree.ParseText(source, ParseOptions) },
+            References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(input.GetDiagnostics(), item => item.Id == "CS8795");
+        CompileReference("GeneratedArchetypes", source + "\n" + result.GeneratedText);
+    }
+
+    [Fact]
+    public void ArchetypeManifest_ReportsMissingDuplicateAndUnknownKinds()
+    {
+        var result = Run(new MobaRegistrationManifestGenerator(), ArchetypeContract,
+            ArchetypeFactory("MobaEntityKind.Hero", "CreateHero"), ArchetypeFactory("MobaEntityKind.Hero", "Second"),
+            ArchetypeFactory("MobaEntityKind.Unknown", "Unknown"), ArchetypeFactory("(MobaEntityKind)99", "Invalid"));
+        Assert.Single(result.Diagnostics, item => item.Id == "AKSG7102");
+        Assert.Equal(3, result.Diagnostics.Count(item => item.Id == "AKSG7101"));
+        Assert.Contains(result.Diagnostics, item => item.Id == "AKSG7101" && item.GetMessage().Contains("Minion"));
     }
 
     [Fact]
@@ -141,6 +399,18 @@ public sealed class MobaGeneratorTests
                 public enum MobaPlanActionConstantPolicy { None, DomainValidated, ValidateExactAliases }
                 public enum MobaPlanActionPresenceRuleKind { MutualExclusion, CoPresence, Dependency, Required, RequiredAll }
                 public enum MobaPlanActionPresenceMatch { IndexedAliases, ExactAliases, OrdinalKeys }
+                [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)] public sealed class MobaPlanActionNonEmptyStringAttribute : Attribute
+                {
+                    public MobaPlanActionNonEmptyStringAttribute(string field, string diagnostic) { }
+                    public MobaPlanActionPresenceMatch Match { get; set; }
+                }
+                [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)] public sealed class MobaPlanActionConstantRangeAttribute : Attribute
+                {
+                    public MobaPlanActionConstantRangeAttribute(string field, double min, double max, string diagnostic) { }
+                    public MobaPlanActionPresenceMatch Match { get; set; }
+                    public bool Integral { get; set; }
+                    public bool AllowNumericReferences { get; set; }
+                }
                 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)] public sealed class MobaPlanActionPresenceRuleAttribute : Attribute
                 {
                     public MobaPlanActionPresenceRuleAttribute(MobaPlanActionPresenceRuleKind kind, string[] first, string[] second, string message) { }
@@ -163,6 +433,7 @@ public sealed class MobaGeneratorTests
                     public GenerateMobaPlanActionSchemaAttribute(string actionName) { }
                     public string AuthoringDisplayName { get; set; }
                     public bool AdditionalValidation { get; set; }
+                    public bool RequireEmptyArguments { get; set; }
                     public bool PresenceAfterAdditionalValidation { get; set; }
                     public string FactoryMethod { get; set; }
                     public bool FactoryUsesParseContext { get; set; }
@@ -176,6 +447,7 @@ public sealed class MobaGeneratorTests
                 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)] public sealed class MobaPlanActionSchemaVariantAttribute : Attribute
                 {
                     public MobaPlanActionSchemaVariantAttribute(string actionName, Type schemaType, string displayName) { }
+                    public bool ShareTraceCandidates { get; set; }
                     public string[] AuthoringRequiredFields { get; set; }
                     public string[] AuthoringOptionalFields { get; set; }
                 }
@@ -226,6 +498,304 @@ public sealed class MobaGeneratorTests
 
     private const string CompleteAuthoring = ", AuthoringDisplayName = \"Authorable\", AuthoringCategory = \"Action/Test\"";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PlanActionSchema_IndexesSharedNumericValidationWithoutChangingPresenceOrder(bool validateEnum)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", ", Min = 1d, Max = 3d").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+            .Replace("[MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, false, \"tail\")] int tail",
+                $"[MobaPlanActionArg(MobaPlanActionArgKind.Enum, 0d, false, \"tail\", AuthoringNumericEnum = true, ValidateEnum = {(validateEnum ? "true" : "false")})] Mode tail")
+            .Replace("public readonly struct AuthorableArgs", "[MobaPlanActionSchemaVariant(\"variant\", typeof(VariantSchema), \"Variant\")] public readonly struct AuthorableArgs")
+            .Replace("public sealed partial class AuthorableSchema { }", "public enum Mode { A, B } public partial class AuthorableSchema { } public sealed partial class VariantSchema : AuthorableSchema { }");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("AuthorableArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Equal(1, schema.Split(new[] { "ValidateNumericRange(" }, StringSplitOptions.None).Length - 1);
+        Assert.Equal(validateEnum ? 1 : 0, schema.Split(new[] { "ValidateEnumValue<" }, StringSplitOptions.None).Length - 1);
+        Assert.True(schema.IndexOf("RequireNumericValue(", StringComparison.Ordinal) < schema.IndexOf("if (!ValidateDeclaredValue0(args, out error)", StringComparison.Ordinal));
+        Assert.Contains("ValidateDeclaredValue0(args, out var error0)", schema);
+        Assert.Contains("\"key\", \"legacy_key\"", schema);
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("AuthorableSchema.Instance.ValidateNumericConstants", catalog);
+        Assert.Contains("VariantSchema.Instance.ValidateNumericConstants", catalog);
+        Assert.DoesNotContain("SampleSchema.Instance.ValidateNumericConstants", catalog);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void PlanActionSchema_GeneratesConstantRangesAndSharesAuthoringConstraint(bool rangesFirst, bool allowReferences)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring + (rangesFirst ? ", PresenceAfterAdditionalValidation = true" : ""))
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+            .Replace("\"tail\")] int tail", "\"tail\", \"legacy_tail\")] int tail")
+            .Replace("public readonly struct AuthorableArgs", """
+                [MobaPlanActionConstantRange("tail", 0d, 1d, "invalid tail", Integral = true, Match = MobaPlanActionPresenceMatch.OrdinalKeys, AllowNumericReferences = __ALLOW_REFERENCES__)]
+                [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.MutualExclusion, new[] { "amount" }, new[] { "tail" }, "conflict")]
+                [MobaPlanActionSchemaVariant("variant", typeof(VariantSchema), "Variant")]
+                public readonly struct AuthorableArgs
+                """)
+            .Replace("__ALLOW_REFERENCES__", allowReferences ? "true" : "false")
+            .Replace("public sealed partial class AuthorableSchema { }", "public partial class AuthorableSchema { } public sealed partial class VariantSchema : AuthorableSchema { }");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("AuthorableArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Equal(1, schema.Split(new[] { "new MobaPlanActionConstantConstraint(" }, StringSplitOptions.None).Length - 1);
+        Assert.Contains($"new MobaPlanActionConstantConstraint((MobaPlanActionPresenceMatch)2, \"invalid tail\", new string[] {{ \"tail\", \"legacy_tail\" }}, 0d, 1d, true, {(allowReferences ? "true" : "false")})", schema);
+        const string fullValidation = "if (!ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.All, out error)) return false;";
+        Assert.Contains(fullValidation, schema);
+        Assert.Equal(rangesFirst, schema.IndexOf(fullValidation, StringComparison.Ordinal) < schema.IndexOf("error = rule.Validate(ActionName, args)", StringComparison.Ordinal));
+        Assert.Contains("if (!ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.Numeric, out var rangeError)) return rangeError;", schema);
+        Assert.DoesNotContain("TryValidateAdditionalArgs", schema);
+        var authoring = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs").SourceText.ToString();
+        Assert.Contains($"(\"tail\", (MobaPlanActionArgKind)0, false, null, false, null, null, {(allowReferences ? "false" : "true")})", authoring);
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("AuthorableSchema.Instance.ValidateNumericConstants", catalog);
+        Assert.Contains("VariantSchema.Instance.ValidateNumericConstants", catalog);
+    }
+
+    [Theory]
+    [InlineData("DomainValidated")]
+    [InlineData("ValidateExactAliases")]
+    public void PlanActionSchema_RejectsReferenceRangeWithConstantOnlyPolicy(string policy)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+            .Replace("\"tail\")] int tail", $"\"tail\", ConstantPolicy = MobaPlanActionConstantPolicy.{policy})] int tail")
+            .Replace("public readonly struct AuthorableArgs", "[MobaPlanActionConstantRange(\"tail\", 0d, 1d, \"invalid tail\", AllowNumericReferences = true)] public readonly struct AuthorableArgs");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId && diagnostic.GetMessage().Contains("constant range"));
+        Assert.DoesNotContain(result.GeneratedSources, item => item.HintName.EndsWith("AuthorableArgs.PlanActionSchema.g.cs", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("\"key\", 0d, 1d, \"invalid\"")]
+    [InlineData("\"missing\", 0d, 1d, \"invalid\"")]
+    [InlineData("\"enabled\", 0d, 1d, \"invalid\"")]
+    [InlineData("\"tail\", 1d, 0d, \"invalid\"")]
+    [InlineData("\"tail\", double.NaN, 1d, \"invalid\"")]
+    [InlineData("\"tail\", 0.1d, 0.9d, \"invalid\", Integral = true")]
+    [InlineData("\"tail\", 0d, 1d, \"\"")]
+    [InlineData("\"tail\", 0d, 1d, \"invalid\", Match = (MobaPlanActionPresenceMatch)9")]
+    public void PlanActionSchema_RejectsInvalidConstantRanges(string declaration)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+            .Replace("public readonly struct AuthorableArgs", $"[MobaPlanActionConstantRange({declaration})] public readonly struct AuthorableArgs");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.GetMessage().Contains("constant range"));
+    }
+
+    [Theory]
+    [InlineData("tail", false, true)]
+    [InlineData("tail", true, false)]
+    [InlineData("amount", false, false)]
+    [InlineData("missing", false, false)]
+    public void PlanActionSchema_ProjectsDeclaredTextOnlyAsConstantSource(string field, bool repeated, bool valid)
+    {
+        var declaration = $"[MobaPlanActionNonEmptyString(\"{field}\", \"invalid text\")]";
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+            .Replace("MobaPlanActionArgKind.Int, 0d, false, \"tail\")] int tail", "MobaPlanActionArgKind.String, 0d, false, \"tail\", \"legacy_tail\")] string tail")
+            .Replace("public readonly struct AuthorableArgs", declaration + (repeated ? declaration : "") +
+                " [MobaPlanActionSchemaVariant(\"variant\", typeof(VariantSchema), \"Variant\")] public readonly struct AuthorableArgs")
+            .Replace("public sealed partial class AuthorableSchema { }", "public partial class AuthorableSchema { } public sealed partial class VariantSchema : AuthorableSchema { }");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (!valid)
+        {
+            Assert.Contains(result.Diagnostics, item => item.Severity == DiagnosticSeverity.Error && item.GetMessage().Contains("non-empty string"));
+            return;
+        }
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("AuthorableArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Contains("new MobaPlanActionConstantConstraint((MobaPlanActionPresenceMatch)1, \"invalid text\", new string[] { \"tail\", \"legacy_tail\" })", schema);
+        Assert.Contains("ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.All, out error)", schema);
+        Assert.Contains("ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.Text, out var error)", schema);
+        Assert.DoesNotContain("ValidateNumericConstants", schema);
+        var validation = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("GetTextLiteralValidator(string actionName)", validation);
+        Assert.Contains("AuthorableSchema.Instance.ValidateTextLiterals", validation);
+        Assert.Contains("VariantSchema.Instance.ValidateTextLiterals", validation);
+        Assert.DoesNotContain("SampleSchema.Instance.ValidateTextLiterals", validation);
+        var authoring = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("(\"tail\", (MobaPlanActionArgKind)9, false, null, false, null, null, true)", authoring);
+    }
+
+    private const string TraceCandidateDeclarations = """
+            namespace AbilityKit.Demo.Moba.Services
+            {
+                public enum MobaExecutionKind : byte { None = 0, BuffApply = 20, ProjectileLaunch = 30, PresentationPlay = 80, PresentationStop = 81 }
+            }
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)]
+                public sealed class MobaPlanActionTraceCandidateAttribute : Attribute
+                {
+                    public MobaPlanActionTraceCandidateAttribute(MobaExecutionKind kind, string idField) { }
+                    public string RequiredIdField { get; set; }
+                    public string NonZeroField { get; set; }
+                    public MobaExecutionKind NonZeroKind { get; set; }
+                }
+            }
+            """;
+
+    private static string TraceCandidateInput(string declarations) => PlanActionAuthoringSource
+        .Replace("__AUTHORING__", CompleteAuthoring).Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+        .Replace("MobaPlanActionArgKind.Bool, 0d", "MobaPlanActionArgKind.BoolNonZero, 0d")
+        .Replace("public readonly struct AuthorableArgs", declarations + "\npublic readonly struct AuthorableArgs") + "\n" + TraceCandidateDeclarations;
+
+    private static string PlanActionSource(string name, string action, bool authored = false) => $$"""
+        namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+        {
+            [GenerateMobaPlanActionSchema("{{action}}"{{(authored ? CompleteAuthoring : "")}})]
+            public readonly struct {{name}}Args
+            {
+                public {{name}}Args([MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "value")] int value) { }
+            }
+            public sealed partial class {{name}}Schema { }
+        }
+        """;
+
+    /// <summary>
+    /// 变体和主动作共用一组输出；冲突不得让输入顺序决定哪个声明进入目录。
+    /// </summary>
+    [Theory]
+    [InlineData("sample", false, "GenerateMobaPlanActionSchema")]
+    [InlineData("authorable", false, "GenerateMobaPlanActionSchema")]
+    [InlineData("variant", false, "MobaPlanActionSchemaVariant")]
+    [InlineData("VARIANT", true, "MobaPlanActionSchemaVariant")]
+    public void PlanActionSchema_RejectsConflictingGroupsRegardlessOfSourceOrder(string action, bool authored, string attribute)
+    {
+        var input = TraceCandidateInput("""
+            [MobaPlanActionTraceCandidate(MobaExecutionKind.BuffApply, "key")]
+            [MobaPlanActionSchemaVariant("variant", typeof(VariantSchema), "Variant", ShareTraceCandidates = true)]
+            """).Replace("public sealed partial class AuthorableSchema { }",
+                "public partial class AuthorableSchema { } public sealed partial class VariantSchema : AuthorableSchema { }");
+        var other = PlanActionSource("Other", action, authored);
+        var first = Run(new MobaPlanActionSchemaGenerator(), input, other);
+        var second = Run(new MobaPlanActionSchemaGenerator(), other, input);
+        Assert.Equal(first.GeneratedText, second.GeneratedText);
+        var error = Assert.Single(first.Diagnostics);
+        Assert.Equal(MobaDiagnosticIds.InvalidPlanActionSchemaRuleId, error.Id);
+        Assert.Equal(error.GetMessage(), Assert.Single(second.Diagnostics).GetMessage());
+        var locations = new[] { error.Location, Assert.Single(error.AdditionalLocations) };
+        Assert.Contains(locations, location => location.SourceTree!.ToString() == input &&
+            location.SourceTree.GetText().ToString(location.SourceSpan).StartsWith(attribute, StringComparison.Ordinal));
+        Assert.Contains(locations, location => location.SourceTree!.ToString() == other);
+        Assert.DoesNotContain("OtherSchema", first.GeneratedText);
+        Assert.Equal(action == "sample", first.GeneratedText.Contains("AuthorableSchema", StringComparison.Ordinal));
+        Assert.Equal(action == "sample", first.GeneratedText.Contains("\"variant\"", StringComparison.Ordinal));
+        Assert.Equal(action != "sample", first.GeneratedText.Contains("\"sample\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// 仅运行时动作继续使用区分大小写的动作键，且不参与作者化输出。
+    /// </summary>
+    [Fact]
+    public void PlanActionSchema_PreservesDistinctRuntimeKeysAndStableCatalogOrder()
+    {
+        var input = TraceCandidateInput("");
+        var other = PlanActionSource("Other", "AUTHORABLE");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input, other);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(result.GeneratedText, Run(new MobaPlanActionSchemaGenerator(), other, input).GeneratedText);
+        var parameters = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionParameterCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("\"AUTHORABLE\"", parameters);
+        Assert.True(parameters.IndexOf("\"AUTHORABLE\"", StringComparison.Ordinal) < parameters.IndexOf("\"authorable\"", StringComparison.Ordinal));
+        var authoring = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs");
+        Assert.DoesNotContain("\"AUTHORABLE\"", authoring.SourceText.ToString());
+        CompileReference("RuntimeKeys", input + "\n" + other + "\n" + parameters);
+    }
+
+    /// <summary>
+    /// 引用契约的程序集只生成本地解析器，不接管声明程序集的目录。
+    /// </summary>
+    [Fact]
+    public void PlanActionSchema_ReferencedContractsDoNotRepublishCatalogs()
+    {
+        var reference = CompileReference("PlanActionContracts", TraceCandidateInput(""));
+        var result = RunWithAdditionalReferences(new MobaPlanActionSchemaGenerator(), new[] { reference }, PlanActionSource("Other", "other"));
+        Assert.Empty(result.Diagnostics);
+        Assert.EndsWith("OtherArgs.PlanActionSchema.g.cs", Assert.Single(result.GeneratedSources).HintName);
+    }
+
+    [Fact]
+    public void PlanActionSchema_GeneratesTraceCandidatesForNewActionsAndFactoryFields()
+    {
+        var input = TraceCandidateInput("""
+            [MobaPlanActionTraceCandidate(MobaExecutionKind.ProjectileLaunch, "key", RequiredIdField = "tail")]
+            [MobaPlanActionTraceCandidate(MobaExecutionKind.PresentationPlay, "tail", NonZeroField = "enabled", NonZeroKind = MobaExecutionKind.PresentationStop)]
+            """)
+            .Replace("[GenerateMobaPlanActionSchema(\"sample\")]", "[GenerateMobaPlanActionSchema(\"sample\", FactoryMethod = \"CreateArgs\")] [MobaPlanActionTraceCandidate(MobaExecutionKind.BuffApply, \"value\")]")
+            .Replace("public sealed partial class SampleSchema { }", """
+                public sealed partial class SampleSchema
+                {
+                    private static SampleArgs CreateArgs([MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, true, "value")] int value) => new SampleArgs(value);
+                }
+                """);
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        Assert.Empty(result.Diagnostics);
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionTraceCandidateCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("yield return (\"authorable\", (global::AbilityKit.Demo.Moba.Services.MobaExecutionKind)30, \"key\", \"tail\", null", catalog);
+        Assert.Contains("yield return (\"authorable\", (global::AbilityKit.Demo.Moba.Services.MobaExecutionKind)80, \"tail\", null, \"enabled\", (global::AbilityKit.Demo.Moba.Services.MobaExecutionKind)81)", catalog);
+        Assert.Contains("yield return (\"sample\", (global::AbilityKit.Demo.Moba.Services.MobaExecutionKind)20, \"value\", null, null", catalog);
+        CompileReference("TraceCandidateCatalogTest", input + "\n" + catalog);
+    }
+
+    [Theory]
+    [InlineData("MobaExecutionKind.None, \"key\"", "defined nonzero execution kind")]
+    [InlineData("(MobaExecutionKind)99, \"key\"", "defined nonzero execution kind")]
+    [InlineData("MobaExecutionKind.BuffApply, \"legacy_key\"", "canonical Int or PositiveIntList")]
+    [InlineData("MobaExecutionKind.BuffApply, \"amount\"", "canonical Int or PositiveIntList")]
+    [InlineData("MobaExecutionKind.BuffApply, \"key\", RequiredIdField = \"key\"", "distinct canonical Int field")]
+    [InlineData("MobaExecutionKind.BuffApply, \"key\", RequiredIdField = \"missing\"", "distinct canonical Int field")]
+    [InlineData("MobaExecutionKind.BuffApply, \"key\", NonZeroField = \"enabled\"", "canonical BoolNonZero field")]
+    [InlineData("MobaExecutionKind.BuffApply, \"key\", NonZeroField = \"amount\", NonZeroKind = MobaExecutionKind.PresentationStop", "canonical BoolNonZero field")]
+    [InlineData("MobaExecutionKind.BuffApply, \"key\", NonZeroField = \"enabled\", NonZeroKind = MobaExecutionKind.BuffApply", "alternate kind must differ")]
+    public void PlanActionSchema_RejectsInvalidTraceCandidates(string arguments, string message)
+    {
+        var result = Run(new MobaPlanActionSchemaGenerator(), TraceCandidateInput($"[MobaPlanActionTraceCandidate({arguments})]"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId && diagnostic.GetMessage().Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PlanActionSchema_RejectsDuplicateTraceCandidateFields()
+    {
+        var result = Run(new MobaPlanActionSchemaGenerator(), TraceCandidateInput("""
+            [MobaPlanActionTraceCandidate(MobaExecutionKind.BuffApply, "key")]
+            [MobaPlanActionTraceCandidate(MobaExecutionKind.ProjectileLaunch, "key")]
+            """));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId && diagnostic.GetMessage().Contains("duplicate trace candidate ID field", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void PlanActionSchema_VariantTraceSharingRequiresExplicitDeclaration(bool share, bool primary)
+    {
+        var declaration = primary ? "[MobaPlanActionTraceCandidate(MobaExecutionKind.BuffApply, \"key\")]" : "";
+        declaration += "[MobaPlanActionSchemaVariant(\"variant\", typeof(VariantSchema), \"Variant\"" + (share ? ", ShareTraceCandidates = true)]" : ")]");
+        var input = TraceCandidateInput(declaration)
+            .Replace("public sealed partial class AuthorableSchema { }", "public partial class AuthorableSchema { } public sealed partial class VariantSchema : AuthorableSchema { }");
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (!primary)
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId &&
+                diagnostic.GetMessage().Contains("variant trace sharing requires primary trace candidates", StringComparison.Ordinal));
+            return;
+        }
+        Assert.Empty(result.Diagnostics);
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionTraceCandidateCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("yield return (\"authorable\",", catalog);
+        Assert.Equal(share, catalog.Contains("yield return (\"variant\",", StringComparison.Ordinal));
+        CompileReference("VariantTraceCandidateCatalogTest", input + "\n" + catalog);
+    }
+
     [Fact]
     public void PlanActionSchema_GeneratesPresenceRulesFromCanonicalFieldsInOrder()
     {
@@ -251,7 +821,7 @@ public sealed class MobaGeneratorTests
         Assert.Contains("rule.Validate(ActionName, args)", schema);
         Assert.Contains("rule.Validate(ActionName, keys)", schema);
         Assert.Equal(1, schema.Split(new[] { "MobaPlanActionPresenceConstraint[] PresenceRules" }, StringSplitOptions.None).Length - 1);
-        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionPresenceCatalog.g.cs").SourceText.ToString();
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
         Assert.Contains("case \"authorable\": return global::AbilityKit.Demo.Moba.Services.Triggering.PlanActions.AuthorableSchema.Instance.ValidatePresenceKeys;", catalog);
         Assert.DoesNotContain("case \"sample\"", catalog);
         Assert.DoesNotContain("legacy_tail", catalog);
@@ -359,6 +929,140 @@ public sealed class MobaGeneratorTests
     }
 
     [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    public void PlanActionSchema_RequiresEmptyArgumentsOnlyWhenDeclared(bool strict, bool hasParameters, bool hook, bool valid)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "") + $$"""
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                [GenerateMobaPlanActionSchema("empty_test", AuthoringDisplayName = "Empty", AuthoringCategory = "Action/Test",
+                    FactoryMethod = "Create", RequireEmptyArguments = {{(strict ? "true" : "false")}}, AdditionalValidation = {{(hook ? "true" : "false")}})]
+                public readonly struct EmptyTestArgs { }
+                public sealed partial class EmptyTestSchema
+                {
+                    private static EmptyTestArgs Create({{(hasParameters ? "[MobaPlanActionArg(MobaPlanActionArgKind.Int, 0d, false, \"value\")] int value" : "")}}) => default;
+                }
+            }
+            """;
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (!valid)
+        {
+            Assert.Contains(result.Diagnostics, item => item.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId && item.GetMessage().Contains("RequireEmptyArguments"));
+            return;
+        }
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("EmptyTestArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("return @Create(", schema);
+        Assert.DoesNotContain("TryValidateAdditionalArgs", schema);
+        Assert.Contains(strict ? "return args.Length == 0;" : "return true;", schema);
+        Assert.Equal(strict, schema.Contains("return keys.Count == 0 ? null : ActionName + \" does not accept arguments\";", StringComparison.Ordinal));
+        Assert.Equal(strict, catalog.Contains("EmptyTestSchema.Instance.ValidatePresenceKeys", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("", false, true)]
+    [InlineData("", true, true)]
+    [InlineData("public static int Count;", false, true)]
+    [InlineData("public int Value;", false, false)]
+    [InlineData("private int value;", true, false)]
+    [InlineData("public int Value { get; set; }", false, false)]
+    [InlineData("public event Action Changed;", false, false)]
+    [InlineData("private ImplicitEmptyArgs(int value) { }", false, false)]
+    [InlineData("public int Value; public ImplicitEmptyArgs() { Value = 7; }", false, true)]
+    public void PlanActionSchema_AllowsImplicitConstructionOnlyWithoutInstanceState(string members, bool strict, bool valid)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "") + $$"""
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                [GenerateMobaPlanActionSchema("implicit_empty", AuthoringDisplayName = "Empty", AuthoringCategory = "Action/Test",
+                    RequireEmptyArguments = {{(strict ? "true" : "false")}})]
+                public struct ImplicitEmptyArgs { {{members}} }
+                public sealed partial class ImplicitEmptySchema { }
+            }
+            """;
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (!valid)
+        {
+            var diagnostic = Assert.Single(result.Diagnostics, item => item.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId);
+            Assert.Contains("exactly one public constructor", diagnostic.GetMessage());
+            Assert.DoesNotContain(result.GeneratedSources, item => item.HintName.EndsWith("ImplicitEmptyArgs.PlanActionSchema.g.cs", StringComparison.Ordinal));
+            return;
+        }
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("ImplicitEmptyArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Contains("return new global::AbilityKit.Demo.Moba.Services.Triggering.PlanActions.ImplicitEmptyArgs(", schema);
+        Assert.DoesNotContain("ReadInt(", schema);
+        Assert.Contains(strict ? "return args.Length == 0;" : "return true;", schema);
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
+        Assert.Equal(strict, catalog.Contains("ImplicitEmptySchema.Instance.ValidatePresenceKeys", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PlanActionSchema_PassesExactTypesAndRefKindsToAnnotatedOverload()
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "") + """
+            namespace AbilityKit.Deterministic { public struct Fixed64 { } }
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                [GenerateMobaPlanActionSchema("overloaded", AuthoringDisplayName = "Overloaded", AuthoringCategory = "Action/Test")]
+                public struct OverloadedArgs
+                {
+                    public OverloadedArgs(int[] ids, float amount) { }
+                    public OverloadedArgs(System.Collections.Generic.IReadOnlyList<int> ids, AbilityKit.Deterministic.Fixed64 amount) { }
+                    public OverloadedArgs(
+                        [MobaPlanActionArg(MobaPlanActionArgKind.PositiveIntList, 0, false, "ids")] System.Collections.Generic.IReadOnlyList<int> ids,
+                        [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "amount")] in AbilityKit.Deterministic.Fixed64 amount) { }
+                }
+                public sealed partial class OverloadedSchema { }
+            }
+            """;
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("OverloadedArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Contains("global::System.Collections.Generic.IReadOnlyList<int> parsedArg0 = ReadPositiveInts(namedArgs, ctx, \"ids\");", schema);
+        var readIndex = schema.IndexOf("var parsedArg1 = ReadFloat(namedArgs, ctx, 0f, \"amount\");", StringComparison.Ordinal);
+        var convertIndex = schema.IndexOf("var fixedArg1 = global::AbilityKit.Demo.Moba.MobaResourceFixedConvert.ToFixed(parsedArg1);", StringComparison.Ordinal);
+        Assert.True(readIndex >= 0 && convertIndex > readIndex);
+        Assert.Contains("return new global::AbilityKit.Demo.Moba.Services.Triggering.PlanActions.OverloadedArgs(", schema);
+        Assert.Contains("in fixedArg1);", schema);
+    }
+
+    private const string OverloadFirstArg = "[MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, \"value\")] int value";
+
+    [Theory]
+    [InlineData("int value", "int value, int other", "exactly one public constructor with MobaPlanActionArgAttribute metadata")]
+    [InlineData(OverloadFirstArg, OverloadFirstArg + ", int other", "exactly one public constructor with MobaPlanActionArgAttribute metadata")]
+    [InlineData("int value", OverloadFirstArg + ", int other", "constructor parameter 'other' is missing MobaPlanActionArgAttribute")]
+    [InlineData("int value", OverloadFirstArg + ", [MobaPlanActionArg(MobaPlanActionArgKind.ConstructorDefault, 0, false)] int other = 0", "overloaded constructor cannot omit a ConstructorDefault parameter")]
+    public void PlanActionSchema_RejectsUnboundOrIncompleteOverloads(string first, string second, string error)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "") + $$"""
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                [GenerateMobaPlanActionSchema("overloaded")]
+                public struct OverloadedArgs
+                {
+                    public OverloadedArgs({{first}}) { }
+                    public OverloadedArgs({{second}}) { }
+                }
+                public sealed partial class OverloadedSchema { }
+            }
+            """;
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        var diagnostic = Assert.Single(result.Diagnostics, item => item.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId);
+        Assert.Contains(error, diagnostic.GetMessage());
+        Assert.DoesNotContain(result.GeneratedSources, item => item.HintName.EndsWith("OverloadedArgs.PlanActionSchema.g.cs", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData(false, false, true, true)]
     [InlineData(true, true, true, true)]
     [InlineData(true, false, true, false)]
@@ -386,6 +1090,46 @@ public sealed class MobaGeneratorTests
             Assert.True(schema.IndexOf(call, StringComparison.Ordinal) < schema.IndexOf("rule.Validate(ActionName, args)", StringComparison.Ordinal));
             Assert.Equal(1, schema.Split(new[] { call }, StringSplitOptions.None).Length - 1);
         }
+    }
+
+    [Theory]
+    [InlineData("entry", false, true)]
+    [InlineData("entry", true, true)]
+    [InlineData("both", true, false)]
+    [InlineData("by-value", true, false)]
+    public void PlanActionSchema_InterleavesDeclaredConstraintsAndPerArgumentValidation(string hook, bool presenceLast, bool valid)
+    {
+        const string pair = "System.Collections.Generic.KeyValuePair<string, AbilityKit.Triggering.Runtime.Plan.ActionArgValue>";
+        var entry = $"private static bool TryValidateAdditionalArgument({(hook == "by-value" ? "" : "in ")}{pair} pair, out string error) {{ error = null; return true; }}";
+        var batch = hook == "both" ? $"private bool TryValidateAdditionalArgs(ReadOnlySpan<{pair}> args, out string error) {{ error = null; return true; }}" : "";
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring + ", AdditionalValidation = true" +
+                (presenceLast ? ", PresenceAfterAdditionalValidation = true" : ""))
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "")
+            .Replace("MobaPlanActionArgKind.Int, 0d, false, \"tail\")] int tail", "MobaPlanActionArgKind.String, 0d, false, \"tail\")] string tail")
+            .Replace("public readonly struct AuthorableArgs", """
+                [MobaPlanActionNonEmptyString("tail", "invalid text", Match = MobaPlanActionPresenceMatch.OrdinalKeys)]
+                [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.Required, new[] { "tail" }, "identity")]
+                public readonly struct AuthorableArgs
+                """)
+            .Replace("public sealed partial class AuthorableSchema { }", $"public sealed partial class AuthorableSchema {{ {entry} {batch} }}")
+            + "\nnamespace AbilityKit.Triggering.Runtime.Plan { public struct ActionArgValue { } }";
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (!valid)
+        {
+            Assert.Contains(result.Diagnostics, item => item.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId && item.GetMessage().Contains("exactly one hook"));
+            Assert.DoesNotContain(result.GeneratedSources, item => item.HintName.EndsWith("AuthorableArgs.PlanActionSchema.g.cs", StringComparison.Ordinal));
+            return;
+        }
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("AuthorableArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Matches(@"foreach \(ref readonly var pair in args\)\s*\{\s*" +
+            @"if \(!ValidateConstantArgument\(in pair, ConstantConstraints, MobaPlanActionConstantProjection\.All, out error\)\) return false;\s*" +
+            @"if \(!TryValidateAdditionalArgument\(in pair, out error\)\) return false;", schema);
+        var check = schema.IndexOf("TryValidateAdditionalArgument(in pair, out error)", StringComparison.Ordinal);
+        var presence = schema.IndexOf("rule.Validate(ActionName, args)", StringComparison.Ordinal);
+        Assert.True(presence >= 0);
+        Assert.Equal(presenceLast, check < presence);
+        Assert.Contains("ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.Text, out var error)", schema);
     }
 
     [Theory]
@@ -519,7 +1263,7 @@ public sealed class MobaGeneratorTests
         Assert.Equal(1, schema.Split(new[] { " TryValidateArgs(" }, StringSplitOptions.None).Length - 1);
         Assert.Equal(1, schema.Split(new[] { "rule.Validate(ActionName, args)" }, StringSplitOptions.None).Length - 1);
         Assert.Equal(1, schema.Split(new[] { " ValidatePresenceKeys(" }, StringSplitOptions.None).Length - 1);
-        var presence = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionPresenceCatalog.g.cs").SourceText.ToString();
+        var presence = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionValidationCatalog.g.cs").SourceText.ToString();
         Assert.Contains("case \"authorable\": return global::AbilityKit.Demo.Moba.Services.Triggering.PlanActions.AuthorableSchema.Instance.ValidatePresenceKeys;", presence);
         Assert.Contains("case \"variant\": return global::AbilityKit.Demo.Moba.Services.Triggering.PlanActions.VariantSchema.Instance.ValidatePresenceKeys;", presence);
         var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs").SourceText.ToString();
@@ -577,6 +1321,8 @@ public sealed class MobaGeneratorTests
         Assert.Empty(result.Diagnostics);
         var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith("FactoryTestArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
         Assert.Contains("var parsedArg1 = @ReadGroup(namedArgs, ctx, parsedArg0);", schema);
+        Assert.Contains("private static class ArgumentAliases", schema);
+        Assert.Contains("internal static readonly string[] @width = new string[] { \"width\" };", schema);
         Assert.Contains("return @Create(", schema);
         Assert.Contains("new MobaPlanActionPresenceConstraint((MobaPlanActionPresenceRuleKind)2, new string[] { \"height\" }, new string[] { \"width\" }, \"requires width\", (MobaPlanActionPresenceMatch)0)", schema);
         Assert.Contains("rule.Validate(ActionName, keys)", schema);
@@ -746,6 +1492,9 @@ public sealed class MobaGeneratorTests
 
     [Theory]
     [InlineData("int[]", ", MagnitudeUseZeroFallback = true", true, true)]
+    [InlineData("System.Collections.Generic.IReadOnlyList<int>", ", MagnitudeUseZeroFallback = true", true, true)]
+    [InlineData("System.Collections.Generic.IReadOnlyList<float>", ", MagnitudeUseZeroFallback = true", false, true)]
+    [InlineData("System.Collections.Generic.List<int>", ", MagnitudeUseZeroFallback = true", false, true)]
     [InlineData("int[]", ", MagnitudeUseZeroFallback = true, ValidateMagnitudeTerms = false", true, false)]
     [InlineData("float[]", ", MagnitudeUseZeroFallback = true", false, true)]
     [InlineData("int[]", "", false, true)]
@@ -874,6 +1623,55 @@ public sealed class MobaGeneratorTests
         CompileReference("BoundsCatalogTest", input + "\n" + catalog);
         Assert.DoesNotContain("(MobaPlanActionArgKind)12", catalog);
         Assert.DoesNotContain("(MobaPlanActionArgKind)13", catalog);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void PlanActionSchema_ConvertsFixedScalarsAfterReads(bool withPresence, bool withReaderInput)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "") + $$"""
+            namespace AbilityKit.Deterministic { public struct Fixed64 { } }
+            namespace AbilityKit.Triggering.Runtime.Plan { public struct ActionArgValue { } }
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                [GenerateMobaPlanActionSchema("fixed_test", AuthoringDisplayName = "Fixed", AuthoringCategory = "Action/Test")]
+                public readonly struct FixedTestArgs
+                {
+                    public FixedTestArgs(
+                        [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1, false, "amount", "legacy_amount")] AbilityKit.Deterministic.Fixed64 amount,
+                        [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "count"{{(withReaderInput ? ", ReaderMethod = \"ReadCount\", ReaderInputs = new[] { \"amount\" }" : "")}})] int count
+                        {{(withPresence ? ", [MobaPlanActionArg(MobaPlanActionArgKind.ResolvedNumberPresence, 0, false, \"amount\")] bool hasAmount" : "")}}) { }
+                }
+                public sealed partial class FixedTestSchema
+                {
+                    private static int ReadCount(System.Collections.Generic.Dictionary<string, AbilityKit.Triggering.Runtime.Plan.ActionArgValue> args,
+                        AbilityKit.Deterministic.Fixed64 amount) => 0;
+                }
+            }
+            """;
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (withReaderInput)
+        {
+            var diagnostic = Assert.Single(result.Diagnostics, item => item.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId);
+            Assert.Contains("converted at construction", diagnostic.GetMessage());
+            return;
+        }
+        Assert.Empty(result.Diagnostics);
+        var schema = Assert.Single(result.GeneratedSources, source => source.HintName.EndsWith("FixedTestArgs.PlanActionSchema.g.cs", StringComparison.Ordinal)).SourceText.ToString();
+        var read = withPresence ? "var parsedArg0 = resolved0 ? (float)number0 : 1f;" : "var parsedArg0 = ReadFloat(namedArgs, ctx, 1f, \"amount\", \"legacy_amount\");";
+        const string countRead = "var parsedArg1 = ReadInt(namedArgs, ctx, 0, \"count\");";
+        const string convert = "global::AbilityKit.Demo.Moba.MobaResourceFixedConvert.ToFixed(parsedArg0)";
+        Assert.Contains(read, schema);
+        Assert.Contains(countRead, schema);
+        Assert.Contains(convert, schema);
+        Assert.True(schema.IndexOf(read, StringComparison.Ordinal) < schema.IndexOf(countRead, StringComparison.Ordinal));
+        Assert.True(schema.IndexOf(countRead, StringComparison.Ordinal) < schema.IndexOf(convert, StringComparison.Ordinal));
+        var catalog = Assert.Single(result.GeneratedSources, source => source.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs").SourceText.ToString();
+        Assert.Contains("(\"amount\", (MobaPlanActionArgKind)1, false", catalog);
+        CompileReference("FixedReadAuthoringCatalogTest", input + "\n" + catalog);
     }
 
     [Theory]
@@ -1011,6 +1809,53 @@ public sealed class MobaGeneratorTests
         Assert.Contains("!MobaEffectMagnitudeSchemaReader.HasMagnitudeArgs(args) && !RequireAny(args, \"amount\", out error, \"amount\", \"value\")", schema);
         Assert.DoesNotContain("ValidateEnumValue", schema);
         Assert.Contains("MobaEffectMagnitudeSchemaReader.ReadString(namedArgs, in ctx, \"label\")", schema);
+    }
+
+    [Theory]
+    [InlineData(8, false, true)]
+    [InlineData(8, true, true)]
+    [InlineData(7, false, false)]
+    public void PlanActionSchema_SeparateAuthoringEnumOptionsMustBeRuntimeEnumValues(int optionValue, bool validateEnum, bool valid)
+    {
+        var input = PlanActionAuthoringSource.Replace("__AUTHORING__", CompleteAuthoring)
+            .Replace("__KEY__", "").Replace("__ENABLED__", "").Replace("__TAIL__", "") + $$"""
+
+            namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+            {
+                public enum RuntimeChoice : byte { First = 8, Alias = 8, RuntimeOnly = 100 }
+                public enum EditorChoice { [MobaPlanActionOption("First")] Option = {{optionValue}}, NotAnOption = 123 }
+                [GenerateMobaPlanActionSchema("separate_options", AuthoringDisplayName = "Choices", AuthoringCategory = "Action/Test")]
+                public readonly struct SeparateOptionsArgs
+                {
+                    public SeparateOptionsArgs(
+                        [MobaPlanActionArg(MobaPlanActionArgKind.Enum, 100d, false, "choice", "op", ValidateEnum = {{(validateEnum ? "true" : "false")}}, AuthoringOptionEnum = typeof(EditorChoice))] RuntimeChoice choice) { }
+                }
+                public sealed partial class SeparateOptionsSchema { }
+            }
+            """;
+        const string schemaHint = "SeparateOptionsArgs.PlanActionSchema.g.cs";
+        var result = Run(new MobaPlanActionSchemaGenerator(), input);
+        if (!valid)
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidPlanActionSchemaRuleId &&
+                diagnostic.GetMessage().Contains("authoring option enum for 'choice' contains values not defined by the runtime enum", StringComparison.Ordinal));
+            Assert.DoesNotContain(result.GeneratedSources, item => item.HintName.EndsWith(schemaHint, StringComparison.Ordinal));
+            return;
+        }
+
+        Assert.Empty(result.Diagnostics);
+        const string typePrefix = "global::AbilityKit.Demo.Moba.Services.Triggering.PlanActions.";
+        var schema = Assert.Single(result.GeneratedSources, item => item.HintName.EndsWith(schemaHint, StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Contains($"ReadEnum(namedArgs, ctx, ({typePrefix}RuntimeChoice)100, \"choice\", \"op\")", schema);
+        Assert.DoesNotContain("EditorChoice", schema);
+        Assert.Equal(validateEnum, schema.Contains($"ValidateEnumValue<{typePrefix}RuntimeChoice>", StringComparison.Ordinal));
+        var catalog = Assert.Single(result.GeneratedSources, item => item.HintName == "MobaGeneratedPlanActionAuthoringCatalog.g.cs").SourceText.ToString();
+        CompileReference("SeparateOptionsCatalogTest", input + "\n" + catalog);
+        Assert.Contains($"typeof({typePrefix}EditorChoice)", catalog);
+        Assert.DoesNotContain($"typeof({typePrefix}RuntimeChoice)", catalog);
+        Assert.Contains("(8L, \"First\")", catalog);
+        Assert.DoesNotContain("(100L,", catalog);
+        Assert.DoesNotContain("(123L,", catalog);
     }
 
     [Theory]
@@ -1187,6 +2032,116 @@ public sealed class MobaGeneratorTests
         Assert.DoesNotContain("yield return (\"authorable\"", result.GeneratedText, StringComparison.Ordinal);
     }
 
+    private const string PlanModuleContracts = """
+        namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
+        {
+            public sealed class PlanActionModuleAttribute : System.Attribute
+            {
+                public PlanActionModuleAttribute(int order = 0) { }
+            }
+            public abstract class MobaPlanActionModuleBase<TArgs, TSelf> { }
+            internal class MobaPlanActionDescriptor { }
+            internal static partial class MobaGeneratedPlanActionManifest
+            {
+                static partial void AddGenerated(System.Collections.Generic.List<MobaPlanActionDescriptor> descriptors);
+                private static void Add<T>(System.Collections.Generic.List<MobaPlanActionDescriptor> descriptors, int order) where T : new() { }
+            }
+        }
+        """;
+
+    private const string PlanModuleNamespace = "namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions";
+
+    /// <summary>
+    /// 仅接收实际生成的主动作、变体，混合冲突应指向用户可修改的两处源码。
+    /// </summary>
+    [Theory]
+    [InlineData("authorable", "GenerateMobaPlanActionSchema")]
+    [InlineData("variant", "MobaPlanActionSchemaVariant")]
+    [InlineData("VARIANT", null)]
+    public async Task PlanActionModule_MatchesHandwrittenAndGeneratedNames(string action, string? expectedAttribute)
+    {
+        var source = TraceCandidateInput("[MobaPlanActionSchemaVariant(\"variant\", typeof(VariantSchema), \"Variant\")]")
+            .Replace("public sealed partial class AuthorableSchema { }",
+                "public partial class AuthorableSchema { } public sealed partial class VariantSchema : AuthorableSchema { }")
+            .Replace("class MobaPlanActionSchemaBase<T> { }", "class MobaPlanActionSchemaBase<T> { protected abstract string ActionName { get; } }");
+        var manual = $$"""
+            {{PlanModuleNamespace}}
+            {
+                public sealed class Manual : MobaPlanActionSchemaBase<int>
+                {
+                    protected override string ActionName { get { return "{{action}}"; } }
+                }
+                public sealed class Dynamic : MobaPlanActionSchemaBase<int>
+                {
+                    protected override string ActionName { get { if (System.DateTime.Now.Day == 1) return "other"; return "sample"; } }
+                }
+            }
+            """;
+        var compilation = CSharpCompilation.Create("MixedSchemas", new[] { CSharpSyntaxTree.ParseText(source, ParseOptions),
+            CSharpSyntaxTree.ParseText(manual, ParseOptions) }, References, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { new MobaPlanActionSchemaGenerator() }, parseOptions: ParseOptions);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var diagnostics);
+        Assert.Empty(diagnostics);
+        var errors = await generated.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new MobaPlanActionModuleAnalyzer())).GetAnalyzerDiagnosticsAsync();
+        if (expectedAttribute == null)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+        var error = Assert.Single(errors);
+        Assert.Equal("AK2006", error.Id);
+        Assert.Equal(manual, error.Location.SourceTree!.ToString());
+        var related = Assert.Single(error.AdditionalLocations);
+        Assert.Equal(source, related.SourceTree!.ToString());
+        Assert.StartsWith(expectedAttribute, related.SourceTree.GetText().ToString(related.SourceSpan));
+    }
+
+    /// <summary>
+    /// 无法满足清单泛型约束的模块只诊断源码，不产生无法编译的注册调用。
+    /// </summary>
+    [Theory]
+    [InlineData("[PlanActionModule] class Bad { }", "AK2001")]
+    [InlineData("class Outer { [PlanActionModule] private class Bad : MobaPlanActionModuleBase<int, Bad> { } }", "AK2002")]
+    [InlineData("[PlanActionModule] abstract class Bad : MobaPlanActionModuleBase<int, Bad> { }", "AK2002")]
+    [InlineData("[PlanActionModule] class Bad : MobaPlanActionModuleBase<int, Good> { }", "AK2003")]
+    [InlineData("[PlanActionModule] class Bad : MobaPlanActionModuleBase<int, Bad> { internal Bad() { } }", "AK2004")]
+    [InlineData("[PlanActionModule] class Bad : MobaPlanActionModuleBase<int, Bad> { public Bad(int value = 0) { } }", "AK2004")]
+    [InlineData("[PlanActionModule] class Bad : MobaPlanActionModuleBase<int, Bad> { protected internal Bad() { } }", "AK2004")]
+    [InlineData("class Bad : MobaPlanActionModuleBase<int, Bad> { }", "AK2005")]
+    public async Task PlanActionModule_AnalyzerAndManifestUseSameEligibility(string declaration, string id)
+    {
+        var source = PlanModuleContracts + "\n" + PlanModuleNamespace + " { [PlanActionModule] internal class Good : MobaPlanActionModuleBase<int, Good> { } " + declaration + " }";
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaPlanActionModuleAnalyzer(), source));
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Equal("Bad", diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan));
+        var result = Run(new MobaPlanActionManifestGenerator(), source);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains(".Good>(descriptors, 0)", result.GeneratedText);
+        Assert.DoesNotContain(".Bad>", result.GeneratedText);
+        CompileReference("ValidManifest", source + "\n" + result.GeneratedText);
+    }
+
+    /// <summary>
+    /// 同序模块按完整类型名排序，分部声明只注册一次，引用程序集不重复发布清单。
+    /// </summary>
+    [Fact]
+    public void PlanActionManifest_StableOrderAndLocalOwner()
+    {
+        const string left = PlanModuleNamespace + " { [PlanActionModule(1)] partial class Beta : MobaPlanActionModuleBase<int, Beta> { } }";
+        const string right = PlanModuleNamespace + " { [System.Serializable] partial class Beta { } [PlanActionModule(1)] class Alpha : MobaPlanActionModuleBase<int, Alpha> { } [PlanActionModule(-2)] class Last : MobaPlanActionModuleBase<int, Last> { } }";
+        var result = Run(new MobaPlanActionManifestGenerator(), PlanModuleContracts, left, right);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(result.GeneratedText, Run(new MobaPlanActionManifestGenerator(), right, left, PlanModuleContracts).GeneratedText);
+        var entries = result.GeneratedText.Split('\n').Where(line => line.Contains("Add<", StringComparison.Ordinal)).ToArray();
+        Assert.Collection(entries, line => Assert.Contains(".Last>(descriptors, -2)", line),
+            line => Assert.Contains(".Alpha>(descriptors, 1)", line), line => Assert.Contains(".Beta>(descriptors, 1)", line));
+        var reference = CompileReference("PlanModules", string.Join("\n", PlanModuleContracts, left, right, result.GeneratedText));
+        var other = RunWithAdditionalReferences(new MobaPlanActionManifestGenerator(), new[] { reference },
+            PlanModuleNamespace + " { [PlanActionModule] class Extra : MobaPlanActionModuleBase<int, Extra> { } }");
+        Assert.Empty(other.Diagnostics);
+        Assert.Empty(other.GeneratedSources);
+    }
+
     [Fact]
     public void PlanActionManifest_ReportsEmptyManifestWhenRuntimeContractExists()
     {
@@ -1238,6 +2193,660 @@ public sealed class MobaGeneratorTests
             diagnostic => diagnostic.Id == MobaDiagnosticIds.EmptyEventMappingManifestRuleId);
     }
 
+    private const string RoutingContracts = """
+        namespace AbilityKit.Demo.Moba.Services
+        {
+            public interface IMobaSnapshotEmitter { }
+            public interface IMobaInputCommandHandler { }
+            public enum MobaBattleRouteKind { RuntimeInput = 1, RuntimeSnapshot = 2 }
+            public sealed class MobaSnapshotEmitterAttribute : System.Attribute
+            {
+                public MobaSnapshotEmitterAttribute(int priority) { }
+            }
+            [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple = true)]
+            public class MobaBattleRouteAttribute : System.Attribute
+            {
+                public MobaBattleRouteAttribute(int code, MobaBattleRouteKind kind) { }
+            }
+            public sealed class MobaInputCommandHandlerAttribute : MobaBattleRouteAttribute
+            {
+                public MobaInputCommandHandlerAttribute(int code) : base(code, MobaBattleRouteKind.RuntimeInput) { }
+            }
+            internal class MobaBattleRouteDescriptor
+            {
+                public MobaBattleRouteDescriptor(int code, MobaBattleRouteKind kind, System.Type owner,
+                    System.Type payload, System.Type handler, string name) { }
+            }
+            internal class MobaBattleRouteRegistry { public bool Register(MobaBattleRouteDescriptor route) => true; }
+            internal class MobaInputCommandHandlerRegistry { public bool TryRegisterGenerated(int code, System.Type type) => true; }
+            internal class MobaSnapshotEmitterRegistry { public bool TryRegisterGenerated(int priority, System.Type type) => true; }
+            internal static partial class MobaGeneratedSnapshotEmitterManifest
+            {
+                static partial void AddGenerated(MobaSnapshotEmitterRegistry registry, ref int count);
+            }
+            internal static partial class MobaGeneratedBattleRouteManifest
+            {
+                static partial void AddGenerated(MobaBattleRouteRegistry registry, ref int count);
+            }
+            internal static partial class MobaGeneratedInputCommandHandlerManifest
+            {
+                static partial void AddGenerated(MobaInputCommandHandlerRegistry registry, ref int count);
+            }
+        }
+        """;
+
+    private const string RoutingEntries = """
+        namespace AbilityKit.Demo.Moba.Services
+        {
+            [MobaSnapshotEmitter(7)] record Alpha : IMobaSnapshotEmitter;
+            [MobaInputCommandHandler(10)] class Move : IMobaInputCommandHandler { }
+        }
+        """;
+
+    [Theory]
+    [InlineData(typeof(MobaSnapshotEmitterManifestGenerator), "AKSG8002", "typeof(global::AbilityKit.Demo.Moba.Services.Alpha)")]
+    [InlineData(typeof(MobaBattleRouteManifestGenerator), "AKSG9007", "registry.TryRegisterGenerated(10,")]
+    public void RoutingManifests_RequireLocalContractsAndProduceStableCompilableBindings(Type generatorType, string emptyId, string binding)
+    {
+        const string extra = """
+            namespace AbilityKit.Demo.Moba.Services
+            {
+                [MobaSnapshotEmitter(7)] class Beta : IMobaSnapshotEmitter { }
+                [MobaBattleRoute(10, MobaBattleRouteKind.RuntimeSnapshot)] class Snapshot { }
+            }
+            """;
+        var generator = (ISourceGenerator)Activator.CreateInstance(generatorType)!;
+        var complete = Run(generator, RoutingContracts, RoutingEntries, extra);
+        Assert.Empty(complete.Diagnostics);
+        Assert.Contains(binding, complete.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(complete.GeneratedText, Run(generator, extra, RoutingEntries, RoutingContracts).GeneratedText);
+        CompileReference("CompleteRouting", RoutingContracts + RoutingEntries + extra + complete.GeneratedText);
+        var empty = Run(generator, RoutingContracts);
+        Assert.Contains(empty.Diagnostics, diagnostic => diagnostic.Id == emptyId);
+        if (generator is MobaBattleRouteManifestGenerator)
+            Assert.Contains(empty.Diagnostics, diagnostic => diagnostic.Id == "AKSG9008");
+        Assert.Contains("throw new", empty.GeneratedText, StringComparison.Ordinal);
+        var external = RunWithAdditionalReferences(generator, new[] { CompileReference("Runtime", RoutingContracts) }, RoutingEntries);
+        Assert.Empty(external.Diagnostics);
+        Assert.Empty(external.GeneratedText);
+    }
+
+    [Theory]
+    [InlineData(typeof(MobaSnapshotEmitterManifestGenerator), "[MobaSnapshotEmitter(3)] class Bad { }", "AKSG8001")]
+    [InlineData(typeof(MobaBattleRouteManifestGenerator), "[MobaInputCommandHandler(11)] class Bad { }", "AKSG9001")]
+    [InlineData(typeof(MobaBattleRouteManifestGenerator), "[MobaInputCommandHandler(10)] class Other : IMobaInputCommandHandler { }", "AKSG9002")]
+    [InlineData(typeof(MobaBattleRouteManifestGenerator), "[MobaBattleRoute(10, MobaBattleRouteKind.RuntimeInput)] class Other { }", "AKSG9002")]
+    [InlineData(typeof(MobaBattleRouteManifestGenerator), "[MobaBattleRoute(0, MobaBattleRouteKind.RuntimeSnapshot)] class Bad { }", "AKSG9004")]
+    public async Task RoutingManifests_RejectPartialOutputAndLeaveDeclarationErrorsToAnalyzer(Type generatorType, string entry, string diagnosticId)
+    {
+        var generator = (ISourceGenerator)Activator.CreateInstance(generatorType)!;
+        var extra = "namespace AbilityKit.Demo.Moba.Services { " + entry + " }";
+        var result = Run(generator, RoutingContracts, RoutingEntries, extra);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("throw new global::System.InvalidOperationException", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("registry.", result.GeneratedText, StringComparison.Ordinal);
+        CompileReference("RejectedRouting", RoutingContracts + RoutingEntries + extra + result.GeneratedText);
+        DiagnosticAnalyzer analyzer = generator is MobaBattleRouteManifestGenerator
+            ? new MobaBattleRouteAnalyzer() : new MobaSnapshotEmitterAnalyzer();
+        var compilation = CSharpCompilation.Create("RoutingTests",
+            new[] { CSharpSyntaxTree.ParseText(RoutingContracts + RoutingEntries + extra, ParseOptions) }, References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create(analyzer)).GetAnalyzerDiagnosticsAsync();
+        Assert.Equal(diagnosticId, Assert.Single(diagnostics).Id);
+    }
+
+    [Theory]
+    [InlineData("public Move() { }", true)]
+    [InlineData("internal Move() { }", false)]
+    [InlineData("protected internal Move() { }", false)]
+    [InlineData("public Move(int value = 0) { }", false)]
+    public async Task InputHandler_ConstructorOnlyAffectsFallbackDiagnostic(string constructor, bool supportsFallback)
+    {
+        var entries = RoutingEntries.Replace("class Move : IMobaInputCommandHandler { }",
+            "class Move : IMobaInputCommandHandler { " + constructor + " }", StringComparison.Ordinal);
+        var diagnostics = await AnalyzeManifestSource(new MobaBattleRouteAnalyzer(), RoutingContracts + entries);
+        if (supportsFallback)
+            Assert.Empty(diagnostics);
+        else
+            Assert.Equal("AKSG9005", Assert.Single(diagnostics).Id);
+
+        var result = Run(new MobaBattleRouteManifestGenerator(), RoutingContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("registry.TryRegisterGenerated(10,", result.GeneratedText, StringComparison.Ordinal);
+        CompileReference("InputHandlerConstructor", RoutingContracts + entries + result.GeneratedText);
+    }
+
+    [Fact]
+    public void RoutingManifests_DirectRoutesAloneDoNotReplaceRequiredInputs()
+    {
+        const string direct = "namespace AbilityKit.Demo.Moba.Services { [MobaBattleRoute(1, MobaBattleRouteKind.RuntimeSnapshot)] class Snapshot { } }";
+        var result = Run(new MobaBattleRouteManifestGenerator(), RoutingContracts, direct);
+        Assert.Equal("AKSG9008", Assert.Single(result.Diagnostics).Id);
+        Assert.DoesNotContain("registry.", result.GeneratedText, StringComparison.Ordinal);
+    }
+
+    /*
+     * 使用最小运行时契约编译生成源码。三个入口都只能消费本程序集的完整声明集，
+     * 不能在 Analyzer 未加载时注册合法子集，也不能在仅引用契约时生成第二份清单。
+     */
+    private const string ManifestContracts = """
+        using System;
+        namespace AbilityKit.Demo.Moba.Systems
+        {
+            [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = true)]
+            public sealed class MobaTriggerEventAttribute : Attribute
+            {
+                public MobaTriggerEventAttribute(string key, Type args, bool prefix = false) { }
+                public string[] KnownEvents { get; set; }
+                public bool GlobalObjectChannel { get; set; }
+                public Type GlobalPayloadType { get; set; }
+                public string[] KnownGlobalObjectEvents { get; set; }
+                public string BindingMember { get; set; }
+            }
+            [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+            public sealed class MobaTriggerPrefixMemberAttribute : Attribute
+            {
+                public MobaTriggerPrefixMemberAttribute(string eventName, string bindingMember) { }
+                public bool GlobalObjectChannel { get; set; }
+            }
+            internal class MobaEventSubscriptionRegistry { }
+            internal static partial class MobaGeneratedEventMappingManifest
+            {
+                static partial void AddGenerated(MobaEventSubscriptionRegistry registry, ref int count);
+                static partial void CheckKnownPrefixEvent(string eventName, ref bool known);
+                static partial void AddGlobalObjectEvents(System.Collections.Generic.Dictionary<string, Type> events, ref bool complete);
+                static void AddExact<T>(MobaEventSubscriptionRegistry registry, string key, ref int count) => count++;
+                static void AddPrefix<T>(MobaEventSubscriptionRegistry registry, string key, ref int count) => count++;
+            }
+        }
+        namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
+        {
+            public sealed class MobaBootstrapStageAttribute : Attribute { }
+            public abstract class MobaBootstrapStageBase { public abstract string Name { get; } }
+            internal static partial class MobaGeneratedBootstrapStageManifest
+            {
+                static partial void AddGenerated(ref int count);
+                static void Register(Func<MobaBootstrapStageBase> create, string name, ref int count) => count++;
+            }
+        }
+        namespace AbilityKit.Demo.Moba.Services.Search
+        {
+            public sealed class MobaTargetSourceProviderAttribute : Attribute { public MobaTargetSourceProviderAttribute(int code) { } }
+            public sealed class MobaTargetFilterAttribute : Attribute { public MobaTargetFilterAttribute(int code) { } }
+            public sealed class MobaTargetOrderAttribute : Attribute { public MobaTargetOrderAttribute(int code) { } }
+            public sealed class MobaTargetSelectAttribute : Attribute { public MobaTargetSelectAttribute(int code) { } }
+            public interface IMobaTargetSourceFactory { }
+            public interface IMobaTargetFilterFactory { }
+            public interface IMobaTargetOrderFactory { }
+            public interface IMobaTargetSelectFactory { }
+            internal class MobaTargetQueryFactoryRegistry
+            {
+                public void RegisterSource(int code, IMobaTargetSourceFactory factory) { }
+                public void RegisterFilter(int code, IMobaTargetFilterFactory factory) { }
+                public void RegisterOrder(int code, IMobaTargetOrderFactory factory) { }
+                public void RegisterSelect(int code, IMobaTargetSelectFactory factory) { }
+            }
+            internal static partial class MobaGeneratedTargetQueryFactoryManifest
+            {
+                static partial void AddGenerated(MobaTargetQueryFactoryRegistry registry, ref int count);
+            }
+        }
+        """;
+
+    private const string ManifestEntries = """
+        namespace AbilityKit.Demo.Moba.Systems
+        {
+            [MobaTriggerEvent("event.a", typeof(int))] class EventA { }
+            [MobaTriggerEvent("event.", typeof(long), true, KnownEvents = new[] { "event.z", "event.b" })] class EventPrefix { }
+        }
+        namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
+        {
+            [MobaBootstrapStage] class StageA : MobaBootstrapStageBase { public override string Name => "A"; }
+            [MobaBootstrapStage] class StageB : MobaBootstrapStageBase { public override string Name => "B"; }
+        }
+        namespace AbilityKit.Demo.Moba.Services.Search
+        {
+            [MobaTargetSourceProvider(1)] class Source : IMobaTargetSourceFactory { }
+            [MobaTargetFilter(1)] class Filter : IMobaTargetFilterFactory { }
+            [MobaTargetOrder(1)] class Order : IMobaTargetOrderFactory { }
+            [MobaTargetSelect(1)] class Select : IMobaTargetSelectFactory { }
+        }
+        """;
+
+    [Theory]
+    [InlineData(typeof(MobaEventMappingManifestGenerator), "AddExact<", "AKSG3003")]
+    [InlineData(typeof(MobaBootstrapStageManifestGenerator), "Register(()", "AKSG6003")]
+    [InlineData(typeof(MobaTargetQueryFactoryManifestGenerator), "registry.Register", "AKSG4003")]
+    public void BuiltInManifest_RequiresCompleteLocalDeclarations(Type generatorType, string registration, string emptyId)
+    {
+        var generator = (ISourceGenerator)Activator.CreateInstance(generatorType)!;
+        var complete = Run(generator, ManifestContracts, ManifestEntries);
+        Assert.Empty(complete.Diagnostics);
+        Assert.Contains(registration, complete.GeneratedText, StringComparison.Ordinal);
+        CompileReference("Complete", ManifestContracts + ManifestEntries + complete.GeneratedText);
+        var empty = Run(generator, ManifestContracts);
+        Assert.Contains(empty.Diagnostics, diagnostic => diagnostic.Id == emptyId);
+        Assert.Contains("throw new", empty.GeneratedText, StringComparison.Ordinal);
+        var external = RunWithAdditionalReferences(generator, new[] { CompileReference("Runtime", ManifestContracts) }, ManifestEntries);
+        Assert.Empty(external.GeneratedText);
+        Assert.Empty(external.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(typeof(MobaEventMappingManifestGenerator), "Systems", "[MobaTriggerEvent(\"event.a\", typeof(long))] class Duplicate { }", "AddExact<")]
+    [InlineData(typeof(MobaEventMappingManifestGenerator), "Systems", "[MobaTriggerEvent(\"\", typeof(long))] class Invalid { }", "AddPrefix<")]
+    [InlineData(typeof(MobaBootstrapStageManifestGenerator), "Systems.Bootstrap.Flow", "[MobaBootstrapStage] class Invalid { }", "Register(()")]
+    [InlineData(typeof(MobaBootstrapStageManifestGenerator), "Systems.Bootstrap.Flow", "[MobaBootstrapStage] class Duplicate : MobaBootstrapStageBase { public override string Name => \"A\"; }", "Register(()")]
+    [InlineData(typeof(MobaBootstrapStageManifestGenerator), "Systems.Bootstrap.Flow", "class Container { [MobaBootstrapStage] private class Hidden : MobaBootstrapStageBase { public override string Name => nameof(Hidden); } }", "Register(()")]
+    [InlineData(typeof(MobaTargetQueryFactoryManifestGenerator), "Services.Search", "class Container<T> { [MobaTargetFilter(2)] public class Nested : IMobaTargetFilterFactory { } }", "registry.Register")]
+    [InlineData(typeof(MobaTargetQueryFactoryManifestGenerator), "Services.Search", "[MobaTargetFilter(2)] record Invalid;", "registry.Register")]
+    [InlineData(typeof(MobaTargetQueryFactoryManifestGenerator), "Services.Search", "[MobaTargetFilter(1)] class Duplicate : IMobaTargetFilterFactory { }", "registry.Register")]
+    public void BuiltInManifest_RejectsInvalidOrDuplicateEntriesBeforeRegistering(Type generatorType, string domain, string entry, string registration)
+    {
+        var generator = (ISourceGenerator)Activator.CreateInstance(generatorType)!;
+        var extra = "namespace AbilityKit.Demo.Moba." + domain + " { " + entry + " }";
+        var result = Run(generator, ManifestContracts, ManifestEntries, extra);
+        Assert.Contains("throw new global::System.InvalidOperationException", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain(registration, result.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(result.GeneratedText, Run(generator, extra, ManifestEntries, ManifestContracts).GeneratedText);
+        CompileReference("Rejected", ManifestContracts + ManifestEntries + extra + result.GeneratedText);
+    }
+
+    [Theory]
+    [InlineData("public", true)]
+    [InlineData("internal", true)]
+    [InlineData("protected internal", true)]
+    [InlineData("private protected", false)]
+    [InlineData("protected", false)]
+    [InlineData("private", false)]
+    public async Task ConstructedManifests_RespectSameAssemblyConstructorAccess(string access, bool valid)
+    {
+        var entries = ManifestEntries + $$"""
+            namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
+            {
+                [MobaBootstrapStage] class ExtraStage : MobaBootstrapStageBase
+                {
+                    {{access}} ExtraStage() { }
+                    public override string Name => "Extra";
+                }
+            }
+            namespace AbilityKit.Demo.Moba.Services.Search
+            {
+                [MobaTargetFilter(2)] class ExtraFilter : IMobaTargetFilterFactory
+                {
+                    {{access}} ExtraFilter() { }
+                }
+            }
+            """;
+        var stages = Run(new MobaBootstrapStageManifestGenerator(), ManifestContracts, entries);
+        var factories = Run(new MobaTargetQueryFactoryManifestGenerator(), ManifestContracts, entries);
+        Assert.Empty(stages.Diagnostics);
+        Assert.Empty(factories.Diagnostics);
+        Assert.Equal(valid, stages.GeneratedText.Contains(".ExtraStage()", StringComparison.Ordinal));
+        Assert.Equal(valid, factories.GeneratedText.Contains(".ExtraFilter()", StringComparison.Ordinal));
+        if (!valid)
+        {
+            Assert.DoesNotContain("Register(()", stages.GeneratedText, StringComparison.Ordinal);
+            Assert.DoesNotContain("registry.Register", factories.GeneratedText, StringComparison.Ordinal);
+        }
+        CompileReference("ConstructorAccess", ManifestContracts + entries + stages.GeneratedText + factories.GeneratedText);
+        await CheckAnalyzer(new MobaBootstrapStageAnalyzer(), "AKSG6001", "ExtraStage");
+        await CheckAnalyzer(new MobaTargetQueryFactoryAnalyzer(), "AKSG4001", "ExtraFilter");
+
+        async Task CheckAnalyzer(DiagnosticAnalyzer analyzer, string id, string typeName)
+        {
+            var diagnostics = await AnalyzeManifestSource(analyzer, ManifestContracts + entries);
+            if (valid)
+            {
+                Assert.Empty(diagnostics);
+                return;
+            }
+
+            var diagnostic = Assert.Single(diagnostics);
+            Assert.Equal(id, diagnostic.Id);
+            Assert.True(diagnostic.Location.IsInSource);
+            var line = diagnostic.Location.GetLineSpan().StartLinePosition.Line;
+            Assert.Contains(typeName, diagnostic.Location.SourceTree!.GetText().Lines[line].ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void TargetQueryManifest_ReportsMissingKindEvenWhenOtherKindsAreValid()
+    {
+        var entries = ManifestEntries.Replace("[MobaTargetSelect(1)]", "", StringComparison.Ordinal);
+        var result = Run(new MobaTargetQueryFactoryManifestGenerator(), ManifestContracts, entries);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("AKSG4003", diagnostic.Id);
+        Assert.Contains("Select", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain("registry.Register", result.GeneratedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EventMappingManifest_KnownEventsDoNotBecomeExactBindings()
+    {
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, ManifestEntries);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("AddPrefix<long>(registry, \"event.\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("case \"event.b\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("case \"event.z\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("case \"event.\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("case \"event.a\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("(registry, \"event.b\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("(registry, \"event.z\"", result.GeneratedText, StringComparison.Ordinal);
+        CompileReference("KnownEvents", ManifestContracts + ManifestEntries + result.GeneratedText);
+    }
+
+    private const string GeneratedBindingContracts = """
+        namespace AbilityKit.Demo.Moba.Services
+        {
+            internal readonly struct MobaBoundTriggerEvent<T>
+            {
+                internal MobaBoundTriggerEvent(string name) { }
+            }
+        }
+        """;
+
+    [Fact]
+    public void EventMappingManifest_EmitsDomainBindingsFromExactDeclarations()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent(CombatEvents.Committed, typeof(int), GlobalObjectChannel = true,
+                    GlobalPayloadType = typeof(long), BindingMember = nameof(CombatEvents.Committed))]
+                [MobaTriggerEvent(CombatEvents.Before, typeof(string), BindingMember = nameof(CombatEvents.Before))]
+                public static partial class CombatEvents
+                {
+                    public const string Committed = "combat.committed";
+                    public const string Before = "combat.before";
+                    internal static AbilityKit.Demo.Moba.Services.MobaBoundTriggerEvent<int> Get() => Bound.Committed;
+                }
+            }
+            """;
+        var generator = new MobaEventMappingManifestGenerator();
+        var result = Run(generator, ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("AddExact<int>(registry, \"combat.committed\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("events.Add(\"combat.committed\", typeof(long))", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("MobaBoundTriggerEvent<int> @Committed = new(\"combat.committed\")", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("MobaBoundTriggerEvent<string> @Before", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(result.GeneratedText, Run(generator, entries, GeneratedBindingContracts, ManifestContracts).GeneratedText);
+        CompileReference("GeneratedBindings", ManifestContracts + GeneratedBindingContracts + entries + result.GeneratedText);
+    }
+
+    [Theory]
+    [InlineData("static class", "const string Event = \"probe.start\";", "false, BindingMember = \"Event\"")]
+    [InlineData("static partial class", "", "false, BindingMember = \"\"")]
+    [InlineData("static partial class", "const string Event = \"probe.start\";", "true, BindingMember = \"Event\"")]
+    [InlineData("static partial class", "", "false, BindingMember = \"bad-name\"")]
+    [InlineData("static partial class", "", "false, BindingMember = \"@Event\"")]
+    [InlineData("partial class", "", "false, BindingMember = \"Event\"")]
+    [InlineData("static partial class", "const string Bound = \"probe.start\";", "false, BindingMember = \"Bound\"")]
+    public async Task EventMappingManifest_RejectsInvalidGeneratedBindingDeclarations(string ownerKind, string member, string options)
+    {
+        var entries = "namespace Domain { using AbilityKit.Demo.Moba.Systems; [MobaTriggerEvent(\"probe.start\", typeof(int), " +
+            options + ")] " + ownerKind + " Probe { " + member + " } }";
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, GeneratedBindingContracts, ManifestEntries, entries);
+        Assert.Contains("Incomplete MOBA EventMapping manifest", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddExact<", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("MobaBoundTriggerEvent<", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + ManifestEntries + entries));
+        Assert.Equal("AKSG3001", diagnostic.Id);
+        Assert.Contains("BindingMember", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_BindsExternalAndNestedEventNamesWithoutForwardingConstants()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                public static class FrameworkEvents { public const string Start = "framework.start"; }
+                [MobaTriggerEvent(FrameworkEvents.Start, typeof(int), BindingMember = nameof(FrameworkEvents.Start))]
+                public static partial class Executor { }
+                [MobaTriggerEvent(Unit.Events.Start, typeof(long), BindingMember = nameof(Unit.Events.Start))]
+                public static partial class Unit
+                {
+                    public static class Events { public const string Start = "unit.start"; }
+                }
+            }
+            """;
+        var generator = new MobaEventMappingManifestGenerator();
+        var result = Run(generator, ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("MobaBoundTriggerEvent<int> @Start = new(\"framework.start\")", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("MobaBoundTriggerEvent<long> @Start = new(\"unit.start\")", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(result.GeneratedText, Run(generator, entries, GeneratedBindingContracts, ManifestContracts).GeneratedText);
+        CompileReference("DomainBindings", ManifestContracts + GeneratedBindingContracts + entries + result.GeneratedText);
+        Assert.Empty(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + entries));
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_RejectsConflictingGeneratedFieldNames()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.start", typeof(int), BindingMember = "Event")]
+                [MobaTriggerEvent("probe.stop", typeof(long), BindingMember = "Event")]
+                public static partial class Probe { }
+            }
+            """;
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Contains("Incomplete MOBA EventMapping manifest", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddExact<", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("MobaBoundTriggerEvent<", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + entries));
+        Assert.Equal("AKSG3001", diagnostic.Id);
+        Assert.Contains("BindingMember", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Single(diagnostic.AdditionalLocations);
+        Assert.NotEqual(diagnostic.Location.SourceSpan, diagnostic.AdditionalLocations[0].SourceSpan);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_RejectsBindingOutsideManifestAssembly()
+    {
+        var reference = CompileReference("ManifestOwner", ManifestContracts);
+        const string entries = """
+            using AbilityKit.Demo.Moba.Systems;
+            [MobaTriggerEvent("probe.start", typeof(int), BindingMember = "Start")]
+            public static partial class Probe { }
+            [MobaTriggerEvent("probe.external", typeof(int))]
+            public static class External { }
+            """;
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), entries, reference));
+        Assert.Equal("AKSG3001", diagnostic.Id);
+        Assert.Contains("BindingMember", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_EmitsKnownPrefixBindingsWithoutExactRegistration()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.", typeof(int), true, KnownGlobalObjectEvents = new[] { "probe.object" })]
+                [MobaTriggerEvent("probe.sub.", typeof(long), true)]
+                [MobaTriggerPrefixMember(Producer.Events.Start, nameof(Producer.Events.Start), GlobalObjectChannel = true)]
+                [MobaTriggerPrefixMember(Producer.Events.Sub, nameof(Producer.Events.Sub), GlobalObjectChannel = false)]
+                [MobaTriggerEvent("probe.exact", typeof(string), BindingMember = "Exact")]
+                public static partial class Producer
+                {
+                    public static class Events
+                    {
+                        public const string Start = "probe.start";
+                        public const string Sub = "probe.sub.start";
+                    }
+                }
+            }
+            """;
+        var generator = new MobaEventMappingManifestGenerator();
+        var result = Run(generator, ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("AddPrefix<int>(registry, \"probe.\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("AddPrefix<long>(registry, \"probe.sub.\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("case \"probe.start\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("case \"probe.sub.start\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("MobaBoundTriggerEvent<int> @Start = new(\"probe.start\")", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("MobaBoundTriggerEvent<long> @Sub = new(\"probe.sub.start\")", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("MobaBoundTriggerEvent<string> @Exact", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("registry, \"probe.start\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("registry, \"probe.sub.start\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("events.Add(\"probe.start\", null)", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("events.Add(\"probe.object\", null)", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("events.Add(\"probe.sub.start\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(result.GeneratedText, Run(generator, entries, GeneratedBindingContracts, ManifestContracts).GeneratedText);
+        CompileReference("PrefixBindings", ManifestContracts + GeneratedBindingContracts + entries + result.GeneratedText);
+        Assert.Empty(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + entries));
+    }
+
+    [Theory]
+    [InlineData("[MobaTriggerPrefixMember(\"other.start\", \"Start\")]", "prefix mapping on the same owner", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.\", \"Start\")]", "prefix mapping on the same owner", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.start\", \"bad-name\")]", "BindingMember", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.object\", \"ObjectEvent\")]", "duplicate event", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.object\", \"ObjectEvent\", GlobalObjectChannel = true)]", "duplicate event", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.start\", \"Start\", GlobalObjectChannel = true)][MobaTriggerPrefixMember(\"probe.start\", \"Other\", GlobalObjectChannel = true)]", "duplicate event", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.start\", \"Start\")][MobaTriggerPrefixMember(\"probe.start\", \"Other\")]", "duplicate event", false)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.start\", \"Start\")][MobaTriggerPrefixMember(\"probe.stop\", \"Start\")]", "BindingMember", true)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.start\", \"Start\")][MobaTriggerEvent(\"probe.exact\", typeof(int), BindingMember = \"Start\")]", "BindingMember", true)]
+    [InlineData("[MobaTriggerPrefixMember(\"probe.start\", \"Start\")][MobaTriggerEvent(\"probe.start\", typeof(long))]", "shadowed", true)]
+    public async Task EventMappingManifest_RejectsInvalidPrefixBindings(string attributes, string message, bool conflict)
+    {
+        var entries = "namespace Domain { using AbilityKit.Demo.Moba.Systems; " +
+            "[MobaTriggerEvent(\"probe.\", typeof(int), true, KnownGlobalObjectEvents = new[] { \"probe.object\" })]" +
+            attributes + " public static partial class Probe { } }";
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Contains("Incomplete MOBA EventMapping manifest", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddPrefix<", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("MobaBoundTriggerEvent<", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + entries));
+        Assert.Equal("AKSG3001", diagnostic.Id);
+        Assert.Contains(message, diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Equal(conflict ? 1 : 0, diagnostic.AdditionalLocations.Count);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_RejectsPrefixMemberShadowedByOtherOwner()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.", typeof(int), true)]
+                [MobaTriggerPrefixMember("probe.sub.start", "Start")]
+                public static partial class Producer { }
+                [MobaTriggerEvent("probe.sub.", typeof(long), true)]
+                public static class Narrower { }
+            }
+            """;
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Contains("Incomplete MOBA EventMapping manifest", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + entries));
+        Assert.Equal("AKSG3001", diagnostic.Id);
+        Assert.Contains("shadowed", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Single(diagnostic.AdditionalLocations);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_RejectsOrphanPrefixMember()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.", typeof(int), true)]
+                public static class Mapping { }
+                [MobaTriggerPrefixMember("probe.start", "Start")]
+                public static partial class Producer { }
+            }
+            """;
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, GeneratedBindingContracts, entries);
+        Assert.Contains("Incomplete MOBA EventMapping manifest", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + GeneratedBindingContracts + entries));
+        Assert.Equal("AKSG3001", diagnostic.Id);
+        Assert.Contains("same owner", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("true, GlobalObjectChannel = true", "requires an exact mapping")]
+    [InlineData("false, GlobalPayloadType = typeof(long)", "requires GlobalObjectChannel")]
+    [InlineData("false, GlobalObjectChannel = true, GlobalPayloadType = null", "closed type")]
+    [InlineData("false, KnownGlobalObjectEvents = new[] { \"probe.start\" }", "on a prefix mapping")]
+    [InlineData("true, KnownGlobalObjectEvents = new[] { \"other.start\" }", "full event names")]
+    [InlineData("true, KnownGlobalObjectEvents = null", "non-null array")]
+    [InlineData("true, KnownEvents = new[] { \"probe.start\" }, KnownGlobalObjectEvents = new[] { \"probe.start\" }", "duplicate event")]
+    [InlineData("false, KnownEvents = new[] { \"probe.start\" }", "on a prefix mapping")]
+    [InlineData("true, KnownEvents = null", "non-null array")]
+    [InlineData("true, KnownEvents = new string[] { null }", "full event names")]
+    [InlineData("true, KnownEvents = new[] { \"other.start\" }", "full event names")]
+    [InlineData("true, KnownEvents = new[] { \"probe.\" }", "with a suffix")]
+    [InlineData("true, KnownEvents = new[] { \"probe.start\", \"probe.start\" }", "duplicate event")]
+    public async Task EventMappingManifest_RejectsInvalidKnownEvents(string options, string message)
+    {
+        var extra = "namespace AbilityKit.Demo.Moba.Systems { [MobaTriggerEvent(\"probe.\", typeof(int), " + options + ")] class Probe { } }";
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, ManifestEntries, extra);
+        Assert.Contains("throw new global::System.InvalidOperationException", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddPrefix<", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("case \"event.b\":", result.GeneratedText, StringComparison.Ordinal);
+
+        var compilation = CSharpCompilation.Create("InvalidKnownEvents",
+            new[] { ManifestContracts, ManifestEntries, extra }.Select(source => CSharpSyntaxTree.ParseText(source, ParseOptions)), References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = await compilation.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new MobaEventMappingAnalyzer()))
+            .GetAnalyzerDiagnosticsAsync();
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.InvalidEventMappingRuleId &&
+            diagnostic.GetMessage().Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EventMappingManifest_ProjectsExplicitGlobalObjectEventsWithoutChangingBindings()
+    {
+        const string entries = """
+            namespace AbilityKit.Demo.Moba.Systems
+            {
+                [MobaTriggerEvent("probe.a", typeof(int), GlobalObjectChannel = true)] class Exact { }
+                [MobaTriggerEvent("probe.b", typeof(int), GlobalObjectChannel = true, GlobalPayloadType = typeof(long))] class Projected { }
+                [MobaTriggerEvent("probe.", typeof(int), true, KnownGlobalObjectEvents = new[] { "probe.c" }, KnownEvents = new[] { "probe.d" })] class Prefix { }
+            }
+            """;
+        var generator = new MobaEventMappingManifestGenerator();
+        var result = Run(generator, ManifestContracts, entries);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("events.Add(\"probe.a\", null);", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("events.Add(\"probe.b\", typeof(long));", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("events.Add(\"probe.c\", null);", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("case \"probe.c\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("events.Add(\"probe.d\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("(registry, \"probe.c\"", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(result.GeneratedText, Run(generator, entries, ManifestContracts).GeneratedText);
+        CompileReference("GlobalObjectEvents", ManifestContracts + entries + result.GeneratedText);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_RejectsCompetingGlobalObjectDeclarations()
+    {
+        const string entries = """
+            namespace AbilityKit.Demo.Moba.Systems
+            {
+                [MobaTriggerEvent("probe.a", typeof(int), GlobalObjectChannel = true)] class Exact { }
+                [MobaTriggerEvent("probe.", typeof(int), true, KnownGlobalObjectEvents = new[] { "probe.a" })] class Prefix { }
+            }
+            """;
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, entries);
+        Assert.DoesNotContain("events.Add(", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddExact<", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("throw new", result.GeneratedText, StringComparison.Ordinal);
+        var diagnosis = Assert.Single(await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + entries));
+        Assert.Equal(MobaDiagnosticIds.InvalidEventMappingRuleId, diagnosis.Id);
+        Assert.Contains("global object channel for 'probe.a'", diagnosis.GetMessage(), StringComparison.Ordinal);
+        Assert.True(diagnosis.Location.IsInSource);
+    }
+
     [Fact]
     public void EventMappingManifest_AcceptsOmittedOptionalMappingKind()
     {
@@ -1264,6 +2873,112 @@ public sealed class MobaGeneratorTests
         Assert.Contains("AddExact<global::AbilityKit.Demo.Moba.Systems.StructureArgs>(registry, \"structure.destroyed\"", result.GeneratedText, StringComparison.Ordinal);
         Assert.Contains("AddPrefix<global::AbilityKit.Demo.Moba.Systems.MinionArgs>(registry, \"minion.\"", result.GeneratedText, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Id == MobaDiagnosticIds.EmptyEventMappingManifestRuleId);
+    }
+
+    private const string ConfigManifestContracts = """
+        namespace AbilityKit.Demo.Moba.Config.Core
+        {
+            [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = true)]
+            public sealed class MobaConfigTableAttribute : System.Attribute
+            {
+                public MobaConfigTableAttribute(string path, System.Type dto, System.Type mo, string group, int order) { }
+            }
+            internal static partial class MobaGeneratedConfigTableManifest
+            {
+                static partial void AddGenerated(System.Collections.Generic.List<MobaConfigTableSpec> specs, ref int count);
+            }
+            internal class MobaConfigTableSpec
+            {
+                public MobaConfigTableSpec(string path, System.Type dto, System.Type mo, string group, int order,
+                    System.Func<System.Array, object> dtoFactory, System.Func<System.Array, object> moFactory,
+                    System.Action<System.Array, System.Collections.Generic.ISet<int>> changed) { }
+            }
+        }
+        namespace AbilityKit.Ability.Config
+        {
+            public static class ConfigTableFactory
+            {
+                public static object CreateDtoTable<T>(System.Array source, System.Func<T, int> key) => null;
+                public static object CreateEntryTable<T, M>(System.Array source, System.Func<T, int> key, System.Func<T, M> convert) => null;
+                public static void CollectChangedIds<T>(System.Array source, System.Collections.Generic.ISet<int> ids, System.Func<T, int> key) { }
+            }
+        }
+        public class Row { public int Id { get; set; } }
+        public class Model { public Model(Row row) { } }
+        public class OtherRow { public int Code; }
+        public class OtherModel { public OtherModel(OtherRow row) { } }
+        """;
+
+    private const string ConfigEntry = "[assembly: AbilityKit.Demo.Moba.Config.Core.MobaConfigTable(\"a.json\", typeof(Row), typeof(Model), \"Legacy\", 2)]";
+
+    [Fact]
+    public void ConfigManifest_CompilesInStableOrderAndDoesNotRunInConsumers()
+    {
+        const string other = "[assembly: AbilityKit.Demo.Moba.Config.Core.MobaConfigTable(\"b.json\", typeof(OtherRow), typeof(OtherModel), \"Legacy\", 1)]";
+        var generator = new MobaConfigTableManifestGenerator();
+        var result = Run(generator, ConfigManifestContracts, ConfigEntry, other);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(result.GeneratedText, Run(generator, other, ConfigEntry, ConfigManifestContracts).GeneratedText);
+        Assert.True(result.GeneratedText.IndexOf("b.json", StringComparison.Ordinal) < result.GeneratedText.IndexOf("a.json", StringComparison.Ordinal));
+        var owner = CompileReference("ConfigOwner", ConfigEntry + other + ConfigManifestContracts + result.GeneratedText);
+        var external = RunWithAdditionalReferences(generator, new[] { owner }, ConfigEntry);
+        Assert.Empty(external.GeneratedText);
+        Assert.Empty(external.Diagnostics);
+        var empty = Run(generator, ConfigManifestContracts);
+        Assert.Equal("AKSG1003", Assert.Single(empty.Diagnostics).Id);
+        Assert.Contains("throw new", empty.GeneratedText, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", "AKSG1001")]
+    [InlineData("a.json", "AKSG1002")]
+    public async Task ConfigManifest_RejectsMixedDeclarationsWithoutPublishingFactories(string path, string expected)
+    {
+        var other = $"[assembly: AbilityKit.Demo.Moba.Config.Core.MobaConfigTable(\"{path}\", typeof(OtherRow), typeof(OtherModel), \"Legacy\", 1)]";
+        var generator = new MobaConfigTableManifestGenerator();
+        var result = Run(generator, ConfigManifestContracts, ConfigEntry, other);
+        Assert.Empty(result.Diagnostics);
+        Assert.Equal(result.GeneratedText, Run(generator, other, ConfigEntry, ConfigManifestContracts).GeneratedText);
+        Assert.Contains("throw new", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("specs.Add", result.GeneratedText, StringComparison.Ordinal);
+        var source = ConfigEntry + other + ConfigManifestContracts;
+        CompileReference("RejectedConfig", source + result.GeneratedText);
+        var diagnostics = await AnalyzeManifestSource(new MobaConfigTableAnalyzer(), source);
+        Assert.Equal(expected, Assert.Single(diagnostics).Id);
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeManifestSource(DiagnosticAnalyzer analyzer, string source,
+        params MetadataReference[] additional)
+    {
+        var compilation = CSharpCompilation.Create("ManifestContracts",
+            new[] { CSharpSyntaxTree.ParseText(source, ParseOptions) }, References.Concat(additional),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        return await compilation.WithAnalyzers(ImmutableArray.Create(analyzer)).GetAnalyzerDiagnosticsAsync();
+    }
+
+    [Theory]
+    [InlineData("Level", true)]
+    [InlineData("Missing", false)]
+    public async Task PayloadManifest_RejectsPartialCatalogWithOneLocatedDiagnostic(string member, bool duplicate)
+    {
+        var extra = $$"""
+            namespace AbilityKit.Demo.Moba
+            {
+                [GeneratePayloadAccessor(typeof(Payload), typeof(Fields), nameof(Fields.Level), "{{member}}", PayloadAccessorValueKind.Int)]
+                public sealed partial class OtherAccessor { }
+            }
+            """;
+        var source = PayloadAccessorTestSource + extra;
+        var result = Run(new MobaPayloadFieldIdsGenerator(), source);
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("Incomplete MOBA payload accessor manifest", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await AnalyzeManifestSource(new MobaPayloadFieldIdsAnalyzer(), source));
+        Assert.Equal("AKSG2001", diagnostic.Id);
+        Assert.True(diagnostic.Location.IsInSource);
+        Assert.Equal(duplicate ? 1 : 0, diagnostic.AdditionalLocations.Count);
+        var owner = CompileReference("PayloadOwner", PayloadAccessorTestSource);
+        Assert.Empty(await AnalyzeManifestSource(new MobaPayloadFieldIdsAnalyzer(), extra, owner));
+        Assert.Empty(RunWithAdditionalReferences(new MobaPayloadFieldIdsGenerator(), new[] { owner }, extra).GeneratedText);
     }
 
     private const string PayloadAccessorTestSource = """
@@ -1645,7 +3360,7 @@ public sealed class MobaGeneratorTests
         var runResult = driver.GetRunResult();
         var generated = runResult.Results.SelectMany(result => result.GeneratedSources).ToArray();
         return new GeneratorResult(string.Join("\n", generated.Select(source => source.SourceText.ToString())),
-            diagnostics.Concat(runResult.Diagnostics).ToArray(), generated);
+            diagnostics.ToArray(), generated);
     }
 
     private static MetadataReference CompileReference(string assemblyName, string source)

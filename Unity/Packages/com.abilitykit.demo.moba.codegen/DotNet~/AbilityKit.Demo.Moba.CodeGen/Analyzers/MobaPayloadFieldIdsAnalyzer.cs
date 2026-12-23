@@ -20,7 +20,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
             context.RegisterCompilationStartAction(startContext =>
             {
                 var accessorAttribute = startContext.Compilation.GetTypeByMetadataName(MobaPayloadFieldIdsContract.AccessorAttributeMetadataName);
-                if (accessorAttribute == null)
+                if (accessorAttribute == null || !SymbolEqualityComparer.Default.Equals(
+                        accessorAttribute.ContainingAssembly, startContext.Compilation.Assembly))
                 {
                     return;
                 }
@@ -28,10 +29,17 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 var owners = new ConcurrentBag<(INamedTypeSymbol Payload, INamedTypeSymbol Accessor)>();
                 startContext.RegisterCompilationEndAction(endContext =>
                 {
-                    foreach (var group in owners.GroupBy(owner => owner.Payload, SymbolEqualityComparer.Default).Where(group => group.Count() > 1))
-                        foreach (var owner in group)
-                            endContext.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidPayloadFieldIdsDeclarationRule,
-                                GetLocation(owner.Accessor), owner.Accessor.Name, $"payload '{owner.Payload.Name}' has multiple complete accessors"));
+                    foreach (var group in owners.GroupBy(owner => owner.Payload, SymbolEqualityComparer.Default))
+                    {
+                        var ordered = group.OrderBy(owner => owner.Accessor.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
+                        foreach (var owner in ordered.Skip(1))
+                        {
+                            endContext.ReportDiagnostic(Diagnostic.Create(
+                                MobaDiagnosticRules.InvalidPayloadFieldIdsDeclarationRule,
+                                GetLocation(owner.Accessor), new[] { GetLocation(ordered[0].Accessor) }, null,
+                                owner.Accessor.Name, $"payload '{owner.Payload.Name}' already has a complete accessor '{ordered[0].Accessor.Name}'"));
+                        }
+                    }
                 });
                 startContext.RegisterSymbolAction(
                     symbolContext => AnalyzeNamedType(
@@ -54,7 +62,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return;
             }
 
-            var accessorAttributes = type.GetAttributes().Where(candidate => accessorAttribute != null &&
+            var accessorAttributes = type.GetAttributes().Where(candidate =>
                 SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, accessorAttribute)).ToArray();
             if (accessorAttributes.Length > 0)
             {

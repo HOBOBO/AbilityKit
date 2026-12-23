@@ -143,16 +143,33 @@ namespace AbilityKit.Demo.Moba.Config.Core
         {
             if (dtoType == typeof(BuffDTO) || dtoType == typeof(ContinuousProcessDTO))
             {
-                var array = JArray.Parse(text);
-                var definitions = ModifierDefinitions();
+#if NET10_0_OR_GREATER
+                using var rewrite = AbilityKit.Diagnostics.ThreadStage.Begin("config.modifierRewrite");
+#endif
+                JArray array;
+                Dictionary<int, JObject> definitions;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.modifierParse"))
+#endif
+                    array = JArray.Parse(text);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.modifierDefinitions"))
+#endif
+                    definitions = ModifierDefinitions();
                 var buff = dtoType == typeof(BuffDTO);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.modifierBind"))
+#endif
                 foreach (var row in array.OfType<JObject>())
                 {
                     var owner = $"{dtoType.Name}/{row.Value<int>("Id")}";
                     MobaLubanBinaryGroupDeserializer.ResolveModifierBindings(row, definitions, owner, buff);
                 }
                 // Deserialize the rewritten array; the original text still carries ModifierIds.
-                return JsonNetMobaConfigDtoDeserializer.Instance.DeserializeDtoArray(array.ToString(), dtoType);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.modifierRender"))
+#endif
+                    text = array.ToString();
             }
             return JsonNetMobaConfigDtoDeserializer.Instance.DeserializeDtoArray(text, dtoType);
         }
@@ -187,18 +204,28 @@ namespace AbilityKit.Demo.Moba.Config.Core
             byte[] definitionBytes)
         {
             var definitions = new Dictionary<int, JObject>();
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.flattenDefinitions"))
+#endif
             foreach (var row in new moba_luban.ModifierDefinitions(ByteBuf.Wrap(definitionBytes)).DataList)
             {
                 var flat = FlattenModifierDefinition(row);
                 definitions[row.Id] = flat;
             }
             var result = new Dictionary<int, JObject>();
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.expandTemplates"))
+#endif
             foreach (var row in new moba_luban.ModifierTemplates(ByteBuf.Wrap(templateBytes)).DataList)
             {
                 if (!definitions.TryGetValue(row.DefinitionId, out var definition))
                     throw new InvalidOperationException(
                         $"modifier_templates/{row.Id}: missing modifier definition {row.DefinitionId}");
-                var flat = (JObject)definition.DeepClone();
+                JObject flat;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.cloneDefinition"))
+#endif
+                    flat = (JObject)definition.DeepClone();
                 flat["Id"] = row.Id;
                 flat["Kind"] = (int)row.Kind;
                 flat["DefinitionId"] = row.DefinitionId;
@@ -313,8 +340,18 @@ namespace AbilityKit.Demo.Moba.Config.Core
             row["Modifiers"] = resolved;
         }
 
-        public override Array DeserializeFromBytes(byte[] bytes, Type dtoType) =>
-            CreateRows(DescribeTable(bytes, dtoType), dtoType);
+        public override Array DeserializeFromBytes(byte[] bytes, Type dtoType)
+        {
+            string description;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.describe"))
+#endif
+                description = DescribeTable(bytes, dtoType);
+#if NET10_0_OR_GREATER
+            using var rows = AbilityKit.Diagnostics.ThreadStage.Begin("config.createRows");
+#endif
+            return CreateRows(description, dtoType);
+        }
 
         /// <summary>
         /// 生成归一化的表描述；结果绑定本表和本次配置引用读取的内容，不包含可变 DTO 或运行表。
@@ -326,18 +363,33 @@ namespace AbilityKit.Demo.Moba.Config.Core
             if (table == null) throw new NotSupportedException($"Unknown MOBA DTO: {dtoType.FullName}");
             var className = string.Concat(table.FilePath.Split('_').Select(part => char.ToUpperInvariant(part[0]) + part.Substring(1)));
             var generatedType = typeof(moba_luban.Tables).Assembly.GetType("moba_luban." + className, throwOnError: true);
-            var generatedTable = Activator.CreateInstance(generatedType, ByteBuf.Wrap(bytes));
+            object generatedTable;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.lubanDecode"))
+#endif
+                generatedTable = Activator.CreateInstance(generatedType, ByteBuf.Wrap(bytes));
             var rows = (System.Collections.IEnumerable)generatedType.GetProperty("DataList").GetValue(generatedTable);
             var array = new JArray();
             foreach (var row in rows)
             {
-                var json = JObject.FromObject(row);
-                var omitted = new HashSet<string>((json.Value<string>("OmittedFields") ?? string.Empty)
-                    .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
-                var nulls = new HashSet<string>((json.Value<string>("NullFields") ?? string.Empty)
-                    .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+                JObject json;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.rowObject"))
+#endif
+                    json = JObject.FromObject(row);
+                HashSet<string> omitted, nulls;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.rowFlags"))
+#endif
+                {
+                    omitted = ReadFieldFlags(json.Value<string>("OmittedFields"));
+                    nulls = ReadFieldFlags(json.Value<string>("NullFields"));
+                }
                 json.Remove("OmittedFields");
                 json.Remove("NullFields");
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.normalizeFields"))
+#endif
                 foreach (var property in json.Properties().ToArray())
                 {
                     if (property.Value.Type != JTokenType.String) continue;
@@ -356,7 +408,13 @@ namespace AbilityKit.Demo.Moba.Config.Core
                         property.Value = JToken.Parse(value);
                     }
                 }
-                RestoreReferences(json, dtoType);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.restoreReferences"))
+#endif
+                    RestoreReferences(json, dtoType);
+#if NET10_0_OR_GREATER
+                using var finalizeRow = AbilityKit.Diagnostics.ThreadStage.Begin("config.finalizeRow");
+#endif
                 if (dtoType == typeof(SearchQueryTemplateDTO))
                 {
                     RemoveNullMembers(json["Rules"]);
@@ -370,17 +428,22 @@ namespace AbilityKit.Demo.Moba.Config.Core
                         RestoreEnumName<moba_luban.MapProjectileResponse>(collision, "ProjectileResponse");
                     }
                 }
+                if (omitted != null)
                 foreach (var field in omitted)
                 {
                     var value = json[field];
                     if (IsDefault(value)) json.Remove(field);
                 }
+                if (nulls != null)
                 foreach (var field in nulls)
                 {
                     if (IsDefault(json[field])) json[field] = JValue.CreateNull();
                 }
                 array.Add(json);
             }
+#if NET10_0_OR_GREATER
+            using var render = AbilityKit.Diagnostics.ThreadStage.Begin("config.renderDescription");
+#endif
             return array.ToString();
         }
 
@@ -393,6 +456,12 @@ namespace AbilityKit.Demo.Moba.Config.Core
         public override Array DeserializeFromText(string text, Type dtoType) => throw new NotSupportedException();
 
         public override bool CanHandle(Type dtoType) => MobaLubanJsonGroupDeserializer.Instance.CanHandle(dtoType);
+
+        private static HashSet<string> ReadFieldFlags(string fields)
+        {
+            return string.IsNullOrEmpty(fields) ? null : new HashSet<string>(
+                fields.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+        }
 
         private void RestoreReferences(JObject row, Type dtoType)
         {

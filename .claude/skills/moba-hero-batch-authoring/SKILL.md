@@ -23,7 +23,7 @@ metadata:
 | 技能、被动、Buff、玩法事件的条件和效果动作 | `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Packages/*.Module.asset`，通过 Trigger Authoring Workspace 编辑，并同步 `Sources/*.trigger.json` | Unity/Console `ability_trigger_plans.json` |
 | 角色或投射物状态机 | `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaStateMachineAuthoring/` 的状态机编辑器 | `moba/character_hfsm.json`、`moba/actor_state_machines.json` |
 
-不要编辑发布后的 JSON、bytes、生成代码、Console 副本、历史 `Production/Archive` 或迁移用 `Resources/ability/triggers/`。日常开发不要运行会覆盖生产模块的 Trigger `GenerateBatch`；使用 `PublishRuntimeBatch` 和 `CheckRuntimeBatch`。
+不要编辑发布后的 JSON、bytes、生成代码、Console 副本、历史 `Production/Archive` 或历史 `Resources/ability/triggers/`。旧 Trigger `GenerateBatch` 已退役；使用 `ImportProductionSourcesBatch`、`PublishRuntimeBatch` 和 `CheckRuntimeBatch`。
 
 详细命令和归属以 [`Docs/MobaSkillPipeline.md`](../../../Docs/MobaSkillPipeline.md)、[`Docs/MobaTriggerAuthoring.md`](../../../Docs/MobaTriggerAuthoring.md) 和 [`LubanConfig/Moba/README.md`](../../../LubanConfig/Moba/README.md) 为准。
 

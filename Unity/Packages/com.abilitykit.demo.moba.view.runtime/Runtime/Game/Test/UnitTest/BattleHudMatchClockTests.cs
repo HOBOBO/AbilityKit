@@ -16,6 +16,141 @@ namespace AbilityKit.Game.Test.UnitTest
     public sealed class BattleHudMatchClockTests
     {
         [Test]
+        public void HudSnapshotController_FailedBindDoesNotRetainPartialSubscriptions()
+        {
+            var context = BattleContext.Rent();
+            using var snapshots = new FrameSnapshotDispatcher();
+            using var controller = new BattleHudSnapshotController();
+            GameplayClockSnapshotRoute.RegisterDecoder(snapshots);
+            var received = 0;
+            try
+            {
+                context.BindSnapshotRouting(snapshots, null, null);
+                Assert.Throws<InvalidOperationException>(() => controller.Bind(context, null, null, null,
+                    gameplayClockReceived: _ => received++, gameplayRespawnReceived: _ => { }));
+                Assert.That(controller.IsBound, Is.False);
+                Assert.That(controller.IsBoundTo(context), Is.False);
+                var clock = new GameplayClockData(1, GameplayClockPhase.Running, 90000, 60000, "match", 1);
+                snapshots.Feed(new FramePacket(new WorldId("hud-route"), new FrameIndex(1), null,
+                    new WorldStateSnapshot(GameplayClockSnapshotRoute.OpCode, GameplayClockSnapshotCodec.Encode(in clock))));
+                Assert.That(received, Is.Zero, "后段绑定失败必须释放此前已注册的时钟回调。");
+                Assert.That(controller.Bind(context, null, null, null, gameplayClockReceived: _ => received++), Is.True);
+                snapshots.Feed(new FramePacket(new WorldId("hud-route"), new FrameIndex(2), null,
+                    new WorldStateSnapshot(GameplayClockSnapshotRoute.OpCode, GameplayClockSnapshotCodec.Encode(in clock))));
+                Assert.That(received, Is.EqualTo(1));
+            }
+            finally { BattleContext.Return(context); }
+        }
+
+        [Test]
+        public void HudSnapshotController_SharedDispatcherDoesNotImplySameSource()
+        {
+            var first = BattleContext.Rent();
+            var second = BattleContext.Rent();
+            using var snapshots = new FrameSnapshotDispatcher();
+            using var controller = new BattleHudSnapshotController();
+            try
+            {
+                first.BindSnapshotRouting(snapshots, null, null);
+                second.BindSnapshotRouting(snapshots, null, null);
+                controller.Bind(first, null, null, null);
+                Assert.That(controller.IsBoundTo(first), Is.True);
+                Assert.That(controller.IsBoundTo(second), Is.False);
+            }
+            finally
+            {
+                BattleContext.Return(first);
+                BattleContext.Return(second);
+            }
+        }
+
+        [Test]
+        public void HudSnapshotController_OverheadChannelsFollowBindingGeneration()
+        {
+            var context = BattleContext.Rent();
+            using var snapshots = new FrameSnapshotDispatcher();
+            using var controller = new BattleHudSnapshotController();
+            snapshots.Register<ActorIndicatorStateData[]>(AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorIndicatorState,
+                (in WorldStateSnapshot _, out ActorIndicatorStateData[] value) => { value = Array.Empty<ActorIndicatorStateData>(); return true; });
+            snapshots.Register<ActorSpawnData[]>(AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorSpawn,
+                (in WorldStateSnapshot _, out ActorSpawnData[] value) => { value = Array.Empty<ActorSpawnData>(); return true; });
+            snapshots.Register<ActorDespawnData[]>(AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorDespawn,
+                (in WorldStateSnapshot _, out ActorDespawnData[] value) => { value = Array.Empty<ActorDespawnData>(); return true; });
+            snapshots.Register<ShieldStateData[]>(AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ShieldState,
+                (in WorldStateSnapshot _, out ShieldStateData[] value) => { value = Array.Empty<ShieldStateData>(); return true; });
+            var received = new int[4];
+            try
+            {
+                context.BindSnapshotRouting(snapshots, null, null);
+                Bind();
+                Feed();
+                Assert.That(received, Is.EqualTo(new[] { 1, 1, 1, 1 }));
+                context.BindSnapshotRouting(snapshots, null, null);
+                Feed();
+                Assert.That(received, Is.EqualTo(new[] { 1, 1, 1, 1 }));
+                Bind();
+                Feed();
+                Assert.That(received, Is.EqualTo(new[] { 2, 2, 2, 2 }));
+            }
+            finally { BattleContext.Return(context); }
+
+            void Bind()
+            {
+                controller.Bind(context, null, null, null);
+                controller.BindOverhead(context, (frame, _) => { Assert.That(frame, Is.EqualTo(10)); received[0]++; },
+                    (_, __) => received[1]++, (_, __) => received[2]++, (_, __) => received[3]++);
+            }
+            void Feed()
+            {
+                foreach (var opCode in new[] { AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorIndicatorState,
+                    AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorSpawn, AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorDespawn,
+                    AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ShieldState })
+                    snapshots.Feed(new FramePacket(new WorldId("hud-route"), new FrameIndex(10), null,
+                        new WorldStateSnapshot(opCode, Array.Empty<byte>())));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HudSnapshotController_RejectsRetiredBindingBeforeRebind(bool reuseDispatcher)
+        {
+            var context = BattleContext.Rent();
+            using var first = new FrameSnapshotDispatcher();
+            using var second = reuseDispatcher ? null : new FrameSnapshotDispatcher();
+            using var controller = new BattleHudSnapshotController();
+            GameplayClockSnapshotRoute.RegisterDecoder(first);
+            if (second != null) GameplayClockSnapshotRoute.RegisterDecoder(second);
+            var current = second ?? first;
+            var received = 0;
+            try
+            {
+                var generation = context.BindSnapshotRouting(first, null, null);
+                controller.Bind(context, null, null, null, gameplayClockReceived: _ => received++);
+                FeedClock(first, 1);
+                context.ClearSnapshotRouting(generation, first);
+                context.BindSnapshotRouting(current, null, null);
+                Assert.That(controller.IsBoundTo(context), Is.False);
+                FeedClock(first, 2);
+                Assert.That(received, Is.EqualTo(1));
+                controller.Bind(context, null, null, null, gameplayClockReceived: _ => received++);
+                FeedClock(current, 3);
+                Assert.That(received, Is.EqualTo(2), "重新绑定后只保留一份订阅。");
+                controller.Dispose();
+                FeedClock(current, 4);
+                Assert.That(received, Is.EqualTo(2));
+            }
+            finally { BattleContext.Return(context); }
+
+            void FeedClock(FrameSnapshotDispatcher dispatcher, int frame)
+            {
+                var clock = new GameplayClockData(1, GameplayClockPhase.Running, 90000,
+                    90000 - frame * 1000, "match", frame);
+                dispatcher.Feed(new FramePacket(new WorldId("hud-route"), new FrameIndex(frame), null,
+                    new WorldStateSnapshot(GameplayClockSnapshotRoute.OpCode, GameplayClockSnapshotCodec.Encode(in clock))));
+            }
+        }
+
+        [Test]
         public void HudSnapshotController_RebindsWhenDispatcherChanges()
         {
             var context = BattleContext.Rent();

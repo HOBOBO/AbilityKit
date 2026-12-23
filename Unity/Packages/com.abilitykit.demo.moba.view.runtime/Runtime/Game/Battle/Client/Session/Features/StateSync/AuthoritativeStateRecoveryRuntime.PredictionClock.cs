@@ -56,6 +56,10 @@ namespace AbilityKit.Game.Flow
     /// </summary>
     internal sealed partial class AuthoritativeStateRecoveryRuntime
     {
+        internal Func<Guid, long, int, long, Action> BeginMoveTrace { get; set; }
+        internal bool ExperimentStartLast { get; set; }
+        internal int DeferredMoveStarts { get; private set; }
+        internal int StartPrefixTicks { get; private set; }
         /// <summary>
         /// 网络装配未完成时撤下本次绑定，不遗留半装配候选或独占 HUD 路由。
         /// </summary>
@@ -93,7 +97,9 @@ namespace AbilityKit.Game.Flow
                     }
                     Log.Exception(failure, "状态同步输入提交失败，保留原账本等待权威终结。");
                 });
+            route.BeginMoveTrace = BeginMoveTrace;
             BindNetworkBattleInput(session, in options, route.Read, route.Send, route.Capture);
+            binding.CanPlaceStartLast = route.CanPlaceStartLast;
             var previousUnbind = binding.UnbindInput;
             Func<AbilityKit.Ability.Host.PlayerInputCommand, AbilityKit.Ability.Host.PlayerId,
                 AbilityKit.Ability.World.Abstractions.WorldId, bool> submission = route.SubmitAuthority;
@@ -351,6 +357,22 @@ namespace AbilityKit.Game.Flow
                 if (!canSubmit) session.UsageTrace?.Record("Update:CannotSubmit", session.ClockTick);
                 binding.CaptureNetworkInput?.Invoke(canSubmit);
                 if (!canSubmit || !IsCurrent() || decision.Available && decision.Steps == 0) return;
+                var prefix = 0;
+                var previousSequence = session.LastInputSequence;
+                if (ExperimentStartLast && decision.Available && decision.Steps > 1 && session.HasPrediction && !session.HasInputBarrier &&
+                    session.MovementEnabled && session.RemainingInputCapacity >= LocalStateSyncTickInputs.Limit &&
+                    binding.LastAdvancedSequence == previousSequence &&
+                    binding.CanPlaceStartLast?.Invoke(previousSequence) == true &&
+                    (long)tick + decision.Steps - 1 <= decision.TargetTick)
+                {
+                    while (prefix < decision.Steps - 1 && session.HasPrediction)
+                    {
+                        if (!session.Advance(tick, null)) throw new InvalidOperationException("状态同步起步前补步失败。");
+                        if (!IsCurrent() || session.ClockTick != tick || session.LastInputSequence != previousSequence) return;
+                        prefix++;
+                        tick++;
+                    }
+                }
                 /* 预留整批容量后才消费手势；背压仍允许空 Tick，终结后自动恢复采样。 */
                 var commands = session.RemainingInputCapacity >= LocalStateSyncTickInputs.Limit
                     ? binding.ReadNetworkInput(tick, session.LastInputSequence)
@@ -371,7 +393,15 @@ namespace AbilityKit.Game.Flow
                         hadPrediction, batch.HasBarrier, decision, budget);
                 if (batch.Count > 0) binding.SendNetworkInput(batch);
                 if (!IsCurrent()) return;
-                for (var step = 1; advance && step < decision.Steps; step++)
+                if (ExperimentStartLast && batch.Count > 0)
+                    binding.LastAdvancedSequence = advance && batch.Count == 1 && batch.IsDirectionOnly && !batch.HasBarrier
+                        ? batch[0].Sequence : 0;
+                if (prefix > 0 && batch.Count == 1 && batch.IsDirectionOnly && !batch.HasBarrier)
+                {
+                    DeferredMoveStarts++;
+                    StartPrefixTicks += prefix;
+                }
+                for (var step = prefix + 1; advance && step < decision.Steps; step++)
                 {
                     if (session.ClockTick == int.MaxValue || !session.Advance(session.ClockTick + 1, null))
                         throw new InvalidOperationException("状态同步空 Tick 推进失败。");

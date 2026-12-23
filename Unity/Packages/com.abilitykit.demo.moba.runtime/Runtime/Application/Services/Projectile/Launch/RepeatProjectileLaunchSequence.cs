@@ -6,7 +6,6 @@ using AbilityKit.Demo.Moba;
 
 namespace AbilityKit.Demo.Moba.Services.Projectile.Launch
 {
-    [MobaProjectileEmitter(ProjectileEmitterType.Linear, IsDefault = true)]
     public sealed class RepeatProjectileLaunchSequence : IMobaProjectileLaunchSequence
     {
         public bool TryStart(in MobaProjectileLaunchContext context, out MobaProjectileLaunchResult result)

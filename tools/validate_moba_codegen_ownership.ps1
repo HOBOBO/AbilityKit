@@ -48,7 +48,8 @@ Test-Contract -Name 'Framework packages contain no MOBA namespace or diagnostic 
 $mobaProject = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.codegen/DotNet~/AbilityKit.Demo.Moba.CodeGen/AbilityKit.Demo.Moba.CodeGen.csproj'
 $mobaTestsProject = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.codegen/DotNet~/AbilityKit.Demo.Moba.CodeGen.Tests/AbilityKit.Demo.Moba.CodeGen.Tests.csproj'
 $mobaDll = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.codegen/AbilityKit.Demo.Moba.CodeGen.dll'
-$mobaDllMeta = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.codegen/AbilityKit.Demo.Moba.CodeGen.dll.meta'
+$frameworkDll = Resolve-RepoPath 'Unity/Packages/com.abilitykit.analyzer/AbilityKit.Analyzer.Plugin.dll'
+$frameworkProject = Resolve-RepoPath 'Unity/Packages/com.abilitykit.analyzer/DotNet~/AbilityKit.Analyzer/AbilityKit.Analyzer.csproj'
 $mobaPackage = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.codegen/package.json'
 $runtimePackage = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.runtime/package.json'
 $planActionRegistry = Resolve-RepoPath 'Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Triggering/PlanActions/Core/PlanActionModuleRegistry.cs'
@@ -69,19 +70,27 @@ Test-Contract -Name 'Dedicated MOBA CodeGen project exists' `
 Test-Contract -Name 'MOBA CodeGen contract test project exists' `
     -Condition (Test-Path -LiteralPath $mobaTestsProject -PathType Leaf) `
     -Failure $mobaTestsProject
-Test-Contract -Name 'Dedicated MOBA CodeGen package DLL exists' `
-    -Condition (Test-Path -LiteralPath $mobaDll -PathType Leaf) `
-    -Failure $mobaDll
+function Test-UnityAnalyzer {
+    param([string]$Dll)
 
-$metaText = if (Test-Path -LiteralPath $mobaDllMeta -PathType Leaf) {
-    Get-Content -LiteralPath $mobaDllMeta -Raw
+    $name = [IO.Path]::GetFileName($Dll)
+    $meta = "$Dll.meta"
+    Test-Contract -Name "$name package DLL exists" -Condition (Test-Path -LiteralPath $Dll -PathType Leaf) -Failure $Dll
+    $text = if (Test-Path -LiteralPath $meta -PathType Leaf) { Get-Content -LiteralPath $meta -Raw } else { '' }
+    $labels = [regex]::Match($text, '(?m)^labels:[ \t]*\r?\n(?:[ \t]*-[^\n]*\n)+').Value
+    Test-Contract -Name "$name has RoslynAnalyzer label" `
+        -Condition ($labels -cmatch '(?m)^[ \t]*-[ \t]+RoslynAnalyzer[ \t]*\r?$') -Failure $meta
+    $platforms = [regex]::Match($text, '(?ms)^PluginImporter:\s.*?^  platformData:.*?(?=^  [a-zA-Z]|\z)').Value
+    $entries = [regex]::Matches($platforms, '(?m)^  - first:').Count
+    $disabled = [regex]::Matches($platforms, '(?m)^ +enabled: 0[ \t]*\r?$').Count
+    Test-Contract -Name "$name is not a runtime plugin" `
+        -Condition ($platforms -match '(?m)^ +Any:' -and $entries -gt 0 -and $disabled -eq $entries -and
+            $platforms -notmatch '(?m)^ +Exclude [^:]+: 0[ \t]*\r?$') `
+        -Failure "Expected disabled platform entries in $meta"
 }
-else {
-    ''
-}
-Test-Contract -Name 'MOBA DLL is imported as a RoslynAnalyzer' `
-    -Condition ($metaText -match '(?m)^\s*-\s*RoslynAnalyzer\s*$') `
-    -Failure "RoslynAnalyzer label is missing from $mobaDllMeta"
+
+Test-UnityAnalyzer $frameworkDll
+Test-UnityAnalyzer $mobaDll
 
 $mobaPackageJson = Get-Content -LiteralPath $mobaPackage -Raw | ConvertFrom-Json
 $runtimePackageJson = Get-Content -LiteralPath $runtimePackage -Raw | ConvertFrom-Json
@@ -92,11 +101,36 @@ Test-Contract -Name 'MOBA runtime declares the CodeGen package dependency' `
     -Condition ([string]$runtimePackageJson.dependencies.'com.abilitykit.demo.moba.codegen' -eq [string]$mobaPackageJson.version) `
     -Failure 'Runtime package dependency is missing or does not match the CodeGen package version.'
 
-$mobaCoreProjectText = Get-Content -LiteralPath (Resolve-RepoPath 'src/AbilityKit.Demo.Moba.Core/AbilityKit.Demo.Moba.Core.csproj') -Raw
-Test-Contract -Name 'Moba.Core consumes the dedicated Roslyn project' `
-    -Condition ($mobaCoreProjectText -match 'com\.abilitykit\.demo\.moba\.codegen' -and
-        $mobaCoreProjectText -notmatch 'com\.abilitykit\.codegen[\\/]DotNet~[\\/]AbilityKit\.SourceGenerator') `
-    -Failure 'Moba.Core must use the dedicated MOBA analyzer reference and not the generic SourceGenerator project.'
+function Test-AnalyzerReferences {
+    param([string]$Consumer, [string[]]$ExpectedProjects)
+
+    $project = Resolve-RepoPath "src/$Consumer/$Consumer.csproj"
+    $json = & dotnet msbuild $project -nologo -p:Configuration=Release '-getItem:ProjectReference,Analyzer,Reference' '-getProperty:RunAnalyzers,RunAnalyzersDuringBuild'
+    if ($LASTEXITCODE -ne 0) { throw "Cannot evaluate $project`n$($json -join "`n")" }
+    $evaluation = ($json -join "`n") | ConvertFrom-Json
+    $properties = $evaluation.Properties
+    Test-Contract -Name "$Consumer enables build analyzers" `
+        -Condition ($properties.RunAnalyzers -eq 'true' -or ($properties.RunAnalyzers -ne 'false' -and $properties.RunAnalyzersDuringBuild -ne 'false')) `
+        -Failure "Analyzers disabled in $project"
+
+    $items = $evaluation.Items
+    $plugins = @($items.ProjectReference | Where-Object { $_.Filename -in @('AbilityKit.Demo.Moba.CodeGen', 'AbilityKit.Analyzer', 'AbilityKit.SourceGenerator') })
+    foreach ($expected in $ExpectedProjects) {
+        $matching = @($plugins | Where-Object { $_.FullPath -eq $expected })
+        Test-Contract -Name "$Consumer uses $([IO.Path]::GetFileName($expected)) once as analyzer only" `
+            -Condition ($matching.Count -eq 1 -and $matching[0].OutputItemType -eq 'Analyzer' -and $matching[0].ReferenceOutputAssembly -eq 'false') `
+            -Failure "Expected one Analyzer ProjectReference with ReferenceOutputAssembly=false for $expected"
+    }
+    $unexpected = @($plugins | Where-Object { $_.FullPath -notin $ExpectedProjects })
+    $unexpected += @(@($items.Analyzer) + @($items.Reference) | Where-Object {
+        $_.Identity -match '(^|[\\/])AbilityKit\.(Demo\.Moba\.CodeGen|Analyzer(\.Plugin)?|SourceGenerator)(\.dll)?(,|$)'
+    })
+    Test-Contract -Name "$Consumer has no additional plugin references" -Condition ($unexpected.Count -eq 0) `
+        -Failure ($unexpected.Identity -join ', ')
+}
+
+Test-AnalyzerReferences 'AbilityKit.Demo.Moba.Core' @($mobaProject, $frameworkProject)
+Test-AnalyzerReferences 'AbilityKit.Demo.Moba.View.Runtime' @($mobaProject)
 
 $planActionRegistryText = if (Test-Path -LiteralPath $planActionRegistry -PathType Leaf) { Get-Content -LiteralPath $planActionRegistry -Raw } else { '' }
 $eventRegistryText = if (Test-Path -LiteralPath $eventRegistry -PathType Leaf) { Get-Content -LiteralPath $eventRegistry -Raw } else { '' }
@@ -113,9 +147,10 @@ $routeManifestText = if (Test-Path -LiteralPath $routeManifest -PathType Leaf) {
 Test-Contract -Name 'PlanAction registry exposes production fallback kill switch' `
     -Condition ($planActionRegistryText -match 'AbilityKit\.Moba\.DisablePlanActionReflectionFallback') `
     -Failure 'PlanActionModuleRegistry must support disabling reflection fallback in production.'
-Test-Contract -Name 'Event mapping registry exposes production fallback kill switch' `
-    -Condition ($eventRegistryText -match 'AbilityKit\.Moba\.DisableEventMappingReflectionFallback') `
-    -Failure 'MobaEventSubscriptionRegistry must support disabling reflection fallback in production.'
+Test-Contract -Name 'Event mapping registry requires generated bindings in every build' `
+    -Condition ($eventRegistryText -match 'if \(generatedCount == 0\)\s*throw new InvalidOperationException' -and `
+        $eventRegistryText -notmatch 'DisableEventMappingReflectionFallback|DiscoverAndRegister\(\s*\)\s*;|#if.*UNITY_EDITOR') `
+    -Failure 'MobaEventSubscriptionRegistry must reject missing generated bindings before external discovery.'
 Test-Contract -Name 'Generated PlanAction manifest has a generator hook' `
     -Condition ($planActionManifestText -match 'static partial void AddGenerated') `
     -Failure 'MobaGeneratedPlanActionManifest must expose the generated registration hook.'
@@ -125,9 +160,10 @@ Test-Contract -Name 'Generated event mapping manifest has a generator hook' `
 Test-Contract -Name 'PlanAction fallback is disabled in non-development Unity players' `
     -Condition ($planActionRegistryText -match '#if !UNITY_EDITOR && !DEVELOPMENT_BUILD') `
     -Failure 'PlanAction reflection fallback must be disabled in non-development Unity players.'
-Test-Contract -Name 'Event mapping fallback is disabled in non-development Unity players' `
-    -Condition ($eventRegistryText -match '#if !UNITY_EDITOR && !DEVELOPMENT_BUILD') `
-    -Failure 'Event mapping reflection fallback must be disabled in non-development Unity players.'
+Test-Contract -Name 'Global event channel manifest has no reflection fallback' `
+    -Condition ($eventManifestText -match 'AddGlobalObjectEvents\(events, ref complete\);\s*if \(complete\) return events;\s*throw new InvalidOperationException' -and `
+        $eventManifestText -notmatch 'GetCustomAttributes|GetTypes\(|DisableEventMappingReflectionFallback') `
+    -Failure 'Global event channel metadata must exclusively use the generated manifest, including a valid empty map.'
 Test-Contract -Name 'Config table registry exposes production fallback kill switch' `
     -Condition ($configManifestText -match 'AbilityKit\.Moba\.DisableConfigTableReflectionFallback') `
     -Failure 'MobaGeneratedConfigTableManifest must support disabling reflection fallback in production.'

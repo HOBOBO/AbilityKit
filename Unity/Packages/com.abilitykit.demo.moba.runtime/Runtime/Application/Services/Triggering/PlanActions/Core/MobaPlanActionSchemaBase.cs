@@ -91,6 +91,64 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     }
 
     /// <summary>
+    /// 声明可选数值字段的有限常量值域。默认仅允许常量；显式允许数值引用时，
+    /// 引用的最终取值仍由实际 Reader 或领域消费者校验。
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+    public sealed class MobaPlanActionConstantRangeAttribute : Attribute
+    {
+        public MobaPlanActionConstantRangeAttribute(string field, double min, double max, string diagnostic) { }
+
+        public MobaPlanActionPresenceMatch Match { get; set; } = MobaPlanActionPresenceMatch.ExactAliases;
+
+        public bool Integral { get; set; }
+
+        /// <summary>
+        /// 允许非 Const 数值引用，保留作者化动态来源；不允许其他实参类型。
+        /// </summary>
+        public bool AllowNumericReferences { get; set; }
+    }
+
+    /// <summary>
+    /// 声明可选文本字段的非空字面值约束，与数值常量约束在同一加载阶段按输入顺序检查。
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+    public sealed class MobaPlanActionNonEmptyStringAttribute : Attribute
+    {
+        public MobaPlanActionNonEmptyStringAttribute(string field, string diagnostic) { }
+
+        public MobaPlanActionPresenceMatch Match { get; set; } = MobaPlanActionPresenceMatch.ExactAliases;
+    }
+
+    /// <summary>
+    /// 声明动作的静态追踪候选。仅用于计划分析，不保证动作会执行或产生对应追踪。
+    /// 规范字段及其类型由 Schema 生成器核对，别名和缺省值沿用参数声明。
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+    public sealed class MobaPlanActionTraceCandidateAttribute : Attribute
+    {
+        /// <summary>
+        /// 指定候选执行类型与配置 ID 的规范字段（整数或正整数列表）。
+        /// </summary>
+        public MobaPlanActionTraceCandidateAttribute(MobaExecutionKind kind, string idField) { }
+
+        /// <summary>
+        /// 可选关联 ID 的规范整数字段；无法静态确定正 ID 时不产生候选。
+        /// </summary>
+        public string RequiredIdField { get; set; }
+
+        /// <summary>
+        /// 可选 BoolNonZero 规范字段；无法静态确定其值时不产生候选。
+        /// </summary>
+        public string NonZeroField { get; set; }
+
+        /// <summary>
+        /// NonZeroField 非零时采用的执行类型，零时采用构造参数指定的类型。
+        /// </summary>
+        public MobaExecutionKind NonZeroKind { get; set; }
+    }
+
+    /// <summary>
     /// 参数值是另一个载荷字段的 ID，而非该字段的数值；读取种类描述实际消费者。
     /// </summary>
     public enum MobaPayloadFieldReadKind
@@ -144,8 +202,15 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             return valid;
         }
 
-        internal static bool HasReference(ActionId id, string name) => Contracts[id].Any(reference =>
-            MobaPlanActionSchemaBase<object>.IsAlias(name, reference.Aliases));
+        /// <summary>
+        /// 普通参数及组合参数共用同一引用查询，存在多个匹配契约时拒绝歧义。
+        /// </summary>
+        internal static bool TryGetReference(ActionId id, string name,
+            out (string ActionName, string[] Aliases, MobaPayloadFieldReadKind ReadKind, bool AllowsZero, Type ReadOn) reference)
+        {
+            reference = Contracts[id].SingleOrDefault(candidate => MobaPlanActionSchemaBase<object>.IsAlias(name, candidate.Aliases));
+            return reference.Aliases != null;
+        }
     }
 
     /// <summary>
@@ -192,9 +257,15 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public string ActionName { get; }
 
         /// <summary>
-        /// 在生成的基础校验之后调用 Schema 中的 TryValidateAdditionalArgs，处理跨字段契约。
+        /// 在基础校验之后调用 Schema 中唯一的附加校验入口。跨字段使用 TryValidateAdditionalArgs；
+        /// 需要按输入顺序与声明式检查交错时，使用 TryValidateAdditionalArgument。
         /// </summary>
         public bool AdditionalValidation { get; set; }
+
+        /// <summary>
+        /// 显式要求无配置参数的动作仅接受空参数列表。完整加载保留空错误文本，作者化拒绝多余的输出键。
+        /// </summary>
+        public bool RequireEmptyArguments { get; set; }
 
         /// <summary>
         /// 领域值校验先于存在性规则执行；基础字段校验始终在两者之前。
@@ -278,6 +349,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         /// 将主目录的必填单字段降为本动作的作者化可选项，不改变运行时校验。
         /// </summary>
         public string[] AuthoringOptionalFields { get; set; }
+
+        /// <summary>
+        /// 显式确认变体与主动作共用追踪候选语义；默认只共用参数解析，不继承追踪声明。
+        /// </summary>
+        public bool ShareTraceCandidates { get; set; }
     }
 
     [AttributeUsage(AttributeTargets.Parameter, AllowMultiple = false, Inherited = false)]
@@ -363,7 +439,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public string AuthoringRequiredGroup { get; set; }
 
         /// <summary>
-        /// 提供作者化选项的枚举类型；整数存储也可显式引用该枚举。
+        /// 提供作者化选项的枚举类型；整数参数也可引用。枚举参数可引用独立选项枚举，
+        /// 但各选项数值必须由运行时枚举定义。该声明不改变运行时解析或校验。
         /// </summary>
         public Type AuthoringOptionEnum { get; set; }
 
@@ -804,7 +881,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             foreach (var pair in args)
             {
                 if (!MatchesExactAlias(pair.Key, aliases)) continue;
-                if (pair.Value.Kind != ActionArgKind.StringValue || string.IsNullOrWhiteSpace(pair.Value.StringValue))
+                if (!IsNonEmptyString(in pair))
                 {
                     error = $"{displayName} must be a non-empty string";
                     return false;
@@ -876,6 +953,108 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
             error = $"{ActionName} is missing required parameter '{displayName}'";
             return false;
+        }
+
+        /// <summary>
+        /// 判断实际常量是否落在有限闭区间，整数模式不对输入做舍入。
+        /// </summary>
+        protected static bool IsInFiniteRange(double value, double min, double max, bool integral = false)
+            => !double.IsNaN(value) && !double.IsInfinity(value) && value >= min && value <= max &&
+                (!integral || value == Math.Truncate(value));
+
+        private static bool IsNonEmptyString(in KeyValuePair<string, ActionArgValue> pair)
+            => pair.Value.Kind == ActionArgKind.StringValue && !string.IsNullOrWhiteSpace(pair.Value.StringValue);
+
+        /// <summary>
+        /// 仅在两个完整别名各自的首个值都是数值常量时判断上下界倒置，不读取引用或填充缺省。
+        /// </summary>
+        protected static bool HasInvertedConstantBounds(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args,
+            string[] lowerAliases, string[] upperAliases)
+            => TryReadConstantNumber(args, out var lower, lowerAliases) &&
+                TryReadConstantNumber(args, out var upper, upperAliases) && upper < lower;
+
+        /// <summary>
+        /// 描述可选常量的输入键匹配与值约束；每个 Schema 的约束表由生成器构建一次。
+        /// </summary>
+        protected readonly struct MobaPlanActionConstantConstraint
+        {
+            private readonly string[] _aliases;
+            private readonly MobaPlanActionPresenceMatch _match;
+            private readonly double _min;
+            private readonly double _max;
+            private readonly bool _integral;
+            private readonly bool _text;
+            private readonly bool _allowNumericReferences;
+            private readonly string _diagnostic;
+
+            public MobaPlanActionConstantConstraint(MobaPlanActionPresenceMatch match, string diagnostic, string[] aliases)
+                : this(match, diagnostic, aliases, 0d, 0d, false, true, false) { }
+
+            public MobaPlanActionConstantConstraint(MobaPlanActionPresenceMatch match, string diagnostic, string[] aliases,
+                double min, double max, bool integral, bool allowNumericReferences)
+                : this(match, diagnostic, aliases, min, max, integral, false, allowNumericReferences) { }
+
+            private MobaPlanActionConstantConstraint(MobaPlanActionPresenceMatch match, string diagnostic, string[] aliases,
+                double min, double max, bool integral, bool text, bool allowNumericReferences)
+            {
+                _aliases = aliases;
+                _match = match;
+                _min = min;
+                _max = max;
+                _integral = integral;
+                _text = text;
+                _allowNumericReferences = allowNumericReferences;
+                _diagnostic = diagnostic;
+            }
+
+            internal bool IsText => _text;
+
+            internal string Validate(in KeyValuePair<string, ActionArgValue> pair)
+            {
+                var matches = _match == MobaPlanActionPresenceMatch.IndexedAliases ? IsAlias(pair.Key, _aliases) :
+                    _match == MobaPlanActionPresenceMatch.ExactAliases ? MatchesExactAlias(pair.Key, _aliases) :
+                    Array.IndexOf(_aliases, pair.Key) >= 0;
+                if (!matches) return null;
+                var valid = _text ? IsNonEmptyString(in pair) : pair.Value.Kind == ActionArgKind.NumericValue &&
+                    (pair.Value.Ref.Kind == ENumericValueRefKind.Const
+                        ? IsInFiniteRange(pair.Value.Ref.ConstValue, _min, _max, _integral)
+                        : _allowNumericReferences);
+                return valid ? null : _diagnostic;
+            }
+        }
+
+        /// <summary>
+        /// 完整加载检查全部规则；作者化只检查与输入投影对应的规则。
+        /// </summary>
+        protected enum MobaPlanActionConstantProjection { All, Numeric, Text }
+
+        /// <summary>
+        /// 按实际参数顺序检查常量，不补省略值。
+        /// </summary>
+        protected static bool ValidateConstantArguments(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args,
+            MobaPlanActionConstantConstraint[] constraints, MobaPlanActionConstantProjection projection, out string error)
+        {
+            foreach (ref readonly var pair in args)
+                if (!ValidateConstantArgument(in pair, constraints, projection, out error)) return false;
+            error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// 检查当前实参的声明式约束，供完整加载按原始输入顺序穿插领域校验。
+        /// </summary>
+        protected static bool ValidateConstantArgument(in KeyValuePair<string, ActionArgValue> pair,
+            MobaPlanActionConstantConstraint[] constraints, MobaPlanActionConstantProjection projection, out string error)
+        {
+            foreach (var constraint in constraints)
+            {
+                if ((projection == MobaPlanActionConstantProjection.Numeric && constraint.IsText) ||
+                    (projection == MobaPlanActionConstantProjection.Text && !constraint.IsText)) continue;
+                error = constraint.Validate(in pair);
+                if (error != null) return false;
+            }
+            error = null;
+            return true;
         }
 
         protected bool ValidateNumericRange(

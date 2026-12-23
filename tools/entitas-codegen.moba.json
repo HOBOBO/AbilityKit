@@ -1,6 +1,7 @@
 {
   "schema": 2,
   "project": "moba",
+  "scanner": "roslyn",
   "sources": {
     "components": [
       "Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Domain/Components"

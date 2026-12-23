@@ -16,18 +16,14 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "cooldown_ms", "cooldownms", "duration_ms", "durationms")] int cooldownMs,
             ExecCtx<IWorldResolver> ctx, in TriggerActionParseContext parseContext)
         {
-            if (skillId <= 0)
-            {
-                skillId = ReadCurrentPayloadInt(ctx, in parseContext, SkillRulePayloadFields.SkillId, SkillRulePayloadFields.FieldId);
-            }
-
-            if (skillSlot <= 0)
-            {
-                skillSlot = ReadCurrentPayloadInt(ctx, in parseContext, SkillRulePayloadFields.SkillSlot, SkillRulePayloadFields.FieldId);
-            }
-
-            return new StartCooldownArgs(skillId, skillSlot, cooldownMs);
+            return new StartCooldownArgs(
+                ResolveSkillIdentityField(skillId, SkillRulePayloadFields.SkillId, ctx, in parseContext),
+                ResolveSkillIdentityField(skillSlot, SkillRulePayloadFields.SkillSlot, ctx, in parseContext),
+                cooldownMs);
         }
 
+        private static int ResolveSkillIdentityField(int parsedValue, string payloadField,
+            ExecCtx<IWorldResolver> ctx, in TriggerActionParseContext parseContext)
+            => parsedValue > 0 ? parsedValue : ReadCurrentPayloadInt(ctx, in parseContext, payloadField, SkillRulePayloadFields.FieldId);
     }
 }

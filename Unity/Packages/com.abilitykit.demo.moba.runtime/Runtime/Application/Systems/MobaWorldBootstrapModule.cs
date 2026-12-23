@@ -149,7 +149,7 @@ namespace AbilityKit.Demo.Moba.Systems
             timings?.Mark("manifest", "attach");
         }
 
-        static partial void AddGenerated(List<MobaGeneratedWorldSystemDescriptor> descriptors);
+        private static partial void AddGenerated(List<MobaGeneratedWorldSystemDescriptor> descriptors);
     }
 
     /// <summary>

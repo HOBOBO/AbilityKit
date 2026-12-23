@@ -3,7 +3,7 @@ using AbilityKit.Core.Pooling;
 
 namespace AbilityKit.Game.Flow
 {
-    public sealed partial class BattleContext : IPoolable, IBattleHudInputSink, IBattleRuntimeContext, IBattleEntityContext, IBattleEntityRuntimeBindingPort, IBattleInputContext, IBattleSnapshotRoutingContext, IBattleInputSessionIdentityPort, IBattleCharacterActionReadPort, IBattleGameplayPresentationSource, IBattleHudPresentationPort
+    public sealed partial class BattleContext : IPoolable, IBattleHudInputSink, IBattleRuntimeContext, IBattleEntityContext, IBattleEntityRuntimeBindingPort, IBattleInputContext, IBattleSnapshotRoutingContext, IBattleInputSessionIdentityPort, IBattleCharacterActionReadPort, IBattleGameplayPresentationSource, IBattleHudPresentationPort, IBattleHudCommittedStateSource
     {
         private static readonly ObjectPool<BattleContext> Pool = Pools.GetPool(
             key: "BattleContext",

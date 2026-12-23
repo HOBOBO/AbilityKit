@@ -46,7 +46,6 @@
     "states": "array",
     "variants": "array"
   },
-  "ability_nodes": {},
   "hero_level_skill_growth_parameters": {},
   "model_animations": {},
   "indicator_definitions": {},

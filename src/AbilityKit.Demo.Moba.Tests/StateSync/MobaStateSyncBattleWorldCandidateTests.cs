@@ -2652,6 +2652,667 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
     }
 
     [Theory]
+    [InlineData(213, 462, 477, 5, 1, new int[] { 459, 464, 469, 472, 473, 474, 475, 476, 477, 478 }, new int[] { 478 }, true)]
+    [InlineData(218, 467, 486, 7, 1, new int[] { 469, 472, 473, 474, 475, 476, 477, 478, 480, 481, 482, 483, 484, 485, 486, 487 }, new int[] { 478, 487 }, true)]
+    [InlineData(242, 491, 506, 28, -1, new int[] { 492, 497, 499, 500, 501, 502, 503, 504, 505, 506 }, new int[] { 492 }, true)]
+    [InlineData(195, 450, 460, 4, 1, new int[] { 442, 447, 452, 456, 457, 458, 459, 460, 461 }, new int[] { 461 }, false)]
+    [InlineData(205, 460, 474, 12, 1, new int[] { 461, 466, 469, 470, 471, 472, 473, 474, 475 }, new int[] { 461, 475 }, true)]
+    [InlineData(234, 489, 503, 34, -1, new int[] { 490, 491, 496, 497, 498, 499, 500, 501, 502, 503, 504 }, new int[] { 504 }, true)]
+    [InlineData(241, 496, 513, 37, -1, new int[] { 497, 498, 499, 500, 501, 502, 503, 504, 506, 507, 508, 509, 510, 511, 512, 513, 514 }, new int[] { 504, 514 }, true)]
+    public void Paused_hold_recovery_projection_preserves_live_ledger_and_compares_every_replay_tick(
+        int revision, int baseline, int head, long through, float direction, int[] original, int[] paused, bool canPublish)
+    {
+        using var authority = new BattleWorld("paused-hold-authority", movement: true);
+        var scope = authority.CreateScope();
+        using var live = CreateSession("live");
+        using var projection = CreateSession("projection");
+        var offset = Math.Min(baseline, original[0]) - 2;
+        var commands = original.Select((tick, index) => new LocalStateSyncTickCommand(
+            tick - offset, through + index + 1, scope.EntityVersion, direction, 0f)).ToArray();
+        authority.Step(moveX: direction);
+        var initial = authority.CaptureSettledRoster(scope, 1);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(live, initial, 1, through));
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(projection, initial, 1, through));
+        var anchor = default(LocalStateSyncBattleCastCut);
+        var oracle = new Dictionary<int, LocalStateSyncBattleCastObservation>();
+        for (var tick = 2; tick <= head - offset; tick++)
+        {
+            var index = Array.IndexOf(original, tick + offset);
+            var held = paused.Contains(tick + offset);
+            if (held) Assert.True(live.RecordAuthorityInputs(in scope, tick, [commands[index]]));
+            Assert.True(live.AdvanceBatch(in scope, tick, index < 0 || held ? [] : [commands[index]]));
+            authority.Step(moveX: index < 0 ? null : direction);
+            oracle[tick] = authority.CaptureObservation();
+            if (tick + offset == baseline) anchor = authority.CaptureSettledRoster(scope, revision);
+        }
+        var future = original[^1] == head + 1;
+        if (future) Assert.True(live.RecordAuthorityInputs(in scope, commands[^1].Tick, [commands[^1]]));
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Deliver(live, anchor, revision, through));
+        Assert.Equal(LocalStateSyncCastRecoveryFailure.InputBarrier, live.LastRecoveryFailure);
+        Assert.True(live.HasInputBarrier);
+        Assert.False(live.HasPrediction);
+        Assert.True(CanProjectPausedHolds(scope, anchor, revision, through, head - offset, commands));
+        for (var tick = 2; tick <= head - offset; tick++)
+        {
+            var index = Array.IndexOf(original, tick + offset);
+            Assert.True(projection.AdvanceBatch(in scope, tick, index < 0 ? [] : [commands[index]]));
+        }
+        var result = Deliver(projection, anchor, revision, through);
+        Assert.Equal(head - offset, projection.ClockTick);
+        Assert.Equal(live.ClockTick, projection.ClockTick);
+        Assert.Equal(through, projection.TerminalThrough);
+        Assert.Equal(commands.Length - (future ? 1 : 0), projection.PendingCount);
+        Assert.Equal(through, live.TerminalThrough);
+        Assert.Equal(commands.Length, live.PendingCount);
+        Assert.Equal(commands[^1].Sequence, live.LastInputSequence);
+        if (canPublish)
+        {
+            Assert.Equal(LocalStateSyncCastResult.Published, result);
+            Assert.Equal(Enumerable.Range(baseline + 1, head - baseline), projection.LastReplay.Select(step => step.Tick + offset));
+            Assert.Equal(commands.Where(command => command.Tick <= head - offset), projection.LastReplay.SelectMany(step => step.Commands));
+            foreach (var step in projection.LastReplay)
+            {
+                Assert.Null(step.Rejection);
+                Assert.Equal(oracle[step.Tick], step.State);
+                foreach (var command in step.Commands) Assert.Equal(Math.Max(command.Tick, anchor.Tick + 1), step.Tick);
+            }
+            Assert.Equal(authority.CaptureObservation(), projection.Observation);
+        }
+        else
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, result);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, projection.LastRecoveryFailure);
+            Assert.False(projection.HasPrediction);
+            Assert.Empty(projection.LastReplay);
+        }
+
+        if (future)
+        {
+            authority.Step(moveX: direction);
+            Assert.True(live.Advance(commands[^1].Tick, null));
+            Assert.True(projection.AdvanceBatch(in scope, commands[^1].Tick, [commands[^1]]));
+            if (canPublish) Assert.Equal(authority.CaptureObservation(), projection.Observation);
+        }
+        var position = authority.CaptureObservation().Position;
+        authority.Step(moveX: 0f);
+        var stop = commands[^1].Sequence + 1;
+        Assert.True(live.AdvanceMovement(authority.Tick, stop, 0f, 0f));
+        Assert.True(projection.AdvanceMovement(authority.Tick, stop, 0f, 0f));
+        Assert.Equal(position, authority.CaptureObservation().Position);
+        if (canPublish) Assert.Equal(authority.CaptureObservation(), projection.Observation);
+        var stopped = authority.CaptureSettledRoster(scope, revision + 1);
+        foreach (var session in new[] { live, projection })
+        {
+            Assert.Equal(commands.Length + 1, session.PendingCount);
+            Assert.Equal(through, session.TerminalThrough);
+            Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, stopped, revision + 1, stop));
+            Assert.Equal(stop, session.TerminalThrough);
+            Assert.Equal(0, session.PendingCount);
+            Assert.False(session.HasInputBarrier);
+            Assert.Equal(authority.CaptureObservation(), session.Observation);
+        }
+
+        LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> CreateSession(string name) =>
+            new(in scope, () => new LocalStateSyncBattleCastWorld(in scope, Delta,
+                () => BattleWorld.Build($"paused-hold-{name}", movement: true), observeCastProgress: true), movementEnabled: true);
+    }
+
+    [Theory]
+    [InlineData(0f, false)]
+    [InlineData(-1f, false)]
+    [InlineData(0f, true)]
+    [InlineData(-1f, true)]
+    public void Paused_hold_recovery_chain_replans_after_partial_proofs_and_yields_to_new_intent(float nextDirection, bool inSession)
+    {
+        using var authority = new BattleWorld("hold-chain-authority", movement: true);
+        var scope = authority.CreateScope();
+        using var live = CreateSession("live");
+        const int offset = 457;
+        const long initialThrough = 5;
+        int[] original = [459, 464, 469, 472, 473, 474, 475, 476, 477, 478, 480, 481, 482, 483, 484, 485, 486, 487, 488];
+        var ledger = new List<LocalStateSyncTickCommand>();
+        var oracle = new Dictionary<int, LocalStateSyncBattleCastObservation>();
+        var anchors = new Dictionary<int, LocalStateSyncBattleCastCut>();
+        authority.Step(moveX: 1f);
+        var initial = authority.CaptureSettledRoster(scope, 1);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(live, initial, 1, initialThrough));
+
+        AdvanceTo(477);
+        AssertProjection(213, 5, [6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        AdvanceTo(486);
+        AssertProjection(218, 7, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+        AssertProjection(219, 15, [16, 17, 18, 19, 20, 21, 22]);
+        AdvanceTo(488);
+        AssertProjection(220, 22, null);
+
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(live, anchors[221], 221, 23));
+        Assert.False(live.HasInputBarrier);
+        Assert.Equal(1, live.PendingCount);
+        Assert.Equal(23L, live.TerminalThrough);
+        var resumed = Assert.Single(live.LastReplay);
+        Assert.Null(resumed.Rejection);
+        Assert.Equal(ledger[^1], Assert.Single(resumed.Commands));
+        Assert.Equal(oracle[488], resumed.State);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(live, anchors[222], 222, 24));
+        Assert.Empty(live.LastReplay);
+        Assert.Equal(0, live.PendingCount);
+        Assert.Equal(24L, live.TerminalThrough);
+        Assert.Equal(authority.CaptureObservation(), live.Observation);
+
+        void AdvanceTo(int head)
+        {
+            while (live.ClockTick + offset < head)
+            {
+                var tick = live.ClockTick + 1;
+                var source = tick + offset;
+                var index = Array.IndexOf(original, source);
+                var paused = source is 478 or 487;
+                if (index >= 0 && !paused) ledger.Add(Command(index));
+                Assert.True(live.AdvanceBatch(in scope, tick, index < 0 || paused ? [] : [ledger[^1]]));
+                authority.Step(moveX: index < 0 ? null : source == 488 ? nextDirection : 1f);
+                oracle[source] = authority.CaptureObservation();
+                if (inSession && source >= 478)
+                {
+                    Assert.Equal(source < 488, live.HasPrediction);
+                    if (live.HasPrediction) Assert.Equal(oracle[source], live.Observation);
+                }
+                var revision = source switch { 462 => 213, 467 => 218, 478 => 219, 486 => 220, 487 => 221, 488 => 222, _ => 0 };
+                if (revision != 0) anchors.Add(revision, authority.CaptureSettledRoster(scope, revision));
+            }
+            if (head is 477 or 486)
+            {
+                var command = Command(Array.IndexOf(original, head + 1));
+                ledger.Add(command);
+                Assert.True(live.RecordAuthorityInputs(in scope, command.Tick, [command]));
+            }
+        }
+
+        LocalStateSyncTickCommand Command(int index) => new(original[index] - offset, initialThrough + index + 1,
+            scope.EntityVersion, original[index] == 488 ? nextDirection : 1f, 0f);
+
+        void AssertProjection(int revision, long through, long[]? expected)
+        {
+            var cut = anchors[revision];
+            var head = live.ClockTick;
+            var published = inSession && expected != null;
+            Assert.Equal(published ? LocalStateSyncCastResult.Published : LocalStateSyncCastResult.AuthorityOnly,
+                Deliver(live, cut, revision, through));
+            Assert.Equal(published ? LocalStateSyncCastRecoveryFailure.None : LocalStateSyncCastRecoveryFailure.InputBarrier,
+                live.LastRecoveryFailure);
+            Assert.Equal(published, live.HasPrediction);
+            if (!published) Assert.Empty(live.LastReplay);
+            var pending = ledger.Where(command => command.Sequence > live.TerminalThrough).ToArray();
+            Assert.Equal(through, live.TerminalThrough);
+            Assert.Equal(pending.Length, live.PendingCount);
+            Assert.Equal(ledger[^1].Sequence, live.LastInputSequence);
+            Assert.Equal(head, live.ClockTick);
+            var allowed = CanProjectPausedHolds(scope, cut, revision, through, head, pending);
+            Assert.Equal(expected != null, allowed);
+            if (!allowed) return;
+            if (inSession)
+            {
+                Assert.True(live.HasInputBarrier);
+                Assert.Equal(expected!, live.LastReplay.SelectMany(step => step.Commands).Select(command => command.Sequence));
+                Assert.Equal(pending.Where(command => command.Tick <= head), live.LastReplay.SelectMany(step => step.Commands));
+                Assert.Equal(Enumerable.Range(cut.Tick + 1, head - cut.Tick), live.LastReplay.Select(step => step.Tick));
+                foreach (var step in live.LastReplay)
+                {
+                    Assert.Null(step.Rejection);
+                    Assert.Equal(oracle[step.Tick + offset], step.State);
+                }
+                Assert.Equal(oracle[head + offset], live.Observation);
+                return;
+            }
+
+            using var candidate = CreateSession("projection");
+            var stamp = new LocalStateSyncCastStamp(in scope, initial.Tick, 1);
+            var seed = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+                in stamp, initial, initial.Observe());
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, candidate.Adopt(in seed,
+                new LocalStateSyncCastTerminalProof(in stamp, initialThrough), allowPrediction: false));
+            foreach (var tick in Enumerable.Range(initial.Tick + 1, head - initial.Tick))
+            {
+                var batch = ledger.Where(command => command.Tick == tick).ToArray();
+                Assert.True(candidate.AdvanceBatch(in scope, tick, batch));
+            }
+            Assert.False(candidate.HasPrediction);
+            Assert.Equal(LocalStateSyncCastResult.Published, Deliver(candidate, cut, revision, through));
+            Assert.Equal(expected!, candidate.LastReplay.SelectMany(step => step.Commands).Select(command => command.Sequence));
+            Assert.Equal(pending.Where(command => command.Tick <= head), candidate.LastReplay.SelectMany(step => step.Commands));
+            Assert.Equal(Enumerable.Range(cut.Tick + 1, head - cut.Tick), candidate.LastReplay.Select(step => step.Tick));
+            foreach (var step in candidate.LastReplay)
+            {
+                Assert.Null(step.Rejection);
+                Assert.Equal(oracle[step.Tick + offset], step.State);
+            }
+            Assert.Equal(oracle[head + offset], candidate.Observation);
+            Assert.Equal(through, candidate.TerminalThrough);
+            Assert.Equal(head + 1, pending[^1].Tick);
+            Assert.Equal(live.PendingCount - 1, candidate.PendingCount);
+            Assert.Equal(live.LastInputSequence - 1, candidate.LastInputSequence);
+            Assert.True(live.HasInputBarrier);
+            Assert.Equal(through, live.TerminalThrough);
+        }
+
+        LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> CreateSession(string name) =>
+            new(in scope, () => new LocalStateSyncBattleCastWorld(in scope, Delta,
+                () => BattleWorld.Build($"hold-chain-{name}", movement: true), observeCastProgress: true), movementEnabled: true,
+                experimentPausedHolds: inSession);
+    }
+
+    [Theory]
+    [InlineData("enabled")]
+    [InlineData("disabled")]
+    [InlineData("revision")]
+    [InlineData("generation")]
+    [InlineData("detached")]
+    [InlineData("missing")]
+    [InlineData("mask")]
+    public void Paused_hold_session_requires_matching_empty_network_flight(string scenario)
+    {
+        using var source = Build("hold-network-authority");
+        var services = source.Services;
+        var registry = services.Resolve<MobaActorRegistry>();
+        var owner = Assert.Single(registry.CopyActorIdsInOrder());
+        Assert.True(registry.TryGet(owner, out var actor));
+        var scope = new LocalStateSyncCastScope(1, AuthorityWorldId, Guid.NewGuid(), Guid.NewGuid(), 1, owner, 1);
+        var settings = services.Resolve<LocalStateSyncSkillRecoverySettings>();
+        using var session = new LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+            in scope, () => new LocalStateSyncBattleCastWorld(in scope, Delta, () => Build("hold-network-candidate"),
+                projectileMask: settings.Mask), movementEnabled: true, projectileMask: scenario == "mask" ? 0 : settings.Mask,
+            experimentPausedHolds: scenario != "disabled");
+        Step(1);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, Capture(1, 1, 0), 1, 0));
+        Step(2);
+        Assert.True(session.AdvanceMovement(2, 1, 1f, 0f));
+        Assert.True(session.RecordAuthorityInputs(in scope, 3, [new(3, 2, scope.EntityVersion, 1f, 0f)]));
+        var cut = Capture(2, scenario == "revision" ? 3 : 2, 1);
+        Assert.NotNull(cut.Projectile);
+        Assert.Same(cut.Roster.Flight, cut.Projectile);
+        Assert.Null(cut.Projectile.ActorId);
+        Assert.Null(cut.Projectile.Hit);
+        if (scenario is "detached" or "missing")
+            cut = new LocalStateSyncBattleCastCut(2, cut.Actor, cut.Economy,
+                projectile: scenario == "missing" ? null : Capture(2, 2, 1).Projectile, roster: cut.Roster);
+        var result = Deliver(session, cut, 2, 1);
+        Assert.True(session.HasInputBarrier);
+        Assert.Equal(1, session.TerminalThrough);
+        Assert.Equal(1, session.PendingCount);
+        Assert.Empty(session.LastReplay);
+        if (scenario != "enabled")
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, result);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.InputBarrier, session.LastRecoveryFailure);
+            Assert.Equal(0, session.PausedHoldPublications);
+            Assert.False(session.HasPrediction);
+            return;
+        }
+        Assert.Equal(LocalStateSyncCastResult.Published, result);
+        Assert.Equal(1, session.PausedHoldPublications);
+        Assert.True(session.Advance(3, null));
+        Assert.True(session.HasPrediction);
+        Step(3);
+        var confirmed = Capture(3, 3, 2);
+        var pose = actor.transform.Value;
+        Assert.Equal(new LocalStateSyncBattleCastObservation(3, confirmed.Economy, pose.Position, rotation: pose.Rotation),
+            session.Observation);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, confirmed, 3, 2));
+        Assert.False(session.HasInputBarrier);
+        Assert.Equal(2, session.TerminalThrough);
+        Assert.Equal(0, session.PendingCount);
+
+        static EntitasWorld Build(string id) => BattleWorld.Build(id, false, out _, movement: true,
+            executionRecipe: 4, recoveryVersion: 4);
+
+        void Step(int tick)
+        {
+            ((FrameTime)services.Resolve<IFrameTime>()).StepTo(new FrameIndex(tick), Delta);
+            var intent = MobaActorIntent.MoveDirection(1f, 0f);
+            Assert.True(MobaMoveInputCommandHandler.TryApplyDirection(actor, owner, services.Resolve<SkillCastCoordinator>(), in intent));
+            source.Tick(Delta);
+        }
+
+        LocalStateSyncBattleCastCut Capture(int tick, long revision, long through)
+        {
+            var origin = scenario == "generation" && tick == 2
+                ? new LocalStateSyncCastScope(1, AuthorityWorldId, scope.Stream, Guid.NewGuid(), 1, owner, 1) : scope;
+            var stamp = new LocalStateSyncCastStamp(in origin, tick, revision);
+            var pose = actor.transform.Value;
+            var hp = actor.resourceContainer.Value.Map[ResourceType.Hp];
+            var velocity = actor.motion.State.Velocity;
+            GatewayStateSyncActorSnapshot Row(int code, int player) => new(owner, pose.Position.X, pose.Position.Y,
+                pose.Position.Z, (float)Math.Atan2(pose.Forward.X, pose.Forward.Z), velocity.X, velocity.Z,
+                hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value, 1, code, player);
+            var roster = LocalStateSyncBattleRosterCut.CaptureFiniteExecution(source, in stamp,
+                [Row(actor.skillLoadout.HeroId, 1)], settings.Mask, localMovement: true);
+            var envelope = new GatewayStateSyncSkillRecovery(origin.InputGeneration, origin.PlayerId, origin.WorldId,
+                origin.Stream, revision, 0, tick, through, owner, origin.EntityVersion, roster.WriteCharacterNetwork(settings.Fingerprint, 4));
+            var raw = new GatewayStateSyncSnapshot(origin.WorldId, tick, 0, true, [Row(actor.modelId.Value, 0)], schemaVersion: 1,
+                usesFixedBaseline: true, stateStreamGeneration: origin.Stream, snapshotId: revision,
+                playerSkillBaseline: MobaStateSyncPlayerBaselineCapture.Capture(services, 1, 1, []), skillRecovery: envelope);
+            var committed = new MobaAuthoritativeSnapshotState().Apply(in raw);
+            var decoded = LocalStateSyncBattleRosterCut.ReadCommittedNetwork(in raw, in committed, in origin,
+                services.Resolve<MobaConfigDatabase>(), settings.Fingerprint, settings.Mask, FirstSlot, SecondSlot, requireMovement: true);
+            Assert.Equal(through, decoded.Terminal.Through);
+            return decoded.Cut;
+        }
+    }
+
+    [Theory]
+    [InlineData("failure")]
+    [InlineData("occupied")]
+    [InlineData("opposite")]
+    [InlineData("first")]
+    [InlineData("overtaken")]
+    public void Paused_hold_session_experiment_keeps_barriers_on_failure_or_conflict(string scenario)
+    {
+        using var authority = new BattleWorld("hold-session-guard", movement: true);
+        var scope = authority.CreateScope();
+        var builds = 0;
+        using var session = new LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+            in scope, () => ++builds == 2 && scenario == "failure" ? throw new InvalidOperationException("candidate") :
+                new LocalStateSyncBattleCastWorld(in scope, Delta, () => BattleWorld.Build("hold-session", movement: true),
+                    observeCastProgress: true), movementEnabled: true, experimentPausedHolds: true);
+        authority.Step(moveX: 1f);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettledRoster(scope, 1), 1, 0));
+        authority.Step(moveX: scenario == "opposite" ? -1f : 1f);
+        if (scenario == "first") Assert.True(session.Advance(2, null));
+        else Assert.True(session.AdvanceMovement(2, 1, 1f, 0f));
+        var through = session.LastInputSequence;
+        Assert.True(session.RecordAuthorityInputs(in scope, 3, [new(3, through + 1, scope.EntityVersion, 1f, 0f)]));
+        if (scenario == "overtaken") authority.Step();
+        var cut = authority.CaptureSettledRoster(scope, 2);
+        var result = Deliver(session, cut, 2, through);
+        Assert.Equal(2L, session.PausedHoldRevision);
+        Assert.Equal(scenario switch
+        {
+            "first" => "NotRetained", "opposite" => "AuthorityDirection", "overtaken" => "OvertakenPause", _ => "Admitted"
+        }, session.PausedHoldDecision);
+        Assert.Equal(scenario is "failure" or "occupied" ? 0L : through + 1, session.PausedHoldSequence);
+        if (scenario == "failure")
+        {
+            Assert.Equal(LocalStateSyncCastResult.CandidateFailed, result);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.CandidateCreation, session.LastRecoveryFailure);
+            Assert.False(session.HasPrediction);
+            Assert.True(session.Advance(3, null));
+            Assert.False(session.HasPrediction);
+            Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettledRoster(scope, 3), 3, through));
+            Assert.Equal(through + 1, Assert.Single(Assert.Single(session.LastReplay).Commands).Sequence);
+            authority.Step(moveX: 1f);
+            Assert.Equal(authority.CaptureObservation(), session.Observation);
+        }
+        else if (scenario == "occupied")
+        {
+            Assert.Equal(LocalStateSyncCastResult.Published, result);
+            Assert.True(session.AdvanceMovement(3, through + 2, 1f, 0f));
+            Assert.False(session.HasPrediction);
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Deliver(session, authority.CaptureSettledRoster(scope, 3), 3, through));
+            Assert.Equal("TickOrder", session.PausedHoldDecision);
+            Assert.Equal(through + 2, session.PausedHoldSequence);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.InputBarrier, session.LastRecoveryFailure);
+        }
+        else
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, result);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.InputBarrier, session.LastRecoveryFailure);
+            Assert.False(session.HasPrediction);
+            Assert.Equal(1, builds);
+        }
+        Assert.True(session.HasInputBarrier);
+        Assert.Equal(through, session.TerminalThrough);
+        Assert.Equal(scenario == "occupied" ? 2 : 1, session.PendingCount);
+        Assert.Equal(through + session.PendingCount, session.LastInputSequence);
+    }
+
+    [Theory]
+    [InlineData("deferred", 1)]
+    [InlineData("superseded", 1)]
+    [InlineData("repeat", 1)]
+    [InlineData("fail-twice", 1)]
+    [InlineData("limit", 32)]
+    [InlineData("overflow", 33)]
+    public void Paused_hold_session_preserves_proof_across_deferred_retries_and_history_limits(string scenario, int length)
+    {
+        using var authority = new BattleWorld("hold-boundary-authority", movement: true);
+        var scope = authority.CreateScope();
+        var builds = 0;
+        using var session = new LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+            in scope, () => ++builds is 2 or 3 && scenario == "fail-twice" ? throw new InvalidOperationException("candidate") :
+                new LocalStateSyncBattleCastWorld(in scope, Delta, () => BattleWorld.Build("hold-boundary", movement: true),
+                    observeCastProgress: true), movementEnabled: true, experimentPausedHolds: true);
+        authority.Step(moveX: 1f);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettledRoster(scope, 1), 1, 0));
+        authority.Step(moveX: 1f);
+        Assert.True(session.AdvanceMovement(2, 1, 1f, 0f));
+        Assert.True(session.RecordAuthorityInputs(in scope, 3, [new(3, 2, scope.EntityVersion, 1f, 0f)]));
+        if (scenario == "repeat")
+            Assert.True(session.RecordAuthorityInputs(in scope, 3, [new(3, 3, scope.EntityVersion, 1f, 0f)]));
+        for (var tick = 3; tick <= length + 2; tick++) Assert.True(session.Advance(tick, null));
+        var last = session.LastInputSequence;
+        var result = Defer(2);
+        Assert.Equal(scenario == "repeat" ? "NotRetained" : "Admitted", session.PausedHoldDecision);
+        if (scenario == "repeat")
+        {
+            Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, result);
+            Assert.Equal(LocalStateSyncCastRecoveryFailure.InputBarrier, session.LastRecoveryFailure);
+            Assert.Null(session.DeferredRevision);
+            Assert.Equal(3L, last);
+        }
+        else
+        {
+            Assert.Equal(LocalStateSyncCastResult.Deferred, result);
+            Assert.False(session.HasPrediction);
+            Assert.Equal(1, builds);
+            var revision = 2L;
+            if (scenario == "superseded")
+            {
+                Assert.Equal(LocalStateSyncCastResult.Deferred, Defer(++revision));
+                Assert.Equal(LocalStateSyncCastResult.Ignored, session.RestoreDeferred(2));
+                Assert.Equal(revision, session.DeferredRevision);
+            }
+            if (scenario == "fail-twice")
+            {
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    Assert.Equal(LocalStateSyncCastResult.CandidateFailed, session.RestoreDeferred(revision));
+                    Assert.Equal(LocalStateSyncCastRecoveryFailure.CandidateCreation, session.LastRecoveryFailure);
+                    Assert.Equal(LocalStateSyncCastResult.Ignored, session.RestoreDeferred(revision));
+                    Assert.False(session.HasPrediction);
+                    Assert.Empty(session.LastReplay);
+                    Assert.Equal(1, session.PendingCount);
+                    Assert.Equal(1L, session.TerminalThrough);
+                    Assert.Equal(LocalStateSyncCastResult.Deferred, Defer(++revision));
+                }
+            }
+            result = session.RestoreDeferred(revision);
+            Assert.Equal(LocalStateSyncCastResult.Ignored, session.RestoreDeferred(revision));
+            if (scenario == "overflow")
+            {
+                Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, result);
+                Assert.Equal(LocalStateSyncCastRecoveryFailure.HistoryWindow, session.LastRecoveryFailure);
+                Assert.Equal(1, builds);
+            }
+            else
+            {
+                Assert.Equal(LocalStateSyncCastResult.Published, result);
+                Assert.Equal(length, session.LastReplay.Count);
+                Assert.Equal(2L, Assert.Single(session.LastReplay.SelectMany(step => step.Commands)).Sequence);
+                Assert.Equal(3, Assert.Single(session.LastReplay[0].Commands).Tick);
+            }
+        }
+        Assert.True(session.HasInputBarrier);
+        Assert.Equal(1L, session.TerminalThrough);
+        Assert.Equal(last - 1, session.PendingCount);
+        Assert.Equal(last, session.LastInputSequence);
+        for (var tick = 3; tick <= length + 2; tick++) authority.Step(moveX: tick == 3 ? 1f : null);
+        if (session.HasPrediction) Assert.Equal(authority.CaptureObservation(), session.Observation);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettledRoster(scope, 5), 5, last));
+        Assert.Null(session.PausedHoldDecision);
+        Assert.Equal(0L, session.PausedHoldSequence);
+        Assert.Equal(last, session.TerminalThrough);
+        Assert.Equal(0, session.PendingCount);
+        Assert.False(session.HasInputBarrier);
+        Assert.Equal(authority.CaptureObservation(), session.Observation);
+
+        LocalStateSyncCastResult Defer(long revision)
+        {
+            var cut = authority.CaptureSettledRoster(scope, revision);
+            var stamp = new LocalStateSyncCastStamp(in scope, cut.Tick, revision);
+            var anchor = new LocalStateSyncCastAnchor<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+                in stamp, cut, cut.Observe());
+            return session.Adopt(in anchor, new LocalStateSyncCastTerminalProof(in stamp, 1), deferCandidate: true);
+        }
+    }
+
+    private static bool CanProjectPausedHolds(LocalStateSyncCastScope scope, LocalStateSyncBattleCastCut cut,
+        long revision, long through, int head, LocalStateSyncTickCommand[] commands)
+    {
+        var stamp = new LocalStateSyncCastStamp(in scope, cut.Tick, revision);
+        if (cut.Roster == null || cut.Windup != null || cut.Projectile != null || commands.Length == 0 ||
+            commands[0].Move is not { } held || held.MoveX == 0 && held.MoveZ == 0 ||
+            !cut.Roster.CanCompressHeldDirection(in stamp, held.MoveX, held.MoveZ)) return false;
+        var previous = 0;
+        foreach (var command in commands)
+        {
+            if (command.Tick <= previous || command.Tick > head + 1 || command.EntityVersion != scope.EntityVersion ||
+                command.Sequence != ++through || command.Move is not { } move ||
+                move.MoveX != held.MoveX || move.MoveZ != held.MoveZ) return false;
+            previous = command.Tick;
+        }
+        return true;
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("change")]
+    [InlineData("skill")]
+    [InlineData("generation")]
+    [InlineData("opposite")]
+    [InlineData("duplicate-tick")]
+    [InlineData("gap")]
+    [InlineData("future")]
+    public void Paused_hold_recovery_projection_rejects_ambiguous_or_incompatible_inputs(string scenario)
+    {
+        using var authority = new BattleWorld("paused-hold-guard", movement: true);
+        var scope = authority.CreateScope();
+        authority.Step(moveX: scenario == "opposite" ? -1f : 1f);
+        var cut = authority.CaptureSettledRoster(scope, 1);
+        var press = BatchPress(3, 2);
+        var second = scenario == "skill" ? new LocalStateSyncTickCommand(in press, scope.EntityVersion) :
+            new LocalStateSyncTickCommand(scenario == "duplicate-tick" ? 2 : scenario == "future" ? 5 : 3,
+                scenario == "gap" ? 3 : 2, scenario == "generation" ? scope.EntityVersion + 1 : scope.EntityVersion,
+                scenario == "stop" ? 0f : scenario == "change" ? -1f : 1f, 0f);
+        Assert.False(CanProjectPausedHolds(scope, cut, 1, 0, 3, [new(2, 1, scope.EntityVersion, 1f, 0f), second]));
+    }
+
+    [Theory]
+    [InlineData(485, 487, new int[] { 478, 483, 488, 489, 492, 494 })]
+    [InlineData(344, 347, new int[] { 338, 343, 348, 350, 351, 352, 353, 358, 359, 360, 361 })]
+    public void Same_direction_prefix_with_fixed_suffix_matches_authority_through_stop_and_confirmation(
+        int baseline, int secondExecution, int[] original)
+    {
+        using var authority = new BattleWorld("direction-spacing-authority", movement: true);
+        var scope = authority.CreateScope();
+        var offset = original[0] - 2;
+        using var compressed = CreateSession("compressed");
+        authority.Step();
+        var initial = authority.CaptureSettledRoster(scope, 1);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(compressed, initial, 1, 0));
+        var anchor = default(LocalStateSyncBattleCastCut);
+        var oracle = new Dictionary<int, LocalStateSyncBattleCastObservation>();
+        for (var sourceTick = original[0]; sourceTick <= original[^1]; sourceTick++)
+        {
+            var tick = sourceTick - offset;
+            var index = Array.IndexOf(original, sourceTick);
+            authority.Step(moveX: index >= 0 ? 1f : null);
+            Assert.True(index < 0 ? compressed.Advance(tick, null) : compressed.AdvanceMovement(tick, index + 1, 1f, 0f));
+            oracle[tick] = authority.CaptureObservation();
+            Assert.Equal(oracle[tick], compressed.Observation);
+            if (sourceTick == baseline) anchor = authority.CaptureSettledRoster(scope, 2);
+        }
+
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(compressed, anchor, 2, 0));
+        Assert.Equal(original.Length, compressed.PendingCount);
+        Assert.Equal(0L, compressed.TerminalThrough);
+        Assert.Equal(Enumerable.Range(baseline + 1, original[^1] - baseline), compressed.LastReplay.Select(step => step.Tick + offset));
+        var executions = compressed.LastReplay.Where(step => step.Input.HasValue).ToArray();
+        Assert.Equal(original, executions.Select(step => Assert.Single(step.Commands).Tick + offset));
+        Assert.Equal(new[] { baseline + 1, secondExecution }.Concat(original.Skip(2)), executions.Select(step => step.Tick + offset));
+        Assert.Equal(Enumerable.Range(1, original.Length).Select(sequence => (long)sequence), executions.Select(step => step.Input!.Value));
+        foreach (var step in compressed.LastReplay)
+        {
+            Assert.Null(step.Rejection);
+            Assert.Equal(oracle[step.Tick], step.State);
+            Assert.True(step.State.Position.X > oracle[step.Tick - 1].Position.X);
+        }
+
+        var lastPosition = compressed.Observation.Position;
+        var stopTick = original[^1] - offset + 1;
+        authority.Step(moveX: 0f);
+        Assert.True(compressed.AdvanceMovement(stopTick, original.Length + 1, 0f, 0f));
+        Assert.Equal(lastPosition, compressed.Observation.Position);
+        Assert.Equal(authority.CaptureObservation(), compressed.Observation);
+        var stopped = authority.CaptureSettledRoster(scope, 3);
+        authority.Step();
+        Assert.True(compressed.Advance(stopTick + 1, null));
+        Assert.Equal(lastPosition, compressed.Observation.Position);
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(compressed, stopped, 3, original.Length + 1));
+        Assert.Equal(0, compressed.PendingCount);
+        Assert.Equal(original.Length + 1L, compressed.TerminalThrough);
+        Assert.Null(Assert.Single(compressed.LastReplay).Input);
+        Assert.Equal(lastPosition, compressed.Observation.Position);
+        Assert.Equal(authority.CaptureObservation(), compressed.Observation);
+
+        LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> CreateSession(string name) =>
+            new(in scope, () => new LocalStateSyncBattleCastWorld(in scope, Delta,
+                () => BattleWorld.Build($"direction-spacing-{name}", movement: true), observeCastProgress: true), movementEnabled: true);
+    }
+
+    [Theory]
+    [InlineData("no-input")]
+    [InlineData("opposite")]
+    [InlineData("stop")]
+    [InlineData("turn")]
+    [InlineData("late-stop")]
+    [InlineData("multi")]
+    [InlineData("no-room")]
+    public void Conflicting_direction_pair_requires_matching_authority_and_single_held_inputs(string scenario)
+    {
+        using var authority = new BattleWorld("direction-guard-authority", movement: true);
+        var scope = authority.CreateScope();
+        using var session = new LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+            in scope, () => new LocalStateSyncBattleCastWorld(in scope, Delta,
+                () => BattleWorld.Build("direction-guard-candidate", movement: true)), movementEnabled: true);
+        authority.Step();
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettledRoster(scope, 1), 1, 0));
+        var anchor = default(LocalStateSyncBattleCastCut);
+        var suffix = scenario == "no-room" ? 8 : 9;
+        for (var tick = 2; tick <= 11; tick++)
+        {
+            if (tick <= 6)
+            {
+                authority.Step(moveX: scenario == "no-input" ? null : scenario == "opposite" ? -1f : 1f);
+                if (tick == 6) anchor = authority.CaptureSettledRoster(scope, 2);
+            }
+            if (tick == 2) Assert.True(session.AdvanceMovement(tick, 1, 1f, 0f));
+            else if (tick == 5) Assert.True(session.AdvanceMovement(tick, 2, scenario == "stop" ? 0f : 1f, 0f));
+            else if (tick == suffix && scenario == "multi")
+                Assert.True(session.AdvanceBatch(in scope, tick, [new(tick, 3, scope.EntityVersion, 1f, 0f),
+                    new(tick, 4, scope.EntityVersion, 1f, 0f)]));
+            else if (tick == suffix) Assert.True(session.AdvanceMovement(tick, 3, scenario == "turn" ? -1f : 1f, 0f));
+            else if (tick == 11 && scenario == "late-stop") Assert.True(session.AdvanceMovement(tick, 4, 0f, 0f));
+            else Assert.True(session.Advance(tick, null));
+        }
+        var pending = session.PendingCount;
+        Assert.Equal(LocalStateSyncCastResult.AuthorityOnly, Deliver(session, anchor, 2, 0));
+        Assert.Equal(LocalStateSyncCastRecoveryFailure.PendingInputBeforeBaseline, session.LastRecoveryFailure);
+        Assert.Equal(pending, session.PendingCount);
+        Assert.Equal(0L, session.TerminalThrough);
+        Assert.Empty(session.LastReplay);
+        Assert.False(session.HasPrediction);
+    }
+
+    [Theory]
     [InlineData(3002, 30020201, 2, 4, 6, 9, 500)]
     [InlineData(3002, 30020201, 2, 4, 3, 9, 500)]
     [InlineData(3007, 30070201, 1, 3, 5, 7, 250)]
@@ -3601,12 +4262,12 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
                 }, isDeterministic: true);
         }
 
-        internal void Step(SkillInputEvent? input = null, bool moveForward = false)
+        internal void Step(SkillInputEvent? input = null, bool moveForward = false, float? moveX = null)
         {
             _frame.StepTo(new FrameIndex(Tick + 1), Delta);
-            if (moveForward)
+            if (moveForward || moveX.HasValue)
             {
-                var intent = MobaActorIntent.MoveDirection(0f, 1f);
+                var intent = MobaActorIntent.MoveDirection(moveX ?? 0f, moveForward ? 1f : 0f);
                 Assert.True(MobaMoveInputCommandHandler.TryApplyDirection(_actor, _actorId, _cast, in intent));
             }
             if (input is { } command)

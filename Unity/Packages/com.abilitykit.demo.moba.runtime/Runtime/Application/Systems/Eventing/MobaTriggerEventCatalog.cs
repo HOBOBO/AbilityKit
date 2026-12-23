@@ -17,115 +17,68 @@ using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Triggering;
 using AbilityKit.Triggering.Payload;
+using AbilityKit.Triggering.Runtime.Config.Plans;
 
 namespace AbilityKit.Demo.Moba.Systems
 {
     /// <summary>
     /// MOBA 示例的项目级 Trigger 事件目录。事件名由生产者所属领域定义，目录引用原常量。
-    /// 类型上的声明保留正式运行时的精确绑定、前缀绑定和既有兼容项（如 on_buff_added）。
+    /// 类型上的声明保留尚未迁至生产者领域的精确绑定、前缀绑定和既有兼容项（如 on_buff_added）。
+    /// 生产者领域与此类型的声明共同生成唯一映射清单，不重复登记。
     /// 按 EffectId 派生的 Buff 事件和按根所有者派生的召唤物事件由各自的命名方法生成，
     /// 分别使用 buff. 和 summon. 的绑定，不枚举运行时后缀。其余前缀不承诺任意后缀都有生产者。
     /// </summary>
-    [MobaTriggerEvent("skill.", typeof(SkillCastContext), isPrefix: true)]
-    [MobaTriggerEvent(MobaBuffTriggering.Prefixes.Buff, typeof(BuffEventArgs), isPrefix: true)]
-    [MobaTriggerEvent(MobaBuffTriggering.Events.ApplyOrRefresh, typeof(BuffEventArgs))]
-    [MobaTriggerEvent(MobaBuffTriggering.Events.Remove, typeof(BuffEventArgs))]
-    [MobaTriggerEvent(MobaBuffTriggering.Events.Interval, typeof(BuffEventArgs))]
-    [MobaTriggerEvent(TriggeringConstants.Events.OnBuffAdded, typeof(BuffEventArgs))]
-    [MobaTriggerEvent(MobaAreaTriggering.Prefix, typeof(AreaEventArgs), isPrefix: true)]
+    [MobaTriggerEvent("on_buff_added", typeof(BuffEventArgs))]
     [MobaTriggerEvent(EffectTriggering.EventNames.Apply, typeof(EffectEventArgs))]
     [MobaTriggerEvent(EffectTriggering.EventNames.Tick, typeof(EffectEventArgs))]
     [MobaTriggerEvent(EffectTriggering.EventNames.Remove, typeof(EffectEventArgs))]
-    [MobaTriggerEvent(MobaPresentationTriggering.Prefixes.Presentation, typeof(PresentationEventArgs), isPrefix: true)]
-    [MobaTriggerEvent("gameplay.", typeof(GameplayLifecycleEventArgs), isPrefix: true)]
-    [MobaTriggerEvent(DamagePipelineEvents.AttackCreated, typeof(AttackInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.BeforeCalc, typeof(AttackInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.CalcBegin, typeof(AttackCalcInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.AfterBase, typeof(AttackCalcInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.AfterMitigate, typeof(AttackCalcInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.AfterShield, typeof(AttackCalcInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.CalcFinal, typeof(AttackCalcInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.BeforeApply, typeof(AttackCalcInfo))]
-    [MobaTriggerEvent(DamagePipelineEvents.AfterApply, typeof(DamageResult))]
-    [MobaTriggerEvent(DamagePipelineEvents.HealthCommitted, typeof(MobaHealthChangeResult))]
-    [MobaTriggerEvent(HealPipelineEvents.BeforeApply, typeof(MobaHealRequest))]
-    [MobaTriggerEvent(HealPipelineEvents.AfterApply, typeof(MobaHealthChangeResult))]
-    [MobaTriggerEvent(ProjectileTriggering.Events.Hit, typeof(ProjectileHitEvent))]
-    [MobaTriggerEvent(ProjectileTriggering.Events.Spawn, typeof(ProjectileSpawnEvent))]
-    [MobaTriggerEvent(ProjectileTriggering.Events.Tick, typeof(ProjectileTickEvent))]
-    [MobaTriggerEvent(ProjectileTriggering.Events.Exit, typeof(ProjectileExitEvent))]
-    [MobaTriggerEvent("summon.", typeof(SummonEventPayload), isPrefix: true)]
-    [MobaTriggerEvent("unit.", typeof(UnitEventPayload), isPrefix: true)]
-    [MobaTriggerEvent(MobaUnitTriggering.Events.Die, typeof(UnitDieEventPayload))]
-    [MobaTriggerEvent(MobaUnitTriggering.Events.HeroTakedown, typeof(HeroTakedownEventPayload))]
-    [MobaTriggerEvent(MobaStructureEvents.Damaged, typeof(MobaStructureEventArgs))]
-    [MobaTriggerEvent(MobaStructureEvents.Destroyed, typeof(MobaStructureEventArgs))]
-    [MobaTriggerEvent(MobaMinionEvents.BaseDamage, typeof(MobaMinionBaseDamageEvent))]
     internal static class MobaTriggerEventCatalog
     {
+        private static readonly Lazy<MobaEventSubscriptionRegistry> DeclaredEvents =
+            new Lazy<MobaEventSubscriptionRegistry>(MobaEventSubscriptionRegistry.CreateGeneratedOnly);
+
         private static readonly Lazy<HashSet<Type>> SubscriptionPayloadTypes = new Lazy<HashSet<Type>>(() =>
-            new HashSet<Type>(MobaEventSubscriptionRegistry.CreateGeneratedOnly().EnumerateMappings().Select(mapping => mapping.ArgsType)));
+            new HashSet<Type>(EnumerateDeclaredMappings().Select(mapping => mapping.ArgsType)));
+
+        /// <summary>
+        /// 枚举正式生成目录，不包含运行时追加的扩展绑定。
+        /// </summary>
+        internal static IEnumerable<(string EventIdOrPrefix, Type ArgsType, bool IsPrefix)> EnumerateDeclaredMappings() =>
+            DeclaredEvents.Value.EnumerateMappings();
+
+        /// <summary>
+        /// 确认精确声明或已列出的固定前缀成员的类型。普通前缀匹配仍可用于运行时订阅，
+        /// 但不足以确认作者化字段契约；返回类型尚未应用全局订阅通道转换。
+        /// </summary>
+        internal static Type ResolveConfirmedEventType(string eventName)
+        {
+            if (string.IsNullOrEmpty(eventName)) return null;
+            var events = DeclaredEvents.Value;
+            if (events.TryGetExactArgsType(eventName, out var exactType)) return exactType;
+            return MobaGeneratedEventMappingManifest.IsKnownPrefixEvent(eventName) &&
+                events.TryGetArgsType(eventName, out var prefixType) ? prefixType : null;
+        }
 
         internal static bool TryGetPayloadFields(Type payloadType, out IReadOnlyList<MobaPayloadFieldDescriptor> fields)
         {
             if (MobaGeneratedPayloadAccessorManifest.TryGetFields(payloadType, out fields)) return true;
             fields = Array.Empty<MobaPayloadFieldDescriptor>();
-            return SubscriptionPayloadTypes.Value.Contains(payloadType);
+            return payloadType != null && (SubscriptionPayloadTypes.Value.Contains(payloadType) || MobaGeneratedEventMappingManifest.HasGlobalPayloadType(payloadType));
         }
 
         /// <summary>
-        /// 全局规则默认使用声明的类型通道。这里显式保留已有生产者为全局规则发布的装箱通道，
-        /// 不改变 Owner 绑定的类型映射，也不要求生产者为新事件同时发布两个通道。
+        /// 分别返回全局订阅的总线通道与实际载荷。默认两者均为类型通道声明的载荷类型。
         /// </summary>
-        internal static Type ResolveGlobalChannelType(string eventName, Type argsType) => eventName switch
-        {
-            MobaUnitTriggering.Events.Spawn or MobaUnitTriggering.Events.Despawn or MobaUnitTriggering.Events.Die
-                or DamagePipelineEvents.HealthCommitted or HealPipelineEvents.BeforeApply or HealPipelineEvents.AfterApply
-                or MobaMinionEvents.BaseDamage => typeof(object),
-            _ => argsType,
-        };
+        internal static (Type ChannelType, Type PayloadType) ResolveGlobalSubscription(string eventName, Type argsType) =>
+            MobaGeneratedEventMappingManifest.TryGetGlobalObjectPayload(eventName, out var payloadType)
+                ? (typeof(object), payloadType ?? argsType) : (argsType, argsType);
 
         /// <summary>
-        /// 由项目生产者发布、但沿用前缀绑定的固定事件。不生成精确订阅映射，
-        /// 不作为配置校验白名单；编辑器可用它识别具有已知生产者的字段 ID 选择入口。
+        /// 事件字段按实际入口读取；未完成类型映射的事件仍视为未知。
         /// </summary>
-        internal static IReadOnlyList<string> PrefixBoundEvents { get; } = Array.AsReadOnly(new[]
-        {
-            MobaSkillTriggering.Events.PreCastStart,
-            MobaSkillTriggering.Events.PreCastComplete,
-            MobaSkillTriggering.Events.PreCastFail,
-            MobaSkillTriggering.Events.PreCastInterrupt,
-            MobaSkillTriggering.Events.CastStart,
-            MobaSkillTriggering.Events.CastComplete,
-            MobaSkillTriggering.Events.CastFail,
-            MobaSkillTriggering.Events.CastInterrupt,
-            MobaSkillTriggering.Events.BasicAttackLaunched,
-
-            MobaAreaTriggering.Delay,
-            MobaAreaTriggering.Spawn,
-            MobaAreaTriggering.Enter,
-            MobaAreaTriggering.Cross,
-            MobaAreaTriggering.Exit,
-            MobaAreaTriggering.Tick,
-            MobaAreaTriggering.Expire,
-
-            GameplayTriggerEvents.Started,
-            GameplayTriggerEvents.Tick,
-            GameplayTriggerEvents.TimeExpired,
-            GameplayTriggerEvents.ScoreChanged,
-            GameplayTriggerEvents.Ended,
-
-            MobaUnitTriggering.Events.Spawn,
-            MobaUnitTriggering.Events.Despawn,
-            MobaUnitTriggering.Events.Respawn,
-
-            MobaSummonTriggering.Events.Spawned,
-            MobaSummonTriggering.Events.Despawned,
-            MobaSummonTriggering.Events.Died,
-
-            MobaPresentationTriggering.Events.Play,
-            MobaPresentationTriggering.Events.Stop,
-        });
+        internal static Type ResolveSubscriptionPayloadType(string eventName, Type argsType, TriggerPlanScope scope) =>
+            argsType != null && scope == TriggerPlanScope.Global
+                ? ResolveGlobalSubscription(eventName, argsType).PayloadType : argsType;
     }
 
     /// <summary>

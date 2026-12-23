@@ -5,6 +5,89 @@ using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
+[Collection("Moba rollback allocation measurements")]
+public sealed class MobaSummonCodecTests(Xunit.Abstractions.ITestOutputHelper output)
+{
+    private static MobaSummonRollbackProvider CreateProvider(bool withActors)
+    {
+        var service = new MobaSummonService();
+        if (withActors)
+        {
+            var entries = new MobaSummonRollbackEntry[8];
+            for (var index = 0; index < entries.Length; index++)
+                entries[index] = new MobaSummonRollbackEntry(100, 100, 8 - index, default, default);
+            service.RestoreRollbackState(new MobaSummonRollbackState(entries, [], []));
+        }
+        for (var actor = 8; actor > 0; actor--)
+        {
+            var identity = new MobaSummonInputIdentity(actor, 3, 0x100000001L + actor, 44);
+            var ticket = service.ReserveInputRequest(in identity);
+            service.RejectInputRequest(in ticket);
+        }
+        return new MobaSummonRollbackProvider(service, new MobaActorRegistry(), new MobaSkillCastRuntimeService());
+    }
+
+    [Fact]
+    public void V2_layout_is_stable_and_failed_reads_do_not_pollute_the_next_operation()
+    {
+        var provider = CreateProvider(true);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(2);
+        writer.Write(8);
+        for (var actor = 1; actor <= 8; actor++)
+        {
+            writer.Write(100); writer.Write(100); writer.Write(actor);
+            writer.Write(new byte[173]);
+        }
+        for (var section = 0; section < 2; section++)
+        {
+            writer.Write(8);
+            for (var actor = 1; actor <= 8; actor++)
+            {
+                writer.Write(actor); writer.Write(3); writer.Write(0x100000001L + actor);
+                writer.Write(44); writer.Write(1);
+                if (section == 0) { writer.Write(false); writer.Write(0); writer.Write(44); }
+            }
+        }
+        var expected = stream.ToArray();
+        var payload = provider.Export(default);
+        Assert.Equal(expected, payload);
+        Assert.Throws<EndOfStreamException>(() => provider.ValidateImport(default, payload[..^1]));
+        Assert.Throws<InvalidOperationException>(() => provider.ValidateImport(default, [.. payload, 0]));
+        payload[^4] = 0;
+        Assert.Throws<InvalidOperationException>(() => provider.ValidateImport(default, payload));
+        provider.ValidateImport(default, expected);
+        Assert.Equal(expected, provider.Export(default));
+    }
+
+    [Fact]
+    public void Warm_codec_allocates_only_the_owned_export_array()
+    {
+        var provider = CreateProvider(true);
+        var journal = CreateProvider(false);
+        var payload = provider.Export(default);
+        var requests = journal.Export(default);
+        const int iterations = 1024;
+        static long Measure(Action action)
+        {
+            for (var index = 0; index < 256; index++) action();
+            var before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var index = 0; index < iterations; index++) action();
+            return System.GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        var owned = Measure(() => System.GC.KeepAlive(new byte[payload.Length]));
+        var export = Measure(() => System.GC.KeepAlive(provider.Export(default)));
+        var validate = Measure(() => provider.ValidateImport(default, payload));
+        var import = Measure(() => journal.Import(default, requests));
+        output.WriteLine($"Summon codec B/op: owned={owned / iterations}, export={export / iterations}, validate={validate / iterations}, journal import={import / iterations}");
+        Assert.Equal(owned, export);
+        Assert.Equal(0, validate);
+        Assert.Equal(0, import);
+        Assert.Equal(requests, journal.Export(default));
+    }
+}
+
 public sealed class MobaSummonRequestIdentityTests
 {
     [Fact]

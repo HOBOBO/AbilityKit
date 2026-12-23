@@ -259,7 +259,7 @@ flowchart TB
 | [03.3-MOBA 输入、技能、配置与实体索引](09-ImplementationExamples/MOBA/02-InputSkillConfigEntity.md) | 输入与配置 | 输入批次、命令 Handler、技能准备、配置门面、Actor 身份和 Summon 失败补偿的分域所有权 |
 | [03.4-MOBA Buff、Projectile 与 Damage 管线](09-ImplementationExamples/MOBA/03-BuffProjectileDamage.md) | 战斗管线 | Buff 恢复 retain、Projectile/Summon exactly-once 清理、Skill child capability 与 Damage 计算/落地分层 |
 | [03.5-MOBA 快照、表现层与预测回滚](09-ImplementationExamples/MOBA/04-SnapshotPresentationPrediction.md) | 同步表现 | generated manifest/reflection fallback、成功后 frame guard、buffer 同帧 drain、Router/Dispatcher/Pipeline 与项目 Session 所有权 |
-| [MOBA 示例分层审查与优化方向](09-ImplementationExamples/MOBA/53-MobaRuntimePresentationBoundaries.md) | 跨包审计与演进提案 | 会话推进与 Unity 视图装配、纯表现与协议适配、程序集与包边界；区分两条同步链的迁移和验收 |
+| [MOBA 示例分层审查与优化方向](09-ImplementationExamples/MOBA/53-MobaRuntimePresentationBoundaries.md) | 跨包审计与演进提案 | [第 8 节：战斗世界到画面的实现审阅](09-ImplementationExamples/MOBA/53-MobaRuntimePresentationBoundaries.md#8-表现层投影实现图解2026-12-21源码核校)：双链来源、Actor 字段归属、模型与动画、VFX、HUD、结算和恢复核对。第 9–19 节记录历次实现与验证边界 |
 | [03.6-MOBA 技能执行深潜](09-ImplementationExamples/MOBA/05-SkillExecutionDeepDive.md) | 技能执行 | 权威输入、cast policy/runner、正常结束与 ForceTerminate/Clear、child capability 和 root trace exactly-once |
 | [03.7-MOBA 配置、实体索引与生成深潜](09-ImplementationExamples/MOBA/06-ConfigEntitySpawnDeepDive.md) | 生成链路 | 配置 strict/reload、Actor 非事务外部副作用、Summon spawn transaction、多维索引与 Pre/PostExecute 调和 |
 | [03.8-MOBA Buff 命令执行与生命周期收敛深潜](09-ImplementationExamples/MOBA/07-BuffLifecycleDeepDive.md) | Buff 执行深潜 | Immediate 队列、预算/重入、生命周期结束、事务性 parent retain 恢复及尚未重建的行为绑定 |
@@ -302,6 +302,7 @@ flowchart TB
 | [03.36-MOBA 英雄特例收敛方案](09-ImplementationExamples/MOBA/41-MobaHeroSpecialCaseConvergenceProposal.md) | 通用机制治理 | Cast、Counter、HFSM 和 Brain 的英雄专属分支收敛范围与确认边界 |
 | [03.37-MOBA 英雄特例收敛结果](09-ImplementationExamples/MOBA/42-MobaHeroSpecialCaseConvergenceResults.md) | 实施与验收 | 已批准方案的迁移结果及当次遗留阻断 |
 | [03.38-MOBA 显式效果目标存在查询](09-ImplementationExamples/MOBA/43-MobaExplicitTriggerQueryScopeProposal.md) | Trigger Scope 与无状态查询 | 通用查询谓词、孙尚香 Global/Callable 迁移、正式发布及专项验收；旧 Authoring 样例失败单独记录 |
+| [03.39-MOBA 性能分析与汇总规范](09-ImplementationExamples/MOBA/54-MobaPerformanceAnalysis.md) | 性能分析 | Console 分阶段计时与分配、复跑矩阵、丢样校验、热点台账和跨轮对照 |
 | [04-Shooter Demo 与 Orleans Smoke](09-ImplementationExamples/04-Shooter%20Demo%20与%20Orleans%20Smoke.md) | 网络闭环与分层证据 | 说明服务端缺省 `state-sync-authority`；Starter 场景另有显式配置。区分本地模拟玩家、真实 Room 成员与分层验收证据 |
 | [04.1-Shooter 专题总览](09-ImplementationExamples/Shooter/00-Overview.md) | Shooter 导航 | 项目级综合参考入口，区分模板/Profile/controller、可复用机制与 Shooter 应用编排；默认两名 Room 成员 ready，证据按 E0-E5 阅读 |
 | [04.2-Shooter Runtime、Svelto 装配与恢复边界](09-ImplementationExamples/Shooter/01-RuntimeSveltoSimulation.md) | Shooter 运行时 | Blueprint/WorldModule、窄 RuntimePort、float Tick、结构提交、容量与 packed 恢复，以及 runtime 不拥有客户端表现/网络生命周期 |
@@ -628,6 +629,25 @@ flowchart TB
 | 2026-12-17 | 3.87 | §03.2/4.15 补D3-B0实际输入消费预算与同快照恢复耗时关联，Unity138项及.NET时钟10项通过；双Unity预测仍失败，D3-B1有限手势采样/封存分离明确列为待确认提案，共享FrameSync契约未改 |
 | 2026-12-17 | 3.88 | §03.2/4.15 落实已批准D3-B1有限手势采样/封存、直接权威排序与背压退役，修复v5信封内移动覆盖检查；完整宿主150/151后输入组21/21、恢复.NET11/11，原参数双Unity主控仍因LeadLimit未获确认前预测，未改共享FrameSync契约 |
 | 2026-12-17 | 3.89 | §03.2/4.15 增补D3-B2配置热解码热点测量及待确认的StateSync私有解析值模板方案；本轮未新增缓存实现或两链联机验收，持续双Unity预测仍未通过 |
+| 2026-12-21 | 3.90 | MOBA 示例分层审计 §8 对照源码绘制表现投影实现：区分快照分发与 Actor 直接投影，说明字段覆盖、Cue 完整基线合成、发布顺序及路由代际边界；仅更新文档，未新增运行验收 |
+| 2026-12-21 | 3.91 | MOBA 示例分层审计 §9 接入玩法投影与结算的统一绑定保护，复用 ISnapshotDispatcher 隔离纯模块；记录接口迁移、Unity 无头 59/59、.NET 定向 3/3 及扩跑 3 项失败 |
+| 2026-12-21 | 3.92 | MOBA 表现投影 §10 完成直接绑定失败清理/重试、类型化回调内安全退订和 Actor 批次换代中止；Unity 无头定向 110/110、共享快照 .NET 15/15、Console 冒烟 33/33，保留两链与非事务边界 |
+| 2026-12-21 | 3.93 | MOBA 表现投影 §11 统一正式会话、确认帧与虚拟宿主的 raw / 命令订阅作用域，Actor 生命周期只由 Battle 注册表消费；Instance2 无头定向 154/154、Console 33/33，更新图解并记录 Stage 内部换代边界 |
+| 2026-12-21 | 3.94 | MOBA 表现投影 §12 补齐 Pipeline 解码与 Stage 之间的换代/释放中止、重入安全增删阶段、正式宿主必需注册表校验；Instance2 无头定向 174/174、共享快照契约 22/22、Console FullGate 33/33，更新接入契约及流程图 |
+| 2026-12-21 | 3.95 | MOBA 表现投影 §13 完善模块依赖、工厂失败与部分绑定清理、重复挂载接入验收；修复更换状态后沿用旧订阅的缺口，统一空工厂结果诊断；Instance2 无头定向 193/193，其中 Gameplay 49/49，补接入验收表及流程图 |
+| 2026-12-21 | 3.96 | MOBA 表现投影 §14 补充完整流程的换局、路由替换、异步退出、故障锁定和 StateSync 恢复到 View/HUD 的组合验收；修复结算目标重绑，Instance2 无头回归 210/210，区分受控流程与真实同步链证据，补会话生命周期图及包内合同 |
+| 2026-12-21 | 3.97 | MOBA 表现投影 §15 组合实际 HUD Feature、标准玩法 HUD 模块及结算 Feature，补路由重绑、换局、异步退出和故障注入验收；修复 HUD 准备模块交接失败的释放与异常保留，Instance2 无头回归 219/219，明确 UI 文本/对象及摘要的证据边界 |
+| 2026-12-21 | 3.98 | MOBA 表现投影 §16 补共享 UI 根、旁支保留和独立 Canvas 释放验收，覆盖工厂抛错/空结果、部分 Bind、首次及 Tick 角色绑定失败；补充资源归属合同，新增 14 项，Instance2 无头回归 233/233，未改变运行时行为 |
+| 2026-12-21 | 3.99 | MOBA 表现投影 §17 连通 StateSync 实际世界提交与完整 HUD，修复空启动名单阻断技能模板及 EditMode 状态条清理；新增 4 项，Instance2 无头回归 348/348，Console Smoke 33/33，保留 FrameSync 实际输入帧独立回归 |
+| 2026-12-22 | 4.00 | MOBA 表现投影 §18 新增多玩家过滤与 HUD 重挂六项；定向 10/10，扩大 311/316（五项技能模板断言与当前配置不一致），Console Smoke 33/33。记录重挂等待下一次权威提交的限制及待确认的定向即时补发方案，未改运行时行为 |
+| 2026-12-22 | 4.01 | 按用户确认实施 MOBA 表现投影 §19：无预测 StateSync 会话持有成功提交的持久 HUD 截面，经可选端口定向初始化、衰减计时并校验消费者与端口所有者；FrameSync 保留世界采集。完整恢复 193/193、投影 36/36、两链回归合计 493/498（五项既有模板断言失败），Console Smoke 33/33；证据边界见 §19.3 |
+| 2026-12-22 | 4.02 | 新增 MOBA 性能分析与汇总规范，明确局内装配与运行窗口、采集数据边界、复跑和热点复验流程；不设性能阻断门槛。 |
+| 2026-12-22 | 4.02 | MOBA 战斗世界到画面审阅：更新 §8 实现图、阶段装配、字段和载荷归属、重挂边界及对照清单；仅核校文档，不改运行时或新增运行验收 |
+| 2026-12-22 | 4.03 | MOBA 性能规范 §4.1 补充构建、配置工厂与运行时的父子计量和四轮本地复验，区分耗时与分配热点。 |
+| 2026-12-22 | 4.04 | MOBA 性能规范 §4.2 补充 Trigger 解析与索引、配置表反序列化与发布、逐系统正式窗口排名及覆盖边界。 |
+| 2026-12-23 | 4.05 | MOBA 性能规范 §4.3 补充配置行与运行子阶段、多负载基线差异、同构建复跑及噪声边界。 |
+| 2026-12-23 | 4.06 | MOBA 性能规范 §4.4 补充角色与重评调用序列核对、跨轮离散度、路径复用和修饰器转换分段。 |
+| 2026-12-23 | 4.07 | MOBA 性能规范 §4.5 补充隔离 Release、移动与压力场景、双队人数选择及稳定差异排名。 |
 
 ---
 

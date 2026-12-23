@@ -33,6 +33,7 @@ public sealed class RuntimeSnapshotTests
         Assert.Equal(2, runtime.CurrentFrame);
         Assert.Equal(Fixtures.Time(2).RawValue, runtime.CurrentTime.RawValue);
         Assert.Equal(new[] { "root/count" }, runtime.GetActivePath());
+        Assert.Equal("root/count", runtime.GetActivePathText("root/idle"));
     }
 
     [Fact]

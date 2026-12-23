@@ -1,8 +1,11 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Hierarchy;
 using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Battle.View;
+using AbilityKit.Game.Flow.Battle.ViewEvents;
+using AbilityKit.World.ECS;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -81,6 +84,41 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 overlay.UnregisterProvider(confirmedStats);
                 confirmed.Release();
+            }
+        }
+
+        [Test]
+        public void EventSinks_RemoveOnlyTheirOwnProjectileStatsFromSharedOverlay()
+        {
+            var root = BattleViewHierarchyRoot.Acquire();
+            var overlay = root.GetOrAddStatsOverlay();
+            var hierarchy = new BattleViewHierarchyManager(root);
+            var world = new EntityWorld();
+            var vfxRoot = world.Create("event-sink-vfx");
+            BattleViewEventSink first = null;
+            BattleViewEventSink second = null;
+            try
+            {
+                first = new BattleViewEventSink(null, null, null, null, in vfxRoot, null, null, null, hierarchy);
+                second = new BattleViewEventSink(null, null, null, null, in vfxRoot, null, null, null, hierarchy);
+                overlay.RefreshNow();
+                Assert.AreEqual(2, Regex.Matches(root.gameObject.name, "P:").Count);
+
+                first.Clear();
+                first.Clear();
+                overlay.RefreshNow();
+                Assert.AreEqual(1, Regex.Matches(root.gameObject.name, "P:").Count);
+
+                second.Clear();
+                overlay.RefreshNow();
+                StringAssert.DoesNotContain("P:", root.gameObject.name);
+            }
+            finally
+            {
+                first?.Clear();
+                second?.Clear();
+                world.DestroyRecursive(vfxRoot.Id);
+                root.Release();
             }
         }
 

@@ -966,6 +966,15 @@ public sealed partial class BattleLogicHostGrain : Grain, IBattleLogicHostGrain
             if (UsesScopedStateSyncInputs) inputs = _inputBatchAdmission.FilterScheduled(inputs);
             if (inputs.Count == 0) return 0;
             var submitted = _runtimeSession.SubmitInputs(frame, inputs);
+            if (UsesScopedStateSyncInputs && _logger.IsEnabled(LogLevel.Debug))
+            {
+                for (var ordinal = 0; ordinal < inputs.Count; ordinal++)
+                {
+                    var item = inputs[ordinal];
+                    _logger.LogDebug("StateSync dispatch Battle={Battle} Player={Player} Generation={Generation} Sequence={Sequence} Tick={Tick} Ordinal={Ordinal} SubmittedCount={SubmittedCount} InputCount={InputCount}",
+                        _battleId, item.PlayerId, item.InputGeneration, item.CommandSequence, frame, ordinal, submitted, inputs.Count);
+                }
+            }
             if (submitted < inputs.Count)
             {
                 return submitted;

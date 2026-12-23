@@ -24,8 +24,7 @@ namespace AbilityKit.Demo.Moba.Services
 
             if (_eventBus != null)
             {
-                var eid = AbilityKit.Demo.Moba.Services.TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted);
-                _sub = _eventBus.Subscribe(new EventKey<MobaHealthChangeResult>(eid), HandleHealthCommitted);
+                _sub = _eventBus.Subscribe(DamagePipelineEvents.Bound.HealthCommitted.Key, HandleHealthCommitted);
             }
         }
 

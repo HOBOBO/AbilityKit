@@ -1,6 +1,6 @@
 [
   {
-    "Id": 1,
+    "Id": 300201,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Idle_Minigun",
     "AnimatorState": "Base Layer.Idle_Minigun",
@@ -9,7 +9,7 @@
     "Layer": 0
   },
   {
-    "Id": 2,
+    "Id": 300202,
     "ModelId": 3002,
     "ActionKey": "Base Layer.AA_Minigun",
     "AnimatorState": "Base Layer.AA_Minigun",
@@ -18,7 +18,7 @@
     "Layer": 0
   },
   {
-    "Id": 3,
+    "Id": 300203,
     "ModelId": 3002,
     "ActionKey": "Base Layer.AA_Rocket",
     "AnimatorState": "Base Layer.AA_Rocket",
@@ -27,7 +27,7 @@
     "Layer": 0
   },
   {
-    "Id": 4,
+    "Id": 300204,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Spell_Q_RocketToMini",
     "AnimatorState": "Base Layer.Spell_Q_RocketToMini",
@@ -36,7 +36,7 @@
     "Layer": 0
   },
   {
-    "Id": 5,
+    "Id": 300205,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Idle_Rocket",
     "AnimatorState": "Base Layer.Idle_Rocket",
@@ -45,7 +45,7 @@
     "Layer": 0
   },
   {
-    "Id": 6,
+    "Id": 300206,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Spell_Q_MiniToRocket",
     "AnimatorState": "Base Layer.Spell_Q_MiniToRocket",
@@ -54,7 +54,7 @@
     "Layer": 0
   },
   {
-    "Id": 7,
+    "Id": 300207,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Spell_W",
     "AnimatorState": "Base Layer.Spell_W",
@@ -63,7 +63,7 @@
     "Layer": 0
   },
   {
-    "Id": 8,
+    "Id": 300208,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Spell_E",
     "AnimatorState": "Base Layer.Spell_E",
@@ -72,7 +72,7 @@
     "Layer": 0
   },
   {
-    "Id": 9,
+    "Id": 300209,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Spell_R",
     "AnimatorState": "Base Layer.Spell_R",
@@ -81,7 +81,7 @@
     "Layer": 0
   },
   {
-    "Id": 10,
+    "Id": 300101,
     "ModelId": 3001,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -90,7 +90,7 @@
     "Layer": 0
   },
   {
-    "Id": 11,
+    "Id": 300210,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -99,7 +99,7 @@
     "Layer": 0
   },
   {
-    "Id": 12,
+    "Id": 300211,
     "ModelId": 3002,
     "ActionKey": "Base Layer.Walk_Rocket",
     "AnimatorState": "Base Layer.Walk_Rocket",
@@ -108,7 +108,7 @@
     "Layer": 0
   },
   {
-    "Id": 13,
+    "Id": 300301,
     "ModelId": 3003,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -117,7 +117,7 @@
     "Layer": 0
   },
   {
-    "Id": 14,
+    "Id": 300401,
     "ModelId": 3004,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -126,7 +126,7 @@
     "Layer": 0
   },
   {
-    "Id": 15,
+    "Id": 300501,
     "ModelId": 3005,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -135,7 +135,7 @@
     "Layer": 0
   },
   {
-    "Id": 16,
+    "Id": 300508,
     "ModelId": 3005,
     "ActionKey": "Base Layer.Gragas_Model_Idle",
     "AnimatorState": "Base Layer.Gragas_Model_Idle",
@@ -144,7 +144,7 @@
     "Layer": 0
   },
   {
-    "Id": 17,
+    "Id": 300601,
     "ModelId": 3006,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -153,7 +153,7 @@
     "Layer": 0
   },
   {
-    "Id": 18,
+    "Id": 300610,
     "ModelId": 3006,
     "ActionKey": "Base Layer.Karthus_Model_Idle",
     "AnimatorState": "Base Layer.Karthus_Model_Idle",
@@ -162,7 +162,7 @@
     "Layer": 0
   },
   {
-    "Id": 19,
+    "Id": 300701,
     "ModelId": 3007,
     "ActionKey": "Base Layer.Walk",
     "AnimatorState": "Base Layer.Walk",
@@ -171,7 +171,7 @@
     "Layer": 0
   },
   {
-    "Id": 20,
+    "Id": 300709,
     "ModelId": 3007,
     "ActionKey": "Base Layer.Lux_Model_Idle",
     "AnimatorState": "Base Layer.Lux_Model_Idle",

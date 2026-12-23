@@ -6,10 +6,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// dash Action 的强类型参数。
     /// </summary>
-    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Dash, FactoryMethod = "CreateArgs", AdditionalValidation = true,
+    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Dash,
         AuthoringDisplayName = "冲刺", AuthoringCategory = "Action/Motion", AuthoringDisplayAfter = DashSchema.HitTriggerPlanIdName,
         AuthoringDisplayFields = new[] { DashSchema.CollisionSelectionName, DashSchema.StopOnCollisionName,
             DashSchema.MotionGroupIdName, DashSchema.MoveToAimPositionName, DashSchema.PassThroughWallsName })]
+    [MobaPlanActionConstantRange(DashSchema.CollisionSelectionName, 0, 1,
+        "collision_selection must be 0 (default) or 1 (living enemies)",
+        Match = MobaPlanActionPresenceMatch.OrdinalKeys, Integral = true)]
     public readonly struct DashArgs
     {
         /// <summary>
@@ -59,7 +62,20 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly int CollisionSelection;
         public readonly bool StopOnCollision;
 
-        public DashArgs(float speed, float durationMs, int directionMode = 0, int priority = 10, bool applyToCaster = true, int hitTriggerPlanId = 0, int motionGroupId = 0, bool moveToAimPosition = false, MobaMotionContinuousSettings continuous = default, bool passThroughWalls = false, int collisionSelection = 0, bool stopOnCollision = false)
+        public DashArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "speed")] float speed,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "duration_ms", "duration", "durationms")] float durationMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "direction_mode", "directionmode", "dir_mode")] int directionMode = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 10, false, "priority")] int priority = 10,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 1, false, "apply_to_caster", "applytocaster")] bool applyToCaster = true,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, DashSchema.HitTriggerPlanIdName, "hitTriggerPlanId", "hit_trigger_id", "hitTriggerId")] int hitTriggerPlanId = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, DashSchema.MotionGroupIdName, "motiongroupid", "motion_group", "motiongroup", "group_id", "groupid")] int motionGroupId = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0, false, DashSchema.MoveToAimPositionName, "movetoaimposition", "to_aim_position", "toaimposition")] bool moveToAimPosition = false,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Custom, 0, false, "continuous", ReaderType = typeof(MobaMotionContinuousSchemaReader), ReaderMethod = nameof(MobaMotionContinuousSchemaReader.Read))]
+            MobaMotionContinuousSettings continuous = default,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0, false, DashSchema.PassThroughWallsName, "passthroughwalls", "pass_walls", "passwalls")] bool passThroughWalls = false,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, DashSchema.CollisionSelectionName)] int collisionSelection = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Bool, 0, false, DashSchema.StopOnCollisionName)] bool stopOnCollision = false)
         {
             Speed = speed;
             DurationMs = durationMs;

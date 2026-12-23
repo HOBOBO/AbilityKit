@@ -1,5 +1,6 @@
 using System;
 using AbilityKit.Ability.Share.Effect;
+using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba;
@@ -15,6 +16,17 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents.Triggering
         private readonly IBattleViewEventSink _sink;
         private readonly BattleEventSubscriptionGroup _subscriptions = new BattleEventSubscriptionGroup(8);
         private bool _disposed;
+
+        /// <summary>
+        /// 从当前世界借用事件总线；未提供总线时不创建订阅，释放令牌仍由调用方负责。
+        /// </summary>
+        internal static BattleTriggerEventViewBridge TrySubscribe(IWorld world, IBattleViewEventSink sink)
+        {
+            var services = world?.Services;
+            return services != null && services.TryResolve(out IEventBus bus) && bus != null
+                ? new BattleTriggerEventViewBridge(bus, sink)
+                : null;
+        }
 
         public BattleTriggerEventViewBridge(IEventBus bus, IBattleViewEventSink sink)
         {

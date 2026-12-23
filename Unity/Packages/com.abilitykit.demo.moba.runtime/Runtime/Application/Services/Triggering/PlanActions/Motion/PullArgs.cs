@@ -6,7 +6,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// pull Action 的强类型参数。
     /// </summary>
-    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Pull, FactoryMethod = "CreateArgs", AdditionalValidation = true,
+    [GenerateMobaPlanActionSchema(TriggeringConstants.Actions.Pull, AdditionalValidation = true,
         AuthoringDisplayName = "拉拽", AuthoringCategory = "Action/Motion", AuthoringDisplayAfter = PullSchema.DurationMsName,
         AuthoringDisplayFields = new[] { PullSchema.OriginSourceName, PullSchema.DirectionModeName, PullSchema.TargetDistanceName,
             PullSchema.DistanceScaleReferenceName, PullSchema.DistanceScaleNearName, PullSchema.DistanceScaleFarName,
@@ -52,7 +52,20 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public readonly MobaActionTargetRequest TargetRequest;
         public readonly MobaMotionOriginSource OriginSource;
 
-        public PullArgs(float speed, float durationMs, int directionMode = 0, float targetDistance = 0f, int priority = 12, int motionGroupId = 0, MobaMotionContinuousSettings continuous = default, MobaActionTargetRequest targetRequest = default, float distanceScaleReference = 0f, float distanceScaleNear = 1f, float distanceScaleFar = 1f, MobaMotionOriginSource originSource = MobaMotionOriginSource.CasterPosition)
+        public PullArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "speed")] float speed,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, PullSchema.DurationMsName, "duration", "durationms")] float durationMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, PullSchema.DirectionModeName, "directionmode", "dir_mode")] int directionMode = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, PullSchema.TargetDistanceName, "targetdistance")] float targetDistance = 0f,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 12, false, PullSchema.PriorityName)] int priority = 12,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, PullSchema.MotionGroupIdName, "motiongroupid", "motion_group", "motiongroup", "group_id", "groupid")] int motionGroupId = 0,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Custom, 0, false, "continuous", ReaderType = typeof(MobaMotionContinuousSchemaReader), ReaderMethod = nameof(MobaMotionContinuousSchemaReader.Read))]
+            MobaMotionContinuousSettings continuous = default,
+            [MobaPlanActionArg(MobaPlanActionArgKind.TargetRequest, 0, false, "target", UseTargetParseContext = false)] MobaActionTargetRequest targetRequest = default,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, PullSchema.DistanceScaleReferenceName)] float distanceScaleReference = 0f,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1, false, PullSchema.DistanceScaleNearName)] float distanceScaleNear = 1f,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1, false, PullSchema.DistanceScaleFarName)] float distanceScaleFar = 1f,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Enum, (int)MobaMotionOriginSource.CasterPosition, false, PullSchema.OriginSourceName, AuthoringNumericEnum = true)] MobaMotionOriginSource originSource = MobaMotionOriginSource.CasterPosition)
         {
             if (!System.Enum.IsDefined(typeof(MobaMotionOriginSource), originSource))
                 throw new System.ArgumentOutOfRangeException(nameof(originSource));

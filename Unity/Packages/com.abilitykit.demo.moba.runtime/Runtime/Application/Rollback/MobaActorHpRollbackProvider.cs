@@ -1,10 +1,9 @@
 using System;
 using MemoryPack;
-using System.Collections.Generic;
+using System.Threading;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.FrameSync.Rollback;
 using AbilityKit.Attributes.Core;
-using AbilityKit.Core.Pooling;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Services;
 
@@ -26,14 +25,21 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public const int CurrentPayloadVersion = 3;
 
-        private static readonly ObjectPool<List<MobaActorHpRollbackEntry>> s_entryListPool = Pools.GetPool(
-            createFunc: () => new List<MobaActorHpRollbackEntry>(16),
-            onRelease: list => list.Clear(),
-            defaultCapacity: 8,
-            maxSize: 64,
-            collectionCheck: false);
-
         private readonly MobaActorRegistry _registry;
+        private Scratch _available;
+
+        /// <summary>
+        /// 同步调用独占条目数组；目标引用只保留到本次导入结束，导出的字节独立持有。
+        /// </summary>
+        private sealed class Scratch
+        {
+            internal MobaActorHpRollbackEntry[] Entries = Array.Empty<MobaActorHpRollbackEntry>();
+            internal AttributeGroup[] Targets = Array.Empty<AttributeGroup>();
+        }
+
+        private Scratch Rent() => Interlocked.Exchange(ref _available, null) ?? new Scratch();
+
+        private void Release(Scratch scratch) => Interlocked.CompareExchange(ref _available, scratch, null);
 
         /// <summary>
         /// 使用世界内 Actor 注册表解析属性恢复目标。
@@ -74,30 +80,25 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public byte[] ExportState(FrameIndex frame)
         {
-            var entries = s_entryListPool.Get();
+            var scratch = Rent();
             try
             {
-                foreach (var kv in _registry.Entries)
+                var ids = _registry.CopyActorIdsInOrder();
+                var count = 0;
+                foreach (var actorId in ids)
                 {
-                    var actorId = kv.Key;
-                    var e = kv.Value;
-                    if (e == null) continue;
-                    if (!e.hasAttributeGroup) continue;
-
-                    var group = e.attributeGroup.Group;
+                    if (!_registry.TryGetRegistered(actorId, out var entity) || !entity.hasAttributeGroup) continue;
+                    var group = entity.attributeGroup.Group;
                     if (group == null) continue;
-
-                    var hpInst = group.GetOrCreate(MobaAttributeIds.HP);
-                    entries.Add(new MobaActorHpRollbackEntry(actorId, hpInst.BaseValue));
+                    if (count == scratch.Entries.Length) Array.Resize(ref scratch.Entries, ids.Count);
+                    scratch.Entries[count++] = new MobaActorHpRollbackEntry(actorId, group.GetOrCreate(MobaAttributeIds.HP).BaseValue);
                 }
-
-                entries.Sort((a, b) => a.ActorId.CompareTo(b.ActorId));
-                var payloadEntries = entries.Count == 0 ? Array.Empty<MobaActorHpRollbackEntry>() : entries.ToArray();
-                return MemoryPackSerializer.Serialize(new MobaActorHpRollbackPayload(CurrentPayloadVersion, payloadEntries));
+                if (count != scratch.Entries.Length) Array.Resize(ref scratch.Entries, count);
+                return MemoryPackSerializer.Serialize(new MobaActorHpRollbackPayload(CurrentPayloadVersion, scratch.Entries));
             }
             finally
             {
-                s_entryListPool.Release(entries);
+                Release(scratch);
             }
         }
 
@@ -106,28 +107,47 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public void ValidateImport(FrameIndex frame, byte[] payload)
         {
-            Read(payload);
+            var scratch = Rent();
+            try { Read(payload, scratch); }
+            finally { Release(scratch); }
         }
 
-        private static MobaActorHpRollbackPayload Read(byte[] payload)
+        private static MobaActorHpRollbackEntry[] Read(byte[] payload, Scratch scratch)
         {
             if (payload == null || payload.Length == 0) throw new InvalidOperationException("Missing ActorHp payload.");
-            var p = MemoryPackSerializer.Deserialize<MobaActorHpRollbackPayload>(payload);
-            if (p.Version != CurrentPayloadVersion)
+            using var state = MemoryPackReaderOptionalStatePool.Rent(null);
+            var reader = new MemoryPackReader(payload, state);
+            try
             {
-                throw new NotSupportedException(
-                    $"Unsupported ActorHp rollback payload version: {p.Version}. Expected {CurrentPayloadVersion}.");
+                if (reader.TryReadObjectHeader(out var members) && members == 2 &&
+                    reader.ReadUnmanaged<int>() == CurrentPayloadVersion)
+                {
+                    reader.ReadUnmanagedArray(ref scratch.Entries);
+                }
+                else
+                {
+                    var decoded = MemoryPackSerializer.Deserialize<MobaActorHpRollbackPayload>(payload);
+                    if (decoded.Version != CurrentPayloadVersion)
+                        throw new NotSupportedException(
+                            $"Unsupported ActorHp rollback payload version: {decoded.Version}. Expected {CurrentPayloadVersion}.");
+                    scratch.Entries = decoded.Entries;
+                }
             }
+            finally { reader.Dispose(); }
 
-            if (p.Entries == null) throw new InvalidOperationException("Missing ActorHp entries.");
+            if (scratch.Entries == null)
+            {
+                scratch.Entries = Array.Empty<MobaActorHpRollbackEntry>();
+                throw new InvalidOperationException("Missing ActorHp entries.");
+            }
             var previous = 0;
-            foreach (var entry in p.Entries)
+            foreach (var entry in scratch.Entries)
             {
                 if (entry.ActorId <= previous || float.IsNaN(entry.BaseHp) || float.IsInfinity(entry.BaseHp))
                     throw new InvalidOperationException("Invalid ActorHp entry or ordering.");
                 previous = entry.ActorId;
             }
-            return p;
+            return scratch.Entries;
         }
 
         /// <summary>
@@ -135,20 +155,26 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public void ImportState(FrameIndex frame, byte[] payload)
         {
-            var p = Read(payload);
-            var targets = new AttributeGroup[p.Entries.Length];
-            for (var i = 0; i < targets.Length; i++)
+            var scratch = Rent();
+            var resolved = 0;
+            try
             {
-                if (!_registry.TryGet(p.Entries[i].ActorId, out var entity) || entity == null ||
-                    !entity.hasAttributeGroup || entity.attributeGroup.Group == null)
-                    throw new InvalidOperationException("ActorHp target attribute group is missing.");
-                targets[i] = entity.attributeGroup.Group;
+                var entries = Read(payload, scratch);
+                if (scratch.Targets.Length < entries.Length) scratch.Targets = new AttributeGroup[entries.Length];
+                foreach (var entry in entries)
+                {
+                    if (!_registry.TryGet(entry.ActorId, out var entity) || entity == null ||
+                        !entity.hasAttributeGroup || entity.attributeGroup.Group == null)
+                        throw new InvalidOperationException("ActorHp target attribute group is missing.");
+                    scratch.Targets[resolved++] = entity.attributeGroup.Group;
+                }
+                for (var index = 0; index < entries.Length; index++)
+                    scratch.Targets[index].SetBase(MobaAttributeIds.HP, entries[index].BaseHp);
             }
-
-            for (int i = 0; i < p.Entries.Length; i++)
+            finally
             {
-                var it = p.Entries[i];
-                targets[i].SetBase(MobaAttributeIds.HP, it.BaseHp);
+                Array.Clear(scratch.Targets, 0, resolved);
+                Release(scratch);
             }
         }
     }

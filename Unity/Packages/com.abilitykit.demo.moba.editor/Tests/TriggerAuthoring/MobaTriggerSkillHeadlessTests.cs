@@ -127,7 +127,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             SpawnScenarioActor(harness, "nested_enemy", 9_911_005, 23, 20, teamId: 2);
             var effects = harness.World.Services.Resolve<MobaEffectExecutionService>();
             var functions = harness.World.Services.Resolve<FunctionRegistry>();
-            var id = MobaPlanPredicateFunctions.HasQueryTargetFunctionId;
+            var id = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.HasQueryTarget));
             Assert.That(functions.TryGet<Predicate2<object, IWorldResolver>>(id, out var original,
                 out var deterministic), Is.True);
             var nested = false;
@@ -178,7 +178,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             var snapshot = transforms.ExportState(frame);
             var effects = harness.World.Services.Resolve<MobaEffectExecutionService>();
             var functions = harness.World.Services.Resolve<FunctionRegistry>();
-            var id = MobaPlanPredicateFunctions.HasQueryTargetFunctionId;
+            var id = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.HasQueryTarget));
             Assert.That(functions.TryGet<Predicate2<object, IWorldResolver>>(id, out var original,
                 out var deterministic), Is.True);
             var results = new List<bool>();

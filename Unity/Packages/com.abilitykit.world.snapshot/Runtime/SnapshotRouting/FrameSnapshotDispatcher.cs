@@ -68,7 +68,8 @@ namespace AbilityKit.Core.Snapshots.Routing
         /// 为已注册的路由追加类型化回调；相同回调可独立注册多次，按注册顺序执行。
         /// </summary>
         /// <remarks>
-        /// 回调异常记录到日志；派发直接遍历订阅列表，不应在回调中修改该列表。
+        /// 回调异常记录到日志；允许回调内释放已有订阅，未执行的已释放回调立即停止。
+        /// 释放不改变其余回调的顺序；回调内新增订阅的派发时机不在本契约内。
         /// </remarks>
         /// <exception cref="InvalidOperationException">路由未注册或载荷类型不匹配。</exception>
         /// <returns>仅撤销本次注册的令牌，可重复释放。</returns>
@@ -146,6 +147,8 @@ namespace AbilityKit.Core.Snapshots.Routing
         private sealed class Route<T> : IRoute
         {
             private readonly List<HandlerRegistration<T>> _handlers = new List<HandlerRegistration<T>>(4);
+            private int _dispatchDepth;
+            private bool _needsCompaction;
 
             public Route(TryDecode<T> decoder)
             {
@@ -162,7 +165,17 @@ namespace AbilityKit.Core.Snapshots.Routing
 
             public void Remove(HandlerRegistration<T> registration)
             {
-                _handlers.Remove(registration);
+                if (_dispatchDepth == 0)
+                {
+                    _handlers.Remove(registration);
+                    return;
+                }
+
+                /*
+                 * 派发及嵌套派发期间只标记撤销，避免移动索引跳过其它消费者。
+                 */
+                registration.IsRemoved = true;
+                _needsCompaction = true;
             }
 
             public void Dispatch(ISnapshotEnvelope envelope, in WorldStateSnapshot snap)
@@ -172,16 +185,30 @@ namespace AbilityKit.Core.Snapshots.Routing
                 if (Decoder == null) return;
                 if (!Decoder(in snap, out var payload)) return;
 
-                for (int i = 0; i < _handlers.Count; i++)
+                _dispatchDepth++;
+                try
                 {
-                    var handler = _handlers[i].Handler;
-                    try
+                    for (int i = 0; i < _handlers.Count; i++)
                     {
-                        handler(envelope, payload);
+                        var registration = _handlers[i];
+                        if (registration.IsRemoved) continue;
+                        try
+                        {
+                            registration.Handler(envelope, payload);
+                        }
+                        catch (Exception ex)
+                        {
+                            AbilityKit.Core.Logging.Log.Exception(ex);
+                        }
                     }
-                    catch (Exception ex)
+                }
+                finally
+                {
+                    _dispatchDepth--;
+                    if (_dispatchDepth == 0 && _needsCompaction)
                     {
-                        AbilityKit.Core.Logging.Log.Exception(ex);
+                        _handlers.RemoveAll(static entry => entry.IsRemoved);
+                        _needsCompaction = false;
                     }
                 }
             }
@@ -194,6 +221,7 @@ namespace AbilityKit.Core.Snapshots.Routing
         {
             public readonly Route<T> Route;
             public readonly Action<ISnapshotEnvelope, T> Handler;
+            public bool IsRemoved;
 
             public HandlerRegistration(Route<T> route, Action<ISnapshotEnvelope, T> handler)
             {

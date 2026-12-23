@@ -7,18 +7,21 @@ using AbilityKit.Core.Snapshots.Routing;
 using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Snapshot;
 using AbilityKit.Network.Runtime.Conditioning;
+using FrameSnapshotDispatcher = AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher;
 
 namespace AbilityKit.Game.Battle.Testing
 {
     /// <summary>
-    /// Connects socket-free virtual frames to the same snapshot route used by a live battle session.
-    /// The caller owns the context and session and can bind a real prediction driver to the context.
+    /// 将无套接字的虚拟输入帧接入正式 Battle 与 Shared 快照路由及 BattleSyncFeature。
+    /// 上下文和会话归调用方所有，可在上下文绑定真实预测驱动。
     /// </summary>
     public sealed class MobaVirtualBattleSyncRoute : IDisposable
     {
         private readonly BattleContext _context;
         private readonly BattleLogicSession _session;
         private readonly SnapshotRoutingInstance _routing;
+        private readonly FrameSnapshotDispatcher _snapshots;
+        private readonly BattleSnapshotSubscriptionScope _snapshotScope;
         private readonly BattleSyncFeature _syncFeature;
         private readonly GamePhaseContext _phase;
         private readonly long _bindingGeneration;
@@ -34,20 +37,23 @@ namespace AbilityKit.Game.Battle.Testing
                 throw new InvalidOperationException("BattleContext already has snapshot routing bound.");
 
             var catalog = new SnapshotRegistryCatalog()
+                .Add("battle", BattleSnapshotRegistry.RegisterAll)
                 .Add("shared", SharedSnapshotRegistry.RegisterAll);
-            _routing = SnapshotRoutingBuilder.Build(context, catalog);
-            _bindingGeneration = context.BindSnapshotRouting(
-                _routing.Snapshots!,
-                _routing.Pipeline,
-                _routing.CmdHandler);
-
             var features = new VirtualFeatureStore();
             features.Set(context);
             _phase = new GamePhaseContext(null, features, null);
             _syncFeature = new BattleSyncFeature();
+            _snapshots = new FrameSnapshotDispatcher();
+            _snapshotScope = new BattleSnapshotSubscriptionScope(_snapshots);
 
             try
             {
+                _routing = SnapshotRoutingBuilder.Build(context, _snapshotScope, catalog.Registries,
+                    null, () => _snapshotScope.IsCurrent);
+                _bindingGeneration = context.BindSnapshotRouting(
+                    _snapshots, _routing.Pipeline, _routing.CmdHandler);
+                var binding = new BattleSnapshotBinding(context, _snapshots);
+                _snapshotScope.Activate(in binding);
                 _syncFeature.OnAttach(in _phase);
                 _attached = true;
                 _session.FrameReceived += OnFrameReceived;
@@ -100,13 +106,15 @@ namespace AbilityKit.Game.Battle.Testing
                 _attached = false;
             }
 
-            _context.ClearSnapshotRouting(_bindingGeneration, _routing.Snapshots!);
-            _routing.Dispose();
+            _context.ClearSnapshotRouting(_bindingGeneration, _snapshots);
+            _snapshotScope.Dispose();
+            _routing?.Dispose();
+            _snapshots.Dispose();
         }
 
         private void OnFrameReceived(FramePacket packet)
         {
-            _routing.Snapshots!.Feed(packet);
+            _snapshots.Feed(packet);
         }
 
         private void ThrowIfDisposed()

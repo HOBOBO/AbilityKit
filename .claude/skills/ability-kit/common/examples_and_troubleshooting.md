@@ -4,7 +4,7 @@
 
 检查点：
 
-- Publish：`SkillPipelineRunner.Step` 在 Cast Complete 阶段调 `MobaSkillTriggering.Publish(MobaSkillTriggering.Events.CastComplete, ctx)`
+- Publish：`SkillPipelineRunner.Step` 在 Cast Complete 阶段调 `MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastComplete, ctx)`
 - Args：`MobaSkillTriggerArgs` 常量（`caster.actorId` / `target.actorId` / `skill.id`）
 - 被动注册：`MobaPassiveSkillTriggerRegisterSystem.OnEntityChanged` → `MobaPassiveSkillLifecycleService.SyncActorPassives`
 - AllowExternal：在 Source/Plan DTO 层配置（不在 `TriggerDef`），详见 [triggering_engines.md](../triggering/two_engines.md)

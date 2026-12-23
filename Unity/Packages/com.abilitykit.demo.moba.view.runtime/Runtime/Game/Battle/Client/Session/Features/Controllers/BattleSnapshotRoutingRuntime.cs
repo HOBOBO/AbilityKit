@@ -47,6 +47,7 @@ namespace AbilityKit.Game.Flow
         private SnapshotPipeline _pipeline;
         private SnapshotCmdHandler _cmdHandler;
         private SnapshotRoutingInstance _routing;
+        private BattleSnapshotSubscriptionScope _snapshotScope;
         private IBattleSessionNetAdapterContext _netContext;
         private BattleSessionNetAdapter _netAdapter;
         private bool _frameReceivedSubscribed;
@@ -114,17 +115,15 @@ namespace AbilityKit.Game.Flow
             _enabledRegistryIds = CreateEnabledRegistrySet(context.Plan);
 
             var catalog = CreateCatalog();
+            ValidateRegistrySelection(catalog, _enabledRegistryIds);
             _snapshots = new FrameSnapshotDispatcher();
-            _routing = _enabledRegistryIds == null
-                ? SnapshotRoutingBuilder.Build(
-                    _context,
-                    _snapshots,
-                    catalog.Registries)
-                : SnapshotRoutingBuilder.Build(
-                    _context,
-                    _snapshots,
-                    catalog.Registries,
-                    _enabledRegistryIds);
+            var scope = _snapshotScope = new BattleSnapshotSubscriptionScope(_snapshots);
+            _routing = SnapshotRoutingBuilder.Build(
+                _context,
+                scope,
+                catalog.Registries,
+                _enabledRegistryIds,
+                () => scope.IsCurrent);
             _pipeline = _routing.Pipeline;
             _cmdHandler = _routing.CmdHandler;
 
@@ -158,6 +157,8 @@ namespace AbilityKit.Game.Flow
                 _snapshots,
                 _pipeline,
                 _cmdHandler) ?? 0;
+            var binding = new BattleSnapshotBinding(_context, _snapshots);
+            _snapshotScope.Activate(in binding);
         }
 
         void ISessionSnapshotRoutingPort<
@@ -233,6 +234,8 @@ namespace AbilityKit.Game.Flow
             BattleSnapshotRoutingBuildContext,
             FramePacket>.Release()
         {
+            _snapshotScope?.Dispose();
+            _snapshotScope = null;
             if (_routing != null)
             {
                 _routing.Dispose();
@@ -286,6 +289,28 @@ namespace AbilityKit.Game.Flow
                     registryIds,
                     StringComparer.Ordinal)
                 : null;
+        }
+
+        private static void ValidateRegistrySelection(
+            SnapshotRegistryCatalog catalog,
+            ISet<string> enabledIds)
+        {
+            if (enabledIds == null) return;
+            foreach (var id in enabledIds)
+            {
+                if (!catalog.TryGet(id, out _))
+                    throw new InvalidOperationException($"Unknown MOBA snapshot registry: '{id ?? "<null>"}'.");
+            }
+
+            /*
+             * 当前正式宿主始终装配实体生命周期命令与 Shared 表现消费者。
+             * 裁剪注册项不能静默移除这些必需通道；独立消费方仍可使用通用 Builder 自行组合。
+             */
+            foreach (var requiredId in new[] { "battle", "shared" })
+            {
+                if (!enabledIds.Contains(requiredId))
+                    throw new InvalidOperationException($"Required MOBA snapshot registry is disabled: '{requiredId}'.");
+            }
         }
     }
 }

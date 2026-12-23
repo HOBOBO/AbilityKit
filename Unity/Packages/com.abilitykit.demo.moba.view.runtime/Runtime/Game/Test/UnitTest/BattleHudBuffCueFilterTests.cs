@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Battle.Hud;
+using AbilityKit.Game.Platform.Unity.Presentation;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UI;
@@ -20,7 +21,9 @@ namespace AbilityKit.Game.Test.UnitTest
             int maxStackCount = 1,
             float elapsedSeconds = 1f,
             float remainingSeconds = 5f,
-            PresentationCueSnapshotKind snapshotKind = default)
+            PresentationCueSnapshotKind snapshotKind = default,
+            IReadOnlyList<int> numericParamKeys = null,
+            IReadOnlyList<float> numericParamValues = null)
         {
             return new PresentationCueData(
                 stage: stage,
@@ -61,7 +64,9 @@ namespace AbilityKit.Game.Test.UnitTest
                 maxStackCount: maxStackCount,
                 elapsedSeconds: elapsedSeconds,
                 remainingSeconds: remainingSeconds,
-                snapshotKind: snapshotKind);
+                snapshotKind: snapshotKind,
+                numericParamKeys: numericParamKeys,
+                numericParamValues: numericParamValues);
         }
 
         [TestCase(30020020, SkillAvailabilityState.Available)]
@@ -302,6 +307,23 @@ namespace AbilityKit.Game.Test.UnitTest
             var cue = Cue("Tag", "tag:1:1002", 1, PresentationCueStage.Started);
             Assert.IsTrue(BattleHudBuffCueFilter.IsTagCue(in cue));
             Assert.IsTrue(BattleHudBuffCueFilter.IsHudStatusCue(in cue));
+            Assert.IsFalse(BattleTagPresentationResolver.TryResolveVfx(in cue, out var vfxId, out var durationMs));
+            Assert.AreEqual(0, vfxId);
+            Assert.AreEqual(0, durationMs);
+        }
+
+        [TestCase(1001, 1001, false)]
+        [TestCase(0, 1002, true)]
+        public void TagPresentation_NumericDefinitionWinsOverLegacyKeyUnlessInvalid(
+            int numericDefinition, int expectedDefinition, bool hasHeadText)
+        {
+            var cue = Cue("Tag", "tag:1:1002", 1, PresentationCueStage.Started,
+                numericParamKeys: new[] { 1 }, numericParamValues: new[] { (float)numericDefinition });
+
+            Assert.IsTrue(BattleTagPresentationResolver.TryResolve(in cue, out var presentation));
+            Assert.AreEqual(expectedDefinition, presentation.DefinitionId);
+            Assert.IsTrue(BattleHudBuffCueFilter.IsTagCue(in cue));
+            Assert.AreEqual(hasHeadText, BattleHudStatusCueFilter.TryResolveHeadText(in cue, out _, out _, out _));
         }
 
         [Test]

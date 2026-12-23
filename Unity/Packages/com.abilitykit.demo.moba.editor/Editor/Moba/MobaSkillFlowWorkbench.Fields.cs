@@ -9,7 +9,6 @@ using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Triggering.Runtime.Config.Plans;
-using Newtonsoft.Json.Linq;
 using Sirenix.Utilities.Editor;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
@@ -321,7 +320,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             GUILayout.Label(title, EditorStyles.miniBoldLabel);
             if (field.arraySize == 0) GUILayout.Label("未绑定 Trigger", EditorStyles.miniLabel);
             var sources = StageTriggerSources();
-            var catalogUnavailable = _content.Issues.Any(issue => issue.NavigateTo?.FilePath == PublishedPath(Triggers));
+            var catalogUnavailable = !_content.TriggerPlansAvailable;
             for (var index = 0; index < field.arraySize; index++)
             {
                 var id = field.GetArrayElementAtIndex(index).intValue;
@@ -350,8 +349,6 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 .GroupBy(entry => entry.Id).Where(group => group.Count() == 1)
                 .ToDictionary(group => group.Key, group => (group.First().Name, group.First().Path));
 
-        internal static int PublishedTriggerId(JObject row) => row.Value<int?>("TriggerId") ?? row.Value<int?>("id") ?? 0;
-
         internal static (string Title, string Source, string Rule, string Warning) DescribeTrigger(MobaExplainPublishedContent content,
             IReadOnlyDictionary<int, (string Name, string Path)> sources, int id, bool catalogUnavailable)
         {
@@ -360,7 +357,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             var name = source.Name ?? row?.Value<string>("Name") ?? row?.Value<string>("name");
             var title = string.IsNullOrWhiteSpace(name) ? $"Trigger #{id}" : $"{name} · #{id}";
             var warning = id <= 0 ? "Trigger ID 必须大于 0。"
-                : row != null ? null
+                : content.TryGetTriggerPlan(id, out _) ? null
                 : catalogUnavailable ? "发布目录不可读，暂时无法核对该引用。"
                 : "已发布目录找不到此 Trigger；请检查 ID 或发布对应编辑源。";
             return (title, source.Path, content.RulePath(id), warning);
@@ -426,21 +423,20 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             menu.ShowAsContext();
         }
 
-        internal static bool IsFlowTriggerChoice(JObject row)
-        {
-            var raw = (row["Scope"] ?? row["scope"])?.ToString();
-            return raw == null || Enum.TryParse(raw, ignoreCase: true, out TriggerPlanScope scope) && scope == TriggerPlanScope.Global;
-        }
+        internal static IEnumerable<int> PublishedFlowTriggerIds(MobaExplainPublishedContent content) =>
+            content.TriggerPlans.Where(record => record.TriggerId > 0 && record.Scope == TriggerPlanScope.Global)
+                .Select(record => record.TriggerId).OrderBy(id => id);
 
         private void ShowPublishedTriggerPicker(Rect anchor, Action<int> select)
         {
             var sources = StageTriggerSources();
-            var entries = _content.Rows(Triggers).Where(IsFlowTriggerChoice)
-                .Select(row => (Id: PublishedTriggerId(row), Row: row)).Where(entry => entry.Id > 0).OrderBy(entry => entry.Id)
-                .Select(entry => new MobaBattleScenarioConfigEntry(entry.Id,
-                    sources.TryGetValue(entry.Id, out var source) && !string.IsNullOrWhiteSpace(source.Name)
-                        ? source.Name : entry.Row.Value<string>("Name") ?? entry.Row.Value<string>("name"),
-                    MobaBattleScenarioConfigKind.Effect, "已发布 Trigger")).ToArray();
+            var entries = PublishedFlowTriggerIds(_content).Select(id =>
+            {
+                var row = _content.Find(Triggers, id);
+                var name = sources.TryGetValue(id, out var source) && !string.IsNullOrWhiteSpace(source.Name)
+                    ? source.Name : row?.Value<string>("Name") ?? row?.Value<string>("name");
+                return new MobaBattleScenarioConfigEntry(id, name, MobaBattleScenarioConfigKind.Effect, "已发布 Trigger");
+            }).ToArray();
             new MobaBattleScenarioConfigDropdown(new AdvancedDropdownState(), "选择已发布的 Global Trigger", entries,
                 entry => Run(() => select(entry.Id))).Show(anchor);
         }

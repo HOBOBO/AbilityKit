@@ -11,6 +11,81 @@ namespace AbilityKit.Triggering.Tests;
 
 public sealed class TriggerPlanLoadingBaselineTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reused_document_isolates_mutable_plan_data_and_cues_across_worlds(bool firstMerge)
+    {
+        const string path = "plans/candidate.json";
+        const string json = """
+            { "FormatVersion": 1,
+              "Nodes": { "leaf": { "Kind": "Action", "Action": { "ActionId": 13,
+                "Args": { "Amount": { "Kind": "TemplateParam", "Key": "value" } } } } },
+              "Triggers": [{ "TriggerId": 101,
+                "Template": { "Bindings": { "value": { "Kind": "Const", "ConstValue": 39 } } },
+                "Predicate": { "Kind": "expr", "Nodes": [{ "Kind": "Const", "ConstValue": true }] },
+                "Actions": [{ "ActionId": 7, "Args": { "Size": { "Kind": "Const", "ConstValue": 17 } } }],
+                "ExecutionRoot": { "Kind": "Sequence", "Children": [
+                  { "NodeRef": "leaf" }, { "NodeRef": "LEAF" } ] } }] }
+            """;
+        var loader = new DirectoryInput((path, json));
+        TriggerPlanJsonDatabase.RuntimeDocument? document = null;
+
+        TriggerPlanJsonDatabase.Record LoadWorld()
+        {
+            var factory = new WorldCue();
+            var database = new TriggerPlanJsonDatabase { CueFactory = factory };
+            TriggerPlanJsonDatabase.RuntimeDocument validated;
+            if (firstMerge)
+                database.LoadFirstMergedDocument(loader, path, document!, out validated);
+            else
+                database.LoadFromJson(json, path, document!, out validated);
+
+            Assert.NotNull(validated);
+            Assert.Equal(document != null, database.LastDocumentLoadTiming!.Value.TemplateHit);
+            document ??= validated;
+            Assert.Same(document, validated);
+            var record = Assert.Single(database.Records);
+            Assert.Same(factory, record.Plan.Cue);
+            return record;
+        }
+
+        static SequenceTriggerPlanExecutable CheckWorld(TriggerPlanJsonDatabase.Record record)
+        {
+            Assert.True(Assert.Single(record.Plan.PredicateExpr.Nodes).ConstValue);
+            var flat = Assert.Single(record.Plan.Actions);
+            Assert.Equal(7, flat.Id.Value);
+            Assert.Equal(17d, flat.Args["size"].Ref.ConstValue);
+            var root = Assert.IsType<SequenceTriggerPlanExecutable>(record.ExecutionRoot);
+            Assert.Equal(2, root.Children.Count);
+            Assert.NotSame(root.Children[0], root.Children[1]);
+            foreach (var child in root.Children)
+            {
+                var leaf = Assert.IsType<ActionCallTriggerPlanExecutable>(child);
+                Assert.Equal(13, leaf.Action.Id.Value);
+                Assert.Equal(39d, leaf.Action.Args["amount"].Ref.ConstValue);
+            }
+            return root;
+        }
+
+        var cold = LoadWorld();
+        var first = LoadWorld();
+        var second = LoadWorld();
+        var firstRoot = CheckWorld(first);
+        var secondRoot = CheckWorld(second);
+        Assert.NotSame(firstRoot, secondRoot);
+        Assert.NotSame(firstRoot.Children, secondRoot.Children);
+        first.Plan.PredicateExpr.Nodes[0] = BoolExprNode.Const(false);
+        first.Plan.Actions[0].Args.Clear();
+        first.Plan.Actions[0] = default;
+        Assert.IsType<ActionCallTriggerPlanExecutable>(firstRoot.Children[0]).Action.Args.Clear();
+        Assert.Equal(39d, Assert.IsType<ActionCallTriggerPlanExecutable>(firstRoot.Children[1]).Action.Args["amount"].Ref.ConstValue);
+
+        CheckWorld(cold);
+        CheckWorld(second);
+        CheckWorld(LoadWorld());
+    }
+
     [Fact]
     public void Flat_fallback_preserves_resolved_values_without_aliasing_mutable_arguments()
     {
@@ -443,6 +518,17 @@ public sealed class TriggerPlanLoadingBaselineTests
         Assert.False(database.TryGetRecordByTriggerId(201, out _));
         Assert.True(database.TryGetString(1, out var text));
         Assert.Equal("existing", text);
+    }
+
+    private sealed class WorldCue : TriggerPlanJsonDatabase.ICueFactory, ITriggerCue
+    {
+        public ITriggerCue Create(in TriggerCueDescriptor descriptor) => this;
+        public void OnConditionPassed(in TriggerCueContext context) { }
+        public void OnConditionFailed(in TriggerCueContext context) { }
+        public void OnBeforeAction(in TriggerCueContext context, int actionIndex) { }
+        public void OnExecuted(in TriggerCueContext context) { }
+        public void OnInterrupted(in TriggerCueContext context) { }
+        public void OnSkipped(in TriggerCueContext context) { }
     }
 
     private sealed class FailingCueFactory : TriggerPlanJsonDatabase.ICueFactory

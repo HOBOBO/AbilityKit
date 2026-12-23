@@ -18,7 +18,7 @@ namespace AbilityKit.Demo.Moba.Systems
             AddGenerated(builder, profile);
         }
 
-        static partial void AddGenerated(WorldContainerBuilder builder, WorldServiceProfile profile);
+        private static partial void AddGenerated(WorldContainerBuilder builder, WorldServiceProfile profile);
     }
 
     /// <summary>

@@ -19,8 +19,9 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// 播放表现动作的运行时参数；请求键不从触发器配置读取。
     /// </summary>
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.PresentationPlay, "template_id", NonZeroField = "stop", NonZeroKind = MobaExecutionKind.PresentationStop)]
     [GenerateMobaPlanActionSchema(Systems.TriggeringConstants.Actions.PlayPresentation,
-        AuthoringDisplayName = "播放表现", AuthoringCategory = "Action/Presentation", FactoryMethod = "CreateArgs")]
+        AuthoringDisplayName = "播放表现", AuthoringCategory = "Action/Presentation")]
     public struct PlayPresentationArgs
     {
         public int TemplateId;
@@ -34,18 +35,38 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public float Scale;
         public float Radius;
 
-        public PlayPresentationArgs(int templateId)
+        /// <summary>
+        /// 使用默认表现参数创建指定模板的请求。
+        /// </summary>
+        public PlayPresentationArgs(int templateId) : this(templateId, 0, 0, false, 0, 0, 0, 1, 0)
+        {
+        }
+
+        /// <summary>
+        /// 使用已解析的表现参数创建请求，请求键由调用方按需设置。
+        /// </summary>
+        public PlayPresentationArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, true, "template_id", "templateid", "id",
+                RequirePresenceOnly = true, DisplayName = "templateId")] int templateId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "target_mode", "targetmode", "target")] int targetMode,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "duration_ms", "durationms")] int durationMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BoolNonZero, 0, false, "stop")] bool stop,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "x")] float positionX,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "y")] float positionY,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "z")] float positionZ,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 1, false, "scale")] float scale,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "radius")] float radius)
         {
             TemplateId = templateId;
-            TargetMode = 0;
+            TargetMode = targetMode;
             RequestKey = null;
-            DurationMs = 0;
-            Stop = false;
-            X = 0;
-            Y = 0;
-            Z = 0;
-            Scale = 1;
-            Radius = 0;
+            DurationMs = durationMs;
+            Stop = stop;
+            X = positionX;
+            Y = positionY;
+            Z = positionZ;
+            Scale = scale;
+            Radius = radius;
         }
     }
 }

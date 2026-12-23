@@ -25,6 +25,7 @@ namespace AbilityKit.Demo.Moba.Console.Bootstrap
             {
                 normalizedId = normalizedId.Substring(0, normalizedId.Length - 5);
             }
+            using var read = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.read");
             return _inner.TryLoadText(normalizedId, out text);
         }
 

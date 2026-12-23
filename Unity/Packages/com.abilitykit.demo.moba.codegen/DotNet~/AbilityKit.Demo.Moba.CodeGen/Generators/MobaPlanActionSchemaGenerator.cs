@@ -11,12 +11,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
     [Generator]
     public sealed class MobaPlanActionSchemaGenerator : ISourceGenerator
     {
-        private const string SchemaAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.GenerateMobaPlanActionSchemaAttribute";
+        private const string SchemaAttributeName = MobaPlanActionContract.SchemaAttributeName;
         private const string ArgAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionArgAttribute";
         private const string OptionAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionOptionAttribute";
         private const string ExternalOptionsAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionExternalOptionsAttribute";
-        private const string VariantAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionSchemaVariantAttribute";
+        private const string VariantAttributeName = MobaPlanActionContract.VariantAttributeName;
         private const string PresenceRuleAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionPresenceRuleAttribute";
+        private const string ConstantRangeAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionConstantRangeAttribute";
+        private const string NonEmptyStringAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionNonEmptyStringAttribute";
+        private const string TraceCandidateAttributeName = "AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaPlanActionTraceCandidateAttribute";
 
         public void Initialize(GeneratorInitializationContext context)
         {
@@ -32,9 +35,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
             var optionSets = ReadOptionSets(context, receiver.Enums);
             var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-            var authoring = new List<SchemaModel>();
-            var schemas = new List<SchemaModel>();
-            var authoringNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var primaries = new List<SchemaModel>();
             foreach (var argsType in receiver.Types)
             {
                 if (!seen.Add(argsType)) continue;
@@ -52,34 +53,60 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     continue;
                 }
 
-                var catalogEntries = new[] { model }.Concat(model.Variants).Where(item => item.AuthoringDisplayName != null).ToArray();
-                var duplicate = catalogEntries.FirstOrDefault(item => authoringNames.Contains(item.ActionName));
-                if (duplicate != null)
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidPlanActionSchemaRule,
-                        argsType.Locations.FirstOrDefault(), argsType.ToDisplayString(),
-                        $"duplicate authoring action '{duplicate.ActionName}'"));
-                    continue;
-                }
-                context.AddSource(model.HintName, GenerateSource(model));
-                schemas.AddRange(new[] { model }.Concat(model.Variants));
-                foreach (var entry in catalogEntries)
-                {
-                    authoringNames.Add(entry.ActionName);
-                    authoring.Add(entry);
-                }
+                primaries.Add(model);
             }
 
-            if (schemaAttributeType.Locations.Any(location => location.IsInSource) &&
-                schemaAttributeType.GetMembers("AuthoringDisplayName").Length > 0)
+            var entries = primaries.SelectMany(primary => new[] { primary }.Concat(primary.Variants))
+                .OrderBy(entry => entry.ActionName, StringComparer.Ordinal)
+                .ThenBy(entry => entry.ArgsTypeName, StringComparer.Ordinal).ToArray();
+            var rejected = FindConflictingSchemas(context, entries);
+            foreach (var primary in primaries.OrderBy(model => model.ArgsTypeName, StringComparer.Ordinal))
             {
+                if (!rejected.Contains(primary.ArgsType))
+                    context.AddSource(primary.HintName, GenerateSource(primary));
+            }
+
+            if (!schemaAttributeType.Locations.Any(location => location.IsInSource)) return;
+            var schemas = entries.Where(entry => !rejected.Contains(entry.ArgsType)).ToArray();
+            if (schemaAttributeType.GetMembers("AuthoringDisplayName").Length > 0)
+            {
+                var authoring = schemas.Where(entry => entry.AuthoringDisplayName != null).ToArray();
                 context.AddSource("MobaGeneratedPlanActionAuthoringCatalog.g.cs", GenerateAuthoringSource(authoring, optionSets));
-                context.AddSource("MobaGeneratedPlanActionPresenceCatalog.g.cs", GeneratePresenceSource(authoring));
+                context.AddSource("MobaGeneratedPlanActionValidationCatalog.g.cs", GenerateValidationSource(authoring));
                 context.AddSource("MobaGeneratedPlanActionParameterCatalog.g.cs", GenerateParameterSource(schemas));
             }
-            if (schemaAttributeType.Locations.Any(location => location.IsInSource) &&
-                argAttributeType.GetMembers("PayloadFieldReadKind").Length > 0)
+            if (argAttributeType.GetMembers("PayloadFieldReadKind").Length > 0)
                 context.AddSource("MobaGeneratedPlanActionPayloadReferenceCatalog.g.cs", GeneratePayloadReferenceSource(schemas));
+            if (context.Compilation.GetTypeByMetadataName(TraceCandidateAttributeName) != null)
+                context.AddSource("MobaGeneratedPlanActionTraceCandidateCatalog.g.cs", GenerateTraceCandidateSource(schemas));
+        }
+
+        /// <summary>
+        /// 运行时按精确动作名索引，作者化额外忽略大小写。与作者化动作精确同名的声明
+        /// 一并归入其冲突组，避免重复诊断。主动作和变体共享解析器，必须按 Args 整组排除。
+        /// </summary>
+        private static HashSet<INamedTypeSymbol> FindConflictingSchemas(GeneratorExecutionContext context, SchemaModel[] entries)
+        {
+            var rejected = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            var authoredNames = new HashSet<string>(entries.Where(entry => entry.AuthoringDisplayName != null)
+                .Select(entry => entry.ActionName), StringComparer.Ordinal);
+            var authoringGroups = entries.Where(entry => authoredNames.Contains(entry.ActionName))
+                .GroupBy(entry => entry.ActionName, StringComparer.OrdinalIgnoreCase);
+            var runtimeGroups = entries.Where(entry => !authoredNames.Contains(entry.ActionName))
+                .GroupBy(entry => entry.ActionName, StringComparer.Ordinal);
+            foreach (var group in authoringGroups.Concat(runtimeGroups))
+            {
+                if (!group.Skip(1).Any()) continue;
+                var first = group.First();
+                var reason = group.Count(entry => entry.AuthoringDisplayName != null) > 1
+                    ? $"duplicate authoring action '{first.ActionName}'"
+                    : $"duplicate action '{first.ActionName}'";
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidPlanActionSchemaRule,
+                    first.Declaration, group.Skip(1).Select(entry => entry.Declaration), null,
+                    first.ArgsType.ToDisplayString(), reason));
+                foreach (var entry in group) rejected.Add(entry.ArgsType);
+            }
+            return rejected;
         }
 
         private static bool TryBuildModel(
@@ -108,9 +135,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return false;
             }
 
-            var schemaName = argsType.Name.EndsWith("Args", StringComparison.Ordinal)
-                ? argsType.Name.Substring(0, argsType.Name.Length - 4) + "Schema"
-                : argsType.Name + "Schema";
+            var schemaName = MobaPlanActionContract.GetSchemaName(argsType.Name);
             var schemaType = argsType.ContainingNamespace.GetTypeMembers(schemaName).FirstOrDefault();
             if (schemaType == null || !schemaType.DeclaringSyntaxReferences
                     .Select(reference => reference.GetSyntax())
@@ -123,6 +148,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
             var factoryAttribute = schemaAttribute.NamedArguments.FirstOrDefault(item => item.Key == "FactoryMethod");
             var factoryName = factoryAttribute.Value.Value as string;
+            var usesConstructorOverload = false;
             IMethodSymbol construction;
             if (factoryAttribute.Key != null)
             {
@@ -140,14 +166,34 @@ namespace AbilityKit.Demo.Moba.CodeGen
             {
                 var constructors = argsType.InstanceConstructors
                     .Where(ctor => !ctor.IsImplicitlyDeclared && ctor.DeclaredAccessibility == Accessibility.Public)
-                    .OrderByDescending(ctor => ctor.Parameters.Length)
                     .ToArray();
-                if (constructors.Length != 1)
+                if (constructors.Length == 1)
                 {
-                    error = "args type must declare exactly one public constructor";
+                    construction = constructors[0];
+                }
+                else if (constructors.Length > 1)
+                {
+                    var schemaConstructors = constructors.Where(ctor => ctor.Parameters.Any(parameter => GetArgumentAttribute(parameter) != null)).ToArray();
+                    if (schemaConstructors.Length != 1)
+                    {
+                        error = "overloaded args type must declare exactly one public constructor with MobaPlanActionArgAttribute metadata";
+                        return false;
+                    }
+                    construction = schemaConstructors[0];
+                    usesConstructorOverload = true;
+                }
+                else if (constructors.Length == 0 && !argsType.IsRefLikeType &&
+                    argsType.InstanceConstructors.Length == 1 && argsType.InstanceConstructors[0].IsImplicitlyDeclared &&
+                    !argsType.GetMembers().Any(member => !member.IsStatic &&
+                        (member is IFieldSymbol || member is IPropertySymbol || member is IEventSymbol)))
+                {
+                    construction = argsType.InstanceConstructors[0];
+                }
+                else
+                {
+                    error = "args type must declare exactly one public constructor or have only an implicit constructor and no instance fields, properties or events";
                     return false;
                 }
-                construction = constructors[0];
             }
 
             var factoryUsesParseContext = schemaAttribute.NamedArguments.Any(item => item.Key == "FactoryUsesParseContext" && item.Value.Value is true);
@@ -176,8 +222,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     error = "construction parameters must be value or in parameters";
                     return false;
                 }
-                var attribute = parameter.GetAttributes().FirstOrDefault(item =>
-                    SymbolEqualityComparer.Default.Equals(item.AttributeClass, argAttributeType));
+                var attribute = GetArgumentAttribute(parameter);
                 if (attribute == null)
                 {
                     error = $"constructor parameter '{parameter.Name}' is missing MobaPlanActionArgAttribute";
@@ -187,6 +232,11 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 var values = attribute.ConstructorArguments;
                 if (values.Length == 4 && values[0].Value is int kind && kind == 13)
                 {
+                    if (usesConstructorOverload)
+                    {
+                        error = "overloaded constructor cannot omit a ConstructorDefault parameter";
+                        return false;
+                    }
                     if (factoryUsesParseContext || !parameter.IsOptional || !parameter.HasExplicitDefaultValue || parameter.RefKind != RefKind.None ||
                         !(values[1].Value is double defaultValue) || defaultValue != 0 || !(values[2].Value is false) ||
                         values[3].Kind != TypedConstantKind.Array || values[3].IsNull || values[3].Values.Length != 0 ||
@@ -209,19 +259,25 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 parameters.Add(arg);
             }
 
+            if (!TryBuildConstantConstraints(argsType, parameters, out var constantConstraints, out error)) return false;
             var additionalValidation = schemaAttribute.NamedArguments.Any(item => item.Key == "AdditionalValidation" && item.Value.Value is true);
-            if (!additionalValidation && parameters.Any(parameter => parameter.ConstantPolicy == 1 && parameter.ReaderMethod == null))
+            var requireEmptyArguments = schemaAttribute.NamedArguments.Any(item => item.Key == "RequireEmptyArguments" && item.Value.Value is true);
+            if (requireEmptyArguments && (parameters.Count != 0 || additionalValidation))
+            {
+                error = "RequireEmptyArguments requires no configuration parameters or additional validation";
+                return false;
+            }
+            if (!additionalValidation && parameters.Any(parameter => parameter.ConstantPolicy == 1 && parameter.ReaderMethod == null &&
+                !parameter.HasDeclaredConstantConstraint))
             {
                 error = "domain validated constant policy requires a reader or additional validation";
                 return false;
             }
-            if (additionalValidation && !schemaType.GetMembers("TryValidateAdditionalArgs").OfType<IMethodSymbol>().Any(method =>
-                    !method.IsAbstract && method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.Length == 2 &&
-                    method.Parameters[0].RefKind == RefKind.None && method.Parameters[0].Type.ToDisplayString() ==
-                        "System.ReadOnlySpan<System.Collections.Generic.KeyValuePair<string, AbilityKit.Triggering.Runtime.Plan.ActionArgValue>>" &&
-                    method.Parameters[1].RefKind == RefKind.Out && method.Parameters[1].Type.SpecialType == SpecialType.System_String))
+            const string argumentType = "System.Collections.Generic.KeyValuePair<string, AbilityKit.Triggering.Runtime.Plan.ActionArgValue>";
+            var perArgumentValidation = additionalValidation && HasValidationHook("TryValidateAdditionalArgument", RefKind.In, argumentType);
+            if (additionalValidation && perArgumentValidation == HasValidationHook("TryValidateAdditionalArgs", RefKind.None, $"System.ReadOnlySpan<{argumentType}>"))
             {
-                error = "additional validation requires TryValidateAdditionalArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>>, out string)";
+                error = "additional validation requires exactly one hook: TryValidateAdditionalArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>>, out string) or TryValidateAdditionalArgument(in KeyValuePair<string, ActionArgValue>, out string)";
                 return false;
             }
 
@@ -329,17 +385,140 @@ namespace AbilityKit.Demo.Moba.CodeGen
             }
 
             if (!TryBuildPresenceRules(argsType, parameters, out var presenceRules, out error)) return false;
+            if (!TryBuildTraceCandidates(argsType, parameters, out var traceCandidates, out error)) return false;
             var presenceAfterAdditionalValidation = schemaAttribute.NamedArguments.Any(item => item.Key == "PresenceAfterAdditionalValidation" && item.Value.Value is true);
-            if (presenceAfterAdditionalValidation && (!additionalValidation || presenceRules.Count == 0))
+            if (presenceAfterAdditionalValidation && ((!additionalValidation && constantConstraints.Count == 0) || presenceRules.Count == 0))
             {
                 error = "presence after additional validation requires additional validation and presence rules";
                 return false;
             }
-            model = new SchemaModel(argsType, schemaName, actionName!, parameters, authoringDisplayName, authoringCategory, authoringArgs, additionalValidation)
+            model = new SchemaModel(argsType, schemaAttribute, schemaName, actionName!, parameters, authoringDisplayName, authoringCategory, authoringArgs, additionalValidation)
             { MagnitudeAlternatives = alternatives, MagnitudeConflictError = conflictError, MagnitudeMissingError = missingError, FactoryMethod = factoryName,
-                FactoryUsesParseContext = factoryUsesParseContext, PresenceRules = presenceRules, PresenceAfterAdditionalValidation = presenceAfterAdditionalValidation };
+                FactoryUsesParseContext = factoryUsesParseContext, UsesConstructorOverload = usesConstructorOverload,
+                PresenceRules = presenceRules, PresenceAfterAdditionalValidation = presenceAfterAdditionalValidation,
+                TraceCandidates = traceCandidates, ConstantConstraints = constantConstraints, PerArgumentValidation = perArgumentValidation,
+                RequireEmptyArguments = requireEmptyArguments };
             return TryBuildVariants(model, schemaType, out error);
+
+            AttributeData? GetArgumentAttribute(IParameterSymbol parameter) => parameter.GetAttributes().FirstOrDefault(item =>
+                SymbolEqualityComparer.Default.Equals(item.AttributeClass, argAttributeType));
+
+            bool HasValidationHook(string name, RefKind refKind, string inputType) => schemaType.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+                !method.IsAbstract && method.Arity == 0 && method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.Length == 2 &&
+                method.Parameters[0].RefKind == refKind && method.Parameters[0].Type.ToDisplayString() == inputType &&
+                method.Parameters[1].RefKind == RefKind.Out && method.Parameters[1].Type.SpecialType == SpecialType.System_String);
         }
+
+        private static bool TryBuildConstantConstraints(INamedTypeSymbol argsType, IReadOnlyList<ArgModel> parameters,
+            out List<ConstantConstraintModel> rules, out string error)
+        {
+            rules = new List<ConstantConstraintModel>();
+            error = null!;
+            var fields = parameters.SelectMany(parameter => parameter.Kind == 15 ? parameter.CustomFields : new[] { parameter }).ToArray();
+            foreach (var attribute in argsType.GetAttributes())
+            {
+                var attributeName = attribute.AttributeClass?.ToDisplayString();
+                var isText = attributeName == NonEmptyStringAttributeName;
+                if (!isText && attributeName != ConstantRangeAttributeName) continue;
+                var ruleName = isText ? "non-empty string" : "constant range";
+                var values = attribute.ConstructorArguments;
+                var match = attribute.NamedArguments.FirstOrDefault(item => item.Key == "Match").Value.Value as int? ?? 1;
+                var integral = attribute.NamedArguments.Any(item => item.Key == "Integral" && item.Value.Value is true);
+                var allowNumericReferences = !isText && attribute.NamedArguments.Any(item => item.Key == "AllowNumericReferences" && item.Value.Value is true);
+                var min = isText ? 0d : values.ElementAtOrDefault(1).Value as double? ?? double.NaN;
+                var max = isText ? 0d : values.ElementAtOrDefault(2).Value as double? ?? double.NaN;
+                if (values.Length != (isText ? 2 : 4) || !(values[0].Value is string name) ||
+                    !(values[values.Length - 1].Value is string diagnostic) || string.IsNullOrWhiteSpace(diagnostic) || match < 0 || match > 2)
+                {
+                    error = $"{ruleName} requires a field, a supported key match policy and diagnostic";
+                    return false;
+                }
+                if (!isText && (double.IsNaN(min) || double.IsInfinity(min) || double.IsNaN(max) || double.IsInfinity(max) ||
+                    min > max || (integral && Math.Ceiling(min) > Math.Floor(max))))
+                {
+                    error = "constant range requires finite ordered bounds";
+                    return false;
+                }
+                var matches = fields.Where(field => field.Aliases[0] == name &&
+                    (isText ? field.Kind == 9 : field.Kind == 0 || field.Kind == 1 || field.Kind == 4)).ToArray();
+                if (matches.Length != 1 || matches[0].Required || matches[0].ConstantPolicy == 2 || matches[0].HasDeclaredConstantConstraint)
+                {
+                    error = $"{ruleName} must name a distinct optional {(isText ? "text" : "numeric")} field without automatic constant policy";
+                    return false;
+                }
+                if (allowNumericReferences && matches[0].ConstantPolicy != 0)
+                {
+                    error = "constant range allowing numeric references cannot be combined with a constant-only policy";
+                    return false;
+                }
+                matches[0].HasDeclaredConstantConstraint = true;
+                matches[0].DeclaredConstraintAllowsNumericReferences = allowNumericReferences;
+                rules.Add(new ConstantConstraintModel(matches[0], min, max, integral, match, diagnostic, isText, allowNumericReferences));
+            }
+            return true;
+        }
+
+        private static bool TryBuildTraceCandidates(INamedTypeSymbol argsType, IReadOnlyList<ArgModel> parameters,
+            out List<TraceCandidateModel> candidates, out string error)
+        {
+            candidates = new List<TraceCandidateModel>();
+            error = null!;
+            var fields = new HashSet<string>(StringComparer.Ordinal);
+            bool HasField(string? name, params int[] kinds) => !string.IsNullOrWhiteSpace(name) &&
+                parameters.Count(parameter => parameter.ReaderMethod == null && kinds.Contains(parameter.Kind) && parameter.Aliases[0] == name) == 1;
+
+            foreach (var attribute in argsType.GetAttributes().Where(item => item.AttributeClass?.ToDisplayString() == TraceCandidateAttributeName))
+            {
+                if (attribute.ConstructorArguments.Length != 2 || !IsExecutionKind(attribute.ConstructorArguments[0]))
+                {
+                    error = "trace candidate requires a defined nonzero execution kind";
+                    return false;
+                }
+                var kind = Convert.ToInt32(attribute.ConstructorArguments[0].Value, CultureInfo.InvariantCulture);
+                var idField = attribute.ConstructorArguments[1].Value as string;
+                if (!HasField(idField, 0, 14))
+                {
+                    error = "trace candidate ID must name a canonical Int or PositiveIntList field with a standard reader";
+                    return false;
+                }
+                if (!fields.Add(idField!))
+                {
+                    error = "duplicate trace candidate ID field";
+                    return false;
+                }
+                var related = attribute.NamedArguments.FirstOrDefault(item => item.Key == "RequiredIdField");
+                var requiredIdField = related.Value.Value as string;
+                if (related.Key != null && (!HasField(requiredIdField, 0) || requiredIdField == idField))
+                {
+                    error = "trace candidate required ID must name a distinct canonical Int field with a standard reader";
+                    return false;
+                }
+                var selector = attribute.NamedArguments.FirstOrDefault(item => item.Key == "NonZeroField");
+                var alternate = attribute.NamedArguments.FirstOrDefault(item => item.Key == "NonZeroKind");
+                var nonZeroField = selector.Value.Value as string;
+                var nonZeroKind = 0;
+                if (selector.Key != null || alternate.Key != null)
+                {
+                    if (!HasField(nonZeroField, 3) || alternate.Key == null || !IsExecutionKind(alternate.Value))
+                    {
+                        error = "trace candidate selector requires a canonical BoolNonZero field and a defined nonzero alternate kind";
+                        return false;
+                    }
+                    nonZeroKind = Convert.ToInt32(alternate.Value.Value, CultureInfo.InvariantCulture);
+                    if (nonZeroKind == kind)
+                    {
+                        error = "trace candidate alternate kind must differ from the primary kind";
+                        return false;
+                    }
+                }
+                candidates.Add(new TraceCandidateModel(kind, idField!, requiredIdField, nonZeroField, nonZeroKind));
+            }
+            return true;
+        }
+
+        private static bool IsExecutionKind(TypedConstant value) => value.Value != null && value.Type is INamedTypeSymbol type &&
+            type.TypeKind == TypeKind.Enum && Convert.ToInt32(value.Value, CultureInfo.InvariantCulture) != 0 &&
+            type.GetMembers().OfType<IFieldSymbol>().Any(field => field.HasConstantValue && Equals(field.ConstantValue, value.Value));
 
         /// <summary>
         /// 关系声明仅绑定已有具名字段，包含 Custom Reader 的明确投影，不解释复合参数的内部结构。
@@ -480,8 +659,19 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 }
 
                 var overrides = new Dictionary<string, bool>(StringComparer.Ordinal);
+                var shareTraceCandidates = false;
                 foreach (var pair in attribute.NamedArguments)
                 {
+                    if (pair.Key == "ShareTraceCandidates")
+                    {
+                        shareTraceCandidates = pair.Value.Value is true;
+                        if (shareTraceCandidates && model.TraceCandidates.Count == 0)
+                        {
+                            error = "variant trace sharing requires primary trace candidates";
+                            return false;
+                        }
+                        continue;
+                    }
                     var required = pair.Key == "AuthoringRequiredFields";
                     if ((!required && pair.Key != "AuthoringOptionalFields") || pair.Value.IsNull || pair.Value.Kind != TypedConstantKind.Array)
                     {
@@ -503,9 +693,12 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     }
                 }
 
-                variants.Add(new SchemaModel(model.ArgsType, variantType.Name, actionName, model.Args, displayName, model.AuthoringCategory,
+                variants.Add(new SchemaModel(model.ArgsType, attribute, variantType.Name, actionName, model.Args, displayName, model.AuthoringCategory,
                     model.AuthoringArgs, model.AdditionalValidation) { AuthoringRequiredOverrides = overrides, PresenceRules = model.PresenceRules,
-                        PresenceAfterAdditionalValidation = model.PresenceAfterAdditionalValidation });
+                        PresenceAfterAdditionalValidation = model.PresenceAfterAdditionalValidation,
+                        ConstantConstraints = model.ConstantConstraints, PerArgumentValidation = model.PerArgumentValidation,
+                        RequireEmptyArguments = model.RequireEmptyArguments,
+                        TraceCandidates = shareTraceCandidates ? model.TraceCandidates : Array.Empty<TraceCandidateModel>() });
             }
             model.Variants = variants.ToArray();
             return true;
@@ -598,7 +791,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("    {");
             source.AppendLine("        internal static global::System.Collections.Generic.IEnumerable<(string Name, string DisplayName, string Category, (string Name, MobaPlanActionArgKind Kind, bool Required, string SemanticId, bool ValidateConstant, string RequiredGroup, global::System.Type OptionEnum, bool ConstantOnly)[] Parameters)> Enumerate()");
             source.AppendLine("        {");
-            foreach (var model in models.OrderBy(model => model.ActionName, StringComparer.Ordinal))
+            foreach (var model in models)
             {
                 source.Append("            yield return (").Append(Quote(model.ActionName)).Append(", ")
                     .Append(Quote(model.AuthoringDisplayName!)).Append(", ").Append(Quote(model.AuthoringCategory!))
@@ -636,26 +829,48 @@ namespace AbilityKit.Demo.Moba.CodeGen
         }
 
         /// <summary>
-        /// 仅索引实际 Schema 的键校验入口，不为编辑器另生成一份关系或判定逻辑。
+        /// 索引实际 Schema 的键及数值校验入口，不为编辑器另维护校验规则。
         /// </summary>
-        private static string GeneratePresenceSource(IEnumerable<SchemaModel> models)
+        private static string GenerateValidationSource(IEnumerable<SchemaModel> models)
         {
             var source = new StringBuilder();
             source.AppendLine("// <auto-generated/>\nnamespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions\n{");
-            source.AppendLine("    internal static class MobaGeneratedPlanActionPresenceCatalog\n    {");
-            source.AppendLine("        internal static global::System.Func<global::System.Collections.Generic.IReadOnlyCollection<string>, string> GetValidator(string actionName)\n        {");
+            source.AppendLine("    internal static class MobaGeneratedPlanActionValidationCatalog\n    {");
+            source.AppendLine("        internal static global::System.Func<global::System.Collections.Generic.IReadOnlyCollection<string>, string> GetPresenceValidator(string actionName)\n        {");
             source.AppendLine("            switch (actionName)\n            {");
-            foreach (var model in models.Where(model => model.PresenceRules.Count != 0 || model.Args.Any(arg => arg.Kind == 8))
-                         .OrderBy(model => model.ActionName, StringComparer.Ordinal))
+            foreach (var model in models.Where(model => model.RequireEmptyArguments || model.PresenceRules.Count != 0 || model.Args.Any(arg => arg.Kind == 8)))
             {
                 var prefix = model.ArgsType.ContainingNamespace.IsGlobalNamespace ? "global::" :
                     "global::" + model.ArgsType.ContainingNamespace.ToDisplayString() + ".";
                 source.Append("                case ").Append(Quote(model.ActionName)).Append(": return ")
                     .Append(prefix).Append(model.SchemaName).AppendLine(".Instance.ValidatePresenceKeys;");
             }
-            source.AppendLine("                default: return null;\n            }\n        }\n    }\n}");
+            source.AppendLine("                default: return null;\n            }\n        }");
+            AppendConstantValidationCatalog(source, models.Where(model => model.Args.Any(HasNumericConstraints) || model.HasDeclaredNumericConstants),
+                "GetNumericConstantValidator", "ValidateNumericConstants");
+            AppendConstantValidationCatalog(source, models.Where(model => model.HasDeclaredTextConstants),
+                "GetTextLiteralValidator", "ValidateTextLiterals");
+            source.AppendLine("    }\n}");
             return source.ToString();
         }
+
+        private static void AppendConstantValidationCatalog(StringBuilder source, IEnumerable<SchemaModel> models, string accessor, string validator)
+        {
+            source.Append("        internal static global::System.Func<global::System.Collections.Generic.KeyValuePair<string, global::AbilityKit.Triggering.Runtime.Plan.ActionArgValue>[], string> ")
+                .Append(accessor).AppendLine("(string actionName)\n        {");
+            source.AppendLine("            switch (actionName)\n            {");
+            foreach (var model in models)
+            {
+                var prefix = model.ArgsType.ContainingNamespace.IsGlobalNamespace ? "global::" :
+                    "global::" + model.ArgsType.ContainingNamespace.ToDisplayString() + ".";
+                source.Append("                case ").Append(Quote(model.ActionName)).Append(": return ")
+                    .Append(prefix).Append(model.SchemaName).Append(".Instance.").Append(validator).AppendLine(";");
+            }
+            source.AppendLine("                default: return null;\n            }\n        }");
+        }
+
+        private static bool HasNumericConstraints(ArgModel arg) =>
+            !double.IsNaN(arg.Min) || !double.IsNaN(arg.Max) || arg.Kind == 4 && arg.ValidateEnum;
 
         /// <summary>
         /// 从实际解析参数生成静态读取契约，不把组合字段或自定义 Reader 当作普通标量。
@@ -666,7 +881,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("// <auto-generated/>\nnamespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions\n{");
             source.AppendLine("    internal static class MobaGeneratedPlanActionParameterCatalog\n    {");
             source.AppendLine("        internal static global::System.Collections.Generic.IEnumerable<(string ActionName, string Name, string[] Aliases, MobaPlanActionArgKind Kind, double? DefaultValue)> Enumerate()\n        {");
-            foreach (var model in models.OrderBy(model => model.ActionName, StringComparer.Ordinal))
+            foreach (var model in models)
             {
                 foreach (var parameter in model.Args)
                 {
@@ -690,13 +905,31 @@ namespace AbilityKit.Demo.Moba.CodeGen
             return source.ToString();
         }
 
+        private static string GenerateTraceCandidateSource(IEnumerable<SchemaModel> models)
+        {
+            var source = new StringBuilder();
+            source.AppendLine("// <auto-generated/>\nnamespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions\n{");
+            source.AppendLine("    internal static class MobaGeneratedPlanActionTraceCandidateCatalog\n    {");
+            const string kindType = "global::AbilityKit.Demo.Moba.Services.MobaExecutionKind";
+            source.AppendLine($"        internal static global::System.Collections.Generic.IEnumerable<(string ActionName, {kindType} Kind, string IdField, string RequiredIdField, string NonZeroField, {kindType} NonZeroKind)> Enumerate()\n        {{");
+            foreach (var model in models)
+            {
+                foreach (var candidate in model.TraceCandidates)
+                    source.Append("            yield return (").Append(Quote(model.ActionName)).Append(", (").Append(kindType).Append(')').Append(candidate.Kind)
+                        .Append(", ").Append(Quote(candidate.IdField)).Append(", ").Append(candidate.RequiredIdField == null ? "null" : Quote(candidate.RequiredIdField))
+                        .Append(", ").Append(candidate.NonZeroField == null ? "null" : Quote(candidate.NonZeroField)).Append(", (").Append(kindType).Append(')').Append(candidate.NonZeroKind).AppendLine(");");
+            }
+            source.AppendLine("            yield break;\n        }\n    }\n}");
+            return source.ToString();
+        }
+
         private static string GeneratePayloadReferenceSource(IEnumerable<SchemaModel> models)
         {
             var source = new StringBuilder();
             source.AppendLine("// <auto-generated/>\nnamespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions\n{");
             source.AppendLine("    internal static class MobaGeneratedPlanActionPayloadReferenceCatalog\n    {");
             source.AppendLine("        internal static global::System.Collections.Generic.IEnumerable<(string ActionName, string[] Aliases, MobaPayloadFieldReadKind ReadKind, bool AllowsZero, global::System.Type ReadOn)> Enumerate()\n        {");
-            foreach (var model in models.OrderBy(model => model.ActionName, StringComparer.Ordinal))
+            foreach (var model in models)
             {
                 foreach (var parameter in model.Args)
                 {
@@ -874,10 +1107,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 else if (pair.Key == "AuthoringOptionEnum")
                 {
                     optionEnum = pair.Value.Value as INamedTypeSymbol;
-                    if (optionEnum == null || !optionSets.ContainsKey(optionEnum) || (kind != 0 && kind != 4) ||
-                        (kind == 4 && !SymbolEqualityComparer.Default.Equals(parameter.Type, optionEnum)))
+                    if (optionEnum == null || !optionSets.TryGetValue(optionEnum, out var options) || (kind != 0 && kind != 4))
                     {
                         error = $"invalid authoring option enum for '{parameter.Name}'";
+                        return false;
+                    }
+                    if (kind == 4 && !SymbolEqualityComparer.Default.Equals(parameter.Type, optionEnum) &&
+                        !HasMatchingRuntimeEnumValues(parameter.Type, options))
+                    {
+                        error = $"authoring option enum for '{parameter.Name}' contains values not defined by the runtime enum";
                         return false;
                     }
                 }
@@ -937,6 +1175,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
             return true;
         }
 
+        private static bool HasMatchingRuntimeEnumValues(ITypeSymbol runtimeType, List<(long Value, string DisplayName)> options)
+        {
+            if (runtimeType.TypeKind != TypeKind.Enum) return false;
+            var values = new HashSet<decimal>(runtimeType.GetMembers().OfType<IFieldSymbol>()
+                .Where(field => field.HasConstantValue)
+                .Select(field => Convert.ToDecimal(field.ConstantValue, CultureInfo.InvariantCulture)));
+            return options.All(option => values.Contains(option.Value));
+        }
+
         private static int ReadConstantPolicy(AttributeData attribute)
             => attribute.NamedArguments.FirstOrDefault(item => item.Key == "ConstantPolicy").Value.Value is int policy ? policy : 0;
 
@@ -958,6 +1205,11 @@ namespace AbilityKit.Demo.Moba.CodeGen
             if (inputs.Any(item => item == null) || arg.ReaderInputs.Distinct(StringComparer.Ordinal).Count() != inputs.Length)
             {
                 error = "reader inputs must name distinct earlier construction parameters";
+                return false;
+            }
+            if (inputs.Any(item => item!.UsesStandardFixedRead))
+            {
+                error = "reader inputs cannot use a Float-to-Fixed64 value converted at construction; use a typed reader for that input";
                 return false;
             }
             var methods = (arg.ReaderType ?? schemaType).GetMembers(arg.ReaderMethod).OfType<IMethodSymbol>().Where(method =>
@@ -999,12 +1251,14 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         private static bool IsAuthoringField(int kind) => kind < 11 || kind == 14 || kind == 16;
 
+        private static bool IsFixed64(ITypeSymbol type) => type.ToDisplayString() == "AbilityKit.Deterministic.Fixed64";
+
         private static bool IsKindCompatible(int kind, ITypeSymbol type)
         {
             switch (kind)
             {
                 case 0: return type.SpecialType == SpecialType.System_Int32;
-                case 1: return type.SpecialType == SpecialType.System_Single || type.SpecialType == SpecialType.System_Double;
+                case 1: return type.SpecialType == SpecialType.System_Single || type.SpecialType == SpecialType.System_Double || IsFixed64(type);
                 case 2:
                 case 3: return type.SpecialType == SpecialType.System_Boolean;
                 case 4: return type.TypeKind == TypeKind.Enum;
@@ -1016,7 +1270,9 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 case 10: return type.ToDisplayString() == "AbilityKit.Triggering.Runtime.Plan.NumericValueRef";
                 case 11:
                 case 12: return type.SpecialType == SpecialType.System_Boolean;
-                case 14: return type is IArrayTypeSymbol array && array.Rank == 1 && array.ElementType.SpecialType == SpecialType.System_Int32;
+                case 14: return (type is IArrayTypeSymbol array && array.Rank == 1 && array.ElementType.SpecialType == SpecialType.System_Int32) ||
+                    (type is INamedTypeSymbol list && list.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IReadOnlyList_T &&
+                        list.TypeArguments[0].SpecialType == SpecialType.System_Int32);
                 case 15: return true;
                 case 16: return type.SpecialType == SpecialType.System_Boolean;
                 default: return false;
@@ -1061,7 +1317,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                         .Append(rule.UseLiteralDiagnostic ? ", useLiteralDiagnostic: true" : "").AppendLine("),");
                 source.Append(indent).AppendLine("    };");
             }
-            if (hasMagnitude || model.PresenceRules.Count != 0)
+            if (model.RequireEmptyArguments || hasMagnitude || model.PresenceRules.Count != 0)
             {
                 source.Append(indent).AppendLine("    internal string ValidatePresenceKeys(global::System.Collections.Generic.IReadOnlyCollection<string> keys)");
                 source.Append(indent).AppendLine("    {");
@@ -1081,10 +1337,12 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     source.Append(indent).AppendLine("            if (error != null) return error;");
                     source.Append(indent).AppendLine("        }");
                 }
-                source.Append(indent).AppendLine("        return null;");
+                source.Append(indent).AppendLine(model.RequireEmptyArguments
+                    ? "        return keys.Count == 0 ? null : ActionName + \" does not accept arguments\";"
+                    : "        return null;");
                 source.Append(indent).AppendLine("    }");
             }
-            if (model.AdditionalValidation)
+            if (model.AdditionalValidation || model.Args.Any(arg => arg.ReaderMethod != null && arg.ReaderType == null))
             {
                 source.Append(indent).AppendLine("    private static class ArgumentAliases");
                 source.Append(indent).AppendLine("    {");
@@ -1107,7 +1365,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 source.Append(indent).AppendLine("    {");
             }
             var resolvedFields = new HashSet<ArgModel>(model.Args.Where(arg => arg.Kind == 12).Select(arg => arg.FallbackArg!));
-            var needsLocals = model.Args.Any(arg => arg.Kind == 8 || arg.ReaderMethod != null) || resolvedFields.Count > 0;
+            var needsLocals = model.UsesConstructorOverload || model.Args.Any(arg => arg.Kind == 8 || arg.ReaderMethod != null || arg.UsesStandardFixedRead) || resolvedFields.Count > 0;
             if (needsLocals)
             {
                 for (var index = 0; index < model.Args.Count; index++)
@@ -1123,18 +1381,34 @@ namespace AbilityKit.Demo.Moba.CodeGen
                             : $"resolved{index} ? (float)number{index} : {LiteralFloat(arg.DefaultValue)}";
                         if (arg.Parameter.Type.SpecialType == SpecialType.System_Double) expression = "(double)(" + expression + ")";
                     }
-                    source.Append(indent).Append("        var parsedArg").Append(index).Append(" = ")
+                    var localType = model.UsesConstructorOverload && !arg.UsesStandardFixedRead ? arg.TypeName : "var";
+                    source.Append(indent).Append("        ").Append(localType).Append(" parsedArg").Append(index).Append(" = ")
                         .Append(expression).AppendLine(";");
                     if (arg.MagnitudeSnapshotCaptureError != null)
                         source.Append(indent).Append("        MobaEffectMagnitudeSchemaReader.RequireSnapshotCapture(in parsedArg").Append(index)
                             .Append(", ").Append(Quote(arg.MagnitudeSnapshotCaptureError)).AppendLine(");");
                 }
             }
-            source.Append(indent).Append("        return ").Append(model.FactoryMethod == null ? "new " + model.ArgsTypeName : "@" + model.FactoryMethod).AppendLine("(");
-            for (var i = 0; i < model.Args.Count; i++)
+            if (model.UsesConstructorOverload)
             {
-                source.Append(indent).Append("            ").Append(needsLocals ? "parsedArg" + i : BuildReadExpression(model.Args[i], model.Args));
-                source.AppendLine(i + 1 == model.Args.Count && !model.FactoryUsesParseContext ? ");" : ",");
+                for (var index = 0; index < model.Args.Count; index++)
+                {
+                    if (!model.Args[index].UsesStandardFixedRead) continue;
+                    source.Append(indent).Append("        var fixedArg").Append(index)
+                        .Append(" = global::AbilityKit.Demo.Moba.MobaResourceFixedConvert.ToFixed(parsedArg").Append(index).AppendLine(");");
+                }
+            }
+            source.Append(indent).Append("        return ").Append(model.FactoryMethod == null ? "new " + model.ArgsTypeName : "@" + model.FactoryMethod).AppendLine("(");
+            for (var index = 0; index < model.Args.Count; index++)
+            {
+                var arg = model.Args[index];
+                var expression = needsLocals ? "parsedArg" + index : BuildReadExpression(arg, model.Args);
+                if (arg.UsesStandardFixedRead)
+                    expression = model.UsesConstructorOverload ? "fixedArg" + index : "global::AbilityKit.Demo.Moba.MobaResourceFixedConvert.ToFixed(" + expression + ")";
+                if (model.UsesConstructorOverload && arg.Parameter.RefKind == RefKind.In)
+                    expression = "in " + expression;
+                source.Append(indent).Append("            ").Append(expression);
+                source.AppendLine(index + 1 == model.Args.Count && !model.FactoryUsesParseContext ? ");" : ",");
             }
             if (model.FactoryUsesParseContext) source.Append(indent).AppendLine("            ctx, in parseContext);");
             else if (model.Args.Count == 0) source.Append(indent).AppendLine("        );");
@@ -1166,8 +1440,9 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     source.Append(indent).Append("        if (!hasMagnitude && !hasAlternative) { error = ").Append(Quote(model.MagnitudeMissingError!)).AppendLine("; return false; }");
                 }
             }
-            foreach (var arg in model.Args)
+            for (var index = 0; index < model.Args.Count; index++)
             {
+                var arg = model.Args[index];
                 var aliases = BuildAliases(arg.Aliases);
                 if (arg.Required)
                 {
@@ -1176,22 +1451,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     source.Append(indent).Append("        if (!").Append(validator).Append("(args, \"").Append(Escape(arg.DisplayName))
                         .Append("\", out error, ").Append(aliases).AppendLine(")) return false;");
                 }
-                if (!double.IsNaN(arg.Min) || !double.IsNaN(arg.Max))
-                {
-                    source.Append(indent).Append("        if (!ValidateNumericRange(args, \"").Append(Escape(arg.DisplayName))
-                        .Append("\", ").Append(Literal(arg.Min)).Append(", ").Append(Literal(arg.Max))
-                        .Append(", out error, ").Append(aliases).AppendLine(")) return false;");
-                }
-                if (arg.Kind == 4 && arg.ValidateEnum)
-                {
-                    source.Append(indent).Append("        if (!ValidateEnumValue<").Append(arg.TypeName).Append(">(args, \"")
-                        .Append(Escape(arg.DisplayName)).Append("\", out error, ").Append(aliases).AppendLine(")) return false;");
-                }
+                if (HasNumericConstraints(arg))
+                    source.Append(indent).Append("        if (!ValidateDeclaredValue").Append(index).AppendLine("(args, out error)) return false;");
                 if (arg.ConstantPolicy == 2)
                     source.Append(indent).Append("        if (!").Append(arg.Kind == 9 ? "ValidateOptionalString" : "ValidateOptionalConstantNumber")
                         .Append("(args, ").Append(Quote(arg.Aliases[0])).Append(", out error, ").Append(aliases).AppendLine(")) return false;");
             }
             if (model.PresenceAfterAdditionalValidation)
+                AppendOrderedArgumentValidation(source, model, indent);
+            if (model.PresenceAfterAdditionalValidation && model.AdditionalValidation && !model.PerArgumentValidation)
                 source.Append(indent).AppendLine("        if (!TryValidateAdditionalArgs(args, out error)) return false;");
             if (model.PresenceRules.Count != 0)
             {
@@ -1201,14 +1469,17 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 source.Append(indent).AppendLine("            if (error != null) return false;");
                 source.Append(indent).AppendLine("        }");
             }
-            if (model.AdditionalValidation && !model.PresenceAfterAdditionalValidation)
+            if (!model.PresenceAfterAdditionalValidation)
+                AppendOrderedArgumentValidation(source, model, indent);
+            if (model.AdditionalValidation && !model.PerArgumentValidation && !model.PresenceAfterAdditionalValidation)
                 source.Append(indent).AppendLine("        return TryValidateAdditionalArgs(args, out error);");
             else
             {
                 source.Append(indent).AppendLine("        error = null;");
-                source.Append(indent).AppendLine("        return true;");
+                source.Append(indent).AppendLine(model.RequireEmptyArguments ? "        return args.Length == 0;" : "        return true;");
             }
             source.Append(indent).AppendLine("    }");
+            AppendConstantValidation(source, model, indent);
             source.Append(indent).AppendLine("}");
             foreach (var variant in model.Variants)
             {
@@ -1222,6 +1493,82 @@ namespace AbilityKit.Demo.Moba.CodeGen
             }
             if (!model.ArgsType.ContainingNamespace.IsGlobalNamespace) source.AppendLine("}");
             return source.ToString();
+        }
+
+        private static void AppendOrderedArgumentValidation(StringBuilder source, SchemaModel model, string indent)
+        {
+            if (!model.PerArgumentValidation)
+            {
+                if (model.ConstantConstraints.Count != 0)
+                    source.Append(indent).AppendLine("        if (!ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.All, out error)) return false;");
+                return;
+            }
+
+            source.Append(indent).AppendLine("        foreach (ref readonly var pair in args)");
+            source.Append(indent).AppendLine("        {");
+            if (model.ConstantConstraints.Count != 0)
+                source.Append(indent).AppendLine("            if (!ValidateConstantArgument(in pair, ConstantConstraints, MobaPlanActionConstantProjection.All, out error)) return false;");
+            source.Append(indent).AppendLine("            if (!TryValidateAdditionalArgument(in pair, out error)) return false;");
+            source.Append(indent).AppendLine("        }");
+        }
+
+        /// <summary>
+        /// 单字段约束生成一次，加载期仍在原参数位置检查，作者化分别使用数值和文本投影。
+        /// </summary>
+        private static void AppendConstantValidation(StringBuilder source, SchemaModel model, string indent)
+        {
+            const string pair = "global::System.Collections.Generic.KeyValuePair<string, global::AbilityKit.Triggering.Runtime.Plan.ActionArgValue>";
+            var indices = Enumerable.Range(0, model.Args.Count).Where(index => HasNumericConstraints(model.Args[index])).ToArray();
+            if (model.ConstantConstraints.Count != 0)
+            {
+                source.AppendLine();
+                source.Append(indent).AppendLine("    private static readonly MobaPlanActionConstantConstraint[] ConstantConstraints = new MobaPlanActionConstantConstraint[]");
+                source.Append(indent).AppendLine("    {");
+                foreach (var rule in model.ConstantConstraints)
+                {
+                    source.Append(indent).Append("        new MobaPlanActionConstantConstraint((MobaPlanActionPresenceMatch)").Append(rule.Match)
+                        .Append(", ").Append(Quote(rule.Diagnostic)).Append(", new string[] { ").Append(BuildAliases(rule.Field.Aliases)).Append(" }");
+                    if (!rule.IsText)
+                        source.Append(", ").Append(Literal(rule.Min)).Append(", ").Append(Literal(rule.Max)).Append(", ").Append(rule.Integral ? "true" : "false")
+                            .Append(", ").Append(rule.AllowNumericReferences ? "true" : "false");
+                    source.AppendLine("),");
+                }
+                source.Append(indent).AppendLine("    };");
+            }
+            if (model.HasDeclaredTextConstants)
+            {
+                source.AppendLine();
+                source.Append(indent).Append("    internal string ValidateTextLiterals(").Append(pair).AppendLine("[] args) =>");
+                source.Append(indent).AppendLine("        ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.Text, out var error) ? null : error;");
+            }
+            if (indices.Length == 0 && !model.HasDeclaredNumericConstants) return;
+            source.AppendLine();
+            source.Append(indent).Append("    internal string ValidateNumericConstants(").Append(pair).AppendLine("[] args)");
+            source.Append(indent).AppendLine("    {");
+            foreach (var index in indices)
+                source.Append(indent).Append("        if (!ValidateDeclaredValue").Append(index).Append("(args, out var error").Append(index).Append(")) return error").Append(index).AppendLine(";");
+            if (model.HasDeclaredNumericConstants)
+                source.Append(indent).AppendLine("        if (!ValidateConstantArguments(args, ConstantConstraints, MobaPlanActionConstantProjection.Numeric, out var rangeError)) return rangeError;");
+            source.Append(indent).AppendLine("        return null;");
+            source.Append(indent).AppendLine("    }");
+            foreach (var index in indices)
+            {
+                var arg = model.Args[index];
+                var aliases = BuildAliases(arg.Aliases);
+                source.AppendLine();
+                source.Append(indent).Append("    private bool ValidateDeclaredValue").Append(index).Append("(global::System.ReadOnlySpan<").Append(pair).AppendLine("> args, out string error)");
+                source.Append(indent).AppendLine("    {");
+                if (!double.IsNaN(arg.Min) || !double.IsNaN(arg.Max))
+                    source.Append(indent).Append("        if (!ValidateNumericRange(args, ").Append(Quote(arg.DisplayName))
+                        .Append(", ").Append(Literal(arg.Min)).Append(", ").Append(Literal(arg.Max))
+                        .Append(", out error, ").Append(aliases).AppendLine(")) return false;");
+                if (arg.Kind == 4 && arg.ValidateEnum)
+                    source.Append(indent).Append("        if (!ValidateEnumValue<").Append(arg.TypeName).Append(">(args, ")
+                        .Append(Quote(arg.DisplayName)).Append(", out error, ").Append(aliases).AppendLine(")) return false;");
+                source.Append(indent).AppendLine("        error = null;");
+                source.Append(indent).AppendLine("        return true;");
+                source.Append(indent).AppendLine("    }");
+            }
         }
 
         private static string BuildReadExpression(ArgModel arg, IReadOnlyList<ArgModel> args)
@@ -1268,6 +1615,24 @@ namespace AbilityKit.Demo.Moba.CodeGen
         private static string LiteralFloat(double value) => ((float)value).ToString("R", CultureInfo.InvariantCulture) + "f";
         private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
+        private sealed class TraceCandidateModel
+        {
+            public TraceCandidateModel(int kind, string idField, string? requiredIdField, string? nonZeroField, int nonZeroKind)
+            {
+                Kind = kind;
+                IdField = idField;
+                RequiredIdField = requiredIdField;
+                NonZeroField = nonZeroField;
+                NonZeroKind = nonZeroKind;
+            }
+
+            public int Kind { get; }
+            public string IdField { get; }
+            public string? RequiredIdField { get; }
+            public string? NonZeroField { get; }
+            public int NonZeroKind { get; }
+        }
+
         private sealed class PresenceRuleModel
         {
             public PresenceRuleModel(int kind, string[] firstAliases, string[] secondAliases, string message, int match, bool useLiteralDiagnostic)
@@ -1288,12 +1653,37 @@ namespace AbilityKit.Demo.Moba.CodeGen
             public bool UseLiteralDiagnostic { get; }
         }
 
+        private sealed class ConstantConstraintModel
+        {
+            public ConstantConstraintModel(ArgModel field, double min, double max, bool integral, int match, string diagnostic, bool isText, bool allowNumericReferences)
+            {
+                Field = field;
+                Min = min;
+                Max = max;
+                Integral = integral;
+                Match = match;
+                Diagnostic = diagnostic;
+                IsText = isText;
+                AllowNumericReferences = allowNumericReferences;
+            }
+
+            public ArgModel Field { get; }
+            public double Min { get; }
+            public double Max { get; }
+            public bool Integral { get; }
+            public int Match { get; }
+            public string Diagnostic { get; }
+            public bool IsText { get; }
+            public bool AllowNumericReferences { get; }
+        }
+
         private sealed class SchemaModel
         {
-            public SchemaModel(INamedTypeSymbol argsType, string schemaName, string actionName, IReadOnlyList<ArgModel> args,
+            public SchemaModel(INamedTypeSymbol argsType, AttributeData attribute, string schemaName, string actionName, IReadOnlyList<ArgModel> args,
                 string? authoringDisplayName, string? authoringCategory, IReadOnlyList<ArgModel> authoringArgs, bool additionalValidation)
             {
                 ArgsType = argsType;
+                Declaration = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? argsType.Locations.First();
                 ArgsTypeName = argsType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 SchemaName = schemaName;
                 ActionName = actionName;
@@ -1306,6 +1696,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             }
 
             public INamedTypeSymbol ArgsType { get; }
+            public Location Declaration { get; }
             public string ArgsTypeName { get; }
             public string SchemaName { get; }
             public string ActionName { get; }
@@ -1314,13 +1705,20 @@ namespace AbilityKit.Demo.Moba.CodeGen
             public string? AuthoringCategory { get; }
             public IReadOnlyList<ArgModel> AuthoringArgs { get; }
             public bool AdditionalValidation { get; }
+            public bool RequireEmptyArguments { get; set; }
+            public bool PerArgumentValidation { get; set; }
             public bool PresenceAfterAdditionalValidation { get; set; }
             public IReadOnlyList<PresenceRuleModel> PresenceRules { get; set; } = Array.Empty<PresenceRuleModel>();
+            public IReadOnlyList<ConstantConstraintModel> ConstantConstraints { get; set; } = Array.Empty<ConstantConstraintModel>();
+            public bool HasDeclaredNumericConstants => ConstantConstraints.Any(rule => !rule.IsText);
+            public bool HasDeclaredTextConstants => ConstantConstraints.Any(rule => rule.IsText);
+            public IReadOnlyList<TraceCandidateModel> TraceCandidates { get; set; } = Array.Empty<TraceCandidateModel>();
             public IReadOnlyList<ArgModel> MagnitudeAlternatives { get; set; } = Array.Empty<ArgModel>();
             public string? MagnitudeConflictError { get; set; }
             public string? MagnitudeMissingError { get; set; }
             public string? FactoryMethod { get; set; }
             public bool FactoryUsesParseContext { get; set; }
+            public bool UsesConstructorOverload { get; set; }
             public IReadOnlyList<SchemaModel> Variants { get; set; } = Array.Empty<SchemaModel>();
             public IReadOnlyDictionary<string, bool> AuthoringRequiredOverrides { get; set; } = new Dictionary<string, bool>();
             public string HintName { get; }
@@ -1375,7 +1773,9 @@ namespace AbilityKit.Demo.Moba.CodeGen
             private bool HasOtherAuthoringMetadata { get; }
             public bool HasAuthoringMetadata => HasOtherAuthoringMetadata || ConstantPolicy != 0;
             public int ConstantPolicy { get; set; }
-            public bool ConstantOnly => Kind == 16 || ConstantPolicy != 0;
+            public bool HasDeclaredConstantConstraint { get; set; }
+            public bool DeclaredConstraintAllowsNumericReferences { get; set; }
+            public bool ConstantOnly => Kind == 16 || ConstantPolicy != 0 || HasDeclaredConstantConstraint && !DeclaredConstraintAllowsNumericReferences;
             public bool UseTargetParseContext { get; }
             public int PayloadFieldReadKind { get; set; }
             public bool PayloadFieldAllowsZero { get; set; }
@@ -1385,6 +1785,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             public bool ValidateMagnitudeTerms { get; set; } = true;
             public string? MagnitudeSnapshotCaptureError { get; set; }
             public string? ReaderMethod { get; set; }
+            public bool UsesStandardFixedRead => Kind == 1 && ReaderMethod == null && IsFixed64(Parameter.Type);
             public INamedTypeSymbol? ReaderType { get; set; }
             public bool ReaderUsesContext { get; set; }
             public string[] ReaderInputs { get; set; } = Array.Empty<string>();

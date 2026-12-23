@@ -16,16 +16,37 @@
         internal AbilityKit.Core.Eventing.EventKey<TArgs> Key => new AbilityKit.Core.Eventing.EventKey<TArgs>(Id);
         internal AbilityKit.Core.Eventing.EventKey<object> ObjectKey => new AbilityKit.Core.Eventing.EventKey<object>(Id);
 
+        /// <summary>仅发布类型化事实，不检查或发布 object 通道。</summary>
+        internal void PublishTyped(AbilityKit.Triggering.Eventing.IEventBus bus, in TArgs args)
+            => bus.Publish(Key, in args);
+
         /// <summary>
         /// 为已有的同载荷双通道发布先发类型化事件，再检查同 ID 的 object 订阅并按需发布。
         /// 立即模式下，类型化回调对订阅的变更在本次检查生效；异常交由调用方处理。
         /// </summary>
         internal void PublishTypedThenObjectIfSubscribed(AbilityKit.Triggering.Eventing.IEventBus bus, in TArgs args)
+            => PublishTypedThenObjectIfSubscribed(bus, in args, in args);
+
+        /// <summary>先发布类型化事实，再按需发布另一个明确提供的 object 通道载荷。</summary>
+        internal void PublishTypedThenObjectIfSubscribed<TObject>(AbilityKit.Triggering.Eventing.IEventBus bus,
+            in TArgs args, in TObject objectPayload)
         {
-            bus.Publish(Key, in args);
+            PublishTyped(bus, in args);
 
             var objectKey = ObjectKey;
             if (!bus.HasSubscribers(objectKey)) return;
+
+            object boxed = objectPayload;
+            bus.Publish(objectKey, in boxed);
+        }
+
+        /// <summary>保留先检查 object 订阅、跳过空类型化载荷的既有管线派发契约。</summary>
+        internal void PublishNonNullTypedThenObjectIfInitiallySubscribed(AbilityKit.Triggering.Eventing.IEventBus bus, in TArgs args)
+        {
+            var objectKey = ObjectKey;
+            var publishObject = bus.HasSubscribers(objectKey);
+            if (args is not null) PublishTyped(bus, in args);
+            if (!publishObject) return;
 
             object boxed = args;
             bus.Publish(objectKey, in boxed);

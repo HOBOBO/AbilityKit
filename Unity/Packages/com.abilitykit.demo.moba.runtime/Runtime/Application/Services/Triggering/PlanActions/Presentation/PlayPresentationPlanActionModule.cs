@@ -5,7 +5,6 @@ using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Demo.Moba.Services;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Pipeline;
@@ -85,12 +84,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                     break;
             }
 
-            var eventName = args.Stop ? MobaPresentationTriggering.Events.Stop : MobaPresentationTriggering.Events.Play;
-            var eid = TriggeringIdUtil.GetEventEid(eventName);
+            var triggerEvent = args.Stop ? MobaPresentationTriggering.Bound.Stop : MobaPresentationTriggering.Bound.Play;
 
             var payload = new PresentationEventArgs
             {
-                EventId = eventName,
+                EventId = triggerEvent.Name,
                 TemplateId = args.TemplateId,
                 RequestKey = args.RequestKey,
                 DurationMsOverride = args.DurationMs,
@@ -105,13 +103,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 Radius = args.Radius > 0 ? args.Radius : (float?)null,
             };
 
-            bus.Publish(new EventKey<PresentationEventArgs>(eid), in payload);
-            var objectKey = new EventKey<object>(eid);
-            if (bus.HasSubscribers(objectKey))
-            {
-                object boxedPayload = payload;
-                bus.Publish(objectKey, in boxedPayload);
-            }
+            triggerEvent.PublishTypedThenObjectIfSubscribed(bus, in payload);
 
             if (ctx.Context.TryResolve<MobaPresentationCueSnapshotService>(out var snapshots) && snapshots != null)
             {

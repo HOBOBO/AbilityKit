@@ -80,23 +80,9 @@ namespace AbilityKit.Triggering.Runtime
         /// 组装执行所需的引用，不装配强类型载荷访问器，也不取得服务所有权。
         /// </summary>
         public ExecCtx(TCtx context, IEventBus eventBus, FunctionRegistry functions, ActionRegistry actions, IBlackboardResolver blackboards, IPayloadAccessorRegistry payloads, IIdNameRegistry idNames, INumericVarDomainRegistry numericDomains, INumericRpnFunctionRegistry numericFunctions, ExecPolicy policy, ExecutionControl control, IFlatActionScheduler flatActionScheduler = null, ITriggerCollectionResolver collections = null, ITriggerRandomSource randomSource = null, ITriggerExecutionScheduler executionScheduler = null)
+            : this(context, eventBus, functions, actions, blackboards, payloads, null, idNames, numericDomains,
+                numericFunctions, policy, control, flatActionScheduler, collections, randomSource, executionScheduler)
         {
-            Context = context;
-            EventBus = eventBus;
-            Functions = functions;
-            Actions = actions;
-            Blackboards = blackboards;
-            Payloads = payloads;
-            IdNames = idNames;
-            NumericDomains = numericDomains;
-            NumericFunctions = numericFunctions;
-            Policy = policy;
-            Control = control;
-            StronglyTypedPayloads = null;
-            FlatActionScheduler = flatActionScheduler;
-            Collections = collections;
-            RandomSource = randomSource;
-            ExecutionScheduler = executionScheduler;
         }
 
         /// <summary>
@@ -126,6 +112,30 @@ namespace AbilityKit.Triggering.Runtime
         /// 可选的扁平动作登记入口；为 null 时只执行即时扁平动作。
         /// </summary>
         public readonly IFlatActionScheduler FlatActionScheduler;
+
+        private ExecCtx(in ExecCtx<TCtx> source, TCtx context, IBlackboardResolver blackboards,
+            ITriggerCollectionResolver collections)
+        {
+            this = source;
+            Context = context;
+            Blackboards = blackboards;
+            Collections = collections;
+        }
+
+        /// <summary>
+        /// 仅替换黑板解析器，其余执行服务与控制保持原值；传入 null 表示不提供黑板解析器。
+        /// 不创建黑板、不转移所有权，也不隔离共享的执行控制状态。
+        /// </summary>
+        public ExecCtx<TCtx> WithBlackboards(IBlackboardResolver blackboards)
+            => new ExecCtx<TCtx>(in this, Context, blackboards, Collections);
+
+        /// <summary>
+        /// 在同一次执行内替换业务上下文、黑板解析器和集合解析器，其余字段完整保留。
+        /// 参数均为显式替换值（包括 null）；不隐式回退、创建会话或取得服务所有权。
+        /// </summary>
+        public ExecCtx<TCtx> WithExecutionScope(TCtx context, IBlackboardResolver blackboards,
+            ITriggerCollectionResolver collections)
+            => new ExecCtx<TCtx>(in this, context, blackboards, collections);
 
         /// <summary>
         /// 读取双精度载荷字段；没有该载荷类型的强类型访问器时使用通用入口。

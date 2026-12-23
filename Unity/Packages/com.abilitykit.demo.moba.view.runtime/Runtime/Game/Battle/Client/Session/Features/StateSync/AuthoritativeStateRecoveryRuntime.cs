@@ -434,6 +434,8 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal GatewayStateSyncSkillRecovery? CommittedSkillRecovery { get; private set; }
         internal byte[] CommittedCueBaseline { get; private set; }
+        private StateSyncCommittedHudState _committedHudState;
+        private object _committedHudOwner;
 
         internal bool TryGetNetworkCastScope(out LocalStateSyncCastScope scope)
         {
@@ -625,6 +627,8 @@ namespace AbilityKit.Game.Flow
                 _operation.ConnectionRecoveryPending = false;
                 context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
                 _remoteInterpolationGeneration = context.BeginRemoteInterpolation();
+                _committedHudOwner = new object();
+                context.BindCommittedHudInitialization(_committedHudOwner, TryInitializeCommittedHud);
             }
             catch
             {
@@ -643,6 +647,23 @@ namespace AbilityKit.Game.Flow
         internal LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> HostedBattleCast =>
             _localBinding?.ReadInput == null ? null :
                 LocalCast as LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>;
+
+        /// <summary>
+        /// 表现适配与当前显式预测绑定同寿命；不装配时继续直接发布权威基线。
+        /// </summary>
+        internal void BindPredictionPresentation(
+            LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session)
+        {
+            if (session == null || !ReferenceEquals(session, HostedBattleCast) ||
+                !_operation.IsCurrent(session.Scope.Generation) || _context == null)
+                throw new InvalidOperationException("表现只能绑定当前状态同步候选。");
+            _localBinding.Presentation ??= new StateSyncPredictionPresentation(_context, session);
+        }
+
+        /// <summary>
+        /// 在既有表现阶段写入候选姿态并发布变化的 Cue；不推进候选或输入时钟。
+        /// </summary>
+        internal void PresentPrediction() => _localBinding?.Presentation?.Present(this);
 
         /// <summary>
         /// 仅本地显式接入：由宿主固定步读取已定序的类型化命令，空值封存为空 Tick。
@@ -779,6 +800,7 @@ namespace AbilityKit.Game.Flow
             var session = new LocalStateSyncCastSession<TAnchor, TObservation>(in scope, create, movementEnabled, projectileMask);
             _localBinding = new LocalPredictionBinding(in scope, session, () => session.HasBaseline,
                 () => session.HasPrediction, projectileMask != 0);
+            _committedHudState = null;
             return session;
         }
 
@@ -1206,6 +1228,11 @@ namespace AbilityKit.Game.Flow
                 snapshot.MovementProof is { } proof && proof.Matches(in snapshot) &&
                 ContainsMovementActor(in materialized, proof.ActorId) ? proof : null;
 
+            _committedHudState = _localBinding == null && _context.Plan.UsesStateSyncAuthority
+                ? new StateSyncCommittedHudState(generation, in snapshot, playerBaseline,
+                    _context, _timingClock.NowSeconds)
+                : null;
+
             if (pendingStateImport)
                 FinishStateImport(snapshot.Frame);
             if (!_operation.IsCurrent(generation)) return;
@@ -1221,36 +1248,93 @@ namespace AbilityKit.Game.Flow
             else AdoptHostedAuthorityOnly(in snapshot, in materialized);
             if (!_operation.IsCurrent(generation)) return;
 
+            PublishCommittedPresentation(generation, in snapshot, in materialized, playerBaseline);
+        }
+
+        /// <summary>
+        /// 权威世界、复制游标及候选接纳完成后才向表现发布。
+        /// 每个外部回调之后重新核对代际，不把旧提交写入重入创建的新会话。
+        /// </summary>
+        private void PublishCommittedPresentation(int generation, in GatewayStateSyncSnapshot snapshot,
+            in GatewayStateSyncSnapshot materialized, MobaStateSyncPlayerBaselinePayload? playerBaseline)
+        {
+            var context = _context;
+            var presentation = context?.FrameSnapshots;
+            var routingGeneration = context?.SnapshotRoutingGeneration ?? 0;
+            var worldId = context?.HasRuntimeWorldId == true ? context.RuntimeWorldId : default;
+            /*
+             * 同一次发布固定使用提交后的路由绑定；外部回调即使复用同一个分发器，
+             * 重新绑定也会终止旧批次，不把剩余通道混入替换后的视图。
+             */
+            bool IsCurrent() => _operation.IsCurrent(generation) && ReferenceEquals(_context, context) &&
+                (context == null || context.IsCurrentSnapshotRouting(routingGeneration, presentation));
+
             _firstFrameReceived?.Invoke();
+            if (!IsCurrent()) return;
             var sample = new MobaRemoteSnapshotSample(
                 materialized.WorldId,
                 materialized.Frame,
                 materialized.Actors);
             _replication.ReplicationPipeline?.ObserveRemote(in sample);
-            if (_operation.IsCurrent(generation) && playerBaseline is { } committedSkills &&
-                _context?.FrameSnapshots is { } skillPresentation)
+            if (!IsCurrent() || presentation == null) return;
+            if (playerBaseline is { } committedSkills)
             {
-                var worldId = _context.HasRuntimeWorldId ? _context.RuntimeWorldId : default;
-                skillPresentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
+                presentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
                     new WorldStateSnapshot(MobaOpCodes.Snapshot.SkillState, committedSkills.Skills)));
             }
-            if (_operation.IsCurrent(generation) && snapshot.PresentationCueBaseline is { Length: > 0 } cueBaseline &&
-                _context?.FrameSnapshots is { } presentation)
+            if (!IsCurrent()) return;
+            if (snapshot.PresentationCueBaseline is { Length: > 0 } cueBaseline &&
+                _localBinding?.Presentation?.TryPublishCues(this) != true)
             {
-                var worldId = _context.HasRuntimeWorldId ? _context.RuntimeWorldId : default;
                 var cueSnapshot = new WorldStateSnapshot(MobaOpCodes.Snapshot.PresentationCue, cueBaseline);
                 presentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null, cueSnapshot));
             }
-            if (_operation.IsCurrent(generation) && _context?.FrameSnapshots is { } overheadPresentation)
+            if (!IsCurrent()) return;
+            if (snapshot.ShieldStateBaseline is { Length: > 0 } shields)
+                presentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
+                    new WorldStateSnapshot(MobaOpCodes.Snapshot.ShieldState, shields)));
+            if (!IsCurrent()) return;
+            if (snapshot.ActorIndicatorBaseline is { Length: > 0 } indicators)
+                presentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
+                    new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorIndicatorState, indicators)));
+        }
+
+        /// <summary>
+        /// 仅向请求者初始化成功提交的持久 HUD 数据。每个回调后重新核验
+        /// 消费者、路由、身份、恢复门禁与截面引用，重入更新不会混合两次提交。
+        /// </summary>
+        private bool TryInitializeCommittedHud(Func<bool> consumerCurrent,
+            Action<int, WorldStateSnapshot> receive)
+        {
+            var state = _committedHudState;
+            var context = _context;
+            var owner = _committedHudOwner;
+            if (state == null || context == null || consumerCurrent == null || receive == null) return false;
+            var route = context.FrameSnapshots;
+            var routingGeneration = context.SnapshotRoutingGeneration;
+            var actorId = context.LocalActorId;
+            var actorVersion = context.GetActorEntityVersion(actorId);
+            var playerId = context.ResolveLocalControlPlayerId();
+            bool IsCurrent() => ReferenceEquals(_committedHudState, state) &&
+                ReferenceEquals(_context, context) && _operation.IsCurrent(state.Generation) &&
+                context.IsCurrentCommittedHudInitialization(owner) &&
+                _localBinding == null && !_replication.PendingStateImport &&
+                !_operation.ConnectionRecoveryPending && context.Plan.UsesStateSyncAuthority &&
+                _replication.SnapshotAdmission?.HasBaseline == true &&
+                _replication.SnapshotAdmission.LastAcceptedFrame == state.Tick &&
+                _replication.SnapshotAdmission.IsExpectedWorld(state.WorldId) &&
+                route != null && context.IsCurrentSnapshotRouting(routingGeneration, route) &&
+                context.LocalActorId == actorId && context.GetActorEntityVersion(actorId) == actorVersion &&
+                string.Equals(context.ResolveLocalControlPlayerId(), playerId, StringComparison.OrdinalIgnoreCase) &&
+                state.MatchesLocalActor(context) && consumerCurrent();
+
+            if (!IsCurrent() || !state.TryRead(_timingClock.NowSeconds, out var channels)) return false;
+            foreach (var channel in channels)
             {
-                var worldId = _context.HasRuntimeWorldId ? _context.RuntimeWorldId : default;
-                if (snapshot.ShieldStateBaseline is { Length: > 0 } shields)
-                    overheadPresentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
-                        new WorldStateSnapshot(MobaOpCodes.Snapshot.ShieldState, shields)));
-                if (snapshot.ActorIndicatorBaseline is { Length: > 0 } indicators)
-                    overheadPresentation.Feed(new FramePacket(worldId, new FrameIndex(snapshot.Frame), null,
-                        new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorIndicatorState, indicators)));
+                if (!IsCurrent()) return false;
+                receive(state.Tick, channel);
             }
+            return IsCurrent();
         }
 
         /// <summary>
@@ -1324,6 +1408,7 @@ namespace AbilityKit.Game.Flow
             CommittedMovementProof = null;
             CommittedSkillRecovery = null;
             CommittedCueBaseline = null;
+            _committedHudState = null;
             _replication.PendingStateImport = true;
             _replication.SnapshotAdmission?.RequireFullBaseline();
             _context?.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
@@ -1355,6 +1440,7 @@ namespace AbilityKit.Game.Flow
             CommittedMovementProof = null;
             CommittedSkillRecovery = null;
             CommittedCueBaseline = null;
+            _committedHudState = null;
             _operation.ConnectionRecoveryPending = true;
             binding?.Suspend();
             if (!_operation.IsCurrent(generation) || !ReferenceEquals(binding, _localBinding)) return;
@@ -1650,6 +1736,7 @@ namespace AbilityKit.Game.Flow
             internal Func<int, (SkillInputEvent? Press, (long Sequence, float Dx, float Dz)? Move)> ReadInput { get; private set; }
             internal Action UnbindInput, UnbindDamage;
             internal LocalStateSyncConfirmedDamageDelivery ConfirmedDamage;
+            internal StateSyncPredictionPresentation Presentation;
             internal LocalRosterAdmission RosterAdmission;
             internal LocalStateSyncPredictionClock Clock;
             internal GatewayClockSynchronizer RoundTripSource;
@@ -1659,6 +1746,8 @@ namespace AbilityKit.Game.Flow
             internal Action<LocalStateSyncCastScope> RebindNetworkHud;
             internal Guid AwaitingProducer;
             internal Func<int, long, IReadOnlyList<LocalStateSyncTickCommand>> ReadNetworkInput;
+            internal Func<long, bool> CanPlaceStartLast;
+            internal long LastAdvancedSequence;
             internal Action<LocalStateSyncTickInputs> SendNetworkInput;
             internal Action<bool> CaptureNetworkInput;
             /* 仅保存最近一次非空批次的消费点事实，不保留命令或参与准入。 */
@@ -1735,12 +1824,15 @@ namespace AbilityKit.Game.Flow
                 ReadInput = null;
                 UnbindInput = UnbindDamage = null;
                 ConfirmedDamage = null;
+                Presentation = null;
                 RosterAdmission = null;
                 Clock = null;
                 NetworkInputFailure = null;
                 RebindNetworkHud = null;
                 AwaitingProducer = Guid.Empty;
                 ReadNetworkInput = null;
+                CanPlaceStartLast = null;
+                LastAdvancedSequence = 0;
                 SendNetworkInput = null;
                 CaptureNetworkInput = null;
                 LastNetworkInput = null;
@@ -1801,10 +1893,13 @@ namespace AbilityKit.Game.Flow
             CommittedMovementProof = null;
             CommittedSkillRecovery = null;
             CommittedCueBaseline = null;
+            _committedHudState = null;
             CommittedTiming = null;
             _usesMovementProof = false;
             var context = _context;
             var interpolationGeneration = _remoteInterpolationGeneration;
+            context?.ClearCommittedHudInitialization(_committedHudOwner);
+            _committedHudOwner = null;
             _transport = null;
             _context = null;
             _remoteInterpolationGeneration = 0;

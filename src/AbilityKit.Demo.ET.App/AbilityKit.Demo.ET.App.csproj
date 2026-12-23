@@ -31,8 +31,7 @@
 
   <!-- 复制配置文件到输出目录 -->
   <ItemGroup>
-    <Content Include="..\AbilityKit.Demo.Moba.Console\Configs\**\*"
-             Exclude="..\AbilityKit.Demo.Moba.Console\Configs\ability\triggers\**\*;..\AbilityKit.Demo.Moba.Console\Configs\luban\ability\triggers\**\*">
+    <Content Include="..\AbilityKit.Demo.Moba.Console\Configs\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>Configs\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>

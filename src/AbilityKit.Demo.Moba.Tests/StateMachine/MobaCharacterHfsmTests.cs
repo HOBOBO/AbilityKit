@@ -25,6 +25,28 @@ public sealed class MobaRuntimeInspectionCollection { }
 [Collection("Moba runtime inspection")]
 public sealed class MobaCharacterHfsmTests
 {
+    [Fact]
+    public void BindingLookupsRespectCurrentOrderAndMissingValues()
+    {
+        var bindings = new MobaCharacterBindings();
+        var first = new MobaStateBinding { Path = "root/idle" };
+        var second = new MobaStateBinding { Path = first.Path };
+        bindings.States.Add(first);
+        bindings.States.Add(second);
+        Assert.Same(first, bindings.State(first.Path));
+        bindings.States.RemoveAt(0);
+        Assert.Same(second, bindings.State(first.Path));
+        Assert.Null(bindings.State("root/Idle"));
+        var cast = new MobaCastBinding { SkillId = 1 };
+        bindings.Casts.Add(cast);
+        Assert.Same(cast, bindings.Cast(1));
+        Assert.Null(bindings.Cast(2));
+        var expression = new MobaConditionExpression();
+        bindings.Conditions.Add(new MobaConditionBinding { Key = "ready", Expression = expression });
+        Assert.Same(expression, bindings.Condition("ready"));
+        Assert.Null(bindings.Condition("Ready"));
+    }
+
     [Theory]
     [InlineData("Active", 7001L)]
     [InlineData("BasicAttack", 0L)]

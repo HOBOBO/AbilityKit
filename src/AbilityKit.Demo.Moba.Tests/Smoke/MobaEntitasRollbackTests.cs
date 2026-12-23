@@ -21,8 +21,100 @@ using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Smoke;
 
-public sealed class MobaEntitasRollbackTests
+[CollectionDefinition("Moba rollback allocation measurements", DisableParallelization = true)]
+public sealed class MobaRollbackAllocationCollection { }
+
+[Collection("Moba rollback allocation measurements")]
+public sealed class MobaEntitasRollbackTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 0)]
+    [InlineData(32, 16)]
+    public void Entity_roster_steady_state_allocates_only_owned_output(int actors, int casts)
+    {
+        var context = new ActorContext();
+        var ids = new ActorIdAllocator();
+        var registry = new MobaActorRegistry();
+        var provider = new MobaEntitasEntityRollbackProvider(context, ids, registry, null);
+        var frame = new FrameIndex(4);
+        var actorIds = new int[actors];
+        var castIds = new long[casts];
+        var versions = new int[actors];
+        context.CreateEntity();
+        for (var id = actors; id > 0; id--)
+        {
+            var actor = context.CreateEntity();
+            actor.AddActorId(id);
+            registry.Register(id, actor);
+            actorIds[id - 1] = id;
+            versions[id - 1] = registry.GetEntityVersion(id);
+        }
+        ids.Reset(actors + 1);
+        for (var id = casts; id > 0; id--)
+        {
+            castIds[id - 1] = (long)int.MaxValue + id;
+            context.CreateEntity().AddSkillCastInstanceId(castIds[id - 1]);
+        }
+        var expected = MemoryPackSerializer.Serialize(new MobaEntitasEntityRollbackPayload(2, ids.NextId, actorIds, castIds, versions));
+        var payload = provider.Export(frame);
+        Assert.Equal(expected, payload);
+        long Measure(string operation, Action action)
+        {
+            const int iterations = 1024;
+            for (var index = 0; index < 256; index++) action();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            for (var index = 0; index < iterations; index++) action();
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            output.WriteLine($"Roster {actors}/{casts} {operation}: {(double)bytes / iterations:F2} B/op");
+            return bytes;
+        }
+        var export = Measure("export", () => provider.Export(frame));
+        var owned = Measure("owned", () => GC.KeepAlive(new byte[payload.Length]));
+        var validate = Measure("validate", () => provider.ValidateImport(frame, payload));
+        var import = Measure("import", () => provider.Import(frame, payload));
+        Assert.Equal(expected, payload);
+        Assert.Equal(expected, provider.Export(frame));
+        Assert.Equal(owned, export);
+        Assert.Equal(0, validate);
+        Assert.Equal(0, import);
+    }
+
+    [Fact]
+    public void Entity_roster_reloads_after_failed_reads_and_does_not_retain_removed_entities()
+    {
+        var context = new ActorContext();
+        var ids = new ActorIdAllocator();
+        var registry = new MobaActorRegistry();
+        var provider = new MobaEntitasEntityRollbackProvider(context, ids, registry, null);
+        var frame = new FrameIndex(1);
+        var actor = context.CreateEntity();
+        actor.AddActorId(ids.Next());
+        registry.Register(1, actor);
+        var first = provider.Export(frame);
+        var saved = (byte[])first.Clone();
+        var cast = context.CreateEntity();
+        cast.AddSkillCastInstanceId(21);
+        var both = provider.Export(frame);
+        byte[] Encode(int version, int actorId, long castId) => MemoryPackSerializer.Serialize(
+            new MobaEntitasEntityRollbackPayload(version, 2, new[] { actorId }, new[] { castId }, new[] { 1 }));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(frame, Encode(2, 2, 21)));
+        Assert.Throws<InvalidOperationException>(() => provider.Import(frame, Encode(2, 1, 22)));
+        Assert.Throws<InvalidOperationException>(() => provider.ValidateImport(frame, Encode(3, 1, 21)));
+        Assert.ThrowsAny<Exception>(() => provider.Import(frame, both[..^1]));
+        Assert.Equal(both, provider.Export(frame));
+        provider.Import(frame, MemoryPackSerializer.Serialize(new MobaEntitasEntityRollbackPayload(1, 2, new[] { 1 }, new long[] { 21 })));
+        Assert.Equal(both, provider.Export(frame));
+        provider.Import(frame, first);
+        Assert.False(cast.isEnabled);
+        var replacement = context.CreateEntity();
+        replacement.AddSkillCastInstanceId(21);
+        provider.Import(frame, both);
+        Assert.True(replacement.isEnabled);
+        Assert.Equal(saved, first);
+        Assert.Equal(both, provider.Export(frame));
+    }
+
     [Fact]
     public void Rollback_removes_predicted_actor_and_cast_and_rewinds_actor_ids()
     {

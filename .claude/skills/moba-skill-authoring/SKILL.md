@@ -60,7 +60,7 @@ Trace 用来导航来源和关联记录，不替代事实读取。需要历史�
 | 标签、规则组、模板与结果映射 | `LubanConfig/Moba/Production/Datas/J-标签表.xlsx`；业务门禁枚举在 `Production/Defines/strong_types.xml`，门禁子表的 `Id` 使用该 Luban enum；规则逐行配置，模板引用规则组 ID | Luban JSON、二进制、生成的 `MobaTagBehaviorGate` 与 `MobaTagResultFlags`；规则说明见 `Docs/MobaTagAuthoring.md` |
 | 角色 HFSM 与投射物状态机 | `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaStateMachineAuthoring/*.json`，通过 MOBA 状态机编辑器维护 | Unity/Console 的 `moba/character_hfsm_<HeroId>.json`、`moba/character_hfsm_default.json`、`moba/character_bindings.json`、`moba/actor_state_machines.json` |
 
-`Production/Archive/skill_flows.xlsx`、`Production/Datas/J-资源节点表.xlsx` 的 `Ability节点` 子 sheet 中旧触发器节点、`Resources/ability/triggers/` 分文件和 `MiniTemplate` 均不是这些生产内容的编辑入口。状态机与旧 `effect_plans` 也不再从 Excel 发布；`J-效果表.xlsx` 中未被战斗使用的 `效果`、`旧Buff`、`持续效果` 子 sheet 已删除。不要直接改发布后的 `Resources/moba/*.json`、`Resources/luban/`、`Resources/ability/ability_trigger_plans.json` 或 Console 副本来修技能。
+`Production/Archive/skill_flows.xlsx`、`Resources/ability/triggers/` 历史分文件和 `MiniTemplate` 均不是这些生产内容的编辑入口；`Ability节点` 表与历史文档发布链已退役。状态机与旧 `effect_plans` 也不再从 Excel 发布；`J-效果表.xlsx` 中未被战斗使用的 `效果`、`旧Buff`、`持续效果` 子 sheet 已删除。不要直接改发布后的 `Resources/moba/*.json`、`Resources/luban/`、`Resources/ability/ability_trigger_plans.json` 或 Console 副本来修技能。
 
 模型动作资料由 `Production/Datas/M-模型动作表.xlsx` 独立维护，导出 `moba/model_animations`；导出目标是模型内稳定动作键，不依赖 HFSM 状态或技能。状态表现 `play` 使用 `modelId + animationKey` 引用资料，引用与内联动画字段互斥；未迁移的内联动作兼容保留。导出工具只同步正式资源元数据，不能自动把素材时长写成施法锁定或状态退出时间。完整契约见 `Docs/MobaStateMachineAuthoring.md` 与 `plans/ModelAnimationCatalogDecoupling.md`。
 
@@ -148,7 +148,7 @@ HFSM 的状态拓扑、状态 ID 和转换条件/优先级是玩法与表现共�
 1. 先完成 HFSM 状态层级图与参数契约，确认持续模式、单次技能流程和每次输入的技能槽位如何衔接；需要新增/修改角色状态机时，先在 Authoring 定义并验证它们。
 2. 再列清 Skill ID、Flow ID、Effect/Trigger ID、Buff/Area/Query ID 及标签契约；确认每个引用的生产来源和运行时消费者。
 3. 再按依赖编辑 ActionEditor、Pipeline、Trigger Authoring 和 Excel。先导出 ActionEditor 逻辑/表现 JSON，再发布 Pipeline 和 Trigger Authoring，最后执行 `python LubanConfig/Moba/export_pipeline.py --apply`；新技能的 Flow ID 需先由 Pipeline 发布，Luban 才能校验 Excel 中的 Flow 引用。
-4. 修改角色或投射物状态机时，先在 MOBA 状态机编辑器保存，再在该窗口预检并确认发布；批处理沿用 `MobaStateMachinePublisher.Publish`。用 `MobaSkillPipelineExporter.Check`、`TriggerAuthoringMobaMigration.CheckRuntimeBatch`、`MobaStateMachinePublisher.Check` 和 `python LubanConfig/Moba/export_pipeline.py --check-published` 检查发布一致性；窗口「校验」同样只读取磁盘文件。Trigger Authoring 的 `GenerateBatch` 会从迁移旧文件覆盖生产模块，日常开发不可运行。
+4. 修改角色或投射物状态机时，先在 MOBA 状态机编辑器保存，再在该窗口预检并确认发布；批处理沿用 `MobaStateMachinePublisher.Publish`。用 `MobaSkillPipelineExporter.Check`、`TriggerAuthoringMobaMigration.CheckRuntimeBatch`、`MobaStateMachinePublisher.Check` 和 `python LubanConfig/Moba/export_pipeline.py --check-published` 检查发布一致性；窗口「校验」同样只读取磁盘文件。Trigger Authoring 的旧 `GenerateBatch` 已退役，使用正式 Source 导入和发布入口。
 5. 先跑受影响技能的 Unity EditMode 验收，再跑六英雄 .NET 冒烟和 `MobaLubanConfigPipelineTests`。Unity 测试必须等待 Test Runner 完成，并检查 NUnit XML 中匹配用例数及 `total/passed/failed/skipped`；仅有进程退出码、日志文件或 XML 文件存在不构成通过证据。复杂技能至少断言 HFSM 状态与参数变化、真实战斗结果及关键 trace；只看到 Action trace 不代表状态转移、位移、击飞或 Buff 生效。
 
 标签模板要区分施法者自身运动与对敌控制。施法期霸体可以保护自身，但不能让自身 `jump` 套用“目标霸体免疫击飞”的阻断模板；对敌 `pull`/击飞仍应按目标有效标签检查免疫。涉及位移时分别验证墙体穿越、起跳/落地、目标击飞高度和霸体免疫，不用一条效果触发断言代替这些行为。

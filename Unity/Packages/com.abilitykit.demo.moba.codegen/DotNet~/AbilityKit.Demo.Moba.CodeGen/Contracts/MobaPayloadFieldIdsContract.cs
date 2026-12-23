@@ -18,7 +18,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
             out IReadOnlyList<PayloadAccessorMapping> mappings,
             out string error)
         {
-            if (accessorType.ContainingType != null || accessorType.IsGenericType || accessorType.IsStatic || !IsPartial(accessorType))
+            if (accessorType.TypeKind != TypeKind.Class || accessorType.IsRecord || accessorType.ContainingType != null ||
+                accessorType.IsGenericType || accessorType.IsStatic || !IsPartial(accessorType))
             {
                 mappings = Array.Empty<PayloadAccessorMapping>();
                 error = "the complete accessor must be a non-generic top-level partial instance class";

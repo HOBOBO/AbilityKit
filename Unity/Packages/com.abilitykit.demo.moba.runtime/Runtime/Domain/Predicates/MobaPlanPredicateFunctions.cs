@@ -15,18 +15,6 @@ namespace AbilityKit.Demo.Moba.Predicates
 {
     public static class MobaPlanPredicateFunctions
     {
-        public static readonly FunctionId HasQueryTargetFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.HasQueryTarget));
-        public static readonly FunctionId HasBuffFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.HasBuff));
-        public static readonly FunctionId HasBuffOwnerFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.HasBuffOwner));
-        public static readonly FunctionId OwnerMatchesPayloadSourceFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerMatchesPayloadSource));
-        public static readonly FunctionId OwnerMatchesPayloadTargetFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerMatchesPayloadTarget));
-        public static readonly FunctionId OwnerSameTeamAsPayloadSourceFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerSameTeamAsPayloadSource));
-        public static readonly FunctionId OwnerEnemyToPayloadTargetFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerEnemyToPayloadTarget));
-        public static readonly FunctionId PayloadActorTypeFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.PayloadActorType));
-        public static readonly FunctionId PayloadSourceActorTypeFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.PayloadSourceActorType));
-        public static readonly FunctionId TargetIsFlyingProjectileFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.TargetIsFlyingProjectile));
-        public static readonly FunctionId SourceTargetTagRulesFunctionId = new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.SourceTargetTagRules));
-
         private static readonly (string Code, string Message) InvalidRuleGroupId =
             ("TRG2025", "标签规则组 ID 必须是已配置的正整数常量。");
 

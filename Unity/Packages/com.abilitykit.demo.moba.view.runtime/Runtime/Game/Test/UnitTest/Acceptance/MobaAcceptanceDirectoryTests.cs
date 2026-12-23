@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 
 namespace AbilityKit.Game.Test.UnitTest
@@ -13,13 +14,13 @@ namespace AbilityKit.Game.Test.UnitTest
         [Test]
         public void TimelineEffectSkills_WithConfiguredTriggers_HaveFormalAcceptanceContracts()
         {
-            var skillFlowsPath = MobaAcceptanceRunner.ResolveProjectRelativePath(SkillFlowsPath);
-            var triggerDirectory = MobaAcceptanceRunner.ResolveProjectRelativePath(SkillTriggerDirectory);
+            var (configs, plans) = LoadPublishedContent();
             var expectationDirectory = MobaAcceptanceRunner.ResolveProjectRelativePath(ExpectationDirectory);
-            var expectedSkillIds = FindSkillIdsWithConfiguredSkillTriggers(skillFlowsPath, triggerDirectory);
+            var expectedSkillIds = MobaAcceptanceDraftGenerator.FindTimelineEffectSkillIds(configs, plans);
             var coveredSkillIds = FindCoveredSkillIds(expectationDirectory, formalOnly: true);
 
-            CollectionAssert.IsSubsetOf(expectedSkillIds, coveredSkillIds, "Every configured timeline effect skill must have at least one formal contract/golden *.expected.json before the skill is considered done; draft files do not satisfy this gate.");
+            var missing = expectedSkillIds.Except(coveredSkillIds).ToArray();
+            Assert.That(missing, Is.Empty, $"Missing formal acceptance contracts for {missing.Length}/{expectedSkillIds.Length} timeline effect skills: {string.Join(", ", missing)}. Draft files do not satisfy this gate.");
         }
 
         [Test]
@@ -202,34 +203,6 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsTrue(goldenBatch.allPassed);
         }
 
-        private static int[] FindSkillIdsWithConfiguredSkillTriggers(string skillFlowsPath, string triggerDirectory)
-        {
-            Assert.IsTrue(File.Exists(skillFlowsPath), "Skill flow config missing: " + skillFlowsPath);
-            Assert.IsTrue(Directory.Exists(triggerDirectory), "Skill trigger directory missing: " + triggerDirectory);
-
-            var json = File.ReadAllText(skillFlowsPath);
-            var result = new List<int>();
-            var cursor = 0;
-            while (TryReadNextIntProperty(json, "\"Id\"", ref cursor, out var skillId))
-            {
-                var nextEntry = json.IndexOf("\"Id\"", cursor, StringComparison.Ordinal);
-                var entryEnd = nextEntry >= 0 ? nextEntry : json.Length;
-                var entry = json.Substring(cursor, entryEnd - cursor);
-                var effectCursor = 0;
-                while (TryReadNextIntProperty(entry, "\"EffectId\"", ref effectCursor, out var effectId))
-                {
-                    if (File.Exists(Path.Combine(triggerDirectory, "trigger_" + effectId + ".json")))
-                    {
-                        result.Add(skillId);
-                        break;
-                    }
-                }
-            }
-
-            result.Sort();
-            return result.ToArray();
-        }
-
         private static int[] FindCoveredSkillIds(string expectationDirectory, bool formalOnly)
         {
             Assert.IsTrue(Directory.Exists(expectationDirectory), "Expectation directory missing: " + expectationDirectory);
@@ -249,22 +222,5 @@ namespace AbilityKit.Game.Test.UnitTest
             return result.ToArray();
         }
 
-        private static bool TryReadNextIntProperty(string json, string propertyName, ref int cursor, out int value)
-        {
-            value = 0;
-            var propertyIndex = json.IndexOf(propertyName, cursor, StringComparison.Ordinal);
-            if (propertyIndex < 0) return false;
-
-            var colonIndex = json.IndexOf(':', propertyIndex + propertyName.Length);
-            if (colonIndex < 0) return false;
-
-            var start = colonIndex + 1;
-            while (start < json.Length && char.IsWhiteSpace(json[start])) start++;
-            var end = start;
-            if (end < json.Length && json[end] == '-') end++;
-            while (end < json.Length && char.IsDigit(json[end])) end++;
-            cursor = end;
-            return int.TryParse(json.Substring(start, end - start), out value);
-        }
     }
 }

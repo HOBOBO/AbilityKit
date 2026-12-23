@@ -1,21 +1,25 @@
 using System;
-using AbilityKit.Core.Snapshots.Routing;
 using AbilityKit.Demo.Moba.Share;
-using FrameSnapshotDispatcher = AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher;
 
 namespace AbilityKit.Game.Flow
 {
+    /// <summary>
+    /// 按来源路由绑定时钟与玩法投影模块，路由退役后立即停止消费。
+    /// </summary>
     public sealed class BattleGameplayPresentationFeature : IGamePhaseFeature
     {
         private readonly GameplayPresentationProfileCatalog _profiles;
         private readonly GameplayPresentationModuleRegistry _modules;
         private IBattleGameplayPresentationSource _context;
         private BattleGameplayPresentationState _state;
-        private FrameSnapshotDispatcher _dispatcher;
+        private readonly BattleSubscriptionGroup _subscriptions = new BattleSubscriptionGroup();
+        private BattleSnapshotBinding _binding;
+        private BattleSnapshotSubscriptionScope _scope;
         private bool _hasBoundDispatcher;
-        private IDisposable _clockSubscription;
-        private IGameplayProjectionModule _projection;
 
+        /// <summary>
+        /// 使用标准玩法资料与模块注册表创建投影入口。
+        /// </summary>
         public BattleGameplayPresentationFeature()
             : this(null, null)
         {
@@ -29,13 +33,26 @@ namespace AbilityKit.Game.Flow
             _modules = modules ?? GameplayPresentationModuleRegistry.Default;
         }
 
+        /// <summary>
+        /// 取得纯投影来源并尝试建立绑定；相同来源和状态的重复挂载复用订阅。
+        /// 更换任一目标时先撤销旧绑定，避免回调继续写入旧状态。
+        /// </summary>
         public void OnAttach(in GamePhaseContext ctx)
         {
-            _context = ctx.RequireFeature<IBattleGameplayPresentationSource>(nameof(BattleGameplayPresentationFeature));
+            var source = ctx.RequireFeature<IBattleGameplayPresentationSource>(nameof(BattleGameplayPresentationFeature));
+            if (!ReferenceEquals(_context, source) || !ReferenceEquals(_state, ctx.GameplayPresentation))
+            {
+                ClearSubscriptions();
+                if (!ReferenceEquals(_state, ctx.GameplayPresentation)) _hasBoundDispatcher = false;
+            }
+            _context = source;
             _state = ctx.GameplayPresentation;
             TryBind();
         }
 
+        /// <summary>
+        /// 检查路由更换或换代，建立新绑定；绑定失败继续传给阶段宿主。
+        /// </summary>
         public void Tick(in GamePhaseContext ctx, float deltaTime)
         {
             TryBind();
@@ -46,33 +63,47 @@ namespace AbilityKit.Game.Flow
             if (_state == null || _context == null) return;
             if (!_context.TryGetFrameSnapshots(out var snapshots))
             {
-                if (_dispatcher != null) ClearSubscriptions();
+                ClearSubscriptions();
                 return;
             }
-            if (ReferenceEquals(_dispatcher, snapshots) && _projection != null) return;
+            if (_scope != null && _binding.IsFor(_context)) return;
             ClearSubscriptions();
-            _dispatcher = snapshots;
-            var launch = _context.LaunchSpec;
-            if (_hasBoundDispatcher && !IsSameMatch(launch.GameplayId, launch.MatchId))
-                _state.Reset();
-            if (launch.GameplayId > 0)
+            var binding = new BattleSnapshotBinding(_context, snapshots);
+            try
             {
-                _state.SetLaunch(launch.GameplayId, launch.Players,
-                    _context.ResolveLocalControlPlayerId(), launch.TickRate, launch.MatchId);
-                var profile = _profiles.Get(launch.GameplayId);
-                _state.SelectModules(launch.GameplayId, profile.HudModuleId,
-                    profile.ProjectionModuleId, profile.SettlementModuleId);
+                var launch = _context.LaunchSpec;
+                if (_hasBoundDispatcher && !IsSameMatch(launch.GameplayId, launch.MatchId))
+                    _state.Reset();
+                if (launch.GameplayId > 0)
+                {
+                    _state.SetLaunch(launch.GameplayId, launch.Players,
+                        _context.ResolveLocalControlPlayerId(), launch.TickRate, launch.MatchId);
+                    var profile = _profiles.Get(launch.GameplayId);
+                    _state.SelectModules(launch.GameplayId, profile.HudModuleId,
+                        profile.ProjectionModuleId, profile.SettlementModuleId);
+                }
+                _hasBoundDispatcher = true;
+                _scope = _subscriptions.Add(new BattleSnapshotSubscriptionScope(in binding));
+                var state = _state;
+                _scope.Subscribe<GameplayClockData>(GameplayClockSnapshotRoute.OpCode,
+                    (_, value) => state.Apply(in value));
+                if (launch.GameplayId > 0)
+                {
+                    var projection = _subscriptions.Add(_modules.CreateProjection(_state.ProjectionModuleId));
+                    projection.Bind(_scope, state);
+                }
+                _binding = binding;
             }
-            _hasBoundDispatcher = true;
-            _clockSubscription = snapshots.Subscribe<GameplayClockData>(
-                GameplayClockSnapshotRoute.OpCode, (_, value) => _state.Apply(in value));
-            if (launch.GameplayId > 0)
+            catch
             {
-                _projection = _modules.CreateProjection(_state.ProjectionModuleId);
-                _projection.Bind(snapshots, _state);
+                ClearSubscriptions();
+                throw;
             }
         }
 
+        /// <summary>
+        /// 撤销本入口全部订阅，释放模块并丢弃来源引用。
+        /// </summary>
         public void OnDetach(in GamePhaseContext ctx)
         {
             ClearSubscriptions();
@@ -88,11 +119,14 @@ namespace AbilityKit.Game.Flow
 
         private void ClearSubscriptions()
         {
-            _clockSubscription?.Dispose();
-            _projection?.Dispose();
-            _clockSubscription = null;
-            _projection = null;
-            _dispatcher = null;
+            _binding = default;
+            var scope = _scope;
+            _scope = null;
+            /*
+             * 容器按逆序释放；先关闭作用域，避免模块释放时再次派发写入状态。
+             */
+            try { scope?.Dispose(); }
+            finally { _subscriptions.Clear(); }
         }
     }
 }

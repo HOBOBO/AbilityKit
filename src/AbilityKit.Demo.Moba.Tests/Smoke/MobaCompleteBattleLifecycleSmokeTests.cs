@@ -66,8 +66,6 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
             entry.Value.hasAttributeGroup && entry.Value.hasResourceContainer).ToArray();
         var victim = heroes.First(entry => entry.Value.team.Value == Team.Team1);
         var killer = heroes.First(entry => entry.Value.team.Value == Team.Team2);
-        var runner = services.Resolve<TriggerRunner<IWorldResolver>>();
-        var registry = services.Resolve<MobaEventSubscriptionRegistry>();
         var deaths = new GlobalEventRecordingRoot();
         var takedowns = new GlobalEventRecordingRoot();
         var events = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
@@ -80,8 +78,8 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         var objectRespawns = new List<object>();
         using var typedRespawnSubscription = events.Subscribe(new EventKey<UnitEventPayload>(respawnEventId), typedRespawns.Add);
         using var objectRespawnSubscription = events.Subscribe(new EventKey<object>(respawnEventId), objectRespawns.Add);
-        using var deathRegistration = Register(970001, MobaUnitTriggering.Events.Die, deaths);
-        using var takedownRegistration = Register(970002, MobaUnitTriggering.Events.HeroTakedown, takedowns);
+        using var deathRegistration = RegisterGlobalRule(services, 970001, MobaUnitTriggering.Events.Die, deaths);
+        using var takedownRegistration = RegisterGlobalRule(services, 970002, MobaUnitTriggering.Events.HeroTakedown, takedowns);
         var damage = services.Resolve<DamagePipelineService>();
 
         ExecuteLethalDamage(damage, killer.Key, victim.Key, victim.Value.GetMobaAttrs().Hp);
@@ -103,14 +101,86 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal(2, typedDeaths.Count);
         Assert.Single(deaths.Payloads);
         Assert.Single(takedowns.Payloads);
+    }
 
-        IDisposable Register(int id, string eventName, GlobalEventRecordingRoot root)
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Health_commit_and_heal_producers_dispatch_global_payloads_once_and_stop_after_unbinding(SyncMode syncMode)
+    {
+        var config = BattleStartConfig.CreateDefault();
+        config.SyncMode = syncMode;
+        using var battle = new ConsoleBattleBootstrapper(config);
+        StartStateImportBattle(battle);
+        for (var step = 0; step < 10; step++) battle.Tick();
+        var services = battle.RuntimeServices!;
+        var heroes = services.Resolve<MobaActorRegistry>().Entries.Where(entry => entry.Value != null && entry.Value.hasTeam &&
+            entry.Value.hasUnitSubType && entry.Value.unitSubType.Value == UnitSubType.Hero &&
+            entry.Value.hasResourceContainer).ToArray();
+        var source = heroes.First(entry => entry.Value.team.Value == Team.Team1);
+        var target = heroes.First(entry => entry.Value.team.Value == Team.Team2);
+        var bus = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var typedCommits = new List<MobaHealthChangeResult>();
+        var typedBefore = new List<MobaHealRequest>();
+        var typedAfter = new List<MobaHealthChangeResult>();
+        using var commitObserver = bus.Subscribe(
+            new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted)), typedCommits.Add);
+        using var beforeObserver = bus.Subscribe(
+            new EventKey<MobaHealRequest>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.BeforeApply)), typedBefore.Add);
+        using var afterObserver = bus.Subscribe(
+            new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.AfterApply)), typedAfter.Add);
+
+        var commitRoot = new GlobalEventRecordingRoot();
+        var beforeRoot = new GlobalEventRecordingRoot();
+        var afterRoot = new GlobalEventRecordingRoot();
+        using (RegisterGlobalRule(services, 970003, DamagePipelineEvents.HealthCommitted, commitRoot))
+        using (RegisterGlobalRule(services, 970004, HealPipelineEvents.BeforeApply, beforeRoot))
+        using (RegisterGlobalRule(services, 970005, HealPipelineEvents.AfterApply, afterRoot))
         {
-            Assert.True(registry.TryGetArgsType(eventName, out var argsType));
-            var plan = new TriggerPlan<object>(0, 0, id);
-            var record = new TriggerPlanJsonDatabase.Record(id, eventName, TriggeringIdUtil.GetEventEid(eventName),
-                TriggerPlanScope.Global, in plan, root);
-            return MobaGlobalEventPlanRegistration.Register(runner, argsType, in record);
+            Assert.True(HasObjectSubscriber(DamagePipelineEvents.HealthCommitted));
+            Assert.True(HasObjectSubscriber(HealPipelineEvents.BeforeApply));
+            Assert.True(HasObjectSubscriber(HealPipelineEvents.AfterApply));
+            var heal = DamageThenHeal();
+            Assert.Collection(commitRoot.Payloads,
+                payload => Assert.Equal(MobaHealthChangeKind.Damage, Assert.IsType<MobaHealthChangeResult>(payload).Kind),
+                payload => Assert.Equal(heal, Assert.IsType<MobaHealthChangeResult>(payload)));
+            Assert.Equal(typedCommits, commitRoot.Payloads.Cast<MobaHealthChangeResult>());
+            Assert.Equal(10f, Assert.Single(typedBefore).Value);
+            var transaction = Assert.IsType<MobaHealTransaction>(Assert.Single(beforeRoot.Payloads));
+            Assert.Equal(target.Key, transaction.TargetActorId);
+            Assert.Equal(heal, Assert.Single(typedAfter));
+            Assert.Equal(heal, Assert.IsType<MobaHealthChangeResult>(Assert.Single(afterRoot.Payloads)));
+        }
+
+        Assert.False(HasObjectSubscriber(DamagePipelineEvents.HealthCommitted));
+        Assert.False(HasObjectSubscriber(HealPipelineEvents.BeforeApply));
+        Assert.False(HasObjectSubscriber(HealPipelineEvents.AfterApply));
+        DamageThenHeal();
+        Assert.Equal(4, typedCommits.Count);
+        Assert.Equal(2, typedBefore.Count);
+        Assert.Equal(2, typedAfter.Count);
+        Assert.Equal(2, commitRoot.Payloads.Count);
+        Assert.Single(beforeRoot.Payloads);
+        Assert.Single(afterRoot.Payloads);
+
+        bool HasObjectSubscriber(string eventName) =>
+            bus.HasSubscribers(new EventKey<object>(TriggeringIdUtil.GetEventEid(eventName)));
+
+        MobaHealthChangeResult DamageThenHeal()
+        {
+            var attack = new AttackInfo
+            {
+                AttackerActorId = source.Key,
+                TargetActorId = target.Key,
+                DamageType = DamageType.True,
+                CritType = CritType.None,
+                ReasonKind = DamageReasonKind.Skill,
+            };
+            attack.BaseDamage.BaseValue = 20f;
+            Assert.NotNull(services.Resolve<DamagePipelineService>().Execute(attack));
+            var heal = services.Resolve<HealPipelineService>().Execute(new MobaHealRequest(source.Key, target.Key, 0, 10f));
+            Assert.True(heal.Succeeded);
+            return heal;
         }
     }
 
@@ -221,6 +291,77 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
             phase.Execute(context);
             return (phase, context);
         }
+    }
+
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Summon_lifecycle_dispatches_fixed_and_owner_channels_in_order(SyncMode syncMode)
+    {
+        var config = BattleStartConfig.CreateDefault();
+        config.SyncMode = syncMode;
+        using var battle = new ConsoleBattleBootstrapper(config);
+        StartStateImportBattle(battle);
+        var services = battle.RuntimeServices!;
+        var owner = services.Resolve<MobaActorRegistry>().Entries.First(entry => entry.Value.hasUnitSubType &&
+            entry.Value.unitSubType.Value == UnitSubType.Hero && entry.Value.hasTransform);
+        var bus = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var eventNames = new[]
+        {
+            MobaSummonTriggering.Events.Spawned, MobaSummonTriggering.Events.SpawnedByOwner(owner.Key),
+            MobaSummonTriggering.Events.Died, MobaSummonTriggering.Events.DiedByOwner(owner.Key),
+            MobaSummonTriggering.Events.Despawned, MobaSummonTriggering.Events.DespawnedByOwner(owner.Key),
+        };
+        var received = new List<(string EventName, string Channel, SummonEventPayload Payload)>();
+        var subscriptions = new List<IDisposable>();
+        try
+        {
+            foreach (var eventName in eventNames)
+            {
+                var eventId = TriggeringIdUtil.GetEventEid(eventName);
+                subscriptions.Add(bus.Subscribe(new EventKey<SummonEventPayload>(eventId),
+                    payload => received.Add((eventName, "typed", payload))));
+                subscriptions.Add(bus.Subscribe(new EventKey<object>(eventId),
+                    payload => received.Add((eventName, "object", Assert.IsType<SummonEventPayload>(payload)))));
+            }
+            var wrongOwnerId = TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.SpawnedByOwner(owner.Key + 1));
+            using var wrongOwner = bus.Subscribe(new EventKey<object>(wrongOwnerId), _ => Assert.Fail("Wrong owner event."));
+            var summons = services.Resolve<MobaSummonService>();
+            var forward = Vec3.Forward;
+            var position = owner.Value.transform.Value.Position + forward;
+            Assert.True(summons.TrySummon(owner.Key, 30030502, in position, in forward, default, out var summonActorId));
+            Assert.Equal(4, received.Count);
+            Assert.True(summons.TryDespawn(summonActorId, SummonDespawnReason.Killed));
+            for (var step = 0; step < 8 && received.Count < 12; step++) battle.Tick();
+
+            Assert.Equal(eventNames.SelectMany(name => new[] { (name, "typed"), (name, "object") }),
+                received.Select(item => (item.EventName, item.Channel)));
+            for (var index = 0; index < received.Count; index += 2)
+            {
+                var payload = received[index].Payload;
+                Assert.Same(payload, received[index + 1].Payload);
+                Assert.Equal(owner.Key, payload.OwnerActorId);
+                Assert.Equal(owner.Key, payload.RootOwnerActorId);
+                Assert.Equal(summonActorId, payload.SummonActorId);
+                Assert.Equal(30030502, payload.SummonId);
+                Assert.Equal((int)(index < 4 ? SummonDespawnReason.None : SummonDespawnReason.Killed), payload.Reason);
+            }
+            Assert.NotSame(received[0].Payload, received[2].Payload);
+        }
+        finally
+        {
+            foreach (var subscription in subscriptions) subscription.Dispose();
+        }
+    }
+
+    private static IDisposable RegisterGlobalRule(
+        IWorldResolver services, int id, string eventName, GlobalEventRecordingRoot root)
+    {
+        Assert.True(services.Resolve<MobaEventSubscriptionRegistry>().TryGetArgsType(eventName, out var argsType));
+        var plan = new TriggerPlan<object>(0, 0, id);
+        var record = new TriggerPlanJsonDatabase.Record(id, eventName, TriggeringIdUtil.GetEventEid(eventName),
+            TriggerPlanScope.Global, in plan, root);
+        return MobaGlobalEventPlanRegistration.Register(services.Resolve<TriggerRunner<IWorldResolver>>(), argsType, in record);
     }
 
     private sealed class GlobalEventRecordingRoot : ITriggerPlanExecutable
@@ -647,10 +788,12 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         });
     }
 
-    [Fact]
-    public void Ranged_minions_chase_and_launch_authoritative_projectiles_when_in_range()
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Ranged_minions_chase_and_launch_authoritative_projectiles_when_in_range(SyncMode syncMode)
     {
-        using var bootstrapper = CreateLaneBattle();
+        using var bootstrapper = CreateLaneBattle(syncMode);
         bootstrapper.Initialize();
         bootstrapper.Start();
         for (var i = 0; i < 8 && bootstrapper.Context.EcsWorld == null; i++) bootstrapper.Tick();
@@ -664,10 +807,19 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         var observedProjectile = false;
         var attacks = new List<MobaMinionAttackEvent>();
         var actors = services.Resolve<MobaActorRegistry>();
+        var events = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var eventId = TriggeringIdUtil.GetEventEid(MobaMinionEvents.Attack);
+        var published = new List<(string Channel, MobaMinionAttackEvent Payload)>();
+        using var typed = events.Subscribe(new EventKey<MobaMinionAttackEvent>(eventId),
+            payload => published.Add(("typed", payload)));
+        using var boxed = events.Subscribe(new EventKey<object>(eventId),
+            payload => published.Add(("object", Assert.IsType<MobaMinionAttackEvent>(payload))));
         for (var frame = 0; frame < 1200 && (!observedRangedAttack || !observedProjectile); frame++)
         {
             bootstrapper.Tick();
             combat.DrainAttacks(attacks);
+            Assert.Equal(attacks.SelectMany(payload => new[] { ("typed", payload), ("object", payload) }), published);
+            published.Clear();
             observedRangedAttack = attacks.Any(attack => attack.Archetype == MobaMinionArchetype.Ranged);
             observedProjectile |= projectileLinks.ActiveCount > 0 || actors.Entries.Any(entry =>
                 entry.Value != null && entry.Value.hasEntityMainType &&
@@ -677,6 +829,47 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.True(waves.ActiveCount > 0);
         Assert.True(observedRangedAttack, "Ranged minions should enter range and emit their attack event.");
         Assert.True(observedProjectile, "Ranged attacks should use the authoritative projectile actor/link lifecycle.");
+    }
+
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Minion_death_dispatches_the_kill_payload_in_both_worlds(SyncMode syncMode)
+    {
+        using var bootstrapper = CreateLaneBattle(syncMode);
+        bootstrapper.Initialize();
+        bootstrapper.Start();
+        for (var frame = 0; frame < 8 && bootstrapper.Context.EcsWorld == null; frame++) bootstrapper.Tick();
+        bootstrapper.SetupBattle();
+
+        var services = bootstrapper.RuntimeServices!;
+        var waves = services.Resolve<MobaMinionWaveService>();
+        for (var frame = 0; frame < 40 && waves.ActiveCount < 2; frame++) bootstrapper.Tick();
+        var minions = new List<MobaMinionRuntimeView>();
+        waves.CopyActiveRuntimeViews(minions);
+        var killer = minions.First(runtime => runtime.Team == Team.Team1);
+        var victim = minions.First(runtime => runtime.Team == Team.Team2);
+        Assert.True(services.Resolve<MobaActorRegistry>().TryGet(victim.ActorId, out var actor));
+
+        var events = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var eventId = TriggeringIdUtil.GetEventEid(MobaMinionEvents.Killed);
+        var published = new List<(string Channel, MobaMinionKilledEvent Payload)>();
+        using var typed = events.Subscribe(new EventKey<MobaMinionKilledEvent>(eventId),
+            payload => published.Add(("typed", payload)));
+        using var boxed = events.Subscribe(new EventKey<object>(eventId),
+            payload => published.Add(("object", Assert.IsType<MobaMinionKilledEvent>(payload))));
+
+        var damage = services.Resolve<DamagePipelineService>();
+        var combat = services.Resolve<MobaMinionCombatService>();
+        var drained = new List<MobaMinionKilledEvent>();
+        Assert.NotNull(ExecuteLethalDamage(damage, killer.ActorId, victim.ActorId, actor.GetMobaAttrs().Hp));
+        combat.DrainKills(drained);
+        var kill = Assert.Single(drained);
+        Assert.Equal(victim.ActorId, kill.ActorId);
+        Assert.Equal(killer.ActorId, kill.KillerActorId);
+        Assert.Equal(victim.WaveId, kill.WaveId);
+        Assert.Equal(victim.Archetype, kill.Archetype);
+        Assert.Equal(new[] { ("typed", kill), ("object", kill) }, published);
     }
 
     [Fact]
@@ -779,15 +972,9 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
                 channels.Add("object");
         });
 
-        foreach (var waypoint in route.Waypoints)
-        {
-            var pose = actor.transform.Value;
-            actor.ReplaceTransform(new Transform3(waypoint, pose.Rotation, pose.Scale));
-            waves.SetAiState(minion.ActorId, MobaMinionAiState.FollowingRoute);
-            waves.Tick();
-            if (!waves.TryGetRuntime(minion.ActorId, out _)) break;
-        }
-        waves.Tick();
+        var root = new GlobalEventRecordingRoot();
+        using (RegisterGlobalRule(services, 970006, MobaMinionEvents.BaseDamage, root))
+            MoveToTerminal(minion, actor);
 
         var terminalEvents = new List<MobaMinionBaseDamageEvent>();
         waves.DrainBaseDamageEvents(terminalEvents);
@@ -795,14 +982,39 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal((int)Team.Team2, terminal.TargetTeamId);
         Assert.Equal(new[] { "typed", "object" }, channels);
         Assert.Equal(initialHp - terminal.Damage, target.GetMobaAttrs().Hp);
+        Assert.Equal(terminal, Assert.IsType<MobaMinionBaseDamageEvent>(Assert.Single(root.Payloads)));
+
+        var otherMinion = minions.First(runtime => runtime.Team == Team.Team2);
+        Assert.True(actors.TryGet(otherMinion.ActorId, out var otherActor));
+        MoveToTerminal(otherMinion, otherActor);
+        terminalEvents.Clear();
+        waves.DrainBaseDamageEvents(terminalEvents);
+        Assert.Single(terminalEvents, payload => payload.ActorId == otherMinion.ActorId);
+        Assert.Single(root.Payloads);
+
+        void MoveToTerminal(MobaMinionRuntimeView runtime, global::ActorEntity entity)
+        {
+            var waypoints = runtime.Team == Team.Team1 ? route.Waypoints : route.Waypoints.Reverse();
+            foreach (var waypoint in waypoints)
+            {
+                var pose = entity.transform.Value;
+                entity.ReplaceTransform(new Transform3(waypoint, pose.Rotation, pose.Scale));
+                waves.SetAiState(runtime.ActorId, MobaMinionAiState.FollowingRoute);
+                waves.Tick();
+                if (!waves.TryGetRuntime(runtime.ActorId, out _)) break;
+            }
+            waves.Tick();
+        }
     }
 
     [Theory]
-    [InlineData(1, 2)]
-    [InlineData(2, 1)]
-    public void Minion_push_destroys_tower_then_base_and_publishes_winner(int sourceTeam, int targetTeam)
+    [InlineData(SyncMode.Lockstep, 1, 2)]
+    [InlineData(SyncMode.Lockstep, 2, 1)]
+    [InlineData(SyncMode.SnapshotAuthority, 1, 2)]
+    [InlineData(SyncMode.SnapshotAuthority, 2, 1)]
+    public void Minion_push_destroys_tower_then_base_and_publishes_winner(SyncMode syncMode, int sourceTeam, int targetTeam)
     {
-        using var bootstrapper = CreateLaneBattle();
+        using var bootstrapper = CreateLaneBattle(syncMode);
         bootstrapper.Initialize();
         bootstrapper.Start();
         for (var i = 0; i < 8 && bootstrapper.Context.EcsWorld == null; i++) bootstrapper.Tick();
@@ -816,12 +1028,17 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
             entry.Value.hasEntityMainType && entry.Value.entityMainType.Value == EntityMainType.Unit &&
             entry.Value.hasUnitSubType && entry.Value.unitSubType.Value == UnitSubType.Tower &&
             entry.Value.hasTeam && (int)entry.Value.team.Value == targetTeam);
-        var destroyedCount = 0;
-        var destroyedEventId = AbilityKit.Demo.Moba.Services.TriggeringIdUtil
-            .GetEventEid(MobaStructureEvents.Destroyed);
-        using var destroyedSubscription = events.Subscribe(
-            new EventKey<MobaStructureEventArgs>(destroyedEventId),
-            _ => destroyedCount++);
+        var damageEventId = TriggeringIdUtil.GetEventEid(MobaStructureEvents.Damaged);
+        var destroyEventId = TriggeringIdUtil.GetEventEid(MobaStructureEvents.Destroyed);
+        var published = new List<(string Channel, MobaStructureEventArgs Payload)>();
+        using var damaged = events.Subscribe(new EventKey<MobaStructureEventArgs>(damageEventId),
+            payload => published.Add(("damaged.typed", payload)));
+        using var boxedDamaged = events.Subscribe(new EventKey<object>(damageEventId),
+            payload => published.Add(("damaged.object", Assert.IsType<MobaStructureEventArgs>(payload))));
+        using var destroyed = events.Subscribe(new EventKey<MobaStructureEventArgs>(destroyEventId),
+            payload => published.Add(("destroyed.typed", payload)));
+        using var boxedDestroyed = events.Subscribe(new EventKey<object>(destroyEventId),
+            payload => published.Add(("destroyed.object", Assert.IsType<MobaStructureEventArgs>(payload))));
 
         void Push(int damage)
         {
@@ -839,14 +1056,25 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
 
         Push(1000000);
         Assert.Equal(MobaGameplayPhase.Running, gameplay.Phase);
-        Assert.Equal(1, destroyedCount);
+        var towerDamage = published[0].Payload;
+        Assert.Equal(teamTwoTower.Key, towerDamage.StructureActorId);
+        Assert.Equal(targetTeam, towerDamage.TeamId);
+        Assert.Equal(0f, towerDamage.RemainingHp);
+        Assert.Equal(new[] { ("damaged.typed", towerDamage), ("damaged.object", towerDamage),
+            ("destroyed.typed", towerDamage), ("destroyed.object", towerDamage) }, published);
+        boxedDestroyed.Dispose();
+        published.Clear();
 
         bootstrapper.Tick();
         Push(1000000);
         Assert.Equal(MobaGameplayPhase.Ended, gameplay.Phase);
         Assert.Equal("base_destroyed", gameplay.LastResult.Reason);
         Assert.Equal(sourceTeam, gameplay.LastResult.WinTeamId);
-        Assert.Equal(2, destroyedCount);
+        var baseDamage = published[0].Payload;
+        Assert.NotEqual(towerDamage.StructureActorId, baseDamage.StructureActorId);
+        Assert.Equal(0f, baseDamage.RemainingHp);
+        Assert.Equal(new[] { ("damaged.typed", baseDamage), ("damaged.object", baseDamage),
+            ("destroyed.typed", baseDamage) }, published);
 
         var matchSnapshot = new MobaGameplayMatchSnapshotService(
             gameplay, services.Resolve<MobaGameplayVariableService>());
@@ -856,8 +1084,9 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal(sourceTeam, matchData.WinTeamId);
         Assert.Equal("base_destroyed", matchData.EndReason);
 
+        published.Clear();
         Push(1000000);
-        Assert.Equal(2, destroyedCount);
+        Assert.Empty(published);
         Assert.Equal(sourceTeam, gameplay.LastResult.WinTeamId);
         Assert.True(teamTwoTower.Value.hasAttributeGroup);
         Assert.Equal(0f, teamTwoTower.Value.GetMobaAttrs().Hp);
@@ -1181,10 +1410,13 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal((int)Team.Team2, gameplay.LastResult.WinTeamId);
     }
 
-    [Fact]
-    public void Configured_time_limit_ends_game_as_draw()
+    [Theory]
+    [InlineData(SyncMode.Lockstep)]
+    [InlineData(SyncMode.SnapshotAuthority)]
+    public void Configured_time_limit_ends_game_as_draw(SyncMode syncMode)
     {
         var startConfig = BattleStartConfig.CreateDefault();
+        startConfig.SyncMode = syncMode;
         startConfig.GameplayId = 2;
         using var bootstrapper = new ConsoleBattleBootstrapper(startConfig);
         bootstrapper.Initialize();
@@ -1206,6 +1438,35 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.Equal(gameplay.GetClockState().RemainingMilliseconds, firstClock.RemainingMilliseconds);
         Assert.Equal(gameplay.GetClockState().ElapsedMilliseconds, firstClock.ElapsedMilliseconds);
         Assert.False(clockEmitter.TryGetSnapshot(new FrameIndex(10001), out _));
+        var bus = bootstrapper.RuntimeServices.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
+        var lifecycleEvents = new List<(string Name, GameplayLifecycleEventArgs Args)>();
+        var objectCount = 0;
+        var emptyCount = 0;
+        using var emptySubscription = bus.Subscribe(new EventKey<GameplayLifecycleEventArgs>(TriggeringIdUtil.GetEventEid(string.Empty)),
+            _ => emptyCount++);
+        gameplay.PublishGameplayEvent(null!, "ignored");
+        gameplay.PublishGameplayEvent(string.Empty, "ignored");
+        Assert.Equal(0, emptyCount);
+        using var tickSubscription = Subscribe(GameplayTriggerEvents.Tick);
+        using var expiredSubscription = Subscribe(GameplayTriggerEvents.TimeExpired);
+        using var endedSubscription = Subscribe(GameplayTriggerEvents.Ended);
+        using var startedSubscription = Subscribe(GameplayTriggerEvents.Started);
+        using var scoreSubscription = Subscribe(GameplayTriggerEvents.ScoreChanged);
+        using var tickObject = bus.Subscribe(new EventKey<object>(TriggeringIdUtil.GetEventEid(GameplayTriggerEvents.Tick)), _ => objectCount++);
+        const string configuredEvent = "gameplay.rule_expired";
+        using var configuredSubscription = Subscribe(configuredEvent);
+        using var configuredObjectSubscription = bus.Subscribe(new EventKey<object>(TriggeringIdUtil.GetEventEid(configuredEvent)), _ => objectCount++);
+        var timeRule = new MobaTimeLimitRule(1f, configuredEvent);
+        timeRule.Start(gameplay);
+        timeRule.Tick(1f);
+        timeRule.Tick(1f);
+        timeRule.Stop();
+        Assert.Equal(configuredEvent, Assert.Single(lifecycleEvents).Name);
+        Assert.Equal("time_expired", lifecycleEvents[0].Args.Reason);
+        Assert.Equal(gameplay.ElapsedSeconds, lifecycleEvents[0].Args.ElapsedSeconds);
+        Assert.Equal(0f, lifecycleEvents[0].Args.DeltaSeconds);
+        lifecycleEvents.Clear();
+        gameplay.PublishScoreChanged("test_score", 1, 2d);
         gameplay.Tick(gameplay.CurrentGameplay.DefaultDurationMs / 1000f);
         Assert.Equal(MobaGameplayPhase.Ended, gameplay.Phase);
         Assert.Equal(0f, gameplay.GetClockState().RemainingSeconds);
@@ -1214,6 +1475,26 @@ public sealed class MobaCompleteBattleLifecycleSmokeTests
         Assert.True(GameplayClockSnapshotCodec.TryDecode(ended.Payload, out var endedClock));
         Assert.Equal(GameplayClockPhase.Ended, endedClock.Phase);
         Assert.Equal(0, endedClock.RemainingMilliseconds);
+        Assert.Equal(new[] { GameplayTriggerEvents.ScoreChanged, GameplayTriggerEvents.Tick,
+            GameplayTriggerEvents.Ended, GameplayTriggerEvents.TimeExpired }, lifecycleEvents.Select(item => item.Name));
+        Assert.Equal(1, lifecycleEvents[0].Args.TeamId);
+        Assert.Equal(2d, lifecycleEvents[0].Args.Score);
+        Assert.Equal("time_expired", lifecycleEvents[3].Args.Reason);
+        Assert.Equal(0, lifecycleEvents[2].Args.WinTeamId);
+        gameplay.PublishGameplayEvent(configuredEvent, "after_end");
+        Assert.DoesNotContain(lifecycleEvents, item => item.Name == configuredEvent);
+        Assert.Equal(0, objectCount);
+        gameplay.Start(gameplay.CurrentGameplayId);
+        Assert.Equal(GameplayTriggerEvents.Started, lifecycleEvents.Last().Name);
+        Assert.Equal(0f, lifecycleEvents.Last().Args.ElapsedSeconds);
+        tickSubscription.Dispose();
+        gameplay.Tick(0.1f);
+        Assert.Equal(5, lifecycleEvents.Count);
+        Assert.Equal(0, objectCount);
+
+        IDisposable Subscribe(string name) => bus.Subscribe(
+            new EventKey<GameplayLifecycleEventArgs>(TriggeringIdUtil.GetEventEid(name)),
+            args => lifecycleEvents.Add((name, args)));
     }
 
     [Fact]

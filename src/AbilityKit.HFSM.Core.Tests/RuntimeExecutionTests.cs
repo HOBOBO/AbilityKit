@@ -23,15 +23,23 @@ public sealed class RuntimeExecutionTests
 
         runtime.Initialize(0, Fixed64.Zero);
         Assert.Equal(new[] { "root/active", "combat/idle" }, runtime.GetActivePath());
+        var idlePath = runtime.GetActivePathText();
+        Assert.Equal("root/active/combat/idle", idlePath);
+        Assert.Same(idlePath, runtime.GetActivePathText(idlePath));
+        Assert.Equal(idlePath, runtime.GetActivePathText("root/active"));
+        Assert.Equal(idlePath, runtime.GetActivePathText("root/active/combat/idle/extra"));
+        Assert.Equal(idlePath, runtime.GetActivePathText("root/active:combat/idle"));
 
         Assert.True(runtime.Trigger("attack"));
         Assert.Equal(new[] { "root/active", "combat/attack" }, runtime.GetActivePath());
+        Assert.Equal("root/active/combat/attack", runtime.GetActivePathText(idlePath));
 
         owner.Trace.Clear();
         owner.Finish = true;
         runtime.Tick(1, Fixtures.Time(1));
 
         Assert.Equal(new[] { "root/done" }, runtime.GetActivePath());
+        Assert.Equal("root/done", runtime.GetActivePathText(idlePath));
         Assert.Equal(
             new[] { "exit:child-attack", "exit:root-active", "enter:root-done", "tick:root-done" },
             owner.Trace);

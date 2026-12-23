@@ -11,6 +11,9 @@ public interface IComponentSourceScanner
     /// <summary>true = RawField.TypeText 已是全限定名，ModelBuilder 跳过 TypeResolver。</summary>
     bool ProvidesResolvedFieldTypes { get; }
 
+    (List<Scanner.RawComponent> Components, List<Scanner.RawPlainType> PlainTypes) ScanAll(IReadOnlyList<string> sourceDirs)
+        => (Scan(sourceDirs), ScanPlainTypes(sourceDirs));
+
     /// <summary>扫描源目录，返回原始组件定义。源码不合规时抛 <see cref="Diagnostics.CodeGenException"/>（exit 3）。</summary>
     List<Scanner.RawComponent> Scan(IEnumerable<string> sourceDirs);
 

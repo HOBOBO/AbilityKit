@@ -26,8 +26,8 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     {
         var damage = GameplayCounterDamageSchema.Instance;
         var consume = ConsumeGameplayCounterSchema.Instance;
-        var validateDamage = MobaGeneratedPlanActionPresenceCatalog.GetValidator(damage.ConfigActionName);
-        var validateConsume = MobaGeneratedPlanActionPresenceCatalog.GetValidator(consume.ConfigActionName);
+        var validateDamage = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(damage.ConfigActionName);
+        var validateConsume = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(consume.ConfigActionName);
         var args = new Dictionary<string, ActionArgValue>
         {
             ["id_1"] = ActionArgValue.OfString("invalid", "id_1"),
@@ -84,7 +84,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         var args = new[] { new KeyValuePair<string, ActionArgValue>(key, ActionArgValue.OfConst(0, key)) };
         Assert.Equal(valid, schema.TryValidateArgs(args, out var error));
         Assert.Equal(valid ? null : missing, error);
-        Assert.Equal(error, MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName)(new[] { key }));
+        Assert.Equal(error, MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName)(new[] { key }));
     }
 
     [Fact]
@@ -161,7 +161,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
 
         Assert.Equal(valid, schema.TryValidateArgs(args.ToArray(), out var error));
         Assert.Equal(valid ? null : "skill_id is required.", error);
-        Assert.Equal(error, MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName)(args.Keys));
+        Assert.Equal(error, MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName)(args.Keys));
     }
 
     [Fact]
@@ -191,8 +191,11 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         Assert.Equal(10, parsed.Priority);
     }
 
-    [Fact]
-    public void Generated_skill_param_modifier_preserves_aliases_enum_and_target_payload()
+    [Theory]
+    [InlineData("operation", ModifierOp.Mul)]
+    [InlineData("op", ModifierOp.Custom)]
+    [InlineData("op", (ModifierOp)101)]
+    public void Generated_skill_param_modifier_preserves_aliases_enum_and_target_payload(string operationKey, ModifierOp operation)
     {
         var schema = AddSkillParamModifierSchema.Instance;
         var payloads = new PayloadAccessorRegistry();
@@ -204,7 +207,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
             ["parameter"] = ActionArgValue.OfConst(3, "parameter"),
             ["amount"] = ActionArgValue.OfConst(1.25, "amount"),
             ["source"] = ActionArgValue.OfConst(7, "source"),
-            ["op"] = ActionArgValue.OfConst((int)ModifierOp.Custom, "op"),
+            [operationKey] = ActionArgValue.OfConst((int)operation, operationKey),
             ["priority"] = ActionArgValue.OfConst(20, "priority"),
             ["target_payload_field_id"] = ActionArgValue.OfConst(SkillRulePayloadFields.FieldId(SkillRulePayloadFields.TargetActorId), "target_payload_field_id")
         };
@@ -213,7 +216,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         Assert.Equal(3, parsed.ParameterId);
         Assert.Equal(1.25f, parsed.Value);
         Assert.Equal(7, parsed.SourceId);
-        Assert.Equal(ModifierOp.Custom, parsed.Operation);
+        Assert.Equal(operation, parsed.Operation);
         Assert.Equal(20, parsed.Priority);
         Assert.Equal(42, parsed.TargetRequest.TargetPayloadActorId);
         Assert.Equal(MobaActionTargetSourceCode.ExplicitActor, parsed.TargetRequest.SourceCode);
@@ -251,6 +254,19 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         Assert.False(schema.TryValidateArgs(args.ToArray(), out error));
         Assert.Null(error);
         Assert.Equal(default(DamageStructureFromMinionArgs), schema.ParseArgs(args, default));
+    }
+
+    [Fact]
+    public void Generated_remove_projectile_preserves_permissive_parameterless_contract()
+    {
+        var schema = RemoveProjectileSchema.Instance;
+        var args = new Dictionary<string, ActionArgValue>();
+        Assert.True(schema.TryValidateArgs(args.ToArray(), out var error));
+        Assert.Null(error);
+        args["unused"] = ActionArgValue.OfConst(5, "unused");
+        Assert.True(schema.TryValidateArgs(args.ToArray(), out error));
+        Assert.Null(error);
+        Assert.Equal(default(RemoveProjectileArgs), schema.ParseArgs(args, default));
     }
 
     [Fact]
@@ -339,33 +355,56 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         Assert.Equal("distanceScaleReference", Assert.Throws<ArgumentOutOfRangeException>(() => schema.ParseArgs(args, ctx)).ParamName);
     }
 
-    [Fact]
-    public void Generated_start_cooldown_uses_explicit_identity_before_payload_fallback()
+    [Theory]
+    [InlineData(702, 2, 702, 2)]
+    [InlineData(702, -1, 702, 3)]
+    [InlineData(null, 2, 701, 2)]
+    [InlineData(0, null, 701, 3)]
+    [InlineData(-1, 0, 701, 3)]
+    public void Generated_start_cooldown_uses_explicit_identity_before_payload_fallback(
+        int? configuredId, int? configuredSlot, int expectedId, int expectedSlot)
     {
         var schema = StartCooldownSchema.Instance;
         var payloads = new PayloadAccessorRegistry();
-        payloads.RegisterDoubleAccessor<SkillCastContext>(new SkillCastContextPayloadAccessor());
+        var accessor = new RecordingSkillCastPayloadAccessor();
+        payloads.RegisterDoubleAccessor<SkillCastContext>(accessor);
         var ctx = new ExecCtx<IWorldResolver>(null, null, null, null, null, payloads, null, null, null, default, default);
         var parseContext = new TriggerActionParseContext(new SkillCastContext { SkillId = 701, SkillSlot = 3 });
         var args = new Dictionary<string, ActionArgValue>
         {
-            ["durationms_1"] = ActionArgValue.OfConst(500, "durationms_1"),
-            ["skillid"] = ActionArgValue.OfConst(702, "skillid"),
-            ["slot"] = ActionArgValue.OfConst(-1, "slot")
+            ["durationms_1"] = ActionArgValue.OfConst(500, "durationms_1")
         };
+        if (configuredId.HasValue) args["skillid"] = ActionArgValue.OfConst(configuredId.Value, "skillid");
+        if (configuredSlot.HasValue) args["slot"] = ActionArgValue.OfConst(configuredSlot.Value, "slot");
         Assert.True(schema.TryValidateArgs(args.ToArray(), out var error), error);
         var parsed = schema.ParseArgs(args, ctx, in parseContext);
-        Assert.Equal(702, parsed.SkillId);
-        Assert.Equal(3, parsed.SkillSlot);
+        Assert.Equal(expectedId, parsed.SkillId);
+        Assert.Equal(expectedSlot, parsed.SkillSlot);
         Assert.Equal(500, parsed.CooldownMs);
-        Assert.Equal(0, schema.ParseArgs(args, ctx).SkillSlot);
-        args.Remove("skillid");
-        args["slot"] = ActionArgValue.OfConst(2, "slot");
-        parsed = schema.ParseArgs(args, ctx, in parseContext);
-        Assert.Equal(701, parsed.SkillId);
-        Assert.Equal(2, parsed.SkillSlot);
+        var expectedFields = new List<int>();
+        if (expectedId == 701) expectedFields.Add(SkillRulePayloadFields.FieldId(SkillRulePayloadFields.SkillId));
+        if (expectedSlot == 3) expectedFields.Add(SkillRulePayloadFields.FieldId(SkillRulePayloadFields.SkillSlot));
+        Assert.Equal(expectedFields, accessor.ReadFields);
+
+        var withoutPayload = new StartCooldownArgs(Math.Max(0, configuredId ?? 0), Math.Max(0, configuredSlot ?? 0), 500);
+        accessor.ReadFields.Clear();
+        Assert.Equal(withoutPayload, schema.ParseArgs(args, ctx));
+        Assert.Equal(withoutPayload, schema.ParseArgs(args, default, in parseContext));
+        Assert.Empty(accessor.ReadFields);
         args["durationms_1"] = ActionArgValue.OfString("invalid", "durationms_1");
         Assert.False(schema.TryValidateArgs(args.ToArray(), out _));
+    }
+
+    private sealed class RecordingSkillCastPayloadAccessor : IPayloadDoubleAccessor<SkillCastContext>
+    {
+        private readonly SkillCastContextPayloadAccessor _inner = new();
+        public List<int> ReadFields { get; } = new();
+
+        public bool TryGet(in SkillCastContext args, int fieldId, out double value)
+        {
+            ReadFields.Add(fieldId);
+            return _inner.TryGet(in args, fieldId, out value);
+        }
     }
 
     [Fact]
@@ -404,6 +443,64 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     }
 
     [Theory]
+    [InlineData(0, true, true)]
+    [InlineData(1, true, true)]
+    [InlineData(0.5, false, true)]
+    [InlineData(-0.1, false, false)]
+    [InlineData(1.1, false, false)]
+    [InlineData(double.NaN, false, false)]
+    [InlineData(double.PositiveInfinity, false, false)]
+    [InlineData(double.NegativeInfinity, false, false)]
+    public void Declared_constant_ranges_preserve_exact_numeric_contracts(double value, bool dashValid, bool cooldownValid)
+    {
+        const string collision = "collision_selection";
+        const string ratio = "reduction_ratio";
+        var dash = DashSchema.Instance;
+        var cooldown = ResetCooldownSchema.Instance;
+        var dashArgs = new Dictionary<string, ActionArgValue> { [collision] = ActionArgValue.OfConst(value, collision) };
+        var cooldownArgs = new Dictionary<string, ActionArgValue>
+        {
+            ["skillid"] = ActionArgValue.OfConst(1, "skillid"),
+            [ratio] = ActionArgValue.OfConst(value, ratio)
+        };
+        Assert.Equal(dashValid, dash.TryValidateArgs(dashArgs.ToArray(), out var dashError));
+        Assert.Equal(cooldownValid, cooldown.TryValidateArgs(cooldownArgs.ToArray(), out var cooldownError));
+        Assert.Equal(dashValid ? null : "collision_selection must be 0 (default) or 1 (living enemies)", dashError);
+        Assert.Equal(cooldownValid ? null : "reduction_ratio must be a constant in [0,1]", cooldownError);
+        Assert.Equal(dashError, MobaGeneratedPlanActionValidationCatalog.GetNumericConstantValidator(dash.ConfigActionName)(dashArgs.ToArray()));
+        Assert.Equal(cooldownError, MobaGeneratedPlanActionValidationCatalog.GetNumericConstantValidator(cooldown.ConfigActionName)(cooldownArgs.ToArray()));
+
+        dashArgs.Clear();
+        cooldownArgs.Remove(ratio);
+        Assert.True(dash.TryValidateArgs(dashArgs.ToArray(), out dashError));
+        Assert.True(cooldown.TryValidateArgs(cooldownArgs.ToArray(), out cooldownError));
+        dashArgs["COLLISION_SELECTION"] = ActionArgValue.OfConst(value, "COLLISION_SELECTION");
+        dashArgs["collision_selection2"] = ActionArgValue.OfConst(value, "collision_selection2");
+        cooldownArgs["REDUCTION_RATIO"] = ActionArgValue.OfConst(value, "REDUCTION_RATIO");
+        cooldownArgs["reduction_ratio2"] = ActionArgValue.OfConst(value, "reduction_ratio2");
+        Assert.True(dash.TryValidateArgs(dashArgs.ToArray(), out dashError), dashError);
+        Assert.True(cooldown.TryValidateArgs(cooldownArgs.ToArray(), out cooldownError), cooldownError);
+    }
+
+    [Fact]
+    public void Declared_constant_ranges_reject_dynamic_sources_and_typed_values()
+    {
+        const string collision = "collision_selection";
+        const string ratio = "reduction_ratio";
+        foreach (var argument in new[] { ActionArgValue.Of(NumericValueRef.Blackboard(1, 2), collision), ActionArgValue.OfString("1", collision) })
+        {
+            Assert.False(DashSchema.Instance.TryValidateArgs(new[] { new KeyValuePair<string, ActionArgValue>(collision, argument) }, out var error));
+            Assert.Equal("collision_selection must be 0 (default) or 1 (living enemies)", error);
+            Assert.False(ResetCooldownSchema.Instance.TryValidateArgs(new[]
+            {
+                new KeyValuePair<string, ActionArgValue>("skillid", ActionArgValue.OfConst(1, "skillid")),
+                new KeyValuePair<string, ActionArgValue>(ratio, argument)
+            }, out error));
+            Assert.Equal("reduction_ratio must be a constant in [0,1]", error);
+        }
+    }
+
+    [Theory]
     [InlineData("reduction_ratio", "reducems", true)]
     [InlineData("REDUCTION_RATIO_1", "REDUCEMS2", true)]
     [InlineData("reduction_ratio_extra", "reducems", false)]
@@ -417,7 +514,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
             [reduction] = ActionArgValue.OfConst(0, reduction)
         };
         Assert.Equal(!conflict, schema.TryValidateArgs(args.ToArray(), out var error));
-        var validateKeys = MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName);
+        var validateKeys = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName);
         Assert.Equal(error, validateKeys(args.Keys));
         if (conflict) Assert.Equal("reduction_ratio and reduction_ms are mutually exclusive", error);
         args.Remove(reduction);
@@ -469,11 +566,37 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         Assert.Equal(conflictBeforeRange && error != null ? error : "damage_min must be non-negative", actual);
     }
 
+    [Theory]
+    [InlineData("damage_min", "DAMAGEMAX", "damage_max must be non-negative and greater than or equal to damage_min")]
+    [InlineData("target_missing_hp_bonus_min", "TARGETMISSINGHPBONUSMAX", "target_missing_hp_bonus_max must be greater than or equal to target_missing_hp_bonus_min")]
+    public void Give_damage_compares_explicit_constant_bounds_without_defaulting_missing_or_indexed_keys(string lower, string upper, string invertedError)
+    {
+        var args = new Dictionary<string, ActionArgValue>
+        {
+            ["damage_value"] = ActionArgValue.OfConst(5, "damage_value"),
+            [lower] = ActionArgValue.OfConst(3, lower),
+            [upper] = ActionArgValue.OfConst(2, upper)
+        };
+        if (lower == "target_missing_hp_bonus_min")
+            args["target_missing_hp_ratio_coefficient"] = ActionArgValue.OfConst(0.25, "target_missing_hp_ratio_coefficient");
+        var schema = GiveDamageSchema.Instance;
+        Assert.False(schema.TryValidateArgs(args.ToArray(), out var error));
+        Assert.Equal(invertedError, error);
+        args[upper] = ActionArgValue.OfConst(3, upper);
+        Assert.True(schema.TryValidateArgs(args.ToArray(), out error), error);
+        args.Remove(upper);
+        args[upper + "_1"] = ActionArgValue.OfConst(2, upper + "_1");
+        Assert.True(schema.TryValidateArgs(args.ToArray(), out error), error);
+        args.Remove(lower);
+        args[upper] = ActionArgValue.OfConst(0, upper);
+        Assert.True(schema.TryValidateArgs(args.ToArray(), out error), error);
+    }
+
     [Fact]
     public void Generated_damage_relations_preserve_optional_groups_aliases_and_diagnostics()
     {
         var schema = GiveDamageSchema.Instance;
-        var validateKeys = MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName);
+        var validateKeys = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName);
         var args = new Dictionary<string, ActionArgValue> { ["damage_value"] = ActionArgValue.OfConst(5, "damage_value") };
         Assert.True(schema.TryValidateArgs(args.ToArray(), out var error), error);
         Assert.Null(validateKeys(args.Keys));
@@ -557,20 +680,33 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         args["layoutkind"] = ActionArgValue.OfConst(1, "layoutkind");
         args["count"] = ActionArgValue.OfConst(4, "count");
         args["apothem"] = ActionArgValue.OfConst(2.5, "apothem");
+        args["start_angle_deg"] = ActionArgValue.OfConst(10, "start_angle_deg");
+        args["angle_step_deg"] = ActionArgValue.OfConst(60, "angle_step_deg");
+        args["edge_width"] = ActionArgValue.OfConst(3, "edge_width");
+        args["edge_length"] = ActionArgValue.OfConst(5, "edge_length");
+        args["claim_unit_sub_type_mask"] = ActionArgValue.OfConst(15, "claim_unit_sub_type_mask");
         args["front_anchor"] = ActionArgValue.OfConst(-1, "front_anchor");
         args["targetactorid"] = ActionArgValue.OfConst(42, "targetactorid");
         var output = new BlackboardWriteTarget(1, 2, BlackboardKeyType.Int, "local");
+        var countOutput = new BlackboardWriteTarget(1, 3, BlackboardKeyType.Int, "local");
         args["area_result"] = ActionArgValue.OfBlackboardTarget(in output, "area_result");
+        args["spawn_count"] = ActionArgValue.OfBlackboardTarget(in countOutput, "spawn_count");
         var parsed = pattern.ParseArgs(args, default);
         Assert.Equal(parsed, batch.ParseArgs(args, default));
         Assert.Equal(7, parsed.AreaId);
         Assert.Equal(1, parsed.PatternKind);
         Assert.Equal(4, parsed.PatternCount);
         Assert.Equal(2.5f, parsed.PatternApothem);
+        Assert.Equal(10f, parsed.PatternStartAngleDeg);
+        Assert.Equal(60f, parsed.PatternAngleStepDeg);
+        Assert.Equal(3f, parsed.PatternEdgeWidth);
+        Assert.Equal(5f, parsed.PatternEdgeLength);
+        Assert.Equal(15, parsed.ClaimUnitSubTypeMask);
         Assert.True(parsed.AnchorAtOrigin);
         Assert.True(parsed.HasTargetRequest);
         Assert.Equal(42, parsed.TargetRequest.TargetActorId);
         Assert.Equal(output, parsed.ResultTarget);
+        Assert.Equal(countOutput, parsed.ResultCountTarget);
         args.Remove("targetactorid");
         args["targetactorid_1"] = ActionArgValue.OfConst(42, "targetactorid_1");
         Assert.False(pattern.ParseArgs(args, default).HasTargetRequest);
@@ -602,7 +738,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     }
 
     [Fact]
-    public void Generated_summon_preserves_factory_defaults_aliases_and_birth_attributes()
+    public void Generated_summon_preserves_defaults_aliases_and_birth_attributes()
     {
         var schema = SpawnSummonSchema.Instance;
         var args = new Dictionary<string, ActionArgValue>();
@@ -614,22 +750,55 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         Assert.False(schema.TryValidateArgs(args.ToArray(), out var error));
         Assert.Equal("spawn_summon is missing required parameter 'summon_id'", error);
         args["summonid_1"] = ActionArgValue.OfConst(7, "summonid_1");
+        args["position"] = ActionArgValue.OfConst(1, "position");
+        args["rotation"] = ActionArgValue.OfConst(2, "rotation");
+        args["intervalms"] = ActionArgValue.OfConst(125.5, "intervalms");
         args["duration_skill_level_parameter"] = ActionArgValue.OfString("lifetime", "duration_skill_level_parameter");
         args["birth_attributes"] = ActionArgValue.OfString("[{\"attribute\":1,\"magnitude_terms\":[{\"value\":25}]}]", "birth_attributes");
+        args["count"] = ActionArgValue.OfConst(3, "count");
+        args["query_id"] = ActionArgValue.OfConst(42, "query_id");
+        args["target"] = ActionArgValue.OfConst(4, "target");
         var output = new BlackboardWriteTarget(1, 2, BlackboardKeyType.Int, "local");
+        var countOutput = new BlackboardWriteTarget(1, 3, BlackboardKeyType.Int, "local");
         args["summon_result"] = ActionArgValue.OfBlackboardTarget(in output, "summon_result");
+        args["summon_count"] = ActionArgValue.OfBlackboardTarget(in countOutput, "summon_count");
         Assert.True(schema.TryValidateArgs(args.ToArray(), out error), error);
         parsed = schema.ParseArgs(args, default);
         Assert.Equal(7, parsed.SummonId);
+        Assert.Equal(1, parsed.PositionMode);
+        Assert.Equal(2, parsed.RotationMode);
+        Assert.Equal(125.5f, parsed.IntervalMs);
+        Assert.Equal(0f, parsed.DurationMs);
         Assert.Equal("lifetime", parsed.DurationSkillLevelParameter);
         Assert.Equal(BattleAttributeType.HP, Assert.Single(parsed.BirthAttributes).Attribute);
+        Assert.Equal(3, parsed.TotalCount);
+        Assert.Equal(42, parsed.QueryTemplateId);
+        Assert.Equal(4, parsed.TargetMode);
         Assert.Equal(output, parsed.ResultTarget);
+        Assert.Equal(countOutput, parsed.ResultCountTarget);
         args["birth_attributes"] = ActionArgValue.OfString("[]", "birth_attributes");
         Assert.Empty(schema.ParseArgs(args, default).BirthAttributes);
         args["birth_attributes"] = ActionArgValue.OfString("", "birth_attributes");
         Assert.Null(schema.ParseArgs(args, default).BirthAttributes);
         Assert.False(schema.TryValidateArgs(args.ToArray(), out error));
         Assert.Equal("birth_attributes requires constant JSON", error);
+    }
+
+    [Fact]
+    public void Direct_summon_construction_keeps_single_parameter_signature_and_defaults()
+    {
+        Assert.NotNull(typeof(SpawnSummonArgs).GetConstructor(new[] { typeof(int) }));
+        var direct = new SpawnSummonArgs(7);
+        var parsed = SpawnSummonSchema.Instance.ParseArgs(new Dictionary<string, ActionArgValue>
+        {
+            ["summon_id"] = ActionArgValue.OfConst(7, "summon_id")
+        }, default);
+
+        Assert.Equal(7, direct.SummonId);
+        Assert.Null(direct.DurationSkillLevelParameter);
+        Assert.Equal(string.Empty, parsed.DurationSkillLevelParameter);
+        parsed.DurationSkillLevelParameter = null;
+        Assert.Equal(direct, parsed);
     }
 
     [Fact]
@@ -663,7 +832,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     public void Summon_duration_presence_uses_ordinal_keys(string durationKey, string parameterKey, bool conflict)
     {
         var schema = SpawnSummonSchema.Instance;
-        var validate = MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName);
+        var validate = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName);
         var args = new Dictionary<string, ActionArgValue>(StringComparer.OrdinalIgnoreCase)
         {
             [durationKey] = ActionArgValue.OfConst(0, durationKey),
@@ -682,19 +851,40 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     }
 
     [Theory]
-    [InlineData(true, "duration_skill_level_parameter requires a non-empty constant name")]
-    [InlineData(false, "birth_attributes requires constant JSON")]
-    public void Summon_domain_validation_retains_input_order_before_presence(bool parameterFirst, string expected)
+    [InlineData(true, null, "duration_skill_level_parameter requires a non-empty constant name")]
+    [InlineData(false, null, "birth_attributes requires constant JSON")]
+    [InlineData(true, "[{}]", "duration_skill_level_parameter requires a non-empty constant name")]
+    [InlineData(false, "[{}]", "birth_attributes entries require attribute and magnitude_terms.")]
+    public void Summon_domain_validation_retains_input_order_before_presence(bool parameterFirst, string birthJson, string expected)
     {
         var schema = SpawnSummonSchema.Instance;
         var parameter = new KeyValuePair<string, ActionArgValue>("duration_skill_level_parameter", ActionArgValue.OfString(" ", "duration_skill_level_parameter"));
-        var birth = new KeyValuePair<string, ActionArgValue>("birth_attributes", ActionArgValue.OfConst(1, "birth_attributes"));
+        var birth = new KeyValuePair<string, ActionArgValue>("birth_attributes", birthJson == null
+            ? ActionArgValue.OfConst(1, "birth_attributes") : ActionArgValue.OfString(birthJson, "birth_attributes"));
         var duration = new KeyValuePair<string, ActionArgValue>("durationms", ActionArgValue.OfConst(0, "durationms"));
         var args = parameterFirst ? new[] { duration, parameter, birth } : new[] { duration, birth, parameter };
         Assert.False(schema.TryValidateArgs(args, out var error));
         Assert.Equal(expected, error);
         Assert.Equal("summon duration must select a fixed value or skill level parameter",
-            MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName)(args.Select(pair => pair.Key).ToArray()));
+            MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName)(args.Select(pair => pair.Key).ToArray()));
+    }
+
+    [Theory]
+    [InlineData("duration_skill_level_parameter", false)]
+    [InlineData("DURATION_SKILL_LEVEL_PARAMETER", true)]
+    [InlineData("duration_skill_level_parameter_1", true)]
+    public void Summon_duration_text_validation_preserves_ordinal_keys(string key, bool valid)
+    {
+        const string expected = "duration_skill_level_parameter requires a non-empty constant name";
+        var schema = SpawnSummonSchema.Instance;
+        var identity = new KeyValuePair<string, ActionArgValue>("summon_id", ActionArgValue.OfConst(1, "summon_id"));
+        var text = new KeyValuePair<string, ActionArgValue>(key, ActionArgValue.OfString(" ", key));
+        Assert.Equal(valid, schema.TryValidateArgs(new[] { identity, text }, out var error));
+        Assert.Equal(valid ? null : expected, error);
+        Assert.Equal(valid ? null : expected, MobaGeneratedPlanActionValidationCatalog.GetTextLiteralValidator(schema.ConfigActionName)(new[] { text }));
+        var numericId = new KeyValuePair<string, ActionArgValue>(key, ActionArgValue.OfConst(1, key));
+        Assert.Equal(valid, schema.TryValidateArgs(new[] { identity, numericId }, out error));
+        Assert.Equal(valid ? null : expected, error);
     }
 
     [Fact]
@@ -740,6 +930,10 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         var args = new Dictionary<string, ActionArgValue>
         {
             ["shape_kind"] = ActionArgValue.OfConst(2, "shape_kind"),
+            ["forward_yaw_deg"] = ActionArgValue.OfConst(30, "forward_yaw_deg"),
+            ["direction_offset"] = ActionArgValue.OfConst(1, "direction_offset"),
+            ["lateral_offset"] = ActionArgValue.OfConst(2, "lateral_offset"),
+            ["capture_cast_frame"] = ActionArgValue.OfConst(1, "capture_cast_frame"),
             ["width"] = ActionArgValue.OfConst(4, "width"),
             ["length"] = ActionArgValue.OfConst(6, "length"),
             ["initial_width"] = ActionArgValue.OfConst(2, "initial_width"),
@@ -747,12 +941,19 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
             ["rectangle_growth_frames"] = ActionArgValue.OfConst(5, "rectangle_growth_frames")
         };
         var parsed = schema.ParseArgs(args, default);
+        Assert.Equal(30f, parsed.ForwardYawDeg);
+        Assert.Equal(1f, parsed.DirectionOffset);
+        Assert.Equal(2f, parsed.LateralOffset);
+        Assert.True(parsed.CaptureCastFrame);
         Assert.Equal(2f, parsed.RectangleGrowth.InitialWidth);
         Assert.Equal(5, parsed.RectangleGrowth.DurationFrames);
         args["rotation_yaw_deg"] = ActionArgValue.OfConst(90, "rotation_yaw_deg");
         args["rotation_frames"] = ActionArgValue.OfConst(10, "rotation_frames");
         Assert.Contains("no growth", Assert.Throws<ArgumentException>(() => schema.ParseArgs(args, default)).Message);
         args.Remove("initial_width");
+        args["forward_yaw_deg"] = ActionArgValue.OfConst(double.PositiveInfinity, "forward_yaw_deg");
+        Assert.Equal("forward_yaw_deg must be finite.", Assert.Throws<ArgumentException>(() => schema.ParseArgs(args, default)).Message);
+        args.Remove("forward_yaw_deg");
         Assert.Contains("Rectangle growth requires", Assert.Throws<ArgumentException>(() => schema.ParseArgs(args, default)).Message);
         args.Remove("initial_length");
         args.Remove("rectangle_growth_frames");
@@ -930,6 +1131,8 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         };
         Assert.False(schema.TryValidateArgs(args.ToArray(), out var error));
         Assert.Equal("duration_skill_level_parameter must be a non-empty string", error);
+        Assert.False(schema.TryValidateArgs(args.Reverse().ToArray(), out error));
+        Assert.Equal("duration_ms must be a non-negative integer", error);
         args["DURATION_SKILL_LEVEL_PARAMETER"] = ActionArgValue.OfString("duration", "DURATION_SKILL_LEVEL_PARAMETER");
         Assert.False(schema.TryValidateArgs(args.ToArray(), out error));
         Assert.Equal("duration_ms must be a non-negative integer", error);
@@ -946,6 +1149,31 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     }
 
     [Theory]
+    [InlineData(0d, true)]
+    [InlineData((double)int.MaxValue, true)]
+    [InlineData(int.MaxValue + 1d, false)]
+    [InlineData(-1d, false)]
+    [InlineData(1.5d, false)]
+    [InlineData(double.NaN, false)]
+    [InlineData(double.PositiveInfinity, false)]
+    public void Add_buff_duration_range_matches_static_projection(double duration, bool valid)
+    {
+        const string key = "DURATION_MS";
+        var schema = AddBuffSchema.Instance;
+        var args = new[] { KeyValuePair.Create(key, ActionArgValue.OfConst(duration, key)),
+            KeyValuePair.Create("buff_id", ActionArgValue.OfConst(4, "buff_id")) };
+        Assert.Equal(valid, schema.TryValidateArgs(args, out var error));
+        Assert.Equal(valid ? null : "duration_ms must be a non-negative integer", error);
+        var validateNumbers = MobaGeneratedPlanActionValidationCatalog.GetNumericConstantValidator(schema.ConfigActionName);
+        Assert.Equal(error, validateNumbers(args));
+        const string textKey = "duration_skill_level_parameter";
+        var text = new[] { KeyValuePair.Create(textKey, ActionArgValue.OfString(" ", textKey)), args[1] };
+        Assert.False(schema.TryValidateArgs(text, out error));
+        Assert.Equal("duration_skill_level_parameter must be a non-empty string", error);
+        Assert.Null(validateNumbers(new[] { KeyValuePair.Create(textKey, ActionArgValue.OfConst(5, textKey)), args[1] }));
+    }
+
+    [Theory]
     [InlineData("duration_ms", "duration_skill_level_parameter", true)]
     [InlineData("DURATION_MS", "DURATION_SKILL_LEVEL_PARAMETER", true)]
     [InlineData("duration_ms_1", "duration_skill_level_parameter", false)]
@@ -955,7 +1183,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
     public void Add_buff_duration_presence_uses_complete_case_insensitive_aliases(string durationKey, string parameterKey, bool conflict)
     {
         var schema = AddBuffSchema.Instance;
-        var validate = MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName);
+        var validate = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName);
         var args = new Dictionary<string, ActionArgValue>
         {
             [durationKey] = ActionArgValue.OfConst(0, durationKey),
@@ -987,7 +1215,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         var args = new Dictionary<string, ActionArgValue> { [key] = ActionArgValue.OfConst(7, key) };
         Assert.Equal(new[] { 7 }, schema.ParseArgs(args, default).BuffIds);
         var expected = valid ? null : "add_buff is missing required parameter 'buffIds'";
-        Assert.Equal(expected, MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName)(args.Keys));
+        Assert.Equal(expected, MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName)(args.Keys));
         Assert.Equal(valid, schema.TryValidateArgs(args.ToArray(), out var error));
         Assert.Equal(expected, error);
     }
@@ -1300,7 +1528,7 @@ public sealed class MobaEffectMagnitudeSchemaReaderTests
         var expected = $"give_damage has an unknown magnitude parameter '{key}'.";
         Assert.False(schema.TryValidateArgs(args.ToArray(), out var error));
         Assert.Equal(expected, error);
-        Assert.Equal(expected, MobaGeneratedPlanActionPresenceCatalog.GetValidator(schema.ConfigActionName)(args.Keys));
+        Assert.Equal(expected, MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(schema.ConfigActionName)(args.Keys));
         Assert.False(schema.ParseArgs(args, default).Magnitude.Enabled);
     }
 

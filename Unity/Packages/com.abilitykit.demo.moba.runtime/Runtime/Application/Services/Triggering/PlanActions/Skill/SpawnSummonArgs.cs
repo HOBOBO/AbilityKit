@@ -1,4 +1,3 @@
-using System;
 using AbilityKit.Triggering.Runtime.Plan;
 using AbilityKit.Demo.Moba.Services.Combat.Magnitude;
 
@@ -12,9 +11,12 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         Fixed = 3,
     }
 
-    [GenerateMobaPlanActionSchema("spawn_summon", AuthoringDisplayName = "生成召唤物", AuthoringCategory = "Action/Summon", FactoryMethod = "CreateArgs", AdditionalValidation = true,
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.SummonSpawn, "summon_id")]
+    [GenerateMobaPlanActionSchema("spawn_summon", AuthoringDisplayName = "生成召唤物", AuthoringCategory = "Action/Summon", AdditionalValidation = true,
         PresenceAfterAdditionalValidation = true,
         AuthoringDisplayAfter = "summon_id", AuthoringDisplayFields = new[] { "duration_skill_level_parameter", "birth_attributes" })]
+    [MobaPlanActionNonEmptyString("duration_skill_level_parameter", "duration_skill_level_parameter requires a non-empty constant name",
+        Match = MobaPlanActionPresenceMatch.OrdinalKeys)]
     [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.MutualExclusion, new[] { "duration_ms" },
         new[] { "duration_skill_level_parameter" }, "summon duration must select a fixed value or skill level parameter",
         Match = MobaPlanActionPresenceMatch.OrdinalKeys)]
@@ -40,20 +42,43 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         public BlackboardWriteTarget ResultTarget;
         public BlackboardWriteTarget ResultCountTarget;
 
-        public SpawnSummonArgs(int summonId)
+        /// <summary>
+        /// 使用默认参数创建指定模板的召唤请求。
+        /// </summary>
+        public SpawnSummonArgs(int summonId) : this(summonId, 0, 0, 0, 0, null, null, 0, 0, 0, default, default)
+        {
+        }
+
+        /// <summary>
+        /// 使用已解析的参数创建召唤请求；出生属性的读取和校验仍由 Schema 负责。
+        /// </summary>
+        public SpawnSummonArgs(
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "summon_id", "summonid", "id", AuthoringRequired = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.SummonSemanticId)] int summonId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "position_mode", "positionmode", "position")] int positionMode,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "rotation_mode", "rotationmode", "rotation")] int rotationMode,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "interval_ms", "intervalms")] float intervalMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Float, 0, false, "duration_ms", "durationms")] float durationMs,
+            [MobaPlanActionArg(MobaPlanActionArgKind.String, 0, false, "duration_skill_level_parameter")] string durationParameter,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Custom, 0, false, SpawnSummonSchema.BirthAttributesName, ReaderMethod = nameof(SpawnSummonSchema.ReadBirthAttributeArgument))]
+            MobaSummonBirthAttributeSpec[] birthAttributes,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "total_count", "totalcount", "count")] int totalCount,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "query_template_id", "querytemplateid", "query_id", AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.SearchQuerySemanticId)] int queryTemplateId,
+            [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "target_mode", "targetmode", "target")] int targetMode,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "result", "result_id", "summon_result")] BlackboardWriteTarget result,
+            [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "result_count", "summon_count")] BlackboardWriteTarget resultCount)
         {
             SummonId = summonId;
-            PositionMode = 0;
-            RotationMode = 0;
-            IntervalMs = 0;
-            DurationMs = 0;
-            DurationSkillLevelParameter = null;
-            BirthAttributes = null;
-            TotalCount = 0;
-            QueryTemplateId = 0;
-            TargetMode = 0;
-            ResultTarget = default;
-            ResultCountTarget = default;
+            PositionMode = positionMode;
+            RotationMode = rotationMode;
+            IntervalMs = intervalMs;
+            DurationMs = durationMs;
+            DurationSkillLevelParameter = durationParameter;
+            BirthAttributes = birthAttributes;
+            TotalCount = totalCount;
+            QueryTemplateId = queryTemplateId;
+            TargetMode = targetMode;
+            ResultTarget = result;
+            ResultCountTarget = resultCount;
         }
     }
 

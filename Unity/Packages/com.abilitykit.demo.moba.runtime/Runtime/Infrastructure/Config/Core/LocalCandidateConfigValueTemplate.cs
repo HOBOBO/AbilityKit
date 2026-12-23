@@ -24,6 +24,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
         private readonly Func<long, bool> _reserveMetadata;
 
         private readonly bool _compileWriters;
+        internal int CompiledWriterCount { get; private set; }
 
         internal LocalCandidateConfigValueCodec(Func<long, bool> reserveMetadata, bool compileWriters = false)
         {
@@ -104,6 +105,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
             if (!_reserveMetadata(payload)) throw new LimitException();
             var shape = new Shape(type, fields, compile);
             _shapes.Add(type, shape);
+            if (shape.Write != null) CompiledWriterCount++;
             return shape;
         }
 

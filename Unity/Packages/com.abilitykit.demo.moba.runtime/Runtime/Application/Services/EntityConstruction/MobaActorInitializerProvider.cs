@@ -31,18 +31,6 @@ namespace AbilityKit.Demo.Moba.Services.EntityConstruction
         }
     }
 
-    internal static partial class MobaGeneratedActorInitializerManifest
-    {
-        public static MobaGeneratedRegistrationDescriptor[] CreateDescriptors()
-        {
-            var descriptors = new List<MobaGeneratedRegistrationDescriptor>();
-            AddGenerated(descriptors);
-            return descriptors.ToArray();
-        }
-
-        static partial void AddGenerated(List<MobaGeneratedRegistrationDescriptor> descriptors);
-    }
-
     public readonly struct MobaActorInitializationContext
     {
         public readonly global::ActorEntity Entity;

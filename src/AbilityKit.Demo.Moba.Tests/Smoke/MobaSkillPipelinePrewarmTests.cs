@@ -62,9 +62,26 @@ public sealed class MobaSkillPipelinePrewarmTests
         Assert.Equal(1, library.CachedSkillCount);
     }
 
-    private static MobaConfigDatabase CreateConfigDatabase()
+    [Theory]
+    [InlineData(int.MaxValue, "Unsupported skill phase type")]
+    [InlineData((int)SkillPhaseType.Checks, "Skill Checks phase is deprecated")]
+    [InlineData((int)SkillPhaseType.Handlers, "Skill Handlers phase is deprecated")]
+    public void Invalid_phase_keeps_dispatch_error_and_does_not_enter_cache(int type, string reason)
+    {
+        var configs = CreateConfigDatabase(type);
+        var library = new TableDrivenMobaSkillPipelineLibrary(configs, effects: null);
+        var error = Assert.Throws<InvalidOperationException>(() => library.TryGet(1001, out _, out _, out _, out _));
+        Assert.Contains(reason, error.Message);
+        Assert.Contains("delay_2001", error.Message);
+        Assert.False(library.IsCached(1001));
+        Assert.True(library.TryGet(1002, out _, out _, out _, out _));
+    }
+
+    private static MobaConfigDatabase CreateConfigDatabase(int firstPhase = (int)SkillPhaseType.Delay)
     {
         var configs = new MobaConfigDatabase();
+        var firstFlow = CreateDelayFlow(2001);
+        firstFlow.Phases[0].Type = firstPhase;
         var result = configs.ReloadFromDtoArrays(
             new Dictionary<Type, Array>
             {
@@ -75,7 +92,7 @@ public sealed class MobaSkillPipelinePrewarmTests
                 },
                 [typeof(SkillFlowDTO)] = new[]
                 {
-                    CreateDelayFlow(2001),
+                    firstFlow,
                     CreateDelayFlow(2002),
                 },
             },

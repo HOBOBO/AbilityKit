@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -8,16 +7,10 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace AbilityKit.Demo.Moba.CodeGen
 {
     /// <summary>
-    /// Entitas 组件架构护栏（2026-10-12 落地）：
-    /// 组件字段应保持平值（基元/字符串/枚举/平值数据类及其数组），blob 引用必须显式标注。
-    ///
-    /// AKSG9201：IComponent 类的公共字段类型不在平值白名单内（List&lt;运行时对象&gt;/管线对象/接口等），
-    ///           且组件类、字段或字段类型均未标注 [EntitasBlob]。
-    ///           blob 是显式的债：标注后走专属回滚 Provider（pin coverage），未标注的 blob 是新债，评审可见。
-    /// AKSG9202：IComponent 类存在非 public 字段（会被代码生成静默漏掉）。
-    ///
-    /// 白名单与 tools/AbilityKit.Entitas.CodeGen 的可序列化判定同构：
-    /// analyzer 干净 ≈ 可进入生成序列化集；[EntitasBlob] ≈ coverage 豁免注册表的编译期镜像。
+    /// 检查直接或间接实现 Entitas.IComponent 的源码类型。
+    /// AKSG9201 提示未声明的非平值公共实例字段，AKSG9202 提示非公共字段，
+    /// AKSG9203 仅检查 MOBA 组件源目录内组件声明的字段是否可写。
+    /// EntitasBlob 仅声明托管状态，不决定生成序列化覆盖范围或回滚提供者。
     /// </summary>
     [DiagnosticAnalyzer(LanguageNames.CSharp)]
     public sealed class EntitasComponentGuardAnalyzer : DiagnosticAnalyzer
@@ -27,33 +20,49 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
             ImmutableArray.Create(
                 MobaDiagnosticRules.EntitasComponentBlobFieldRule,
-                MobaDiagnosticRules.EntitasComponentNonPublicFieldRule);
+                MobaDiagnosticRules.EntitasComponentNonPublicFieldRule,
+                MobaDiagnosticRules.EntitasComponentStorageRule);
 
         public override void Initialize(AnalysisContext context)
         {
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
             context.EnableConcurrentExecution();
-            context.RegisterSyntaxNodeAction(AnalyzeFieldDeclaration, SyntaxKind.FieldDeclaration);
+            context.RegisterCompilationStartAction(start =>
+            {
+                var component = start.Compilation.GetTypeByMetadataName("Entitas.IComponent");
+                if (component?.TypeKind != TypeKind.Interface) return;
+
+                start.RegisterSyntaxNodeAction(node => AnalyzeFieldDeclaration(node, component), SyntaxKind.FieldDeclaration);
+            });
         }
 
-        private static void AnalyzeFieldDeclaration(SyntaxNodeAnalysisContext context)
+        private static void AnalyzeFieldDeclaration(SyntaxNodeAnalysisContext context, INamedTypeSymbol component)
         {
             var fieldDecl = (FieldDeclarationSyntax)context.Node;
             if (fieldDecl.Parent is not BaseTypeDeclarationSyntax typeDecl) return;
 
             var typeSymbol = context.SemanticModel.GetDeclaredSymbol(typeDecl, context.CancellationToken) as INamedTypeSymbol;
-            if (typeSymbol is null || !ImplementsIComponent(typeSymbol)) return;
+            if (typeSymbol is null || !ImplementsComponent(typeSymbol, component)) return;
 
             foreach (var variable in fieldDecl.Declaration.Variables)
             {
                 var fieldSymbol = context.SemanticModel.GetDeclaredSymbol(variable, context.CancellationToken) as IFieldSymbol;
                 if (fieldSymbol is null) continue;
 
-                if (!fieldSymbol.DeclaredAccessibility.HasFlag(Accessibility.Public))
+                if (fieldSymbol.DeclaredAccessibility != Accessibility.Public)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         MobaDiagnosticRules.EntitasComponentNonPublicFieldRule,
                         variable.GetLocation(), typeSymbol.Name, fieldSymbol.Name));
+                    continue;
+                }
+
+                if ((fieldSymbol.IsStatic || fieldSymbol.IsConst || fieldSymbol.IsReadOnly) &&
+                    IsMobaComponentSource(typeDecl, typeSymbol, component, context))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        MobaDiagnosticRules.EntitasComponentStorageRule,
+                        variable.Identifier.GetLocation(), typeSymbol.Name, fieldSymbol.Name));
                     continue;
                 }
 
@@ -69,12 +78,29 @@ namespace AbilityKit.Demo.Moba.CodeGen
             }
         }
 
-        private static bool ImplementsIComponent(INamedTypeSymbol type)
+        private static bool IsMobaComponentSource(BaseTypeDeclarationSyntax declaration, INamedTypeSymbol type,
+            INamedTypeSymbol component, SyntaxNodeAnalysisContext context)
+        {
+            if (declaration is not ClassDeclarationSyntax current || type.ContainingType != null || current.TypeParameterList != null ||
+                !type.Name.EndsWith("Component", System.StringComparison.Ordinal)) return false;
+
+            const string sourceRoot = "/com.abilitykit.demo.moba.runtime/Runtime/Domain/Components/";
+            var path = "/" + declaration.SyntaxTree.FilePath.Replace('\\', '/');
+            if (path.IndexOf(sourceRoot, System.StringComparison.OrdinalIgnoreCase) < 0) return false;
+
+            if (current.BaseList == null) return false;
+            foreach (var entry in current.BaseList.Types)
+            {
+                var symbol = context.SemanticModel.GetTypeInfo(entry.Type, context.CancellationToken).Type;
+                if (SymbolEqualityComparer.Default.Equals(symbol, component)) return true;
+            }
+            return false;
+        }
+
+        private static bool ImplementsComponent(INamedTypeSymbol type, INamedTypeSymbol component)
         {
             foreach (var iface in type.AllInterfaces)
-            {
-                if (iface.Name == "IComponent") return true;
-            }
+                if (SymbolEqualityComparer.Default.Equals(iface, component)) return true;
             return false;
         }
 
@@ -88,14 +114,21 @@ namespace AbilityKit.Demo.Moba.CodeGen
             return false;
         }
 
-        /// <summary>平值白名单：基元/字符串/枚举/数组递归/源码内平值数据类递归（[EntitasBlob] 类型直接放行）。
-        /// object 与接口不放行——它们是 blob 的典型形态。</summary>
+        /// <summary>
+        /// 按字段形状检查平值，不推断序列化覆盖。引用程序集只接受有可验证公共实例字段的结构体，
+        /// 不把空元数据、隐藏状态或外部引用类型当成平值证明。
+        /// </summary>
         private static bool IsWhitelisted(ITypeSymbol type, int depth, System.Threading.CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             if (depth > 4) return false;
 
-            if (type.SpecialType != SpecialType.None &&
-                type.SpecialType != SpecialType.System_Object) return true;   // 基元 + string；object 除外
+            if (type.SpecialType != SpecialType.None)
+                return type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char or
+                    SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or
+                    SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
+                    SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Single or
+                    SpecialType.System_Double or SpecialType.System_Decimal or SpecialType.System_String;
             if (type.TypeKind == TypeKind.Enum) return true;
             if (type.TypeKind == TypeKind.Array)
             {
@@ -104,15 +137,23 @@ namespace AbilityKit.Demo.Moba.CodeGen
             if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct)) return false; // 接口/委托等不放行
             if (type is not INamedTypeSymbol named) return false;
             if (HasBlobMarker(named)) return true;
-            if (named.Locations.Length == 0 || !named.Locations[0].IsInSource) return false; // 外部程序集类型不可验证
+            if (named.Locations.Length == 0) return false;
+            var fromMetadata = named.Locations[0].IsInMetadata;
+            if (fromMetadata && (named.TypeKind != TypeKind.Struct || named.IsRefLikeType)) return false;
 
+            var hasPublicField = false;
             foreach (var member in named.GetMembers())
             {
                 if (member is not IFieldSymbol field || field.IsStatic || field.IsConst) continue;
-                if (!field.DeclaredAccessibility.HasFlag(Accessibility.Public)) continue; // 非公共成员不构成数据面
+                if (field.DeclaredAccessibility != Accessibility.Public)
+                {
+                    if (fromMetadata) return false;
+                    continue;
+                }
+                hasPublicField = true;
                 if (!IsWhitelisted(field.Type, depth + 1, ct)) return false;
             }
-            return true;
+            return !fromMetadata || hasPublicField;
         }
     }
 }

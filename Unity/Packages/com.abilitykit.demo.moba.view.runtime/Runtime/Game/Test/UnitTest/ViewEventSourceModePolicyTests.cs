@@ -114,6 +114,45 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
+        public void SnapshotAdapter_PartialFailureCleansAndRetriesWithoutDuplicateConsumers()
+        {
+            var context = new BattleContext
+            {
+                Plan = BattleStartPlanBuilder.ForWorld("view-retry", "battle", "client", "p1", 30, 0)
+                    .WithSync(BattleSyncMode.Lockstep, BattleViewEventSourceMode.SnapshotOnly).Build(),
+            };
+            var runtime = (IViewFeatureRuntime)new ConfirmedBattleViewFeature(context);
+            var sink = new DebugBattleViewEventSink(8);
+            runtime.EventSink = sink;
+            var lifecycle = new ViewEventAdapterLifecycle();
+            using var dispatcher = CreateViewDispatcher(omitCue: true);
+            var decodes = 0;
+            dispatcher.Register<ActorTransformData[]>(MobaOpCodes.Snapshot.ActorTransform,
+                (in WorldStateSnapshot _, out ActorTransformData[] value) =>
+                { decodes++; value = Array.Empty<ActorTransformData>(); return true; });
+            var packet = new FramePacket(default, new AbilityKit.Ability.FrameSync.FrameIndex(1), null,
+                new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorTransform, Array.Empty<byte>()));
+            context.BindSnapshotRouting(dispatcher, null, null);
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => lifecycle.Attach(runtime));
+                Assert.That(runtime.SnapshotAdapter, Is.Null);
+                dispatcher.Feed(packet);
+                Assert.That(decodes, Is.Zero, "失败构造不能泄露已建立的类型化订阅。");
+                PresentationCueSnapshotRoute.RegisterDecoder(dispatcher);
+                lifecycle.Refresh(runtime);
+                lifecycle.Refresh(runtime);
+                dispatcher.Feed(packet);
+                Assert.That(sink.Total, Is.EqualTo(1));
+                Assert.That(decodes, Is.EqualTo(1));
+                lifecycle.Detach(runtime);
+                dispatcher.Feed(packet);
+                Assert.That(sink.Total, Is.EqualTo(1));
+            }
+            finally { lifecycle.Detach(runtime); }
+        }
+
+        [Test]
         public void SnapshotAdapter_RebindsWhenDispatcherChanges()
         {
             var context = new BattleContext
@@ -157,7 +196,57 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
-        private static FrameSnapshotDispatcher CreateViewDispatcher()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SnapshotAdapter_StopsOldCallbacksBeforeRefreshAfterSinkOrGenerationChange(bool replaceSink)
+        {
+            var context = new BattleContext
+            {
+                Plan = BattleStartPlanBuilder.ForWorld("view-rebind", "battle", "client", "p1", 30, 0)
+                    .WithSync(BattleSyncMode.Lockstep, BattleViewEventSourceMode.SnapshotOnly).Build(),
+            };
+            var runtime = (IViewFeatureRuntime)new ConfirmedBattleViewFeature(context);
+            var firstSink = new DebugBattleViewEventSink(8);
+            var nextSink = replaceSink ? new DebugBattleViewEventSink(8) : firstSink;
+            runtime.EventSink = firstSink;
+            var lifecycle = new ViewEventAdapterLifecycle();
+            using var dispatcher = CreateViewDispatcher();
+            dispatcher.Register<ActorTransformData[]>(MobaOpCodes.Snapshot.ActorTransform,
+                (in WorldStateSnapshot _, out ActorTransformData[] entries) =>
+                { entries = Array.Empty<ActorTransformData>(); return true; });
+            var packet = new FramePacket(default, new AbilityKit.Ability.FrameSync.FrameIndex(1), null,
+                new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorTransform, Array.Empty<byte>()));
+            var generation = context.BindSnapshotRouting(dispatcher, null, null);
+            try
+            {
+                lifecycle.Attach(runtime);
+                var firstAdapter = runtime.SnapshotAdapter;
+                dispatcher.Feed(packet);
+                Assert.That(firstSink.Total, Is.EqualTo(1));
+
+                if (replaceSink)
+                    runtime.EventSink = nextSink;
+                else
+                    generation = context.BindSnapshotRouting(dispatcher, null, null);
+                dispatcher.Feed(packet);
+                Assert.That(firstSink.Total, Is.EqualTo(1), "旧视图在刷新前也不能继续消费。");
+                Assert.That(nextSink.Total, Is.EqualTo(replaceSink ? 0 : 1));
+
+                lifecycle.Refresh(runtime);
+                Assert.That(runtime.SnapshotAdapter, Is.Not.SameAs(firstAdapter));
+                lifecycle.Refresh(runtime);
+                dispatcher.Feed(packet);
+                Assert.That(nextSink.Total, Is.EqualTo(replaceSink ? 1 : 2));
+                Assert.That(firstSink.Total, Is.EqualTo(replaceSink ? 1 : 2));
+            }
+            finally
+            {
+                lifecycle.Detach(runtime);
+                context.ClearSnapshotRouting(generation, dispatcher);
+            }
+        }
+
+        private static FrameSnapshotDispatcher CreateViewDispatcher(bool omitCue = false)
         {
             var dispatcher = new FrameSnapshotDispatcher();
             dispatcher.Register<BattleEnterGameSnapshot>(MobaOpCodes.Snapshot.EnterGame,
@@ -170,8 +259,9 @@ namespace AbilityKit.Game.Test.UnitTest
                 (in WorldStateSnapshot _, out AreaEventData[] value) => { value = null; return false; });
             dispatcher.Register<DamageEventData[]>(MobaOpCodes.Snapshot.DamageEvent,
                 (in WorldStateSnapshot _, out DamageEventData[] value) => { value = null; return false; });
-            dispatcher.Register<PresentationCueData[]>(MobaOpCodes.Snapshot.PresentationCue,
-                (in WorldStateSnapshot _, out PresentationCueData[] value) => { value = null; return false; });
+            if (!omitCue)
+                dispatcher.Register<PresentationCueData[]>(MobaOpCodes.Snapshot.PresentationCue,
+                    (in WorldStateSnapshot _, out PresentationCueData[] value) => { value = null; return false; });
             return dispatcher;
         }
 

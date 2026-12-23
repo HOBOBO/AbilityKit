@@ -1756,7 +1756,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
 
             if (effectiveTrigger.EntryMode == TriggerEntryMode.Event &&
                 _events != null && !string.IsNullOrWhiteSpace(effectiveTrigger.Event) &&
-                _events.TryResolve(effectiveTrigger.Event, out var eventDefinition))
+                _events.TryResolveForRule(effectiveTrigger, out var eventDefinition))
             {
                 EditorGUILayout.LabelField(
                     $"分类: {eventDefinition.Category}    载荷: {eventDefinition.PayloadType}    " +
@@ -4912,7 +4912,7 @@ namespace AbilityKit.Ability.Editor.Inspectors
         {
             var fields = new List<PathOption>();
             if (trigger != null && trigger.EntryMode == TriggerEntryMode.Event && _events != null &&
-                _events.TryResolve(trigger.Event, out var definition) && definition.PayloadFields != null)
+                _events.TryResolveForRule(trigger, out var definition) && definition.PayloadFields != null)
             {
                 for (var i = 0; i < definition.PayloadFields.Count; i++)
                 {

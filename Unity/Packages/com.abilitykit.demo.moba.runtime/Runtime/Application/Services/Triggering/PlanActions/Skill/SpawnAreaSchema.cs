@@ -11,7 +11,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     public sealed partial class SpawnAreaSchema
     {
         /// <summary>
-        /// 构造参数按原读取顺序声明，复合读取器仅依赖显式的前置值。
+        /// 按配置读取顺序声明参数，显式映射到顺序不同的公开构造签名。
         /// </summary>
         private static SpawnAreaArgs CreateArgs(
             [MobaPlanActionArg(MobaPlanActionArgKind.Int, 0, false, "area_id", "areaid", "aoe_id", "aoeid", "id", AuthoringRequired = true, AuthoringSemanticId = MobaTriggerAuthoringSemanticIds.AreaSemanticId)] int areaId,
@@ -50,9 +50,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             [MobaPlanActionArg(MobaPlanActionArgKind.BlackboardIntegerOutput, 0, false, "result_count", "spawn_count")] BlackboardWriteTarget resultCountTarget)
         {
             return new SpawnAreaArgs(areaId, positionMode, radiusOverride, durationFrames, durationMs, stayIntervalFrames, collisionLayerMaskOverride, offsetX, offsetY, offsetZ,
-                shapeKind, halfAngleDeg, width, length, initialRadius, radiusGrowthPerFrame, anchorAtOrigin,
-                groupKey, claimTargetsWithinGroup, hasTargetRequest, targetRequest, resultTarget, resultCountTarget,
-                directionOffset, lateralOffset, innerRadius, forwardYawDeg, captureCastFrame, claimMask, replaceEventArea, rectangleGrowth, rotationSweep);
+                directionOffset: directionOffset, lateralOffset: lateralOffset, forwardYawDeg: forwardYawDeg,
+                shapeKind: shapeKind, halfAngleDeg: halfAngleDeg, width: width, length: length, rectangleGrowth: rectangleGrowth,
+                initialRadius: initialRadius, radiusGrowthPerFrame: radiusGrowthPerFrame, innerRadius: innerRadius,
+                anchorAtOrigin: anchorAtOrigin, rotationSweep: rotationSweep, groupKey: groupKey,
+                claimTargetsWithinGroup: claimTargetsWithinGroup, claimUnitSubTypeMask: claimMask,
+                hasTargetRequest: hasTargetRequest, captureCastFrame: captureCastFrame, replaceEventArea: replaceEventArea,
+                targetRequest: targetRequest, resultTarget: resultTarget, resultCountTarget: resultCountTarget);
         }
 
         private static float ReadForwardYaw(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
@@ -84,7 +88,6 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 
         private bool TryValidateAdditionalArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
         {
-            if (!MobaAreaSchemaReader.ValidateClaimMask(args, out error)) return false;
             foreach (var pair in args)
             {
                 if (pair.Key != "replace_event_area") continue;

@@ -31,10 +31,28 @@
         <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     </PropertyGroup>
 
-    <!-- 构建后自动复制 DLL 到包根目录 -->
-    <Target Name="CustomAfterBuild" AfterTargets="Build">
-        <Copy SourceFiles="$(TargetDir)/$(TargetName).dll"
-              DestinationFiles="$(ProjectDir)/../../AbilityKit.Analyzer.Plugin.dll"
-              ContinueOnError="false" />
+    <PropertyGroup>
+        <UnityAnalyzerPath>$(MSBuildProjectDirectory)/../../AbilityKit.Analyzer.Plugin.dll</UnityAnalyzerPath>
+    </PropertyGroup>
+
+    <Target Name="PublishUnityAnalyzer" AfterTargets="Build"
+            Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true'">
+        <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(UnityAnalyzerPath)" />
+        <CallTarget Targets="VerifyUnityAnalyzer" />
+    </Target>
+
+    <Target Name="VerifyUnityAnalyzer">
+        <Error Condition="'$(Configuration)' != 'Release'" Text="VerifyUnityAnalyzer requires Configuration=Release." />
+        <Error Condition="!Exists('$(TargetPath)')" Text="Missing Analyzer Release output: $(TargetPath)" />
+        <Error Condition="!Exists('$(UnityAnalyzerPath)')" Text="Missing Unity Analyzer DLL: $(UnityAnalyzerPath)" />
+        <GetFileHash Files="$(TargetPath)" Algorithm="SHA256">
+            <Output TaskParameter="Hash" PropertyName="_AnalyzerReleaseHash" />
+        </GetFileHash>
+        <GetFileHash Files="$(UnityAnalyzerPath)" Algorithm="SHA256">
+            <Output TaskParameter="Hash" PropertyName="_UnityAnalyzerHash" />
+        </GetFileHash>
+        <Error Condition="'$(_AnalyzerReleaseHash)' != '$(_UnityAnalyzerHash)'"
+               Text="Analyzer DLL mismatch: $(TargetPath) ($(_AnalyzerReleaseHash)) vs $(UnityAnalyzerPath) ($(_UnityAnalyzerHash)). Rebuild Analyzer in Release." />
+        <Message Importance="High" Text="Verified Unity Analyzer DLL (SHA256): $(_UnityAnalyzerHash)" />
     </Target>
 </Project>

@@ -158,6 +158,26 @@ public sealed class MobaMotionContinuousSchemaTests
         Assert.Equal(expected, error);
     }
 
+    [Fact]
+    public void Pull_does_not_compare_runtime_references_as_distance_defaults()
+    {
+        const string reference = "distance_scale_reference";
+        const string near = "distance_scale_near";
+        const string origin = "origin_source";
+        var args = new[]
+        {
+            KeyValuePair.Create(reference, ActionArgValue.Of(NumericValueRef.Blackboard(1, 2), reference)),
+            KeyValuePair.Create(near, ActionArgValue.OfConst(2, near)),
+            KeyValuePair.Create(origin, ActionArgValue.Of(NumericValueRef.Blackboard(1, 3), origin))
+        };
+        Assert.True(PullSchema.Instance.TryValidateArgs(args, out var error), error);
+        args[0] = KeyValuePair.Create(reference, ActionArgValue.OfConst(0, reference));
+        Assert.False(PullSchema.Instance.TryValidateArgs(args, out error));
+        Assert.Equal("Distance scaling endpoints require a positive reference distance.", error);
+        args[1] = KeyValuePair.Create(near, ActionArgValue.Of(NumericValueRef.Blackboard(1, 4), near));
+        Assert.True(PullSchema.Instance.TryValidateArgs(args, out error), error);
+    }
+
     private static MobaMotionContinuousSettings[] ParseContinuousSettings(Dictionary<string, ActionArgValue> args) =>
         new[]
         {

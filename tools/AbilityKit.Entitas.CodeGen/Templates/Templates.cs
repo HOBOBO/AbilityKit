@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using Microsoft.CodeAnalysis.CSharp;
 using AbilityKit.Entitas.CodeGen.Diagnostics;
 using AbilityKit.Entitas.CodeGen.Model;
 
@@ -94,7 +95,7 @@ public static class Templates
 
         foreach (var (entry, i) in entries.Select((e, idx) => (e, idx)))
         {
-            sb.Append("    public const int ").Append(entry.Name).Append(" = ").Append(i).Append(";\n");
+            sb.Append("    public const int ").Append(Identifier(entry.Name)).Append(" = ").Append(i).Append(";\n");
         }
         sb.Append('\n');
 
@@ -126,6 +127,24 @@ public static class Templates
         return entityHeader + "\n" + entityApi + "\n\n" + matcherHeader + "\n" + MatcherApi(ctx, name) + "\n";
     }
 
+    internal static string MatcherField(string name) => "_matcher" + name;
+
+    internal static IEnumerable<string> EntityMembers(ComponentInfo definition)
+    {
+        var name = definition.ComponentName;
+        if (definition.IsFlag)
+        {
+            yield return LowerFirst(name) + "Component";
+            yield return "is" + name;
+            yield break;
+        }
+        yield return LowerFirst(name);
+        yield return "has" + name;
+        yield return "Add" + name;
+        yield return "Replace" + name;
+        yield return "Remove" + name;
+    }
+
     private static string FieldEntityApi(string ctx, ComponentInfo def)
     {
         var name = def.ComponentName;
@@ -133,30 +152,30 @@ public static class Templates
         var t = def.ClassFqn;
 
         var signature = string.Join(", ", def.Fields.Select(f => $"{f.TypeFqn} {f.ParamName}"));
-        var assignments = string.Join("\n", def.Fields.Select(f => $"        component.{f.Name} = {f.ParamName};"));
+        var assignments = string.Join("\n", def.Fields.Select(f => $"        component.{Identifier(f.Name)} = {f.ParamName};"));
 
         return """
             public partial class [[CTX]]Entity {
 
-                public [[T]] [[PROP]] { get { return ([[T]])GetComponent([[CTX]]ComponentsLookup.[[NAME]]); } }
-                public bool has[[NAME]] { get { return HasComponent([[CTX]]ComponentsLookup.[[NAME]]); } }
+                public [[T]] [[PROP]] { get { return ([[T]])GetComponent([[CTX]]ComponentsLookup.[[IDENTIFIER]]); } }
+                public bool has[[NAME]] { get { return HasComponent([[CTX]]ComponentsLookup.[[IDENTIFIER]]); } }
 
                 public void Add[[NAME]]([[SIG]]) {
-                    var index = [[CTX]]ComponentsLookup.[[NAME]];
+                    var index = [[CTX]]ComponentsLookup.[[IDENTIFIER]];
                     var component = ([[T]])CreateComponent(index, typeof([[T]]));
             [[ASSIGN]]
                     AddComponent(index, component);
                 }
 
                 public void Replace[[NAME]]([[SIG]]) {
-                    var index = [[CTX]]ComponentsLookup.[[NAME]];
+                    var index = [[CTX]]ComponentsLookup.[[IDENTIFIER]];
                     var component = ([[T]])CreateComponent(index, typeof([[T]]));
             [[ASSIGN]]
                     ReplaceComponent(index, component);
                 }
 
                 public void Remove[[NAME]]() {
-                    RemoveComponent([[CTX]]ComponentsLookup.[[NAME]]);
+                    RemoveComponent([[CTX]]ComponentsLookup.[[IDENTIFIER]]);
                 }
             }
             """
@@ -164,7 +183,7 @@ public static class Templates
             .Replace("[[SIG]]", signature)
             .Replace("[[T]]", t)
             .Replace("[[PROP]]", prop)
-            .Replace("[[NAME]]", name)
+            .Replace("[[IDENTIFIER]]", Identifier(name)).Replace("[[NAME]]", name)
             .Replace("[[CTX]]", ctx);
     }
 
@@ -180,10 +199,10 @@ public static class Templates
                 static readonly [[T]] [[PROP]]Component = new [[T]]();
 
                 public bool is[[NAME]] {
-                    get { return HasComponent([[CTX]]ComponentsLookup.[[NAME]]); }
+                    get { return HasComponent([[CTX]]ComponentsLookup.[[IDENTIFIER]]); }
                     set {
                         if (value != is[[NAME]]) {
-                            var index = [[CTX]]ComponentsLookup.[[NAME]];
+                            var index = [[CTX]]ComponentsLookup.[[IDENTIFIER]];
                             if (value) {
                                 var componentPool = GetComponentPool(index);
                                 var component = componentPool.Count > 0
@@ -201,29 +220,29 @@ public static class Templates
             """
             .Replace("[[T]]", t)
             .Replace("[[PROP]]", prop)
-            .Replace("[[NAME]]", name)
+            .Replace("[[IDENTIFIER]]", Identifier(name)).Replace("[[NAME]]", name)
             .Replace("[[CTX]]", ctx);
     }
 
     private static string MatcherApi(string ctx, string name) => """
         public sealed partial class [[CTX]]Matcher {
 
-            static Entitas.IMatcher<[[CTX]]Entity> _matcher[[NAME]];
+            static Entitas.IMatcher<[[CTX]]Entity> [[MATCHER_FIELD]];
 
-            public static Entitas.IMatcher<[[CTX]]Entity> [[NAME]] {
+            public static Entitas.IMatcher<[[CTX]]Entity> [[IDENTIFIER]] {
                 get {
-                    if (_matcher[[NAME]] == null) {
-                        var matcher = (Entitas.Matcher<[[CTX]]Entity>)Entitas.Matcher<[[CTX]]Entity>.AllOf([[CTX]]ComponentsLookup.[[NAME]]);
+                    if ([[MATCHER_FIELD]] == null) {
+                        var matcher = (Entitas.Matcher<[[CTX]]Entity>)Entitas.Matcher<[[CTX]]Entity>.AllOf([[CTX]]ComponentsLookup.[[IDENTIFIER]]);
                         matcher.componentNames = [[CTX]]ComponentsLookup.componentNames;
-                        _matcher[[NAME]] = matcher;
+                        [[MATCHER_FIELD]] = matcher;
                     }
 
-                    return _matcher[[NAME]];
+                    return [[MATCHER_FIELD]];
                 }
             }
         }
         """
-        .Replace("[[NAME]]", name)
+        .Replace("[[IDENTIFIER]]", Identifier(name)).Replace("[[MATCHER_FIELD]]", MatcherField(name))
         .Replace("[[CTX]]", ctx);
 
     /// <summary>Contexts.cs 主 partial（不含 observer——由 <see cref="ContextsObserver"/> 独立生成）。</summary>
@@ -315,5 +334,7 @@ public static class Templates
     public static string FeatureClass(string guard = "UNITY_EDITOR") =>
         guard == "UNITY_EDITOR" ? FeatureContent.Value : FeatureContent.Value.Replace("UNITY_EDITOR", guard);
 
-    public static string LowerFirst(string s) => char.ToLowerInvariant(s[0]) + s[1..];
+    internal static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
+
+    public static string LowerFirst(string s) => Identifier(char.ToLowerInvariant(s[0]) + s[1..]);
 }

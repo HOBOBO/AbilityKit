@@ -2003,6 +2003,11 @@ namespace AbilityKit.Game.Test.UnitTest
             /// 仅在本地状态同步移动验收中采集时钟响应派发区间，不影响候选校验。
             /// </summary>
             public bool TraceStateSyncDispatch;
+            /// <summary>
+            /// 仅供回环状态同步移动对照，默认关闭暂停同向输入恢复。
+            /// </summary>
+            public bool ExperimentPausedHolds;
+            public bool ExperimentStartLast;
             public string NetworkControlPath = string.Empty;
             public string AccountId = string.Empty;
             public string SessionToken = string.Empty;
@@ -2048,6 +2053,8 @@ namespace AbilityKit.Game.Test.UnitTest
                     StateSyncMovement = bool.Parse(Value(args, "-mobaHeadlessStateSyncMovement") ?? "false"),
                     IsolateRepeatedCandidateValidation = bool.Parse(Value(args, "-mobaHeadlessIsolateRepeatedCandidateValidation") ?? "false"),
                     TraceStateSyncDispatch = bool.Parse(Value(args, "-mobaHeadlessTraceStateSyncDispatch") ?? "false"),
+                    ExperimentPausedHolds = bool.Parse(Value(args, "-mobaHeadlessExperimentPausedHolds") ?? "false"),
+                    ExperimentStartLast = bool.Parse(Value(args, "-mobaHeadlessExperimentStartLast") ?? "false"),
                     StateSyncCaster = Enum.TryParse<ClientRole>(Value(args, "-mobaHeadlessStateSyncCaster") ?? "owner", true, out var caster)
                         ? caster : throw new ArgumentException("-mobaHeadlessStateSyncCaster must be owner or member."),
                     NetworkControlPath = Value(args, "-mobaHeadlessNetworkControl") ?? string.Empty,
@@ -2070,11 +2077,11 @@ namespace AbilityKit.Game.Test.UnitTest
                 if (options.SyncModel <= 0) throw new ArgumentOutOfRangeException(nameof(options.SyncModel));
                 if (options.TimeoutSeconds < 30) throw new ArgumentOutOfRangeException(nameof(options.TimeoutSeconds));
                 options.SyncTemplateId = options.SyncTemplateId.Trim();
-                if ((options.IsolateRepeatedCandidateValidation || options.TraceStateSyncDispatch) &&
+                if ((options.IsolateRepeatedCandidateValidation || options.TraceStateSyncDispatch || options.ExperimentPausedHolds || options.ExperimentStartLast) &&
                     (options.RunMode != ClientRunMode.StateSyncPrediction || !options.StateSyncMovement ||
                      options.SyncModel != 2 || options.SyncTemplateId != "moba-state-sync-authority" ||
                      (options.Host != "127.0.0.1" && !string.Equals(options.Host, "localhost", StringComparison.OrdinalIgnoreCase))))
-                    throw new ArgumentException("Candidate validation isolation or dispatch tracing requires loopback StateSync movement.");
+                    throw new ArgumentException("Prediction experiments and dispatch tracing require loopback StateSync movement.");
                 return options;
             }
 

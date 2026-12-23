@@ -28,6 +28,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             internal int RuleId;
             internal bool IsRuleEntry;
             internal string PublishedActionPath;
+            internal string SynopsisLead;
+            internal string SynopsisText;
+            internal bool SynopsisPreferred;
             internal ExplainAction PrimaryAction;
             internal ExplainAction TimelineAction;
             internal readonly List<(string Label, string Value)> Facts = new();

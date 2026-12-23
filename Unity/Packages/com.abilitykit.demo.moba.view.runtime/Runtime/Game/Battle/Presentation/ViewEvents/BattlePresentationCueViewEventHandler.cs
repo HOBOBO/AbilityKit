@@ -2,7 +2,7 @@ using AbilityKit.Ability.Host;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Battle.Entity;
 using AbilityKit.Game.Battle.Vfx;
-using AbilityKit.Game.Flow.Battle.Hud;
+using AbilityKit.Game.Platform.Unity.Presentation;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -289,24 +289,10 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
         private BattlePresentationCueDecision ResolveDecision(in PresentationCueData data)
         {
-            if (data.Domain != PresentationCueDomain.Tag ||
-                !BattleHudStatusCueFilter.TryResolveTagVfx(in data, out var vfxId, out var durationMs))
-                return _resolver.Resolve(in data);
-
-            var requestKey = BattlePresentationCueRequestKey.From(in data);
-            if (requestKey.IsEmpty) return BattlePresentationCueDecision.None;
-            if (data.PredictionState == PresentationCuePredictionState.Rejected ||
-                BattlePresentationCueResolver.ShouldStop(data.Stage))
-                return new BattlePresentationCueDecision(BattlePresentationCueDecisionKind.Stop, requestKey, default);
-            if (!BattlePresentationCueResolver.ShouldStart(data.Stage) &&
-                !BattlePresentationCueResolver.ShouldKeepActive(data.Stage))
-                return BattlePresentationCueDecision.None;
-
-            var spawn = BattlePresentationCueResolver.CreateSpawnRequest(
-                requestKey, in data, vfxId, durationMs);
-            return spawn.IsEmpty
-                ? BattlePresentationCueDecision.None
-                : new BattlePresentationCueDecision(BattlePresentationCueDecisionKind.Play, requestKey, spawn);
+            return data.Domain == PresentationCueDomain.Tag &&
+                   BattleTagPresentationResolver.TryResolveVfx(in data, out var vfxId, out var durationMs)
+                ? _resolver.ResolveWithPersistentVfx(in data, vfxId, durationMs)
+                : _resolver.Resolve(in data);
         }
 
         internal bool BeginReconciliationGeneration(long generation)

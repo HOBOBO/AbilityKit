@@ -22,10 +22,6 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
         IWorldInitializable,
         IService
     {
-        private static readonly MobaBoundTriggerEvent<UnitEventPayload> SpawnEvent = new(MobaUnitTriggering.Events.Spawn);
-        private static readonly MobaBoundTriggerEvent<UnitEventPayload> DespawnEvent = new(MobaUnitTriggering.Events.Despawn);
-        private static readonly MobaBoundTriggerEvent<UnitEventPayload> RespawnEvent = new(MobaUnitTriggering.Events.Respawn);
-
         private static readonly ObjectPool<List<int>> s_actorIdListPool = Pools.GetPool(
             createFunc: () => new List<int>(256),
             onRelease: list => list.Clear(),
@@ -197,7 +193,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
 
         internal void PublishSpawn(global::ActorEntity entity)
         {
-            PublishEntityEvent(entity, SpawnEvent, MobaExecutionKind.UnitSpawn);
+            PublishEntityEvent(entity, MobaUnitTriggering.Bound.Spawn, MobaExecutionKind.UnitSpawn);
         }
 
         public void Unregister(int actorId)
@@ -220,7 +216,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
 
         internal void PublishDespawn(global::ActorEntity entity)
         {
-            PublishEntityEvent(entity, DespawnEvent, MobaExecutionKind.UnitDespawn);
+            PublishEntityEvent(entity, MobaUnitTriggering.Bound.Despawn, MobaExecutionKind.UnitDespawn);
         }
 
         internal MobaActorRollbackCommandRuntime GetOrCreateActorRollbackCommands(
@@ -361,7 +357,7 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
         {
             if (entity == null || !entity.hasActorId) return;
             if (!_byActorId.ContainsKey(entity.actorId.Value)) return;
-            PublishEntityEvent(entity, RespawnEvent, MobaExecutionKind.UnitRespawn);
+            PublishEntityEvent(entity, MobaUnitTriggering.Bound.Respawn, MobaExecutionKind.UnitRespawn);
         }
 
         private void PublishEntityEvent(global::ActorEntity entity, MobaBoundTriggerEvent<UnitEventPayload> triggerEvent, MobaExecutionKind executionKind)

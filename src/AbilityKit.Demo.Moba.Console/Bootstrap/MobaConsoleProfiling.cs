@@ -93,7 +93,7 @@ namespace AbilityKit.Demo.Moba.Console
     /// <summary>
     /// 一次战斗的性能分析会话：安装 EditorProfiler，结束时导出火焰图产物并恢复 NullProfiler。
     /// </summary>
-    public sealed class MobaConsoleProfileSession : IDisposable
+    public sealed partial class MobaConsoleProfileSession : IDisposable
     {
         private readonly EditorProfiler _profiler;
         private readonly string _label;
@@ -145,6 +145,13 @@ namespace AbilityKit.Demo.Moba.Console
                 var exporter = ExporterFactory.Get(format);
                 var path = Path.Combine(_directory, baseName + exporter.Extension);
                 exporter.Export(snapshot, path);
+                files.Add(path);
+            }
+
+            if (_samples.Count != 0)
+            {
+                var path = Path.Combine(_directory, baseName + ".stages.json");
+                WriteStages(path, snapshot);
                 files.Add(path);
             }
 

@@ -231,6 +231,10 @@ namespace AbilityKit.Game.Flow
 
         internal bool HasAssembly => _assembly != null;
 
+        internal bool CanCompressHeldDirection(in LocalStateSyncCastStamp stamp, float dx, float dz) =>
+            _stamp.Matches(in stamp) && SupportsLocalMovementInput && ActiveRunnerCount == 0 &&
+            _motion.MatchesOwnerDirection(in stamp, dx, dz);
+
         /// <summary>
         /// 从同一权威世界封存整份名单及正式装载，不接受跨 Tick 补齐的角色描述。
         /// </summary>
@@ -421,6 +425,10 @@ namespace AbilityKit.Game.Flow
         }
 
         internal bool Matches(in LocalStateSyncCastStamp stamp) => _stamp.Matches(in stamp);
+
+        internal bool MatchesEmptyFlight(in LocalStateSyncCastStamp stamp, int mask) =>
+            mask != 0 && Flight is { IsRosterFlight: true, ActorId: null, Hit: null } &&
+            Matches(in stamp) && Flight.Matches(in stamp, mask, _rows);
 
         internal bool MatchesDelivery(GatewayStateSyncActorSnapshot[] rows, int mask) => Flight == null
             ? mask == 0 && MatchesRows(rows)

@@ -5,6 +5,5 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// </summary>
     public sealed partial class RemoveProjectileSchema
     {
-        private static RemoveProjectileArgs CreateArgs() => default;
     }
 }

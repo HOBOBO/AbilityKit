@@ -66,7 +66,10 @@ namespace AbilityKit.Game.Flow
             _damageEvents.Present(entries);
         }
 
-        public void OnPresentationCues(PresentationCueData[] entries)
+        /// <summary>
+        /// 更新持久状态；消费者初始化时跳过飘字等瞬时效果。
+        /// </summary>
+        public void OnPresentationCues(PresentationCueData[] entries, bool initializePersistentState = false)
         {
             if (entries == null || entries.Length == 0) return;
             _buffBars.HandleCues(entries);
@@ -75,6 +78,7 @@ namespace AbilityKit.Game.Flow
                 var entry = entries[i];
                 if (entry.SnapshotKind == PresentationCueSnapshotKind.ActiveBaselineEnd)
                     _hpBars.ResetIndicatorBaseline();
+                if (initializePersistentState) continue;
                 if (entry.Domain == PresentationCueDomain.Buff &&
                     entry.TargetActorId > 0 &&
                     !string.IsNullOrEmpty(entry.InstanceKey) &&

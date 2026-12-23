@@ -28,31 +28,12 @@ namespace AbilityKit.Demo.Moba.Services.Projectile.Launch
             RegisterFromAssembly(assembly);
         }
 
+        /// <summary>
+        /// 空参数和本程序集使用内置工厂；指定其他程序集时只加载该程序集的扩展。
+        /// </summary>
         public static MobaProjectileEmitterRegistry CreateDefault(Assembly assembly = null)
         {
-            var registry = new MobaProjectileEmitterRegistry();
-            var targetAssembly = assembly ?? typeof(MobaProjectileEmitterRegistry).Assembly;
-            if (targetAssembly != typeof(MobaProjectileEmitterRegistry).Assembly)
-            {
-                registry.RegisterFromAssembly(targetAssembly);
-                return registry;
-            }
-
-            if (MobaGeneratedProjectileEmitterManifest.Register(registry) > 0)
-            {
-                return registry;
-            }
-
-            if (AppContext.TryGetSwitch(
-                    "AbilityKit.Moba.DisableProjectileEmitterReflectionFallback",
-                    out var reflectionFallbackDisabled) && reflectionFallbackDisabled)
-            {
-                throw new InvalidOperationException(
-                    "The generated MOBA projectile emitter manifest is empty and reflection fallback is disabled.");
-            }
-
-            registry.RegisterFromAssembly(targetAssembly);
-            return registry;
+            return new MobaProjectileEmitterRegistry(assembly ?? typeof(MobaProjectileEmitterRegistry).Assembly);
         }
 
         public void Register(ProjectileEmitterType emitterType, Func<IMobaProjectileLaunchSequence> factory, int priority = 0, bool isDefault = false)
@@ -117,9 +98,17 @@ namespace AbilityKit.Demo.Moba.Services.Projectile.Launch
 
         internal ProjectileEmitterType? DefaultEmitterType => _defaultEmitterType;
 
+        /// <summary>
+        /// 本程序集显式装配默认序列，外部程序集按发射器特性发现，二者共用优先级规则。
+        /// </summary>
         public void RegisterFromAssembly(Assembly assembly)
         {
             if (assembly == null) return;
+            if (assembly == typeof(MobaProjectileEmitterRegistry).Assembly)
+            {
+                Register(ProjectileEmitterType.Linear, () => new RepeatProjectileLaunchSequence(), isDefault: true);
+                return;
+            }
 
             Type[] types;
             try

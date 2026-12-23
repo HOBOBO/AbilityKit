@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AbilityKit.Ability.Config.Authoring;
+using AbilityKit.Triggering.Runtime.Plan;
+using RuntimeStableStringId = AbilityKit.Triggering.Eventing.StableStringId;
 
 namespace AbilityKit.Ability.Editor.Utilities
 {
@@ -198,6 +200,47 @@ namespace AbilityKit.Ability.Editor.Utilities
                 else yield return (name, argumentPath, value, nested, null);
             }
         }
+
+        /// <summary>
+        /// 与动作编译共用常量的数值表示；动态引用及显式类型化的字符串、布尔值不参与数值校验。
+        /// </summary>
+        internal static bool TryReadRuntimeNumericConstant(TriggerValueRefData value, bool typedActionValue, out double number)
+        {
+            number = 0d;
+            if (value == null || value.Source != TriggerValueSource.Constant) return false;
+            switch (value.Type)
+            {
+                case TriggerValueType.Integer:
+                case TriggerValueType.Entity:
+                case TriggerValueType.ObjectId:
+                    number = value.IntegerValue;
+                    return true;
+                case TriggerValueType.Number:
+                    number = value.NumberValue;
+                    return true;
+                case TriggerValueType.Boolean when !typedActionValue:
+                    number = value.BooleanValue ? 1d : 0d;
+                    return true;
+                case TriggerValueType.String when !typedActionValue:
+                    number = RuntimeStableStringId.Get("str:" + (value.StringValue ?? string.Empty));
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static bool TryReadTextLiteral(string name, TriggerValueRefData value, out KeyValuePair<string, ActionArgValue> text)
+        {
+            text = default;
+            if (value == null || value.Source != TriggerValueSource.Constant || value.Type != TriggerValueType.String)
+                return false;
+            text = new KeyValuePair<string, ActionArgValue>(name, ActionArgValue.OfString(value.StringValue, name));
+            return true;
+        }
+
+        internal static bool IsTypedActionValue(string actionType, string name, bool nested) =>
+            !nested && string.Equals(actionType, "set_var", StringComparison.Ordinal) &&
+            string.Equals(name, "value", StringComparison.Ordinal);
 
         private static void AddRejectedObjectDiagnostic(
             ICollection<TriggerAuthoringDiagnostic> diagnostics,

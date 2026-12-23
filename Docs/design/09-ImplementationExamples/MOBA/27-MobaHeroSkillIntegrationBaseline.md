@@ -197,7 +197,7 @@ ActionEditor 的导出单位是“一次技能片段的时间轴”，而不是�
 |---:|---|---|---|
 | 1 | HFSM Authoring | `Configs/MobaStateMachineAuthoring/*.json` | `MobaStateMachinePublisher.Check/Publish` |
 | 2 | SkillFlow / ActionEditor | `SkillFlowCO.asset`、`action_timeline/*.json` | Flow exporter、双通道 JSON |
-| 3 | Trigger Authoring | `Packages/*.Module.asset`、`Sources/*.trigger.json` | `GenerateBatch`、Trigger runtime plan |
+| 3 | Trigger Authoring | `Packages/*.Module.asset`、`Sources/*.trigger.json` | `ImportProductionSourcesBatch`、`PublishRuntimeBatch`、`CheckRuntimeBatch` |
 | 4 | Excel | `Production/Datas/*.xlsx` | `python LubanConfig/Moba/export_pipeline.py --apply` |
 | 5 | 发布一致性 | 以上全部 | `--check-published`、引用/标签/资源校验 |
 | 6 | 运行时验收 | fixture、Unity/Console gate | 分层报告和英雄端到端证据 |

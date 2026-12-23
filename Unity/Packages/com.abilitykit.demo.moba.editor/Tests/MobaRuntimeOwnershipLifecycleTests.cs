@@ -375,6 +375,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                     "The request is consumed later by the lifecycle cleanup system.");
 
                 subscriber.OnDeinit(null);
+                Assert.That(eventBus.HasSubscribers(eventKey), Is.False);
             }
         }
 

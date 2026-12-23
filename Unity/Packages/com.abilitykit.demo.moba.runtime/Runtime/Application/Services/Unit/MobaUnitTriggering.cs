@@ -1,6 +1,15 @@
 ﻿namespace AbilityKit.Demo.Moba.Services
 {
-    public static class MobaUnitTriggering
+    using AbilityKit.Demo.Moba.Events.Unit;
+    using AbilityKit.Demo.Moba.Systems;
+
+    [MobaTriggerEvent("unit.", typeof(UnitEventPayload), isPrefix: true)]
+    [MobaTriggerPrefixMember(MobaUnitTriggering.Events.Spawn, nameof(MobaUnitTriggering.Events.Spawn), GlobalObjectChannel = true)]
+    [MobaTriggerPrefixMember(MobaUnitTriggering.Events.Despawn, nameof(MobaUnitTriggering.Events.Despawn), GlobalObjectChannel = true)]
+    [MobaTriggerPrefixMember(MobaUnitTriggering.Events.Respawn, nameof(MobaUnitTriggering.Events.Respawn))]
+    [MobaTriggerEvent(MobaUnitTriggering.Events.Die, typeof(UnitDieEventPayload), GlobalObjectChannel = true, BindingMember = nameof(MobaUnitTriggering.Events.Die))]
+    [MobaTriggerEvent(MobaUnitTriggering.Events.HeroTakedown, typeof(HeroTakedownEventPayload), BindingMember = nameof(MobaUnitTriggering.Events.HeroTakedown))]
+    public static partial class MobaUnitTriggering
     {
         public static class Events
         {

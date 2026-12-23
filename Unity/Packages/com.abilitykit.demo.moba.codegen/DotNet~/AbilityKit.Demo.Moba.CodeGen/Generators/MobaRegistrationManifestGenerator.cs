@@ -7,39 +7,34 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AbilityKit.Demo.Moba.CodeGen
 {
+    /// <summary>
+    /// 为定义装配入口的源码程序集生成原型工厂和回滚提供者注册代码。
+    /// </summary>
     [Generator]
     public sealed class MobaRegistrationManifestGenerator : ISourceGenerator
     {
         private const string ArchetypeAttributeName = "AbilityKit.Demo.Moba.Services.EntityConstruction.MobaActorArchetypeAttribute";
-        private const string InitializerAttributeName = "AbilityKit.Demo.Moba.Services.EntityConstruction.MobaActorInitializerAttribute";
-        private const string InitializerInterfaceName = "AbilityKit.Demo.Moba.Services.EntityConstruction.IMobaActorInitializerStep";
-        private const string DamageAttributeName = "AbilityKit.Demo.Moba.Services.MobaDamageStageAttribute";
-        private const string DamageInterfaceName = "AbilityKit.Demo.Moba.Services.IMobaDamagePipelineStage";
-        private const string SkillPhaseAttributeName = "AbilityKit.Demo.Moba.Services.MobaSkillPhaseAttribute";
         private const string RollbackAttributeName = "AbilityKit.Demo.Moba.Rollback.MobaRollbackProviderAttribute";
         private const string RollbackInterfaceName = "AbilityKit.Ability.FrameSync.Rollback.IRollbackStateProvider";
         private const string ArchetypeAssemblerName = "AbilityKit.Demo.Moba.Services.EntityConstruction.MobaActorArchetypeAssembler";
-        private const string InitializerManifestName = "AbilityKit.Demo.Moba.Services.EntityConstruction.MobaGeneratedActorInitializerManifest";
-        private const string DamageManifestName = "AbilityKit.Demo.Moba.Services.MobaGeneratedDamageStageManifest";
-        private const string SkillPhaseManifestName = "AbilityKit.Demo.Moba.Services.MobaGeneratedSkillPhaseManifest";
         private const string RollbackManifestName = "AbilityKit.Demo.Moba.Rollback.MobaGeneratedRollbackProviderManifest";
 
+        /// <summary>
+        /// 收集带特性的候选声明。
+        /// </summary>
         public void Initialize(GeneratorInitializationContext context)
         {
             context.RegisterForSyntaxNotifications(() => new Receiver());
         }
 
+        /// <summary>
+        /// 仅为当前源码中的装配入口输出实现。
+        /// </summary>
         public void Execute(GeneratorExecutionContext context)
         {
             if (!(context.SyntaxContextReceiver is Receiver receiver)) return;
             if (IsDeclaredInSource(context.Compilation, ArchetypeAssemblerName))
                 GenerateArchetypes(context, receiver.Methods);
-            if (IsDeclaredInSource(context.Compilation, InitializerManifestName))
-                GenerateInitializers(context, receiver.Types);
-            if (IsDeclaredInSource(context.Compilation, DamageManifestName))
-                GenerateDamageStages(context, receiver.Types);
-            if (IsDeclaredInSource(context.Compilation, SkillPhaseManifestName))
-                GenerateSkillPhases(context, receiver.Types);
             if (IsDeclaredInSource(context.Compilation, RollbackManifestName))
                 GenerateRollbackProviders(context, receiver.Types);
         }
@@ -47,24 +42,39 @@ namespace AbilityKit.Demo.Moba.CodeGen
         private static void GenerateArchetypes(GeneratorExecutionContext context, IReadOnlyList<IMethodSymbol> methods)
         {
             var attributeType = context.Compilation.GetTypeByMetadataName(ArchetypeAttributeName);
-            if (attributeType == null) return;
+            var assembler = context.Compilation.GetTypeByMetadataName(ArchetypeAssemblerName);
+            var kindType = context.Compilation.GetTypeByMetadataName("AbilityKit.Demo.Moba.Services.EntityConstruction.MobaEntityKind");
+            if (attributeType == null || assembler == null || kindType == null) return;
+            var kinds = kindType.GetMembers().OfType<IFieldSymbol>()
+                .Where(field => field.ConstantValue is int value && value > 0)
+                .GroupBy(field => (int)field.ConstantValue!)
+                .ToDictionary(group => group.Key, group => group.First());
+            var declared = new HashSet<int>();
             var entries = new List<ArchetypeEntry>();
             foreach (var method in Distinct(methods))
             {
                 var attribute = method.GetAttributes().FirstOrDefault(item => SymbolEqualityComparer.Default.Equals(item.AttributeClass, attributeType));
                 if (attribute == null) continue;
-                if (!method.IsStatic || method.Parameters.Length != 2 || method.Parameters[1].RefKind != RefKind.In)
+                var kind = ReadInt(attribute, 0, 0);
+                if (!kinds.ContainsKey(kind))
                 {
-                    ReportInvalid(context, method, "archetype factory must be static and have parameters (ActorContext, in MobaEntityInfo)");
+                    ReportInvalid(context, method, "use a declared MobaEntityKind other than Unknown");
                     continue;
                 }
-                var kind = ReadInt(attribute, 0, 0);
-                if (kind <= 0)
+                declared.Add(kind);
+                if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, assembler) || !method.IsStatic ||
+                    method.IsGenericMethod || method.Parameters.Length != 2 || method.Parameters[0].RefKind != RefKind.None ||
+                    method.Parameters[1].RefKind != RefKind.In)
                 {
-                    ReportInvalid(context, method, "archetype kind must not be Unknown");
+                    ReportInvalid(context, method, "declare a static factory on MobaActorArchetypeAssembler with parameters (ActorContext, in MobaEntityInfo)");
                     continue;
                 }
                 entries.Add(new ArchetypeEntry(method, kind));
+            }
+            foreach (var kind in kinds.OrderBy(pair => pair.Key))
+            {
+                if (!declared.Contains(kind.Key))
+                    ReportInvalid(context, kind.Value, "add a factory marked [MobaActorArchetype(MobaEntityKind." + kind.Value.Name + ")] to MobaActorArchetypeAssembler");
             }
             ReportDuplicates(context, entries, item => item.Kind.ToString(), item => item.Method);
             entries.Sort((left, right) => left.Kind.CompareTo(right.Kind));
@@ -75,113 +85,17 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("{");
             source.AppendLine("    public static partial class MobaActorArchetypeAssembler");
             source.AppendLine("    {");
-            source.AppendLine("        static partial void AddGenerated(MobaActorArchetypeRegistry registry)");
+            source.AppendLine("        private static partial void AddGenerated(MobaActorArchetypeRegistry registry)");
             source.AppendLine("        {");
             foreach (var entry in entries)
             {
                 source.Append("            registry.Register((MobaEntityKind)").Append(entry.Kind).Append(", ")
-                    .Append(entry.Method.Name).AppendLine(");");
+                    .Append('@').Append(entry.Method.Name).AppendLine(");");
             }
             source.AppendLine("        }");
             source.AppendLine("    }");
             source.AppendLine("}");
             context.AddSource("MobaGeneratedActorArchetypeManifest.g.cs", source.ToString());
-        }
-
-        private static void GenerateInitializers(GeneratorExecutionContext context, IReadOnlyList<INamedTypeSymbol> types)
-        {
-            var attributeType = context.Compilation.GetTypeByMetadataName(InitializerAttributeName);
-            var interfaceType = context.Compilation.GetTypeByMetadataName(InitializerInterfaceName);
-            if (attributeType == null || interfaceType == null) return;
-            var entries = new List<RegistrationEntry>();
-            foreach (var type in Distinct(types))
-            {
-                var attribute = type.GetAttributes().FirstOrDefault(item => SymbolEqualityComparer.Default.Equals(item.AttributeClass, attributeType));
-                if (attribute == null) continue;
-                var id = ReadString(attribute, 0);
-                var order = ReadInt(attribute, 1, 0);
-                if (string.IsNullOrWhiteSpace(id) || !Implements(type, interfaceType))
-                {
-                    ReportInvalid(context, type, "initializer id is required and type must implement IMobaActorInitializerStep");
-                    continue;
-                }
-                entries.Add(new RegistrationEntry(type, id!, order, null, false));
-            }
-            ValidateIdAndOrder(context, entries, includeOrder: true);
-            entries.Sort(RegistrationEntry.Compare);
-            context.AddSource("MobaGeneratedActorInitializerManifest.g.cs", BuildDescriptorSource(
-                "AbilityKit.Demo.Moba.Services.EntityConstruction",
-                "MobaGeneratedActorInitializerManifest",
-                "MobaGeneratedRegistrationDescriptor",
-                entries,
-                damage: false));
-        }
-
-        private static void GenerateDamageStages(GeneratorExecutionContext context, IReadOnlyList<INamedTypeSymbol> types)
-        {
-            var attributeType = context.Compilation.GetTypeByMetadataName(DamageAttributeName);
-            var interfaceType = context.Compilation.GetTypeByMetadataName(DamageInterfaceName);
-            if (attributeType == null || interfaceType == null) return;
-            var entries = new List<RegistrationEntry>();
-            foreach (var type in Distinct(types))
-            {
-                var attribute = type.GetAttributes().FirstOrDefault(item => SymbolEqualityComparer.Default.Equals(item.AttributeClass, attributeType));
-                if (attribute == null) continue;
-                var id = ReadString(attribute, 0);
-                var order = ReadInt(attribute, 1, 0);
-                var eventId = ReadString(attribute, 2);
-                var isCore = ReadBool(attribute, 3, false);
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(eventId) || !Implements(type, interfaceType))
-                {
-                    ReportInvalid(context, type, "stage id/event id are required and type must implement IMobaDamagePipelineStage");
-                    continue;
-                }
-                if (!isCore && !((order > 1000 && order < 2000) || (order > 2000 && order < 3000) || (order > 3000 && order < 4000)))
-                {
-                    ReportInvalid(context, type, "extension stage order must be inside a protected extension interval");
-                    continue;
-                }
-                entries.Add(new RegistrationEntry(type, id!, order, eventId, isCore));
-            }
-            ValidateIdAndOrder(context, entries, includeOrder: false);
-            ReportDuplicates(context, entries, item => item.EventId!, item => item.Type);
-            entries.Sort(RegistrationEntry.Compare);
-            context.AddSource("MobaGeneratedDamageStageManifest.g.cs", BuildDescriptorSource(
-                "AbilityKit.Demo.Moba.Services",
-                "MobaGeneratedDamageStageManifest",
-                "MobaGeneratedDamageStageDescriptor",
-                entries,
-                damage: true));
-        }
-
-        private static void GenerateSkillPhases(GeneratorExecutionContext context, IReadOnlyList<INamedTypeSymbol> types)
-        {
-            var attributeType = context.Compilation.GetTypeByMetadataName(SkillPhaseAttributeName);
-            if (attributeType == null) return;
-            var entries = new List<SkillPhaseEntry>();
-            foreach (var type in Distinct(types))
-            {
-                foreach (var attribute in type.GetAttributes().Where(item => SymbolEqualityComparer.Default.Equals(item.AttributeClass, attributeType)))
-                {
-                    entries.Add(new SkillPhaseEntry(type, ReadInt(attribute, 0, 0)));
-                }
-            }
-            ReportDuplicates(context, entries, item => item.PhaseType.ToString(), item => item.Type);
-            entries.Sort((left, right) => left.PhaseType.CompareTo(right.PhaseType));
-
-            var source = new StringBuilder();
-            source.AppendLine("// <auto-generated/>");
-            source.AppendLine("namespace AbilityKit.Demo.Moba.Services");
-            source.AppendLine("{");
-            source.AppendLine("    internal static partial class MobaGeneratedSkillPhaseManifest");
-            source.AppendLine("    {");
-            source.AppendLine("        static partial void AddGenerated(global::System.Collections.Generic.HashSet<int> phaseTypes)");
-            source.AppendLine("        {");
-            foreach (var entry in entries) source.Append("            phaseTypes.Add(").Append(entry.PhaseType).AppendLine(");");
-            source.AppendLine("        }");
-            source.AppendLine("    }");
-            source.AppendLine("}");
-            context.AddSource("MobaGeneratedSkillPhaseManifest.g.cs", source.ToString());
         }
 
         private static void GenerateRollbackProviders(GeneratorExecutionContext context, IReadOnlyList<INamedTypeSymbol> types)
@@ -193,20 +107,13 @@ namespace AbilityKit.Demo.Moba.CodeGen
             var entries = new List<RollbackEntry>();
             foreach (var type in Distinct(types))
             {
-                var isProvider = Implements(type, interfaceType);
                 var attribute = type.GetAttributes().FirstOrDefault(item => SymbolEqualityComparer.Default.Equals(item.AttributeClass, attributeType));
-                if (!isProvider && attribute == null) continue;
-                if (!isProvider)
+                if (attribute == null) continue;
+                if (!Implements(type, interfaceType))
                 {
                     ReportInvalid(context, type, "type marked as rollback provider must implement IRollbackStateProvider");
                     continue;
                 }
-                if (attribute == null)
-                {
-                    ReportInvalid(context, type, "rollback provider is missing MobaRollbackProviderAttribute");
-                    continue;
-                }
-
                 var key = ReadInt(attribute, 0, 0);
                 var autoResolve = ReadBool(attribute, 1, false);
                 if (key <= 0)
@@ -214,9 +121,10 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     ReportInvalid(context, type, "rollback provider key must be positive");
                     continue;
                 }
-                if (autoResolve && type.DeclaredAccessibility == Accessibility.Private)
+                if (autoResolve && (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsGenericType ||
+                                    !GeneratedCodeSymbolRules.CanReferenceType(type)))
                 {
-                    ReportInvalid(context, type, "auto-resolved rollback provider must be accessible from generated manifest code");
+                    ReportInvalid(context, type, "auto-resolved rollback provider must be a concrete, non-generic class accessible from generated code");
                     continue;
                 }
                 entries.Add(new RollbackEntry(type, key, autoResolve));
@@ -231,18 +139,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("{");
             source.AppendLine("    internal static partial class MobaGeneratedRollbackProviderManifest");
             source.AppendLine("    {");
-            source.AppendLine("        static partial void AddGeneratedDescriptors(global::System.Collections.Generic.List<MobaGeneratedRollbackProviderDescriptor> descriptors)");
-            source.AppendLine("        {");
-            foreach (var entry in entries)
-            {
-                source.Append("            descriptors.Add(new MobaGeneratedRollbackProviderDescriptor(")
-                    .Append(entry.Key).Append(", \"")
-                    .Append(Escape(entry.Type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat))).Append("\", ")
-                    .Append(entry.AutoResolve ? "true" : "false").AppendLine("));");
-            }
-            source.AppendLine("        }");
-            source.AppendLine();
-            source.AppendLine("        static partial void AddGeneratedResolved(global::AbilityKit.Ability.World.DI.IWorldResolver services, global::AbilityKit.Ability.FrameSync.Rollback.RollbackRegistry registry)");
+            source.AppendLine("        private static partial void AddGeneratedResolved(global::AbilityKit.Ability.World.DI.IWorldResolver services, global::AbilityKit.Ability.FrameSync.Rollback.RollbackRegistry registry)");
             source.AppendLine("        {");
             var index = 0;
             foreach (var entry in entries.Where(item => item.AutoResolve))
@@ -250,52 +147,14 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 var typeName = entry.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 source.Append("            if (services.TryResolve<").Append(typeName).Append(">(out var provider")
                     .Append(index).Append(") && provider").Append(index).AppendLine(" != null)");
-                source.Append("                registry.Register(provider").Append(index).AppendLine(");");
+                source.Append("                RegisterProvider(registry, provider").Append(index).Append(", ")
+                    .Append(entry.Key).AppendLine(");");
                 index++;
             }
             source.AppendLine("        }");
             source.AppendLine("    }");
             source.AppendLine("}");
             context.AddSource("MobaGeneratedRollbackProviderManifest.g.cs", source.ToString());
-        }
-
-        private static string BuildDescriptorSource(
-            string namespaceName,
-            string manifestName,
-            string descriptorName,
-            IReadOnlyList<RegistrationEntry> entries,
-            bool damage)
-        {
-            var source = new StringBuilder();
-            source.AppendLine("// <auto-generated/>");
-            source.Append("namespace ").Append(namespaceName).AppendLine();
-            source.AppendLine("{");
-            source.Append("    internal static partial class ").Append(manifestName).AppendLine();
-            source.AppendLine("    {");
-            source.Append("        static partial void AddGenerated(global::System.Collections.Generic.List<").Append(descriptorName).AppendLine("> descriptors)");
-            source.AppendLine("        {");
-            foreach (var entry in entries)
-            {
-                source.Append("            descriptors.Add(new ").Append(descriptorName).Append("(\"")
-                    .Append(Escape(entry.Id)).Append("\", ").Append(entry.Order).Append(", ");
-                if (damage)
-                {
-                    source.Append("\"").Append(Escape(entry.EventId!)).Append("\", ")
-                        .Append(entry.IsCore ? "true" : "false").Append(", ");
-                }
-                source.Append("\"").Append(Escape(entry.Type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)))
-                    .AppendLine("\"));");
-            }
-            source.AppendLine("        }");
-            source.AppendLine("    }");
-            source.AppendLine("}");
-            return source.ToString();
-        }
-
-        private static void ValidateIdAndOrder(GeneratorExecutionContext context, IReadOnlyList<RegistrationEntry> entries, bool includeOrder)
-        {
-            ReportDuplicates(context, entries, item => item.Id, item => item.Type);
-            if (includeOrder) ReportDuplicates(context, entries, item => item.Order.ToString(), item => item.Type);
         }
 
         private static void ReportDuplicates<T>(
@@ -345,11 +204,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
         private static bool ReadBool(AttributeData attribute, int index, bool fallback) =>
             attribute.ConstructorArguments.Length > index && attribute.ConstructorArguments[index].Value is bool value ? value : fallback;
 
-        private static string? ReadString(AttributeData attribute, int index) =>
-            attribute.ConstructorArguments.Length > index ? attribute.ConstructorArguments[index].Value as string : null;
-
-        private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
-
         private static IEnumerable<INamedTypeSymbol> Distinct(IEnumerable<INamedTypeSymbol> values)
         {
             var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -367,29 +221,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
             public ArchetypeEntry(IMethodSymbol method, int kind) { Method = method; Kind = kind; }
             public IMethodSymbol Method { get; }
             public int Kind { get; }
-        }
-
-        private sealed class RegistrationEntry
-        {
-            public RegistrationEntry(INamedTypeSymbol type, string id, int order, string? eventId, bool isCore)
-            { Type = type; Id = id; Order = order; EventId = eventId; IsCore = isCore; }
-            public INamedTypeSymbol Type { get; }
-            public string Id { get; }
-            public int Order { get; }
-            public string? EventId { get; }
-            public bool IsCore { get; }
-            public static int Compare(RegistrationEntry left, RegistrationEntry right)
-            {
-                var result = left.Order.CompareTo(right.Order);
-                return result != 0 ? result : string.CompareOrdinal(left.Id, right.Id);
-            }
-        }
-
-        private sealed class SkillPhaseEntry
-        {
-            public SkillPhaseEntry(INamedTypeSymbol type, int phaseType) { Type = type; PhaseType = phaseType; }
-            public INamedTypeSymbol Type { get; }
-            public int PhaseType { get; }
         }
 
         private sealed class RollbackEntry

@@ -124,7 +124,17 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
     {
         private const int NumericParamRadius = 2;
 
-        public BattlePresentationCueDecision Resolve(in PresentationCueData data)
+        public BattlePresentationCueDecision Resolve(in PresentationCueData data) => ResolveCore(in data, null);
+
+        /// <summary>
+        /// 使用配置选定的持久特效，沿用 Cue 原有的阶段和预测拒绝判断。
+        /// </summary>
+        internal BattlePresentationCueDecision ResolveWithPersistentVfx(
+            in PresentationCueData data, int vfxId, int durationMsOverride) =>
+            ResolveCore(in data, (vfxId, durationMsOverride));
+
+        private BattlePresentationCueDecision ResolveCore(
+            in PresentationCueData data, (int VfxId, int DurationMs)? persistentVfx)
         {
             var requestKey = BattlePresentationCueRequestKey.From(in data);
             if (requestKey.IsEmpty) return BattlePresentationCueDecision.None;
@@ -134,7 +144,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
                 return new BattlePresentationCueDecision(BattlePresentationCueDecisionKind.Stop, requestKey, default);
             }
 
-            if (ResolveLifetime(in data) == PresentationCueLifetime.TransientEvent)
+            if (!persistentVfx.HasValue && ResolveLifetime(in data) == PresentationCueLifetime.TransientEvent)
             {
                 var transient = CreateSpawnRequest(requestKey, in data);
                 return transient.IsEmpty
@@ -144,7 +154,9 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
 
             if (ShouldStart(data.Stage) || ShouldKeepActive(data.Stage))
             {
-                var spawnRequest = CreateSpawnRequest(requestKey, in data);
+                var spawnRequest = persistentVfx is { } configured
+                    ? CreateSpawnRequest(requestKey, in data, configured.VfxId, configured.DurationMs)
+                    : CreateSpawnRequest(requestKey, in data);
                 if (spawnRequest.IsEmpty) return BattlePresentationCueDecision.None;
 
                 return new BattlePresentationCueDecision(BattlePresentationCueDecisionKind.Play, requestKey, spawnRequest);

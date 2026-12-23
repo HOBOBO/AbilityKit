@@ -16,6 +16,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// give_damage Action 的强类型参数。
     /// </summary>
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.DamageAttack, "reason_param")]
     [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.GiveDamage,
         AuthoringDisplayName = "造成伤害", AuthoringCategory = "Action/Combat", AdditionalValidation = true,
         AuthoringDisplayAfter = "damage_value", AuthoringDisplayFields = new[] { "source_attack_ratio", "damage_value_skill_level_parameter",

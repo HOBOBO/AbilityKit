@@ -14,6 +14,53 @@ using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Smoke;
 
+[Collection("Moba rollback allocation measurements")]
+public sealed class MobaSummonPruneAllocationTests(Xunit.Abstractions.ITestOutputHelper output)
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Summon_prune_preserves_owner_order_and_reuses_buffers(bool discardHalf)
+    {
+        var summons = new MobaSummonService();
+        var owners = Assert.IsType<Dictionary<int, List<int>>>(typeof(MobaSummonService)
+            .GetField("_summonsByRootOwner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(summons));
+        var sources = Assert.IsType<Dictionary<int, SummonSourceContext>>(typeof(MobaSummonService)
+            .GetField("_sourceBySummonActorId", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(summons));
+        var confirmed = new HashSet<int>();
+        var tracked = new List<int>(32);
+        var expected = new List<int>();
+        for (var id = 32; id > 0; id--)
+            if (!discardHalf || id % 2 == 0)
+            {
+                confirmed.Add(id);
+                expected.Add(id);
+            }
+        void Run()
+        {
+            tracked.Clear();
+            owners[100] = tracked;
+            for (var id = 32; id > 0; id--)
+            {
+                tracked.Add(id);
+                sources[id] = default;
+            }
+            summons.PruneRollbackActors(confirmed);
+        }
+        for (var index = 0; index < 256; index++) Run();
+        var start = System.GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < 1024; index++) Run();
+        var allocated = System.GC.GetAllocatedBytesForCurrentThread() - start;
+        output.WriteLine($"Summon prune half={discardHalf}: {allocated / 1024.0:F2} B/op");
+        Assert.Equal(expected, owners[100]);
+        Assert.True(confirmed.SetEquals(sources.Keys));
+        summons.PruneRollbackActors(System.Array.Empty<int>());
+        Assert.Empty(owners);
+        Assert.Empty(sources);
+        Assert.Equal(0, allocated);
+    }
+}
+
 public sealed class MobaSummonRollbackTests
 {
     [Fact]

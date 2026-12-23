@@ -463,8 +463,10 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsFalse(zeroFormatted);
         }
 
-        [Test]
-        public void BattlePresentationCueResolver_CreatesPureSpawnRequestWithoutUnityState()
+        [TestCase(PresentationCueDomain.Buff, BattlePresentationCueDecisionKind.Play)]
+        [TestCase(PresentationCueDomain.None, BattlePresentationCueDecisionKind.EmitTransient)]
+        public void BattlePresentationCueResolver_CreatesPureSpawnRequestWithoutUnityState(
+            PresentationCueDomain domain, BattlePresentationCueDecisionKind kind)
         {
             var resolver = new BattlePresentationCueResolver();
             var cue = CreatePresentationCue(
@@ -478,11 +480,12 @@ namespace AbilityKit.Game.Test.UnitTest
                 positions: new[] { new SnapshotVec3(1f, 2f, 3f) },
                 offsetX: 0.5f,
                 offsetY: 1.5f,
-                offsetZ: -0.25f);
+                offsetZ: -0.25f,
+                domain: domain);
 
             var decision = resolver.Resolve(in cue);
 
-            Assert.AreEqual(BattlePresentationCueDecisionKind.Play, decision.Kind);
+            Assert.AreEqual(kind, decision.Kind);
             Assert.IsFalse(decision.IsNone);
             Assert.AreEqual(3001, decision.SpawnRequest.VfxId);
             Assert.AreEqual(11, decision.SpawnRequest.SourceActorId);
@@ -530,7 +533,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         PresentationCueParameterKeys.AreaLength,
                         PresentationCueParameterKind.Float,
                         floatValue: 11f),
-                });
+                }, domain: PresentationCueDomain.Aoe);
 
             var decision = resolver.Resolve(in cue);
 
@@ -558,7 +561,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 templateId: 90002003,
                 scale: 1.25f,
                 numericParamKeys: new[] { 99, 2 },
-                numericParamValues: new[] { 3f, 8f });
+                numericParamValues: new[] { 3f, 8f },
+                domain: PresentationCueDomain.Buff);
 
             var decision = resolver.Resolve(in cue);
 
@@ -576,7 +580,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 requestKey: "buff-loop",
                 vfxId: 90002003,
                 templateId: 90002003,
-                durationMsOverride: 5000);
+                durationMsOverride: 5000,
+                domain: PresentationCueDomain.Buff);
 
             var decision = resolver.Resolve(in cue);
 
@@ -648,8 +653,10 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
-        [Test]
-        public void BattlePresentationCueViewEventHandler_StartRefreshStop_ReusesAndDestroysVfxEntity()
+        [TestCase(PresentationCueSnapshotKind.EventDelta)]
+        [TestCase(PresentationCueSnapshotKind.ActiveBaselineEnd)]
+        public void BattlePresentationCueViewEventHandler_StartRefreshStop_ReusesAndDestroysVfxEntity(
+            PresentationCueSnapshotKind stopKind)
         {
             const int vfxId = 90002004;
             var context = BattleContext.Rent();
@@ -666,7 +673,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 requestKey: "cue-lifecycle",
                 vfxId: vfxId,
                 templateId: 0,
-                durationMsOverride: 1000);
+                durationMsOverride: 1000,
+                domain: PresentationCueDomain.Buff);
             var requestKey = BattlePresentationCueRequestKey.From(in start);
 
             try
@@ -682,7 +690,8 @@ namespace AbilityKit.Game.Test.UnitTest
                     requestKey: "cue-lifecycle",
                     vfxId: vfxId,
                     templateId: 0,
-                    durationMsOverride: 2500);
+                    durationMsOverride: 2500,
+                    domain: PresentationCueDomain.Buff);
                 handler.HandleSnapshot(new[] { refresh });
 
                 var refreshedEntityId = GetActiveCueEntityId(handler, requestKey);
@@ -694,7 +703,9 @@ namespace AbilityKit.Game.Test.UnitTest
                     PresentationCueStage.Removed,
                     requestKey: "cue-lifecycle",
                     vfxId: vfxId,
-                    templateId: 0);
+                    templateId: 0,
+                    domain: PresentationCueDomain.Buff,
+                    snapshotKind: stopKind);
                 handler.HandleSnapshot(new[] { stop });
 
                 Assert.IsFalse(world.IsAlive(vfxEntityId));
@@ -900,8 +911,10 @@ namespace AbilityKit.Game.Test.UnitTest
         public void BattlePresentationCueResolver_StopsByStableRequestKeyAndIgnoresMissingVfx()
         {
             var resolver = new BattlePresentationCueResolver();
-            var startWithoutVfx = CreatePresentationCue(PresentationCueStage.Started, requestKey: "buff-loop", vfxId: 0, templateId: 0);
-            var stop = CreatePresentationCue(PresentationCueStage.Removed, requestKey: "buff-loop", vfxId: 0, templateId: 0);
+            var startWithoutVfx = CreatePresentationCue(PresentationCueStage.Started, requestKey: "buff-loop",
+                vfxId: 0, templateId: 0, domain: PresentationCueDomain.Buff);
+            var stop = CreatePresentationCue(PresentationCueStage.Removed, requestKey: "buff-loop",
+                vfxId: 0, templateId: 0, domain: PresentationCueDomain.Buff);
 
             var ignoredStart = resolver.Resolve(in startWithoutVfx);
             var stopDecision = resolver.Resolve(in stop);
@@ -911,6 +924,34 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.IsFalse(stopDecision.IsNone);
             Assert.IsTrue(stopDecision.SpawnRequest.IsEmpty);
             Assert.AreEqual(BattlePresentationCueRequestKey.From(in startWithoutVfx), stopDecision.RequestKey);
+        }
+
+        [TestCase(PresentationCueStage.Started, PresentationCuePredictionState.None, BattlePresentationCueDecisionKind.Play)]
+        [TestCase(PresentationCueStage.Refreshed, PresentationCuePredictionState.None, BattlePresentationCueDecisionKind.Play)]
+        [TestCase(PresentationCueStage.Removed, PresentationCuePredictionState.None, BattlePresentationCueDecisionKind.Stop)]
+        [TestCase(PresentationCueStage.Started, PresentationCuePredictionState.Rejected, BattlePresentationCueDecisionKind.Stop)]
+        [TestCase(PresentationCueStage.Executed, PresentationCuePredictionState.None, BattlePresentationCueDecisionKind.Play)]
+        [TestCase((PresentationCueStage)999, PresentationCuePredictionState.None, BattlePresentationCueDecisionKind.None)]
+        public void BattlePresentationCueResolver_ConfiguredTagVfxUsesSharedPersistentLifecycle(
+            PresentationCueStage stage, PresentationCuePredictionState predictionState, BattlePresentationCueDecisionKind kind)
+        {
+            var cue = CreatePresentationCue(stage, requestKey: "tag:1:1002", vfxId: 10, templateId: 0,
+                domain: PresentationCueDomain.Tag, predictionState: predictionState, durationMsOverride: 1000);
+            var resolver = new BattlePresentationCueResolver();
+
+            var decision = resolver.ResolveWithPersistentVfx(in cue, vfxId: 20, durationMsOverride: 2500);
+
+            Assert.AreEqual(kind, decision.Kind);
+            Assert.AreEqual(kind, resolver.Resolve(in cue).Kind);
+            if (kind != BattlePresentationCueDecisionKind.None)
+                Assert.AreEqual(BattlePresentationCueRequestKey.From(in cue), decision.RequestKey);
+            if (kind != BattlePresentationCueDecisionKind.Play)
+                Assert.IsTrue(decision.SpawnRequest.IsEmpty);
+            else
+            {
+                Assert.AreEqual(20, decision.SpawnRequest.VfxId);
+                Assert.AreEqual(2500, decision.SpawnRequest.DurationMsOverride);
+            }
         }
 
         [Test]
@@ -2950,7 +2991,10 @@ namespace AbilityKit.Game.Test.UnitTest
             int durationMsOverride = 0,
             IReadOnlyList<int> numericParamKeys = null,
             IReadOnlyList<float> numericParamValues = null,
-            IReadOnlyList<PresentationCueParameter> parameters = null)
+            IReadOnlyList<PresentationCueParameter> parameters = null,
+            PresentationCueDomain domain = PresentationCueDomain.None,
+            PresentationCuePredictionState predictionState = PresentationCuePredictionState.None,
+            PresentationCueSnapshotKind snapshotKind = PresentationCueSnapshotKind.EventDelta)
         {
             return new PresentationCueData(
                 stage,
@@ -2995,7 +3039,10 @@ namespace AbilityKit.Game.Test.UnitTest
                 lifecycleReason: 0,
                 numericParamKeys: numericParamKeys,
                 numericParamValues: numericParamValues,
-                parameters: parameters);
+                parameters: parameters,
+                domain: domain,
+                predictionState: predictionState,
+                snapshotKind: snapshotKind);
         }
 
         private static BattleWorldFloatingText CreateFloatingText(float lifetime)

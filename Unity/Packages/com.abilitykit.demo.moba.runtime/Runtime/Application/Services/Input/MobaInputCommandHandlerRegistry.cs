@@ -64,9 +64,13 @@ namespace AbilityKit.Demo.Moba.Services
             MobaInputCommandHandlerRegistry registry = new MobaInputCommandHandlerRegistry();
             if (RegisterGeneratedAndExternalHandlers(registry) == 0)
             {
-                if (AppContext.TryGetSwitch(
-                        "AbilityKit.Moba.DisableInputCommandHandlerReflectionFallback",
-                        out var reflectionFallbackDisabled) && reflectionFallbackDisabled)
+                var reflectionFallbackDisabled = AppContext.TryGetSwitch(
+                    "AbilityKit.Moba.DisableInputCommandHandlerReflectionFallback",
+                    out var configuredFallbackDisabled) && configuredFallbackDisabled;
+#if !UNITY_EDITOR && !DEVELOPMENT_BUILD
+                reflectionFallbackDisabled = true;
+#endif
+                if (reflectionFallbackDisabled)
                 {
                     throw new InvalidOperationException(
                         "The generated MOBA input command handler manifest is empty and reflection fallback is disabled.");

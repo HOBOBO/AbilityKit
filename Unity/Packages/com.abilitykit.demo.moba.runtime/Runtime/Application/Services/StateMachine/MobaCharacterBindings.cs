@@ -98,9 +98,35 @@ namespace AbilityKit.Demo.Moba.Services.StateMachine
                 throw new InvalidOperationException($"Invalid {type} value for character parameter {id} at {token.Path}.");
         }
 
-        public MobaStateBinding State(string path) => States.Find(x => x.Path == path);
-        public MobaCastBinding Cast(int skillId) => Casts.Find(x => x.SkillId == skillId);
-        public MobaConditionExpression Condition(string key) => Conditions.Find(x => x.Key == key)?.Expression;
+        /// <summary>
+        /// 按当前列表顺序返回首个路径匹配的状态绑定，未命中返回空。
+        /// </summary>
+        public MobaStateBinding State(string path)
+        {
+            foreach (var state in States)
+                if (state.Path == path) return state;
+            return null;
+        }
+
+        /// <summary>
+        /// 按当前列表顺序返回首个技能绑定，未命中返回空。
+        /// </summary>
+        public MobaCastBinding Cast(int skillId)
+        {
+            foreach (var cast in Casts)
+                if (cast.SkillId == skillId) return cast;
+            return null;
+        }
+
+        /// <summary>
+        /// 返回首个匹配条件的表达式，不缓存可变绑定。
+        /// </summary>
+        public MobaConditionExpression Condition(string key)
+        {
+            foreach (var condition in Conditions)
+                if (condition.Key == key) return condition.Expression;
+            return null;
+        }
 
         public void Validate(StateMachineDefinition definition)
         {

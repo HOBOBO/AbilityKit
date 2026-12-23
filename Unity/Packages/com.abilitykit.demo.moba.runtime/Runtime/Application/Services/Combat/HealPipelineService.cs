@@ -1,21 +1,18 @@
 using System;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Services.Combat.Transactions;
+using AbilityKit.Demo.Moba.Systems;
 
 namespace AbilityKit.Demo.Moba.Services
 {
-    public static class HealPipelineEvents
+    [MobaTriggerEvent(HealPipelineEvents.BeforeApply, typeof(MobaHealRequest), GlobalObjectChannel = true, GlobalPayloadType = typeof(MobaHealTransaction), BindingMember = nameof(HealPipelineEvents.BeforeApply))]
+    [MobaTriggerEvent(HealPipelineEvents.AfterApply, typeof(MobaHealthChangeResult), GlobalObjectChannel = true, BindingMember = nameof(HealPipelineEvents.AfterApply))]
+    public static partial class HealPipelineEvents
     {
         public const string BeforeApply = "heal.apply.before";
         public const string AfterApply = "heal.apply.after";
 
-        internal static class Bound
-        {
-            internal static readonly MobaBoundTriggerEvent<MobaHealRequest> BeforeApply = new(HealPipelineEvents.BeforeApply);
-            internal static readonly MobaBoundTriggerEvent<MobaHealthChangeResult> AfterApply = new(HealPipelineEvents.AfterApply);
-        }
     }
 
     public readonly struct MobaHealRequest : IMobaActorContextProvider, IMobaOriginContextProvider
@@ -235,24 +232,13 @@ namespace AbilityKit.Demo.Moba.Services
         private static void PublishBefore(AbilityKit.Triggering.Eventing.IEventBus eventBus, in MobaHealRequest request, MobaHealTransaction transaction)
         {
             if (eventBus == null) return;
-            var triggerEvent = HealPipelineEvents.Bound.BeforeApply;
-            eventBus.Publish(triggerEvent.Key, in request);
-            PublishObject(eventBus, triggerEvent.ObjectKey, transaction);
+            HealPipelineEvents.Bound.BeforeApply.PublishTypedThenObjectIfSubscribed(eventBus, in request, in transaction);
         }
 
         private static void PublishAfter(AbilityKit.Triggering.Eventing.IEventBus eventBus, in MobaHealthChangeResult result)
         {
             if (eventBus == null) return;
-            var triggerEvent = HealPipelineEvents.Bound.AfterApply;
-            eventBus.Publish(triggerEvent.Key, in result);
-            PublishObject(eventBus, triggerEvent.ObjectKey, result);
-        }
-
-        private static void PublishObject<T>(AbilityKit.Triggering.Eventing.IEventBus eventBus, EventKey<object> key, T payload)
-        {
-            if (!eventBus.HasSubscribers(key)) return;
-            object boxed = payload;
-            eventBus.Publish(key, in boxed);
+            HealPipelineEvents.Bound.AfterApply.PublishTypedThenObjectIfSubscribed(eventBus, in result);
         }
 
         public void Dispose()

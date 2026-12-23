@@ -19,25 +19,33 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 MobaConfigTableContract.AttributeMetadataName);
             var manifestType = context.Compilation.GetTypeByMetadataName(
                 MobaConfigTableContract.ManifestMetadataName);
-            if (attributeType == null || !MobaConfigTableContract.IsSourceManifest(manifestType)) return;
+            if (!MobaConfigTableContract.IsSourceManifest(manifestType)) return;
 
             var specs = new List<MobaConfigTableSpec>();
+            var declaredCount = 0;
+            var uniqueness = new MobaConfigTableUniquenessTracker();
             foreach (var attribute in context.Compilation.Assembly.GetAttributes())
             {
-                if (!SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType)) continue;
-                if (MobaConfigTableContract.TryCreateSpec(attribute, out var spec, out _)) specs.Add(spec);
+                if (attributeType == null || !SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType)) continue;
+                declaredCount++;
+                if (MobaConfigTableContract.TryCreateSpec(attribute, out var spec, out _) &&
+                    uniqueness.TryAdd(spec, out _, out _))
+                    specs.Add(spec);
             }
 
+            /*
+             * 声明错误由 Analyzer 定位。即使禁用诊断，也不能发布先到先得的表集或进入开发期回退。
+             */
+            if (declaredCount != specs.Count) specs.Clear();
             specs.Sort(CompareSpecs);
-            var uniqueSpecs = RemoveDuplicates(specs);
-            if (uniqueSpecs.Count == 0)
+            if (declaredCount == 0)
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     MobaDiagnosticRules.EmptyConfigTableManifestRule,
                     manifestType!.Locations.FirstOrDefault(location => location.IsInSource) ?? Location.None));
             }
 
-            context.AddSource("MobaGeneratedConfigTableManifest.g.cs", GenerateSource(uniqueSpecs));
+            context.AddSource("MobaGeneratedConfigTableManifest.g.cs", GenerateSource(specs));
         }
 
         private static int CompareSpecs(MobaConfigTableSpec left, MobaConfigTableSpec right)
@@ -47,20 +55,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
             var path = string.CompareOrdinal(left.FilePath, right.FilePath);
             if (path != 0) return path;
             return string.CompareOrdinal(left.QualifiedDtoTypeName, right.QualifiedDtoTypeName);
-        }
-
-        private static IReadOnlyList<MobaConfigTableSpec> RemoveDuplicates(
-            IReadOnlyList<MobaConfigTableSpec> specs)
-        {
-            var result = new List<MobaConfigTableSpec>(specs.Count);
-            var uniqueness = new MobaConfigTableUniquenessTracker();
-            foreach (var spec in specs)
-            {
-                if (!uniqueness.TryAdd(spec, out _, out _)) continue;
-                result.Add(spec);
-            }
-
-            return result;
         }
 
         private static string GenerateSource(IReadOnlyList<MobaConfigTableSpec> specs)
@@ -73,6 +67,10 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("    {");
             source.AppendLine("        static partial void AddGenerated(System.Collections.Generic.List<MobaConfigTableSpec> specs, ref int count)");
             source.AppendLine("        {");
+            if (specs.Count == 0)
+            {
+                source.AppendLine("            throw new global::System.InvalidOperationException(\"Incomplete MOBA config table manifest. Check AKSG1001-1003.\");");
+            }
             for (var i = 0; i < specs.Count; i++)
             {
                 var spec = specs[i];

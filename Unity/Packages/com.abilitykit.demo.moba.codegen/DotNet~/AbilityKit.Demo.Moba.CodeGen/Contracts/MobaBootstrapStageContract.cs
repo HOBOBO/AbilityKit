@@ -17,23 +17,19 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return false;
             }
 
-            if (type.IsAbstract || type.IsGenericType)
+            if (!GeneratedCodeSymbolRules.IsConcreteNonGeneric(type))
             {
                 error = "the type must be concrete and non-generic";
                 return false;
             }
 
-            if (!IsAccessibleFromGeneratedCode(type))
+            if (!GeneratedCodeSymbolRules.CanReferenceType(type))
             {
                 error = "the type must be accessible from generated code";
                 return false;
             }
 
-            if (!type.InstanceConstructors.Any(constructor =>
-                    constructor.Parameters.Length == 0 &&
-                    (constructor.DeclaredAccessibility == Accessibility.Public ||
-                     constructor.DeclaredAccessibility == Accessibility.Internal ||
-                     constructor.DeclaredAccessibility == Accessibility.ProtectedOrInternal)))
+            if (!GeneratedCodeSymbolRules.HasAssemblyAccessibleParameterlessConstructor(type))
             {
                 error = "the type must have a parameterless constructor accessible from generated code";
                 return false;
@@ -81,21 +77,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
             }
 
             return false;
-        }
-
-        private static bool IsAccessibleFromGeneratedCode(INamedTypeSymbol type)
-        {
-            for (var current = type; current != null; current = current.ContainingType)
-            {
-                if (current.DeclaredAccessibility != Accessibility.Public &&
-                    current.DeclaredAccessibility != Accessibility.Internal &&
-                    current.DeclaredAccessibility != Accessibility.ProtectedOrInternal)
-                {
-                    return false;
-                }
-            }
-
-            return true;
         }
     }
 }

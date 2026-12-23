@@ -48,12 +48,14 @@ namespace AbilityKit.Demo.Moba.CodeGen
             INamedTypeSymbol attributeType)
         {
             var registrations = new List<ServiceRegistration>();
+            var hasDeclarations = false;
             foreach (var implementation in Distinct(candidates))
             {
                 if (!IsMobaServiceNamespace(implementation.ContainingNamespace?.ToDisplayString())) continue;
                 foreach (var attribute in implementation.GetAttributes().Where(item =>
                              SymbolEqualityComparer.Default.Equals(item.AttributeClass, attributeType)))
                 {
+                    hasDeclarations = true;
                     if (!TryCreateServiceRegistration(implementation, attribute, out var registration, out var error))
                     {
                         context.ReportDiagnostic(Diagnostic.Create(
@@ -66,6 +68,14 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
                     registrations.Add(registration);
                 }
+            }
+
+            if (!hasDeclarations)
+            {
+                var manifest = context.Compilation.GetTypeByMetadataName(ServiceManifestName)!;
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidWorldServiceRule,
+                    manifest.Locations.First(location => location.IsInSource), manifest.Name,
+                    "no WorldService declarations found in the MOBA service namespaces"));
             }
 
             ValidateServiceRegistrations(context, registrations);
@@ -155,7 +165,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("{");
             source.AppendLine("    internal static partial class MobaGeneratedWorldServiceManifest");
             source.AppendLine("    {");
-            source.AppendLine("        static partial void AddGenerated(global::AbilityKit.Ability.World.DI.WorldContainerBuilder builder, global::AbilityKit.Ability.World.Services.Attributes.WorldServiceProfile profile)");
+            source.AppendLine("        private static partial void AddGenerated(global::AbilityKit.Ability.World.DI.WorldContainerBuilder builder, global::AbilityKit.Ability.World.Services.Attributes.WorldServiceProfile profile)");
             source.AppendLine("        {");
 
             foreach (var group in registrations.GroupBy(item => item.Implementation, SymbolEqualityComparer.Default))
@@ -170,15 +180,24 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     source.Append("                builder.TryRegisterType(typeof(").Append(implementation)
                         .Append("), typeof(").Append(implementation).Append("), (global::AbilityKit.Ability.World.DI.WorldLifetime)")
                         .Append(lifetimeGroup.Key).AppendLine(");");
-                    foreach (var item in lifetimeGroup.Where(item => !SymbolEqualityComparer.Default.Equals(item.Service, item.Implementation)))
-                    {
-                        source.Append("                builder.TryRegister(typeof(").Append(item.ServiceName)
-                            .Append("), typeof(").Append(implementation)
-                            .Append("), (global::AbilityKit.Ability.World.DI.WorldLifetime)").Append(item.Lifetime)
-                            .Append(", resolver => resolver.Resolve(typeof(").Append(implementation).AppendLine(")));");
-                    }
                     source.AppendLine("            }");
                 }
+            }
+
+            /*
+             * 实现取所有声明的配置并集，别名只在自身配置下可见。默认别名优先，避免按实现名抢占绑定。
+             */
+            foreach (var aliases in registrations
+                         .Where(item => !SymbolEqualityComparer.Default.Equals(item.Service, item.Implementation))
+                         .OrderByDescending(item => item.IsDefault)
+                         .GroupBy(item => (item.ServiceName, item.ImplementationName, item.Lifetime, item.IsDefault)))
+            {
+                var profile = aliases.Aggregate(0, (value, item) => value | item.Profile);
+                source.Append("            if ((((int)profile) & ").Append(profile).AppendLine(") != 0)");
+                source.Append("                builder.TryRegister(typeof(").Append(aliases.Key.ServiceName)
+                    .Append("), typeof(").Append(aliases.Key.ImplementationName)
+                    .Append("), (global::AbilityKit.Ability.World.DI.WorldLifetime)").Append(aliases.Key.Lifetime)
+                    .Append(", resolver => resolver.Resolve(typeof(").Append(aliases.Key.ImplementationName).AppendLine(")));");
             }
 
             source.AppendLine("        }");
@@ -253,7 +272,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             source.AppendLine("{");
             source.AppendLine("    internal static partial class MobaGeneratedWorldSystemManifest");
             source.AppendLine("    {");
-            source.AppendLine("        static partial void AddGenerated(global::System.Collections.Generic.List<MobaGeneratedWorldSystemDescriptor> descriptors)");
+            source.AppendLine("        private static partial void AddGenerated(global::System.Collections.Generic.List<MobaGeneratedWorldSystemDescriptor> descriptors)");
             source.AppendLine("        {");
             foreach (var system in systems)
             {
@@ -270,8 +289,10 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
         private static bool HasSystemConstructor(INamedTypeSymbol type, ITypeSymbol contexts, ITypeSymbol resolver)
         {
-            return type.InstanceConstructors.Any(ctor => ctor.DeclaredAccessibility != Accessibility.Private &&
-                ctor.Parameters.Length == 2 &&
+            return type.InstanceConstructors.Any(ctor =>
+                (ctor.DeclaredAccessibility == Accessibility.Public || ctor.DeclaredAccessibility == Accessibility.Internal ||
+                 ctor.DeclaredAccessibility == Accessibility.ProtectedOrInternal) &&
+                ctor.Parameters.Length == 2 && ctor.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
                 SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, contexts) &&
                 SymbolEqualityComparer.Default.Equals(ctor.Parameters[1].Type, resolver));
         }
@@ -386,7 +407,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
             public void OnVisitSyntaxNode(GeneratorSyntaxContext context)
             {
-                if (context.Node is ClassDeclarationSyntax declaration && declaration.AttributeLists.Count > 0 &&
+                if (context.Node is TypeDeclarationSyntax declaration && declaration.AttributeLists.Count > 0 &&
                     context.SemanticModel.GetDeclaredSymbol(declaration) is INamedTypeSymbol type)
                 {
                     Types.Add(type);

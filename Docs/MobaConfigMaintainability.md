@@ -20,6 +20,6 @@ python LubanConfig/Moba/export_pipeline.py --check-published
 1. **技能等级参数**：当前 `ParamNames` 与各级 `Params` 靠数组下标匹配，人工插入参数易错。导出器现已校验名称合法、名称不重复、每级数值数量一致。下一步可把参数拆成按技能、等级、参数名逐行配置的表，导出时组装回现有 DTO，先保持运行时契约稳定。
 2. **剩余裸整数策略列**：召唤物 `OverflowPolicy`/`StatsMode`、召唤动作的各种 `*Mode`、区域 `AttachMode`、特效 `Kind`/`StackPolicy`/`StopPolicy` 等仍为 `int`。逐项核对运行时枚举和历史值后迁入 `strong_types.xml`，按一个工作簿一批发布，避免仅按名称猜测数值语义。
 3. **迁移兼容列**：多数表仍有 `OmittedFields`/`NullFields`，用于还原旧 JSON 的缺失/null 差异。等消费者统一使用新配置契约，再统计非空行、移除确实无用的列和还原分支。
-4. **旧资源镜像**：`旧属性模板` 和 `Ability节点` 仍保留迁移期的数据形状。要先确认运行时消费者与外部工具，再决定能否让角色属性表和编辑器产物成为唯一来源。
+4. **旧资源镜像**：`旧属性模板` 和 `Ability节点` 已退役，生产以角色属性表和编辑器产物为维护源。Unity 历史技能分片已清除；验收草稿生成和覆盖率检查使用正式配置及生效 Runtime Plan。
 
 每批结构迁移都应先跑 `--check-published`，再跑六英雄 .NET 冒烟和对应 Unity EditMode 验收。

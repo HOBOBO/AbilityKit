@@ -16,6 +16,7 @@ using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Editor.TriggerAuthoring;
+using AbilityKit.Demo.Moba.Gameplay;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Events.Buff;
 using AbilityKit.Demo.Moba.Events.Summon;
@@ -52,6 +53,85 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
     /// </summary>
     public sealed class MobaTriggerAuthoringContractTests
     {
+        [Test]
+        public void DefaultSkillCommitRule_CanCompileAsGlobalCallableWithoutChangingActions()
+        {
+            const int ruleId = 900101012;
+            var project = LoadProject();
+            var module = ReadProductionSource("moba-skills.trigger.json", ruleId);
+            var compiled = BuildProductionDraft(project, module);
+            var published = MobaExplainWorkbenchTools.ReadPublishedTriggerPlans();
+            Assert.That(compiled.TryGetRecordByTriggerId(ruleId, out var actual), Is.True);
+            Assert.That(published.TryGetRecordByTriggerId(ruleId, out var expected), Is.True);
+            Assert.That((actual.Scope, actual.EventId, actual.Plan.Phase, actual.Plan.Priority, actual.Plan.HasPredicate,
+                actual.Plan.ExecutionControl), Is.EqualTo((expected.Scope, expected.EventId, expected.Plan.Phase,
+                expected.Plan.Priority, expected.Plan.HasPredicate, expected.Plan.ExecutionControl)));
+            var actualActions = MobaEffectiveTriggerActions.Enumerate(actual, "commit").Select(leaf => leaf.Action).ToArray();
+            var expectedActions = MobaEffectiveTriggerActions.Enumerate(expected, "commit").Select(leaf => leaf.Action).ToArray();
+            Assert.That(actualActions.Select(action => action.Id), Is.EqualTo(expectedActions.Select(action => action.Id)));
+            Assert.That(actualActions, Has.Length.EqualTo(2));
+            Assert.That(actual.Scope, Is.EqualTo(TriggerPlanScope.Global));
+            Assert.That(actual.EventId, Is.Zero);
+            Assert.That(actual.Plan.HasPredicate, Is.False);
+            Assert.That(actualActions[0].Id, Is.EqualTo(TriggeringConstants.GetActionId("consume_resource")));
+            Assert.That(actualActions[1].Id, Is.EqualTo(TriggeringConstants.GetActionId("start_cooldown")));
+            Assert.That(actualActions[0].Args["resource_type"].Ref, Is.EqualTo(NumericValueRef.Const(2)));
+            Assert.That(actualActions[0].Args["amount"].Ref, Is.EqualTo(NumericValueRef.PayloadField(MobaBattlePayloadFields.FieldId("skill.cost"))));
+            Assert.That(actualActions[1].Args["cooldown_ms"].Ref, Is.EqualTo(NumericValueRef.PayloadField(MobaBattlePayloadFields.FieldId("skill.cooldown_ms"))));
+            for (int index = 0; index < actualActions.Length; index++)
+            {
+                Assert.That(actualActions[index].Args.Keys, Is.EquivalentTo(expectedActions[index].Args.Keys));
+                foreach (var argument in expectedActions[index].Args)
+                    Assert.That(actualActions[index].Args[argument.Key].Ref, Is.EqualTo(argument.Value.Ref), argument.Key);
+                Assert.That(actualActions[index].ScheduleMode, Is.EqualTo(expectedActions[index].ScheduleMode));
+            }
+        }
+
+        [Test]
+        public void DefaultSkillReleaseRule_CanCompileAsGlobalCallableWithoutChangingPredicate()
+        {
+            const int ruleId = 900101011;
+            var project = LoadProject();
+            var module = ReadProductionSource("moba-skills.trigger.json", ruleId);
+            var published = MobaExplainWorkbenchTools.ReadPublishedTriggerPlans();
+            Assert.That(published.TryGetRecordByTriggerId(ruleId, out var record), Is.True);
+            Assert.That(record.Plan.HasPredicate, Is.True);
+            Assert.That(MobaEffectiveTriggerActions.Enumerate(record, "release"), Is.Empty);
+            var asset = project.Modules.Single(candidate => candidate.Module.ModuleId == module.ModuleId);
+            var context = TriggerAuthoringValidationContext.Create(asset);
+            var result = TriggerAuthoringRuntimeExporter.Build(module, context);
+            Assert.That(result.Success, Is.True, result.BuildMessage());
+            var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+            Assert.That(prevalidated.Success, Is.True, prevalidated.BuildMessage());
+            var json = TriggerAuthoringRuntimeExporter.Serialize(result.Database);
+            Assert.That(TriggerAuthoringRuntimeExporter.Serialize(prevalidated.Database), Is.EqualTo(json));
+            var compiled = new TriggerPlanJsonDatabase();
+            compiled.LoadFromJson(json);
+            Assert.That(compiled.TryGetRecordByTriggerId(ruleId, out var actual), Is.True);
+            Assert.That((actual.Scope, actual.EventId, actual.Plan.Phase, actual.Plan.Priority, actual.Plan.HasPredicate,
+                actual.Plan.ExecutionControl), Is.EqualTo((record.Scope, record.EventId, record.Plan.Phase,
+                record.Plan.Priority, record.Plan.HasPredicate, record.Plan.ExecutionControl)));
+            Assert.That(MobaEffectiveTriggerActions.Enumerate(actual, "release"), Is.Empty);
+            var expectedNodes = record.Plan.PredicateExpr.Nodes;
+            var actualNodes = actual.Plan.PredicateExpr.Nodes;
+            Assert.That(actualNodes, Has.Length.EqualTo(expectedNodes.Length));
+            Assert.That(actual.Scope, Is.EqualTo(TriggerPlanScope.Global));
+            Assert.That(actual.EventId, Is.Zero);
+            Assert.That(actualNodes.Select(node => node.Kind), Is.EqualTo(new[]
+                { EBoolExprNodeKind.CompareNumeric, EBoolExprNodeKind.CompareNumeric, EBoolExprNodeKind.And }));
+            Assert.That(actualNodes[0].CompareOp.ToString(), Is.EqualTo("GreaterThanOrEqual"));
+            Assert.That(actualNodes[0].Left, Is.EqualTo(NumericValueRef.PayloadField(MobaBattlePayloadFields.FieldId("caster.resource.2"))));
+            Assert.That(actualNodes[0].Right, Is.EqualTo(NumericValueRef.PayloadField(MobaBattlePayloadFields.FieldId("skill.cost"))));
+            Assert.That(actualNodes[1].CompareOp.ToString(), Is.EqualTo("LessThanOrEqual"));
+            Assert.That(actualNodes[1].Left, Is.EqualTo(NumericValueRef.PayloadField(MobaBattlePayloadFields.FieldId("skill.cooldown_remaining_ms"))));
+            Assert.That(actualNodes[1].Right, Is.EqualTo(NumericValueRef.Const(0)));
+            for (var index = 0; index < expectedNodes.Length; index++)
+            {
+                Assert.That((actualNodes[index].Kind, actualNodes[index].CompareOp, actualNodes[index].Left, actualNodes[index].Right),
+                    Is.EqualTo((expectedNodes[index].Kind, expectedNodes[index].CompareOp, expectedNodes[index].Left, expectedNodes[index].Right)));
+            }
+        }
+
         [Test]
         public void WorkbookTriggerChoices_FollowBindingAndDirectCallContracts()
         {
@@ -306,7 +386,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                     content.Refresh();
                     var rule = MobaSkillFlowWorkbench.DescribeTrigger(content, MobaSkillFlowWorkbench.ReadStageTriggerSources(), triggerId, false);
                     Assert.That(rule.Warning, Is.Null);
-                    Assert.That(rule.Rule, Does.EndWith("ability/rules/release/skill_release_default.json"));
+                    Assert.That(rule.Rule, Is.Null);
+                    Assert.That(rule.Source, Does.EndWith("ability_moba_skills.Module.asset"));
                 }
                 else
                 {
@@ -791,10 +872,10 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             Value = new TriggerValueRefData { Type = TriggerValueType.Integer, IntegerValue = id }
         };
 
-        private static TriggerArgumentData PayloadRead(string name, string path) => new TriggerArgumentData
+        private static TriggerArgumentData PayloadRead(string name, string path, TriggerValueType type = TriggerValueType.Number) => new TriggerArgumentData
         {
             Name = name,
-            Value = new TriggerValueRefData { Source = TriggerValueSource.Payload, Type = TriggerValueType.Number, Path = path }
+            Value = new TriggerValueRefData { Source = TriggerValueSource.Payload, Type = type, Path = path }
         };
 
         [TestCase(false)]
@@ -871,14 +952,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             var passivePlans = BuildProductionDraft(project, passiveModule);
             var hero = new HeroSkillContract("Veigar", heroId, heroId, new[] { 30040101, skillId, 30040301, 30040401, 30040501 });
             using var harness = HeroSkillHeadlessContract.CreateHarness(hero, $"veigar_authoring_draft_{editDraft}");
-            harness.TriggerPlans.MergeFrom(skillPlans, replaceExisting: true);
-            harness.TriggerPlans.MergeFrom(passivePlans, replaceExisting: true);
-            harness.TriggerPlans.ConfigureOwnerBlackboards(harness.World.Services.Resolve<IOwnerBlackboardStore>(), releaseExisting: true);
-            var subscriptions = harness.World.Services.Resolve<MobaTriggerPlanSubscriptionService>();
+            var subscriptions = InstallTriggerDraftsBeforeOwnerBinding(harness, skillPlans, passivePlans);
             var ownerKeys = new List<long>();
-            subscriptions.CopyActiveOwnerKeys(ownerKeys);
-            Assert.That(ownerKeys, Is.Empty, "Install the draft before any owner registrations are active.");
-            subscriptions.OnInit(harness.World.Services);
             harness.EnterGameAndWarmup(reason: "Veigar Trigger Authoring draft");
 
             var caster = harness.AssertPlayerActorBound();
@@ -910,6 +985,76 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             Assert.That(evaluation.PlanPassed, Is.EqualTo(!editDraft));
             harness.TryGetActorBuffStackCount(caster, growthBuffId, out var stacks);
             Assert.That(stacks, Is.EqualTo(editDraft ? 0 : 1));
+        }
+
+        [Test]
+        public void NewOwnerRule_CombinesGeneratedEventPredicateAndActionThroughProductionBinding()
+        {
+            const int heroId = 3004;
+            const int ruleId = 30040001;
+            const int variableKey = 9876;
+            var module = ReadProductionSource("moba-passives.trigger.json", ruleId);
+            var rule = module.Triggers.Single();
+            rule.EntryMode = TriggerEntryMode.Event;
+            rule.Event = DamagePipelineEvents.AfterApply;
+            rule.Scope = "owner";
+            rule.Condition = new TriggerNodeData
+            {
+                Kind = TriggerNodeKind.Condition, Type = "owner_matches_payload_source"
+            };
+            rule.Actions = new TriggerNodeData
+            {
+                Kind = TriggerNodeKind.Action, Type = "set_gameplay_var",
+                Arguments =
+                {
+                    IntegerArgument("key_id", variableKey),
+                    PayloadRead("value", "damage_value"),
+                    IntegerArgument("scope_payload_field_id", MobaBattlePayloadFields.FieldId("target_actor_id"))
+                }
+            };
+
+            var plans = BuildProductionDraft(LoadProject(), module);
+            Assert.That(plans.TryGetRecordByTriggerId(ruleId, out var record), Is.True);
+            Assert.That(record.Scope, Is.EqualTo(TriggerPlanScope.OwnerBound));
+            Assert.That(record.EventId, Is.EqualTo(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)));
+            var hero = new HeroSkillContract("Veigar", heroId, heroId, new[] { 30040101, 30040201, 30040301, 30040401, 30040501 });
+            using var harness = HeroSkillHeadlessContract.CreateHarness(hero, "generated_owner_rule_draft");
+            var subscriptions = InstallTriggerDraftsBeforeOwnerBinding(harness, plans);
+            var ownerKeys = new List<long>();
+            harness.EnterGameAndWarmup(reason: "Generated owner rule draft");
+
+            var caster = harness.AssertPlayerActorBound();
+            var target = HeroSkillHeadlessContract.SpawnEnemyHero(harness, x: 0f, z: 4f);
+            var other = HeroSkillHeadlessContract.SpawnEnemyHero(harness, alias: "other_source", actorId: 9002, x: 4f, z: 0f);
+            subscriptions.CopyOwnerKeysForTrigger(ruleId, ownerKeys);
+            Assert.That(ownerKeys, Has.Count.EqualTo(1));
+            var ownerKey = ownerKeys[0];
+            var variables = harness.World.Services.Resolve<MobaGameplayVariableService>();
+            var scopedKey = MobaGameplayVariableKeys.ResolveScopedKey(variableKey, target);
+            Assert.That(variables.TryGet(scopedKey, out _), Is.False);
+
+            var matched = HeroSkillHeadlessContract.ExecuteDamage(harness, caster, target, 10f, DamageReasonKind.Skill, damageType: DamageType.True);
+            Assert.That(matched, Is.Not.Null);
+            Assert.That(matched.Value, Is.GreaterThan(0f));
+            Assert.That(variables.TryGet(scopedKey, out var written), Is.True);
+            Assert.That(written, Is.EqualTo((double)matched.Value).Within(0.0001d));
+            Assert.That(variables.TryGet(variableKey, out _), Is.False);
+            AssertEvaluation(1, true);
+
+            var unmatched = HeroSkillHeadlessContract.ExecuteDamage(harness, other, target, 20f, DamageReasonKind.Skill, damageType: DamageType.True);
+            Assert.That(unmatched, Is.Not.Null);
+            Assert.That(unmatched.Value, Is.GreaterThan(0f));
+            Assert.That(unmatched.Value, Is.Not.EqualTo(matched.Value));
+            Assert.That(variables.Get(scopedKey), Is.EqualTo(written));
+            AssertEvaluation(2, false);
+
+            void AssertEvaluation(int count, bool passed)
+            {
+                Assert.That(subscriptions.TryGetLastEvaluation(ownerKey, ruleId, out var evaluation), Is.True);
+                Assert.That(evaluation.Count, Is.EqualTo(count));
+                Assert.That(evaluation.GatePassed && evaluation.SourceResolved, Is.True);
+                Assert.That(evaluation.PlanPassed, Is.EqualTo(passed));
+            }
         }
 
         [TestCase("applied", BattleDiagnosticTriggerAnalysisResult.Passed, "", "")]
@@ -1054,6 +1199,20 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             return database;
         }
 
+        private static MobaTriggerPlanSubscriptionService InstallTriggerDraftsBeforeOwnerBinding(
+            MobaSkillConfigTestHarness harness, params TriggerPlanJsonDatabase[] drafts)
+        {
+            var subscriptions = harness.World.Services.Resolve<MobaTriggerPlanSubscriptionService>();
+            var ownerKeys = new List<long>();
+            subscriptions.CopyActiveOwnerKeys(ownerKeys);
+            Assert.That(ownerKeys, Is.Empty, "Install the draft before any owner registrations are active.");
+            foreach (var draft in drafts)
+                harness.TriggerPlans.MergeFrom(draft, replaceExisting: true);
+            harness.TriggerPlans.ConfigureOwnerBlackboards(harness.World.Services.Resolve<IOwnerBlackboardStore>(), releaseExisting: true);
+            subscriptions.OnInit(harness.World.Services);
+            return subscriptions;
+        }
+
         private const string ExternalEventName = "moba_catalog_contract.external_only";
 
         [MobaTriggerEvent(ExternalEventName, typeof(DamageResult))]
@@ -1068,6 +1227,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 .ToArray();
             Assert.That(declarations, Is.Not.Empty);
             var registry = MobaEventSubscriptionRegistry.CreateGeneratedOnly();
+            Assert.That(MobaTriggerEventCatalog.EnumerateDeclaredMappings(), Is.EquivalentTo(registry.EnumerateMappings()));
             Assert.That(registry.EnumerateMappings(), Is.EquivalentTo(declarations.Select(declaration =>
                 (declaration.EventIdOrPrefix, declaration.ArgsType, declaration.IsPrefix))));
 
@@ -1091,6 +1251,13 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                     : declaration.EventIdOrPrefix;
                 Assert.That(registry.TryGetArgsType(eventName, out var argsType), Is.True, eventName);
                 Assert.That(argsType, Is.EqualTo(declaration.ArgsType), eventName);
+                Assert.That(MobaTriggerEventCatalog.ResolveConfirmedEventType(eventName),
+                    Is.EqualTo(declaration.IsPrefix ? null : argsType), eventName);
+                foreach (var knownEvent in declaration.KnownEvents.Concat(declaration.KnownGlobalObjectEvents))
+                {
+                    Assert.That(registry.TryGetArgsType(knownEvent, out var knownType), Is.True, knownEvent);
+                    Assert.That(MobaTriggerEventCatalog.ResolveConfirmedEventType(knownEvent), Is.EqualTo(knownType), knownEvent);
+                }
                 Assert.That(generatedCatalog.TryResolve(eventName, out var definition), Is.True, eventName);
                 Assert.That(definition.PayloadType, Is.EqualTo(argsType.FullName), eventName);
                 Assert.That(projectEvents.TryResolve(eventName, out var projectDefinition), Is.True, eventName);
@@ -1102,6 +1269,20 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             foreach (var definition in projectEvents.Definitions)
                 if (registry.TryGetArgsType(definition.Id, out var argsType))
                     Assert.That(definition.PayloadType, Is.EqualTo(argsType.FullName).Or.EqualTo(argsType.Name), definition.Id);
+            var prefixMembers = typeof(MobaTriggerEventCatalog).Assembly.GetTypes()
+                .SelectMany(type => type.GetCustomAttributes<MobaTriggerPrefixMemberAttribute>(inherit: false)).ToArray();
+            Assert.That(prefixMembers, Is.Not.Empty);
+            foreach (var member in prefixMembers)
+            {
+                Assert.That(registry.TryGetExactArgsType(member.EventName, out _), Is.False, member.EventName);
+                Assert.That(registry.TryGetArgsType(member.EventName, out var payloadType), Is.True, member.EventName);
+                Assert.That(MobaTriggerEventCatalog.ResolveConfirmedEventType(member.EventName), Is.EqualTo(payloadType), member.EventName);
+                var (channelType, globalPayloadType) = MobaTriggerEventCatalog.ResolveGlobalSubscription(member.EventName, payloadType);
+                Assert.That(channelType, Is.EqualTo(member.GlobalObjectChannel ? typeof(object) : payloadType), member.EventName);
+                Assert.That(globalPayloadType, Is.EqualTo(payloadType), member.EventName);
+                Assert.That(generatedCatalog.TryResolve(member.EventName, out var definition), Is.True, member.EventName);
+                Assert.That(definition.PayloadType, Is.EqualTo(payloadType.FullName), member.EventName);
+            }
         }
 
         [TestCase("buff.apply")]
@@ -1144,7 +1325,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             Assert.That(TriggerAuthoringValueRefEditor.CollectPathOptions(TriggerValueSource.Payload, TriggerValueType.Number,
                 TriggerParameterAccess.Read, context).Where(field => field.Path.StartsWith(dynamicCatalog.Prefix, StringComparison.Ordinal)).Select(field => field.Path), Is.EquivalentTo(expected));
             Assert.That(TriggerAuthoringValueRefEditor.CollectExpressionReferences(context).Where(field => field.Expression.StartsWith("payload." + dynamicCatalog.Prefix, StringComparison.Ordinal)).Select(field => field.Expression), Is.EquivalentTo(expected.Select(path => "payload." + path)));
-            Assert.That(events.TryResolveForAuthoring(rule.Event, out var authoring), Is.True);
+            Assert.That(events.TryResolveForAuthoring(rule, out var authoring), Is.True);
             Assert.That(authoring.PayloadFields.Select(field => field.Path), Does.Contain(expected[0]));
             Assert.That(context.ResolveEventDefinition().PayloadFields.Select(field => field.Path), Does.Not.Contain(expected[0]));
             Assert.That(context.ResolveFieldIds().Select(field => field.Path), Does.Not.Contain(expected[0]));
@@ -1156,9 +1337,48 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             rule.Actions.Arguments[1].Value.Path = dynamicCatalog.Prefix + "not_a_published_parameter_probe";
             Assert.That(TriggerAuthoringValidator.Validate(module, validation).Any(item => item.Code == "TRG1307"), Is.True);
             rule.Event = "skill.unpublished_test_event";
+            Assert.That(context.ResolveEventDefinition().PayloadType, Is.EqualTo(typeof(SkillCastContext).FullName));
+            Assert.That(context.ResolveFieldIds(), Is.Empty);
             Assert.That(context.ResolveReadablePayloadFields().Any(field => expected.Contains(field.Path)), Is.False);
             rule.EntryMode = TriggerEntryMode.Callable;
             Assert.That(context.ResolveReadablePayloadFields(), Is.Empty);
+        }
+
+        [Test]
+        public void HealBefore_RuleScopeSelectsActualPayloadForOptionsAndValidation()
+        {
+            var project = LoadProject();
+            var events = TriggerEventDescriptorCatalog.FromProject(project);
+            var rule = new TriggerDefinitionData
+            {
+                Id = 1, EntryMode = TriggerEntryMode.Event, Event = HealPipelineEvents.BeforeApply, Scope = "owner",
+                Actions = new TriggerNodeData
+                {
+                    Type = "advance_gameplay_counter",
+                    Arguments = { IndirectField("key_id", 1), PayloadRead("threshold", MobaBattlePayloadFields.RequestedValue) }
+                }
+            };
+            var context = new TriggerAuthoringValueRefEditorContext { Project = project, Events = events, Trigger = rule };
+            var module = new TriggerAuthoringModuleData { ModuleId = "heal-before-scope", Triggers = { rule } };
+            var validation = new TriggerAuthoringValidationContext { Events = events, Types = TriggerTypeDescriptorCatalog.CreateForProject(project) };
+
+            Assert.That(context.ResolveEventDefinition().PayloadType, Is.EqualTo(typeof(MobaHealRequest).FullName));
+            Assert.That(context.ResolveReadablePayloadFields().Select(field => field.Path), Does.Contain(MobaBattlePayloadFields.RequestedValue));
+            Assert.That(TriggerAuthoringValidator.Validate(module, validation).Any(item => item.Code == "TRG1307"), Is.False);
+
+            rule.Scope = "global";
+            Assert.That(context.ResolveEventDefinition().PayloadType, Is.EqualTo(typeof(MobaHealTransaction).FullName));
+            Assert.That(context.ResolveReadablePayloadFields(), Is.Empty);
+            Assert.That(context.ResolveFieldIds(), Is.Empty);
+            Assert.That(TriggerAuthoringValueRefEditor.CollectExpressionReferences(context).Select(field => field.Expression),
+                Does.Not.Contain("payload." + MobaBattlePayloadFields.RequestedValue));
+            Assert.That(TriggerAuthoringValidator.Validate(module, validation).Any(item => item.Code == "TRG1307"), Is.True);
+
+            Assert.That(events.TryResolve(rule.Event, out var directoryEntry), Is.True);
+            Assert.That(directoryEntry.PayloadType, Is.EqualTo(typeof(MobaHealRequest).FullName));
+            rule.Event = HealPipelineEvents.AfterApply;
+            Assert.That(context.ResolveEventDefinition().PayloadType, Is.EqualTo(typeof(MobaHealthChangeResult).FullName));
+            Assert.That(context.ResolveReadablePayloadFields().Select(field => field.Path), Does.Contain(MobaBattlePayloadFields.RequestedValue));
         }
 
         [Test]
@@ -1520,7 +1740,29 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 Assert.That(schemaType, Is.Not.Null, $"{name}: schema type missing");
                 ParameterInfo[] parameters;
                 if (declaration.FactoryMethod == null)
-                    parameters = schema.ArgsType.GetConstructors().Single().GetParameters();
+                {
+                    var constructors = argsType.GetConstructors();
+                    if (constructors.Length == 0)
+                    {
+                        const BindingFlags instanceMembers = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                        Assert.That(argsType.IsValueType && !argsType.IsByRefLike, Is.True, name);
+                        Assert.That(argsType.GetConstructors(instanceMembers), Is.Empty, name);
+                        Assert.That(argsType.GetMembers(instanceMembers).Where(member => member is FieldInfo || member is PropertyInfo || member is EventInfo), Is.Empty, name);
+                        parameters = Array.Empty<ParameterInfo>();
+                    }
+                    else if (constructors.Length == 1)
+                    {
+                        parameters = constructors[0].GetParameters();
+                    }
+                    else
+                    {
+                        var annotated = constructors.Select(constructor => constructor.GetParameters())
+                            .Where(overload => overload.Any(parameter => parameter.IsDefined(typeof(MobaPlanActionArgAttribute), false)))
+                            .ToArray();
+                        Assert.That(annotated, Has.Length.EqualTo(1), $"{name}: expected one constructor with argument metadata");
+                        parameters = annotated[0];
+                    }
+                }
                 else
                 {
                     var factory = schemaType.GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
@@ -1529,6 +1771,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                     if (declaration.FactoryUsesParseContext) parameters = parameters.Take(parameters.Length - 2).ToArray();
                 }
                 var fields = parameters.Select(parameter => parameter.GetCustomAttribute<MobaPlanActionArgAttribute>()).ToArray();
+                Assert.That(fields, Is.All.Not.Null, $"{name}: construction parameters must declare argument metadata");
 
                 var canonical = fields.Where(field => !field.AuthoringHidden && field.Kind != MobaPlanActionArgKind.TargetRequest && field.Kind != MobaPlanActionArgKind.Magnitude && field.Kind != MobaPlanActionArgKind.Presence && field.Kind != MobaPlanActionArgKind.ResolvedNumberPresence && field.Kind != MobaPlanActionArgKind.ConstructorDefault && field.Kind != MobaPlanActionArgKind.Custom).ToDictionary(field => field.Aliases.First(alias => !string.IsNullOrWhiteSpace(alias)),
                     field => field.AuthoringRequired, StringComparer.Ordinal);
@@ -1580,6 +1823,9 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
         [Test]
         public void PlanPredicateCatalog_RegistersEveryDeclaredFunctionWithStableIdAndHandler()
         {
+            Assert.That(typeof(MobaPlanPredicateFunctions).GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Where(field => field.FieldType == typeof(FunctionId)), Is.Empty,
+                "Obtain IDs from the canonical function keys, not per-function alias fields.");
             var predicates = MobaPlanPredicateFunctions.Predicates;
             var keys = typeof(CombatPredicateContracts.Function).GetFields(BindingFlags.Public | BindingFlags.Static)
                 .Where(field => field.IsLiteral && field.FieldType == typeof(string))
@@ -1841,8 +2087,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 Assert.That(compile.Success, Is.True, compile.BuildMessage());
                 var predicate = compile.Database.Triggers.Single().Predicate.Nodes.Single();
                 Assert.That(predicate.Kind, Is.EqualTo("Function"));
-                Assert.That(predicate.FunctionId, Is.EqualTo((query ? MobaPlanPredicateFunctions.HasQueryTargetFunctionId :
-                    MobaPlanPredicateFunctions.SourceTargetTagRulesFunctionId).Value));
+                Assert.That(predicate.FunctionId, Is.EqualTo(StableStringId.Get(query ? CombatPredicateContracts.Function.HasQueryTarget :
+                    CombatPredicateContracts.Function.SourceTargetTagRules)));
                 AssertRegisteredPredicateFunction(predicate.FunctionId);
                 Assert.That(predicate.FunctionArity, Is.EqualTo(2));
                 Assert.That((predicate.Left.Kind, predicate.Left.ConstValue), Is.EqualTo(("Const", (double)(leftId ?? 0))));
@@ -1978,10 +2224,15 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 Assert.That(descriptor.Parameters[4].Fields.Select(field => field.Name), Is.EqualTo(new[] { "mode", "target_mode" }));
                 foreach (var field in new[] { descriptor.Parameters[2], descriptor.Parameters[3].Fields[1],
                              descriptor.Parameters[4].Fields[0], descriptor.Parameters[4].Fields[1] })
+                {
+                    Assert.That(field.AllowedSources, Is.EqualTo(TriggerValueSourceMask.Constant));
                     Assert.That(field.Options.Select(option => (option.Value, option.DisplayName)), Is.EqualTo(new[]
                     {
                         ((long)CombatPredicateTargetMode.Target, "目标"), ((long)CombatPredicateTargetMode.Source, "来源"),
                     }));
+                }
+                Assert.That(descriptor.Parameters.Take(2).Select(field => field.AllowedSources), Is.All.EqualTo(TriggerValueSourceMask.All));
+                Assert.That(descriptor.Parameters[3].Fields[0].AllowedSources, Is.EqualTo(TriggerValueSourceMask.All));
 
                 var compile = !firstBuffPath.HasValue
                     ? TriggerAuthoringRuntimeExporter.Build(module, context)
@@ -2004,6 +2255,49 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             TriggerArgumentData Mode(string name, int path) => path == firstModePath
                 ? diagnosticCode == null ? ConditionInteger(name, mode) : ConditionPayload(name, TriggerValueType.Integer)
                 : ConditionInteger(name, mode == 0 ? 1 : 0);
+        }
+
+        [TestCase(null, "target_mode")]
+        [TestCase("options", "target_mode")]
+        [TestCase("target", "mode")]
+        [TestCase("target", "target_mode")]
+        public void HasBuff_RejectsDynamicSelectorInEveryVisibleLayout(string objectName, string memberName)
+        {
+            var field = ConditionPayload(memberName, TriggerValueType.Integer);
+            VerifyConditionExport(CombatPredicateContracts.Type.HasBuff, new List<TriggerArgumentData>
+            {
+                ConditionInteger("buff_id", 30020012),
+                objectName == null ? field : ConditionObject(objectName, new List<TriggerArgumentData> { field }),
+            }, (module, context, _) =>
+            {
+                var validated = TriggerAuthoringRuntimeExporter.Build(module, context);
+                var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(validated.Success, Is.False);
+                var diagnostic = validated.Diagnostics.Single(item => item.Code == "TRG2021");
+                Assert.That(diagnostic.Path, Does.EndWith(objectName == null
+                    ? ".arguments.target_mode" : ".arguments." + objectName + ".fields[0].value"));
+                AssertConditionDiagnostic(prevalidated, "TRG2021", "target_mode");
+                Assert.That(diagnostic.Message, Is.EqualTo(prevalidated.Diagnostics.Single(item => item.Code == "TRG2021").Message));
+            });
+        }
+
+        [Test]
+        public void HasBuff_EditorRejectsInvalidShadowedFieldWithoutChangingCompilerAliasPriority()
+        {
+            VerifyConditionExport(CombatPredicateContracts.Type.HasBuff, new List<TriggerArgumentData>
+            {
+                ConditionInteger("buff_id", 30020012), ConditionInteger("target_mode", 0),
+                ConditionObject("target", new List<TriggerArgumentData> { ConditionPayload("mode", TriggerValueType.Integer) }),
+            }, (module, context, _) =>
+            {
+                var validated = TriggerAuthoringRuntimeExporter.Build(module, context);
+                Assert.That(validated.Success, Is.False);
+                Assert.That(validated.Diagnostics.Single(item => item.Code == "TRG2021").Path, Does.EndWith(".arguments.target.fields[0].value"));
+                var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(prevalidated.Success, Is.True, prevalidated.BuildMessage());
+                Assert.That(prevalidated.Database.Triggers.Single().Predicate.Nodes.Single().FunctionId,
+                    Is.EqualTo(StableStringId.Get(CombatPredicateContracts.Function.HasBuff)));
+            });
         }
 
         [TestCase(0d, CombatPredicateContracts.Function.HasBuff)]
@@ -2095,6 +2389,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 {
                     ((long)HealthPercentCompareType.LessThan, "小于"), ((long)HealthPercentCompareType.GreaterThan, "大于"),
                 }));
+                Assert.That(descriptor.Parameters.Select(field => field.AllowedSources), Is.All.EqualTo(TriggerValueSourceMask.Constant));
                 var compile = TriggerAuthoringRuntimeExporter.Build(module, context);
                 Assert.That(compile.Success, Is.True, compile.BuildMessage());
                 var predicate = compile.Database.Triggers.Single().Predicate.Nodes.Single();
@@ -2127,6 +2422,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             {
                 var compile = TriggerAuthoringRuntimeExporter.Build(module, context);
                 Assert.That(compile.Success, Is.False);
+                if (usePayload) AssertConditionDiagnostic(compile, diagnosticCode, field);
                 var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
                 AssertConditionDiagnostic(prevalidated, diagnosticCode, field);
             });
@@ -2153,15 +2449,15 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 {
                     ((long)CombatPredicateTargetMode.Target, "目标"), ((long)CombatPredicateTargetMode.Source, "来源"),
                 }));
-                Assert.That(descriptor.Parameters[0].AllowedSources, Is.EqualTo(TriggerValueSourceMask.All));
+                Assert.That(descriptor.Parameters.Select(field => field.AllowedSources), Is.All.EqualTo(TriggerValueSourceMask.Constant));
                 var compile = TriggerAuthoringRuntimeExporter.Build(module, context);
                 Assert.That(compile.Success, Is.True, compile.BuildMessage());
                 var predicate = compile.Database.Triggers.Single().Predicate.Nodes.Single();
                 Assert.That(predicate.Kind, Is.EqualTo("Function"));
                 Assert.That(predicate.FunctionArity, Is.EqualTo(2));
-                Assert.That(predicate.FunctionId, Is.EqualTo((participant == 0
-                    ? MobaPlanPredicateFunctions.PayloadActorTypeFunctionId
-                    : MobaPlanPredicateFunctions.PayloadSourceActorTypeFunctionId).Value));
+                Assert.That(predicate.FunctionId, Is.EqualTo(StableStringId.Get(participant == 0
+                    ? CombatPredicateContracts.Function.PayloadActorType
+                    : CombatPredicateContracts.Function.PayloadSourceActorType)));
                 AssertRegisteredPredicateFunction(predicate.FunctionId);
                 Assert.That((predicate.Left.Kind, predicate.Left.ConstValue), Is.EqualTo(("Const", (double)mainType)));
                 Assert.That((predicate.Right.Kind, predicate.Right.ConstValue), Is.EqualTo(("Const", (double)(subType ?? 0))));
@@ -2213,6 +2509,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
         [TestCase("unit_sub_type", 0d, false)]
         [TestCase("unit_sub_type", 8d, false)]
         [TestCase("unit_sub_type", 1.5d, false)]
+        [TestCase("participant", null, true)]
+        [TestCase("main_type", null, true)]
         [TestCase("unit_sub_type", null, true)]
         public void PayloadActorType_ReportsGroupDiagnosticForInvalidClassification(string field, double? invalidValue, bool usePayload)
         {
@@ -2232,11 +2530,66 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             {
                 var compile = TriggerAuthoringRuntimeExporter.Build(module, context);
                 Assert.That(compile.Success, Is.False);
+                if (usePayload)
+                    Assert.That(compile.Diagnostics.Single(item => item.Code == "TRG2027").Path, Does.EndWith(".arguments"));
                 var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
                 Assert.That(prevalidated.Success, Is.False);
                 var diagnostics = prevalidated.Diagnostics.Where(item => item.Code == "TRG2027").ToArray();
                 Assert.That(diagnostics.Length, Is.EqualTo(1), prevalidated.BuildMessage());
                 Assert.That(diagnostics[0].Path, Does.EndWith(".arguments"));
+            });
+        }
+
+        [TestCase("health_percent", "TRG2024", ".arguments.compare_type")]
+        [TestCase("payload_actor_type", "TRG2027", ".arguments")]
+        [TestCase("source_target_tag_rules", "TRG2024", ".arguments")]
+        public void ConditionValueConstraints_AreValidatedBeforeExportAndInTemplates(string type, string code, string pathSuffix)
+        {
+            var arguments = type switch
+            {
+                "health_percent" => new List<TriggerArgumentData> { ConditionNumber("threshold", 35), ConditionInteger("compare_type", 2) },
+                "payload_actor_type" => new List<TriggerArgumentData> { ConditionInteger("participant", 0), ConditionInteger("main_type", 6) },
+                _ => new List<TriggerArgumentData>(),
+            };
+            VerifyConditionExport(type, arguments, (module, context, _) =>
+            {
+                var normal = TriggerAuthoringValidator.Validate(module, context).Single(item => item.Code == code);
+                var template = TriggerAuthoringTemplateValidator.Validate(new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "test.condition.constraints",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(module.Triggers.Single()),
+                }, context).Single(item => item.Code == code);
+                var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(prevalidated.Success, Is.False);
+                var compiled = prevalidated.Diagnostics.Single(item => item.Code == code);
+                Assert.That(normal.Path, Does.EndWith(pathSuffix));
+                Assert.That(compiled.Path, Is.EqualTo(normal.Path));
+                Assert.That(template.Path, Does.StartWith("template.definition").And.EndWith(pathSuffix));
+                Assert.That(normal.Severity, Is.EqualTo(TriggerAuthoringDiagnosticSeverity.Error));
+                Assert.That(template.Message, Is.EqualTo(normal.Message));
+                Assert.That(compiled.Message, Is.EqualTo(normal.Message));
+            });
+        }
+
+        [Test]
+        public void PayloadActorType_MultipleDynamicFieldsReportOneGroupDiagnostic()
+        {
+            VerifyConditionExport(CombatPredicateContracts.Type.PayloadActorType, new List<TriggerArgumentData>
+            {
+                ConditionPayload("participant", TriggerValueType.Integer),
+                ConditionPayload("main_type", TriggerValueType.Integer),
+                ConditionPayload("unit_sub_type", TriggerValueType.Integer),
+            }, (module, context, _) =>
+            {
+                var validated = TriggerAuthoringRuntimeExporter.Build(module, context);
+                var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(validated.Success, Is.False);
+                Assert.That(prevalidated.Success, Is.False);
+                var normal = validated.Diagnostics.Single(item => item.Code == "TRG2027");
+                var compiled = prevalidated.Diagnostics.Single(item => item.Code == "TRG2027");
+                Assert.That(normal.Path, Does.EndWith(".arguments"));
+                Assert.That(normal.Message, Is.EqualTo(compiled.Message));
+                Assert.That(normal.Path, Is.EqualTo(compiled.Path));
             });
         }
 
@@ -2478,6 +2831,40 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             Assert.That(action.Id, Is.EqualTo(TriggeringConstants.GetActionId(name)));
             Assert.That(action.Arity, Is.Zero);
             Assert.That(action.Args, Is.Null);
+        }
+
+        [Test]
+        public void GeneratedEmptyArgumentPolicy_RejectsExtraRuntimeKeysInAllAuthoringPaths()
+        {
+            var asset = UnityEngine.ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                asset.SetProject(LoadProject());
+                asset.Module.ModuleId = "action_empty_arguments";
+                using var drawer = new TriggerAuthoringModuleDrawer(asset);
+                drawer.AddGlobalCallableDraft();
+                var node = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = "damage_structure_from_minion", NodeId = TriggerAuthoringNodeIdentity.Create() };
+                asset.Module.Triggers.Single().Actions = node;
+                var context = TriggerAuthoringValidationContext.Create(asset);
+                Assert.That(TriggerAuthoringRuntimeExporter.Build(asset.Module, context).Success, Is.True);
+                node.Arguments.Add(ConditionNumber("unused", 0));
+                const string message = "damage_structure_from_minion does not accept arguments";
+                var ordinary = TriggerAuthoringValidator.Validate(asset.Module, context);
+                var template = TriggerAuthoringTemplateValidator.Validate(new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "test.action.empty",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(asset.Module.Triggers.Single()),
+                }, context);
+                var build = TriggerAuthoringRuntimeExporter.Build(asset.Module, context);
+                var prevalidated = TriggerAuthoringRuntimeExporter.BuildPrevalidated(asset.Module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(build.Success, Is.False);
+                Assert.That(prevalidated.Success, Is.False);
+                foreach (var diagnostics in new[] { ordinary, template, build.Diagnostics, prevalidated.Diagnostics })
+                    Assert.That(diagnostics.Single(item => item.Code == "TRG1215").Message, Is.EqualTo(message));
+                node.Type = "remove_projectile";
+                Assert.That(TriggerAuthoringValidator.Validate(asset.Module, context).Any(item => item.Code == "TRG1215"), Is.False);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(asset); }
         }
 
         [Test]
@@ -3350,13 +3737,13 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 Assert.That(entries, Has.Length.EqualTo(6));
                 foreach (var entry in entries)
                 {
-                    var validate = MobaGeneratedPlanActionPresenceCatalog.GetValidator(entry.Name);
+                    var validate = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(entry.Name);
                     Assert.That(validate, Is.Not.Null, entry.Name);
                     Assert.That(validate(new[] { "magnitude_" }), Does.Contain("unknown magnitude parameter 'magnitude_'"), entry.Name);
                 }
-                var validateSummon = MobaGeneratedPlanActionPresenceCatalog.GetValidator("spawn_summon");
+                var validateSummon = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator("spawn_summon");
                 Assert.That(validateSummon(new[] { "summon_id", "magnitude_" }), Is.Null);
-                Assert.That(MobaGeneratedPlanActionPresenceCatalog.GetValidator("source_buff")(new[] { "magnitude_result" }), Is.Null);
+                Assert.That(MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator("source_buff")(new[] { "magnitude_result" }), Is.Null);
             }
             finally { UnityEngine.Object.DestroyImmediate(module); }
         }
@@ -3381,6 +3768,288 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             args["magnitude_terms"] = ActionArgValue.OfString("[]", "magnitude_terms");
             Assert.That(schema.TryValidateArgs(args.ToArray(), out error), Is.False);
             Assert.That(error, Is.EqualTo("magnitude_terms must not be empty."));
+        }
+
+        [TestCase("take_damage", "rate", -1, false)]
+        [TestCase("take_damage", "damage_rate2", -1, false)]
+        [TestCase("take_damage", "rate", 0, true)]
+        [TestCase("pull", "origin_source", 9, false)]
+        [TestCase("pull", "origin_source", 0, true)]
+        public void DeclaredActionNumericConstraints_MatchEditorTemplateExportAndSchema(string action, string field, int value, bool valid)
+        {
+            var asset = UnityEngine.ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                asset.SetProject(LoadProject());
+                asset.Module.ModuleId = "action_numeric_constraint";
+                using var drawer = new TriggerAuthoringModuleDrawer(asset);
+                drawer.AddGlobalCallableDraft();
+                var node = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = action, NodeId = TriggerAuthoringNodeIdentity.Create() };
+                node.Arguments.Add(action == "pull" ? ConditionInteger(field, value) : ConditionNumber(field, value));
+                asset.Module.Triggers.Single().Actions = node;
+                var context = TriggerAuthoringValidationContext.Create(asset);
+                var args = new[] { new KeyValuePair<string, ActionArgValue>(field, ActionArgValue.OfConst(value, field)) };
+                var runtimeValid = action == "pull" ? PullSchema.Instance.TryValidateArgs(args, out var runtimeError) :
+                    TakeDamageSchema.Instance.TryValidateArgs(args, out runtimeError);
+                Assert.That(runtimeValid, Is.EqualTo(valid), runtimeError);
+                var ordinary = TriggerAuthoringValidator.Validate(asset.Module, context);
+                var template = TriggerAuthoringTemplateValidator.Validate(new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "test.action.numeric",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(asset.Module.Triggers.Single()),
+                }, context);
+                var build = TriggerAuthoringRuntimeExporter.BuildPrevalidated(asset.Module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(build.Success, Is.EqualTo(valid), build.BuildMessage());
+                foreach (var diagnostics in new[] { ordinary, template, build.Diagnostics })
+                {
+                    var errors = diagnostics.Where(item => item.Code == "TRG1216").ToArray();
+                    Assert.That(errors.Length, Is.EqualTo(valid ? 0 : 1), string.Join("\n", diagnostics.Select(item => item.Message)));
+                    if (!valid) Assert.That(errors.Single().Message, Is.EqualTo(runtimeError));
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(asset); }
+        }
+
+        [TestCase("dash", "collision_selection", -1, false)]
+        [TestCase("dash", "collision_selection", 0, true)]
+        [TestCase("dash", "collision_selection", 1, true)]
+        [TestCase("dash", "collision_selection", 2, false)]
+        [TestCase("reset_cooldown", "reduction_ratio", -0.1, false)]
+        [TestCase("reset_cooldown", "reduction_ratio", 0.5, true)]
+        [TestCase("reset_cooldown", "reduction_ratio", 1, true)]
+        [TestCase("reset_cooldown", "reduction_ratio", 1.1, false)]
+        [TestCase("add_buff", "duration_ms", -1, false)]
+        [TestCase("add_buff", "duration_ms", 0, true)]
+        [TestCase("add_buff", "duration_ms", 2147483648d, false)]
+        public void DeclaredConstantRanges_ShareEditorTemplateExportAndSchema(string action, string field, double value, bool valid)
+        {
+            var asset = UnityEngine.ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                asset.SetProject(LoadProject());
+                asset.Module.ModuleId = "action_constant_range";
+                using var drawer = new TriggerAuthoringModuleDrawer(asset);
+                drawer.AddGlobalCallableDraft();
+                var node = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = action, NodeId = TriggerAuthoringNodeIdentity.Create() };
+                if (action == "reset_cooldown") node.Arguments.Add(ConditionInteger("skill_slot", 1));
+                var buffId = action == "add_buff" ? TriggerAuthoringReferenceCatalog.CreateForProject(asset.Project)
+                    .GetOptions(MobaTriggerAuthoringSemanticIds.BuffSemanticId, TriggerValueType.IntegerList).First().Value : 0;
+                if (action == "add_buff")
+                    node.Arguments.Add(new TriggerArgumentData { Name = "buff_ids", Value = new TriggerValueRefData
+                        { Type = TriggerValueType.IntegerList, IntegerListValue = new List<long> { buffId } } });
+                node.Arguments.Add(action == "reset_cooldown" ? ConditionNumber(field, value) : new TriggerArgumentData
+                {
+                    Name = field,
+                    Value = new TriggerValueRefData { Source = TriggerValueSource.Constant, Type = TriggerValueType.Integer, IntegerValue = (long)value }
+                });
+                asset.Module.Triggers.Single().Actions = node;
+                var context = TriggerAuthoringValidationContext.Create(asset);
+                Assert.That(context.Types.TryGet(TriggerNodeKind.Action, action, out var descriptor), Is.True);
+                Assert.That(descriptor.Parameters.Single(parameter => parameter.Name == field).AllowedSources, Is.EqualTo(TriggerValueSourceMask.Constant));
+                if (action == "add_buff")
+                    Assert.That(descriptor.Parameters.Single(parameter => parameter.Name == "duration_skill_level_parameter").AllowedSources,
+                        Is.EqualTo(TriggerValueSourceMask.Constant));
+                var args = new[] { new KeyValuePair<string, ActionArgValue>(field, ActionArgValue.OfConst(value, field)),
+                    new KeyValuePair<string, ActionArgValue>("skill_slot", ActionArgValue.OfConst(1, "skill_slot")),
+                    new KeyValuePair<string, ActionArgValue>("buff_ids_0", ActionArgValue.OfConst(buffId, "buff_ids_0")) };
+                var runtimeValid = action == "dash" ? DashSchema.Instance.TryValidateArgs(args, out var runtimeError) :
+                    action == "add_buff" ? AddBuffSchema.Instance.TryValidateArgs(args, out runtimeError) :
+                    ResetCooldownSchema.Instance.TryValidateArgs(args, out runtimeError);
+                Assert.That(runtimeValid, Is.EqualTo(valid), runtimeError);
+                var ordinary = TriggerAuthoringValidator.Validate(asset.Module, context);
+                var template = TriggerAuthoringTemplateValidator.Validate(new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "test.action.constant.range",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(asset.Module.Triggers.Single())
+                }, context);
+                var build = TriggerAuthoringRuntimeExporter.BuildPrevalidated(asset.Module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(build.Success, Is.EqualTo(valid), build.BuildMessage());
+                foreach (var diagnostics in new[] { ordinary, template, build.Diagnostics })
+                {
+                    var errors = diagnostics.Where(item => item.Code == "TRG1216").ToArray();
+                    Assert.That(errors.Length, Is.EqualTo(valid ? 0 : 1), string.Join("\n", diagnostics.Select(item => item.Message)));
+                    if (!valid) Assert.That(errors.Single().Message, Is.EqualTo(runtimeError));
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(asset); }
+        }
+
+        [TestCase("add_buff", "", false)]
+        [TestCase("add_buff", " \t", false)]
+        [TestCase("add_buff", "lifetime", true)]
+        [TestCase("add_buff", null, true)]
+        [TestCase("spawn_summon", "", false)]
+        [TestCase("spawn_summon", " \t", false)]
+        [TestCase("spawn_summon", "lifetime", true)]
+        [TestCase("spawn_summon", null, true)]
+        public void DeclaredNonEmptyText_SharesEditorTemplateExportAndSchema(string action, string value, bool valid)
+        {
+            const string field = "duration_skill_level_parameter";
+            var asset = UnityEngine.ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                asset.SetProject(LoadProject());
+                asset.Module.ModuleId = "action_non_empty_text";
+                using var drawer = new TriggerAuthoringModuleDrawer(asset);
+                drawer.AddGlobalCallableDraft();
+                var references = TriggerAuthoringReferenceCatalog.CreateForProject(asset.Project);
+                var node = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = action, NodeId = TriggerAuthoringNodeIdentity.Create() };
+                var args = new List<KeyValuePair<string, ActionArgValue>>();
+                if (action == "spawn_summon")
+                {
+                    var id = references.GetOptions(MobaTriggerAuthoringSemanticIds.SummonSemanticId, TriggerValueType.Integer).First().Value;
+                    node.Arguments.Add(ConditionInteger("summon_id", checked((int)id)));
+                    args.Add(new KeyValuePair<string, ActionArgValue>("summon_id", ActionArgValue.OfConst(id, "summon_id")));
+                }
+                else
+                {
+                    var id = references.GetOptions(MobaTriggerAuthoringSemanticIds.BuffSemanticId, TriggerValueType.IntegerList).First().Value;
+                    node.Arguments.Add(new TriggerArgumentData { Name = "buff_ids", Value = new TriggerValueRefData
+                        { Type = TriggerValueType.IntegerList, IntegerListValue = new List<long> { id } } });
+                    args.Add(new KeyValuePair<string, ActionArgValue>("buff_ids_0", ActionArgValue.OfConst(id, "buff_ids_0")));
+                }
+                if (value != null)
+                {
+                    node.Arguments.Add(new TriggerArgumentData { Name = field, Value = new TriggerValueRefData
+                        { Source = TriggerValueSource.Constant, Type = TriggerValueType.String, StringValue = value } });
+                    args.Add(new KeyValuePair<string, ActionArgValue>(field, ActionArgValue.OfString(value, field)));
+                }
+                asset.Module.Triggers.Single().Actions = node;
+                var context = TriggerAuthoringValidationContext.Create(asset);
+                Assert.That(context.Types.TryGet(TriggerNodeKind.Action, action, out var descriptor), Is.True);
+                Assert.That(descriptor.Parameters.Single(parameter => parameter.Name == field).AllowedSources, Is.EqualTo(TriggerValueSourceMask.Constant));
+                var runtimeArgs = args.ToArray();
+                var runtimeValid = action == "spawn_summon" ? SpawnSummonSchema.Instance.TryValidateArgs(runtimeArgs, out var runtimeError) :
+                    AddBuffSchema.Instance.TryValidateArgs(runtimeArgs, out runtimeError);
+                Assert.That(runtimeValid, Is.EqualTo(valid), runtimeError);
+                var ordinary = TriggerAuthoringValidator.Validate(asset.Module, context);
+                var template = TriggerAuthoringTemplateValidator.Validate(new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "test.action.nonempty.text",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(asset.Module.Triggers.Single())
+                }, context);
+                var build = TriggerAuthoringRuntimeExporter.BuildPrevalidated(asset.Module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(build.Success, Is.EqualTo(valid), build.BuildMessage());
+                foreach (var diagnostics in new[] { ordinary, template, build.Diagnostics })
+                {
+                    var errors = diagnostics.Where(item => item.Severity == TriggerAuthoringDiagnosticSeverity.Error).ToArray();
+                    Assert.That(errors.Length, Is.EqualTo(valid ? 0 : 1), string.Join("\n", errors.Select(item => item.Message)));
+                    if (!valid)
+                    {
+                        Assert.That(errors[0].Code, Is.EqualTo("TRG1216"));
+                        Assert.That(errors[0].Message, Is.EqualTo(runtimeError));
+                    }
+                }
+                if (!valid) return;
+                var compiled = build.Database.Triggers.Single().Actions.Single().Args;
+                if (value == null)
+                    Assert.That(compiled.ContainsKey(field), Is.False);
+                else
+                {
+                    var stringId = StableStringId.Get("str:" + value);
+                    Assert.That(compiled[field].Kind, Is.EqualTo("Const"));
+                    Assert.That(compiled[field].ConstValue, Is.EqualTo(stringId));
+                    Assert.That(build.Database.Strings[stringId], Is.EqualTo(value));
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(asset); }
+        }
+
+        [TestCase("spawn_area", -1, false, false)]
+        [TestCase("spawn_area", 127, false, true)]
+        [TestCase("spawn_area", -1, true, true)]
+        [TestCase("spawn_area_batch", -1, false, false)]
+        [TestCase("spawn_area_batch", 0, false, true)]
+        [TestCase("spawn_area_batch", -1, true, true)]
+        [TestCase("spawn_area_pattern", 128, false, false)]
+        [TestCase("spawn_area_pattern", 15, false, true)]
+        [TestCase("spawn_area_pattern", -1, true, true)]
+        public void DeclaredClaimMask_SharesEditorTemplateExportAndSchema(string action, int value, bool dynamic, bool valid)
+        {
+            const string field = "claim_unit_sub_type_mask";
+            var asset = UnityEngine.ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                asset.SetProject(LoadProject());
+                asset.Module.ModuleId = "area_claim_mask_contract";
+                using var drawer = new TriggerAuthoringModuleDrawer(asset);
+                var id = drawer.AddGlobalCallableDraft();
+                var areaId = TriggerAuthoringReferenceCatalog.CreateForProject(asset.Project)
+                    .GetOptions(MobaTriggerAuthoringSemanticIds.AreaSemanticId, TriggerValueType.Integer).First().Value;
+                var node = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = action, NodeId = TriggerAuthoringNodeIdentity.Create() };
+                node.Arguments.Add(ConditionInteger("area_id", checked((int)areaId)));
+                if (action != "spawn_area")
+                {
+                    node.Arguments.Add(ConditionInteger("pattern_kind", 1));
+                    node.Arguments.Add(ConditionInteger("pattern_count", 4));
+                    node.Arguments.Add(ConditionNumber("pattern_apothem", 2));
+                    if (action == "spawn_area_batch") node.Arguments.Add(ConditionNumber("pattern_edge_width", 1));
+                }
+                var mask = ConditionInteger(field, value);
+                if (dynamic)
+                {
+                    mask.Value.Source = TriggerValueSource.Expression;
+                    mask.Value.Expression = "-1";
+                }
+                node.Arguments.Add(mask);
+                asset.Module.Triggers.Single().Actions = node;
+                var context = TriggerAuthoringValidationContext.Create(asset);
+                Assert.That(context.Types.TryGet(TriggerNodeKind.Action, action, out var descriptor), Is.True);
+                Assert.That(descriptor.Parameters.Single(parameter => parameter.Name == field).AllowedSources & TriggerValueSourceMask.Expression,
+                    Is.EqualTo(TriggerValueSourceMask.Expression));
+                var ordinary = TriggerAuthoringValidator.Validate(asset.Module, context);
+                var template = TriggerAuthoringTemplateValidator.Validate(new TriggerAuthoringTemplateData
+                {
+                    TemplateId = "test.area.claim.mask",
+                    Definition = TriggerAuthoringTemplateDefinition.CloneDefinition(asset.Module.Triggers.Single())
+                }, context);
+                var build = TriggerAuthoringRuntimeExporter.BuildPrevalidated(asset.Module, context, Array.Empty<TriggerAuthoringDiagnostic>());
+                Assert.That(build.Success, Is.EqualTo(valid), build.BuildMessage());
+                foreach (var diagnostics in new[] { ordinary, template, build.Diagnostics })
+                {
+                    var errors = diagnostics.Where(item => item.Severity == TriggerAuthoringDiagnosticSeverity.Error).ToArray();
+                    Assert.That(errors.Length, Is.EqualTo(valid ? 0 : 1), string.Join("\n", errors.Select(item => item.Message)));
+                    if (!valid)
+                    {
+                        Assert.That(errors[0].Code, Is.EqualTo("TRG1216"));
+                        Assert.That(errors[0].Message, Does.StartWith(field));
+                    }
+                }
+                if (!valid) return;
+                var database = new TriggerPlanJsonDatabase();
+                database.LoadFromJson(TriggerAuthoringRuntimeExporter.Serialize(build.Database), asset.Module.ModuleId);
+                Assert.That(database.TryGetPlanByTriggerId(id, out var plan), Is.True);
+                var args = plan.Actions.Single().Args.ToArray();
+                var runtimeValid = action == "spawn_area" ? SpawnAreaSchema.Instance.TryValidateArgs(args, out var error) :
+                    action == "spawn_area_batch" ? SpawnAreaBatchSchema.Instance.TryValidateArgs(args, out error) : SpawnAreaPatternSchema.Instance.TryValidateArgs(args, out error);
+                Assert.That(runtimeValid, Is.True, error);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(asset); }
+        }
+
+        [Test]
+        public void DeclaredActionNumericConstraints_DoNotEvaluateDynamicReferencesOrInferEnumLimits()
+        {
+            var asset = UnityEngine.ScriptableObject.CreateInstance<TriggerAuthoringModuleAsset>();
+            try
+            {
+                asset.SetProject(LoadProject());
+                asset.Module.ModuleId = "action_dynamic_numeric_constraint";
+                using var drawer = new TriggerAuthoringModuleDrawer(asset);
+                var id = drawer.AddGlobalCallableDraft();
+                var node = new TriggerNodeData { Kind = TriggerNodeKind.Action, Type = "take_damage", NodeId = TriggerAuthoringNodeIdentity.Create() };
+                node.Arguments.Add(new TriggerArgumentData { Name = "rate", Value = new TriggerValueRefData
+                    { Type = TriggerValueType.Number, Source = TriggerValueSource.Expression, Expression = "-1" } });
+                asset.Module.Triggers.Single().Actions = node;
+                var build = TriggerAuthoringRuntimeExporter.Build(asset.Module, TriggerAuthoringValidationContext.Create(asset));
+                Assert.That(build.Success, Is.True, build.BuildMessage());
+                var database = new TriggerPlanJsonDatabase();
+                database.LoadFromJson(TriggerAuthoringRuntimeExporter.Serialize(build.Database), asset.Module.ModuleId);
+                Assert.That(database.TryGetPlanByTriggerId(id, out var plan), Is.True);
+                Assert.That(TakeDamageSchema.Instance.TryValidateArgs(plan.Actions.Single().Args.ToArray(), out var error), Is.True, error);
+                Assert.That(MobaGeneratedPlanActionValidationCatalog.GetNumericConstantValidator("add_shield"), Is.Null);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(asset); }
         }
 
         [Test]
@@ -3646,6 +4315,48 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
         }
 
         [Test]
+        public void GeneratedActionAuthoringCatalog_AllPayloadReferencesMatchRuntimeParameterPaths()
+        {
+            var types = TriggerTypeDescriptorCatalog.CreateForProject(LoadProject());
+            foreach (var entry in MobaGeneratedPlanActionAuthoringCatalog.Enumerate())
+            {
+                Assert.That(types.TryGet(TriggerNodeKind.Action, entry.Name, out var descriptor), Is.True);
+                var contracts = MobaPlanActionPayloadReferences.ForAction(TriggeringConstants.GetActionId(entry.Name)).ToArray();
+                var fields = EnumerateFields(descriptor.Parameters).ToArray();
+                foreach (var field in fields)
+                {
+                    var matches = contracts.Where(contract => MobaPlanActionSchemaBase<object>.IsAlias(field.RuntimeName, contract.Aliases)).ToArray();
+                    var label = entry.Name + "." + field.RuntimeName;
+                    Assert.That(matches.Length, Is.LessThanOrEqualTo(1), label);
+                    Assert.That(field.Descriptor.SemanticId == TriggerAuthoringSemanticIds.PayloadFieldId, Is.EqualTo(matches.Length == 1), label);
+                    if (matches.Length == 0) continue;
+                    var contract = matches[0];
+                    Assert.That(field.Descriptor.SemanticPolicy, Is.EqualTo(TriggerParameterSemanticPolicy.None), label);
+                    Assert.That(field.Descriptor.PayloadFieldReadType, Is.EqualTo(contract.ReadKind == MobaPayloadFieldReadKind.Double
+                        ? TriggerValueType.Number : TriggerValueType.Integer), label);
+                    Assert.That(field.Descriptor.PayloadFieldReadOn, Is.EqualTo(contract.ReadOn), label);
+                }
+                foreach (var contract in contracts)
+                    Assert.That(fields.Any(field => MobaPlanActionSchemaBase<object>.IsAlias(field.RuntimeName, contract.Aliases)), Is.True,
+                        $"{entry.Name}: no authoring field for {string.Join(" / ", contract.Aliases)}");
+            }
+
+            static IEnumerable<(string RuntimeName, TriggerParameterDescriptor Descriptor)> EnumerateFields(
+                IReadOnlyList<TriggerParameterDescriptor> parameters, string prefix = null)
+            {
+                foreach (var parameter in parameters)
+                {
+                    var name = TriggerAuthoringArgumentPathResolver.ComposeRuntimeArgumentName(prefix, parameter.Name);
+                    if (parameter.Type == TriggerValueType.Object)
+                    {
+                        foreach (var field in EnumerateFields(parameter.Fields, name)) yield return field;
+                    }
+                    else yield return (name, parameter);
+                }
+            }
+        }
+
+        [Test]
         public void GeneratedActionAuthoringCatalog_ReferencesRegisteredProviders()
         {
             var project = LoadProject();
@@ -3668,6 +4379,65 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                             $"{entry.Name}.{field.Name}: missing reference provider '{field.SemanticId}'");
                 }
             }
+        }
+
+        [Test]
+        public void GeneratedActionAuthoringCatalog_ProjectsScalarCreationDefaultsAndOptions()
+        {
+            var types = TriggerTypeDescriptorCatalog.CreateForProject(LoadProject());
+            var defaults = MobaGeneratedPlanActionParameterCatalog.Enumerate()
+                .Where(parameter => parameter.DefaultValue.HasValue)
+                .ToDictionary(parameter => (parameter.ActionName, parameter.Name, parameter.Kind), parameter => parameter.DefaultValue.Value);
+            var projected = 0;
+            var nonZero = 0;
+            foreach (var entry in MobaGeneratedPlanActionAuthoringCatalog.Enumerate())
+            {
+                Assert.That(types.TryGet(TriggerNodeKind.Action, entry.Name, out var descriptor), Is.True);
+                foreach (var field in descriptor.Parameters)
+                {
+                    var label = $"{entry.Name}.{field.Name}";
+                    var declarations = entry.Parameters.Where(parameter => parameter.Name == field.Name &&
+                        parameter.Kind != MobaPlanActionArgKind.TargetRequest && parameter.Kind != MobaPlanActionArgKind.Magnitude).ToArray();
+                    double? expected = null;
+                    if (declarations.Length == 1)
+                    {
+                        var parameter = declarations[0];
+                        if (!parameter.Required && parameter.SemanticId == null && parameter.RequiredGroup == null &&
+                            field.Access == TriggerParameterAccess.Read &&
+                            defaults.TryGetValue((entry.Name, parameter.Name, parameter.Kind), out var initial))
+                            expected = initial;
+                        if (parameter.OptionEnum != null)
+                            Assert.That(field.Options.Select(option => (option.Value, option.DisplayName)),
+                                Is.EqualTo(MobaGeneratedPlanActionAuthoringCatalog.GetOptions(parameter.OptionEnum)), label);
+                    }
+                    Assert.That(field.NumericCreationDefault, Is.EqualTo(expected), label);
+                    if (!expected.HasValue) continue;
+                    projected++;
+                    if (expected.Value != 0d) nonZero++;
+                    var value = TriggerAuthoringValueRefEditor.CreateDefaultValue(field);
+                    Assert.That(value.Source, Is.EqualTo(TriggerValueSource.Constant), label);
+                    Assert.That(field.Type switch
+                    {
+                        TriggerValueType.Integer => (double)value.IntegerValue,
+                        TriggerValueType.Boolean => value.BooleanValue ? 1d : 0d,
+                        TriggerValueType.Number => value.NumberValue,
+                        _ => double.NaN
+                    }, Is.EqualTo(expected.Value), label);
+                }
+            }
+            Assert.That(projected, Is.GreaterThan(0));
+            Assert.That(nonZero, Is.GreaterThan(0));
+            TestContext.WriteLine($"Projected scalar defaults: {projected}; non-zero: {nonZero}");
+        }
+
+        [TestCase("add_shield", "absorb_ratio", 1d)]
+        [TestCase("dash", "priority", 10d)]
+        [TestCase("blink", "apply_to_caster", 1d)]
+        public void GeneratedActionAuthoringCatalog_PreservesKnownNonZeroDefaults(string action, string name, double expected)
+        {
+            var types = TriggerTypeDescriptorCatalog.CreateForProject(LoadProject());
+            Assert.That(types.TryGet(TriggerNodeKind.Action, action, out var descriptor), Is.True);
+            Assert.That(descriptor.Parameters.Single(parameter => parameter.Name == name).NumericCreationDefault, Is.EqualTo(expected));
         }
 
         [Test]
@@ -3719,7 +4489,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
                 Assert.That(baselineTypes.TryGet(TriggerNodeKind.Action, name, out var originalDash), Is.True);
                 var collisionFields = new[]
                 {
-                    new TriggerParameterDescriptor("collision_selection", TriggerValueType.Integer, false),
+                    new TriggerParameterDescriptor("collision_selection", TriggerValueType.Integer, false, TriggerValueSourceMask.Constant),
                     new TriggerParameterDescriptor("stop_on_collision", TriggerValueType.Boolean, false),
                 };
                 var fields = originalDash.Parameters.Take(6).Concat(collisionFields).Concat(originalDash.Parameters.Skip(6)).ToArray();

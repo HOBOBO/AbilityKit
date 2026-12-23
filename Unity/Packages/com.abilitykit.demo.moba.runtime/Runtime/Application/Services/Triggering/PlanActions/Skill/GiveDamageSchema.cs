@@ -17,17 +17,17 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         {
             if (HasAny(args, ArgumentAliases.projectileImpactKillBonus) &&
                 (!TryReadConstantNumber(args, out var killBonus, ArgumentAliases.projectileImpactKillBonus) ||
-                 double.IsNaN(killBonus) || double.IsInfinity(killBonus) || killBonus < 0d || killBonus > 1d))
+                 !IsInFiniteRange(killBonus, 0d, 1d)))
             { error = "projectile_impact_kill_bonus must be a constant in the range [0, 1]"; return false; }
             foreach (var aliases in new[] { ArgumentAliases.targetMissingHpDamageScaleCoefficient, ArgumentAliases.targetMissingHpDamageScaleMaxBonus })
                 if (HasAny(args, aliases) && (!TryReadConstantNumber(args, out var value, aliases) ||
-                    double.IsNaN(value) || double.IsInfinity(value) || value < 0))
+                    !IsInFiniteRange(value, 0d, double.MaxValue)))
                 { error = aliases[0] + " must be a finite non-negative constant"; return false; }
             if (HasAny(args, ArgumentAliases.targetMaxHpRatioCoefficient))
             {
                 if (HasAny(args, ArgumentAliases.targetMaxHpRatioSkillLevelParameter) ||
                     !TryReadConstantNumber(args, out var ratio, ArgumentAliases.targetMaxHpRatioCoefficient) ||
-                    double.IsNaN(ratio) || double.IsInfinity(ratio) || ratio < 0)
+                    !IsInFiniteRange(ratio, 0d, double.MaxValue))
                 { error = "target max HP coefficient must use one non-negative constant or skill level parameter"; return false; }
             }
             if (HasAny(args, ArgumentAliases.damageValueRef)
@@ -40,11 +40,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 error = "damage value must use either a fixed value, a skill level parameter, or magnitude_*";
                 return false;
             }
-            if (HasAny(args, ArgumentAliases.targetMissingHpBonusMin)
-                && HasAny(args, ArgumentAliases.targetMissingHpBonusMax)
-                && TryReadConstantNumber(args, out var missingMin, ArgumentAliases.targetMissingHpBonusMin)
-                && TryReadConstantNumber(args, out var missingMax, ArgumentAliases.targetMissingHpBonusMax)
-                && missingMax < missingMin)
+            if (HasInvertedConstantBounds(args, ArgumentAliases.targetMissingHpBonusMin, ArgumentAliases.targetMissingHpBonusMax))
             {
                 error = "target_missing_hp_bonus_max must be greater than or equal to target_missing_hp_bonus_min";
                 return false;
@@ -59,12 +55,8 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 error = "target missing HP bonus limits must be non-negative";
                 return false;
             }
-            if (HasAny(args, ArgumentAliases.damageMax)
-                && TryReadConstantNumber(args, out var damageMax, ArgumentAliases.damageMax)
-                && ((HasAny(args, ArgumentAliases.damageMin)
-                     && TryReadConstantNumber(args, out var damageMin, ArgumentAliases.damageMin)
-                     && damageMax < damageMin)
-                    || damageMax < 0d))
+            if (HasInvertedConstantBounds(args, ArgumentAliases.damageMin, ArgumentAliases.damageMax) ||
+                (TryReadConstantNumber(args, out var damageMax, ArgumentAliases.damageMax) && damageMax < 0d))
             {
                 error = "damage_max must be non-negative and greater than or equal to damage_min";
                 return false;

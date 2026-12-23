@@ -3,6 +3,7 @@ using AbilityKit.Demo.Moba.Services.Combat.Magnitude;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.DamageApply, "reason_param")]
     [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.Heal,
         AuthoringDisplayName = "治疗", AuthoringCategory = "Action/Combat",
         AuthoringDisplayAfter = "reason_param", AuthoringDisplayFields = new[] { "magnitude" })]

@@ -41,18 +41,6 @@ namespace AbilityKit.Demo.Moba.Services
         }
     }
 
-    internal static partial class MobaGeneratedDamageStageManifest
-    {
-        public static MobaGeneratedDamageStageDescriptor[] CreateDescriptors()
-        {
-            var descriptors = new List<MobaGeneratedDamageStageDescriptor>();
-            AddGenerated(descriptors);
-            return descriptors.ToArray();
-        }
-
-        static partial void AddGenerated(List<MobaGeneratedDamageStageDescriptor> descriptors);
-    }
-
     public static class MobaDamageStageOrders
     {
         public const int Base = 1000;

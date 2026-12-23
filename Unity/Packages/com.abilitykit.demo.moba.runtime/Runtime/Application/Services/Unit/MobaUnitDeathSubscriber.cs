@@ -5,7 +5,6 @@ using AbilityKit.Demo.Moba.Services.EntityManager;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
 using AbilityKit.Ability.World.DI;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Rollback;
 using AbilityKit.Demo.Moba.Systems;
@@ -16,7 +15,6 @@ namespace AbilityKit.Demo.Moba.Services
     [WorldService(typeof(MobaUnitDeathSubscriber))]
     public sealed class MobaUnitDeathSubscriber : IWorldDeinitializable
     {
-        private static readonly MobaBoundTriggerEvent<UnitDieEventPayload> DieEvent = new(MobaUnitTriggering.Events.Die);
 
         private readonly AbilityKit.Triggering.Eventing.IEventBus _eventBus;
         private readonly MobaEntityManager _entities;
@@ -34,8 +32,7 @@ namespace AbilityKit.Demo.Moba.Services
             _entities = entities;
             _frameTime = frameTime;
 
-            var eid = AbilityKit.Demo.Moba.Services.TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted);
-            _sub = _eventBus != null ? _eventBus.Subscribe(new EventKey<MobaHealthChangeResult>(eid), OnHealthCommitted) : null;
+            _sub = _eventBus?.Subscribe(DamagePipelineEvents.Bound.HealthCommitted.Key, OnHealthCommitted);
         }
 
         private void OnHealthCommitted(MobaHealthChangeResult result)
@@ -55,9 +52,9 @@ namespace AbilityKit.Demo.Moba.Services
             var credits = TakeHeroCredits(result.TargetActorId, result.SourceActorId, heroHit, e);
             PublishDie(in result);
             if (credits == null) return;
-            var takedownKey = new EventKey<HeroTakedownEventPayload>(TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.HeroTakedown));
+            var takedown = MobaUnitTriggering.Bound.HeroTakedown;
             foreach (var participant in credits)
-                _eventBus.Publish(takedownKey, new HeroTakedownEventPayload(participant, result.TargetActorId, result.SourceActorId));
+                takedown.PublishTyped(_eventBus, new HeroTakedownEventPayload(participant, result.TargetActorId, result.SourceActorId));
         }
 
         private List<int> TakeHeroCredits(int victim, int killer, bool heroKill, ActorEntity target)
@@ -127,7 +124,7 @@ namespace AbilityKit.Demo.Moba.Services
                 damageValue: result.AppliedValue,
                 origin: in origin);
             if (_eventBus == null) return;
-            DieEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
+            MobaUnitTriggering.Bound.Die.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
         }
 
         internal void NotifyRespawned(int actorId)

@@ -13,21 +13,17 @@ using EC = AbilityKit.World.ECS;
 
 namespace AbilityKit.Game.Flow.Battle.ViewEvents
 {
+    /// <summary>
+    /// ????????????????????????????????
+    /// </summary>
     public sealed class BattleViewEventSink : IBattleViewEventSink
     {
         public void OnShieldStateSnapshot(in FrameSnapshotData snapshot) { }
         private readonly BattleContext _context;
         private readonly BattleViewBinder _binder;
-        private readonly BattleAreaViewEventHandler _areaEvents;
-        private readonly BattleDamageViewEventHandler _damageEvents;
-        private readonly BattleProjectileViewEventHandler _projectileEvents;
+        private readonly BattleViewEventHandlers _handlers;
         private readonly BattleViewPoolStatsOverlay _poolStatsOverlay;
         private readonly BattleProjectilePoolStatsProvider _projectileStatsProvider;
-        private readonly BattleSummonViewEventHandler _summonEvents;
-        private readonly BattleActorDeathViewEventHandler _deathEvents;
-        private readonly BattleActorRespawnViewEventHandler _respawnEvents;
-        private readonly BattlePresentationCueViewEventHandler _presentationCues;
-        private readonly BattleViewDirtyEntityRefresher _dirtyViews;
         private readonly bool _presentDamageTriggers;
         private readonly bool _presentDamageSnapshots;
         private bool _usesConfirmedStateSyncDamage;
@@ -42,7 +38,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             BattleFloatingTextSystem floatingTexts,
             BattleAreaViewSystem areaViews,
             BattleViewResourceProvider resources = null)
-            : this(ctx, query, binder, vfx, in vfxNode, floatingTexts, areaViews, resources, null, null)
+            : this(ctx, query, binder, vfx, in vfxNode, floatingTexts, areaViews, resources, null)
         {
         }
 
@@ -55,31 +51,20 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             BattleFloatingTextSystem floatingTexts,
             BattleAreaViewSystem areaViews,
             BattleViewResourceProvider resources,
-            BattleViewEventSinkHandlerFactory handlers,
             BattleViewHierarchyManager hierarchy)
         {
-            handlers ??= new BattleViewEventSinkHandlerFactory();
-
             _context = ctx;
             _binder = binder;
-            _areaEvents = handlers.CreateAreaEvents(ctx, query, binder, areaViews);
-            _damageEvents = handlers.CreateDamageEvents(ctx, query, in vfxNode, floatingTexts);
-            _projectileEvents = handlers.CreateProjectileEvents(ctx, query, vfx, in vfxNode, resources, hierarchy);
+            _handlers = new BattleViewEventHandlers(ctx, query, binder, vfx, in vfxNode,
+                floatingTexts, areaViews, resources, hierarchy);
             _poolStatsOverlay = hierarchy?.Root != null
                 ? hierarchy.Root.GetComponent<BattleViewPoolStatsOverlay>()
                 : null;
-            if (_poolStatsOverlay != null && _projectileEvents?.PoolForStats != null)
+            if (_poolStatsOverlay != null && _handlers.Projectiles.PoolForStats != null)
             {
-                _projectileStatsProvider = new BattleProjectilePoolStatsProvider(_projectileEvents.PoolForStats);
+                _projectileStatsProvider = new BattleProjectilePoolStatsProvider(_handlers.Projectiles.PoolForStats);
                 _poolStatsOverlay.RegisterProvider(_projectileStatsProvider);
             }
-            _summonEvents = handlers.CreateSummonEvents(query, vfx, in vfxNode, resources);
-            _deathEvents = handlers.CreateDeathEvents(query, vfx, in vfxNode);
-            _respawnEvents = handlers.CreateRespawnEvents(query, vfx, in vfxNode);
-            _presentationCues = handlers.CreatePresentationCues(ctx, query, vfx, in vfxNode);
-            _presentationCues.DriveProjectileFlights = ctx != null && binder != null;
-            _projectileEvents.FlightCues = _presentationCues;
-            _dirtyViews = handlers.CreateDirtyViews(ctx, ctx, query, binder);
             var sourceMode = ctx != null
                 ? ctx.Plan.Sync.ViewEventSourceMode
                 : BattleViewEventSourceMode.SnapshotOnly;
@@ -93,50 +78,50 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         {
             if (_presentDamageTriggers && !_usesConfirmedStateSyncDamage)
             {
-                _damageEvents.HandleDamageResult(result);
+                _handlers.Damage.HandleDamageResult(result);
             }
         }
 
         public void OnProjectileHit(in ProjectileHitEvent evt)
         {
             ObserveProjectileRollbackGeneration();
-            _projectileEvents.HandleTriggerHit(in evt);
+            _handlers.Projectiles.HandleTriggerHit(in evt);
         }
 
         public void OnSummonEvent(string eventId, in DemoMobaSummonEventPayload payload)
         {
-            _summonEvents?.Handle(eventId, in payload);
+            _handlers.Summons?.Handle(eventId, in payload);
         }
 
         public void OnEnterGameSnapshot(ISnapshotEnvelope packet, BattleEnterGameSnapshot res)
         {
-            _projectileEvents?.Clear();
-            _areaEvents?.Clear();
+            _handlers.Projectiles?.Clear();
+            _handlers.Areas?.Clear();
             RefreshPresentationState();
-            _dirtyViews.Refresh();
+            _handlers.DirtyViews.Refresh();
         }
 
         public void OnActorTransformSnapshot(ISnapshotEnvelope packet, ActorTransformData[] entries)
         {
-            _dirtyViews.Refresh();
+            _handlers.DirtyViews.Refresh();
         }
 
         public void OnProjectileEventSnapshot(ISnapshotEnvelope packet, ProjectileEventData[] entries)
         {
             ObserveProjectileRollbackGeneration();
-            _projectileEvents.HandleSnapshot(entries, packet is FramePacket frame ? frame.Frame.Value : 0);
+            _handlers.Projectiles.HandleSnapshot(entries, packet is FramePacket frame ? frame.Frame.Value : 0);
         }
 
         public void OnAreaEventSnapshot(ISnapshotEnvelope packet, AreaEventData[] entries)
         {
-            _areaEvents.HandleSnapshot(entries);
+            _handlers.Areas.HandleSnapshot(entries);
         }
 
         public void OnDamageEventSnapshot(ISnapshotEnvelope packet, DamageEventData[] entries)
         {
             if (_presentDamageSnapshots && !_usesConfirmedStateSyncDamage)
             {
-                _damageEvents.HandleSnapshot(entries);
+                _handlers.Damage.HandleSnapshot(entries);
             }
         }
 
@@ -150,7 +135,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         /// </summary>
         internal void OnConfirmedStateSyncDamage(DamageEventData damage)
         {
-            if (_usesConfirmedStateSyncDamage) _damageEvents.HandleConfirmed(in damage);
+            if (_usesConfirmedStateSyncDamage) _handlers.Damage.HandleConfirmed(in damage);
         }
 
         /// <summary>
@@ -159,7 +144,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         public void ApplyPresentationCues(PresentationCueData[] entries, int snapshotFrame)
         {
             ObserveProjectileRollbackGeneration();
-            _presentationCues.HandleSnapshot(entries, _projectileEvents, snapshotFrame);
+            _handlers.Cues.HandleSnapshot(entries, _handlers.Projectiles, snapshotFrame);
         }
 
         /// <summary>
@@ -168,7 +153,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         /// </summary>
         public bool RefreshPresentationState()
         {
-            _presentationCues.ResetForAuthoritativeBaseline();
+            _handlers.Cues.ResetForAuthoritativeBaseline();
             if (_context == null || !_context.TryGetRuntimeWorld(out var world) || world?.Services == null ||
                 !world.Services.TryResolve(out MobaSnapshotRouter router) || router == null ||
                 !router.RequestActiveBaseline())
@@ -183,13 +168,13 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         public void Tick()
         {
             ObserveProjectileRollbackGeneration();
-            _projectileEvents?.Tick();
-            if (_presentationCues.DriveProjectileFlights)
+            _handlers.Projectiles?.Tick();
+            if (_handlers.Cues.DriveProjectileFlights)
             {
                 var tickRate = _context.Plan.World.TickRate;
                 var tickSeconds = 1d / (tickRate > 0 ? tickRate : 30);
                 var renderTime = _binder.InterpolationEnabled ? _binder.RenderTime : _context.LastFrame * tickSeconds;
-                _presentationCues.TickProjectileFlights(renderTime, tickSeconds);
+                _handlers.Cues.TickProjectileFlights(renderTime, tickSeconds);
             }
         }
 
@@ -199,9 +184,9 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
         public void Clear()
         {
             _poolStatsOverlay?.UnregisterProvider(_projectileStatsProvider);
-            _projectileEvents?.Clear();
-            _projectileEvents?.ClearPool();
-            _presentationCues?.Clear();
+            _handlers.Projectiles?.Clear();
+            _handlers.Projectiles?.ClearPool();
+            _handlers.Cues?.Clear();
             _projectileRollbackCount = ResolveRollbackCount();
         }
 
@@ -216,8 +201,8 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             var rollbackCount = ResolveRollbackCount();
             if (rollbackCount == _projectileRollbackCount) return;
             _projectileRollbackCount = rollbackCount;
-            _projectileEvents?.ResetCompletedProjectilesForReplay();
-            _presentationCues?.ResetPendingFlightImpacts();
+            _handlers.Projectiles?.ResetCompletedProjectilesForReplay();
+            _handlers.Cues?.ResetPendingFlightImpacts();
         }
     }
 
@@ -240,91 +225,6 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents
             OwnerActorId = ownerActorId;
             RootOwnerActorId = rootOwnerActorId;
             Reason = reason;
-        }
-    }
-
-    internal sealed class BattleViewEventSinkHandlerFactory
-    {
-        public BattleAreaViewEventHandler CreateAreaEvents(
-            BattleContext ctx,
-            IBattleEntityQuery query,
-            BattleViewBinder binder,
-            BattleAreaViewSystem areaViews)
-        {
-            return new BattleAreaViewEventHandler(ctx?.EntityWorld, query, binder, areaViews);
-        }
-
-        public BattleDamageViewEventHandler CreateDamageEvents(
-            BattleContext ctx,
-            IBattleEntityQuery query,
-            in EC.IEntity vfxNode,
-            BattleFloatingTextSystem floatingTexts)
-        {
-            return new BattleDamageViewEventHandler(ctx?.EntityWorld, query, in vfxNode, floatingTexts);
-        }
-
-        public BattleProjectileViewEventHandler CreateProjectileEvents(
-            BattleContext ctx,
-            IBattleEntityQuery query,
-            BattleVfxManager vfx,
-            in EC.IEntity vfxNode,
-            BattleViewResourceProvider resources,
-            BattleViewHierarchyManager hierarchy = null)
-        {
-            var shellPool = new BattleProjectileShellPool(
-                factory: templateId => resources?.CreateProjectileShell(actorId: 0, projectileTemplateId: templateId),
-                capacityPerTemplate: 8,
-                hierarchy: hierarchy);
-            return new BattleProjectileViewEventHandler(ctx?.EntityWorld, query, vfx, in vfxNode, resources, shellPool, null, hierarchy);
-        }
-
-        public BattleSummonViewEventHandler CreateSummonEvents(
-            IBattleEntityQuery query,
-            BattleVfxManager vfx,
-            in EC.IEntity vfxNode,
-            BattleViewResourceProvider resources = null)
-        {
-            return new BattleSummonViewEventHandler(query, vfx, in vfxNode,
-                configs: resources?.GetOrLoadConfigs());
-        }
-
-        public BattleActorDeathViewEventHandler CreateDeathEvents(
-            IBattleEntityQuery query,
-            BattleVfxManager vfx,
-            in EC.IEntity vfxNode)
-        {
-            return new BattleActorDeathViewEventHandler(query, vfx, in vfxNode);
-        }
-
-        public BattleActorRespawnViewEventHandler CreateRespawnEvents(
-            IBattleEntityQuery query,
-            BattleVfxManager vfx,
-            in EC.IEntity vfxNode)
-        {
-            return new BattleActorRespawnViewEventHandler(query, vfx, in vfxNode);
-        }
-
-        public BattlePresentationCueViewEventHandler CreatePresentationCues(
-            BattleContext ctx,
-            IBattleEntityQuery query,
-            BattleVfxManager vfx,
-            in EC.IEntity vfxNode)
-        {
-            return new BattlePresentationCueViewEventHandler(ctx?.EntityWorld, query, vfx, in vfxNode);
-        }
-
-        public BattleViewDirtyEntityRefresher CreateDirtyViews(
-            IBattleRuntimeContext runtimeContext,
-            IBattleEntityContext entityContext,
-            IBattleEntityQuery query,
-            BattleViewBinder binder)
-        {
-            return new BattleViewDirtyEntityRefresher(
-                runtimeContext,
-                entityContext,
-                query,
-                binder,
-                operation: null);
         }
     }
 }

@@ -24899,6 +24899,86 @@
         "MaxExecutions": -1,
         "CanBeInterrupted": true
       }
+    },
+    {
+      "TriggerId": 900101011,
+      "Predicate": {
+        "Kind": "expr",
+        "Nodes": [
+          {
+            "Kind": "CompareNumeric",
+            "CompareOp": "GreaterThanOrEqual",
+            "Left": {
+              "Kind": "PayloadField",
+              "FieldId": 1546105025,
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "PayloadField",
+              "FieldId": 2021044501,
+              "Scale": 1.0
+            }
+          },
+          {
+            "Kind": "CompareNumeric",
+            "CompareOp": "LessThanOrEqual",
+            "Left": {
+              "Kind": "PayloadField",
+              "FieldId": 1088820479,
+              "Scale": 1.0
+            },
+            "Right": {
+              "Kind": "Const",
+              "Scale": 1.0
+            }
+          },
+          {
+            "Kind": "And"
+          }
+        ]
+      },
+      "Actions": []
+    },
+    {
+      "TriggerId": 900101012,
+      "Predicate": {
+        "Kind": "none"
+      },
+      "Actions": [
+        {
+          "ActionId": 1435868916,
+          "Arity": 2,
+          "Args": {
+            "amount": {
+              "Kind": "PayloadField",
+              "FieldId": 2021044501,
+              "Scale": 1.0
+            },
+            "resource_type": {
+              "Kind": "Const",
+              "ConstValue": 2.0,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        },
+        {
+          "ActionId": 573378743,
+          "Arity": 1,
+          "Args": {
+            "cooldown_ms": {
+              "Kind": "PayloadField",
+              "FieldId": 424068226,
+              "Scale": 1.0
+            }
+          },
+          "MaxExecutions": -1,
+          "CanBeInterrupted": true,
+          "RetryMaxRetries": 3
+        }
+      ]
     }
   ],
   "Strings": {

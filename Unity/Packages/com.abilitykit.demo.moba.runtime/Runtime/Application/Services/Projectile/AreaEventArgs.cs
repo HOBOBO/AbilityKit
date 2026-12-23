@@ -6,7 +6,15 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
     /// <summary>
     /// 区域事件的已发布名称和类型化绑定；兼容名称不新增派发通道。
     /// </summary>
-    internal static class MobaAreaTriggering
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaAreaTriggering.Prefix, typeof(AreaEventArgs), isPrefix: true)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Delay, nameof(MobaAreaTriggering.Delay))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Spawn, nameof(MobaAreaTriggering.Spawn))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Enter, nameof(MobaAreaTriggering.Enter))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Cross, nameof(MobaAreaTriggering.Cross))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Exit, nameof(MobaAreaTriggering.Exit))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Tick, nameof(MobaAreaTriggering.Tick))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Expire, nameof(MobaAreaTriggering.Expire))]
+    internal static partial class MobaAreaTriggering
     {
         internal const string Prefix = "area.";
         internal const string Delay = Prefix + "delay";
@@ -18,16 +26,6 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
         internal const string Stay = Prefix + "stay";
         internal const string Expire = Prefix + "expire";
 
-        internal static class Bound
-        {
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Delay = new(MobaAreaTriggering.Delay);
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Spawn = new(MobaAreaTriggering.Spawn);
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Enter = new(MobaAreaTriggering.Enter);
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Cross = new(MobaAreaTriggering.Cross);
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Exit = new(MobaAreaTriggering.Exit);
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Tick = new(MobaAreaTriggering.Tick);
-            internal static readonly MobaBoundTriggerEvent<AreaEventArgs> Expire = new(MobaAreaTriggering.Expire);
-        }
     }
 
     public sealed class AreaEventArgs : IMobaActorContextProvider, IMobaOriginContextProvider, IMobaTriggerLineageContextProvider, IMobaContextSourceProvider, IMobaPersistentContextSourceProvider

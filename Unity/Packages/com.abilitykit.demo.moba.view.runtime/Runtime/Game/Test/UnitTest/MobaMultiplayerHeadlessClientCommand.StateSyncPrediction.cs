@@ -125,7 +125,8 @@ namespace AbilityKit.Game.Test.UnitTest
             private readonly BattleSessionFeature _feature;
             private readonly AuthoritativeStateRecoveryRuntime _recovery;
             private readonly DateTime _started = DateTime.UtcNow;
-            private readonly LocalCandidateConfigDescriptionReuse _configDescriptions = new();
+            private readonly LocalCandidateConfigDescriptionReuse _configDescriptions;
+            private readonly bool _compileConfigWriters;
             private LocalStateSyncCandidateBootstrap? _bootstrap;
             private readonly AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages.LocalCandidateTriggerDocumentReuse _triggerDocuments = new();
             private LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>? _session;
@@ -160,11 +161,19 @@ namespace AbilityKit.Game.Test.UnitTest
             internal StateSyncPredictionProbe(BattleContext context, ClientOptions options)
             {
                 _context = context; _options = options;
+                _compileConfigWriters = options.StateSyncMovement && options.TraceStateSyncDispatch &&
+                    !options.IsolateRepeatedCandidateValidation &&
+                    Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_COMPILE_CONFIG_WRITERS") == "1";
+                _configDescriptions = new LocalCandidateConfigDescriptionReuse(
+                    LocalCandidateConfigDescriptionReuse.MaxEntries, LocalCandidateConfigDescriptionReuse.MaxPayloadBytes,
+                    reuseParsedValues: true, compileWriters: _compileConfigWriters);
                 if (!context.Plan.UsesStateSyncAuthority || !context.Plan.Gateway.UseStateSyncSkillRecovery)
                     throw new InvalidOperationException("The formal room did not enable scoped StateSync skill recovery.");
                 _feature = AbilityKit.Game.Flow.Battle.Replay.BattleReplayControlProvider.Current as BattleSessionFeature ??
                     throw new InvalidOperationException("No current formal battle session.");
                 _recovery = _feature.HostedStateSyncRecovery;
+                if (options.StateSyncMovement && options.TraceStateSyncDispatch) _recovery.BeginMoveTrace = BeginMoveTrace;
+                _recovery.ExperimentStartLast = options.StateSyncMovement && options.ExperimentStartLast;
             }
 
             internal bool Tick()
@@ -211,6 +220,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         throw;
                     }
                     _session.MeasureRecovery = true;
+                    if (_options.ExperimentPausedHolds) _session.EnablePausedHoldExperiment();
                     if (_options.StateSyncMovement)
                     {
                         _session.UsageTrace = new();
@@ -239,7 +249,8 @@ namespace AbilityKit.Game.Test.UnitTest
                     if (current.RunnerCount + current.BuffCount + current.MotionCount > 0) _active++;
                 }
                 var replay = session.LastReplay;
-                if (!ReferenceEquals(_sampledReplay, replay))
+                var newReplay = !ReferenceEquals(_sampledReplay, replay);
+                if (newReplay)
                 {
                     _sampledReplay = replay;
                     if (session.HasPrediction && replay.Any(step => step.Commands.Count > 0)) _pendingReplay++;
@@ -323,6 +334,9 @@ namespace AbilityKit.Game.Test.UnitTest
                         inputGeneration = session.Scope.InputGeneration, stream = session.Scope.Stream,
                         session.ClockTick, session.AuthorityTick, session.HasPrediction, session.PendingCount,
                         session.LastInputSequence, session.TerminalThrough, session.LastRecoveryFailure,
+                        pausedHold = session.PausedHoldExperimentEnabled && session.PausedHoldRevision == _snapshot &&
+                            session.PausedHoldDecision != null ? new { decision = session.PausedHoldDecision,
+                                sequence = session.PausedHoldSequence, recovery = session.LastRecoveryFailure.ToString() } : null,
                         terminalProof = proof.HasValue ? new { proof.Value.TerminalThrough, proof.Value.Tick,
                             proof.Value.SnapshotId, proof.Value.ActorId, proof.Value.EntityVersion,
                             proof.Value.PlayerId, proof.Value.InputGeneration, proof.Value.StreamGeneration } : null,
@@ -357,8 +371,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 if (session.LastCandidateFailure != null) throw new InvalidOperationException("Candidate recovery failed.", session.LastCandidateFailure);
                 var caster = _options.Role == _options.StateSyncCaster;
                 if (_options.StateSyncMovement && timing.HasValue)
-                    SampleMovementPose(caster, timing.Value.Tick, session.ClockTick, session.HasPrediction,
-                        current.Position.X, current.Position.Z);
+                    SampleMovementPose(caster, timing.Value.Tick, session, newReplay);
                 if (_options.StateSyncMovement && caster)
                 {
                     if (session.AuthorityTick > 0)
@@ -423,6 +436,9 @@ namespace AbilityKit.Game.Test.UnitTest
                     success = passed, recipe = _options.StateSyncRecipe, caster, published = _published, active = _active,
                     movementOnly = _options.StateSyncMovement, movePulses = _movePulses, rebasedMoves = _rebasedMoves,
                     isolationRequested = _options.IsolateRepeatedCandidateValidation, candidateCount = _worldNumber,
+                    pausedHoldsEnabled = session.PausedHoldExperimentEnabled, pausedHoldPublications = session.PausedHoldPublications,
+                    startLastEnabled = _recovery.ExperimentStartLast, deferredMoveStarts = _recovery.DeferredMoveStarts,
+                    startPrefixTicks = _recovery.StartPrefixTicks,
                     dispatchTraceEnabled = _feature.DispatchTrace != null,
                     deferredCandidate = session.DeferNetworkCandidate,
                     firstCandidateValidated = _firstCandidateValidated, isolatedCandidates = _isolatedCandidates,
@@ -444,7 +460,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 return true;
             }
 
-            private void SampleMovementPose(bool caster, int tick, int predictedTick, bool predicted, float predictedX, float predictedZ)
+            private void SampleMovementPose(bool caster, int tick,
+                LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session, bool newReplay)
             {
                 var room = _controller?.CurrentSnapshot;
                 if (room?.Players == null || room.Players.Count != 2 || !_context.TryGetRuntimeWorld(out var world) ||
@@ -460,11 +477,21 @@ namespace AbilityKit.Game.Test.UnitTest
                 _trackedActor = actorId;
                 var authority = actor.transform.Value.Position;
                 var visible = TryGetViewPosition(_context, actorId, out var view);
+                var current = session.Observation;
+                var predicted = caster && session.HasPrediction;
+                var predictedTick = session.ClockTick;
+                if (predicted && current.Tick != predictedTick)
+                    throw new InvalidOperationException("已发布移动位姿与预测时钟不一致。");
+                var replayPoses = predicted && newReplay && session.AuthorityTick == tick &&
+                    session.PublishedRevision == _recovery.CommittedTiming?.SnapshotId
+                    ? session.LastReplay.Where(step => step.Tick > tick && step.Tick < predictedTick)
+                        .Select(step => new { tick = step.State.Tick, x = step.State.Position.X, z = step.State.Position.Z }).ToArray()
+                    : null;
                 File.AppendAllText(_options.ResultPath + ".poses.jsonl", JsonConvert.SerializeObject(new {
                     frame = _sampledFrame, seconds = Time.realtimeSinceStartupAsDouble, tick, actorId,
                     playbackTick = _recovery.RemotePlaybackTick,
                     x = authority.X, z = authority.Z, visible, viewX = view.x, viewZ = view.z,
-                    predicted = caster && predicted, predictedTick, predictedX, predictedZ,
+                    predicted, predictedTick, predictedX = current.Position.X, predictedZ = current.Position.Z, replayPoses,
                     moving = caster && _moving, stopFrame = _stopFrame
                 }) + Environment.NewLine);
             }
@@ -587,6 +614,8 @@ namespace AbilityKit.Game.Test.UnitTest
                             configVerificationMs = _configDescriptions.LastVerificationTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
                             configDecodeMs = _configDescriptions.LastDecodeTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
                             configValueHits = _configDescriptions.ValueHits,
+                            configCompileRequested = _compileConfigWriters,
+                            configCompiledWriters = _configDescriptions.CompiledWriterCount,
                             configUnsupportedTables = _configDescriptions.UnsupportedTables,
                             configRetainedPayloadBytes = _configDescriptions.RetainedPayloadBytes,
                             configFreezeMs = _configDescriptions.LastFreezeTicks * 1000d / System.Diagnostics.Stopwatch.Frequency,
@@ -665,8 +694,57 @@ namespace AbilityKit.Game.Test.UnitTest
                 _creationReports.Clear();
             }
 
+            private readonly System.Collections.Generic.List<(Guid Generation, long Sequence, int Tick, long Capture,
+                long Submit, uint Request, long Observed)> _pendingMoves = new();
+
+            private Action BeginMoveTrace(Guid generation, long sequence, int tick, long capture)
+            {
+                var middleware = _context.NetworkCondition?.Middleware;
+                if (middleware == null || capture <= 0) return null!;
+                const uint opCode = (uint)MobaStateSyncInputBatchCodec.OpCode;
+                var before = middleware.SnapshotDecisions().Where(item => !item.Inbound && item.OpCode == opCode)
+                    .Select(item => item.Sequence).ToHashSet();
+                var submit = System.Diagnostics.Stopwatch.GetTimestamp();
+                return () =>
+                {
+                    if (!ReferenceEquals(middleware, _context.NetworkCondition?.Middleware)) return;
+                    NetworkConditionDecision? match = null;
+                    foreach (var item in middleware.SnapshotDecisions())
+                    {
+                        if (item.Inbound || item.OpCode != opCode || before.Contains(item.Sequence)) continue;
+                        if (match.HasValue || item.Sequence == 0 || item.Dropped) return;
+                        match = item;
+                    }
+                    if (match is { } send)
+                        _pendingMoves.Add((generation, sequence, tick, capture, submit, send.Sequence, send.ObservedAtMs));
+                };
+            }
+
+            private void FlushMoveDelivery()
+            {
+                if (_pendingMoves.Count == 0 || _context.NetworkCondition?.Middleware is not { } middleware) return;
+                var decisions = middleware.SnapshotDecisions();
+                for (var index = _pendingMoves.Count - 1; index >= 0; index--)
+                {
+                    var entry = _pendingMoves[index];
+                    var sends = decisions.Where(item => !item.Inbound && item.OpCode == (uint)MobaStateSyncInputBatchCodec.OpCode &&
+                        item.Sequence == entry.Request && item.ObservedAtMs == entry.Observed).ToArray();
+                    if (sends.Length == 1 && !sends[0].DispatchedAtMs.HasValue && !sends[0].Dropped) continue;
+                    _pendingMoves.RemoveAt(index);
+                    if (sends.Length != 1 || sends[0].Dropped || sends[0].DeliverAtMs < entry.Observed ||
+                        sends[0].DispatchedAtMs is not { } dispatched || dispatched < sends[0].DeliverAtMs) continue;
+                    File.AppendAllText(_options.ResultPath + ".move-send.jsonl", JsonConvert.SerializeObject(new
+                    {
+                        entry.Generation, entry.Sequence, entry.Tick, entry.Request, captureTicks = entry.Capture,
+                        submitTicks = entry.Submit, frequency = System.Diagnostics.Stopwatch.Frequency,
+                        observedMs = entry.Observed, dueMs = sends[0].DeliverAtMs, dispatchedMs = dispatched
+                    }) + Environment.NewLine);
+                }
+            }
+
             private void FlushRoundTrips()
             {
+                FlushMoveDelivery();
                 var trace = _feature.DispatchTrace;
                 if (trace == null) return;
                 while (trace.TryRead(out var sample))
@@ -722,6 +800,8 @@ namespace AbilityKit.Game.Test.UnitTest
 
             public void Dispose()
             {
+                _recovery.BeginMoveTrace = null;
+                _recovery.ExperimentStartLast = false;
                 FlushRoundTrips();
                 try
                 {

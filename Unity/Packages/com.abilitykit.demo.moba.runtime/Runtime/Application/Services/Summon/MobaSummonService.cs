@@ -168,6 +168,21 @@ namespace AbilityKit.Demo.Moba.Services
         internal MobaSummonRollbackState CaptureRollbackState()
         {
             var entries = new List<MobaSummonRollbackEntry>();
+            var requests = new List<MobaSummonRequestResult>(_requestResults.Count);
+            var nextOrdinals = new List<KeyValuePair<MobaSummonInputIdentity, int>>(_nextRequestOrdinals.Count);
+            CaptureRollbackState(entries, requests, nextOrdinals);
+            return new MobaSummonRollbackState(entries.ToArray(), requests.ToArray(), nextOrdinals.ToArray());
+        }
+
+        /// <summary>
+        /// 按快照顺序填充调用方独占的缓冲，服务不保存这些列表。
+        /// </summary>
+        internal void CaptureRollbackState(List<MobaSummonRollbackEntry> entries, List<MobaSummonRequestResult> requests,
+            List<KeyValuePair<MobaSummonInputIdentity, int>> nextOrdinals)
+        {
+            entries.Clear();
+            requests.Clear();
+            nextOrdinals.Clear();
             foreach (var owner in _summonsByRootOwner)
             {
                 if (owner.Value == null) continue;
@@ -183,22 +198,30 @@ namespace AbilityKit.Demo.Moba.Services
                 }
             }
             entries.Sort((left, right) => left.ActorId.CompareTo(right.ActorId));
-            var requests = new List<MobaSummonRequestResult>(_requestResults.Values);
+            foreach (var request in _requestResults.Values) requests.Add(request);
             requests.Sort((left, right) => CompareRequestKeys(left.Key, right.Key));
-            var nextOrdinals = new List<KeyValuePair<MobaSummonInputIdentity, int>>(_nextRequestOrdinals);
+            foreach (var ordinal in _nextRequestOrdinals) nextOrdinals.Add(ordinal);
             nextOrdinals.Sort((left, right) => CompareInputIdentities(left.Key, right.Key));
-            return new MobaSummonRollbackState(entries.ToArray(), requests.ToArray(), nextOrdinals.ToArray());
         }
 
         internal void RestoreRollbackState(MobaSummonRollbackState state)
+            => RestoreRollbackState(state.Entries, state.Requests ?? Array.Empty<MobaSummonRequestResult>(),
+                state.NextOrdinals ?? Array.Empty<KeyValuePair<MobaSummonInputIdentity, int>>());
+
+        /// <summary>
+        /// 同步恢复已校验的关系、请求和序号，不保留输入缓冲的引用。
+        /// </summary>
+        internal void RestoreRollbackState(IReadOnlyList<MobaSummonRollbackEntry> entries,
+            IReadOnlyList<MobaSummonRequestResult> requests, IReadOnlyList<KeyValuePair<MobaSummonInputIdentity, int>> nextOrdinals)
         {
             _summonsByRootOwner.Clear();
             _sourceBySummonActorId.Clear();
             _skillRuntimeRetainsBySummonActorId.Clear();
             _requestResults.Clear();
             _nextRequestOrdinals.Clear();
-            foreach (var entry in state.Entries)
+            for (var index = 0; index < entries.Count; index++)
             {
+                var entry = entries[index];
                 if (_registry != null && _registry.TryGet(entry.ActorId, out var entity) && entity != null)
                 {
                     if (entry.OwnerActorId > 0)
@@ -212,10 +235,16 @@ namespace AbilityKit.Demo.Moba.Services
                 if (entry.Source.IsValid) _sourceBySummonActorId.Add(entry.ActorId, entry.Source);
                 if (entry.Retain.IsValid) _skillRuntimeRetainsBySummonActorId.Add(entry.ActorId, entry.Retain);
             }
-            foreach (var request in state.Requests ?? Array.Empty<MobaSummonRequestResult>())
+            for (var index = 0; index < requests.Count; index++)
+            {
+                var request = requests[index];
                 _requestResults.Add(request.Key, request);
-            foreach (var ordinal in state.NextOrdinals ?? Array.Empty<KeyValuePair<MobaSummonInputIdentity, int>>())
+            }
+            for (var index = 0; index < nextOrdinals.Count; index++)
+            {
+                var ordinal = nextOrdinals[index];
                 _nextRequestOrdinals.Add(ordinal.Key, ordinal.Value);
+            }
             _queryBuffer.Clear();
             _lifecycle?.SetActive(MobaTemporaryEntityKind.Summon, ActiveCount, CurrentFrame);
         }
@@ -412,8 +441,8 @@ namespace AbilityKit.Demo.Moba.Services
                     Log.Warning($"[MobaSummonService] failed to enqueue summon spawn presentation. summonId={summonId} actorId={actorId}");
                 }
 
-                PublishSummonEvent(MobaSummonTriggering.Events.Spawned, rootOwner, casterActorId, actorId, summonId, (int)SummonDespawnReason.None, in spawnSourceContext);
-                PublishSummonEvent(MobaSummonTriggering.Events.SpawnedByOwner(rootOwner), rootOwner, casterActorId, actorId, summonId, (int)SummonDespawnReason.None, in spawnSourceContext);
+                PublishSummonEvent(MobaSummonTriggering.Bound.Spawned, rootOwner, casterActorId, actorId, summonId, (int)SummonDespawnReason.None, in spawnSourceContext);
+                PublishSummonEvent(MobaSummonTriggering.Bound.SpawnedByOwner(rootOwner), rootOwner, casterActorId, actorId, summonId, (int)SummonDespawnReason.None, in spawnSourceContext);
 
                 PublishSummonObjectLifecycle(
                     MobaRuntimeObjectLifecycleStage.Created,
@@ -590,17 +619,17 @@ namespace AbilityKit.Demo.Moba.Services
 
             if (reason == SummonDespawnReason.Killed)
             {
-                PublishSummonEvent(MobaSummonTriggering.Events.Died, rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
+                PublishSummonEvent(MobaSummonTriggering.Bound.Died, rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
                 if (rootOwner > 0)
                 {
-                    PublishSummonEvent(MobaSummonTriggering.Events.DiedByOwner(rootOwner), rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
+                    PublishSummonEvent(MobaSummonTriggering.Bound.DiedByOwner(rootOwner), rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
                 }
             }
 
-            PublishSummonEvent(MobaSummonTriggering.Events.Despawned, rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
+            PublishSummonEvent(MobaSummonTriggering.Bound.Despawned, rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
             if (rootOwner > 0)
             {
-                PublishSummonEvent(MobaSummonTriggering.Events.DespawnedByOwner(rootOwner), rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
+                PublishSummonEvent(MobaSummonTriggering.Bound.DespawnedByOwner(rootOwner), rootOwner, owner, summonActorId, summonId, (int)reason, in sourceContext);
             }
 
             if (retain)
@@ -973,29 +1002,77 @@ namespace AbilityKit.Demo.Moba.Services
             if (list.Count == 0) _summonsByRootOwner.Remove(rootOwnerActorId);
         }
 
+        private PruneScratch _availablePrune;
+
+        /// <summary>
+        /// 单次回滚清理独占的名单和键缓冲。各索引分阶段处理，回调重入时不共享临时数据。
+        /// </summary>
+        private sealed class PruneScratch
+        {
+            internal readonly HashSet<int> Confirmed = new HashSet<int>();
+            internal readonly List<int> Keys = new List<int>();
+        }
+
+        /// <summary>
+        /// 按调用开始时的确认名单清理预测召唤物，保留存活召唤物的原有次序。
+        /// </summary>
         public void PruneRollbackActors(IReadOnlyCollection<int> confirmedActorIds)
         {
             if (confirmedActorIds == null) throw new ArgumentNullException(nameof(confirmedActorIds));
-            var confirmed = new HashSet<int>(confirmedActorIds);
-            var owners = new List<int>(_summonsByRootOwner.Keys);
-            foreach (var owner in owners)
+            var scratch = System.Threading.Interlocked.Exchange(ref _availablePrune, null) ?? new PruneScratch();
+            try
+            {
+                var confirmed = scratch.Confirmed;
+                confirmed.Clear();
+                if (confirmedActorIds is HashSet<int> set)
+                {
+                    foreach (var id in set) confirmed.Add(id);
+                }
+                else if (confirmedActorIds is int[] array)
+                {
+                    foreach (var id in array) confirmed.Add(id);
+                }
+                else if (confirmedActorIds is List<int> list)
+                {
+                    foreach (var id in list) confirmed.Add(id);
+                }
+                else confirmed.UnionWith(confirmedActorIds);
+                PruneConfirmedActors(confirmed, scratch.Keys);
+            }
+            finally { System.Threading.Interlocked.CompareExchange(ref _availablePrune, scratch, null); }
+        }
+
+        private void PruneConfirmedActors(HashSet<int> confirmed, List<int> keys)
+        {
+            keys.Clear();
+            keys.AddRange(_summonsByRootOwner.Keys);
+            foreach (var owner in keys)
             {
                 var list = _summonsByRootOwner[owner];
-                list.RemoveAll(id => !confirmed.Contains(id));
+                var kept = 0;
+                for (var index = 0; index < list.Count; index++)
+                {
+                    var id = list[index];
+                    if (!confirmed.Contains(id)) continue;
+                    if (kept != index) list[kept] = id;
+                    kept++;
+                }
+                if (kept < list.Count) list.RemoveRange(kept, list.Count - kept);
                 if (list.Count == 0) _summonsByRootOwner.Remove(owner);
             }
 
-            var sources = new List<int>(_sourceBySummonActorId.Keys);
-            foreach (var id in sources)
+            keys.Clear();
+            keys.AddRange(_sourceBySummonActorId.Keys);
+            foreach (var id in keys)
             {
                 if (confirmed.Contains(id)) continue;
                 _spawnSnapshots?.CancelPendingActorSpawn(id);
                 _sourceBySummonActorId.Remove(id);
             }
 
-            // Skill runtime rollback restores its own retain collection after entity cleanup.
-            var retains = new List<int>(_skillRuntimeRetainsBySummonActorId.Keys);
-            foreach (var id in retains)
+            keys.Clear();
+            keys.AddRange(_skillRuntimeRetainsBySummonActorId.Keys);
+            foreach (var id in keys)
                 if (!confirmed.Contains(id)) _skillRuntimeRetainsBySummonActorId.Remove(id);
             _queryBuffer.Clear();
             _lifecycle?.SetActive(MobaTemporaryEntityKind.Summon, ActiveCount, CurrentFrame);
@@ -1196,11 +1273,10 @@ namespace AbilityKit.Demo.Moba.Services
             return summonId <= 0 || e.summonMeta.SummonId == summonId;
         }
 
-        private void PublishSummonEvent(string eventId, int rootOwnerActorId, int ownerActorId, int summonActorId, int summonId, int reason, in SummonSourceContext sourceContext)
+        private void PublishSummonEvent(MobaBoundTriggerEvent<SummonEventPayload> triggerEvent, int rootOwnerActorId, int ownerActorId, int summonActorId, int summonId, int reason, in SummonSourceContext sourceContext)
         {
             var eventBus = _eventBus;
             if (eventBus == null) return;
-            if (string.IsNullOrEmpty(eventId)) return;
 
             var payload = new SummonEventPayload
             {
@@ -1212,8 +1288,7 @@ namespace AbilityKit.Demo.Moba.Services
                 SourceContext = sourceContext,
             };
 
-            new MobaBoundTriggerEvent<SummonEventPayload>(eventId)
-                .PublishTypedThenObjectIfSubscribed(eventBus, in payload);
+            triggerEvent.PublishTypedThenObjectIfSubscribed(eventBus, in payload);
         }
 
         private SummonSourceContext CreateSpawnSourceContext(int casterActorId, int summonActorId, int summonId, in SummonSourceContext sourceContext, out long createdContextId)

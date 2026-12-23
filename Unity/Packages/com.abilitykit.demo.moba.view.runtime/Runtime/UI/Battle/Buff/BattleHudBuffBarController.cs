@@ -139,6 +139,9 @@ namespace AbilityKit.Game.Flow.Battle.Hud
             }
         }
 
+        /// <summary>
+        /// 撤下角色拥有的状态条与实例映射；编辑器模式同步释放 UI。
+        /// </summary>
         public void RemoveActor(int actorId)
         {
             if (!_barsByActorId.TryGetValue(actorId, out var bar) || bar == null)
@@ -158,20 +161,33 @@ namespace AbilityKit.Game.Flow.Battle.Hud
                 _actorByInstanceKey.Remove(toRemove[i]);
             }
 
-            if (bar.Root != null) Object.Destroy(bar.Root.gameObject);
+            DestroyBar(bar.Root);
             _barsByActorId.Remove(actorId);
         }
 
+        /// <summary>
+        /// 释放本消费者创建的全部状态条，并结束当前基线协调。
+        /// </summary>
         public void Clear()
         {
             foreach (var kv in _barsByActorId)
             {
-                if (kv.Value?.Root != null) Object.Destroy(kv.Value.Root.gameObject);
+                DestroyBar(kv.Value?.Root);
             }
             _barsByActorId.Clear();
             _actorByInstanceKey.Clear();
             _baseline.End(null);
             _baselineStaleKeys.Clear();
+        }
+
+        private static void DestroyBar(RectTransform root)
+        {
+            if (root == null) return;
+            /*
+             * 运行时保留延迟销毁；无头 EditMode 验收与编辑器消费者同步清理自有节点。
+             */
+            if (Application.isPlaying) Object.Destroy(root.gameObject);
+            else Object.DestroyImmediate(root.gameObject);
         }
 
         private void RemoveStatus(int actorId, string instanceKey)

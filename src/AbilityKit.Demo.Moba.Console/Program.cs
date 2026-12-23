@@ -14,6 +14,7 @@ namespace AbilityKit.Demo.Moba.Console
     {
         private static readonly ManualResetEvent _running = new(true);
         private static ConsoleBattleBootstrapper? _bootstrapper;
+        private static Thread? _gameThread;
         private static ReplayController? _replayController;
         private static RecordConfig _recordConfig = new();
         private static bool _exitImmediately;
@@ -85,8 +86,16 @@ namespace AbilityKit.Demo.Moba.Console
             finally
             {
                 _running.Reset();
-                _bootstrapper?.Stop();
-                _replayController?.Dispose();
+                _gameThread?.Join();
+                try
+                {
+                    _bootstrapper?.Stop();
+                }
+                finally
+                {
+                    try { _replayController?.Dispose(); }
+                    finally { _bootstrapper?.Dispose(); }
+                }
                 Log.System("Goodbye!");
             }
         }
@@ -110,13 +119,31 @@ namespace AbilityKit.Demo.Moba.Console
 
             // 创建技能测试场景，并交给共享 BattleTestScriptRunner 路径执行。
             var skillScenario = new SkillCastScenario { SkillSlot = 1, Repeats = 5 };
+            if (MobaConsoleProfiling.IsEnabledFromEnvironment() &&
+                Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_PROFILE_SKILL_REPEATS") is string value)
+            {
+                if (!int.TryParse(value, out var repeats) || repeats is < 1 or > 10)
+                    throw new ArgumentException("ABILITYKIT_MOBA_PROFILE_SKILL_REPEATS must be 1..10");
+                skillScenario.Repeats = repeats;
+            }
 
             Log.System("");
-            Log.System($"[SKILL-TEST] Testing skill slot {skillScenario.SkillSlot}, {skillScenario.Repeats} times");
+            var workload = MobaConsoleProfiling.IsEnabledFromEnvironment()
+                ? Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_PROFILE_SCENARIO") ?? "skill" : "skill";
+            var script = workload switch
+            {
+                "skill" => skillScenario.CreateScript(),
+                "move" => new MoveAndCastScenario { Cycles = 2 }.CreateScript(),
+                "stress" => new StressTestScenario { DurationTicks = 300, Seed = 1337 }.CreateScript(),
+                _ => throw new ArgumentException("Unknown ABILITYKIT_MOBA_PROFILE_SCENARIO")
+            };
+            if (workload == "skill")
+                Log.System($"[SKILL-TEST] Testing skill slot {skillScenario.SkillSlot}, {skillScenario.Repeats} times");
+            Log.System($"[SKILL-TEST] workload={workload} ticks={script.TotalDurationTicks}");
             Log.System("[SKILL-TEST] Starting shared runner skill script...");
             Log.System("");
 
-            testRunner.RunScenario(skillScenario);
+            testRunner.RunScript(script);
             testRunner.WaitForCompletion();
 
             Log.System("");
@@ -138,9 +165,8 @@ namespace AbilityKit.Demo.Moba.Console
             Log.System("[TEST] Registering frame input test steps...");
             testRunner.RunScenario(new FullBattleScenario());
 
-            var gameThread = new Thread(GameLoop);
-            gameThread.IsBackground = true;
-            gameThread.Start();
+            _gameThread = new Thread(GameLoop) { IsBackground = true };
+            _gameThread.Start();
 
             testRunner.WaitForCompletion();
 
@@ -157,9 +183,8 @@ namespace AbilityKit.Demo.Moba.Console
             Log.System("[Record] Recording mode active. Press Enter to stop recording and save.");
             Log.System("");
 
-            var gameThread = new Thread(RecordingGameLoop);
-            gameThread.IsBackground = true;
-            gameThread.Start();
+            _gameThread = new Thread(RecordingGameLoop) { IsBackground = true };
+            _gameThread.Start();
 
             System.Console.ReadLine();
 
@@ -180,9 +205,8 @@ namespace AbilityKit.Demo.Moba.Console
             Log.System("[Replay] Replay mode active.");
             Log.System("");
 
-            var gameThread = new Thread(ReplayGameLoop);
-            gameThread.IsBackground = true;
-            gameThread.Start();
+            _gameThread = new Thread(ReplayGameLoop) { IsBackground = true };
+            _gameThread.Start();
 
             System.Console.ReadLine();
 

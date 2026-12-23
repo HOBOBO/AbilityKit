@@ -41,9 +41,26 @@ namespace AbilityKit.Core.Snapshots.Routing
             IEnumerable<ISnapshotRegistry> registries,
             ISet<string>? enabledRegistryIds)
         {
+            return Build(ctx, externalDispatcher, registries, enabledRegistryIds, null);
+        }
+
+        /// <summary>
+        /// 借用派发器并筛选注册项，为管线解码及各阶段执行附加宿主有效性检查。
+        /// </summary>
+        /// <remarks>
+        /// 条件只约束管线；类型化命令的生命周期由派发接口或命令订阅所有者控制。
+        /// 条件应为无副作用的状态查询；装配失败沿用外部派发器的订阅清理契约。
+        /// </remarks>
+        public static SnapshotRoutingInstance Build(
+            object ctx,
+            ISnapshotDispatcher externalDispatcher,
+            IEnumerable<ISnapshotRegistry> registries,
+            ISet<string>? enabledRegistryIds,
+            Func<bool>? canDispatchPipeline)
+        {
             if (externalDispatcher == null) throw new ArgumentNullException(nameof(externalDispatcher));
 
-            return BuildCore(ctx, externalDispatcher, registries, enabledRegistryIds, ownedDispatcher: null);
+            return BuildCore(ctx, externalDispatcher, registries, enabledRegistryIds, ownedDispatcher: null, canDispatchPipeline);
         }
 
         /// <summary>
@@ -81,9 +98,10 @@ namespace AbilityKit.Core.Snapshots.Routing
             ISnapshotDispatcher dispatcher,
             IEnumerable<ISnapshotRegistry>? registries,
             ISet<string>? enabledRegistryIds,
-            FrameSnapshotDispatcher? ownedDispatcher)
+            FrameSnapshotDispatcher? ownedDispatcher,
+            Func<bool>? canDispatchPipeline = null)
         {
-            var pipeline = new SnapshotPipeline(ctx, dispatcher);
+            var pipeline = new SnapshotPipeline(ctx, dispatcher, canDispatchPipeline);
             var cmdHandler = new SnapshotCmdHandler(ctx, dispatcher);
             var routing = ownedDispatcher != null
                 ? new SnapshotRoutingInstance(ownedDispatcher, pipeline, cmdHandler)

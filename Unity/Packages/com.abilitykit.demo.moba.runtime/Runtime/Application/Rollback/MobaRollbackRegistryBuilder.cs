@@ -52,21 +52,24 @@ namespace AbilityKit.Demo.Moba.Rollback
 
     internal static partial class MobaGeneratedRollbackProviderManifest
     {
-        public static MobaGeneratedRollbackProviderDescriptor[] CreateDescriptors()
-        {
-            var descriptors = new List<MobaGeneratedRollbackProviderDescriptor>();
-            AddGeneratedDescriptors(descriptors);
-            return descriptors.ToArray();
-        }
-
+        /// <summary>
+        /// 仅解析可直接从世界容器取得的提供器；依赖组合仍由世界装配显式构造。
+        /// </summary>
         public static void RegisterResolved(IWorld world, RollbackRegistry registry)
         {
             if (world?.Services == null || registry == null) return;
             AddGeneratedResolved(world.Services, registry);
         }
 
-        static partial void AddGeneratedDescriptors(List<MobaGeneratedRollbackProviderDescriptor> descriptors);
-        static partial void AddGeneratedResolved(AbilityKit.Ability.World.DI.IWorldResolver services, RollbackRegistry registry);
+        private static void RegisterProvider(RollbackRegistry registry, IRollbackStateProvider provider, int declaredKey)
+        {
+            if (provider.Key != declaredKey)
+                throw new InvalidOperationException(
+                    $"Rollback provider {provider.GetType().FullName} declares key {declaredKey} but returned {provider.Key}.");
+            registry.Register(provider);
+        }
+
+        private static partial void AddGeneratedResolved(AbilityKit.Ability.World.DI.IWorldResolver services, RollbackRegistry registry);
     }
 
     /// <summary>
@@ -289,11 +292,6 @@ namespace AbilityKit.Demo.Moba.Rollback
             if (!jointLifecycle && world.Services.TryResolve<MobaRuntimeContextService>(out var runtimeContexts) && runtimeContexts != null)
                 registry.Register(new MobaContextEntityRollbackProvider(runtimeContexts));
 
-            if (world.Services.TryResolve<MobaTriggerExecutionRuntimeService>(out var triggerExecutions) && triggerExecutions != null)
-            {
-                registry.Register(triggerExecutions);
-            }
-
             if (!jointLifecycle && world.Services.TryResolve<MobaSkillCastRuntimeService>(out var skillRuntimes) && skillRuntimes != null)
             {
                 registry.Register(new MobaSkillRuntimeRollbackProvider(skillRuntimes));
@@ -420,10 +418,6 @@ namespace AbilityKit.Demo.Moba.Rollback
                 MobaTriggerModifierContinuousRollbackProvider.DefaultKey })
                 if (registry.TryGet(key, out _))
                     throw new InvalidOperationException($"Battle rollback has duplicate lifecycle ownership at provider {key}.");
-
-            if (MobaGeneratedRollbackProviderManifest.CreateDescriptors().Length == 0)
-                throw new InvalidOperationException("MOBA rollback provider manifest is empty.");
-
         }
 
         private sealed class MobaActorRegistryOwnerKeySource : IMobaActorOwnerKeySource

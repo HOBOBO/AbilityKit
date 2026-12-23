@@ -246,7 +246,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
 
             try
             {
-                Publish(GameplayTriggerEvents.Started, new GameplayLifecycleEventArgs(frame, 0f, 0f, null));
+                Publish(GameplayTriggerEvents.Bound.Started, new GameplayLifecycleEventArgs(frame, 0f, 0f, null));
                 _eventSink?.OnGameplayStarted(frame);
             }
             catch (Exception ex)
@@ -287,12 +287,12 @@ namespace AbilityKit.Demo.Moba.Gameplay
             }
 
             _elapsedRaw += AbilityKit.Core.Mathematics.DeterministicMathBridge.ToFixed(deltaTime).RawValue;
-            Publish(GameplayTriggerEvents.Tick, new GameplayLifecycleEventArgs(GetCurrentFrame(), ElapsedSeconds, deltaTime, null));
+            Publish(GameplayTriggerEvents.Bound.Tick, new GameplayLifecycleEventArgs(GetCurrentFrame(), ElapsedSeconds, deltaTime, null));
             if (_phase == MobaGameplayPhase.Running && !_timeExpired && _currentGameplay.DefaultDurationMs > 0 &&
                 _elapsedRaw >= Fixed64.FromRatio(_currentGameplay.DefaultDurationMs, 1000).RawValue)
             {
                 _timeExpired = true;
-                Publish(GameplayTriggerEvents.TimeExpired,
+                Publish(GameplayTriggerEvents.Bound.TimeExpired,
                     new GameplayLifecycleEventArgs(GetCurrentFrame(), ElapsedSeconds, 0f, "time_expired"));
             }
         }
@@ -300,7 +300,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
         public void PublishScoreChanged(string reason, int teamId, double score)
         {
             if (!IsRunning) return;
-            Publish(GameplayTriggerEvents.ScoreChanged,
+            Publish(GameplayTriggerEvents.Bound.ScoreChanged,
                 new GameplayLifecycleEventArgs(GetCurrentFrame(), ElapsedSeconds, 0f, reason,
                     teamId: teamId, score: score));
         }
@@ -318,7 +318,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
 
             try
             {
-                Publish(GameplayTriggerEvents.Ended, new GameplayLifecycleEventArgs(result.EndFrame, result.ElapsedSeconds, 0f, result.Reason, result.WinTeamId));
+                Publish(GameplayTriggerEvents.Bound.Ended, new GameplayLifecycleEventArgs(result.EndFrame, result.ElapsedSeconds, 0f, result.Reason, result.WinTeamId));
                 _eventSink?.OnGameplayEnded(in result);
             }
             finally
@@ -347,7 +347,9 @@ namespace AbilityKit.Demo.Moba.Gameplay
                 return;
             }
 
-            Publish(eventName, new GameplayLifecycleEventArgs(GetCurrentFrame(), ElapsedSeconds, 0f, reason));
+            var args = new GameplayLifecycleEventArgs(GetCurrentFrame(), ElapsedSeconds, 0f, reason);
+            if (_eventBus == null || string.IsNullOrEmpty(eventName)) return;
+            Publish(new MobaBoundTriggerEvent<GameplayLifecycleEventArgs>(eventName), args);
         }
 
         public void Reset()
@@ -479,15 +481,14 @@ namespace AbilityKit.Demo.Moba.Gameplay
             throw new InvalidOperationException("MobaGameplayService requires IFrameTime for gameplay lifecycle frames.");
         }
 
-        private void Publish(string eventName, GameplayLifecycleEventArgs args)
+        private void Publish(MobaBoundTriggerEvent<GameplayLifecycleEventArgs> triggerEvent, GameplayLifecycleEventArgs args)
         {
-            if (_eventBus == null || string.IsNullOrEmpty(eventName))
+            if (_eventBus == null)
             {
                 return;
             }
 
-            var key = GameplayTriggerEvents.GetKey(eventName);
-            _eventBus.Publish(key, in args);
+            triggerEvent.PublishTyped(_eventBus, in args);
         }
     }
 

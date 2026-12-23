@@ -750,6 +750,106 @@ namespace AbilityKit.Game.Test.UnitTest
             activeOwner.Dispose();
         }
 
+        /// <summary>
+        /// 正式宿主装配须保护 raw 管线和命令订阅，同派发器换代也不得复活旧作用域。
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void SnapshotRouting_RetirementGuardsPipelineAndCommands(bool reuseDispatcher, bool duringRaw)
+        {
+            var runtime = new BattleSessionRuntime();
+            using var owner = runtime.SnapshotRouting;
+            var context = new BattleContext();
+            owner.Build(CreatePlan(), context, null, null, null);
+            var snapshots = context.FrameSnapshots;
+            const int opCode = 98765;
+            snapshots.Register<int>(opCode,
+                (in WorldStateSnapshot _, out int value) => { value = 1; return true; });
+            context.SnapshotPipeline.Register<int>(opCode,
+                (in WorldStateSnapshot _, out int value) => { value = 1; return true; });
+            var raw = 0;
+            var typed = 0;
+            using var stage = context.SnapshotPipeline.AddStage<int>(opCode, 0, (_, __, ___) => raw++);
+            context.CmdHandler.Register<int>(opCode, (_, __, ___) => typed++);
+            void Feed() => snapshots.Feed(new FramePacket(new WorldId("scope"),
+                new AbilityKit.Ability.FrameSync.FrameIndex(1), null, new WorldStateSnapshot(opCode, Array.Empty<byte>())));
+            Feed();
+            Assert.That(raw, Is.EqualTo(1));
+            Assert.That(typed, Is.EqualTo(1));
+            using var replacement = reuseDispatcher ? null : new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            void Replace() => context.BindSnapshotRouting(replacement ?? snapshots, null, null);
+            if (duringRaw) snapshots.SnapshotReceived += (_, __) => Replace();
+            else Replace();
+            Feed();
+            Assert.That(raw, Is.EqualTo(duringRaw ? 2 : 1));
+            Assert.That(typed, Is.EqualTo(1), "raw 回调内换代后，旧命令必须立即停止。");
+            var current = context.FrameSnapshots;
+            owner.Dispose();
+            Assert.That(context.FrameSnapshots, Is.SameAs(current));
+            Feed();
+            Assert.That(typed, Is.EqualTo(1));
+        }
+
+        [TestCase("battle", "shared")]
+        [TestCase("shared", "battle")]
+        [TestCase("battle", "battle")]
+        [TestCase("shared", "shared")]
+        [TestCase("battle", "typo")]
+        [TestCase("battle", null)]
+        [TestCase("battle", "")]
+        [TestCase("battle", "Shared")]
+        public void SnapshotRouting_RegistrySelectionValidatesBeforePublishingAndCanRetry(string first, string second)
+        {
+            var runtime = new BattleSessionRuntime();
+            using var owner = runtime.SnapshotRouting;
+            var context = new BattleContext();
+            using var existing = ConfirmedViewSnapshotRuntime.Create(context);
+            var snapshots = context.FrameSnapshots;
+            var generation = context.SnapshotRoutingGeneration;
+            var plan = BattleStartPlanBuilder.ForWorld("selection", "moba", "client", "1", 30, 0)
+                .WithSnapshotRegistries(new[] { first, second }).Build();
+            var valid = first == "battle" && second == "shared" || first == "shared" && second == "battle";
+            if (valid)
+            {
+                owner.Build(plan, context, null, null, null);
+                Assert.That(owner.IsBuilt, Is.True);
+                Assert.That(context.FrameSnapshots, Is.Not.SameAs(snapshots));
+            }
+            else
+            {
+                var failure = Assert.Throws<InvalidOperationException>(() => owner.Build(plan, context, null, null, null));
+                Assert.That(failure.Message, Does.Contain("snapshot registry"));
+                Assert.That(owner.State, Is.EqualTo(SessionSnapshotRoutingState.Idle));
+                Assert.That(context.FrameSnapshots, Is.SameAs(snapshots));
+                Assert.That(context.SnapshotRoutingGeneration, Is.EqualTo(generation));
+                Assert.That(runtime.Handles.Snapshot.Routing, Is.Null);
+                Assert.That(runtime.Handles.Snapshot.Snapshots, Is.Null);
+                owner.Build(CreatePlan(), context, null, null, null);
+                Assert.That(owner.IsBuilt, Is.True);
+            }
+            Assert.That(context.SnapshotPipeline, Is.Not.Null);
+            Assert.That(context.CmdHandler, Is.Not.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SnapshotRouting_NullAndEmptyRegistrySelectionEnableAll(bool empty)
+        {
+            var runtime = new BattleSessionRuntime();
+            using var owner = runtime.SnapshotRouting;
+            var context = new BattleContext();
+            var plan = BattleStartPlanBuilder.ForWorld("selection", "moba", "client", "1", 30, 0)
+                .WithSnapshotRegistries(empty ? Array.Empty<string>() : null).Build();
+            owner.Build(plan, context, null, null, null);
+            using var battle = context.FrameSnapshots.Subscribe<AbilityKit.Demo.Moba.Share.ActorSpawnData[]>(
+                AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.ActorSpawn, (_, __) => { });
+            using var shared = context.FrameSnapshots.Subscribe<AbilityKit.Demo.Moba.Share.StateHashData>(
+                AbilityKit.Protocol.Moba.MobaOpCodes.Snapshot.StateHash, (_, __) => { });
+            Assert.That(owner.IsBuilt, Is.True);
+        }
+
         private static BattleStartPlan CreatePlan(
             string gatewaySessionToken = "token",
             bool gatewayAutoCreateRoom = false,

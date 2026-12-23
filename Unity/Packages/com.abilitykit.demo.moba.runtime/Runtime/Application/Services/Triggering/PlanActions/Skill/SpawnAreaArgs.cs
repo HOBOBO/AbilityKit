@@ -1,12 +1,16 @@
 using AbilityKit.Triggering.Runtime.Plan;
 
 using AbilityKit.Combat.Projectile;
+using AbilityKit.Demo.Moba.Services.Area;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.AreaSpawn, "area_id")]
     [GenerateMobaPlanActionSchema("spawn_area", AuthoringDisplayName = "生成区域", AuthoringCategory = "Action/Area", FactoryMethod = "CreateArgs", AdditionalValidation = true,
         PresenceAfterAdditionalValidation = true,
         AuthoringDisplayAfter = "area_id", AuthoringDisplayFields = new[] { "replace_event_area", "forward_yaw_deg", "capture_cast_frame", "position_mode", "radius", "duration_frames", "duration_ms", "stay_interval_frames", "collision_layer_mask", "offset_x", "offset_y", "offset_z", "direction_offset", "lateral_offset", "shape_kind", "half_angle_deg", "width", "length", "initial_width", "initial_length", "rectangle_growth_frames", "rotation_yaw_deg", "rotation_frames", "initial_radius", "radius_growth_per_frame", "anchor_at_origin", "area_group_key", "claim_targets_within_group", "claim_unit_sub_type_mask", "result", "result_count", "target" })]
+    [MobaPlanActionConstantRange(MobaAreaSchemaReader.ClaimMaskName, 0, MobaAreaClaimQualification.DefinedMask, MobaAreaSchemaReader.ClaimMaskError,
+        Integral = true, Match = MobaPlanActionPresenceMatch.OrdinalKeys, AllowNumericReferences = true)]
     [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.Required, new[] { "area_id" }, "area_id")]
     public readonly struct SpawnAreaArgs
     {

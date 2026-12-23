@@ -10,11 +10,19 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         internal static (TriggerPlan<object> Plan, ITriggerPlanExecutable ExecutionRoot) Convert(
             TriggerPlanJsonDatabase.TriggerPlanDto dto,
             Lazy<TriggerPlanExecutionNodeReferenceCatalog> referenceCatalog,
-            ITriggerCue cue)
+            ITriggerCue cue, TriggerPlanJsonDatabase.DocumentLoadMeasurement timing = null)
         {
+            var started = timing != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var values = new TriggerPlanJsonValueConverter(dto.Template);
             var plan = ConvertPlan(dto, cue, in values);
+            if (timing != null)
+            {
+                var split = System.Diagnostics.Stopwatch.GetTimestamp();
+                timing.FlatPlan += split - started;
+                started = split;
+            }
             var executionRoot = TriggerPlanExecutionNodeConverter.ConvertExecutionRoot(dto, plan.Actions, in values, referenceCatalog);
+            if (timing != null) timing.ExecutionRoot += System.Diagnostics.Stopwatch.GetTimestamp() - started;
             return (plan, executionRoot);
         }
 

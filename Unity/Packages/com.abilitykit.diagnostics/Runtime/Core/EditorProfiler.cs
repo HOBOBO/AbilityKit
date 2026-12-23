@@ -889,6 +889,19 @@ namespace AbilityKit.Diagnostics
             return buffer;
         }
 
+        /// <summary>
+        /// 合并已完成的线程本地指标和跨度，不复制快照或结束活动作用域。
+        /// 宿主可在测量窗口之间调用；已被有界缓冲淘汰的数据无法恢复。
+        /// </summary>
+        public void FlushPending()
+        {
+            lock (_lock)
+            {
+                FlushMetricBuffersLocked();
+                FlushSpanBuffersLocked();
+            }
+        }
+
         private void FlushSpanBuffersLocked()
         {
             for (var i = 0; i < _threadSpanBuffers.Count; i++)

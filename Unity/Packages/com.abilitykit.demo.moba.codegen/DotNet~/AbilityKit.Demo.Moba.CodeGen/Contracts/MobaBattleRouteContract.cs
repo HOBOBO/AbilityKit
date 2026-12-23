@@ -32,7 +32,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             INamedTypeSymbol inputHandlerType,
             out string error)
         {
-            if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsGenericType ||
+            if (type.TypeKind != TypeKind.Class || !GeneratedCodeSymbolRules.IsConcreteNonGeneric(type) ||
                 !type.AllInterfaces.Any(candidate =>
                     SymbolEqualityComparer.Default.Equals(candidate, inputHandlerType)) ||
                 !GeneratedCodeSymbolRules.CanReferenceType(type))
@@ -43,13 +43,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
             error = null!;
             return true;
-        }
-
-        public static bool HasPublicParameterlessConstructor(INamedTypeSymbol type)
-        {
-            return type.InstanceConstructors.Any(constructor =>
-                constructor.Parameters.Length == 0 &&
-                constructor.DeclaredAccessibility == Accessibility.Public);
         }
 
         public static bool TryGetDirectRouteIdentity(

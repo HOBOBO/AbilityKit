@@ -1,6 +1,7 @@
 ﻿using AbilityKit.Ability.Host.Extensions.Server.BattleHost;
 using AbilityKit.Orleans.Contracts.Battle;
 using AbilityKit.Orleans.Grains.Battle.Gameplay;
+using Microsoft.Extensions.Logging;
 
 namespace AbilityKit.Orleans.Grains.Battle;
 
@@ -26,8 +27,13 @@ public sealed partial class BattleLogicHostGrain
         var result = validation.ValidateStateSyncBatch(frame, actorId, entityVersion, inputs);
         if (!result.Accepted) return Task.FromResult(Reject(result.Status));
         var currentTick = _battleHostState.Frame;
-        return Task.FromResult(_inputBatchAdmission.Submit(frame, currentTick, actorId, entityVersion, inputs,
+        var receipt = _inputBatchAdmission.Submit(frame, currentTick, actorId, entityVersion, inputs,
             DateTime.UtcNow.Ticks, () => BattleInputFrameScheduler.Schedule(frame, currentTick, _inputDelayFrames,
-                BattleInputFrameSchedulerOptions.Default), (tick, batch) => _inputBuffer.EnqueueBatch(tick, batch)));
+                BattleInputFrameSchedulerOptions.Default), (tick, batch) => _inputBuffer.EnqueueBatch(tick, batch));
+        if (_logger.IsEnabled(LogLevel.Debug))
+            _logger.LogDebug("StateSync batch admission Battle={Battle} Player={Player} Generation={Generation} First={First} Count={Count} Requested={Requested} Current={Current} Accepted={Accepted} Scheduled={Scheduled} Status={Status}",
+                _battleId, first.PlayerId, first.InputGeneration, first.CommandSequence, inputs.Count, frame, currentTick,
+                receipt.Accepted, receipt.AcceptedFrame, receipt.Status);
+        return Task.FromResult(receipt);
     }
 }

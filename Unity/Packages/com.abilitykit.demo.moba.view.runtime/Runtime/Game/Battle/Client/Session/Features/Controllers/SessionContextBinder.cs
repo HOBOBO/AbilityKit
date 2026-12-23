@@ -1,7 +1,6 @@
 using AbilityKit.Game.Flow.Battle.Modules;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Game.Flow.Battle.ViewEvents.Triggering;
-using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Game.Flow
 {
@@ -79,12 +78,9 @@ namespace AbilityKit.Game.Flow
 
         public System.IDisposable Subscribe(IBattleViewEventSink sink)
         {
-            if (sink == null || !_session.TryGetWorld(out var world) ||
-                world?.Services == null ||
-                !world.Services.TryResolve(out IEventBus bus) || bus == null)
-                return null;
-
-            return new BattleTriggerEventViewBridge(bus, sink);
+            return sink != null && _session.TryGetWorld(out var world)
+                ? BattleTriggerEventViewBridge.TrySubscribe(world, sink)
+                : null;
         }
     }
 }

@@ -18,8 +18,13 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public const string InvalidEventMappingRuleId = "AKSG3001";
         public const string DuplicateEventMappingRuleId = "AKSG3002";
         public const string EmptyEventMappingManifestRuleId = "AKSG3003";
+        public const string PreferBoundTriggerEventRuleId = "AKSG3004";
+        public const string InvalidBoundTriggerEventPayloadRuleId = "AKSG3005";
+        public const string DuplicateBoundTriggerEventRuleId = "AKSG3006";
+        public const string PreferBoundTriggerEventPublishRuleId = "AKSG3007";
         public const string InvalidTargetQueryFactoryRuleId = "AKSG4001";
         public const string DuplicateTargetQueryFactoryCodeRuleId = "AKSG4002";
+        public const string IncompleteTargetQueryFactoryManifestRuleId = "AKSG4003";
         public const string InvalidProjectileEmitterRuleId = "AKSG5001";
         public const string AmbiguousProjectileEmitterRuleId = "AKSG5002";
         public const string AmbiguousDefaultProjectileEmitterRuleId = "AKSG5003";
@@ -46,5 +51,9 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public const string PortableSourceEngineDependencyRuleId = "AKSG9101";
         public const string EntitasComponentBlobFieldRuleId = "AKSG9201";
         public const string EntitasComponentNonPublicFieldRuleId = "AKSG9202";
+        /// <summary>
+        /// MOBA 生成组件需要可写实例字段。
+        /// </summary>
+        public const string EntitasComponentStorageRuleId = "AKSG9203";
     }
 }

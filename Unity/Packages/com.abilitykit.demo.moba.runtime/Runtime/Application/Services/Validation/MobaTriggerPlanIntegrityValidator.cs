@@ -94,7 +94,8 @@ namespace AbilityKit.Demo.Moba.Services
 
             var argsType = ResolveEventArgsType(record, eventRegistry);
             ValidateScopeAndEvent(record, eventRegistry, argsType, path, businessId, report);
-            ValidatePlan(database, record, argsType, support, path + ".plan", businessId, report, ref arguments);
+            var payloadType = MobaTriggerEventCatalog.ResolveSubscriptionPayloadType(record.EventName, argsType, record.Scope);
+            ValidatePlan(database, record, payloadType, support, path + ".plan", businessId, report, ref arguments);
         }
 
         private static void ValidateScopeAndEvent(TriggerPlanJsonDatabase.Record record, MobaEventSubscriptionRegistry eventRegistry, Type argsType, string path, string businessId, MobaRuntimeValidationReport report)

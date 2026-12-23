@@ -6,6 +6,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// shoot_projectile Action 的强类型参数。
     /// </summary>
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.ProjectileLaunch, "projectile_id", RequiredIdField = "launcher_id")]
     [GenerateMobaPlanActionSchema("shoot_projectile", AuthoringDisplayName = "发射投射物", AuthoringCategory = "Action/Projectile",
         AuthoringDisplayAfter = "track_target", AuthoringDisplayFields = new[] { "use_aim_distance", "result", "result_count", "magnitude", "target" })]
     public readonly struct ShootProjectileArgs

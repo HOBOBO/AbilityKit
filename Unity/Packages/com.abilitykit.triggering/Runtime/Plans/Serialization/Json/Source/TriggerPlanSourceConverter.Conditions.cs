@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using AbilityKit.Triggering.Eventing;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using static AbilityKit.Triggering.Runtime.Plan.Json.TriggerPlanSourceJsonUtility;
@@ -125,26 +124,6 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
                     WriteCompareNode(writer, cond, "NotEqual", writeParamValue);
                     break;
 
-                case "health_percent":
-                    WriteHealthPercentNode(writer, cond);
-                    break;
-
-                case "has_buff":
-                    WriteHasBuffNode(writer, cond);
-                    break;
-
-                case "owner_matches_payload_source":
-                    WriteOwnerMatchesPayloadNode(writer, "predicate:owner_matches_payload_source");
-                    break;
-
-                case "owner_matches_payload_target":
-                    WriteOwnerMatchesPayloadNode(writer, "predicate:owner_matches_payload_target");
-                    break;
-
-                case "target_is_flying_projectile":
-                    WriteOwnerMatchesPayloadNode(writer, "predicate:target_is_flying_projectile");
-                    break;
-
                 default:
                     throw new InvalidOperationException($"Unsupported condition type: {type}");
             }
@@ -210,83 +189,5 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             writer.WriteEndObject();
         }
 
-        private static void WriteHealthPercentNode(JsonTextWriter writer, JObject cond)
-        {
-            var threshold = ReadFloat(cond, 50f, "threshold", "value");
-            var compareType = ReadInt(cond, 0, "compare_type", "compareType");
-            var compareOp = compareType switch
-            {
-                0 => "LessThan",
-                1 => "GreaterThan",
-                _ => throw new InvalidOperationException($"Unsupported health_percent compare_type: {compareType}")
-            };
-
-            writer.WriteStartObject();
-            writer.WritePropertyName("Kind");
-            writer.WriteValue("CompareNumeric");
-            writer.WritePropertyName("CompareOp");
-            writer.WriteValue(compareOp);
-            writer.WritePropertyName("Left");
-            WritePayloadFieldValue(writer, "target_hp");
-            writer.WritePropertyName("Right");
-            WriteScaledPayloadFieldValue(writer, "target_max_hp", threshold / 100d);
-            writer.WriteEndObject();
-        }
-
-        private static void WriteHasBuffNode(JsonTextWriter writer, JObject cond)
-        {
-            var buffId = ReadInt(cond, 0, "buff_id", "buffId");
-            if (buffId <= 0)
-            {
-                throw new InvalidOperationException("has_buff condition requires a positive buff_id.");
-            }
-
-            var checkStack = ReadInt(cond, 0, "check_stack", "checkStack");
-            var targetMode = ReadInt(cond, 0, "target_mode", "targetMode");
-            var functionKey = targetMode == 1 ? "predicate:has_buff_owner" : "predicate:has_buff";
-
-            writer.WriteStartObject();
-            writer.WritePropertyName("Kind");
-            writer.WriteValue("Function");
-            writer.WritePropertyName("FunctionId");
-            writer.WriteValue(StableStringId.Get(functionKey));
-            writer.WritePropertyName("FunctionArity");
-            writer.WriteValue(2);
-            writer.WritePropertyName("Left");
-            WriteConstValue(writer, buffId);
-            writer.WritePropertyName("Right");
-            WriteConstValue(writer, checkStack > 0 ? 1d : 0d);
-            writer.WriteEndObject();
-        }
-
-        private static void WriteOwnerMatchesPayloadNode(JsonTextWriter writer, string functionKey)
-        {
-            writer.WriteStartObject();
-            writer.WritePropertyName("Kind");
-            writer.WriteValue("Function");
-            writer.WritePropertyName("FunctionId");
-            writer.WriteValue(StableStringId.Get(functionKey));
-            writer.WritePropertyName("FunctionArity");
-            writer.WriteValue(2);
-            writer.WritePropertyName("Left");
-            WriteConstValue(writer, 0d);
-            writer.WritePropertyName("Right");
-            WriteConstValue(writer, 0d);
-            writer.WriteEndObject();
-        }
-
-        private static void WriteScaledPayloadFieldValue(JsonTextWriter writer, string payloadField, double scale)
-        {
-            writer.WriteStartObject();
-            writer.WritePropertyName("Kind");
-            writer.WriteValue("PayloadField");
-            writer.WritePropertyName("FieldId");
-            writer.WriteValue(string.IsNullOrEmpty(payloadField) ? 0 : StableStringId.Get("payload:" + payloadField));
-            writer.WritePropertyName("HasScale");
-            writer.WriteValue(true);
-            writer.WritePropertyName("Scale");
-            writer.WriteValue(scale);
-            writer.WriteEndObject();
-        }
     }
 }

@@ -46,6 +46,10 @@ namespace AbilityKit.Game.Flow
         }
         private float _moveX, _moveZ;
         private bool _hasMove, _retired, _submissionFailed;
+        internal Func<Guid, long, int, long, Action> BeginMoveTrace;
+        private long _moveCapturedAt;
+        private long _lastPureStopSequence;
+        private bool _freshDirection;
         private int _sampledGestures;
         private PlayerInputCommand[] _sampled;
 
@@ -81,12 +85,18 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal void Capture(bool canSubmit)
         {
+            _freshDirection = false;
             if (!IsCurrent()) return;
             if (canSubmit && _session.MovementEnabled)
             {
                 if (!BattleHudInputSource.TryReadMove(_context, out var dx, out var dz))
                     BattleKeyboardInputSource.ReadMove(out dx, out dz);
-                if (Finite(dx) && Finite(dz)) { _moveX = dx; _moveZ = dz; _hasMove = true; }
+                if (Finite(dx) && Finite(dz))
+                {
+                    if (BeginMoveTrace != null) _moveCapturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    _moveX = dx; _moveZ = dz; _hasMove = true;
+                    _freshDirection = Math.Abs(dx) > 0.0001f || Math.Abs(dz) > 0.0001f;
+                }
                 else Reject("InvalidMovement");
             }
             if (BattleKeyboardInputSource.TryReadSkillSlotDown(out var keyboard))
@@ -132,6 +142,10 @@ namespace AbilityKit.Game.Flow
             _move.Reset();
         }
 
+        internal bool CanPlaceStartLast(long previousSequence) =>
+            _freshDirection && _gestures.Count == 0 && _sampled == null && IsCurrent() &&
+            _lastPureStopSequence > 0 && _lastPureStopSequence == previousSequence;
+
         internal IReadOnlyList<LocalStateSyncTickCommand> Read(int tick, long previousSequence)
         {
             if (!IsCurrent() || _sampled != null) throw new InvalidOperationException("输入绑定失效或上批尚未提交。");
@@ -176,6 +190,8 @@ namespace AbilityKit.Game.Flow
                 throw new InvalidOperationException("封存批次与当前唯一采样不匹配。");
             for (var i = 0; i < _sampledGestures; i++) _gestures.Dequeue();
             _sampledGestures = 0;
+            _lastPureStopSequence = sampled.Length == 1 && !batch.HasBarrier &&
+                sampled[0].OpCode == MobaOpCodes.Input.Move && _moveX == 0 && _moveZ == 0 ? batch[0].Sequence : 0;
             Submit(sampled, batch);
         }
 
@@ -286,7 +302,10 @@ namespace AbilityKit.Game.Flow
                 };
                 var payload = MobaStateSyncInputBatchCodec.Encode(in request);
                 if (!IsCurrent()) return false;
+                var finishTrace = commands.Length == 1 && commands[0].OpCode == MobaOpCodes.Input.Move
+                    ? BeginMoveTrace?.Invoke(scope.InputGeneration, batch[0].Sequence, batch.Tick, _moveCapturedAt) : null;
                 _ = SendAsync((uint)MobaStateSyncInputBatchCodec.OpCode, payload, true);
+                finishTrace?.Invoke();
             }
             else
                 foreach (var command in prepared)

@@ -47,9 +47,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
         {
             return new SpawnAreaBatchArgs(areaId, positionMode, radius, durationFrames, durationMs,
                 intervalFrames, collisionMask, offsetX, offsetY, offsetZ, directionOffset, lateralOffset,
-                shapeKind, width, length, initialRadius, growth, anchor, groupKey, claim, count, apothem,
-                startAngle, angleStep, edgeWidth, edgeLength, hasTargetRequest, targetRequest,
-                resultTarget, resultCountTarget, patternKind, claimMask);
+                shapeKind, width, length, initialRadius, growth, anchor, groupKey, claim,
+                claimUnitSubTypeMask: claimMask, patternKind: patternKind, patternCount: count, patternApothem: apothem,
+                patternStartAngleDeg: startAngle, patternAngleStepDeg: angleStep,
+                patternEdgeWidth: edgeWidth, patternEdgeLength: edgeLength, hasTargetRequest: hasTargetRequest,
+                targetRequest: targetRequest, resultTarget: resultTarget, resultCountTarget: resultCountTarget);
         }
 
         private static float ReadInitialRadius(Dictionary<string, ActionArgValue> namedArgs, ExecCtx<IWorldResolver> ctx)
@@ -59,11 +61,6 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             if (MobaAreaSchemaReader.HasRotationSweep(namedArgs))
                 throw new ArgumentException("Rotation sweep is only supported by spawn_area.");
             return ReadFloat(namedArgs, ctx, 0f, ArgumentAliases.initialRadius);
-        }
-
-        private bool TryValidateAdditionalArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)
-        {
-            return MobaAreaSchemaReader.ValidateClaimMask(args, out error);
         }
 
     }

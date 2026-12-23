@@ -3,11 +3,13 @@ using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Eventing;
+using AbilityKit.Demo.Moba;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
 using AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Services.EntityManager;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
@@ -61,6 +63,54 @@ public sealed class MobaGlobalExecutionRootTests
     }
 
     [Theory]
+    [InlineData(MobaUnitTriggering.Events.Spawn, MobaExecutionKind.UnitSpawn, true)]
+    [InlineData(MobaUnitTriggering.Events.Despawn, MobaExecutionKind.UnitDespawn, true)]
+    [InlineData(MobaUnitTriggering.Events.Respawn, MobaExecutionKind.UnitRespawn, false)]
+    public void Unit_lifecycle_uses_its_global_channel_and_stops_after_unbinding(
+        string eventName, MobaExecutionKind executionKind, bool usesObjectChannel)
+    {
+        const int triggerId = 71003;
+        const int actorId = 10;
+        using var harness = new TriggeringTestHarness<IWorldResolver>();
+        using var manager = new MobaEntityManager(harness.EventBus);
+        var actor = new global::Contexts().actor.CreateEntity();
+        actor.AddActorId(actorId);
+        var eventId = TriggeringIdUtil.GetEventEid(eventName);
+        var typedKey = new EventKey<UnitEventPayload>(eventId);
+        var objectKey = new EventKey<object>(eventId);
+        var root = new RecordingRoot();
+        var plan = new TriggerPlan<object>(0, 0, triggerId);
+        var record = new TriggerPlanJsonDatabase.Record(triggerId, eventName, eventId,
+            TriggerPlanScope.Global, in plan, root);
+        Assert.True(MobaEventSubscriptionRegistry.CreateGeneratedOnly().TryGetArgsType(eventName, out var argsType));
+
+        using (MobaGlobalEventPlanRegistration.Register(harness.Runner, argsType, in record))
+        {
+            Assert.Equal(usesObjectChannel, harness.EventBus.HasSubscribers(objectKey));
+            Assert.Equal(!usesObjectChannel, harness.EventBus.HasSubscribers(typedKey));
+            RunLifecycle();
+            Assert.Equal(1, root.Count);
+            var payload = Assert.IsType<UnitEventPayload>(root.Payload);
+            Assert.Equal((actorId, executionKind), (payload.ActorId, payload.ExecutionKind));
+        }
+
+        Assert.False(harness.EventBus.HasSubscribers(objectKey));
+        Assert.False(harness.EventBus.HasSubscribers(typedKey));
+        var typed = new List<UnitEventPayload>();
+        using var observer = harness.EventBus.Subscribe(typedKey, typed.Add);
+        RunLifecycle();
+        Assert.Equal(executionKind, Assert.Single(typed).ExecutionKind);
+        Assert.Equal(1, root.Count);
+
+        void RunLifecycle()
+        {
+            manager.Register(actorId, actor, Team.Team1, EntityMainType.Unit, UnitSubType.Hero, default);
+            manager.PublishRespawn(actor);
+            manager.Unregister(actorId);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Projectile_hit_producer_runs_global_rule_once_and_stops_after_disposal(bool useTree)
@@ -100,9 +150,9 @@ public sealed class MobaGlobalExecutionRootTests
     {
         const int firstTrigger = 71011;
         const int secondTrigger = 71012;
-        var durationEvent = GameplayTriggerEvents.GetKey(GameplayTriggerEvents.TimeExpired);
-        var staleEvent = GameplayTriggerEvents.GetKey(GameplayTriggerEvents.Tick);
-        var secondEvent = GameplayTriggerEvents.GetKey(GameplayTriggerEvents.Started);
+        var durationEvent = GameplayTriggerEvents.Bound.TimeExpired.Key;
+        var staleEvent = GameplayTriggerEvents.Bound.Tick.Key;
+        var secondEvent = GameplayTriggerEvents.Bound.Started.Key;
         var endGame = new ActionCallPlan(TriggeringConstants.EndGameId);
         ActionSchemaRegistry.Register<EndGameArgs, IWorldResolver>(EndGameSchema.Instance);
 

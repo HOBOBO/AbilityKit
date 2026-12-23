@@ -23,9 +23,28 @@
     </PackageReference>
   </ItemGroup>
 
-  <Target Name="CustomAfterBuild" AfterTargets="Build">
-    <Copy SourceFiles="$(TargetDir)/$(TargetName).dll"
-          DestinationFiles="$(ProjectDir)/../../AbilityKit.Demo.Moba.CodeGen.dll"
-          ContinueOnError="false" />
+  <PropertyGroup>
+    <MobaUnityAnalyzerPath>$(MSBuildProjectDirectory)/../../AbilityKit.Demo.Moba.CodeGen.dll</MobaUnityAnalyzerPath>
+  </PropertyGroup>
+
+  <Target Name="PublishMobaUnityAnalyzer" AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(MobaUnityAnalyzerPath)" />
+    <CallTarget Targets="VerifyMobaUnityAnalyzer" />
+  </Target>
+
+  <Target Name="VerifyMobaUnityAnalyzer">
+    <Error Condition="'$(Configuration)' != 'Release'" Text="VerifyMobaUnityAnalyzer requires Configuration=Release." />
+    <Error Condition="!Exists('$(TargetPath)')" Text="Missing MOBA CodeGen Release output: $(TargetPath)" />
+    <Error Condition="!Exists('$(MobaUnityAnalyzerPath)')" Text="Missing Unity MOBA CodeGen DLL: $(MobaUnityAnalyzerPath)" />
+    <GetFileHash Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_MobaReleaseHash" />
+    </GetFileHash>
+    <GetFileHash Files="$(MobaUnityAnalyzerPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_MobaUnityHash" />
+    </GetFileHash>
+    <Error Condition="'$(_MobaReleaseHash)' != '$(_MobaUnityHash)'"
+           Text="MOBA CodeGen DLL mismatch: $(TargetPath) ($(_MobaReleaseHash)) vs $(MobaUnityAnalyzerPath) ($(_MobaUnityHash)). Rebuild CodeGen in Release." />
+    <Message Importance="High" Text="Verified Unity MOBA CodeGen DLL (SHA256): $(_MobaUnityHash)" />
   </Target>
 </Project>

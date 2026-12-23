@@ -69,6 +69,7 @@
 | [`train_moba_policy.py`](train_moba_policy.py) | 训练轻量策略选择器，并在留出对局对照随机和脚本策略 |
 | [`run_moba_unity_headless_multiplayer.ps1`](run_moba_unity_headless_multiplayer.ps1) | MOBA 独立 Unity 双实例；`-StateSyncPrediction` 接本地服务器、有限配方及网络热调文件，图形 batchmode 验证主视图/HUD；不替代完整门禁，参数见脚本帮助 |
 | [`run_moba_skill_analysis.ps1`](run_moba_skill_analysis.ps1) | MOBA 技能分析报告 |
+| [`profile_moba_matrix.py`](profile_moba_matrix.py) | 已构建的 Release Console 本地 Lockstep 多负载阶段采集与同组基线差异；[复跑和口径](../Docs/design/09-ImplementationExamples/MOBA/54-MobaPerformanceAnalysis.md) |
 | [`validate_moba_codegen_ownership.ps1`](validate_moba_codegen_ownership.ps1) | MOBA 代码生成归属校验 |
 | [`validate_moba_hero_manifest.ps1`](validate_moba_hero_manifest.ps1) | MOBA 英雄清单校验 |
 | [`validate_moba_hero_acceptance_coverage.ps1`](validate_moba_hero_acceptance_coverage.ps1) | MOBA 英雄验收覆盖与测试证据引用校验；可用 `-ReportPath` 输出证据报告 |
@@ -208,3 +209,4 @@ python -B -X utf8 tools/train_moba_policy.py --suite reward-sweep --training-run
 |------|------|------|
 | `tools/patch_behavior_tree_tests_quality.py` | 对旧版测试源码的硬编码文本改写，无现行调用；后续直接维护 `src/AbilityKit.BehaviorTree.Tests/` 中的测试与帮助代码。 | `ac3c69052` |
 | `tools/rebuild_moba_skill_flows_1007_1008.py` | 对指定旧英雄资源的一次性改写，无现行调用；后续按 [MOBA 技能编写 Skill](../.claude/skills/moba-skill-authoring/SKILL.md) 使用当前创作和发布链。 | `b7618e1ae` |
+| `tools/sync_moba_ability_triggers.ps1` | 旧 `ability/triggers` 文件同步，不再对应 Unity 或 Console 的默认加载入口，无现行执行调用。改用 [MOBA Trigger Authoring](../Docs/MobaTriggerAuthoring.md) 的聚合计划导出及现行配置同步流程；由 `MobaTriggerPlanLoadingBaselineTests` 核对两端的真实加载内容。 | `f1e513eb8` |

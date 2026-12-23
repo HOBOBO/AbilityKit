@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System.Reflection;
+#endif
 using AbilityKit.Ability.Share.ECS;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Battle.SearchTarget;
@@ -300,21 +302,33 @@ namespace AbilityKit.Demo.Moba.Services.Search
         internal static MobaTargetQueryFactoryRegistry BuildDefaultRegistry()
         {
             var registry = new MobaTargetQueryFactoryRegistry();
-            if (MobaGeneratedTargetQueryFactoryManifest.Register(registry) > 0)
-            {
-                return registry;
-            }
+            var generatedCount = MobaGeneratedTargetQueryFactoryManifest.Register(registry);
+            registry.CompleteRegistration(generatedCount);
+            return registry;
+        }
 
-            if (AppContext.TryGetSwitch(
-                    "AbilityKit.Moba.DisableTargetQueryFactoryReflectionFallback",
-                    out var reflectionFallbackDisabled) && reflectionFallbackDisabled)
+        /// <summary>
+        /// 仅在生成清单没有写入任何映射时允许开发回退，禁止用扫描结果补齐残缺清单。
+        /// </summary>
+        internal void CompleteRegistration(int generatedCount)
+        {
+            var registeredCount = SourceCount + FilterCount + OrderCount + SelectCount;
+            if (generatedCount != registeredCount)
             {
                 throw new InvalidOperationException(
-                    "The generated MOBA target query factory manifest is empty and reflection fallback is disabled.");
+                    $"MOBA target query factory manifest count mismatch: generated={generatedCount}, registered={registeredCount}.");
             }
 
-            registry.ScanAssembly(typeof(MobaTargetQueryFactoryRegistry).Assembly);
-            return registry;
+            if (generatedCount == 0)
+            {
+                RegisterFallback();
+            }
+
+            if (SourceCount == 0 || FilterCount == 0 || OrderCount == 0 || SelectCount == 0)
+            {
+                throw new InvalidOperationException(
+                    $"Incomplete MOBA target query factory registry: Source={SourceCount}, Filter={FilterCount}, Order={OrderCount}, Select={SelectCount}.");
+            }
         }
 
         internal int SourceCount => _sources.Count;
@@ -443,83 +457,40 @@ namespace AbilityKit.Demo.Moba.Services.Search
             return selector;
         }
 
-        private void ScanAssembly(Assembly assembly)
+        private void RegisterFallback()
         {
-            foreach (var type in assembly.GetTypes())
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!AppContext.TryGetSwitch("AbilityKit.Moba.DisableTargetQueryFactoryReflectionFallback", out var disabled) || !disabled)
             {
-                if (type == null || type.IsAbstract || type.IsInterface) continue;
-                if (type.GetConstructor(Type.EmptyTypes) == null) continue;
+                ScanAssembly();
+                return;
+            }
+#endif
+            throw new InvalidOperationException(
+                "The generated MOBA target query factory manifest is empty and reflection fallback is disabled.");
+        }
 
-                RegisterSourceFactory(type);
-                RegisterFilterFactory(type);
-                RegisterOrderFactory(type);
-                RegisterSelectFactory(type);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private void ScanAssembly()
+        {
+            foreach (var type in typeof(MobaTargetQueryFactoryRegistry).Assembly.GetTypes())
+            {
+                foreach (var attr in type.GetCustomAttributes<MobaTargetSourceProviderAttribute>(false))
+                    RegisterSource(attr.Code, CreateReflectedFactory<IMobaTargetSourceFactory>(type));
+                foreach (var attr in type.GetCustomAttributes<MobaTargetFilterAttribute>(false))
+                    RegisterFilter(attr.Code, CreateReflectedFactory<IMobaTargetFilterFactory>(type));
+                foreach (var attr in type.GetCustomAttributes<MobaTargetOrderAttribute>(false))
+                    RegisterOrder(attr.Code, CreateReflectedFactory<IMobaTargetOrderFactory>(type));
+                foreach (var attr in type.GetCustomAttributes<MobaTargetSelectAttribute>(false))
+                    RegisterSelect(attr.Code, CreateReflectedFactory<IMobaTargetSelectFactory>(type));
             }
         }
 
-        private void RegisterSourceFactory(Type type)
+        internal static TFactory CreateReflectedFactory<TFactory>(Type type) where TFactory : class
         {
-            if (!typeof(IMobaTargetSourceFactory).IsAssignableFrom(type)) return;
-            var attrs = type.GetCustomAttributes<MobaTargetSourceProviderAttribute>(false);
-            using (var enumerator = attrs.GetEnumerator())
-            {
-                if (!enumerator.MoveNext()) return;
-            }
-
-            var instance = (IMobaTargetSourceFactory)Activator.CreateInstance(type);
-            foreach (var attr in attrs)
-            {
-                RegisterSource(attr.Code, instance);
-            }
+            return MobaManifestActivation.Create<TFactory>(type, "target query factory");
         }
-
-        private void RegisterFilterFactory(Type type)
-        {
-            if (!typeof(IMobaTargetFilterFactory).IsAssignableFrom(type)) return;
-            var attrs = type.GetCustomAttributes<MobaTargetFilterAttribute>(false);
-            using (var enumerator = attrs.GetEnumerator())
-            {
-                if (!enumerator.MoveNext()) return;
-            }
-
-            var instance = (IMobaTargetFilterFactory)Activator.CreateInstance(type);
-            foreach (var attr in attrs)
-            {
-                RegisterFilter(attr.Code, instance);
-            }
-        }
-
-        private void RegisterOrderFactory(Type type)
-        {
-            if (!typeof(IMobaTargetOrderFactory).IsAssignableFrom(type)) return;
-            var attrs = type.GetCustomAttributes<MobaTargetOrderAttribute>(false);
-            using (var enumerator = attrs.GetEnumerator())
-            {
-                if (!enumerator.MoveNext()) return;
-            }
-
-            var instance = (IMobaTargetOrderFactory)Activator.CreateInstance(type);
-            foreach (var attr in attrs)
-            {
-                RegisterOrder(attr.Code, instance);
-            }
-        }
-
-        private void RegisterSelectFactory(Type type)
-        {
-            if (!typeof(IMobaTargetSelectFactory).IsAssignableFrom(type)) return;
-            var attrs = type.GetCustomAttributes<MobaTargetSelectAttribute>(false);
-            using (var enumerator = attrs.GetEnumerator())
-            {
-                if (!enumerator.MoveNext()) return;
-            }
-
-            var instance = (IMobaTargetSelectFactory)Activator.CreateInstance(type);
-            foreach (var attr in attrs)
-            {
-                RegisterSelect(attr.Code, instance);
-            }
-        }
+#endif
     }
 
     [MobaTargetSourceProvider((int)SearchTargetProviderKind.AllActors)]

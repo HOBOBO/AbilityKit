@@ -1,17 +1,24 @@
 using System.Collections.Generic;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.World.Abstractions;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Combat.Projectile;
+using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Game.Battle.Vfx;
 using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Game.Flow.Battle.ViewEvents.Snapshot;
+using AbilityKit.Triggering.Eventing;
 using AbilityKit.World.ECS;
 using NUnit.Framework;
+using BattleSyncMode = AbilityKit.Game.Flow.BattleSyncMode;
+using BattleViewEventSourceMode = AbilityKit.Game.Flow.BattleViewEventSourceMode;
 using EC = AbilityKit.World.ECS;
 using SnapshotViewSink = AbilityKit.Game.Flow.Battle.ViewEvents.IBattleViewEventSink;
 using WireCueCodec = AbilityKit.Protocol.Moba.StateSync.MobaPresentationCueSnapshotCodec;
@@ -65,17 +72,79 @@ namespace AbilityKit.Game.Test.UnitTest
             }
         }
 
-        [Test]
-        public void Debug_pipeline_formats_one_line_from_the_decoded_cue_batch()
+        [TestCase(BattleViewEventSourceMode.SnapshotOnly, true, false)]
+        [TestCase(BattleViewEventSourceMode.TriggerOnly, false, true)]
+        [TestCase(BattleViewEventSourceMode.Hybrid, true, true)]
+        [TestCase((BattleViewEventSourceMode)99, false, false)]
+        public void Cue_uses_same_snapshot_mode_in_view_and_diagnostics(
+            BattleViewEventSourceMode mode, bool expectsCue, bool expectsTrigger)
         {
-            using var pipeline = ConfirmedViewEventPipelineFactory.Create(null, AbilityKit.Game.Flow.BattleViewEventSourceMode.SnapshotOnly, 8);
+            var context = new BattleContext
+            {
+                Plan = BattleStartPlanBuilder.ForWorld("cue-mode", "battle", "client", "p1", 30, 0)
+                    .WithSync(BattleSyncMode.Lockstep, mode).Build(),
+            };
+            using var routing = ConfirmedViewSnapshotRuntime.Create(context);
+            var view = (IViewFeatureRuntime)new ConfirmedBattleViewFeature(context);
+            var viewSink = new DebugBattleViewEventSink(8);
+            view.EventSink = viewSink;
+            var lifecycle = new ViewEventAdapterLifecycle();
+            var bus = new EventBus();
+            using var services = new WorldContainerBuilder().RegisterExternalInstance<IEventBus>(bus).Build();
+            using var scope = services.CreateScope();
+            using var world = new CueDiagnosticWorld(scope);
+            using var pipeline = ConfirmedViewEventPipelineFactory.Create(world, mode, 8);
+            var debugSink = pipeline.EventSink;
             var snapshot = new WorldStateSnapshot(PresentationCueSnapshotRoute.OpCode, WireCueCodec.Serialize(new[]
             {
                 new WireCueEntry { RequestKey = "debug-cue" },
             }));
-            pipeline.Snapshots.Feed(new FramePacket(new WorldId("cue-debug"), new FrameIndex(27), null, snapshot));
+            var packet = new FramePacket(world.Id, new FrameIndex(27), null, snapshot);
+            var hitKey = new EventKey<ProjectileHitEvent>(TriggeringIdUtil.GetEventEid(ProjectileTriggering.Events.Hit));
+            const string cueLine = "PresentationCue: n=1";
+            var expectedViewLines = new List<string>();
+            var expectedDebugLines = new List<string>();
+            if (expectsCue)
+            {
+                expectedViewLines.Add(cueLine);
+                expectedDebugLines.Add(cueLine);
+            }
+            if (expectsTrigger) expectedDebugLines.Add("ProjectileHit: projectile=0, template=0");
 
-            Assert.That(pipeline.EventSink.GetRecentLines(), Is.EqualTo(new[] { "PresentationCue: n=1" }));
+            try
+            {
+                lifecycle.Attach(view);
+                routing.Snapshots.Feed(packet);
+                pipeline.Snapshots.Feed(packet);
+                bus.Publish(hitKey, default);
+
+                Assert.That(viewSink.GetRecentLines(), Is.EqualTo(expectedViewLines));
+                Assert.That(debugSink.GetRecentLines(), Is.EqualTo(expectedDebugLines));
+
+                pipeline.Dispose();
+                bus.Publish(hitKey, default);
+                Assert.That(debugSink.GetRecentLines(), Is.EqualTo(expectedDebugLines));
+            }
+            finally { lifecycle.Detach(view); }
+        }
+
+        [Test]
+        public void Hybrid_diagnostics_without_world_still_subscribes_to_snapshots()
+        {
+            using var pipeline = ConfirmedViewEventPipelineFactory.Create(null, BattleViewEventSourceMode.Hybrid, 8);
+            Assert.That(pipeline.SnapshotViewAdapter, Is.Not.Null);
+            Assert.That(pipeline.TriggerBridge, Is.Null);
+        }
+
+        private sealed class CueDiagnosticWorld : IWorld
+        {
+            internal CueDiagnosticWorld(IWorldResolver services) => Services = services;
+            public WorldId Id { get; } = new WorldId("cue-mode");
+            public string WorldType => "test";
+            public IWorldResolver Services { get; }
+            public void Initialize() { }
+            public void Tick(float deltaTime) { }
+            public void Dispose() { }
         }
 
         private sealed class CueEnvelope : ISnapshotEnvelope

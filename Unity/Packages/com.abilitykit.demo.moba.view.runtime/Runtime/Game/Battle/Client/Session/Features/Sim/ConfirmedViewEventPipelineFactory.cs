@@ -5,7 +5,6 @@ using AbilityKit.Core.Snapshots.Routing;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Game.Flow.Battle.ViewEvents.Snapshot;
 using AbilityKit.Game.Flow.Battle.ViewEvents.Triggering;
-using AbilityKit.Triggering.Eventing;
 
 namespace AbilityKit.Game.Flow
 {
@@ -45,6 +44,8 @@ namespace AbilityKit.Game.Flow
 
     internal static class ConfirmedViewEventPipelineFactory
     {
+        private static readonly ViewEventSourceModePolicy ModePolicy = new ViewEventSourceModePolicy();
+
         public static ConfirmedViewEventPipeline Create(
             IWorld confirmedWorld,
             BattleViewEventSourceMode mode,
@@ -54,8 +55,12 @@ namespace AbilityKit.Game.Flow
             RegisterDebugDecoders(snapshots);
 
             var sink = new DebugBattleViewEventSink(maxDebugLines);
-            var snapshotAdapter = CreateSnapshotAdapter(mode, snapshots, sink);
-            var triggerBridge = CreateTriggerBridge(mode, confirmedWorld, sink);
+            var snapshotAdapter = ModePolicy.ShouldUseSnapshotAdapter(mode)
+                ? new BattleSnapshotViewAdapter(snapshots, sink)
+                : null;
+            var triggerBridge = ModePolicy.ShouldUseTriggerAdapter(mode)
+                ? BattleTriggerEventViewBridge.TrySubscribe(confirmedWorld, sink)
+                : null;
 
             return new ConfirmedViewEventPipeline(snapshots, sink, snapshotAdapter, triggerBridge);
         }
@@ -73,37 +78,6 @@ namespace AbilityKit.Game.Flow
                 pipelineDecoders: snapshots,
                 pipeline: new NullSnapshotPipelineStageRegistry(),
                 cmd: new NullSnapshotCmdHandlerRegistry());
-        }
-
-        private static BattleSnapshotViewAdapter CreateSnapshotAdapter(
-            BattleViewEventSourceMode mode,
-            FrameSnapshotDispatcher snapshots,
-            DebugBattleViewEventSink sink)
-        {
-            if (mode != BattleViewEventSourceMode.SnapshotOnly && mode != BattleViewEventSourceMode.Hybrid)
-            {
-                return null;
-            }
-
-            return new BattleSnapshotViewAdapter(snapshots, sink);
-        }
-
-        private static BattleTriggerEventViewBridge CreateTriggerBridge(
-            BattleViewEventSourceMode mode,
-            IWorld confirmedWorld,
-            DebugBattleViewEventSink sink)
-        {
-            if (mode != BattleViewEventSourceMode.TriggerOnly && mode != BattleViewEventSourceMode.Hybrid)
-            {
-                return null;
-            }
-
-            if (confirmedWorld?.Services == null || !confirmedWorld.Services.TryResolve(out IEventBus bus) || bus == null)
-            {
-                return null;
-            }
-
-            return new BattleTriggerEventViewBridge(bus, sink);
         }
 
         private readonly struct NullDisposable : IDisposable

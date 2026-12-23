@@ -12,6 +12,31 @@ namespace AbilityKit.Diagnostics.Tests;
 public sealed class SpanLogTests
 {
     [Fact]
+    public void FlushPending_drains_completed_batches_without_closing_the_outer_scope()
+    {
+        var profiler = new EditorProfiler();
+        profiler.Start();
+        using (profiler.Begin("outer").ToScope())
+        {
+            for (var batch = 0; batch < 3; batch++)
+            {
+                for (var index = 0; index < 128; index++)
+                {
+                    using var inner = profiler.Begin("inner").ToScope();
+                    profiler.Increment("work");
+                }
+                profiler.FlushPending();
+            }
+        }
+        profiler.Stop();
+        var snapshot = profiler.GetSnapshot();
+        Assert.Equal(385, snapshot.Spans.Count);
+        Assert.Equal("outer", snapshot.Spans.Last().Name);
+        Assert.Equal(0L, snapshot.SpansDropped);
+        Assert.Equal(0L, snapshot.MetricOperationsDropped);
+    }
+
+    [Fact]
     public void Completed_scopes_are_recorded_with_context_and_frame()
     {
         var profiler = new EditorProfiler();

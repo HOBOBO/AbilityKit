@@ -47,9 +47,6 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                     .Select(field => new TriggerAuthoringPayloadFieldId(field.Path, field.FieldIdLabel, field.SupportsInt, payloadType)).ToArray())
                 : null;
 
-        private static readonly Lazy<MobaEventSubscriptionRegistry> EventTypes =
-            new Lazy<MobaEventSubscriptionRegistry>(MobaEventSubscriptionRegistry.CreateGeneratedOnly);
-
         private readonly Dictionary<Type, MobaPayloadFieldDescriptor[]> _configuredFields = new Dictionary<Type, MobaPayloadFieldDescriptor[]>();
         private readonly Lazy<MobaConfigDatabase> _publishedConfig = new Lazy<MobaConfigDatabase>(() =>
         {
@@ -61,15 +58,23 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             }
         });
 
-        private static Type ResolveConfirmedEventPayload(string eventName, TriggerEventDefinitionData definition)
+        private static bool MatchesPayload(TriggerEventDefinitionData definition, Type type) =>
+            definition != null && type != null && (definition.PayloadType == type.Name || definition.PayloadType == type.FullName);
+
+        private static Type ResolveEventPayload(TriggerDefinitionData trigger, Type typedPayload) =>
+            TriggerAuthoringRuntimeExporter.TryParseScope(trigger.Scope, out var scope)
+                ? MobaTriggerEventCatalog.ResolveSubscriptionPayloadType(trigger.Event, typedPayload, (TriggerPlanScope)scope)
+                : typedPayload;
+
+        TriggerEventDefinitionData ITriggerAuthoringPayloadOptionsProvider.ResolveEventPayload(
+            TriggerDefinitionData trigger, TriggerEventDefinitionData definition)
         {
-            if (definition == null || string.IsNullOrEmpty(eventName) || !EventTypes.Value.TryGetArgsType(eventName, out var type) ||
-                type == null || (definition.PayloadType != type.Name && definition.PayloadType != type.FullName))
-                return null;
-            if (MobaTriggerEventCatalog.PrefixBoundEvents.Contains(eventName) ||
-                EventTypes.Value.EnumerateMappings().Any(mapping => !mapping.IsPrefix && mapping.EventIdOrPrefix == eventName))
-                return type;
-            return null;
+            var typedPayload = MobaTriggerEventCatalog.ResolveConfirmedEventType(trigger.Event);
+            if (!MatchesPayload(definition, typedPayload)) return null;
+            var payload = ResolveEventPayload(trigger, typedPayload);
+            if (payload == typedPayload || !MobaTriggerEventCatalog.TryGetPayloadFields(payload, out var fields)) return null;
+            return TriggerEventDescriptorCatalog.WithPayload(definition, payload.FullName, fields.Where(field => !field.AuthoringDirectOnly)
+                .Select(field => DescribePayloadField(field, field.Path)).ToArray());
         }
 
         private MobaPayloadFieldDescriptor[] GetConfiguredFields(Type type)
@@ -86,18 +91,18 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         }
 
         IReadOnlyList<TriggerPayloadFieldData> ITriggerAuthoringPayloadOptionsProvider.GetConfiguredEventFields(
-            string eventName, TriggerEventDefinitionData definition)
+            TriggerDefinitionData trigger, TriggerEventDefinitionData definition)
         {
-            var type = ResolveConfirmedEventPayload(eventName, definition);
-            return type == null ? null : GetConfiguredFields(type).Where(field => !field.AuthoringDirectOnly)
+            var type = ResolveEventPayload(trigger, MobaTriggerEventCatalog.ResolveConfirmedEventType(trigger.Event));
+            return !MatchesPayload(definition, type) ? null : GetConfiguredFields(type).Where(field => !field.AuthoringDirectOnly)
                 .Select(field => DescribePayloadField(field, field.Path + "（配置参数，依具体实例取值）")).ToArray();
         }
 
         IReadOnlyList<TriggerAuthoringPayloadFieldId> ITriggerAuthoringPayloadOptionsProvider.GetEventFieldIds(
-            string eventName, TriggerEventDefinitionData definition)
+            TriggerDefinitionData trigger, TriggerEventDefinitionData definition)
         {
-            var type = ResolveConfirmedEventPayload(eventName, definition);
-            return type == null ? null : ResolveGeneratedFieldIds(type, subscription: true, configuredFields: GetConfiguredFields(type));
+            var type = ResolveEventPayload(trigger, MobaTriggerEventCatalog.ResolveConfirmedEventType(trigger.Event));
+            return !MatchesPayload(definition, type) ? null : ResolveGeneratedFieldIds(type, subscription: true, configuredFields: GetConfiguredFields(type));
         }
 
         private static TriggerPayloadFieldData DescribePayloadField(MobaPayloadFieldDescriptor field, string label) => new TriggerPayloadFieldData
@@ -400,7 +405,7 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         {
             if (context.AcceptsEvents)
             {
-                foreach (var declaration in EventTypes.Value.EnumerateMappings()
+                foreach (var declaration in MobaTriggerEventCatalog.EnumerateDeclaredMappings()
                              .OrderBy(mapping => mapping.EventIdOrPrefix, StringComparer.Ordinal))
                 {
                     MobaTriggerEventCatalog.TryGetPayloadFields(declaration.ArgsType, out var fields);
@@ -537,35 +542,33 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 "buff.id", "buff." + CombatPredicateContracts.Argument.BuffId, optionsName + ".id", optionsName + "." + CombatPredicateContracts.Argument.BuffId);
             var checkStack = new ConditionArgument(Optional(CombatPredicateContracts.Argument.CheckStack, TriggerValueType.Boolean),
                 optionsName + "." + CombatPredicateContracts.Argument.CheckStack);
-            var targetMode = new ConditionArgument(ParticipantChoice(CombatPredicateContracts.Argument.TargetMode, false),
-                optionsName + "." + CombatPredicateContracts.Argument.TargetMode, targetName + "." + modeName,
-                targetName + "." + CombatPredicateContracts.Argument.TargetMode);
+            var targetMode = new ConstantConditionArgument(ParticipantChoice(CombatPredicateContracts.Argument.TargetMode, false),
+                ("TRG2021", "has_buff 的 target_mode 必须是常量，以便选择运行时谓词。"),
+                aliases: new[] { optionsName + "." + CombatPredicateContracts.Argument.TargetMode, targetName + "." + modeName,
+                    targetName + "." + CombatPredicateContracts.Argument.TargetMode });
             FunctionConditionCompiler.RegisterSelected(context,
                 Condition(CombatPredicateContracts.Type.HasBuff, "拥有增益效果", "Condition/Combat",
                     buffId.Descriptor, checkStack.Descriptor, targetMode.Descriptor,
-                    ObjectParameter(optionsName, false, checkStack.Descriptor, targetMode.Descriptor),
-                    ObjectParameter(targetName, false, ParticipantChoice(modeName, false), targetMode.Descriptor)),
+                    ObjectParameter(optionsName, false, checkStack.DescribeInObject(optionsName), targetMode.DescribeInObject(optionsName)),
+                    ObjectParameter(targetName, false, targetMode.DescribeInObject(targetName, modeName), targetMode.DescribeInObject(targetName))),
                 targetMode, new ConstantChoiceMap(CombatPredicateContracts.Function.HasBuffOwner,
                     ((int)CombatPredicateTargetMode.Target, CombatPredicateContracts.Function.HasBuff)),
-                buffId, checkStack, ("TRG2021", "has_buff 的 target_mode 必须是常量，以便选择运行时谓词。"),
-                selectAfterArguments: true);
+                buffId, checkStack, selectAfterArguments: true);
 
-            var participant = new ConditionArgument(ParticipantChoice(CombatPredicateContracts.Argument.Participant, true));
-            var mainType = new ConditionArgument(Required(CombatPredicateContracts.Argument.MainType, TriggerValueType.Integer));
-            var unitSubType = new ConditionArgument(Optional(CombatPredicateContracts.Argument.UnitSubType, TriggerValueType.Integer));
+            var classificationDiagnostic = ("TRG2027", "参与者为 0=Target/1=Source，实体分类和可选单位子类必须为有效枚举常量。");
+            var participant = new ConstantConditionArgument(ParticipantChoice(CombatPredicateContracts.Argument.Participant, true),
+                classificationDiagnostic, groupDiagnostic: true);
+            var mainType = new ConstantConditionArgument(Required(CombatPredicateContracts.Argument.MainType, TriggerValueType.Integer),
+                classificationDiagnostic, IsDefinedClassification<EntityMainType>, groupDiagnostic: true);
+            var unitSubType = new ConstantConditionArgument(Optional(CombatPredicateContracts.Argument.UnitSubType, TriggerValueType.Integer),
+                classificationDiagnostic, IsDefinedClassification<UnitSubType>, groupDiagnostic: true);
             FunctionConditionCompiler.RegisterSelected(context,
                 Condition(CombatPredicateContracts.Type.PayloadActorType, "事件参与者实体分类", "Condition/Context",
                     participant.Descriptor, mainType.Descriptor, unitSubType.Descriptor),
                 participant, new ConstantChoiceMap(null,
                     ((int)CombatPredicateTargetMode.Target, CombatPredicateContracts.Function.PayloadActorType),
                     ((int)CombatPredicateTargetMode.Source, CombatPredicateContracts.Function.PayloadSourceActorType)),
-                mainType, unitSubType, ("TRG2027", "参与者为 0=Target/1=Source，实体分类和可选单位子类必须为有效枚举常量。"),
-                groupDiagnostic: true,
-                constantConstraints: new (ConditionArgument, Func<double, bool>)[]
-                {
-                    (mainType, IsDefinedClassification<EntityMainType>),
-                    (unitSubType, IsDefinedClassification<UnitSubType>),
-                });
+                mainType, unitSubType, constantConstraints: new[] { mainType, unitSubType });
 
             static bool IsDefinedClassification<TEnum>(double value) where TEnum : struct, Enum =>
                 value > 0d && value <= int.MaxValue && Math.Truncate(value) == value &&
@@ -588,7 +591,19 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 Array.Copy(aliases, 0, _names, 1, aliases.Length);
             }
 
-            internal bool IsPresent(TriggerAuthoringConditionCompilerContext context) => context.HasArgument(_names);
+            /// <summary>
+            /// 嵌套作者化字段必须对应已声明的编译别名，来源、选项和语义均继承正式字段。
+            /// </summary>
+            internal TriggerParameterDescriptor DescribeInObject(string objectName, string memberName = null)
+            {
+                memberName ??= Descriptor.Name;
+                var path = objectName + "." + memberName;
+                if (!_names.Contains(path, StringComparer.Ordinal))
+                    throw new InvalidOperationException($"Condition argument '{Descriptor.Name}' has no alias '{path}'.");
+                return Descriptor.WithName(memberName);
+            }
+
+            internal bool IsPresent(TriggerAuthoringConditionArgumentContext context) => context.HasArgument(_names);
 
             internal TriggerAuthoringRuntimeValueRefDto Compile(TriggerAuthoringConditionCompilerContext context) =>
                 context.CompileArgument(Descriptor.Required, _names);
@@ -603,10 +618,15 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             }
 
             /// <summary>
+            /// 普通引用由框架字段校验负责，常量字段可增加不依赖运行时计划的值约束。
+            /// </summary>
+            internal virtual bool Validate(TriggerAuthoringConditionArgumentContext context) => true;
+
+            /// <summary>
             /// 读取编译期数值；可选字段缺省为零，显式传入非法值时不回退到默认值或低优先级别名。
             /// 由调用方决定如何报告失败，例如多个字段共用一条诊断。
             /// </summary>
-            internal bool TryReadConstantNumber(TriggerAuthoringConditionCompilerContext context, out double value,
+            internal bool TryReadConstantNumber(TriggerAuthoringConditionArgumentContext context, out double value,
                 Func<double, bool> accepts = null)
             {
                 if (context.TryGetConstantNumber(out value, _names))
@@ -619,7 +639,7 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 return false;
             }
 
-            internal void ReportError(TriggerAuthoringConditionCompilerContext context, string code, string message) =>
+            internal void ReportError(TriggerAuthoringConditionArgumentContext context, string code, string message) =>
                 context.ReportError(code, ".arguments." + Descriptor.Name, message);
         }
 
@@ -628,34 +648,44 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         /// </summary>
         private sealed class ConstantConditionArgument : ConditionArgument
         {
-            private readonly (string Code, string Message) _diagnostic;
             private readonly Func<double, bool> _accepts;
 
             internal ConstantConditionArgument(TriggerParameterDescriptor descriptor, (string Code, string Message) diagnostic,
-                Func<double, bool> accepts = null, params string[] aliases) : base(descriptor, aliases)
+                Func<double, bool> accepts = null, bool groupDiagnostic = false, params string[] aliases)
+                : base(descriptor.WithSourceRestriction(TriggerValueSourceMask.Constant, diagnostic, groupDiagnostic), aliases)
             {
-                _diagnostic = diagnostic;
                 _accepts = accepts;
             }
 
             internal static ConstantConditionArgument PositiveId(string name, string semanticId,
                 (string Code, string Message) diagnostic, bool required = true) => new(
-                new TriggerParameterDescriptor(name, TriggerValueType.Integer, semanticId, required,
-                    TriggerValueSourceMask.Constant, diagnostic),
+                Reference(name, semanticId, required),
                 diagnostic, id => id > 0 && id <= int.MaxValue && Math.Truncate(id) == id);
 
-            internal bool TryRead(TriggerAuthoringConditionCompilerContext context, out double value)
+            internal bool TryRead(TriggerAuthoringConditionArgumentContext context, out double value)
             {
                 if (TryReadConstantNumber(context, out value, _accepts)) return true;
-                ReportError(context, _diagnostic.Code, _diagnostic.Message);
+                ReportInvalid(context);
                 return false;
             }
+
+            internal void ReportInvalid(TriggerAuthoringConditionArgumentContext context)
+            {
+                var diagnostic = Descriptor.InvalidSourceDiagnostic.Value;
+                if (Descriptor.InvalidSourceDiagnosticAtArgumentGroup)
+                    context.ReportError(diagnostic.Code, ".arguments", diagnostic.Message);
+                else
+                    ReportError(context, diagnostic.Code, diagnostic.Message);
+            }
+
+            internal override bool Validate(TriggerAuthoringConditionArgumentContext context) =>
+                (!Descriptor.Required && !IsPresent(context)) || TryRead(context, out _);
 
             internal override bool TryCompile(TriggerAuthoringConditionCompilerContext context, out TriggerAuthoringRuntimeValueRefDto value)
             {
                 value = null;
                 if (!Descriptor.Required && !IsPresent(context)) return true;
-                if (!TryRead(context, out _)) return false;
+                if (!Validate(context)) return false;
                 value = Compile(context);
                 return value != null;
             }
@@ -687,15 +717,15 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         /// 按声明选择计划函数并编译固定引用槽位；选择时机用于保持字段和组级诊断顺序。
         /// 字段自行负责校验和引用编译，编译器统一控制槽位顺序、失败处理与函数输出。
         /// </summary>
-        private sealed class FunctionConditionCompiler : ITriggerAuthoringConditionCompiler
+        private sealed class FunctionConditionCompiler : ITriggerAuthoringConditionCompiler, ITriggerAuthoringConditionArgumentValidator
         {
-            private readonly Func<TriggerAuthoringConditionCompilerContext, string> _selectFunction;
+            private readonly Func<TriggerAuthoringConditionArgumentContext, string> _selectFunction;
             private readonly ConditionArgument _left;
             private readonly ConditionArgument _right;
             private readonly bool _selectAfterArguments;
             private readonly bool _stopOnArgumentFailure;
 
-            internal FunctionConditionCompiler(Func<TriggerAuthoringConditionCompilerContext, string> selectFunction,
+            internal FunctionConditionCompiler(Func<TriggerAuthoringConditionArgumentContext, string> selectFunction,
                 ConditionArgument left = null, ConditionArgument right = null, bool selectAfterArguments = false,
                 bool stopOnArgumentFailure = false)
             {
@@ -719,7 +749,7 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                 context.RegisterCondition(Condition(type, displayName, category, fields),
                     new FunctionConditionCompiler(SelectFunction, left, right, stopOnArgumentFailure: true));
 
-                string SelectFunction(TriggerAuthoringConditionCompilerContext compilerContext)
+                string SelectFunction(TriggerAuthoringConditionArgumentContext compilerContext)
                 {
                     if (requireAny.HasValue && (left == null || !left.IsPresent(compilerContext)) && (right == null || !right.IsPresent(compilerContext)))
                     {
@@ -736,47 +766,60 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             /// 选择失败与附加约束失败共享显式的字段级或组级诊断；布局不决定槽位或选择时机。
             /// </summary>
             internal static void RegisterSelected(TriggerAuthoringExtensionContext context, TriggerTypeDescriptor descriptor,
-                ConditionArgument selector, ConstantChoiceMap choices, ConditionArgument left, ConditionArgument right,
-                (string Code, string Message) diagnostic, bool selectAfterArguments = false, bool groupDiagnostic = false,
-                params (ConditionArgument Argument, Func<double, bool> Accepts)[] constantConstraints)
+                ConstantConditionArgument selector, ConstantChoiceMap choices, ConditionArgument left, ConditionArgument right,
+                bool selectAfterArguments = false, params ConstantConditionArgument[] constantConstraints)
             {
                 context.RegisterCondition(descriptor,
                     new FunctionConditionCompiler(SelectFunction, left, right, selectAfterArguments));
 
-                string SelectFunction(TriggerAuthoringConditionCompilerContext compilerContext)
+                string SelectFunction(TriggerAuthoringConditionArgumentContext compilerContext)
                 {
-                    if (selector.TryReadConstantNumber(compilerContext, out var value) && choices.Resolve(value) is string functionKey &&
-                        constantConstraints.All(rule => rule.Argument.TryReadConstantNumber(compilerContext, out _, rule.Accepts)))
-                        return functionKey;
-
-                    if (groupDiagnostic)
-                        compilerContext.ReportError(diagnostic.Code, ".arguments", diagnostic.Message);
-                    else
-                        selector.ReportError(compilerContext, diagnostic.Code, diagnostic.Message);
-                    return null;
+                    if (!selector.TryRead(compilerContext, out var value)) return null;
+                    var functionKey = choices.Resolve(value);
+                    if (functionKey == null)
+                    {
+                        selector.ReportInvalid(compilerContext);
+                        return null;
+                    }
+                    foreach (var constraint in constantConstraints)
+                        if (!constraint.TryRead(compilerContext, out _)) return null;
+                    return functionKey;
                 }
             }
 
-            public void Compile(TriggerAuthoringConditionCompilerContext context)
+            /// <summary>
+            /// 校验和编译使用同一选择时机、槽位顺序及短路规则；只有编译阶段生成参数引用。
+            /// </summary>
+            private string Prepare(TriggerAuthoringConditionArgumentContext context, Func<ConditionArgument, bool> visitLeft,
+                Func<ConditionArgument, bool> visitRight)
             {
                 string functionKey = null;
-                if (!_selectAfterArguments && (functionKey = _selectFunction(context)) == null) return;
+                if (!_selectAfterArguments && (functionKey = _selectFunction(context)) == null) return null;
+                var leftValid = _left == null || visitLeft(_left);
+                if (!leftValid && _stopOnArgumentFailure) return null;
+                var rightValid = _right == null || visitRight(_right);
+                if (!rightValid && _stopOnArgumentFailure) return null;
+                if (_selectAfterArguments && (functionKey = _selectFunction(context)) == null) return null;
+                return leftValid && rightValid ? functionKey : null;
+            }
+
+            public void ValidateArguments(TriggerAuthoringConditionArgumentContext context) =>
+                Prepare(context, argument => argument.Validate(context), argument => argument.Validate(context));
+
+            public void Compile(TriggerAuthoringConditionCompilerContext context)
+            {
                 TriggerAuthoringRuntimeValueRefDto left = null;
                 TriggerAuthoringRuntimeValueRefDto right = null;
-                var leftValid = _left == null || _left.TryCompile(context, out left);
-                if (!leftValid && _stopOnArgumentFailure) return;
-                var rightValid = _right == null || _right.TryCompile(context, out right);
-                if (!rightValid && _stopOnArgumentFailure) return;
-                if (_selectAfterArguments && (functionKey = _selectFunction(context)) == null) return;
-                if (!leftValid || !rightValid) return;
-                context.EmitFunction(functionKey, left, right);
+                var functionKey = Prepare(context, argument => argument.TryCompile(context, out left),
+                    argument => argument.TryCompile(context, out right));
+                if (functionKey != null) context.EmitFunction(functionKey, left, right);
             }
         }
 
         /// <summary>
         /// 将生命百分比条件编译为载荷字段之间的缩放比较，不经运行时谓词函数。
         /// </summary>
-        private sealed class HealthPercentConditionCompiler : ITriggerAuthoringConditionCompiler
+        private sealed class HealthPercentConditionCompiler : ITriggerAuthoringConditionCompiler, ITriggerAuthoringConditionArgumentValidator
         {
             private static readonly ConstantConditionArgument Threshold = new(Required(CombatPredicateContracts.Argument.Threshold, TriggerValueType.Number),
                 ("TRG2022", "导出 Runtime Plan 时，health_percent 的 threshold 必须是数值常量。"));
@@ -795,17 +838,26 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             /// <summary>
             /// 将百分数转为载荷最大生命值的倍率；比较方向沿用该条件自身的枚举契约。
             /// </summary>
-            public void Compile(TriggerAuthoringConditionCompilerContext context)
+            private static bool TryReadComparison(TriggerAuthoringConditionArgumentContext context, out double threshold, out string compareOp)
             {
-                if (!Threshold.TryRead(context, out var threshold) || !CompareType.TryRead(context, out var compareValue)) return;
-                var compareOp = CompareOperators.Resolve(compareValue);
+                compareOp = null;
+                if (!Threshold.TryRead(context, out threshold) || !CompareType.TryRead(context, out var compareValue)) return false;
+                compareOp = CompareOperators.Resolve(compareValue);
                 if (compareOp == null)
                 {
                     CompareType.ReportError(context,
                         "TRG2024",
                         "health_percent 的 compare_type 必须为 0（小于）或 1（大于）。");
-                    return;
+                    return false;
                 }
+                return true;
+            }
+
+            public void ValidateArguments(TriggerAuthoringConditionArgumentContext context) => TryReadComparison(context, out _, out _);
+
+            public void Compile(TriggerAuthoringConditionCompilerContext context)
+            {
+                if (!TryReadComparison(context, out var threshold, out var compareOp)) return;
 
                 context.EmitPayloadScaledComparison(
                     "target_hp",
@@ -817,15 +869,37 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
 
         private static void RegisterActions(TriggerAuthoringExtensionContext context)
         {
+            var defaults = MobaGeneratedPlanActionParameterCatalog.Enumerate()
+                .Where(parameter => parameter.DefaultValue.HasValue)
+                .ToDictionary(parameter => (parameter.ActionName, parameter.Name, parameter.Kind), parameter => parameter.DefaultValue.Value);
             foreach (var entry in MobaGeneratedPlanActionAuthoringCatalog.Enumerate())
-                context.RegisterAction(Action(entry.Name, entry.DisplayName, entry.Category,
-                    entry.Parameters.SelectMany(parameter => parameter.Kind == MobaPlanActionArgKind.TargetRequest
-                        ? WithTargets(entry.Name)
-                        : parameter.Kind == MobaPlanActionArgKind.Magnitude
-                            ? WithMagnitude(entry.Name, parameter.RequiredGroup)
-                            : new[] { GeneratedActionParameter(parameter.Name, parameter.Kind, parameter.Required,
-                                parameter.SemanticId, parameter.ValidateConstant, parameter.RequiredGroup, parameter.OptionEnum, entry.Name, constantOnly: parameter.ConstantOnly) }).ToArray()));
-
+            {
+                var fields = new List<TriggerParameterDescriptor>();
+                foreach (var parameter in entry.Parameters)
+                {
+                    if (parameter.Kind == MobaPlanActionArgKind.TargetRequest)
+                    {
+                        fields.AddRange(WithTargets(entry.Name));
+                        continue;
+                    }
+                    if (parameter.Kind == MobaPlanActionArgKind.Magnitude)
+                    {
+                        fields.AddRange(WithMagnitude(entry.Name, parameter.RequiredGroup));
+                        continue;
+                    }
+                    var field = GeneratedActionParameter(parameter.Name, parameter.Kind, parameter.Required,
+                        parameter.SemanticId, parameter.ValidateConstant, parameter.RequiredGroup, parameter.OptionEnum, entry.Name, constantOnly: parameter.ConstantOnly);
+                    /*
+                     * 只有独立可选标量使用生成解析器的缺省值初始化新字段；引用、备选组和自定义 Reader 不作推断。
+                     */
+                    if (!field.Required && field.Access == TriggerParameterAccess.Read &&
+                        string.IsNullOrEmpty(field.SemanticId) && string.IsNullOrEmpty(field.RequiredGroup) &&
+                        defaults.TryGetValue((entry.Name, parameter.Name, parameter.Kind), out var initial))
+                        field.NumericCreationDefault = initial;
+                    fields.Add(field);
+                }
+                context.RegisterAction(Action(entry.Name, entry.DisplayName, entry.Category, fields.ToArray()));
+            }
         }
         private static TriggerTypeDescriptor Condition(
             string type, string displayName, string category, params TriggerParameterDescriptor[] parameters)
@@ -838,12 +912,14 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
         {
             return new TriggerTypeDescriptor(TriggerNodeKind.Action, type, displayName, category, 0, 0, true, parameters)
             {
-                RuntimeArgumentPresenceValidator = MobaGeneratedPlanActionPresenceCatalog.GetValidator(type)
+                RuntimeArgumentPresenceValidator = MobaGeneratedPlanActionValidationCatalog.GetPresenceValidator(type),
+                RuntimeNumericConstantValidator = MobaGeneratedPlanActionValidationCatalog.GetNumericConstantValidator(type),
+                RuntimeTextLiteralValidator = MobaGeneratedPlanActionValidationCatalog.GetTextLiteralValidator(type)
             };
         }
 
         /// <summary>
-        /// 将生成的纯数据参数投影为统一的编辑器描述；语义由声明显式指定。
+        /// 将生成的纯数据参数投影为统一的编辑器描述；普通及组合字段的间接载荷语义均取自实际引用契约。
         /// </summary>
         private static TriggerParameterDescriptor GeneratedActionParameter(string name, MobaPlanActionArgKind kind,
             bool required, string semanticId, bool validateConstant, string requiredGroup, Type optionEnum, string actionName, string runtimeFieldName = null, bool constantOnly = false)
@@ -853,15 +929,22 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
                     ? TriggerValueType.Integer : TriggerValueType.Number, required);
             var type = ScalarActionParameterType(kind, actionName, name);
             var sources = constantOnly ? TriggerValueSourceMask.Constant : TriggerValueSourceMask.All;
+            var hasPayloadReference = MobaPlanActionPayloadReferences.TryGetReference(
+                TriggeringConstants.GetActionId(actionName), runtimeFieldName ?? name, out var reference);
+            if (hasPayloadReference)
+            {
+                semanticId = TriggerAuthoringSemanticIds.PayloadFieldId;
+                validateConstant = false;
+            }
+            else if (semanticId == TriggerAuthoringSemanticIds.PayloadFieldId)
+                throw new InvalidOperationException($"Action '{actionName}' has no payload reference contract for '{runtimeFieldName ?? name}'.");
             var descriptor = semanticId == null
                 ? new TriggerParameterDescriptor(name, type, required, sources, TriggerParameterAccess.Read,
                     requiredGroup, optionEnum == null ? Array.Empty<TriggerParameterOption>() : GeneratedOptions(optionEnum))
                 : new TriggerParameterDescriptor(name, type, semanticId, required, allowedSources: sources, requiredGroup: requiredGroup, semanticPolicy:
                     validateConstant ? TriggerParameterSemanticPolicy.ValidateConstant : TriggerParameterSemanticPolicy.None);
-            if (semanticId == TriggerAuthoringSemanticIds.PayloadFieldId)
+            if (hasPayloadReference)
             {
-                var reference = MobaPlanActionPayloadReferences.ForAction(TriggeringConstants.GetActionId(actionName))
-                    .Single(candidate => MobaPlanActionSchemaBase<object>.IsAlias(runtimeFieldName ?? name, candidate.Aliases));
                 descriptor.PayloadFieldReadType = reference.ReadKind == MobaPayloadFieldReadKind.Double ? TriggerValueType.Number : TriggerValueType.Integer;
                 descriptor.PayloadFieldReadOn = reference.ReadOn;
             }
@@ -944,16 +1027,6 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             return new TriggerParameterOption(value, displayName);
         }
 
-        private static TriggerParameterDescriptor DamageType(string name)
-        {
-            return Choice(name, false, GeneratedOptions(typeof(AbilityKit.Demo.Moba.DamageType)));
-        }
-
-        private static TriggerParameterDescriptor DamageReason(string name)
-        {
-            return Choice(name, false, GeneratedOptions(typeof(AbilityKit.Demo.Moba.DamageReasonKind)));
-        }
-
         /// <summary>
         /// 复用运行时参与者枚举的生成选项；各条件自行决定允许的编译值与函数选择。
         /// </summary>
@@ -977,11 +1050,9 @@ namespace AbilityKit.Demo.Moba.Editor.TriggerAuthoring
             TriggerParameterDescriptor Project(MobaPlanActionCompositeField field, bool nested)
             {
                 var name = nested ? MobaActionTargetSchemaReader.MemberName(field) : field.Name;
-                if (field == MobaActionTargetSchemaReader.PayloadField && MobaPlanActionPayloadReferences.HasReference(
-                    TriggeringConstants.GetActionId(actionName), field.Name))
-                    return GeneratedActionParameter(name, field.Kind, false, TriggerAuthoringSemanticIds.PayloadFieldId,
-                        false, null, null, actionName, field.Name);
-                return GeneratedActionParameter(name, field.Kind, false, field.SemanticId, true, null, field.OptionEnum, actionName);
+                var runtimeName = TriggerAuthoringArgumentPathResolver.ComposeRuntimeArgumentName(
+                    nested ? MobaActionTargetSchemaReader.GroupName : null, name);
+                return GeneratedActionParameter(name, field.Kind, false, field.SemanticId, true, null, field.OptionEnum, actionName, runtimeName);
             }
 
             var fields = MobaActionTargetSchemaReader.AuthoringFields;

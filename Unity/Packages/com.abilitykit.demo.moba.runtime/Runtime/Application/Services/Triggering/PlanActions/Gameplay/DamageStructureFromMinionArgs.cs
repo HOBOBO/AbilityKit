@@ -5,7 +5,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// </summary>
     [GenerateMobaPlanActionSchema("damage_structure_from_minion",
         AuthoringDisplayName = "Damage structure from minion", AuthoringCategory = "Action/Gameplay",
-        FactoryMethod = "CreateArgs", AdditionalValidation = true)]
+        RequireEmptyArguments = true)]
     public readonly struct DamageStructureFromMinionArgs
     {
     }

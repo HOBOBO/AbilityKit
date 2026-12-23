@@ -1012,20 +1012,9 @@ namespace AbilityKit.Demo.Moba.Services
                     if (TryGetCurrentEffectScratch(out var scratch))
                         actionBlackboards = new Triggering.MobaEffectSessionBlackboardResolver(
                             scratch, CurrentEffectContextId, actionBlackboards);
-                    var actionCtx = new ExecCtx<IWorldResolver>(
+                    var actionCtx = ctx.WithExecutionScope(
                         new MobaTriggerPlanExecutionContextFactory.CurrentEffectWorldResolver(_services ?? ctx.Context, this),
-                        ctx.EventBus,
-                        ctx.Functions,
-                        ctx.Actions,
                         actionBlackboards,
-                        ctx.Payloads,
-                        ctx.StronglyTypedPayloads,
-                        ctx.IdNames,
-                        ctx.NumericDomains,
-                        ctx.NumericFunctions,
-                        ctx.Policy,
-                        ctx.Control,
-                        ctx.FlatActionScheduler,
                         collections ?? ctx.Collections);
                     trigger.Execute(in args, in actionCtx);
                     CollectTriggerAnalysisExecution(triggerId, in conditionContext, true, detailCode: 3);

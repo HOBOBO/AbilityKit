@@ -75,13 +75,11 @@ namespace AbilityKit.Ability.Editor.Utilities
 
         public TriggerEventDefinitionData ResolveEventDefinition()
         {
-            if (Trigger == null || Trigger.EntryMode != TriggerEntryMode.Event || Events == null) return null;
-            Events.TryResolve(Trigger.Event, out var definition);
-            return definition;
+            return Events != null && Events.TryResolveForRule(Trigger, out var definition) ? definition : null;
         }
 
         internal IReadOnlyList<TriggerPayloadFieldData> ResolveReadablePayloadFields() =>
-            Events?.GetReadablePayloadFields(Trigger?.Event, ResolveEventDefinition()) ?? System.Array.Empty<TriggerPayloadFieldData>();
+            Events?.GetReadablePayloadFields(Trigger, ResolveEventDefinition()) ?? System.Array.Empty<TriggerPayloadFieldData>();
 
         internal TriggerAuthoringPayloadFieldId[] ResolveFieldIds(TriggerParameterDescriptor parameter = null)
         {
@@ -90,7 +88,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 return TriggerAuthoringPayloadFieldId.Intersect(DirectFieldIdContracts, parameter);
 
             var contracts = new List<IReadOnlyList<TriggerAuthoringPayloadFieldId>>();
-            if (Events != null) contracts.AddRange(Events.GetFieldIdContracts(Trigger.Event, ResolveEventDefinition()));
+            if (Events != null) contracts.AddRange(Events.GetFieldIdContracts(Trigger, ResolveEventDefinition()));
             if (contracts.Count == 0) return System.Array.Empty<TriggerAuthoringPayloadFieldId>();
             if (DirectFieldIdContracts != null) contracts.AddRange(DirectFieldIdContracts);
             return TriggerAuthoringPayloadFieldId.Intersect(contracts, parameter);
@@ -745,6 +743,23 @@ namespace AbilityKit.Ability.Editor.Utilities
                 : parameter.Type);
             if (parameter.Type == TriggerValueType.Object)
                 AddDefaultObjectFields(value.Fields, parameter.Fields);
+            else if (parameter.NumericCreationDefault is double initial &&
+                     parameter.Access == TriggerParameterAccess.Read &&
+                     (parameter.AllowedSources & TriggerValueSourceMask.Constant) != 0)
+            {
+                switch (parameter.Type)
+                {
+                    case TriggerValueType.Integer:
+                        value.IntegerValue = checked((long)initial);
+                        break;
+                    case TriggerValueType.Number:
+                        value.NumberValue = initial;
+                        break;
+                    case TriggerValueType.Boolean:
+                        value.BooleanValue = initial != 0d;
+                        break;
+                }
+            }
             return value;
         }
 

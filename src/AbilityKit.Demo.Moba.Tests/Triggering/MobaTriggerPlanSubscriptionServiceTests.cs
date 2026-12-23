@@ -105,8 +105,10 @@ public sealed class MobaTriggerPlanSubscriptionServiceTests
         Assert.Equal(typeof(int), argsTypes[invalidTriggerId]);
     }
 
-    [Fact]
-    public void Owner_bound_value_type_event_runs_only_for_matching_owner_and_tracks_effect_contexts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Owner_bound_value_type_event_runs_only_for_matching_owner_and_tracks_effect_contexts(bool useTree)
     {
         const int triggerId = 9301;
         const int actionId = 9302;
@@ -130,7 +132,7 @@ public sealed class MobaTriggerPlanSubscriptionServiceTests
         var predicate = new PredicateExprPlan(new[]
         {
             BoolExprNode.Function(
-                MobaPlanPredicateFunctions.OwnerMatchesPayloadSourceFunctionId,
+                new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerMatchesPayloadSource)),
                 arity: 2,
                 NumericValueRef.Const(0),
                 NumericValueRef.Const(0)),
@@ -147,7 +149,7 @@ public sealed class MobaTriggerPlanSubscriptionServiceTests
             eventName,
             eventId,
             TriggerPlanScope.OwnerBound,
-            in plan));
+            in plan, useTree ? new ActionCallTriggerPlanExecutable(new ActionCallPlan(new ActionId(actionId))) : null));
 
         var gates = new MobaOwnerBoundTriggerGateService();
         var ownerGate = new TestOwnerExecutionGate(triggerId);
@@ -184,10 +186,17 @@ public sealed class MobaTriggerPlanSubscriptionServiceTests
             .SetValue(effects, executionContexts);
 
         var observations = new List<(UnitDieEventPayload Payload, long EffectContextId, long ActionContextId)>();
-        actions.Register<NamedAction0<UnitDieEventPayload, object, IWorldResolver>>(
-            new ActionId(actionId),
-            (payload, _, _) => observations.Add((payload, effects.CurrentEffectContextId, effects.CurrentActionChain.Single())),
-            isDeterministic: true);
+        void Record(UnitDieEventPayload payload) => observations.Add((payload, effects.CurrentEffectContextId, effects.CurrentActionChain.Single()));
+        if (useTree)
+        {
+            actions.Register<NamedAction0<object, object, IWorldResolver>>(
+                new ActionId(actionId), (payload, _, _) => Record(Assert.IsType<UnitDieEventPayload>(payload)), isDeterministic: true);
+        }
+        else
+        {
+            actions.Register<NamedAction0<UnitDieEventPayload, object, IWorldResolver>>(
+                new ActionId(actionId), (payload, _, _) => Record(payload), isDeterministic: true);
+        }
 
         var eventRegistry = new MobaEventSubscriptionRegistry();
         using var harness = new TriggeringTestHarness<IWorldResolver>(
@@ -197,7 +206,6 @@ public sealed class MobaTriggerPlanSubscriptionServiceTests
         var subscriptions = new MobaTriggerPlanSubscriptionService();
         SetPrivate(subscriptions, "_db", plans);
         SetPrivate(subscriptions, "_runner", harness.Runner);
-        SetPrivate(subscriptions, "_planEventBus", harness.EventBus);
         SetPrivate(subscriptions, "_eventRegistry", eventRegistry);
         SetPrivate(subscriptions, "_ownerBoundGates", gates);
         SetPrivate(subscriptions, "_effects", effects);
@@ -230,7 +238,16 @@ public sealed class MobaTriggerPlanSubscriptionServiceTests
             Assert.Equal((int)MobaExecutionEndReason.Completed, actionContext.EndReason);
         }
 
+        subscriptions.Stop(firstOwnerKey);
+        Assert.False(subscriptions.ContainsOwnerKey(firstOwnerKey));
+        Assert.False(subscriptions.TryGetLastEvaluation(firstOwnerKey, triggerId, out _));
+        Assert.False(ownerBlackboards.TryGet(firstOwnerKey, out _));
+        Assert.True(subscriptions.ContainsOwnerKey(secondOwnerKey));
+        harness.Publish(new EventKey<UnitDieEventPayload>(eventId), in firstKill);
+        Assert.Equal(2, observations.Count);
         subscriptions.Dispose();
+        Assert.False(harness.EventBus.HasSubscribers(new EventKey<UnitDieEventPayload>(eventId)));
+        Assert.False(ownerBlackboards.TryGet(secondOwnerKey, out _));
         gates.Dispose();
     }
 

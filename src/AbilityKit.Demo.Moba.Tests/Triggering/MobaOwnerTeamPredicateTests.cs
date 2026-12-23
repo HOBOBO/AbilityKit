@@ -5,6 +5,7 @@ using AbilityKit.Demo.Moba.Services.EntityManager;
 using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Demo.Moba.Predicates;
 using AbilityKit.Demo.Moba.Events.Unit;
+using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Registry;
 using AbilityKit.Triggering.Runtime;
 using AbilityKit.Triggering.Runtime.Plan;
@@ -35,11 +36,11 @@ public sealed class MobaOwnerTeamPredicateTests
         MobaPlanPredicateFunctions.Register(functions);
 
         Assert.True(functions.TryGet<Predicate2<object, IWorldResolver>>(
-            MobaPlanPredicateFunctions.OwnerSameTeamAsPayloadSourceFunctionId, out var sameTeam, out _));
+            new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerSameTeamAsPayloadSource)), out var sameTeam, out _));
         Assert.True(functions.TryGet<Predicate2<object, IWorldResolver>>(
-            MobaPlanPredicateFunctions.OwnerEnemyToPayloadTargetFunctionId, out var enemyTarget, out _));
+            new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerEnemyToPayloadTarget)), out var enemyTarget, out _));
         Assert.True(functions.TryGet<Predicate2<object, IWorldResolver>>(
-            MobaPlanPredicateFunctions.OwnerMatchesPayloadSourceFunctionId, out var ownerSource, out _));
+            new FunctionId(StableStringId.Get(CombatPredicateContracts.Function.OwnerMatchesPayloadSource)), out var ownerSource, out _));
 
         var exec = new ExecCtx<IWorldResolver>(resolver, null, functions, null, null, null, null, null, null,
             default, default);

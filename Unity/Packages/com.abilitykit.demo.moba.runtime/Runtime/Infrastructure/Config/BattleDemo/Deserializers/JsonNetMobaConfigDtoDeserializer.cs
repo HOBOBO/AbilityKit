@@ -57,13 +57,23 @@ namespace AbilityKit.Demo.Moba.Config.BattleDemo
             if (dtoType == typeof(SkillFlowDTO) || dtoType == typeof(BuffDTO) ||
                 dtoType == typeof(ContinuousTagTemplateDTO))
             {
+#if NET10_0_OR_GREATER
+                using var group = AbilityKit.Diagnostics.ThreadStage.Begin("config.dtoGroup");
+#endif
                 return LubanConfigGroupDeserializer.Instance.DeserializeFromText(text, dtoType);
             }
 
-            var token = JToken.Parse(text);
+            JToken token;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.dtoParse"))
+#endif
+                token = JToken.Parse(text);
             if (token is not JArray array) return Array.CreateInstance(dtoType, 0);
 
             var list = new List<object>();
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.dtoConvert"))
+#endif
             foreach (var item in array)
             {
                 var obj = item.ToObject(dtoType);

@@ -1,5 +1,7 @@
 # MOBA 机制准入与实现约束
 
+2026-12-22 用户回复“确认上述方案可以进行下一批的实现”，批准 [表现投影 §18.2](design/09-ImplementationExamples/MOBA/53-MobaRuntimePresentationBoundaries.md#182-即时补发方案用户已确认实施见第-19-节)：仅无显式预测的 StateSync，由恢复会话持有最近成功提交的持久 HUD 截面，向当前消费者定向初始化并衰减展示计时；恢复门禁、身份、路由和重入失效仍拒绝。FrameSync 保留世界采集和原时钟，不扩大预测或玩法恢复资格。实施与本地验收边界见同文第 19 节。
+
 2026-12-03 用户回复“确认按上述方案进行实现”，批准 [状态同步技能联网 N1](../plans/MobaStateSyncProjectileDecision.2026-11-25.md#n1技能恢复数据接入本地真实网络2026-12-03-已确认)：可选、同次提交的技能恢复 section，首批仅既有受限零/单枚无命中直线弹体；复用候选会话、领域所有者及恢复计划。本批已完成真实本地 TCP 延迟矩阵/热调、Unity 与共享 FrameSync 回归，范围和证据在决策中分列。不自动扩大活动 Motion/Buff/Trigger、首次命中或任意英雄恢复资格。
 
 2026-12-02 用户回复“确认按该方案实施”，批准 [联网 HUD D5](../plans/MobaScenarioGmCommandsDecision.2026-12-02.md#8-联网战斗-hud-增量方案已确认实施中)：正式 GM 3034 仅重置 Active/Ultimate/ParallelActive 自身冷却，复用原经济状态和回滚；客户端工具与默认关闭的服务器授权分离，联网切英雄首批仅 StateSync，FrameSync 不授 Lifecycle。后续用户回复“确认按通用基线的方案，然后逐步跑通状态同步流程”，批准 [D6 通用玩家/技能基线 §9.2–9.4](../plans/MobaScenarioGmCommandsDecision.2026-12-02.md#9-d6statesync-玩家绑定与技能状态的可恢复基线已确认实施中)。实现使用普通完整玩家绑定和 SkillState，沿原准入、世界/HFSM 导入、Tick 提交及 HUD 消费；不增加 GM 专用同步链、不扩大 FrameSync 生命周期恢复资格。D5 历史缺口与 D6 当前逐项验收在决策文档分列，不能由服务端命令成功推断 Unity HUD 或全技能预测已通过。

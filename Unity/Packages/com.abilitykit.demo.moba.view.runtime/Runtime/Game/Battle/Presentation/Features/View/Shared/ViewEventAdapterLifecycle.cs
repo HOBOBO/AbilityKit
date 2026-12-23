@@ -1,28 +1,19 @@
-using AbilityKit.Core.Snapshots.Routing;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
 using AbilityKit.Game.Flow.Battle.ViewEvents.Snapshot;
 using AbilityKit.Game.Flow.Battle.ViewEvents.Triggering;
 
 namespace AbilityKit.Game.Flow
 {
+    /// <summary>
+    /// 按视图当前来源刷新 Trigger 与快照订阅，两个入口各自保留原接线策略。
+    /// </summary>
     internal sealed class ViewEventAdapterLifecycle
     {
-        private readonly ViewEventAdapterFactory _adapters;
-        private readonly ViewEventSourceModePolicy _modePolicy;
+        private readonly ViewEventSourceModePolicy _modePolicy = new ViewEventSourceModePolicy();
         private IBattleTriggerViewEventSource _triggerSource;
         private IBattleViewEventSink _triggerSink;
-        private FrameSnapshotDispatcher _snapshotDispatcher;
+        private BattleSnapshotBinding _snapshotBinding;
         private IBattleViewEventSink _snapshotSink;
-        private BattleContext _snapshotContext;
-        private long _snapshotBindingGeneration;
-
-        public ViewEventAdapterLifecycle(
-            ViewEventAdapterFactory adapters = null,
-            ViewEventSourceModePolicy modePolicy = null)
-        {
-            _adapters = adapters ?? new ViewEventAdapterFactory();
-            _modePolicy = modePolicy ?? new ViewEventSourceModePolicy();
-        }
 
         public void Attach(IViewFeatureRuntime runtime)
         {
@@ -37,27 +28,40 @@ namespace AbilityKit.Game.Flow
         {
             if (runtime == null) return;
 
-            runtime.SnapshotAdapter?.Dispose();
+            var snapshotAdapter = runtime.SnapshotAdapter;
+            var triggerAdapter = runtime.TriggerAdapter;
             runtime.SnapshotAdapter = null;
-
-            runtime.TriggerAdapter?.Dispose();
             runtime.TriggerAdapter = null;
             _triggerSource = null;
             _triggerSink = null;
-            _snapshotDispatcher = null;
-            _snapshotSink = null;
-            _snapshotContext = null;
-            _snapshotBindingGeneration = 0;
+            ClearSnapshotBinding();
+            try { snapshotAdapter?.Dispose(); }
+            finally { triggerAdapter?.Dispose(); }
         }
 
+        private void ClearSnapshotBinding()
+        {
+            _snapshotBinding = default;
+            _snapshotSink = null;
+        }
+
+        /// <summary>
+        /// 刷新来源或消费者已改变的订阅；成功装配的相同绑定继续复用。
+        /// </summary>
         public void Refresh(IViewFeatureRuntime runtime)
         {
             if (runtime == null) return;
             var mode = _modePolicy.Resolve(runtime.Context?.Plan.Sync.ViewEventSourceMode);
+            var sink = runtime.EventSink;
+            RefreshTrigger(runtime, mode, sink);
+            RefreshSnapshot(runtime, mode, sink);
+        }
+
+        private void RefreshTrigger(IViewFeatureRuntime runtime, BattleViewEventSourceMode mode, IBattleViewEventSink sink)
+        {
             var source = _modePolicy.ShouldUseTriggerAdapter(mode)
                 ? runtime.Context?.TriggerViewEventSource
                 : null;
-            var sink = runtime.EventSink;
             if (!ReferenceEquals(_triggerSource, source) ||
                 !ReferenceEquals(_triggerSink, sink) ||
                 (source != null && sink != null && runtime.TriggerAdapter == null))
@@ -70,56 +74,35 @@ namespace AbilityKit.Game.Flow
                 {
                     var subscription = source.Subscribe(sink);
                     if (subscription != null)
-                        runtime.TriggerAdapter = _adapters.CreateTrigger(subscription);
+                        runtime.TriggerAdapter = new BattleTriggerEventViewAdapter(subscription);
                 }
             }
+        }
 
+        private void RefreshSnapshot(IViewFeatureRuntime runtime, BattleViewEventSourceMode mode, IBattleViewEventSink sink)
+        {
+            var context = runtime.Context;
             var snapshots = _modePolicy.ShouldUseSnapshotAdapter(mode) &&
-                runtime.Context != null &&
-                runtime.Context.TryGetFrameSnapshots(out var current)
+                context != null && context.TryGetFrameSnapshots(out var current)
                 ? current
                 : null;
-            if (ReferenceEquals(_snapshotDispatcher, snapshots) &&
-                ReferenceEquals(_snapshotSink, sink) &&
-                ReferenceEquals(_snapshotContext, runtime.Context) &&
-                _snapshotBindingGeneration == GetSnapshotBindingGeneration(runtime.Context)) return;
-            runtime.SnapshotAdapter?.Dispose();
+            var previous = runtime.SnapshotAdapter;
+            if (previous != null && ReferenceEquals(_snapshotBinding.Snapshots, snapshots) &&
+                ReferenceEquals(_snapshotSink, sink) && _snapshotBinding.IsFor(context)) return;
+
             runtime.SnapshotAdapter = null;
-            _snapshotDispatcher = snapshots;
+            ClearSnapshotBinding();
+            previous?.Dispose();
+            if (snapshots == null || sink == null) return;
+
+            var binding = new BattleSnapshotBinding(context, snapshots);
+            runtime.SnapshotAdapter = new BattleSnapshotViewAdapter(snapshots, sink,
+                () => ReferenceEquals(runtime.EventSink, sink) && binding.IsFor(runtime.Context));
+            /*
+             * 适配器构造成功后才提交身份；失败时下一次 Refresh 仍可重试。
+             */
+            _snapshotBinding = binding;
             _snapshotSink = sink;
-            _snapshotContext = runtime.Context;
-            _snapshotBindingGeneration = GetSnapshotBindingGeneration(runtime.Context);
-            if (snapshots != null && sink != null)
-            {
-                var context = _snapshotContext;
-                var generation = _snapshotBindingGeneration;
-                runtime.SnapshotAdapter = _adapters.CreateSnapshot(
-                    snapshots,
-                    sink,
-                    () => context != null &&
-                          context.IsCurrentSnapshotRouting(generation, snapshots) &&
-                          ReferenceEquals(runtime.Context, context));
-            }
-        }
-
-        private static long GetSnapshotBindingGeneration(BattleContext context) =>
-            context == null ? 0 : context.SnapshotRoutingGeneration;
-    }
-
-    internal sealed class ViewEventAdapterFactory
-    {
-        public BattleTriggerEventViewAdapter CreateTrigger(System.IDisposable subscription)
-        {
-            return new BattleTriggerEventViewAdapter(subscription);
-        }
-
-        public BattleSnapshotViewAdapter CreateSnapshot(
-            FrameSnapshotDispatcher snapshots,
-            IBattleViewEventSink sink,
-            System.Func<bool> isCurrent = null)
-        {
-            return new BattleSnapshotViewAdapter(snapshots, sink, isCurrent);
         }
     }
-
 }

@@ -44,7 +44,7 @@ Host/Session → WorldTypeRegistry → MobaWorldBlueprintsRegistration
 - `Application/Services/{Skill,Buffs,Triggering,Passive,Effect,Combat,Continuous}` 内部
 - `Application/Systems/{Skill,Buffs,Triggering,Passive,Effects}` 内部
 - `Domain/Ability/Impl/Moba/EffectSourceCompat`（已空）
-- `Configs/ability/` 触发器规则
+- `Configs/luban/ability/` 正式触发器聚合及可选目录规则
 
 这些归 ability-kit skill。本 skill 聚焦**装配/编排/视图/工具链/测试/配置加载链**。
 

@@ -10,7 +10,7 @@ namespace AbilityKit.Game.Test.UnitTest
     public sealed class BattleFlowCleanupTests
     {
         [Test]
-        public void ClearFeaturesAsync_ContinuesAfterFailureAndCanRetry()
+        public void ClearFeaturesAsync_StopsBeforeDependenciesAndCanRetry()
         {
             var scheduler = CreateScheduler();
             var trailing = new DetachFeature();
@@ -23,13 +23,18 @@ namespace AbilityKit.Game.Test.UnitTest
             var error = Assert.Throws<AggregateException>(() =>
                 scheduler.ClearFeaturesAsync().GetAwaiter().GetResult());
             Assert.AreEqual(1, error.InnerExceptions.Count);
-            Assert.AreEqual(1, trailing.DetachCount);
+            /*
+             * 逆序卸载在失败处停下，保留尚未释放的依赖，随后从失败 Feature 重试。
+             */
+            Assert.AreEqual(0, trailing.DetachCount);
             Assert.AreEqual(1, leading.DetachCount);
             Assert.AreEqual(1, failing.DetachCount);
-            Assert.AreEqual(1, scheduler.Features.Features.Count);
+            Assert.AreEqual(2, scheduler.Features.Features.Count);
 
             scheduler.ClearFeaturesAsync().GetAwaiter().GetResult();
             Assert.AreEqual(2, failing.DetachCount);
+            Assert.AreEqual(1, trailing.DetachCount);
+            Assert.AreEqual(1, leading.DetachCount);
             Assert.AreEqual(0, scheduler.Features.Features.Count);
         }
 

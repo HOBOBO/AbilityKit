@@ -620,7 +620,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 var outside = false;
                 var maxTime = InlinePointLimit(duration.intValue, recovery);
                 var sources = events.arraySize > 0 ? StageTriggerSources() : null;
-                var catalogUnavailable = _content.Issues.Any(issue => issue.NavigateTo?.FilePath == PublishedPath(Triggers));
+                var catalogUnavailable = !_content.TriggerPlansAvailable;
                 for (var index = 0; index < events.arraySize; index++)
                 {
                     var point = events.GetArrayElementAtIndex(index);

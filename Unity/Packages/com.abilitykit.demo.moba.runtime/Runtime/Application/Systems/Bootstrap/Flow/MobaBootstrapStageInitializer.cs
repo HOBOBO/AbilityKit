@@ -1,38 +1,45 @@
 using System;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+#endif
 
 namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
 {
     /// <summary>
-    /// Stage 静态初始化器
-    /// 在模块加载时自动发现和注册所有 Stage
+    /// 首次使用时注册启动阶段，生成清单未接入时才允许开发构建回退。
     /// </summary>
     public static class MobaBootstrapStageInitializer
     {
         private static bool _initialized;
-        private static bool _initializing;
-        private static readonly object InitializationLock = new object();
+        internal static bool IsInitializing { get; private set; }
 
         /// <summary>
-        /// 初始化所有 Stage
+        /// 重复调用保留原实例。初始化失败时只撤销本批注册，允许后续重试。
         /// </summary>
         public static void Initialize()
         {
-            lock (InitializationLock)
+            lock (MobaBootstrapStageRegistry.Sync)
             {
                 if (_initialized) return;
-                if (_initializing)
+                if (IsInitializing)
                 {
                     throw new InvalidOperationException("Recursive MOBA bootstrap stage initialization is not supported.");
                 }
 
-                _initializing = true;
+                IsInitializing = true;
                 var registeredBefore = MobaBootstrapStageRegistry.Count;
                 try
                 {
-                    InitializeCore();
+                    var generated = MobaGeneratedBootstrapStageManifest.RegisterAll();
+                    var added = MobaBootstrapStageRegistry.Count - registeredBefore;
+                    if (generated != added)
+                    {
+                        throw new InvalidOperationException(
+                            $"MOBA bootstrap stage manifest count mismatch: generated={generated}, registered={added}.");
+                    }
+                    if (generated == 0) RegisterFallback();
                     _initialized = true;
                 }
                 catch
@@ -42,86 +49,50 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow
                 }
                 finally
                 {
-                    _initializing = false;
+                    IsInitializing = false;
                 }
             }
         }
 
-        private static void InitializeCore()
+        private static void RegisterFallback()
         {
-            if (MobaGeneratedBootstrapStageManifest.RegisterAll() > 0)
-            {
-                return;
-            }
-
-            var reflectionFallbackDisabled =
-                AppContext.TryGetSwitch(
-                    "AbilityKit.Moba.DisableBootstrapStageReflectionFallback",
-                    out var configuredFallbackDisabled) && configuredFallbackDisabled;
+            const string disabledMessage = "The generated MOBA bootstrap stage manifest is empty and reflection fallback is disabled.";
 #if !UNITY_EDITOR && !DEVELOPMENT_BUILD
-            reflectionFallbackDisabled = true;
+            throw new InvalidOperationException(disabledMessage);
+#else
+            if (AppContext.TryGetSwitch("AbilityKit.Moba.DisableBootstrapStageReflectionFallback", out var disabled) && disabled)
+                throw new InvalidOperationException(disabledMessage);
+
+            foreach (var stage in CreateReflectedStages(typeof(MobaBootstrapStageInitializer).Assembly.GetTypes()))
+                MobaBootstrapStageRegistry.Register(stage);
 #endif
-            if (reflectionFallbackDisabled)
-            {
-                throw new InvalidOperationException(
-                    "The generated MOBA bootstrap stage manifest is empty and reflection fallback is disabled.");
-            }
+        }
 
-            var assembly = typeof(MobaBootstrapStageInitializer).Assembly;
-            var stageTypes = assembly.GetTypes()
-                .Where(t =>
-                    !t.IsAbstract
-                    && t.IsSubclassOf(typeof(MobaBootstrapStageBase))
-                    && t.GetCustomAttribute<MobaBootstrapStageAttribute>() != null)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal static MobaBootstrapStageBase[] CreateReflectedStages(IEnumerable<Type> types)
+        {
+            var declared = types.Where(type => type.IsDefined(typeof(MobaBootstrapStageAttribute), false))
+                .OrderBy(type => type.FullName.Replace('+', '.'), StringComparer.Ordinal)
                 .ToArray();
-
-            if (stageTypes.Length == 0)
+            if (declared.Length == 0)
                 throw new InvalidOperationException("No MOBA bootstrap stages were discovered.");
 
-            foreach (var type in stageTypes)
-            {
-                try
-                {
-                    var ctor = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                        .FirstOrDefault(c => c.GetParameters().Length == 0);
-
-                    MobaBootstrapStageBase stage;
-                    if (ctor != null)
-                    {
-                        stage = (MobaBootstrapStageBase)ctor.Invoke(null);
-                    }
-                    else
-                    {
-                        stage = (MobaBootstrapStageBase)Activator.CreateInstance(type);
-                    }
-
-                    MobaBootstrapStageRegistry.Register(stage);
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException(
-                        $"Failed to register reflected MOBA bootstrap stage: {type.FullName}", ex);
-                }
-            }
+            return declared.Select(type => MobaManifestActivation.Create<MobaBootstrapStageBase>(type, "bootstrap stage")).ToArray();
         }
+#endif
     }
 
     /// <summary>
-    /// 静态初始化钩子
-    /// 在模块被引用时自动初始化
+    /// 为世界模块和控制台提供同一个可重试的启动阶段入口。
     /// </summary>
     public static class MobaBootstrapFlowModule
     {
-        static MobaBootstrapFlowModule()
-        {
-            MobaBootstrapStageInitializer.Initialize();
-        }
-
         /// <summary>
-        /// 确保 Stage 已注册
+        /// 确保启动阶段已注册，不在此处冻结依赖计划。
         /// </summary>
         public static void EnsureInitialized()
         {
+            MobaBootstrapStageInitializer.Initialize();
         }
     }
 }

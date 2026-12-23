@@ -4,7 +4,6 @@ using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Attributes;
 using AbilityKit.Demo.Moba.Components;
@@ -27,6 +26,8 @@ namespace AbilityKit.Demo.Moba.Gameplay
     {
         private const long MeleeAttackCooldownMs = 1200;
         private const long RangedAttackCooldownMs = 1500;
+        private static readonly MobaBoundTriggerEvent<MobaMinionAttackEvent> AttackEvent = new(MobaMinionEvents.Attack);
+        private static readonly MobaBoundTriggerEvent<MobaMinionKilledEvent> KilledEvent = new(MobaMinionEvents.Killed);
         private const int RangedBasicAttackLauncherId = 31020001;
         private const int RangedBasicAttackProjectileId = 30020001;
 
@@ -66,12 +67,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
             _projectiles = projectiles ?? throw new ArgumentNullException(nameof(projectiles));
             _eventBus = eventBus;
 
-            if (_eventBus != null)
-            {
-                var eid = TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted);
-                _deathSubscription = _eventBus.Subscribe(
-                    new EventKey<MobaHealthChangeResult>(eid), OnHealthCommitted);
-            }
+            EnsureDeathSubscription();
         }
 
         public IReadOnlyList<MobaMinionAttackEvent> Attacks => _attacks;
@@ -205,7 +201,8 @@ namespace AbilityKit.Demo.Moba.Gameplay
                         attacker.ActorId, targetId, attacker.WaveId, attacker.Archetype,
                         damage, frame);
                     _attacks.Add(rangedAttack);
-                    Publish(MobaMinionEvents.Attack, in rangedAttack);
+                    if (_eventBus != null)
+                        AttackEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in rangedAttack);
                     continue;
                 }
 
@@ -228,7 +225,8 @@ namespace AbilityKit.Demo.Moba.Gameplay
                     attacker.ActorId, targetId, attacker.WaveId, attacker.Archetype,
                     result.Value, frame);
                 _attacks.Add(payload);
-                Publish(MobaMinionEvents.Attack, in payload);
+                if (_eventBus != null)
+                    AttackEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
             }
         }
 
@@ -329,28 +327,14 @@ namespace AbilityKit.Demo.Moba.Gameplay
                     result.SourceActorId, victim.WaveId);
             }
 
-            Publish(MobaMinionEvents.Killed, in payload);
+            if (_eventBus != null)
+                KilledEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
         }
 
         private void EnsureDeathSubscription()
         {
             if (_deathSubscription != null || _eventBus == null) return;
-            var eid = TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted);
-            _deathSubscription = _eventBus.Subscribe(
-                new EventKey<MobaHealthChangeResult>(eid), OnHealthCommitted);
-        }
-
-        private void Publish<T>(string eventName, in T payload)
-        {
-            if (_eventBus == null) return;
-            var eid = TriggeringIdUtil.GetEventEid(eventName);
-            _eventBus.Publish(new EventKey<T>(eid), in payload);
-            var objectKey = new EventKey<object>(eid);
-            if (_eventBus.HasSubscribers(objectKey))
-            {
-                object boxed = payload;
-                _eventBus.Publish(objectKey, in boxed);
-            }
+            _deathSubscription = _eventBus.Subscribe(DamagePipelineEvents.Bound.HealthCommitted.Key, OnHealthCommitted);
         }
 
         private static void StopMovement(global::ActorEntity entity)

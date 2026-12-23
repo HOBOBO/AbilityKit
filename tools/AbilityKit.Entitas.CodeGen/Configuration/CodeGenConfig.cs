@@ -1,4 +1,5 @@
 using AbilityKit.Entitas.CodeGen.Diagnostics;
+using AbilityKit.Entitas.CodeGen.Templating;
 
 namespace AbilityKit.Entitas.CodeGen.Configuration;
 
@@ -134,12 +135,23 @@ public sealed class CodeGenConfig
             errors.Add("project 不能为空。");
         if (Contexts.Count == 0)
             errors.Add("contexts 不能为空。");
-        if (Contexts.Count != Contexts.Distinct(StringComparer.Ordinal).Count())
-            errors.Add("contexts 存在重复项。");
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        var directories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var ctx in Contexts)
         {
             if (!IsValidIdentifier(ctx))
+            {
                 errors.Add($"context 名不是合法 C# 标识符: {ctx}");
+                continue;
+            }
+            var property = Templates.LowerFirst(ctx).TrimStart('@');
+            if (property is "sharedInstance" or "_sharedInstance" or "allContexts")
+                errors.Add($"context {ctx} 与模板保留成员 Contexts.{property} 冲突。");
+            if (!properties.TryAdd(property, ctx))
+                errors.Add(properties[property] == ctx ? $"contexts 存在重复项。{ctx}" :
+                    $"context {properties[property]} 与 {ctx} 都生成 Contexts.{property}。");
+            else if (!directories.TryAdd(ctx, ctx))
+                errors.Add($"context 输出目录 {directories[ctx]} 与 {ctx} 忽略大小写后冲突。");
         }
         if (Sources.Components.Count == 0)
             errors.Add("sources.components 不能为空。");

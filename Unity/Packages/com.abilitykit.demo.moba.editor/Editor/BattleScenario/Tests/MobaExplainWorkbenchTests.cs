@@ -888,6 +888,52 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         }
 
         [Test]
+        public void MechanismSummary_PassiveUsesEffectiveEventAndPredicateInsteadOfRawFields()
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = JObject.Parse(@"{'Triggers':[
+                {'TriggerId':809,'EventName':'test.passive.named','Predicate':{'Kind':'expr','Nodes':[{'Kind':'Const','ConstValue':true}]}},
+                {'TriggerId':810,'EventId':123,'Predicate':{'Kind':'expr','Nodes':[]}},
+                {'TriggerId':811,'EventId':456}
+            ]}");
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809,810,811]}]",
+                Triggers => aggregate.ToString(),
+                _ => "[]"
+            }, new[] { "ability/rules/override.json" }, _ =>
+                "{\"id\":811,\"event\":\"test.passive.override\",\"actions\":[{\"type\":\"consume_resource\",\"amount\":1}]}");
+            Assert.That(content.Issues, Is.Empty);
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            var summary = tree.Root.SummaryLines.Single(line => line.StartsWith("触发：所有者 Trigger"));
+            Assert.That(summary, Does.Contain("#809（事件 test.passive.named [#").And.Contain("有计划级条件"));
+            Assert.That(summary, Does.Contain("#810（事件 #123，无计划级条件）"));
+            Assert.That(summary, Does.Contain("#811（事件 test.passive.override [#").And.Not.Contain("事件 #456"));
+            var rules = tree.RelationOverview.Children.Select(MobaExplainSelectionSection.For).ToArray();
+            var conditional = rules.Single(details => details.RuleId == 809);
+            Assert.That(conditional.Facts, Does.Contain(("计划级条件", "有计划级条件")));
+            Assert.That(rules.Single(details => details.RuleId == 811).Facts.Any(fact =>
+                fact.Label == "事件入口" && fact.Value.Contains("test.passive.override")), Is.True);
+        }
+
+        [Test]
+        public void MechanismSummary_PassiveDoesNotInferEventWhenEffectivePlanIsUnreadable()
+        {
+            var content = new MobaExplainPublishedContent();
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809]}]",
+                Triggers => "{\"Triggers\":[{\"TriggerId\":809,\"EventId\":123,\"Predicate\":{\"Kind\":\"unsupported\"}}]}",
+                _ => "[]"
+            });
+            Assert.That(content.Issues, Is.Not.Empty);
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            Assert.That(tree.Root.SummaryLines.Single(line => line.StartsWith("触发：所有者 Trigger")),
+                Does.Contain("#809（生效触发计划不可读）").And.Not.Contain("事件 #123"));
+            Assert.That(tree.RelationOverview.Children.Single().Severity, Is.EqualTo(ExplainSeverity.Warning));
+        }
+
+        [Test]
         public void GameplayOverview_ShowsTrapLogicAndPassiveBranchesBeforeTechnicalDetails()
         {
             var workbench = new MobaExplainWorkbench();
@@ -914,6 +960,78 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(cases.Any(text => text.Contains("普攻消耗")), Is.True);
             Assert.That(cases.Any(text => text.Contains("自然到期") && text.Contains("不引爆")), Is.True);
             Assert.That(passive.Query<Label>().ToList().Any(label => label.text.Contains("不是本次运行结果")), Is.True);
+        }
+
+        [Test]
+        public void GameplayOverview_ProjectsGeneratedActionCardsAndLocatesEachOccurrence()
+        {
+            var content = new MobaExplainPublishedContent();
+            var immediate = ResourceAction();
+            var deferred = ResourceAction();
+            deferred["ExecutionPolicy"] = "Deferred";
+            var aggregate = new JObject
+            {
+                ["Triggers"] = new JArray(
+                    new JObject { ["TriggerId"] = 809, ["ExecutionRoot"] = new JObject
+                    {
+                        ["Kind"] = "Sequence", ["Children"] = new JArray(new JObject { ["Kind"] = "Action", ["Action"] = immediate })
+                    } },
+                    new JObject { ["TriggerId"] = 810, ["Actions"] = new JArray(deferred) })
+            };
+            content.Load(table => table switch
+            {
+                Skills => "[{\"Id\":31,\"CastFlowId\":801}]",
+                Flows => "[{\"Id\":801,\"Phases\":[{\"Type\":2,\"PhaseId\":\"effect\",\"Timeline\":{\"DurationMs\":500,\"Events\":[" +
+                    "{\"AtMs\":100,\"EffectId\":809},{\"AtMs\":200,\"EffectId\":809},{\"AtMs\":300,\"EffectId\":810}]}}]}]",
+                Triggers => aggregate.ToString(),
+                _ => "[]"
+            });
+            Assert.That(content.Issues, Is.Empty);
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("skill", "31")).Forest.Roots.Single();
+            var nodes = Flatten(tree.RelationOverview).ToArray();
+            var cards = nodes.Where(node => node.Title == "消耗资源").ToArray();
+            Assert.That(cards, Has.Length.EqualTo(3));
+            Assert.That(tree.RelationHighlights.Select(step => step.StepNodeId), Is.EqualTo(cards.Take(2).Select(node => node.NodeId)));
+            Assert.That(tree.RelationHighlights.Select(step => step.Description), Is.EqualTo(new[]
+            {
+                "此阶段开始 0.1 秒后，配置动作：消耗资源。", "此阶段开始 0.2 秒后，配置动作：消耗资源。"
+            }));
+            var deferredRule = nodes.Single(node => MobaExplainSelectionSection.For(node).IsRuleEntry && MobaExplainSelectionSection.For(node).RuleId == 810);
+            Assert.That(MobaExplainSelectionSection.For(deferredRule).SynopsisLead, Is.Null);
+
+            static JObject ResourceAction() => new JObject
+            {
+                ["ActionId"] = TriggeringConstants.GetActionId("consume_resource").Value,
+                ["Args"] = JObject.Parse("{'amount':{'Kind':'Const','ConstValue':10}}")
+            };
+        }
+
+        [Test]
+        public void GameplayRelations_DeclaredGroupsShareQueryAndMagnitudeFacts()
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = new JObject { ["Triggers"] = new JArray(new JObject { ["TriggerId"] = 809,
+                ["Actions"] = new JArray(Action("heal"), Action("consume_resource")) }) };
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809]}]",
+                Triggers => aggregate.ToString(),
+                Luban + "search_query_templates" => "[{\"Id\":11,\"Name\":\"目标查询\"}]",
+                _ => "[]"
+            });
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            var cards = tree.RelationOverview.Children.Single().Children;
+            var heal = MobaExplainSelectionSection.For(cards.Single(node => node.Title == "治疗"));
+            Assert.That(heal.Facts, Does.Contain(("选敌配置（已发布）", "#11 · 目标查询")));
+            Assert.That(heal.Facts, Does.Contain(("效果量", "由规则计算；不是固定结算值。")));
+            var resource = MobaExplainSelectionSection.For(cards.Single(node => node.Title == "消耗资源"));
+            Assert.That(resource.Facts.Any(fact => fact.Label == "选敌配置（已发布）" || fact.Label == "效果量"), Is.False);
+
+            static JObject Action(string name) => new JObject
+            {
+                ["ActionId"] = TriggeringConstants.GetActionId(name).Value,
+                ["Args"] = JObject.Parse("{'target_query_id':{'Kind':'Const','ConstValue':11},'magnitude_value':{'Kind':'Const','ConstValue':4}}")
+            };
         }
 
         [Test]
@@ -1159,6 +1277,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(ids.Select(item => item.Id), Is.EqualTo(new[] { 13, 11, 12, 11, 0, 0, 0 }));
             Assert.That(ids.Where(item => item.Id == 0).Select(item => item.Field), Is.EqualTo(new[] { "buff_ids_5", "buff_ids_6", "buff_ids_7" }));
             Assert.That(MobaStaticPlanReader.ConfiguredIds(action, "missing"), Is.Empty);
+            var references = MobaStaticPlanReader.EnumerateConfiguredReferences(LoadAction()).ToArray();
+            Assert.That(references.Select(item => item.Id), Is.EqualTo(new[] { 13, 11, 12, 0, 0, 0 }));
+            Assert.That(references.All(item => item.CanonicalField == "buff_ids" && item.SemanticId == MobaTriggerAuthoringSemanticIds.BuffSemanticId), Is.True);
 
             AbilityKit.Triggering.Runtime.Plan.ActionCallPlan LoadAction()
             {
@@ -1167,6 +1288,111 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 Assert.That(content.TryGetTriggerPlan(809, out var record), Is.True);
                 return MobaEffectiveTriggerActions.Enumerate(record, "rule").Single().Action;
             }
+        }
+
+        [Test]
+        public void GameplayObjects_CallbackEnumerationDeduplicatesWithinFieldsAndPreservesOrigins()
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = new JObject { ["Triggers"] = new JArray(
+                new JObject { ["TriggerId"] = 809, ["Actions"] = new JArray(Action("shoot_projectile", "projectile_id", 22)) },
+                new JObject { ["TriggerId"] = 810, ["Actions"] = new JArray(Action("add_buff", "buff_id", 11)) }) };
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809]}]",
+                Triggers => aggregate.ToString(),
+                Projectiles => "[{\"Id\":22,\"Name\":\"飞行物\",\"OnHitEffectId\":810,\"OnHitTriggerIds\":[810,810,0,-1]}]",
+                Buffs => "[{\"Id\":11,\"Name\":\"状态\"}]",
+                _ => "[]"
+            });
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            var projectile = tree.RelationObjects.Single(item => item.Category == "投射物");
+            var nodes = Flatten(tree.RelationOverview).ToDictionary(node => node.NodeId);
+            var callbacks = projectile.Uses.Where(use => use.IsCallback).Select(use => nodes[use.StepNodeId]).ToArray();
+            Assert.That(callbacks, Has.Length.EqualTo(2));
+            Assert.That(callbacks.Select(node => node.ReturnAnchor).Distinct().Count(), Is.EqualTo(2));
+            Assert.That(callbacks.All(node => MobaExplainSelectionSection.For(node).Bindings.Any(binding => binding.Trace == "ProjectileHit")), Is.True);
+            var buff = tree.RelationObjects.Single(item => item.Category == "Buff");
+            Assert.That(buff.Details.Children.Count(origin => origin.Title.Contains("命中 · Trigger #810")), Is.EqualTo(2));
+            Assert.That(buff.Details.Children.Any(origin => origin.Title.Contains("[OnHitEffectId]")), Is.True);
+            Assert.That(buff.Details.Children.Any(origin => origin.Title.Contains("[OnHitTriggerIds]")), Is.True);
+
+            static JObject Action(string name, string field, int id) => new JObject
+            {
+                ["ActionId"] = TriggeringConstants.GetActionId(name).Value,
+                ["Args"] = new JObject { [field] = new JObject { ["Kind"] = "Const", ["ConstValue"] = id } }
+            };
+        }
+
+        [Test]
+        public void GameplayObjects_ReferenceOnlyAndUnknownCompanionDoNotInventTrace()
+        {
+            var content = new MobaExplainPublishedContent();
+            var document = new JObject
+            {
+                ["Triggers"] = new JArray(
+                    new JObject { ["TriggerId"] = 809, ["Actions"] = new JArray(
+                        Action("remove_area", "{'template_id':{'Kind':'Const','ConstValue':11},'runtime_area_id':{'Kind':'Const','ConstValue':888}}"),
+                        Action("shoot_projectile", "{'projectile_id':{'Kind':'Const','ConstValue':22},'launcher_id':{'Kind':'PayloadField','FieldId':1}}")) },
+                    new JObject { ["TriggerId"] = 810, ["Actions"] = new JArray(Action("give_damage", "{}")) },
+                    new JObject { ["TriggerId"] = 811, ["Actions"] = new JArray(Action("give_damage", "{}")) })
+            };
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809]}]",
+                Triggers => document.ToString(),
+                Areas => "[{\"Id\":11,\"Name\":\"区域\",\"OnEnterTriggerIds\":[811]}]",
+                Projectiles => "[{\"Id\":22,\"Name\":\"飞行物\",\"OnHitTriggerIds\":[810]}]",
+                _ => "[]"
+            });
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            var steps = Flatten(tree.RelationOverview).ToDictionary(node => node.NodeId);
+            var area = tree.RelationObjects.Single(item => item.Category == "区域（AOE）");
+            Assert.That(area.Details.Title, Does.StartWith("#11"));
+            Assert.That(area.Uses.Count, Is.EqualTo(1));
+            Assert.That(steps[area.Uses.Single().StepNodeId].Title, Is.EqualTo("移除区域"));
+            Assert.That(MobaExplainSelectionSection.For(steps[area.Uses.Single().StepNodeId]).Bindings, Is.Empty);
+            Assert.That(MobaExplainSelectionSection.For(steps[area.Uses.Single().StepNodeId]).Facts.Any(fact =>
+                fact.Label == "生成半径来源（已发布规则）"), Is.False);
+            var projectile = tree.RelationObjects.Single(item => item.Category == "投射物");
+            var launch = steps[projectile.Uses.Single(use => !use.IsCallback).StepNodeId];
+            Assert.That(MobaExplainSelectionSection.For(launch).Bindings, Is.Empty);
+            Assert.That(projectile.Uses.Any(use => use.IsCallback), Is.True);
+            Assert.That(tree.RelationObjects.Select(item => item.Category), Is.EquivalentTo(new[] { "区域（AOE）", "投射物" }));
+
+            static JObject Action(string name, string arguments) => new JObject
+            {
+                ["ActionId"] = TriggeringConstants.GetActionId(name).Value,
+                ["Args"] = JObject.Parse(arguments)
+            };
+        }
+
+        [TestCase("spawn_area", "生成效果区域", "{'Kind':'Const','ConstValue':4}", "规则覆盖半径：4")]
+        [TestCase("spawn_area_batch", "批量生成区域", "{'Kind':'Const','ConstValue':4}", "规则覆盖半径：4")]
+        [TestCase("spawn_area_pattern", "按布局生成区域组", "{'Kind':'PayloadField','FieldId':1}", "半径由规则取值，请查看规则")]
+        public void GameplayObjects_AreaCreatorsShareDeclaredRadiusEvidence(string name, string title, string radius, string expected)
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = new JObject { ["Triggers"] = new JArray(new JObject { ["TriggerId"] = 809,
+                ["Actions"] = new JArray(new JObject { ["ActionId"] = TriggeringConstants.GetActionId(name).Value,
+                    ["Args"] = new JObject { ["area_id"] = JObject.Parse("{'Kind':'Const','ConstValue':11}"),
+                        ["radiusOverride_1"] = JObject.Parse(radius) } }) }) };
+            content.Load(table => table switch
+            {
+                Passives => "[{\"Id\":31,\"TriggerIds\":[809]}]",
+                Triggers => aggregate.ToString(),
+                Areas => "[{\"Id\":11,\"Name\":\"区域\",\"Radius\":3}]",
+                _ => "[]"
+            });
+            Assert.That(content.Issues, Is.Empty);
+            var tree = Resolve(new MobaExplainWorkbench(content), new PipelineItemKey("moba_passive", "31")).Forest.Roots.Single();
+            var area = tree.RelationObjects.Single();
+            var effect = Flatten(tree.RelationOverview).Single(node => node.NodeId == area.Uses.Single().StepNodeId);
+            Assert.That(effect.Title, Is.EqualTo(title));
+            var details = MobaExplainSelectionSection.For(effect);
+            Assert.That(details.Facts, Does.Contain(("生成半径来源（已发布规则）", expected)));
+            Assert.That(details.SynopsisText, Does.Contain(expected));
+            Assert.That(area.Details.Children.Any(origin => origin.Title.Contains(expected)), Is.True);
         }
 
         [Test]
@@ -1371,6 +1597,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             Assert.That(MobaStaticPlanReader.ConstantNumber(action, "duration_ms"), Is.Zero);
             Assert.That(MobaStaticPlanReader.ConstantNumber(action, "duration"), Is.Null);
             Assert.That(MobaStaticPlanReader.ConstantNumber(action, "misspelled"), Is.Null);
+            Assert.That(MobaStaticPlanReader.DeclaresParameter(action, "duration_ms"), Is.True);
+            Assert.That(MobaStaticPlanReader.DeclaresParameter(action, "radius"), Is.False);
+            Assert.That(MobaExplainWorkbench.ReadSpawnAreaRadius(action), Is.Null);
         }
 
         [Test]
@@ -1899,14 +2128,32 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             SkillTimelinePhaseDTO ReadTimeline() => ((SkillTimelinePhaseDef)asset.dataList[0].Phases.Single()).Timeline;
         }
 
-        [TestCase("{}", true)]
-        [TestCase("{\"Scope\":0}", true)]
-        [TestCase("{\"Scope\":\"Global\"}", true)]
-        [TestCase("{\"Scope\":0,\"EventId\":23}", true)]
-        [TestCase("{\"Scope\":1}", false)]
-        [TestCase("{\"scope\":\"OwnerBound\"}", false)]
-        public void FlowWorkbench_TriggerPickerFollowsGlobalScope(string json, bool expected) =>
-            Assert.That(MobaSkillFlowWorkbench.IsFlowTriggerChoice(JObject.Parse(json)), Is.EqualTo(expected));
+        [Test]
+        public void FlowWorkbench_TriggerPickerFollowsEffectivePlanScope()
+        {
+            var content = new MobaExplainPublishedContent();
+            var aggregate = "{\"Triggers\":[{\"TriggerId\":17},{\"TriggerId\":18,\"Scope\":0,\"EventId\":23}," +
+                "{\"TriggerId\":19,\"Scope\":1},{\"TriggerId\":20,\"Scope\":1}]}";
+            var overlays = new Dictionary<string, string>
+            {
+                ["ability/rules/owner.json"] = "{\"id\":17,\"scope\":\"owner_bound\",\"actions\":[]}",
+                ["ability/rules/global.json"] = "{\"id\":20,\"scope\":\"global\",\"actions\":[]}",
+                ["ability/rules/new.json"] = "{\"id\":21,\"scope\":\"global\",\"actions\":[]}",
+            };
+            content.Load(table => table == Triggers ? aggregate : "[]", overlays.Keys, path => overlays[path]);
+            Assert.That(content.Issues, Is.Empty);
+            Assert.That(content.TriggerPlansAvailable, Is.True);
+            Assert.That(MobaSkillFlowWorkbench.PublishedFlowTriggerIds(content), Is.EqualTo(new[] { 18, 20, 21 }));
+
+            overlays["ability/rules/new.json"] = "{";
+            content.Load(table => table == Triggers ? aggregate : "[]", overlays.Keys, path => overlays[path]);
+            Assert.That(content.Issues, Is.Not.Empty);
+            Assert.That(content.TriggerPlansAvailable, Is.False);
+            Assert.That(MobaSkillFlowWorkbench.PublishedFlowTriggerIds(content), Is.Empty);
+            var entry = MobaSkillFlowWorkbench.DescribeTrigger(content,
+                new Dictionary<int, (string Name, string Path)>(), 18, !content.TriggerPlansAvailable);
+            Assert.That(entry.Warning, Does.Contain("暂时无法核对"));
+        }
 
         [Test]
         public void FlowWorkbench_RulerDragPreviewsThenCommitsWithOneUndo()
@@ -2040,8 +2287,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             content.Load(table => table == Triggers ? "{\"Triggers\":[{\"TriggerId\":17}]}" : "[]");
             var sources = new Dictionary<int, (string Name, string Path)>
                 { [17] = ("施法规则", "source.asset"), [22] = ("未发布规则", "draft.asset") };
-            Assert.That(content.Rows(Triggers).Select(MobaSkillFlowWorkbench.PublishedTriggerId), Is.EqualTo(new[] { 17 }));
-            Assert.That(MobaSkillFlowWorkbench.PublishedTriggerId(JObject.Parse("{\"id\":31}")), Is.EqualTo(31));
+            Assert.That(MobaSkillFlowWorkbench.PublishedFlowTriggerIds(content), Is.EqualTo(new[] { 17 }));
             var published = MobaSkillFlowWorkbench.DescribeTrigger(content, sources, 17, false);
             Assert.That(published.Title, Is.EqualTo("施法规则 · #17"));
             Assert.That(published.Source, Is.EqualTo("source.asset"));

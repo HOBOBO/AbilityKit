@@ -11,7 +11,11 @@ namespace AbilityKit.Game.Battle.Moba.Config
     {
         public static MobaConfigDatabase LoadDefault()
         {
-            var assets = new ResourcesTextAssetLoader();
+            return LoadDefault(new ResourcesTextAssetLoader());
+        }
+
+        internal static MobaConfigDatabase LoadDefault(ITextAssetLoader assets)
+        {
             var db = new MobaConfigDatabase(textAssetLoader: assets);
             new LubanGroupsMobaConfigLoadProfile(assets).Load(db);
             return db;

@@ -8,7 +8,7 @@ using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Triggering.Runtime.Plan;
 using UnityEditor;
 using UnityEngine;
-using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaStaticPlanReader;
+using static AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaStaticPlanReader;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {

@@ -96,7 +96,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
         /// <summary>
         /// 用于加载触发器计划的文本资源适配器。
         /// </summary>
-        private sealed class EtFileSystemAdapter :
+        internal sealed class EtFileSystemAdapter :
             IFileSystemTextLoader
         {
             private readonly ITextAssetLoader _textAssetLoader;

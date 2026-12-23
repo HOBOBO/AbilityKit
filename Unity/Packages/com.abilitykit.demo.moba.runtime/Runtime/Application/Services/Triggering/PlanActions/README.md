@@ -6,13 +6,13 @@
 
 触发动作模块通过 `PlanActionModuleRegistry` 自动注册：
 
-- 模块类必须实现 `IPlanActionModule`。
-- 模块类必须带 `[PlanActionModule(order: n)]`。
-- 模块类必须有无参构造函数。
-- Source Generator 会生成当前 runtime 程序集的模块清单，按 `order` 和类型名稳定排序。
-- 反射扫描仅作为兼容 fallback；禁用 fallback 后，生成清单缺失会直接报错。
+- 模块继承 `MobaPlanActionModuleBase<TArgs, TModule>`，以自身作为 `TModule`，直接标注 `[PlanActionModule(order: n)]`。类型必须具体、非泛型、清单可访问，并有 `public` 无参构造函数。
+- Analyzer 检查模块声明和静态可判定的动作名。生成器为当前 runtime 程序集生成注册调用，先按 `order`、再按类型全名的 `Ordinal` 顺序排列。`PlanActionModuleRegistryTests` 独立比对每个标注类型、顺序、动作名和实际注册实例，不以数量相同代替完整性。
+- 默认注册表检查实际模块实例、非空动作名和区分大小写的重名。非空清单有误直接失败，不用反射替换或补齐。正式构建不编译扫描代码，清单为空即失败。
+- 仅 `UNITY_EDITOR` 或 `DEVELOPMENT_BUILD` 下，空清单可回退扫描本程序集；设置 `AbilityKit.Moba.DisablePlanActionReflectionFallback` 为 `true` 可禁用。无法实例化的标注模块或空扫描结果会报错。
+- 显式传入 `IPlanActionModule[]` 时仅使用调用方提供的顺序和实例，不触发默认发现或自动合并。注册表允许空列表，执行服务初始化仍要求至少一个有效模块。
 
-优先使用 `NamedArgsPlanActionModuleBase<TArgs, IWorldResolver, TModule>`。它让动作保持三段式结构：
+`MobaPlanActionModuleBase` 继承 `NamedArgsPlanActionModuleBase<TArgs, IWorldResolver, TModule>`。它让动作保持三段式结构：
 
 - `Args`：动作运行时强类型参数。
 - `Schema`：把配置里的命名参数解析为 `Args`。
@@ -22,7 +22,9 @@
 
 `PlanTriggeringStage` 只调用 `MobaEffectExecutionService.InitializePlanActions()` 和触发计划数据库注册，不承载动作、条件、上下文解析等业务逻辑。
 
-触发事件 payload 类型通过 `MobaTriggerEventAttribute` 声明，`MobaEventSubscriptionRegistry.DiscoverAndRegister()` 在 Bootstrap 阶段自动发现。新增事件类型优先添加 attribute 映射，不要把 `RegisterExact` / `RegisterPrefix` 调用散落到 Bootstrap。
+触发事件的载荷通过 `MobaTriggerEventAttribute` 声明。`TargetingAndSkillsStage` 只注册 `MobaEventSubscriptionRegistry`，不在构造后再次扫描程序集。所有宿主（含编辑器和开发构建）都必须安装本程序集生成的事件映射与全局通道契约。缺失生成器、无效清单或注册冲突直接失败，不以反射重建内置目录；应重新构建并导入 CodeGen。
+
+需要外部扩展时，优先显式调用 `DiscoverAndRegister(assembly)`；设置 `AbilityKit.Moba.EnableDynamicEventMappingDiscovery` 为 `true` 可在生成成功后自动扫描外部程序集。作者化目录仅使用生成映射。运行时按 `Ordinal` 匹配，精确名称优先，其次取最长前缀；同类同键、同载荷可重复登记，载荷不同则报错。
 
 触发计划通过 `TriggerPlanScope` 区分注册入口：`Global` 由 `PlanTriggeringStage` 统一注册，`OwnerBound` 由 `MobaTriggerPlanSubscriptionService` 按 ownerKey 动态订阅。源格式 JSON 可写 `scope: "owner"` 或 `scope: "owner_bound"`；不写时默认为 `Global` 以兼容旧配置。
 

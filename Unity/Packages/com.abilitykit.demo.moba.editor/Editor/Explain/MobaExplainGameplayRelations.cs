@@ -7,13 +7,14 @@ using AbilityKit.Combat.Projectile;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Gameplay.Triggering;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
 using AbilityKit.Triggering.Runtime.Plan;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaExplainPublishedContent;
-using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaStaticPlanReader;
+using static AbilityKit.Demo.Moba.Services.Triggering.PlanActions.MobaStaticPlanReader;
 using static AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
@@ -117,9 +118,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 selection.TimelinePoints = details.Points.Select(point => point.AtMs).ToArray();
                 if (selection.TimelinePoints.Count > 0)
                     selection.Facts.Add(("配置打点", $"{selection.TimelinePoints.Count} 个"));
-                foreach (var point in details.RulePoints) AddTrigger(stage, point.TriggerId, point.Boundary, phase, 0);
+                foreach (var point in details.RulePoints) AddTrigger(stage, point.TriggerId, point.Boundary, phase, 0,
+                    synopsisLead: parent == overview && details.Type == SkillPhaseType.RulePlan ? "" : null);
                 foreach (var point in details.Points.OrderBy(point => point.AtMs))
-                    AddTrigger(stage, point.TriggerId, point.AtMs == 0 ? "阶段开始时" : $"阶段开始 {Seconds(point.AtMs)}后", phase, 0, point.AtMs);
+                    AddTrigger(stage, point.TriggerId, point.AtMs == 0 ? "阶段开始时" : $"阶段开始 {Seconds(point.AtMs)}后", phase, 0, point.AtMs,
+                        synopsisLead: parent == overview && details.Type == SkillPhaseType.Timeline
+                            ? point.AtMs > 0 ? $"此阶段开始 {Seconds(point.AtMs)}后，" : "" : null);
                 foreach (var nested in MobaExplainSkillFlowSection.ChildPhases(phase)) AddPhase(stage, nested);
                 if (!stage.HasChildren) parent.Children.Remove(stage);
 
@@ -131,7 +135,8 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 };
             }
 
-            ExplainNode AddTrigger(ExplainNode parent, int id, string label, ExplainNode phase, int depth, int? pointMs = null, string sourceAnchor = null)
+            ExplainNode AddTrigger(ExplainNode parent, int id, string label, ExplainNode phase, int depth, int? pointMs = null,
+                string sourceAnchor = null, string synopsisLead = null)
             {
                 if (id <= 0) return null;
                 if (depth >= 8 || visited++ >= 100 || !active.Add(id)) { incomplete = true; return null; }
@@ -160,18 +165,15 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                         if (stage.TimelineAction?.NavigateTo?.Extra?["value"] is string source)
                             selection.TimelineAction = MobaExplainWorkbenchTools.TimelinePointAction(source, id, pointMs.Value);
                     }
-                    if (trigger == null)
-                    {
-                        group.Severity = ExplainSeverity.Warning;
-                        group.SummaryLines.Add($"发布 Trigger #{id} 缺失；不推断效果。");
-                        return group;
-                    }
                     if (!_content.TryGetTriggerPlan(id, out var record))
                     {
                         group.Severity = ExplainSeverity.Warning;
-                        group.SummaryLines.Add("生效触发计划不可读；不推断效果。");
+                        group.SummaryLines.Add(trigger == null ? $"发布 Trigger #{id} 缺失；不推断效果。" : "生效触发计划不可读；不推断效果。");
                         return group;
                     }
+                    selection.Facts.Add(("事件入口", RuleEventLabel(record)));
+                    selection.Facts.Add(("计划级条件", RulePredicateLabel(record)));
+                    if (synopsisLead != null && TryGetImmediateSequence(record, out _)) selection.SynopsisLead = synopsisLead;
                     if (record.Plan.HasPredicate)
                     {
                         group.Title += " · 条件满足时";
@@ -183,7 +185,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     else if (record.Plan.Actions != null)
                         for (var index = 0; index < record.Plan.Actions.Length; index++)
                             ReadAction(record.Plan.Actions[index], group, $"trigger[{id}].actions[{index}]");
-                    if (group.HasChildren) return group;
+                    if (group.HasChildren || record.Plan.HasPredicate) return group;
                     parent.Children.Remove(group);
                     return null;
 
@@ -229,71 +231,91 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                     void ReadAction(ActionCallPlan action, ExplainNode target, string actionPath)
                     {
                         var actionId = action.Id.Value;
-                        var args = action.Args;
-                        if (IsAction(actionId, ShootProjectile)) AddObject("发射飞行物", Projectiles, ProjectileEvents);
-                        else if (IsAction(actionId, SpawnArea)) AddObject("生成效果区域", Areas, AreaEvents);
-                        else if (IsAction(actionId, SpawnAreaBatch) || IsAction(actionId, SpawnAreaPattern))
-                            AddObject("生成多个效果区域", Areas, AreaEvents);
-                        else if (IsAction(actionId, AddBuff)) AddObject("施加状态", Buffs, BuffEvents);
-                        else if (IsAction(actionId, RemoveBuff)) AddObject("移除状态", Buffs, null);
-                        else if (IsAction(actionId, SourceBuff) && ReadObjectReferences(action).Any())
-                            AddObject("检查来源状态", Buffs, null);
+                        var displayName = ActionDisplayName(actionId);
+                        var references = ReadObjectReferences(action).ToArray();
+                        if (DeclaresTraceKind(actionId, MobaExecutionKind.ProjectileLaunch)) AddObject("发射飞行物", Projectiles);
+                        else if (DeclaresTraceKind(actionId, MobaExecutionKind.AreaSpawn))
+                            AddObject(IsAction(actionId, SpawnArea) ? "生成效果区域" : displayName ?? "生成效果区域", Areas);
+                        else if (DeclaresTraceKind(actionId, MobaExecutionKind.BuffApply)) AddObject("施加状态", Buffs);
+                        else if (DeclaresTraceKind(actionId, MobaExecutionKind.BuffRemove)) AddObject("移除状态", Buffs);
                         else if (IsAction(actionId, GiveDamage))
-                        {
-                            var damage = Card(target, "对符合规则的目标造成伤害", context);
-                            MobaExplainSelectionSection.For(damage).PublishedActionPath = actionPath;
-                            AddDamageQuery(damage, args);
-                        }
+                            ActionCard("对符合规则的目标造成伤害", "对规则选中的目标造成伤害。");
                         else if (IsAction(actionId, Pull)) AddMotion(ConstantNumber(action, "direction_mode") == 3
                             ? "将符合规则的目标推离作用中心" : "使符合规则的目标发生强制位移", AbilityKit.Combat.MotionSystem.Core.MotionGroups.Control);
-                        else if (IsAction(actionId, Heal)) Card(target, "为符合规则的目标恢复生命", context);
                         else if (IsAction(actionId, AddShield))
                         {
-                            var shield = Card(target, "为符合规则的目标添加护盾", context);
+                            var shield = ActionCard("为符合规则的目标添加护盾");
                             var shieldDetails = MobaExplainSelectionSection.For(shield);
                             shieldDetails.Evidence = $"Trigger #{id} · 添加护盾";
-                            var self = ConstantNumber(args, MobaActionTargetSchemaReader.Self.Aliases);
-                            shieldDetails.Facts.Add(("目标", self.HasValue && self.Value != 0 ? "施法者自身" : "由触发规则选择"));
                             var frames = ConstantNumber(action, "duration_frames");
                             var milliseconds = ConstantNumber(action, "duration_ms");
                             if (frames is > 0) shieldDetails.Facts.Add(("配置时长", $"{frames:0} 帧"));
                             else if (frames.HasValue && milliseconds is > 0 && milliseconds <= int.MaxValue)
                                 shieldDetails.Facts.Add(("配置时长", Seconds((int)milliseconds.Value)));
-                            if (args != null && args.ContainsKey(MobaEffectMagnitudeSchemaReader.BaseSource.Type.Name)) shieldDetails.Facts.Add(("护盾量", "由规则计算；不是固定结算值。"));
                         }
-                        else if (IsAction(actionId, AdvanceGameplayCounter)) Card(target, "推进玩法计数（按规则累积）", context);
-                        else if (IsAction(actionId, ConsumeGameplayCounter)) Card(target, "消耗玩法计数", context);
                         else if (IsAction(actionId, Dash) || IsAction(actionId, Jump))
                             AddMotion("按规则移动或突进", AbilityKit.Combat.MotionSystem.Core.MotionGroups.Ability);
-                        else if (IsAction(actionId, Blink)) Card(target, "按规则移动或突进", context);
-
-                        void AddDamageQuery(ExplainNode damage, IReadOnlyDictionary<string, ActionArgValue> arguments)
+                        else
                         {
-                            if (!TryFindUniqueArgument(arguments, out var configuredQuery, MobaActionTargetSchemaReader.QueryTemplate.Aliases)) return;
-                            var queryId = ConstantId(configuredQuery);
+                            var reference = references.FirstOrDefault();
+                            if (reference.Table != null) AddObject(displayName ?? reference.Action, reference.Table);
+                            else if (displayName != null) ActionCard(displayName);
+                        }
+
+                        ExplainNode ActionCard(string title, string synopsis = null)
+                        {
+                            var card = Card(target, title, context);
+                            var details = MobaExplainSelectionSection.For(card);
+                            details.PublishedActionPath = actionPath;
+                            details.SynopsisText = synopsis ?? $"配置动作：{title}。";
+                            details.SynopsisPreferred = synopsis != null;
+                            if (DeclaresAuthoringKind(action, MobaPlanActionArgKind.TargetRequest))
+                            {
+                                var self = ConstantNumber(action.Args, MobaActionTargetSchemaReader.Self.Aliases);
+                                details.Facts.Add(("目标", self.HasValue ? self.Value != 0 ? "施法者自身" : "由触发规则选择" : "由规则动态决定"));
+                                AddTargetQuery(card, IsAction(actionId, GiveDamage) ? "伤害选敌" : "选敌");
+                            }
+                            if (HasConfiguredMagnitude(action))
+                                details.Facts.Add((IsAction(actionId, AddShield) ? "护盾量" : "效果量", "由规则计算；不是固定结算值。"));
+                            return card;
+                        }
+
+                        void AddTargetQuery(ExplainNode card, string label)
+                        {
+                            var details = MobaExplainSelectionSection.For(card);
+                            var configured = ConfiguredTargetQueryId(action);
+                            if (!configured.HasValue)
+                            {
+                                details.Facts.Add(($"{label}配置（已发布）", "由规则取值，请查看源规则"));
+                                return;
+                            }
+                            var queryId = configured.Value;
                             if (queryId <= 0) return;
                             const string table = Luban + MobaTargetQueryWorkbook.TableId;
                             var query = _content.Find(table, queryId);
-                            if (query == null) return;
-                            var details = MobaExplainSelectionSection.For(damage);
-                            details.Facts.Add(("伤害选敌配置（已发布）", $"#{queryId} · {query.Value<string>("Name")}"));
+                            if (query == null)
+                            {
+                                details.Facts.Add(($"{label}配置（已发布）", $"#{queryId} · 发布引用缺失"));
+                                return;
+                            }
+                            details.Facts.Add(($"{label}配置（已发布）", $"#{queryId} · {query.Value<string>("Name")}"));
                             if (query["Rules"] is JArray rules)
                             {
                                 var circles = rules.OfType<JObject>().Where(rule => rule.Value<int>("Kind") ==
                                     (int)AbilityKit.Demo.Moba.Share.Config.SearchTargetRuleKind.CircleShape).ToArray();
                                 if (circles.Length == 1 && circles[0].Value<float>("Radius") > 0)
-                                    details.Facts.Add(("伤害选敌 · 圆形规则半径", FormatRadius(circles[0].Value<float>("Radius"))));
+                                    details.Facts.Add(($"{label} · 圆形规则半径", FormatRadius(circles[0].Value<float>("Radius"))));
                             }
                             if (!MobaExplainWorkbenchTools.HasWorkbookSource(table, repository)) return;
-                            var edit = ExplainAction.Navigate("编辑伤害选敌 / 范围预览",
+                            var edit = ExplainAction.Navigate($"编辑{label} / 范围预览",
                                 MobaExplainWorkbenchTools.Route("target_query", Id(queryId)));
                             details.PrimaryAction = edit;
-                            damage.Actions.Add(edit);
+                            card.Actions.Add(edit);
                         }
 
                         void AddMotion(string title, int defaultGroup)
                         {
-                            var card = Card(target, title, context);
+                            var card = ActionCard(title);
                             var configured = ConstantNumber(action, "motion_group_id");
                             var group = configured is double number && number >= int.MinValue && number <= int.MaxValue && number == Math.Truncate(number)
                                 ? number > 0 ? (int)number : defaultGroup : (int?)null;
@@ -304,14 +326,13 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                             card.Actions.Add(MobaExplainWorkbenchTools.TriggerSourceAction(id, rulePath));
                         }
 
-                        void AddObject(string title, string table, (string Field, string Event)[] events)
+                        void AddObject(string title, string table)
                         {
-                            var effect = Card(target, title, context);
+                            var effect = ActionCard(title);
                             var effectDetails = MobaExplainSelectionSection.For(effect);
-                            effectDetails.PublishedActionPath = actionPath;
                             effectDetails.Evidence = selection.Evidence;
                             effectDetails.RuleSource = selection.RuleSource;
-                            var references = ReadObjectReferences(action).ToArray();
+                            var primaryConfigs = new List<JObject>();
                             if (!references.Any(reference => reference.Table == table))
                                 Warn(effect, "规则没有可静态定位的对象模板。");
                             foreach (var reference in references)
@@ -324,6 +345,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                     Warn(effect, objectId > 0 ? $"{category} #{objectId} 的发布引用缺失。" : $"{category}无法静态定位（{reference.Field}），请查看源规则。");
                                     continue;
                                 }
+                                if (reference.Table == table) primaryConfigs.Add(config);
                                 var key = (reference.Table, objectId);
                                 if (!objects.TryGetValue(key, out var related))
                                 {
@@ -339,34 +361,68 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                 });
                                 effect.SummaryLines.Add($"{reference.Role}{category}：{related.Details.Title}");
                                 effectDetails.Facts.Add(($"{reference.Role}{category}", related.Details.Title));
-                                (BattleDiagnosticEventKind? Event, string Trace) binding = reference.Action switch
+                                BattleDiagnosticEventKind? observation = reference.TraceKind switch
                                 {
-                                    AddBuff => (BattleDiagnosticEventKind.BuffAdded, "BuffApply"),
-                                    RemoveBuff => (null, "BuffRemove"),
-                                    SpawnArea or SpawnAreaBatch or SpawnAreaPattern => (BattleDiagnosticEventKind.AreaSpawned, "AreaSpawn"),
-                                    ShootProjectile when reference.Table == Projectiles => (BattleDiagnosticEventKind.ProjectileSpawned, "ProjectileLaunch"),
-                                    _ => default
+                                    MobaExecutionKind.BuffApply => BattleDiagnosticEventKind.BuffAdded,
+                                    MobaExecutionKind.AreaSpawn => BattleDiagnosticEventKind.AreaSpawned,
+                                    MobaExecutionKind.ProjectileLaunch => BattleDiagnosticEventKind.ProjectileSpawned,
+                                    _ => null
                                 };
-                                if (binding.Trace != null)
+                                if (reference.TraceKind != MobaExecutionKind.None)
                                 {
                                     var check = new MobaExplainStepAcceptance.Binding(DiagnosticDefinition(reference.Table), objectId,
-                                        binding.Trace, binding.Event);
+                                        reference.TraceKind.ToString(), observation);
                                     effectDetails.Bindings.Add(check);
                                     acceptance.Register(check);
                                 }
                                 foreach (var edit in related.Details.Actions)
                                     if (edit.NavigateTo?.Kind != "open_file") effect.Actions.Add(edit);
-                                if (reference.Action == SpawnArea)
+                                if (reference.RadiusSource is string radiusSource)
                                 {
-                                    var radiusSource = ReadSpawnAreaRadius(action);
                                     effectDetails.Facts.Add(("生成半径来源（已发布规则）", radiusSource));
                                     effectDetails.PrimaryAction = radiusSource != TemplateAreaRadius ? route
                                         : related.Details.Actions.FirstOrDefault(edit => edit.NavigateTo?.Kind == "open_editor") ?? route;
                                 }
-                                if (reference.Table == table && events != null) AddCallbacks(config, related);
+                                var callbacks = ReadObjectCallbacks(reference.Table, reference.DeclaredKind, config);
+                                if (callbacks != null) AddCallbacks(reference.Table, config, related, callbacks);
                             }
 
-                            void AddCallbacks(JObject config, ExplainRelationObject related)
+                            var synopsis = ObjectSynopsis();
+                            if (synopsis != null)
+                            {
+                                effectDetails.SynopsisText = synopsis;
+                                effectDetails.SynopsisPreferred = true;
+                            }
+
+                            string ObjectSynopsis()
+                            {
+                                if (table == Projectiles && primaryConfigs.Count == 1 && DeclaresTraceKind(actionId, MobaExecutionKind.ProjectileLaunch))
+                                    return "投出一个飞行物。";
+                                if (table == Areas && primaryConfigs.Count == 1 && DeclaresTraceKind(actionId, MobaExecutionKind.AreaSpawn))
+                                {
+                                    var radiusSource = references.FirstOrDefault(reference => reference.Table == Areas).RadiusSource;
+                                    if (radiusSource == null) return null;
+                                    var area = primaryConfigs[0];
+                                    var radius = area.Value<float>("Radius");
+                                    var areaLabel = Ids(area, "OnEnterTriggerIds").Any(value => value > 0) ? "触发区域" : "效果区域";
+                                    var radiusNote = radiusSource == TemplateAreaRadius && radius > 0 ? $"模板默认半径：{FormatRadius(radius)}" : radiusSource;
+                                    if (!IsAction(actionId, SpawnArea)) return $"{title}（{radiusNote}）。";
+                                    return $"布置一个{areaLabel}（{radiusNote}）。";
+                                }
+                                if (table == Buffs && DeclaresTraceKind(actionId, MobaExecutionKind.BuffApply))
+                                {
+                                    var count = references.Count(reference => reference.Table == Buffs);
+                                    if (count == 0) return null;
+                                    if (primaryConfigs.Count != count) return "给规则选中的目标附加状态（部分或全部模板需查看规则）。";
+                                    if (count > 1) return $"给规则选中的目标附加 {count} 种状态（分别使用各自模板）。";
+                                    var duration = primaryConfigs[0].Value<int>("DurationMs");
+                                    return duration > 0 ? $"给规则选中的目标附加状态（模板持续 {Seconds(duration)}）。" : "给规则选中的目标附加状态。";
+                                }
+                                return null;
+                            }
+
+                            void AddCallbacks(string callbackTable, JObject config, ExplainRelationObject related,
+                                IEnumerable<(string Field, string Event, string Title, string SynopsisLead, MobaExecutionKind TraceKind, int TriggerId)> callbacks)
                             {
                                 if (config.Value<int>("DurationMs") > 0) effect.SummaryLines.Add("模板持续：" + Seconds(config.Value<int>("DurationMs")));
                                 if (config.Value<float>("Radius") > 0)
@@ -375,38 +431,22 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                                     effect.SummaryLines.Add($"模板默认半径：{radius}");
                                     effectDetails.Facts.Add(("模板默认半径", radius));
                                 }
-                                foreach (var callback in events)
+                                foreach (var callback in callbacks)
                                 {
-                                    var ids = config[callback.Field]?.Type == JTokenType.Integer
-                                        ? new[] { config.Value<int>(callback.Field) } : Ids(config, callback.Field);
-                                    foreach (var next in ids.Distinct())
+                                    var callbackStep = AddTrigger(effect, callback.TriggerId, callback.Title, phase, depth + 1,
+                                        sourceAnchor: $":{callbackTable}:{config.Value<int>("Id")}:{callback.Field}",
+                                        synopsisLead: selection.SynopsisLead != null && target == group ? callback.SynopsisLead : null);
+                                    if (callbackStep == null) continue;
+                                    callbackStep.RelationEdgeLabel = "回调";
+                                    MobaExplainSelectionSection.For(callbackStep).Bindings.Add(new MobaExplainStepAcceptance.Binding(
+                                        DiagnosticDefinition(callbackTable), config.Value<int>("Id"),
+                                        callback.TraceKind == MobaExecutionKind.None ? null : callback.TraceKind.ToString(), null, callback.Event));
+                                    related.Uses.Add(new ExplainRelationObjectUse
                                     {
-                                        var callbackStep = AddTrigger(effect, next, (table, callback.Field) switch
-                                        {
-                                            (Projectiles, "OnExitTriggerIds") => "飞行结束时",
-                                            (Projectiles, "OnHitEffectId" or "OnHitTriggerIds") => "飞行物命中时",
-                                            (Areas, "OnEnterTriggerIds") when config.Value<bool>("ConsumeOnFirstEnter") => "第一个符合条件的单位进入区域时",
-                                            (Areas, "OnEnterTriggerIds") => "符合条件的单位进入区域时",
-                                            (Areas, "OnDelayTriggerIds") when config.Value<int>("DelayMs") > 0 => $"区域布置 {Seconds(config.Value<int>("DelayMs"))}后",
-                                            _ => callback.Event.EndsWith("时", StringComparison.Ordinal) ? callback.Event : callback.Event + "时"
-                                        }, phase, depth + 1, sourceAnchor: $":{table}:{config.Value<int>("Id")}:{callback.Field}");
-                                        if (callbackStep == null) continue;
-                                        callbackStep.RelationEdgeLabel = "回调";
-                                        var trace = (table, callback.Field) switch
-                                        {
-                                            (Areas, "OnEnterTriggerIds") => "AreaEnter",
-                                            (Projectiles, "OnHitEffectId" or "OnHitTriggerIds") => "ProjectileHit",
-                                            _ => null
-                                        };
-                                        MobaExplainSelectionSection.For(callbackStep).Bindings.Add(new MobaExplainStepAcceptance.Binding(
-                                            DiagnosticDefinition(table), config.Value<int>("Id"), trace, null, callback.Event));
-                                        related.Uses.Add(new ExplainRelationObjectUse
-                                        {
-                                            StepNodeId = callbackStep.NodeId,
-                                            Label = $"回调 · {stepPaths[callbackStep]}",
-                                            IsCallback = true
-                                        });
-                                    }
+                                        StepNodeId = callbackStep.NodeId,
+                                        Label = $"回调 · {stepPaths[callbackStep]}",
+                                        IsCallback = true
+                                    });
                                 }
                             }
                         }

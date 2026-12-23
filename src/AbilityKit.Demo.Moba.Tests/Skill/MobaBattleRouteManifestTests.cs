@@ -1,3 +1,4 @@
+using System.Reflection;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
 using AbilityKit.Core.Markers;
@@ -9,14 +10,6 @@ namespace AbilityKit.Demo.Moba.Tests.Skill;
 
 public sealed class MobaBattleRouteManifestTests
 {
-    private static readonly int[] RuntimeInputOpCodes =
-    {
-        MobaOpCodes.Input.Move,
-        MobaOpCodes.Input.SkillInput,
-        MobaOpCodes.Input.DebugSpawnUnit,
-        MobaOpCodes.Input.DebugReplaceHero,
-    };
-
     [Fact]
     public void GeneratedRouteManifest_MatchesLegacyRuntimeAssemblyScan()
     {
@@ -28,6 +21,7 @@ public sealed class MobaBattleRouteManifestTests
             new[] { typeof(MobaBattleRouteRegistry).Assembly },
             reflected);
 
+        Assert.True(generatedCount > 0);
         Assert.Equal(reflected.Count, generatedCount);
         Assert.Equal(reflected.Count, generated.Count);
         foreach (var expected in reflected.Descriptors)
@@ -53,12 +47,32 @@ public sealed class MobaBattleRouteManifestTests
 
         Assert.Equal(reflected.DescriptorCount, generatedCount);
         Assert.Equal(reflected.DescriptorCount, generated.DescriptorCount);
-        foreach (var opCode in RuntimeInputOpCodes)
+        var routes = new MobaBattleRouteRegistry();
+        MobaGeneratedBattleRouteManifest.Register(routes);
+        var declarations = typeof(MobaInputCommandHandlerRegistry).Assembly.GetTypes()
+            .SelectMany(type => type.GetCustomAttributes<MobaInputCommandHandlerAttribute>(inherit: false)
+                .Select(attribute => (attribute.OpCode, HandlerType: type))).ToArray();
+        Assert.NotEmpty(declarations);
+        Assert.Equal(declarations.Length, generatedCount);
+        foreach (var declaration in declarations)
         {
-            Assert.True(reflected.TryGetHandlerDescriptor(opCode, out var expected));
-            Assert.True(generated.TryGetHandlerDescriptor(opCode, out var actual));
-            Assert.Equal(expected.HandlerType, actual.HandlerType);
+            Assert.True(generated.TryGetHandlerDescriptor(declaration.OpCode, out var actual));
+            Assert.Equal(declaration.HandlerType, actual.HandlerType);
+            Assert.True(routes.TryGet(MobaBattleRouteKind.RuntimeInput, declaration.OpCode, out var route));
+            Assert.Equal(declaration.HandlerType, route.OwnerType);
+            Assert.Equal(declaration.HandlerType, route.HandlerType);
         }
+    }
+
+    [Fact]
+    public void GeneratedManifests_RejectPartialRegistrationWhenKeysAreAlreadyTaken()
+    {
+        var routes = new MobaBattleRouteRegistry();
+        var inputs = new MobaInputCommandHandlerRegistry();
+        MobaGeneratedBattleRouteManifest.Register(routes);
+        inputs.Register(MobaOpCodes.Input.Move, typeof(ConflictingExternalInputCommandHandler));
+        Assert.Throws<InvalidOperationException>(() => MobaGeneratedBattleRouteManifest.Register(routes));
+        Assert.Throws<InvalidOperationException>(() => MobaGeneratedInputCommandHandlerManifest.Register(inputs));
     }
 
     [Fact]

@@ -1,5 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
+using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.Host;
+using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.Game.Battle.Entity;
@@ -7,6 +10,7 @@ using AbilityKit.Game.Flow;
 using AbilityKit.Game.Flow.Modules;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Protocol.Room;
+using AbilityKit.Protocol.Moba;
 using AbilityKit.World.ECS;
 using NUnit.Framework;
 using UnityEngine;
@@ -28,6 +32,278 @@ namespace AbilityKit.Game.Test.UnitTest
     [TestFixture]
     public sealed class MultiplayerEntitySnapshotAcceptanceTests
     {
+        /// <summary>
+        /// 换代前后均经过真实解码和生成命令；旧订阅不能在应用入口重新捕获新代继续写入。
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void ConfirmedRouting_RetirementStopsCommandsAndDirectProjection(bool reuseDispatcher, bool duringRaw)
+        {
+            var world = new EntityWorld(initialCapacity: 4);
+            var lookup = new BattleEntityLookup();
+            var factory = new BattleEntityFactory(world, lookup);
+            var context = new BattleContext { EntityWorld = world, EntityLookup = lookup, EntityFactory = factory };
+            var original = factory.CreateCharacter(new BattleNetId(7));
+            using var routing = ConfirmedViewSnapshotRuntime.Create(context);
+            using var replacement = reuseDispatcher ? null : new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            void Replace() => context.BindSnapshotRouting(replacement ?? routing.Snapshots, null, null);
+            if (duringRaw) routing.Snapshots.SnapshotReceived += (_, __) => Replace();
+            else Replace();
+            var independent = 0;
+            using var independentSubscription = routing.Snapshots.Subscribe<AbilityKit.Demo.Moba.Share.ActorSpawnData[]>(
+                MobaOpCodes.Snapshot.ActorSpawn, (_, __) => independent++);
+
+            Feed(MobaOpCodes.Snapshot.ActorSpawn, MobaActorSpawnSnapshotCodec.Serialize(new[] {
+                new MobaActorSpawnSnapshotEntry(8, (int)SpawnEntityKind.Character, 42, 0, 12, 0, 9) }));
+            Feed(MobaOpCodes.Snapshot.ActorTransform, MobaActorTransformSnapshotCodec.Serialize(new[] {
+                new MobaActorTransformSnapshotEntry(7, 12, 0, 9) }));
+            Feed(MobaOpCodes.Snapshot.ActorDespawn, MobaActorDespawnSnapshotCodec.Serialize(new[] {
+                new MobaActorDespawnSnapshotEntry(7, (byte)ActorDespawnReason.SceneCleanup) }));
+
+            Assert.That(independent, Is.EqualTo(1), "只隔离旧作用域，独立消费者仍按派发器契约运行。");
+            Assert.That(original.IsValid, Is.True);
+            Assert.That(original.GetRef<BattleTransformComponent>().Position, Is.EqualTo(Vector3.zero));
+            Assert.That(lookup.TryResolve(world, new BattleNetId(8), out _), Is.False);
+            Assert.That(context.DirtyEntities, Is.Null.Or.Empty);
+
+            void Feed(int opCode, byte[] payload) => routing.Snapshots.Feed(new FramePacket(
+                new WorldId("confirmed-retired"), new FrameIndex(1), null, new WorldStateSnapshot(opCode, payload)));
+        }
+
+        [TestCase(false, 0)]
+        [TestCase(false, 1)]
+        [TestCase(false, 2)]
+        [TestCase(true, 0)]
+        [TestCase(true, 1)]
+        [TestCase(true, 2)]
+        public void SnapshotRouting_StageRetirementStopsRemainingStagesAndCommands(bool confirmed, int action)
+        {
+            var context = new BattleContext();
+            var runtime = new BattleSessionRuntime();
+            using var formal = confirmed ? null : runtime.SnapshotRouting;
+            using var confirmation = confirmed ? ConfirmedViewSnapshotRuntime.Create(context) : null;
+            if (!confirmed) formal.Build(BattleStartPlanBuilder.ForWorld("stages", "moba", "client", "1", 30, 0)
+                .Build(), context, null, null, null);
+            var snapshots = context.FrameSnapshots;
+            var pipeline = context.SnapshotPipeline;
+            var commands = context.CmdHandler;
+            using var replacement = new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            var calls = new List<string>();
+            const int opCode = 98766;
+            snapshots.Register<int>(opCode, (in WorldStateSnapshot _, out int value) => { value = 1; return true; });
+            pipeline.Register<int>(opCode, (in WorldStateSnapshot _, out int value) => { value = 1; return true; });
+            FramePacket Packet() => new FramePacket(new WorldId("stages"), new FrameIndex(1), null,
+                new WorldStateSnapshot(opCode, System.Array.Empty<byte>()));
+            using var independent = snapshots.Subscribe<int>(opCode, (_, __) => calls.Add("independent"));
+            using var first = pipeline.AddStage<int>(opCode, 0, (_, __, ___) =>
+            {
+                calls.Add("first");
+                if (action == 0) context.BindSnapshotRouting(snapshots, pipeline, commands);
+                else if (action == 1) context.BindSnapshotRouting(replacement, null, null);
+                else if (confirmed) confirmation.Dispose();
+                else formal.Dispose();
+                snapshots.Feed(Packet());
+            });
+            using var last = pipeline.AddStage<int>(opCode, 1, (_, __, ___) => calls.Add("last"));
+            commands.Register<int>(opCode, (_, __, ___) => calls.Add("command"));
+
+            snapshots.Feed(Packet());
+            snapshots.Feed(Packet());
+
+            CollectionAssert.AreEqual(new[] { "first", "independent", "independent", "independent" }, calls);
+            var current = context.FrameSnapshots;
+            if (confirmed) confirmation.Dispose();
+            else formal.Dispose();
+            Assert.That(context.FrameSnapshots, Is.SameAs(current));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SnapshotRouting_StageCanBuildSuccessorAndContinueOnNewRouting(bool confirmed)
+        {
+            var context = new BattleContext();
+            var runtime = new BattleSessionRuntime();
+            using var formal = confirmed ? null : runtime.SnapshotRouting;
+            using var confirmation = confirmed ? ConfirmedViewSnapshotRuntime.Create(context) : null;
+            var plan = BattleStartPlanBuilder.ForWorld("successor", "moba", "client", "1", 30, 0).Build();
+            if (!confirmed) formal.Build(plan, context, null, null, null);
+            var retired = context.FrameSnapshots;
+            var oldPipeline = context.SnapshotPipeline;
+            const int opCode = 98768;
+            var calls = new List<string>();
+            AbilityKit.Core.Snapshots.Routing.ISnapshotDecoderRegistry.TryDecode<int> decoder =
+                (in WorldStateSnapshot _, out int value) => { value = 1; return true; };
+            ((AbilityKit.Core.Snapshots.Routing.ISnapshotDecoderRegistry)oldPipeline).RegisterDecoder(opCode, decoder);
+            ConfirmedViewSnapshotRuntime successor = null;
+            FramePacket Packet() => new FramePacket(new WorldId("successor"), new FrameIndex(1), null,
+                new WorldStateSnapshot(opCode, System.Array.Empty<byte>()));
+            using var first = oldPipeline.AddStage<int>(opCode, 0, (_, __, ___) =>
+            {
+                calls.Add("old-first");
+                if (confirmed) successor = ConfirmedViewSnapshotRuntime.Create(context);
+                else formal.Build(plan, context, null, null, null);
+                ((AbilityKit.Core.Snapshots.Routing.ISnapshotDecoderRegistry)context.FrameSnapshots).RegisterDecoder(opCode, decoder);
+                ((AbilityKit.Core.Snapshots.Routing.ISnapshotDecoderRegistry)context.SnapshotPipeline).RegisterDecoder(opCode, decoder);
+                context.SnapshotPipeline.AddStage<int>(opCode, 0, (nextContext, nextEnvelope, nextValue) => calls.Add("new-stage"));
+                context.CmdHandler.Register<int>(opCode, (nextContext, nextEnvelope, nextValue) => calls.Add("new-command"));
+                context.FrameSnapshots.Feed(Packet());
+            });
+            using var last = oldPipeline.AddStage<int>(opCode, 1, (_, __, ___) => calls.Add("old-last"));
+            try
+            {
+                retired.Feed(Packet());
+                retired.Feed(Packet());
+                var current = context.FrameSnapshots;
+                if (confirmed) confirmation.Dispose();
+                Assert.That(context.FrameSnapshots, Is.SameAs(current));
+                context.FrameSnapshots.Feed(Packet());
+                CollectionAssert.AreEqual(new[] { "old-first", "new-stage", "new-command", "new-stage", "new-command" }, calls);
+            }
+            finally
+            {
+                successor?.Dispose();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SnapshotRouting_LifecycleConsumedOnceAndPreservesReplacementActor(bool confirmed)
+        {
+            var world = new EntityWorld(initialCapacity: 4);
+            var lookup = new BattleEntityLookup();
+            var factory = new BattleEntityFactory(world, lookup);
+            var context = new BattleContext { EntityWorld = world, EntityLookup = lookup, EntityFactory = factory };
+            var session = new BattleSessionRuntime();
+            using var sessionRouting = confirmed ? null : session.SnapshotRouting;
+            using var confirmedRouting = confirmed ? ConfirmedViewSnapshotRuntime.Create(context) : null;
+            if (!confirmed) sessionRouting.Build(BattleStartPlanBuilder.ForWorld("once", "moba", "client", "1", 30, 0)
+                .WithSync(BattleSyncMode.SnapshotAuthority, BattleViewEventSourceMode.SnapshotOnly).Build(),
+                context, null, null, null);
+            var store = new TestFeatureStore();
+            store.Set(context);
+            var phase = new GamePhaseContext(null, store, null);
+            var feature = confirmed ? null : new BattleSyncFeature();
+            feature?.OnAttach(phase);
+            try
+            {
+                context.FrameSnapshots.Feed(new FramePacket(new WorldId("confirmed-once"), new FrameIndex(1), null,
+                    new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorSpawn, MobaActorSpawnSnapshotCodec.Serialize(new[] {
+                        new MobaActorSpawnSnapshotEntry(7, (int)SpawnEntityKind.Character, 42, 0, 12, 0, 9) }))));
+                Assert.That(context.DirtyEntities, Has.Count.EqualTo(1), "一次出生只能应用一次姿态。");
+                Assert.That(lookup.TryResolve(world, new BattleNetId(7), out var original), Is.True);
+                Assert.That(original.GetRef<BattleTransformComponent>().Position, Is.EqualTo(new Vector3(12, 0, 9)));
+                IEntity replacement = default;
+                var notifications = 0;
+                context.ActorDespawning += (_, __) =>
+                {
+                    notifications++;
+                    replacement = factory.CreateCharacter(new BattleNetId(7));
+                };
+                context.FrameSnapshots.Feed(new FramePacket(new WorldId("confirmed-once"), new FrameIndex(2), null,
+                    new WorldStateSnapshot(MobaOpCodes.Snapshot.ActorDespawn, MobaActorDespawnSnapshotCodec.Serialize(new[] {
+                        new MobaActorDespawnSnapshotEntry(7, (byte)ActorDespawnReason.SceneCleanup) }))));
+                Assert.That(notifications, Is.EqualTo(1));
+                Assert.That(original.IsValid, Is.False);
+                Assert.That(replacement.IsValid, Is.True);
+                Assert.That(lookup.TryResolve(world, new BattleNetId(7), out var current), Is.True);
+                Assert.That(current.Id, Is.EqualTo(replacement.Id));
+            }
+            finally { feature?.OnDetach(phase); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConfirmedRouting_RetiredRawPipelineAndDisposePreserveNewBinding(bool reuseDispatcher)
+        {
+            var context = new BattleContext();
+            using var old = ConfirmedViewSnapshotRuntime.Create(context);
+            var snapshots = old.Snapshots;
+            var raw = 0;
+            using var stage = old.Pipeline.AddStage<AbilityKit.Demo.Moba.Share.StateHashData>(
+                MobaOpCodes.Snapshot.StateHash, 0, (_, __, ___) => raw++);
+            void Feed() => snapshots.Feed(new FramePacket(new WorldId("raw"), new FrameIndex(1), null,
+                new WorldStateSnapshot(MobaOpCodes.Snapshot.StateHash, MobaStateHashSnapshotCodec.Serialize(1, 7))));
+            Feed();
+            Assert.That(raw, Is.EqualTo(1));
+            using var replacement = reuseDispatcher ? null : ConfirmedViewSnapshotRuntime.Create(context);
+            if (reuseDispatcher) context.BindSnapshotRouting(snapshots, old.Pipeline, old.CmdHandler);
+            var currentSnapshots = context.FrameSnapshots;
+            var currentPipeline = context.SnapshotPipeline;
+            var currentCommands = context.CmdHandler;
+            Feed();
+            Assert.That(raw, Is.EqualTo(1), "旧 raw 管线不能在新代执行。");
+            old.Dispose();
+            old.Dispose();
+            Feed();
+            Assert.That(context.FrameSnapshots, Is.SameAs(currentSnapshots));
+            Assert.That(context.SnapshotPipeline, Is.SameAs(currentPipeline));
+            Assert.That(context.CmdHandler, Is.SameAs(currentCommands));
+        }
+
+        /// <summary>
+        /// 快照出生、状态插值及独立投影复用同一工厂映射，且保留各路径的退场语义。
+        /// </summary>
+        [TestCase(SpawnEntityKind.Character, BattleEntityKind.Character)]
+        [TestCase(SpawnEntityKind.Projectile, BattleEntityKind.Projectile)]
+        [TestCase(SpawnEntityKind.Minion, BattleEntityKind.Minion)]
+        [TestCase(SpawnEntityKind.Summon, BattleEntityKind.Summon)]
+        [TestCase(SpawnEntityKind.Building, BattleEntityKind.Building)]
+        public void ActorRoutes_PreserveKindPoseAndLifecycleNotifications(SpawnEntityKind kind, BattleEntityKind expected)
+        {
+            foreach (var route in new[] { "spawn", "interpolation", "independent" })
+            {
+                var world = new EntityWorld(initialCapacity: 4);
+                var lookup = new BattleEntityLookup();
+                var context = new BattleContext { EntityWorld = world, EntityLookup = lookup,
+                    EntityFactory = new BattleEntityFactory(world, lookup) };
+                var despawns = 0;
+                context.ActorDespawning += (actor, reason) =>
+                {
+                    Assert.That(actor.IsValid, Is.True);
+                    Assert.That(reason, Is.EqualTo(ActorDespawnReason.SceneCleanup));
+                    despawns++;
+                };
+                PredictionViewBridge bridge = null;
+                if (route == "spawn")
+                    BattleSnapshotEntityApplier.ApplySpawn(context, ActorSpawnSnapshotMapper.Map(new[] {
+                        new MobaActorSpawnSnapshotEntry(7, (int)kind, 42, 3, 12, 0, 9) }));
+                else if (route == "interpolation")
+                {
+                    var snapshot = new GatewayStateSyncSnapshot(1UL, 1, 0, true, new[] {
+                        new GatewayStateSyncActorSnapshot(7, 12, 0, 9, 0, 0, 0, 20, 80, 2, (int)kind, 42, 3) });
+                    BattleRemoteInterpolationApplier.Apply(context, in snapshot, 0);
+                }
+                else
+                {
+                    bridge = new PredictionViewBridge(world, lookup, context);
+                    var projection = new AbilityKit.Network.Battle.Projection.ActorProjectionData(7, 12, 0, 9,
+                        0, 0, 0, 1, 1, 1, 1, 20, 80, 2, 0, 0, (int)kind, 42, 3,
+                        AbilityKit.Network.Battle.Projection.ActorProjectionFields.SpawnInfo);
+                    bridge.ApplyActor(in projection);
+                }
+                Assert.That(lookup.TryResolve(world, new BattleNetId(7), out var entity), Is.True, route);
+                Assert.That(entity.TryGetRef(out BattleEntityMetaComponent meta), Is.True);
+                Assert.That(meta.Kind, Is.EqualTo(expected), route);
+                Assert.That(meta.EntityCode, Is.EqualTo(42), route);
+                Assert.That(entity.TryGetRef(out BattleTransformComponent transform), Is.True);
+                Assert.That(transform.Position, Is.EqualTo(new Vector3(12, 0, 9)), route);
+                Assert.That(context.DirtyEntities, Does.Contain(entity.Id), route);
+                if (route == "spawn")
+                    BattleSnapshotEntityApplier.ApplyDespawn(context, new[] { new ActorDespawnData(7, ActorDespawnReason.SceneCleanup) });
+                else if (route == "interpolation")
+                {
+                    var empty = new GatewayStateSyncSnapshot(1UL, 2, 0, true, System.Array.Empty<GatewayStateSyncActorSnapshot>());
+                    BattleRemoteInterpolationApplier.Apply(context, in empty, 0);
+                }
+                else bridge.RemoveActor(7, 2);
+                Assert.That(world.AliveCount, Is.Zero, route);
+                Assert.That(lookup.Count, Is.Zero, route);
+                Assert.That(despawns, Is.EqualTo(route == "spawn" ? 1 : 0), route);
+            }
+        }
+
         /// <summary>
         /// 两个玩家英雄的 spawn 快照经序列化→反序列化后，actor 数量和字段保持一致。
         /// 这证明服务端把两个 actor 打成一个 payload 推给客户端时，客户端能正确解码出两个。
@@ -765,6 +1041,124 @@ namespace AbilityKit.Game.Test.UnitTest
             Assert.AreEqual(0, world.AliveCount);
             Assert.AreEqual(0, lookup.Count);
             Assert.IsFalse(lookup.TryResolve(world, new BattleNetId(1001), out _));
+        }
+
+        [Test]
+        public void ApplySpawn_RoutingRetirementDuringCreationStopsPoseAndRemainingActors()
+        {
+            var world = new EntityWorld(initialCapacity: 4);
+            var lookup = new BattleEntityLookup();
+            var context = new BattleContext { EntityWorld = world, EntityLookup = lookup,
+                EntityFactory = new BattleEntityFactory(world, lookup) };
+            using var dispatcher = new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            context.BindSnapshotRouting(dispatcher, null, null);
+            var creations = 0;
+            using var created = world.EntityCreated(_ =>
+            {
+                creations++;
+                context.BindSnapshotRouting(dispatcher, null, null);
+            });
+
+            BattleSnapshotEntityApplier.ApplySpawn(context, ActorSpawnSnapshotMapper.Map(new[] {
+                new MobaActorSpawnSnapshotEntry(7, (int)SpawnEntityKind.Character, 42, 0, 12, 0, 9),
+                new MobaActorSpawnSnapshotEntry(8, (int)SpawnEntityKind.Character, 42, 0, 24, 0, 18) }));
+
+            Assert.That(creations, Is.EqualTo(1));
+            Assert.That(lookup.TryResolve(world, new BattleNetId(7), out var first), Is.True);
+            Assert.That(first.GetRef<BattleTransformComponent>().Position, Is.EqualTo(Vector3.zero));
+            Assert.That(lookup.TryResolve(world, new BattleNetId(8), out _), Is.False);
+            Assert.That(context.DirtyEntities, Is.Null.Or.Empty);
+        }
+
+        [Test]
+        public void ApplyTransform_RoutingRetirementDuringComponentCreationStopsPoseAndRemainingActors()
+        {
+            var world = new EntityWorld(initialCapacity: 4);
+            var lookup = new BattleEntityLookup();
+            var factory = new BattleEntityFactory(world, lookup);
+            var context = new BattleContext { EntityWorld = world, EntityLookup = lookup, EntityFactory = factory };
+            using var dispatcher = new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            context.BindSnapshotRouting(dispatcher, null, null);
+            var first = world.Create("missing-transform");
+            lookup.Bind(new BattleNetId(7), first);
+            var second = factory.CreateCharacter(new BattleNetId(8));
+            using var changed = world.ComponentSet(evt =>
+            {
+                if (evt.EntityId.Equals(first.Id) && evt.Component is BattleTransformComponent)
+                    context.BindSnapshotRouting(dispatcher, null, null);
+            });
+
+            BattleSnapshotEntityApplier.ApplyTransform(context, new[] {
+                new AbilityKit.Demo.Moba.Share.ActorTransformData(7, 12, 0, 0, 0, 1),
+                new AbilityKit.Demo.Moba.Share.ActorTransformData(8, 24, 0, 0, 0, 1) });
+
+            Assert.That(first.GetRef<BattleTransformComponent>().Position, Is.EqualTo(Vector3.zero));
+            Assert.That(second.GetRef<BattleTransformComponent>().Position, Is.EqualTo(Vector3.zero));
+            Assert.That(context.DirtyEntities, Is.Null.Or.Empty);
+        }
+
+        [Test]
+        public void ApplyDespawn_ReentrantSameActorBindingSurvivesNotificationAndDestroy()
+        {
+            foreach (var replaceOnDestroy in new[] { false, true })
+            {
+                var world = new EntityWorld(initialCapacity: 4);
+                var lookup = new BattleEntityLookup();
+                var factory = new BattleEntityFactory(world, lookup);
+                var context = new BattleContext { EntityWorld = world, EntityLookup = lookup, EntityFactory = factory };
+                var original = factory.CreateCharacter(new BattleNetId(7));
+                IEntity replacement = default;
+                if (!replaceOnDestroy)
+                    context.ActorDespawning += (_, __) => replacement = factory.CreateCharacter(new BattleNetId(7));
+                using var destroyed = world.EntityDestroyed(evt =>
+                {
+                    if (replaceOnDestroy && evt.EntityId.Equals(original.Id))
+                        replacement = factory.CreateCharacter(new BattleNetId(7));
+                });
+
+                BattleSnapshotEntityApplier.ApplyDespawn(context, new[] { new ActorDespawnData(7) });
+
+                Assert.That(original.IsValid, Is.False);
+                Assert.That(replacement.IsValid, Is.True);
+                Assert.That(lookup.TryResolve(world, new BattleNetId(7), out var current), Is.True);
+                Assert.That(current.Id, Is.EqualTo(replacement.Id));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ApplyDespawn_RoutingRetirementStopsCurrentAndRemainingActorWrites(bool reuseDispatcher)
+        {
+            var world = new EntityWorld(initialCapacity: 4);
+            var lookup = new BattleEntityLookup();
+            var factory = new BattleEntityFactory(world, lookup);
+            var context = new BattleContext { EntityWorld = world, EntityLookup = lookup, EntityFactory = factory };
+            using var first = new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            using var second = reuseDispatcher ? null : new AbilityKit.Core.Snapshots.Routing.FrameSnapshotDispatcher();
+            context.BindSnapshotRouting(first, null, null);
+            var original = factory.CreateCharacter(new BattleNetId(7));
+            var untouched = factory.CreateCharacter(new BattleNetId(8));
+            context.ObserveActorSpawnIdentity(7, 1);
+            context.ObserveActorSpawnIdentity(8, 1);
+            IEntity replacement = default;
+            var notifications = 0;
+            context.ActorDespawning += (_, __) =>
+            {
+                notifications++;
+                context.BindSnapshotRouting(second ?? first, null, null);
+                replacement = factory.CreateCharacter(new BattleNetId(7));
+                context.ObserveActorSpawnIdentity(7, 2);
+            };
+
+            BattleSnapshotEntityApplier.ApplyDespawn(context, new[] { new ActorDespawnData(7), new ActorDespawnData(8) });
+
+            Assert.That(notifications, Is.EqualTo(1));
+            Assert.That(original.IsValid, Is.True, "换代后停止旧批次，原实例清理由原宿主负责。");
+            Assert.That(untouched.IsValid, Is.True);
+            Assert.That(context.GetActorEntityVersion(8), Is.EqualTo(1));
+            Assert.That(context.GetActorEntityVersion(7), Is.EqualTo(2));
+            Assert.That(lookup.TryResolve(world, new BattleNetId(7), out var current), Is.True);
+            Assert.That(current.Id, Is.EqualTo(replacement.Id));
         }
 
         [Test]

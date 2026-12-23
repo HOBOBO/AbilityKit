@@ -11,21 +11,74 @@ public sealed class MobaBootstrapStagePlanTests
     [Fact]
     public void Initialize_UsesCompleteGeneratedManifest()
     {
-        AppContext.SetSwitch("AbilityKit.Moba.DisableBootstrapStageReflectionFallback", true);
-        try
-        {
-            MobaBootstrapStageInitializer.Initialize();
-
-            var stages = MobaBootstrapStageRegistry.GetAllStages().ToArray();
-            Assert.Equal(10, stages.Length);
-            Assert.DoesNotContain(stages, stage => stage is TemplateFeatureStage);
-            Assert.Equal(10, MobaBootstrapStagePlan.Create(stages).OrderedStages.Count);
-        }
-        finally
-        {
-            AppContext.SetSwitch("AbilityKit.Moba.DisableBootstrapStageReflectionFallback", false);
-        }
+        MobaBootstrapStageInitializer.Initialize();
+        var stages = MobaBootstrapStageRegistry.GetAllStages().ToArray();
+        var declared = typeof(MobaBootstrapStageInitializer).Assembly.GetTypes()
+            .Where(type => type.IsDefined(typeof(MobaBootstrapStageAttribute), inherit: false))
+            .OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(declared);
+        Assert.Equal(declared, stages.Select(stage => stage.GetType()));
+        MobaBootstrapFlowModule.EnsureInitialized();
+        MobaBootstrapStageInitializer.Initialize();
+        Assert.Equal(stages.Length, MobaBootstrapStageRegistry.Count);
+        Assert.All(stages.Zip(MobaBootstrapStageRegistry.GetAllStages()), pair => Assert.Same(pair.First, pair.Second));
+        Assert.DoesNotContain(stages, stage => stage is TemplateFeatureStage);
+        Assert.Equal(declared.Length, MobaBootstrapStagePlan.Create(stages).OrderedStages.Count);
     }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    [Fact]
+    public void Reflection_UsesGeneratedOrderRegardlessOfDiscoveryOrder()
+    {
+        MobaBootstrapStageInitializer.Initialize();
+        var types = typeof(MobaBootstrapStageInitializer).Assembly.GetTypes().OrderByDescending(type => type.FullName, StringComparer.Ordinal);
+        var reflected = MobaBootstrapStageInitializer.CreateReflectedStages(types);
+        Assert.Equal(MobaBootstrapStageRegistry.GetAllStages().Select(stage => stage.GetType()), reflected.Select(stage => stage.GetType()));
+        Assert.IsType<InternalStage>(Assert.Single(MobaBootstrapStageInitializer.CreateReflectedStages(new[] { typeof(InternalStage) })));
+    }
+
+    [Theory]
+    [InlineData(typeof(InvalidStage))]
+    [InlineData(typeof(PrivateConstructorStage))]
+    [InlineData(typeof(HiddenStage))]
+    [InlineData(typeof(AbstractStage))]
+    [InlineData(typeof(GenericStage<>))]
+    public void Reflection_RejectsInvalidDeclarationsInsteadOfSkippingThem(Type invalid)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            MobaBootstrapStageInitializer.CreateReflectedStages(new[] { typeof(InternalStage), invalid }));
+        Assert.Contains(invalid.FullName!, error.Message);
+    }
+
+    [MobaBootstrapStage]
+    internal sealed class InternalStage : MobaBootstrapStageBase { internal InternalStage() { } }
+    [MobaBootstrapStage]
+    internal sealed class InvalidStage { }
+    [MobaBootstrapStage]
+    internal sealed class PrivateConstructorStage : MobaBootstrapStageBase { private PrivateConstructorStage() { } }
+    [MobaBootstrapStage]
+    private sealed class HiddenStage : MobaBootstrapStageBase { }
+    [MobaBootstrapStage]
+    internal abstract class AbstractStage : MobaBootstrapStageBase { }
+    [MobaBootstrapStage]
+    internal sealed class GenericStage<T> : MobaBootstrapStageBase { }
+
+    [Fact]
+    public void Reflection_ReportsStageTypeAndOriginalConstructorFailure()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            MobaBootstrapStageInitializer.CreateReflectedStages(new[] { typeof(ThrowingStage) }));
+        Assert.Contains("bootstrap stage", error.Message);
+        Assert.Contains(typeof(ThrowingStage).FullName!, error.Message);
+        Assert.IsType<FormatException>(error.InnerException);
+    }
+
+    [MobaBootstrapStage]
+    internal sealed class ThrowingStage : MobaBootstrapStageBase
+    {
+        internal ThrowingStage() => throw new FormatException();
+    }
+#endif
 
     [Fact]
     public void Freeze_UsesOnePlanAndRejectsLateRegistrations()

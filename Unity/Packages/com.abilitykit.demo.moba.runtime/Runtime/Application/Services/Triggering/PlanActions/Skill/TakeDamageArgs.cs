@@ -4,6 +4,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// <summary>
     /// take_damage Action 的强类型参数。
     /// </summary>
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.DamageAttack, "reason_param")]
     [GenerateMobaPlanActionSchema(AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions.TakeDamage,
         AuthoringDisplayName = "承受伤害", AuthoringCategory = "Action/Combat")]
     public readonly struct TakeDamageArgs

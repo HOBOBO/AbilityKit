@@ -1268,7 +1268,9 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             Assert.That(dieCount, Is.EqualTo(2));
 
             lifecycle.Dispose();
+            deaths.OnDeinit(null);
             deaths.Dispose();
+            Assert.That(eventBus.HasSubscribers(DamagePipelineEvents.Bound.HealthCommitted.Key), Is.False);
             registry.Dispose();
             entities.Dispose();
         }

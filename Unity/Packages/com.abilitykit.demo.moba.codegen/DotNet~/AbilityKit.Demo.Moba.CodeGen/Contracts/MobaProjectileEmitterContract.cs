@@ -3,13 +3,15 @@ using Microsoft.CodeAnalysis;
 
 namespace AbilityKit.Demo.Moba.CodeGen
 {
+    /// <summary>
+    /// 按外部程序集发现与实例化的要求检查发射序列声明。
+    /// </summary>
     internal static class MobaProjectileEmitterContract
     {
         public const string AttributeMetadataName =
             "AbilityKit.Demo.Moba.Services.Projectile.Launch.MobaProjectileEmitterAttribute";
         public const string InterfaceMetadataName =
             "AbilityKit.Demo.Moba.Services.Projectile.Launch.IMobaProjectileLaunchSequence";
-        public const string EmitterTypeMetadataName = "AbilityKit.Demo.Moba.ProjectileEmitterType";
 
         public static bool TryCreateMapping(
             INamedTypeSymbol ownerType,
@@ -54,7 +56,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             INamedTypeSymbol interfaceType,
             out string error)
         {
-            if (type.IsAbstract || type.IsGenericType)
+            if (!GeneratedCodeSymbolRules.IsConcreteNonGeneric(type))
             {
                 error = "the type must be concrete and non-generic";
                 return false;
@@ -66,15 +68,9 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 return false;
             }
 
-            if (!IsAccessibleFromGeneratedCode(type))
+            if (!GeneratedCodeSymbolRules.HasPublicParameterlessConstructor(type))
             {
-                error = "the type must be accessible from generated code";
-                return false;
-            }
-
-            if (!type.InstanceConstructors.Any(IsAccessibleParameterlessConstructor))
-            {
-                error = "the type must have a parameterless constructor accessible from generated code";
+                error = "assembly discovery requires a public parameterless constructor";
                 return false;
             }
 
@@ -82,28 +78,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
             return true;
         }
 
-        private static bool IsAccessibleParameterlessConstructor(IMethodSymbol constructor)
-        {
-            return constructor.Parameters.Length == 0 &&
-                   (constructor.DeclaredAccessibility == Accessibility.Public ||
-                    constructor.DeclaredAccessibility == Accessibility.Internal ||
-                    constructor.DeclaredAccessibility == Accessibility.ProtectedOrInternal);
-        }
-
-        private static bool IsAccessibleFromGeneratedCode(INamedTypeSymbol type)
-        {
-            for (var current = type; current != null; current = current.ContainingType)
-            {
-                if (current.DeclaredAccessibility != Accessibility.Public &&
-                    current.DeclaredAccessibility != Accessibility.Internal &&
-                    current.DeclaredAccessibility != Accessibility.ProtectedOrInternal)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
     }
 
     internal sealed class MobaProjectileEmitterMapping

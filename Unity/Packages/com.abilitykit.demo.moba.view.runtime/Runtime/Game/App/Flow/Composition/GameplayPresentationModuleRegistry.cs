@@ -5,9 +5,20 @@ using UnityEngine;
 
 namespace AbilityKit.Game.Flow
 {
+    /// <summary>
+    /// 玩法 HUD 消费者，负责自己创建的 UI 和状态订阅。
+    /// 宿主在部分绑定失败时也会调用 Dispose；不得释放借用的根节点或其他消费者的 UI。
+    /// </summary>
     internal interface IGameplayHudModule : IDisposable
     {
+        /// <summary>
+        /// 在借用的根节点下创建本模块 UI 并订阅表现状态，失败时保留可释放的资源引用。
+        /// </summary>
         void Bind(RectTransform root, BattleGameplayPresentationState state);
+
+        /// <summary>
+        /// 更新本地角色绑定；首次调用属于模块交接前的准备，后续调用沿宿主 Tick 执行。
+        /// </summary>
         void SetLocalActorId(int actorId);
     }
 
@@ -37,10 +48,11 @@ namespace AbilityKit.Game.Flow
             return this;
         }
 
+        /// <summary>
+        /// 创建投影模块；未注册或工厂返回空值时报告模块标识，工厂异常原样传播。
+        /// </summary>
         public IGameplayProjectionModule CreateProjection(string id) =>
-            _projection.TryGetValue(id, out var factory)
-                ? factory()
-                : throw new InvalidOperationException("Gameplay projection module is missing: " + id);
+            Create(_projection, id, "projection");
 
         public GameplayPresentationModuleRegistry RegisterHud(string id, Func<IGameplayHudModule> factory)
         {
@@ -58,15 +70,31 @@ namespace AbilityKit.Game.Flow
             return this;
         }
 
+        /// <summary>
+        /// 创建 HUD 模块；未注册或工厂返回空值时报告模块标识，工厂异常原样传播。
+        /// 成功返回后由宿主负责模块生命周期；返回前创建的资源仍由工厂负责。
+        /// </summary>
         public IGameplayHudModule CreateHud(string id) =>
-            _hud.TryGetValue(id, out var factory)
-                ? factory()
-                : throw new InvalidOperationException("Gameplay HUD module is missing: " + id);
+            Create(_hud, id, "HUD");
 
+        /// <summary>
+        /// 创建结算模块；未注册或工厂返回空值时报告模块标识，工厂异常原样传播。
+        /// </summary>
         public IGamePhaseFeature CreateSettlement(string id) =>
-            _settlement.TryGetValue(id, out var factory)
-                ? factory()
-                : throw new InvalidOperationException("Gameplay settlement module is missing: " + id);
+            Create(_settlement, id, "settlement");
+
+        /*
+         * 注册校验不执行工厂；实际创建时统一报告空结果，保留模块种类和标识，
+         * 让宿主按原失败清理路径撤销订阅，而不是在稍后的 Bind 中出现空引用。
+         */
+        private static T Create<T>(Dictionary<string, Func<T>> factories, string id, string kind)
+            where T : class
+        {
+            if (string.IsNullOrWhiteSpace(id) || !factories.TryGetValue(id, out var factory))
+                throw new InvalidOperationException($"Gameplay {kind} module is missing: {id}");
+            return factory() ?? throw new InvalidOperationException(
+                $"Gameplay {kind} module factory returned null: {id}");
+        }
 
         public void Validate(GameplayPresentationProfile profile)
         {

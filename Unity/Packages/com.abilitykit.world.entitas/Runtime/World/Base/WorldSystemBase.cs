@@ -81,6 +81,9 @@ namespace AbilityKit.Ability.World
             }
 
             using var scope = ProfilerHub.Begin(_profilerScopeName).ToScope();
+#if NET10_0_OR_GREATER
+            using var measurement = AbilityKit.Diagnostics.ThreadStage.Begin(_profilerScopeName);
+#endif
             OnExecute();
         }
 

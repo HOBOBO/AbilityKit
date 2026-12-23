@@ -86,6 +86,44 @@ public sealed class MobaSharedShieldSchemaTests
         }
     }
 
+    [Theory]
+    [InlineData(0.1d, false)]
+    [InlineData(-0.1d, false)]
+    [InlineData(double.NaN, false)]
+    [InlineData(double.PositiveInfinity, false)]
+    [InlineData(double.NegativeInfinity, false)]
+    [InlineData(double.MaxValue, false)]
+    [InlineData(2147483648d, true)]
+    public void Fixed_arguments_keep_single_precision_before_conversion(double value, bool overflows)
+    {
+        var joinArgs = new Dictionary<string, ActionArgValue>
+        {
+            ["pool_id"] = ActionArgValue.OfConst(12, "pool_id"),
+            ["weight"] = ActionArgValue.OfConst(value, "weight"),
+            ["max_consume"] = ActionArgValue.OfConst(value, "max_consume"),
+        };
+        var transferArgs = new Dictionary<string, ActionArgValue>
+        {
+            ["instance_id"] = ActionArgValue.OfConst(21, "instance_id"),
+            ["transfer_ratio"] = ActionArgValue.OfConst(value, "transfer_ratio"),
+        };
+        var join = JoinSharedShieldSchema.Instance;
+        var transfer = TransferShieldSchema.Instance;
+        Assert.True(join.TryValidateArgs(joinArgs.ToArray(), out var joinError), joinError);
+        Assert.True(transfer.TryValidateArgs(transferArgs.ToArray(), out var transferError), transferError);
+        if (overflows)
+        {
+            Assert.Throws<OverflowException>(() => join.ParseArgs(joinArgs, default));
+            Assert.Throws<OverflowException>(() => transfer.ParseArgs(transferArgs, default));
+            return;
+        }
+
+        var expected = MobaResourceFixedConvert.ToFixed((float)value).RawValue;
+        var parsed = join.ParseArgs(joinArgs, default);
+        Assert.Equal((expected, expected), (parsed.Weight.RawValue, parsed.MaxConsumeValue.RawValue));
+        Assert.Equal(expected, transfer.ParseArgs(transferArgs, default).Ratio.RawValue);
+    }
+
     private static void AssertRequiredIdentity<TArgs>(
         MobaPlanActionSchemaBase<TArgs> schema, string actionName, string canonicalName, string alias)
     {

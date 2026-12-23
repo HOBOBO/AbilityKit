@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Game.Flow.Battle.Hud;
+using AbilityKit.Game.Platform.Unity.Presentation;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -92,7 +93,7 @@ namespace AbilityKit.Game.Flow
 
                 if (BattleHudStatusCueFilter.IsTagCue(in entry))
                 {
-                    if (!BattleHudStatusCueFilter.TryResolveTagPresentation(in entry, out var tag)) continue;
+                    if (!BattleTagPresentationResolver.TryResolve(in entry, out var tag)) continue;
                     var tagLabel = string.IsNullOrWhiteSpace(tag.DisplayName) ? tag.LocalizationKey : tag.DisplayName;
                     _active[entry.InstanceKey] = new Status(
                         tagLabel,

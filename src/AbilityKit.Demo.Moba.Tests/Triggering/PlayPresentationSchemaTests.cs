@@ -22,7 +22,8 @@ public sealed class PlayPresentationSchemaTests
             ["y"] = ActionArgValue.OfConst(23, "y"),
             ["z"] = ActionArgValue.OfConst(34, "z"),
             ["scale"] = ActionArgValue.OfConst(1.5, "scale"),
-            ["radius"] = ActionArgValue.OfConst(4.5, "radius")
+            ["radius"] = ActionArgValue.OfConst(4.5, "radius"),
+            ["request_key"] = ActionArgValue.OfString("must not come from config", "request_key")
         };
 
         var schema = PlayPresentationSchema.Instance;
@@ -39,6 +40,23 @@ public sealed class PlayPresentationSchemaTests
         Assert.Equal(1.5f, parsed.Scale);
         Assert.Equal(4.5f, parsed.Radius);
         Assert.Null(parsed.RequestKey);
+    }
+
+    [Fact]
+    public void Direct_call_keeps_single_parameter_constructor_and_defaults()
+    {
+        Assert.NotNull(typeof(PlayPresentationArgs).GetConstructor(new[] { typeof(int) }));
+        var actual = new PlayPresentationArgs(123);
+        var expected = PlayPresentationSchema.Instance.ParseArgs(new Dictionary<string, ActionArgValue>
+        {
+            ["template_id"] = ActionArgValue.OfConst(123, "template_id")
+        }, default);
+
+        Assert.Equal(expected, actual);
+        Assert.Equal(1f, actual.Scale);
+        Assert.Null(actual.RequestKey);
+        var explicitKey = new PlayPresentationArgs(123) { RequestKey = "direct" };
+        Assert.Equal("direct", explicitKey.RequestKey);
     }
 
     [Theory]

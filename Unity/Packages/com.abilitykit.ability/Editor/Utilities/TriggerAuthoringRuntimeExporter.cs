@@ -7,6 +7,7 @@ using System.Text;
 using AbilityKit.Ability.Config.Authoring;
 using AbilityKit.Editor.Platform.Export;
 using AbilityKit.Triggering.Blackboard;
+using AbilityKit.Triggering.Runtime.Plan;
 using Newtonsoft.Json;
 using RuntimeStableStringId = AbilityKit.Triggering.Eventing.StableStringId;
 
@@ -357,7 +358,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                 actionList = new List<TriggerAuthoringRuntimeActionDto>();
                 CompileActions(compileContext, actions, path + ".actions", context, strings, diagnostics, actionList);
             }
-            if (executionRoot == null && (actionList == null || actionList.Count == 0))
+            if (executionRoot == null && (actionList == null || actionList.Count == 0) &&
+                !(TriggerAuthoringValidator.AllowsConditionOnly(trigger, condition) && HasCompiledCondition(predicate)))
                 AddError(diagnostics, "TRG2005", path + ".actions", "已启用的触发器必须至少编译出一个行为。");
             TriggerAuthoringDiagnostic.MarkExpandedNodes(diagnostics, expandedDiagnosticsStart);
 
@@ -438,6 +440,34 @@ namespace AbilityKit.Ability.Editor.Utilities
                    string.Equals(mode, "once", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(mode, "repeat", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(mode, "cooldown", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool HasCompiledCondition(TriggerAuthoringRuntimePredicateDto predicate)
+        {
+            if (predicate?.Kind != "expr" || predicate.Nodes == null) return false;
+            var depth = 0;
+            foreach (var node in predicate.Nodes)
+            {
+                switch (node?.Kind)
+                {
+                    case "Const":
+                    case "CompareNumeric":
+                    case "Function":
+                        depth++;
+                        break;
+                    case "Not":
+                        if (depth < 1) return false;
+                        break;
+                    case "And":
+                    case "Or":
+                        if (depth < 2) return false;
+                        depth--;
+                        break;
+                    default:
+                        return false;
+                }
+            }
+            return depth == 1;
         }
 
         private static TriggerAuthoringRuntimePredicateDto CompilePredicate(
@@ -1349,22 +1379,36 @@ namespace AbilityKit.Ability.Editor.Utilities
                 ActionId = RuntimeStableStringId.Get("action:" + node.Type),
                 Args = new Dictionary<string, TriggerAuthoringRuntimeValueRefDto>(StringComparer.Ordinal)
             };
+            var texts = descriptor.RuntimeTextLiteralValidator != null ? new List<KeyValuePair<string, ActionArgValue>>() : null;
             foreach (var argument in TriggerAuthoringArgumentPathResolver.EnumerateRuntimeActionArguments(node.Arguments, path, diagnostics))
             {
                 var writeTarget = !argument.Nested && IsWriteParameter(descriptor, argument.Name);
-                var typedActionValue = !argument.Nested && string.Equals(node.Type, "set_var", StringComparison.Ordinal) &&
-                                       string.Equals(argument.Name, "value", StringComparison.Ordinal);
+                var typedActionValue = TriggerAuthoringArgumentPathResolver.IsTypedActionValue(node.Type, argument.Name, argument.Nested);
                 var valueRef = argument.ListItem.HasValue ? Const(argument.ListItem.Value) : CompileValue(
                     compileContext, argument.Value, argument.Path, context, strings, diagnostics, true, writeTarget, typedActionValue);
-                if (valueRef != null)
-                    AddRuntimeActionArgument(diagnostics, action.Args, argument.Name, valueRef, argument.Path);
+                if (valueRef != null && AddRuntimeActionArgument(diagnostics, action.Args, argument.Name, valueRef, argument.Path) &&
+                    texts != null && TriggerAuthoringArgumentPathResolver.TryReadTextLiteral(argument.Name, argument.Value, out var text))
+                    texts.Add(text);
             }
             descriptor.ValidateRuntimeArgumentPresence(diagnostics, path, action.Args.Keys);
+            if ((descriptor.RuntimeNumericConstantValidator != null || texts != null) && !HasErrorsAtOrBelow(diagnostics, path))
+            {
+                List<KeyValuePair<string, ActionArgValue>> numbers = null;
+                if (descriptor.RuntimeNumericConstantValidator != null)
+                {
+                    numbers = new List<KeyValuePair<string, ActionArgValue>>();
+                    foreach (var argument in action.Args)
+                        if (argument.Value.Kind == "Const")
+                            numbers.Add(new KeyValuePair<string, ActionArgValue>(argument.Key,
+                                new ActionArgValue(NumericValueRef.Const(argument.Value.ConstValue), argument.Key)));
+                }
+                descriptor.ValidateRuntimeActionConstants(diagnostics, path, numbers, texts);
+            }
             action.Arity = Math.Min(2, action.Args.Count);
             return action;
         }
 
-        private static void AddRuntimeActionArgument(
+        private static bool AddRuntimeActionArgument(
             ICollection<TriggerAuthoringDiagnostic> diagnostics,
             IDictionary<string, TriggerAuthoringRuntimeValueRefDto> output,
             string name,
@@ -1374,9 +1418,10 @@ namespace AbilityKit.Ability.Editor.Utilities
             if (output.ContainsKey(name))
             {
                 AddError(diagnostics, "TRG2081", path, $"运行时参数“{name}”被重复生成。");
-                return;
+                return false;
             }
             output[name] = value;
+            return true;
         }
 
         private static int FirstEnabledChildIndex(IReadOnlyList<TriggerNodeData> children)
@@ -1495,40 +1540,29 @@ namespace AbilityKit.Ability.Editor.Utilities
             switch (value.Source)
             {
                 case TriggerValueSource.Constant:
+                    if (TriggerAuthoringArgumentPathResolver.TryReadRuntimeNumericConstant(value, typedActionValue, out var constant))
+                    {
+                        if (value.Type != TriggerValueType.String) return Const(constant);
+                        if (!allowStringConstant)
+                        {
+                            AddError(diagnostics, "TRG2053", path, "String 常量不能作为数值条件或模板值。");
+                            return null;
+                        }
+                        var stringId = (int)constant;
+                        if (strings.TryGetValue(stringId, out var existing) && !string.Equals(existing, value.StringValue ?? string.Empty, StringComparison.Ordinal))
+                        {
+                            AddError(diagnostics, "TRG2054", path, $"检测到字符串表哈希冲突，ID 为 {stringId}。");
+                            return null;
+                        }
+                        strings[stringId] = value.StringValue ?? string.Empty;
+                        return Const(constant);
+                    }
                     switch (value.Type)
                     {
-                        case TriggerValueType.Integer:
-                        case TriggerValueType.Entity:
-                        case TriggerValueType.ObjectId:
-                            return Const(value.IntegerValue);
-                        case TriggerValueType.Number:
-                            return Const(value.NumberValue);
                         case TriggerValueType.Boolean:
-                            return typedActionValue
-                                ? new TriggerAuthoringRuntimeValueRefDto { Kind = "Bool", BoolValue = value.BooleanValue }
-                                : Const(value.BooleanValue ? 1d : 0d);
+                            return new TriggerAuthoringRuntimeValueRefDto { Kind = "Bool", BoolValue = value.BooleanValue };
                         case TriggerValueType.String:
-                            if (typedActionValue)
-                            {
-                                return new TriggerAuthoringRuntimeValueRefDto
-                                {
-                                    Kind = "String",
-                                    StringValue = value.StringValue ?? string.Empty
-                                };
-                            }
-                            if (!allowStringConstant)
-                            {
-                                AddError(diagnostics, "TRG2053", path, "String 常量不能作为数值条件或模板值。");
-                                return null;
-                            }
-                            var stringId = RuntimeStableStringId.Get("str:" + (value.StringValue ?? string.Empty));
-                            if (strings.TryGetValue(stringId, out var existing) && !string.Equals(existing, value.StringValue ?? string.Empty, StringComparison.Ordinal))
-                            {
-                                AddError(diagnostics, "TRG2054", path, $"检测到字符串表哈希冲突，ID 为 {stringId}。");
-                                return null;
-                            }
-                            strings[stringId] = value.StringValue ?? string.Empty;
-                            return Const(stringId);
+                            return new TriggerAuthoringRuntimeValueRefDto { Kind = "String", StringValue = value.StringValue ?? string.Empty };
                         default:
                             AddError(diagnostics, "TRG2055", path + ".type", $"Runtime Plan 导出不支持常量类型 {value.Type}。");
                             return null;

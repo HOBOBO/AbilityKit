@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.Config.Authoring;
+using AbilityKit.Triggering.Runtime.Plan;
 
 namespace AbilityKit.Ability.Editor.Utilities
 {
@@ -106,18 +107,35 @@ namespace AbilityKit.Ability.Editor.Utilities
         }
 
         /// <summary>
-        /// 为带语义引用的参数声明来源限制，并允许复用扩展条件已有的字段级诊断。
+        /// 在不改变参数类型、语义及选项的前提下收紧来源，并复用扩展声明的诊断。
         /// </summary>
-        internal TriggerParameterDescriptor(
-            string name,
-            TriggerValueType type,
-            string semanticId,
-            bool required,
+        internal TriggerParameterDescriptor WithSourceRestriction(
             TriggerValueSourceMask allowedSources,
-            (string Code, string Message) invalidSourceDiagnostic)
-            : this(name, type, required, allowedSources, TriggerParameterAccess.Read, null, null, semanticId,
-                TriggerParameterSemanticPolicy.ValidateConstant, null, invalidSourceDiagnostic)
+            (string Code, string Message) invalidSourceDiagnostic,
+            bool reportAtArgumentGroup = false)
         {
+            var sources = AllowedSources & allowedSources;
+            if (sources == TriggerValueSourceMask.None)
+                throw new ArgumentException("参数来源限制没有可用交集。", nameof(allowedSources));
+            return Copy(Name, sources, invalidSourceDiagnostic, reportAtArgumentGroup);
+        }
+
+        /// <summary>
+        /// 将同一参数契约投影到已声明的其他作者化字段名，不丢失来源及语义约束。
+        /// </summary>
+        internal TriggerParameterDescriptor WithName(string name) =>
+            name == Name ? this : Copy(name, AllowedSources, InvalidSourceDiagnostic, InvalidSourceDiagnosticAtArgumentGroup);
+
+        private TriggerParameterDescriptor Copy(string name, TriggerValueSourceMask allowedSources,
+            (string Code, string Message)? invalidSourceDiagnostic, bool reportAtArgumentGroup)
+        {
+            return new TriggerParameterDescriptor(name, Type, Required, allowedSources, Access, RequiredGroup, Fields,
+                SemanticId, SemanticPolicy, Options, invalidSourceDiagnostic, reportAtArgumentGroup)
+            {
+                PayloadFieldReadType = PayloadFieldReadType,
+                PayloadFieldReadOn = PayloadFieldReadOn,
+                NumericCreationDefault = NumericCreationDefault,
+            };
         }
 
         private TriggerParameterDescriptor(
@@ -130,8 +148,9 @@ namespace AbilityKit.Ability.Editor.Utilities
             IReadOnlyList<TriggerParameterDescriptor> fields,
             string semanticId,
             TriggerParameterSemanticPolicy semanticPolicy,
-            TriggerParameterOption[] options,
-            (string Code, string Message)? invalidSourceDiagnostic = null)
+            IReadOnlyList<TriggerParameterOption> options,
+            (string Code, string Message)? invalidSourceDiagnostic = null,
+            bool invalidSourceDiagnosticAtArgumentGroup = false)
         {
             Name = name ?? string.Empty;
             Type = type;
@@ -156,6 +175,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             Fields = fields ?? Array.Empty<TriggerParameterDescriptor>();
             Options = options ?? Array.Empty<TriggerParameterOption>();
             InvalidSourceDiagnostic = invalidSourceDiagnostic;
+            InvalidSourceDiagnosticAtArgumentGroup = invalidSourceDiagnosticAtArgumentGroup;
             SemanticId = semanticId?.Trim() ?? string.Empty;
             SemanticPolicy = string.IsNullOrEmpty(SemanticId)
                 ? TriggerParameterSemanticPolicy.None
@@ -167,12 +187,17 @@ namespace AbilityKit.Ability.Editor.Utilities
         public bool Required { get; }
         public TriggerValueSourceMask AllowedSources { get; }
         internal (string Code, string Message)? InvalidSourceDiagnostic { get; }
+        internal bool InvalidSourceDiagnosticAtArgumentGroup { get; }
         public TriggerParameterAccess Access { get; }
         public string RequiredGroup { get; }
         public IReadOnlyList<TriggerParameterDescriptor> Fields { get; }
         public IReadOnlyList<TriggerParameterOption> Options { get; }
         public string SemanticId { get; }
         public TriggerParameterSemanticPolicy SemanticPolicy { get; }
+        /// <summary>
+        /// 新建标量常量字段的初始值（整数、数值或布尔的 0/1）；不补齐缺省参数，不覆盖已有值。
+        /// </summary>
+        public double? NumericCreationDefault { get; set; }
         internal TriggerValueType PayloadFieldReadType { get; set; } = TriggerValueType.Integer;
         internal Type PayloadFieldReadOn { get; set; }
     }
@@ -241,6 +266,43 @@ namespace AbilityKit.Ability.Editor.Utilities
         /// 返回首条错误或 null，不替代参数类型、来源及语义引用校验。
         /// </summary>
         public Func<IReadOnlyCollection<string>, string> RuntimeArgumentPresenceValidator { get; set; }
+
+        /// <summary>
+        /// 已展开的运行时数值常量校验；仅包含可直接确定的数值，不执行动作、不补齐缺省参数。
+        /// 返回首条错误或 null；不替代完整 Schema 校验。
+        /// </summary>
+        public Func<KeyValuePair<string, ActionArgValue>[], string> RuntimeNumericConstantValidator { get; set; }
+
+        /// <summary>
+        /// 已展开的文本字面值校验，读取编码前的原文，不包含字符串 ID、引用或缺省值。
+        /// 返回首条错误或 null；不替代完整 Schema 校验。
+        /// </summary>
+        public Func<KeyValuePair<string, ActionArgValue>[], string> RuntimeTextLiteralValidator { get; set; }
+
+        internal void ValidateRuntimeActionConstants(ICollection<TriggerAuthoringDiagnostic> diagnostics, string path,
+            List<KeyValuePair<string, ActionArgValue>> numbers, List<KeyValuePair<string, ActionArgValue>> texts)
+        {
+            if (ValidateRuntimeConstants(diagnostics, path, numbers, RuntimeNumericConstantValidator, "数值"))
+                ValidateRuntimeConstants(diagnostics, path, texts, RuntimeTextLiteralValidator, "文本字面值");
+        }
+
+        private bool ValidateRuntimeConstants(ICollection<TriggerAuthoringDiagnostic> diagnostics, string path,
+            List<KeyValuePair<string, ActionArgValue>> constants, Func<KeyValuePair<string, ActionArgValue>[], string> validator, string label)
+        {
+            if (validator == null) return true;
+            try
+            {
+                var error = validator(constants.ToArray());
+                if (error == null) return true;
+                diagnostics.Add(new TriggerAuthoringDiagnostic("TRG1216", TriggerAuthoringDiagnosticSeverity.Error, path + ".arguments", error));
+            }
+            catch (Exception error)
+            {
+                diagnostics.Add(new TriggerAuthoringDiagnostic("TRG1221", TriggerAuthoringDiagnosticSeverity.Error, path + ".type",
+                    $"行为“{Type}”的扩展{label}校验器失败：{error.Message}"));
+            }
+            return false;
+        }
 
         internal void ValidateRuntimeArgumentPresence(ICollection<TriggerAuthoringDiagnostic> diagnostics,
             string path, IReadOnlyCollection<string> keys)
@@ -1024,6 +1086,11 @@ namespace AbilityKit.Ability.Editor.Utilities
 
     internal static class TriggerAuthoringValidator
     {
+        internal static bool AllowsConditionOnly(TriggerDefinitionData trigger, TriggerNodeData resolvedCondition) =>
+            trigger != null && trigger.EntryMode == TriggerEntryMode.Callable && trigger.Actions == null &&
+            resolvedCondition?.Enabled == true && resolvedCondition.Kind == TriggerNodeKind.Condition &&
+            TriggerAuthoringRuntimeExporter.TryParseScope(trigger.Scope, out var scope) && scope == 0;
+
         public static List<TriggerAuthoringDiagnostic> Validate(
             TriggerAuthoringModuleData module,
             TriggerTypeDescriptorCatalog catalog = null)
@@ -1108,7 +1175,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 TriggerEventDefinitionData eventDefinition = null;
                 if (effectiveTrigger.EntryMode == TriggerEntryMode.Event &&
                     !string.IsNullOrWhiteSpace(effectiveTrigger.Event) && context.Events != null &&
-                    !context.Events.TryResolveForAuthoring(effectiveTrigger.Event, out eventDefinition))
+                    !context.Events.TryResolveForAuthoring(effectiveTrigger, out eventDefinition))
                 {
                     AddError(diagnostics, "TRG1400", path + ".event", $"未知事件：{effectiveTrigger.Event}。");
                 }
@@ -1130,9 +1197,10 @@ namespace AbilityKit.Ability.Editor.Utilities
                     declaredTriggerKeys);
                 foreach (var pair in declaredTriggerKeys) triggerKeys[pair.Key] = pair.Value;
                 ValidateTemplateReference(diagnostics, trigger, path, context, eventDefinition, moduleKeys);
+                var resolvedCondition = effectiveTrigger.Condition;
                 if (trigger.Template == null || trigger.Condition != null)
-                    ValidateResolvedNode(diagnostics, module, effectiveTrigger.Condition, TriggerNodeKind.Condition, path + ".condition", catalog, triggerKeys, eventDefinition, context.GlobalBlackboard, context.References);
-                if (trigger.Template == null || trigger.Actions != null)
+                    resolvedCondition = ValidateResolvedNode(diagnostics, module, effectiveTrigger.Condition, TriggerNodeKind.Condition, path + ".condition", catalog, triggerKeys, eventDefinition, context.GlobalBlackboard, context.References);
+                if ((trigger.Template == null || trigger.Actions != null) && !AllowsConditionOnly(effectiveTrigger, resolvedCondition))
                     ValidateResolvedNode(diagnostics, module, effectiveTrigger.Actions, TriggerNodeKind.Action, path + ".actions", catalog, triggerKeys, eventDefinition, context.GlobalBlackboard, context.References);
 
                 if (effectiveTrigger.Actions != null && TriggerAuthoringGroupResolver.TryExpand(
@@ -1409,7 +1477,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                     localKeys,
                     eventDefinition,
                     globalBlackboard,
-                    null);
+                    null,
+                    path + ".arguments");
             }
 
             foreach (var pair in bindings)
@@ -1533,7 +1602,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                     localKeys,
                     eventDefinition,
                     context.GlobalBlackboard,
-                    context.References);
+                    context.References,
+                    path + ".template.bindings");
             }
 
             foreach (var pair in parameters)
@@ -1611,7 +1681,7 @@ namespace AbilityKit.Ability.Editor.Utilities
             }
         }
 
-        private static void ValidateResolvedNode(
+        private static TriggerNodeData ValidateResolvedNode(
             List<TriggerAuthoringDiagnostic> diagnostics,
             TriggerAuthoringModuleData module,
             TriggerNodeData node,
@@ -1636,7 +1706,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     failure != null ? failure.Code : "TRG1505",
                     path + ".groupReference",
                     failure != null ? failure.Message : $"无法解析{KindLabel(expectedKind)}分组引用。");
-                return;
+                return null;
             }
 
             var start = diagnostics.Count;
@@ -1664,6 +1734,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                     references);
             }
             TriggerAuthoringDiagnostic.MarkExpandedNodes(diagnostics, start);
+            return expanded;
         }
 
         private static void ValidateReferenceShape(
@@ -1873,7 +1944,7 @@ namespace AbilityKit.Ability.Editor.Utilities
         }
 
         private static void ValidateNode(
-            ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            List<TriggerAuthoringDiagnostic> diagnostics,
             TriggerNodeData node,
             TriggerNodeKind expectedKind,
             string path,
@@ -1890,6 +1961,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 return;
             }
             if (!node.Enabled) return;
+            var diagnosticStart = diagnostics.Count;
             if (node.Kind != expectedKind)
                 AddError(diagnostics, "TRG1201", path + ".kind", $"节点应为{KindLabel(expectedKind)}，当前为{KindLabel(node.Kind)}。");
             if (string.IsNullOrWhiteSpace(node.Type))
@@ -1959,7 +2031,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                     localKeys,
                     eventDefinition,
                     globalBlackboard,
-                    references);
+                    references,
+                    path + ".arguments");
             }
 
             ValidateSetVariableTypes(diagnostics, node, arguments, path);
@@ -1997,11 +2070,53 @@ namespace AbilityKit.Ability.Editor.Utilities
                 descriptor.ValidateRuntimeArgumentPresence(diagnostics, path, runtimeKeys);
             }
 
+            if (expectedKind == TriggerNodeKind.Action &&
+                (descriptor.RuntimeNumericConstantValidator != null || descriptor.RuntimeTextLiteralValidator != null) &&
+                !HasErrorsSince(diagnostics, diagnosticStart))
+            {
+                var numbers = descriptor.RuntimeNumericConstantValidator != null ? new List<KeyValuePair<string, ActionArgValue>>() : null;
+                var texts = descriptor.RuntimeTextLiteralValidator != null ? new List<KeyValuePair<string, ActionArgValue>>() : null;
+                foreach (var argument in TriggerAuthoringArgumentPathResolver.EnumerateRuntimeActionArguments(nodeArguments, path, null))
+                {
+                    if (texts != null && TriggerAuthoringArgumentPathResolver.TryReadTextLiteral(argument.Name, argument.Value, out var text))
+                        texts.Add(text);
+                    if (numbers == null) continue;
+                    double number;
+                    if (argument.ListItem.HasValue)
+                        number = argument.ListItem.Value;
+                    else if (!TriggerAuthoringArgumentPathResolver.TryReadRuntimeNumericConstant(argument.Value,
+                        TriggerAuthoringArgumentPathResolver.IsTypedActionValue(node.Type, argument.Name, argument.Nested), out number)) continue;
+                    numbers.Add(new KeyValuePair<string, ActionArgValue>(argument.Name, new ActionArgValue(NumericValueRef.Const(number), argument.Name)));
+                }
+                descriptor.ValidateRuntimeActionConstants(diagnostics, path, numbers, texts);
+            }
+
+            if (expectedKind == TriggerNodeKind.Condition && catalog.TryGetConditionCompiler(node.Type, out var compiler) &&
+                compiler is ITriggerAuthoringConditionArgumentValidator validator && !HasErrorsSince(diagnostics, diagnosticStart))
+            {
+                try
+                {
+                    validator.ValidateArguments(new TriggerAuthoringConditionArgumentContext(node, path, diagnostics,
+                        (code, suffix, message) => AddError(diagnostics, code, path + (suffix ?? string.Empty), message)));
+                }
+                catch (Exception error)
+                {
+                    AddError(diagnostics, "TRG1220", path + ".type", $"条件“{node.Type}”的扩展参数校验器失败：{error.Message}");
+                }
+            }
+
             for (var i = 0; i < children.Count; i++)
             {
                 if (children[i] == null || !children[i].Enabled) continue;
                 ValidateNode(diagnostics, children[i], expectedKind, $"{path}.children[{i}]", catalog, localKeys, eventDefinition, globalBlackboard, references);
             }
+        }
+
+        private static bool HasErrorsSince(List<TriggerAuthoringDiagnostic> diagnostics, int start)
+        {
+            for (var index = start; index < diagnostics.Count; index++)
+                if (diagnostics[index].Severity == TriggerAuthoringDiagnosticSeverity.Error) return true;
+            return false;
         }
 
         private static int CountEnabledChildren(IReadOnlyList<TriggerNodeData> children)
@@ -2116,7 +2231,8 @@ namespace AbilityKit.Ability.Editor.Utilities
             IReadOnlyDictionary<string, BlackboardSymbol> localKeys,
             TriggerEventDefinitionData eventDefinition,
             TriggerGlobalBlackboardDescriptorCatalog globalBlackboard,
-            TriggerAuthoringReferenceCatalog references)
+            TriggerAuthoringReferenceCatalog references,
+            string argumentGroupPath)
         {
             if (value == null)
             {
@@ -2128,7 +2244,12 @@ namespace AbilityKit.Ability.Editor.Utilities
             if ((parameter.AllowedSources & ToMask(value.Source)) == 0)
             {
                 if (parameter.InvalidSourceDiagnostic is { } sourceDiagnostic)
-                    AddError(diagnostics, sourceDiagnostic.Code, path, sourceDiagnostic.Message);
+                {
+                    if (parameter.InvalidSourceDiagnosticAtArgumentGroup)
+                        AddArgumentGroupError(diagnostics, sourceDiagnostic.Code, argumentGroupPath, sourceDiagnostic.Message);
+                    else
+                        AddError(diagnostics, sourceDiagnostic.Code, path, sourceDiagnostic.Message);
+                }
                 else
                     AddError(diagnostics, "TRG1302", path + ".source", $"不允许使用值来源 {value.Source}。");
             }
@@ -2142,7 +2263,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                     localKeys,
                     eventDefinition,
                     globalBlackboard,
-                    references);
+                    references,
+                    argumentGroupPath);
             }
 
             ValidateSemanticConstant(diagnostics, value, parameter, path, references);
@@ -2242,7 +2364,8 @@ namespace AbilityKit.Ability.Editor.Utilities
             IReadOnlyDictionary<string, BlackboardSymbol> localKeys,
             TriggerEventDefinitionData eventDefinition,
             TriggerGlobalBlackboardDescriptorCatalog globalBlackboard,
-            TriggerAuthoringReferenceCatalog references)
+            TriggerAuthoringReferenceCatalog references,
+            string argumentGroupPath)
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
             var fieldDescriptors = BuildFieldDescriptorMap(parameter);
@@ -2272,7 +2395,8 @@ namespace AbilityKit.Ability.Editor.Utilities
                     localKeys,
                     eventDefinition,
                     globalBlackboard,
-                    references);
+                    references,
+                    argumentGroupPath);
             }
 
             if (fieldDescriptors == null) return;
@@ -2393,6 +2517,18 @@ namespace AbilityKit.Ability.Editor.Utilities
         private static string KindLabel(TriggerNodeKind kind)
         {
             return kind == TriggerNodeKind.Condition ? "条件" : "行为";
+        }
+
+        /// <summary>
+        /// 同一参数组的多个字段共享来源诊断时，只报告一次，不合并其他字段错误。
+        /// </summary>
+        private static void AddArgumentGroupError(ICollection<TriggerAuthoringDiagnostic> diagnostics,
+            string code, string path, string message)
+        {
+            foreach (var diagnostic in diagnostics)
+                if (diagnostic.Code == code && diagnostic.Path == path && diagnostic.Message == message &&
+                    diagnostic.Severity == TriggerAuthoringDiagnosticSeverity.Error) return;
+            AddError(diagnostics, code, path, message);
         }
 
         private static void AddError(

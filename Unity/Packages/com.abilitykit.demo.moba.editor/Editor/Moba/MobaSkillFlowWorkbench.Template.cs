@@ -316,12 +316,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         internal static RuleChoice DescribeRule(TriggerPlanJsonDatabase.Record record, string name,
             IReadOnlyDictionary<int, string> actionNames, bool canEdit, string publishedPath)
         {
-            var shoot = TriggeringConstants.ShootProjectileId.Value;
             var actions = MobaEffectiveTriggerActions.Enumerate(record, $"trigger[{record.TriggerId}]")
-                .Select(leaf => leaf.Action.Id.Value).Distinct().OrderByDescending(action => action == shoot).ToArray();
-            var labels = actions.Select(action => action == shoot ? "发射投射物 (shoot_projectile)"
-                : actionNames.TryGetValue(action, out var actionName) ? actionName : $"动作 #{action}").ToArray();
-            return new RuleChoice(record.TriggerId, name, labels, actions.Contains(shoot), canEdit, publishedPath);
+                .Select(leaf => leaf.Action.Id.Value).Distinct().OrderByDescending(HasShot).ToArray();
+            var labels = actions.Select(action =>
+            {
+                if (!actionNames.TryGetValue(action, out var actionName)) return $"动作 #{action}";
+                var displayName = MobaStaticPlanReader.ActionDisplayName(action);
+                return string.IsNullOrEmpty(displayName) ? actionName : $"{displayName} ({actionName})";
+            }).ToArray();
+            return new RuleChoice(record.TriggerId, name, labels, actions.Any(HasShot), canEdit, publishedPath);
+
+            static bool HasShot(int actionId) => MobaStaticPlanReader.DeclaresTraceKind(actionId, MobaExecutionKind.ProjectileLaunch);
         }
 
         internal static SkillTimelinePhaseDef BuildPhase(int triggerId, int duration, int release)

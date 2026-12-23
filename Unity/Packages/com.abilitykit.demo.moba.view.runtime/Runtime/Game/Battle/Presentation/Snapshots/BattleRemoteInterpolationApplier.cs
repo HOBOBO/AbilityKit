@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Game.Battle.Component;
 using AbilityKit.Game.Battle.Entity;
+using ActorSpawnKind = AbilityKit.Demo.Moba.Share.ActorSpawnKind;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.World.ECS;
 using UnityEngine;
@@ -56,6 +57,8 @@ namespace AbilityKit.Game.Flow
             private readonly IECWorld _world;
             private readonly BattleEntityLookup _lookup;
             private readonly BattleEntityFactory _factory;
+            private readonly List<int> _actorIds = new List<int>();
+            private readonly List<IEntityId> _staleIds = new List<IEntityId>();
 
             public UnityActorViewPort(IBattleEntityContext context)
             {
@@ -75,13 +78,13 @@ namespace AbilityKit.Game.Flow
 
             public IEnumerable<int> GetActorIds()
             {
-                var ids = new List<int>();
+                _actorIds.Clear();
                 _world.ForEachAlive(entity =>
                 {
                     if (entity.TryGetRef(out BattleNetIdComponent netId) && netId != null)
-                        ids.Add(netId.NetId.Value);
+                        _actorIds.Add(netId.NetId.Value);
                 });
-                return ids;
+                return _actorIds;
             }
 
             public void Upsert(in GatewayStateSyncActorSnapshot actor)
@@ -89,15 +92,8 @@ namespace AbilityKit.Game.Flow
                 var netId = new BattleNetId(actor.ActorId);
                 if (!_lookup.TryResolve(_world, netId, out var entity))
                 {
-                    entity = actor.Kind == (int)SpawnEntityKind.Projectile
-                        ? _factory.CreateProjectile(netId, new BattleNetId(actor.OwnerNetId), actor.Code)
-                        : actor.Kind == (int)SpawnEntityKind.Minion
-                            ? _factory.CreateMinion(netId, actor.Code)
-                            : actor.Kind == (int)SpawnEntityKind.Summon
-                                ? _factory.CreateSummon(netId, actor.Code, new BattleNetId(actor.OwnerNetId))
-                                : actor.Kind == (int)SpawnEntityKind.Building
-                                    ? _factory.CreateBuilding(netId, actor.Code)
-                                    : _factory.CreateCharacter(netId, actor.Code);
+                    entity = BattleSnapshotEntityApplier.CreateActor(_factory, netId,
+                        (ActorSpawnKind)actor.Kind, actor.Code, actor.OwnerNetId);
                 }
 
                 if (!entity.TryGetRef(out BattleTransformComponent transform) || transform == null)
@@ -106,15 +102,8 @@ namespace AbilityKit.Game.Flow
                     entity.WithRef(transform);
                 }
 
-                transform.Position = new Vector3(actor.X, actor.Y, actor.Z);
-                transform.Forward = new Vector3(Mathf.Sin(actor.Rotation), 0f, Mathf.Cos(actor.Rotation));
-                var dirty = _context.DirtyEntities;
-                if (dirty == null)
-                {
-                    dirty = new List<IEntityId>();
-                    _context.DirtyEntities = dirty;
-                }
-                dirty.Add(entity.Id);
+                BattleSnapshotEntityApplier.ApplyPose(_context, entity, transform, new Vector3(actor.X, actor.Y, actor.Z),
+                    new Vector3(Mathf.Sin(actor.Rotation), 0f, Mathf.Cos(actor.Rotation)));
             }
 
             public void Remove(int actorId)
@@ -122,21 +111,22 @@ namespace AbilityKit.Game.Flow
                 var netId = new BattleNetId(actorId);
                 if (_lookup.TryResolve(_world, netId, out var entity))
                 {
+                    /* 插值保留先解绑再销毁的既有顺序；没有退场原因，不进入 Despawn 通知。 */
                     Destroy(entity.Id);
                     return;
                 }
 
-                var staleIds = new List<IEntityId>();
+                _staleIds.Clear();
                 _world.ForEachAlive(candidate =>
                 {
                     if (candidate.TryGetRef(out BattleNetIdComponent component) &&
                         component != null &&
                         component.NetId.Value == actorId)
                     {
-                        staleIds.Add(candidate.Id);
+                        _staleIds.Add(candidate.Id);
                     }
                 });
-                foreach (var id in staleIds) Destroy(id);
+                foreach (var id in _staleIds) Destroy(id);
             }
 
             private void Destroy(IEntityId id)

@@ -113,7 +113,7 @@ namespace AbilityKit.Game.Flow
                     new AuthoritativeStateRecoveryRuntime.StateSyncBattleClockClient(_session.NetworkTransport, DispatchTrace), _plan.TimeSync);
                 recovery.SetNetworkHudRebind(next => AttachHostedNetworkHudBattleCast(in next, createWorld,
                     fingerprint, firstSlot, secondSlot, negotiatedVersion, projectileMask, movementEnabled, safetySeconds));
-                _stateSyncPredictionPresentation = new StateSyncPredictionPresentation(_ctx, session);
+                recovery.BindPredictionPresentation(session);
                 return session;
             }
             catch
@@ -177,7 +177,7 @@ namespace AbilityKit.Game.Flow
         {
             TickRemoteInterpolation(deltaTime);
             if (_plan.UsesStateSyncAuthority)
-                _stateSyncPredictionPresentation?.Present(_runtime.Recovery);
+                _runtime.Recovery.PresentPrediction();
             _runtime.Presentation.SyncProjectionViews();
         }
     }

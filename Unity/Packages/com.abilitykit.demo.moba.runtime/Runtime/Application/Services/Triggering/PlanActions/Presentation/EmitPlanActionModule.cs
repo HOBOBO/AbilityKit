@@ -1,6 +1,5 @@
 using AbilityKit.Ability.Config;
 using AbilityKit.Ability.World.DI;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
 using AbilityKit.Demo.Moba.Config.Core;
@@ -60,11 +59,10 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
             var casterActorId = input.CasterActorId;
             var targetActorId = input.TargetActorId;
             var targets = targetActorId > 0 ? new[] { targetActorId } : casterActorId > 0 ? new[] { casterActorId } : null;
-            var eventName = MobaPresentationTriggering.Events.Play;
-            var eventId = TriggeringIdUtil.GetEventEid(eventName);
+            var triggerEvent = MobaPresentationTriggering.Bound.Play;
             var payload = new PresentationEventArgs
             {
-                EventId = eventName,
+                EventId = triggerEvent.Name,
                 TemplateId = emitter.TemplateId,
                 DurationMsOverride = emitter.DurationMs,
                 Targets = targets,
@@ -75,13 +73,7 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
                 ExecutionKind = MobaExecutionKind.PresentationPlay
             };
 
-            bus.Publish(new EventKey<PresentationEventArgs>(eventId), in payload);
-            var objectKey = new EventKey<object>(eventId);
-            if (bus.HasSubscribers(objectKey))
-            {
-                object boxedPayload = payload;
-                bus.Publish(objectKey, in boxedPayload);
-            }
+            triggerEvent.PublishTypedThenObjectIfSubscribed(bus, in payload);
 
             if (ctx.Context.TryResolve<MobaPresentationCueSnapshotService>(out var snapshots) && snapshots != null)
             {

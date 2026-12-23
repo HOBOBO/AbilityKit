@@ -8,13 +8,12 @@ using AbilityKit.Ability.Explain.Editor;
 using AbilityKit.BattleScenario.Editor;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Share.Config;
-using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
+using AbilityKit.Triggering.Runtime.Plan.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
 using static AbilityKit.Ability.Impl.BattleDemo.Moba.Editor.MobaExplainPublishedContent;
-using static AbilityKit.Demo.Moba.Systems.TriggeringConstants.Actions;
 
 namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
 {
@@ -27,47 +26,25 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
         {
             var root = tree.Root;
             root.TechnicalDetailsLabel = "配置与关联细节";
-            var steps = new List<(string Label, string Text, int RuleId, string ActionPath)>();
+            var candidates = new List<(string Label, string Text, string NodeId, bool Preferred)>();
             var facts = new List<string>();
+            if (row.Value<int>("CooldownMs") > 0) facts.Add("基础冷却 " + Seconds(row.Value<int>("CooldownMs")));
             if (!passive)
             {
-                if (row.Value<int>("CooldownMs") > 0) facts.Add("基础冷却 " + Seconds(row.Value<int>("CooldownMs")));
                 if (row.Value<float>("Range") > 0) facts.Add($"基础施法距离 {row.Value<float>("Range"):0.##}");
-                var flowIds = new[] { row.Value<int>("PreCastFlowId"), row.Value<int>("CastFlowId") }.Where(id => id > 0).Distinct();
-                foreach (var flowId in flowIds)
-                {
-                    var phases = _content.Find(Flows, flowId)?["Phases"]?.OfType<JObject>();
-                    if (phases == null) continue;
-                    foreach (var phase in phases)
-                    {
-                        if (steps.Count >= StageLimit) break;
-                        if (phase["Timeline"]?["Events"] is JArray events)
-                        {
-                            foreach (var point in events.OfType<JObject>().OrderBy(point => point.Value<int>("AtMs")))
-                                DescribeTrigger(point.Value<int>("EffectId"), "施放时", point.Value<int>("AtMs") > 0
-                                    ? $"此阶段开始 {Seconds(point.Value<int>("AtMs"))}后，" : "", new HashSet<int>(), 0);
-                        }
-                        else foreach (var id in Ids(phase["RulePlan"], "TriggerIds"))
-                            DescribeTrigger(id, "施放时", "", new HashSet<int>(), 0);
-                    }
-                }
+                foreach (var stage in tree.RelationOverview.Children)
+                    foreach (var rule in stage.Children)
+                        CollectRule(rule, "施放时");
             }
-            else if (row.Value<int>("CooldownMs") > 0) facts.Add("基础冷却 " + Seconds(row.Value<int>("CooldownMs")));
+            var steps = candidates.Select((step, index) => (Step: step, Index: index))
+                .OrderByDescending(entry => entry.Step.Preferred).Take(StageLimit).OrderBy(entry => entry.Index)
+                .Select(entry => entry.Step).ToArray();
 
             MobaExplainGameplaySection.Attach(root, passive, facts, steps.Select(step => (step.Label, step.Text)).ToArray(), cases);
             MobaExplainGameplaySection.Attach(tree.RelationOverview, passive, Array.Empty<string>(),
                 Array.Empty<(string, string)>(), cases, tree.Key.Id);
-            var rules = Walk(tree.RelationOverview).Where(node => MobaExplainSelectionSection.For(node).IsRuleEntry)
-                .ToLookup(node => MobaExplainSelectionSection.For(node).RuleId);
             foreach (var step in steps)
-            {
-                var matches = rules[step.RuleId].Take(2).ToArray();
-                var rule = matches.Length == 1 ? matches[0] : null;
-                var effects = rule?.Children.Where(child => MobaExplainSelectionSection.For(child).PublishedActionPath == step.ActionPath)
-                    .Take(2).ToArray();
-                tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = step.Label, Description = step.Text,
-                    StepNodeId = effects?.Length == 1 ? effects[0].NodeId : rule?.NodeId });
-            }
+                tree.RelationHighlights.Add(new ExplainRelationHighlight { Heading = step.Label, Description = step.Text, StepNodeId = step.NodeId });
             if (tree.RelationHighlights.Count == 0)
             {
                 foreach (var branch in tree.RelationOverview.Children.Take(StageLimit))
@@ -83,78 +60,17 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             tree.RelationSynopsis = passive ? "每个触发或持续过程单独阅读；用例目标不等于被动规则。"
                 : "以下是能从配置识别的关键步骤；未列出的条件与分支请展开配置路径。";
 
-            static IEnumerable<ExplainNode> Walk(ExplainNode node)
+            void CollectRule(ExplainNode rule, string label)
             {
-                yield return node;
-                foreach (var child in node.Children)
-                    foreach (var descendant in Walk(child)) yield return descendant;
-            }
-
-            void DescribeTrigger(int id, string label, string prefix, HashSet<int> stack, int depth)
-            {
-                if (steps.Count >= StageLimit || depth >= StageLimit || !stack.Add(id)) return;
-                try
+                var selection = MobaExplainSelectionSection.For(rule);
+                if (selection.SynopsisLead == null) return;
+                foreach (var effect in rule.Children)
                 {
-                    var trigger = _content.Find(Triggers, id);
-                    if (trigger == null || trigger["ExecutionRoot"] is JObject || trigger["Actions"] is not JArray ||
-                        !_content.TryGetTriggerPlan(id, out var record) || record.Plan.HasPredicate) return;
-                    foreach (var (action, actionPath) in MobaEffectiveTriggerActions.Enumerate(record, $"trigger[{id}]"))
-                    {
-                        if (steps.Count >= StageLimit || action.Args == null ||
-                            action.ScheduleMode != AbilityKit.Triggering.Runtime.Config.EActionScheduleMode.Immediate) continue;
-                        var actionId = action.Id.Value;
-                        if (IsAction(actionId, ShootProjectile))
-                        {
-                            var projectile = _content.Find(Projectiles, ReadObjectReferences(action).FirstOrDefault(reference => reference.Table == Projectiles).Id);
-                            if (projectile == null) continue;
-                            Add("投出一个飞行物。", actionPath);
-                            Follow(projectile, "OnHitEffectId", "飞行物命中时", "如果飞行物命中，");
-                            Follow(projectile, "OnExitTriggerIds", "飞行结束时", "飞行物结束时，");
-                        }
-                        else if (IsAction(actionId, SpawnArea))
-                        {
-                            var area = _content.Find(Areas, ReadObjectReferences(action).FirstOrDefault(reference => reference.Table == Areas).Id);
-                            if (area == null) continue;
-                            var delay = area.Value<int>("DelayMs");
-                            var radius = area.Value<float>("Radius");
-                            var hasEnter = Ids(area, "OnEnterTriggerIds").Any(value => value > 0);
-                            var areaLabel = hasEnter ? "触发区域" : "效果区域";
-                            var radiusSource = ReadSpawnAreaRadius(action);
-                            var radiusNote = radiusSource == TemplateAreaRadius && radius > 0
-                                ? $"模板默认半径：{FormatRadius(radius)}" : radiusSource;
-                            Add($"布置一个{areaLabel}（{radiusNote}）。", actionPath);
-                            var enter = area.Value<bool>("ConsumeOnFirstEnter") ? "第一个符合条件的单位进入时，" : "有符合条件的单位进入时，";
-                            Follow(area, "OnEnterTriggerIds", "符合条件的单位进入时",
-                                (delay > 0 ? $"区域布置 {Seconds(delay)}后，" : "") + enter);
-                            Follow(area, "OnDelayTriggerIds", "区域延时结束时",
-                                delay > 0 ? $"此区域布置 {Seconds(delay)}后，" : "此区域的延时结束时，");
-                        }
-                        else if (IsAction(actionId, GiveDamage)) Add("对规则选中的目标造成伤害。", actionPath);
-                        else if (IsAction(actionId, AddBuff))
-                        {
-                            var references = ReadObjectReferences(action).Where(reference => reference.Table == Buffs).ToArray();
-                            if (references.Length == 0) continue;
-                            var statuses = references.Where(reference => reference.Id > 0)
-                                .Select(reference => _content.Find(Buffs, reference.Id)).Where(status => status != null).ToArray();
-                            if (statuses.Length != references.Length)
-                                Add("给规则选中的目标附加状态（部分或全部模板需查看规则）。", actionPath);
-                            else if (statuses.Length > 1)
-                                Add($"给规则选中的目标附加 {statuses.Length} 种状态（分别使用各自模板）。", actionPath);
-                            else
-                            {
-                                var duration = statuses[0].Value<int>("DurationMs");
-                                Add(duration > 0 ? $"给规则选中的目标附加状态（模板持续 {Seconds(duration)}）。" : "给规则选中的目标附加状态。", actionPath);
-                            }
-                        }
-                    }
-                }
-                finally { stack.Remove(id); }
-
-                void Add(string text, string actionPath) => steps.Add((label, prefix + text, id, actionPath));
-                void Follow(JObject owner, string field, string nextLabel, string lead)
-                {
-                    var ids = owner[field] is JArray ? Ids(owner, field) : new[] { owner.Value<int>(field) };
-                    foreach (var next in ids.Where(value => value > 0)) DescribeTrigger(next, nextLabel, lead, stack, depth + 1);
+                    var details = MobaExplainSelectionSection.For(effect);
+                    if (details.SynopsisText == null) continue;
+                    candidates.Add((label, selection.SynopsisLead + details.SynopsisText, effect.NodeId, details.SynopsisPreferred));
+                    foreach (var callback in effect.Children)
+                        CollectRule(callback, callback.Title);
                 }
             }
         }
@@ -192,13 +108,9 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             {
                 var triggers = triggerIds.Take(StageLimit).Select(triggerId =>
                 {
-                    var row = _content.Find(Triggers, triggerId);
-                    if (row == null) return $"#{triggerId}（发布引用缺失）";
-                    var eventId = row.Value<string>("EventId");
-                    var predicate = row["Predicate"]?.Value<string>("Kind");
-                    var eventLabel = string.IsNullOrEmpty(eventId) || eventId == "0" ? "无显式事件" : $"事件 {eventId}";
-                    var condition = string.IsNullOrEmpty(predicate) || predicate == "none" ? "无显式条件" : $"条件 {predicate}";
-                    return $"#{triggerId}（{eventLabel}，{condition}）";
+                    if (!_content.TryGetTriggerPlan(triggerId, out var record))
+                        return $"#{triggerId}（{(_content.Find(Triggers, triggerId) == null ? "发布引用缺失" : "生效触发计划不可读")}）";
+                    return $"#{triggerId}（{RuleEventLabel(record)}，{RulePredicateLabel(record)}）";
                 });
                 summary.Add($"触发：所有者 Trigger {string.Join("、", triggers)}{More(triggerIds.Length, StageLimit)}。");
             }
@@ -209,6 +121,12 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 summary.Add($"持续过程：{string.Join("、", processIds.Take(StageLimit).Select(value => $"#{value}"))}{More(processIds.Length, StageLimit)}。展开对应节点查看配置，不把过程时长当作效果的解除条件。");
             }
         }
+
+        private static string RuleEventLabel(TriggerPlanJsonDatabase.Record record) => record.EventId == 0 ? "无显式事件"
+            : string.IsNullOrEmpty(record.EventName) ? $"事件 #{record.EventId}" : $"事件 {record.EventName} [#{record.EventId}]";
+
+        private static string RulePredicateLabel(TriggerPlanJsonDatabase.Record record) =>
+            record.Plan.HasPredicate ? "有计划级条件" : "无计划级条件";
 
         private static void SummarizeCast(ExplainNode root, List<string> summary)
         {

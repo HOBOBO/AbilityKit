@@ -1,4 +1,5 @@
 using AbilityKit.Triggering.Runtime.Plan;
+using AbilityKit.Demo.Moba.Services.Area;
 
 namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
 {
@@ -6,11 +7,14 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     /// Common Area spawn inputs plus a deterministic, resolver-driven pattern.
     /// Kept under the historical Batch name for serialized compatibility.
     /// </summary>
-    [GenerateMobaPlanActionSchema("spawn_area_batch", AuthoringDisplayName = "批量生成区域", AuthoringCategory = "Action/Area", FactoryMethod = "CreateArgs", AdditionalValidation = true,
+    [MobaPlanActionTraceCandidate(MobaExecutionKind.AreaSpawn, "area_id")]
+    [GenerateMobaPlanActionSchema("spawn_area_batch", AuthoringDisplayName = "批量生成区域", AuthoringCategory = "Action/Area", FactoryMethod = "CreateArgs",
         PresenceAfterAdditionalValidation = true,
         AuthoringDisplayAfter = "pattern_edge_length", AuthoringDisplayFields = new[] { "result", "result_count" })]
     [MobaPlanActionSchemaVariant("spawn_area_pattern", typeof(SpawnAreaPatternSchema), "按布局生成区域组",
-        AuthoringRequiredFields = new[] { "pattern_kind" }, AuthoringOptionalFields = new[] { "pattern_edge_width" })]
+        AuthoringRequiredFields = new[] { "pattern_kind" }, AuthoringOptionalFields = new[] { "pattern_edge_width" }, ShareTraceCandidates = true)]
+    [MobaPlanActionConstantRange(MobaAreaSchemaReader.ClaimMaskName, 0, MobaAreaClaimQualification.DefinedMask, MobaAreaSchemaReader.ClaimMaskError,
+        Integral = true, Match = MobaPlanActionPresenceMatch.OrdinalKeys, AllowNumericReferences = true)]
     [MobaPlanActionPresenceRule(MobaPlanActionPresenceRuleKind.Required, new[] { "area_id" }, "area_id")]
     public readonly struct SpawnAreaBatchArgs
     {

@@ -45,6 +45,36 @@ namespace AbilityKit.Game.Flow
             new Dictionary<int, CharacterActionData>();
         private MobaActionAckTracker _localActionAckTracker;
         private BattleGameplayInputBlockReason _inputBlockReasons;
+        private object _committedHudOwner;
+        private Func<Func<bool>, Action<int, WorldStateSnapshot>, bool> _initializeCommittedHud;
+
+        /*
+         * 绑定令牌归恢复会话所有。旧代清理不能撤下重入创建的新端口；
+         * 上下文归池则无条件摘除，避免复用对象保留旧会话闭包。
+         */
+        internal void BindCommittedHudInitialization(object owner,
+            Func<Func<bool>, Action<int, WorldStateSnapshot>, bool> initialize)
+        {
+            _committedHudOwner = owner;
+            _initializeCommittedHud = initialize;
+        }
+
+        internal void ClearCommittedHudInitialization(object owner)
+        {
+            if (!ReferenceEquals(_committedHudOwner, owner)) return;
+            _committedHudOwner = null;
+            _initializeCommittedHud = null;
+        }
+
+        internal bool IsCurrentCommittedHudInitialization(object owner) =>
+            owner != null && ReferenceEquals(_committedHudOwner, owner) && _initializeCommittedHud != null;
+
+        internal bool TryInitializeCommittedHud(Func<bool> isCurrent, Action<int, WorldStateSnapshot> receive) =>
+            _initializeCommittedHud?.Invoke(isCurrent, receive) == true;
+
+        bool IBattleHudCommittedStateSource.TryInitializeCommittedHud(
+            Func<bool> isCurrent, Action<int, WorldStateSnapshot> receive) =>
+            TryInitializeCommittedHud(isCurrent, receive);
 
         public BattleLogicSession Session { get; internal set; }
         /// <summary>
@@ -77,6 +107,8 @@ namespace AbilityKit.Game.Flow
 
         internal void ClearRuntimeSession()
         {
+            _committedHudOwner = null;
+            _initializeCommittedHud = null;
             SettledFrames?.Dispose();
             SettledFrames = null;
             _presentation.ClearSettledPose();

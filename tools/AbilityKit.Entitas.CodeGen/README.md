@@ -10,6 +10,24 @@ Entitas 组件代码生成器（设计时 CLI），取代已失管的 Jenny 链�
   2. **未生成组件**：`ShieldContainer`/`SharedShieldPools` 定义了但从未生成 → pin 标 `generate: false`；
   3. **手写生成物**：`CharacterHfsm`/`ActorStateMachine` 的 API 文件含 Dispose 生命周期逻辑 → pin 标 `custom: true`（生成器跳过、存在性校验；接入时迁到手写 partial 后可摘掉）。
 
+Roslyn 的依赖发现从组件目录向上找最近的 `Packages` 或 `.git` 边界，找不到时只查组件目录。文本预筛仅减少解析量；是否加入编译由 Roslyn 语法树中的声明名、命名空间和泛型参数个数决定，不再递归纳入命中目录。字段的最终绑定仍由编译器完成。候选文件只用于绑定，不作为组件或可序列化普通类型的来源；此扫描不等同于完整 Unity 工程编译。
+
+依赖读取和文本预筛按每批最多 256 个文件、最多 4 路并行处理，单核或不足 32 个文件的批次串行执行。按原遍历顺序收集结果、解析候选和报告读取错误，不跨扫描缓存文件。
+
+`RoslynVsRegex_IdenticalGeneratedOutput` 的详细测试输出中，`[scan]` 记录组件文件数、依赖读取数、候选解析数和最终纳入数。`prefilterMs` 是依赖读取与文本预筛的实际耗时；`readWorkMs`（含组件读取）和 `filterWorkMs`（含声明匹配）是各线程累计耗时，不能相加推算总耗时。`parseMs` 含组件和依赖解析；`bindExtractMs` 含创建编译、绑定和数据提取。`totalMs` 仅计扫描，不同于含生成管线的 `[parity]`。统计由 `ReportMetrics` 按需开启，普通 CLI 不采集；耗时只供诊断，不设测试阈值。
+
+Roslyn 扫描器与 `AKSG9201` 均按绑定后的特性类型短名识别 `EntitasBlob` / `EntitasBlobAttribute`。限定名和指向该类型的别名有效；指向其他已解析特性的同名别名无效。扫描闭包无法绑定特性时，工具保留原有的裸短名兼容。生成托管字典要求标记在组件上；字段或字段类型的标记仅用于 Analyzer 豁免，不改变 pin 覆盖范围。
+
+Roslyn 扫描器要求直接声明 `Entitas.IComponent` 的组件类是顶层、非泛型、非 `partial` 的单一声明。嵌套类和泛型类无法用当前生成模板的类型名安全引用；分部声明可能遗漏其他文件中的字段。工具在生成前按类名位置报告源校验错误（退出码 3），不自动合并分部。`AKSG9203` 只检查字段存储，不负责判断声明能否生成。
+
+Roslyn 扫描器在生成前检查组件字段的类型绑定，包括数组元素、泛型实参和外围类型。无法解析或存在歧义时，工具报告文件、行号、字段和声明类型，返回源校验错误（退出码 3）。同名冲突可用限定名或类型别名消除。扫描器不将依赖闭包内无关的编译错误视为组件错误。
+
+生成的 `Add` 和 `Replace` 是公开的非 `unsafe` 方法。Roslyn 扫描器拒绝指针、函数指针、不能存入组件类的 `ref struct`，以及未公开的字段类型、数组元素、泛型实参或外层类型。即使未选择序列化，也要满足这些要求。通过类型检查不代表该字段可以序列化。
+
+两种扫描器在 pin 对账后都按 context 检查生成成员。组件短名必须能唯一定位启用生成的定义；同一个 Entity、Matcher 或 ComponentsLookup 内的成员不能与其他生成成员、模板保留成员或包含类型同名。例如字段组件 `Baseline` 与 `HasBaseline` 都会生成 `hasBaseline`。冲突返回退出码 3，报告目标成员和来源。`custom: true` 只检查 Lookup 常量，不推断手写 API；`generate: false` 不占用生成名称。`--update-pin` 在候选模型校验通过后才写入索引。
+
+`contexts` 的名称按模板转换为首字母小写的属性名，区分大小写，不得重复或占用 `Contexts.sharedInstance`、`Contexts._sharedInstance`、`Contexts.allContexts`。输出目录和组件 API 相对路径则统一按 `OrdinalIgnoreCase` 比较，不依赖运行门禁的操作系统。上下文配置冲突返回 2；同一上下文中 `Baseline` 与 `BaseLine` 这样的组件文件路径冲突返回 3。`custom: true` 手写文件也占用路径，`generate: false` 不占用。`--validate` 即可检查，不必写盘。
+
 ## 基线与示例包差异
 
 - **主校验 = 生成基线清单**（`tools/entitas-codegen.moba.baseline.json`，path → LF 归一内容 SHA-256）：绿 = 生成器自洽；模板/模型有意的变更用 `-UpdateBaseline` 固化，无意的变化（回归）会红。
@@ -85,8 +103,8 @@ AbilityKit.Entitas.CodeGen/
 | 新输出物（archetype matcher / entity index / manifest） | `Pipeline/Generators/` 新增 `IGenerator` + `Pipeline.CreateDefault()` 注册一行 |
 | 扩大序列化覆盖 | `auto` 模式下移除该组件的 `coverage` 豁免；`opt-in` 模式才使用 `"serialize": true` |
 | 新后处理（如生成 .meta、hash manifest） | `Pipeline/PostProcessors/` 新增 `IPostProcessor` |
-| ~~编译器级源解析~~ | **已落地**：`scanner: "roslyn"`（语义级 FQN 解析，字段类型短名定位闭包；parity 测试保证与 regex 生成物逐字节一致）；默认 regex，有限纯数据语法护栏也使用 Roslyn |
-| ~~analyzer 护栏~~ | **已落地**：`EntitasComponentGuardAnalyzer`（AKSG9201 托管字段须 [EntitasBlob] 标注 / AKSG9202 非 public 字段），在 com.abilitykit.demo.moba.codegen；标记供 analyzer 识别，不代替 pin coverage 和运行时 Provider 注册 |
+| ~~编译器级源解析~~ | MOBA 显式使用 `scanner: "roslyn"`，未配置的项目仍默认 `regex`。每次构建时 Roslyn 用同一份编译结果提取组件和普通类型，不跨构建缓存；`typeIndex.roots` 仍做配置校验，只有需要解析短名的扫描器才构建索引。现有 MOBA 源集通过双扫描器生成物比对；两者支持的声明语法并不完全相同。 |
+| ~~analyzer 护栏~~ | **已落地**：`EntitasComponentGuardAnalyzer`（AKSG9201 托管字段标记 / AKSG9202 非 public 字段 / AKSG9203 MOBA 组件不可写字段）。组件赋值要求公共可写实例字段，两种扫描器即使关闭序列化也拒绝 `const`、`static`、`readonly`。标记不代替 pin coverage 和运行时 Provider 注册。 |
 | 新配置格式（YAML 等） | 实现 `Configuration/IConfigReader` |
 
 ## 配置体系（schema 2）
@@ -153,7 +171,8 @@ dotnet test tools/AbilityKit.Entitas.CodeGen.Tests/AbilityKit.Entitas.CodeGen.Te
 
 ## 已知边界
 
-- 字段类型解析是"using 顺序 + 类型索引"启发式（别名/扩展方法不支持，遇到报错而非静默）；
+- `regex` 按 using 顺序和类型索引解析字段类型。`roslyn` 按 `Entitas.IComponent` 的接口符号识别组件。扫描源码缺少该接口时，工具只在内存编译中补入接口声明，不把它作为组件源或生成物。短名需要有效的 `using Entitas;` 或等价作用域；限定名、全局导入和可解析别名均可使用。未解析的同名接口不视为组件。
+- MOBA 组件类须在当前声明直接列出组件接口，可换行或置于其他接口之后。该声明只允许公共可写实例字段；属性、方法、构造函数、事件等非字段成员会触发源校验错误，不再被忽略。
 - 不支持 `[Unique]`/`[Event]`/`[Cleanup]`（当前 45 个组件均未使用）；
 - 组件类声明 `: IComponent` 之外的接口列表被忽略（当前无此写法）；
 - 已接入 `tools/test-gates.json` 的 `entitas-codegen`；`moba-ecs-rollback` 复用该门禁并增加真实组件恢复验收，随 `regression` 执行；CI 是否实际强制仍需核对工作流；

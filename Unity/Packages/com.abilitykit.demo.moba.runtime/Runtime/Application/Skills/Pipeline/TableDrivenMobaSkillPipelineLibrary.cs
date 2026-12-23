@@ -22,25 +22,6 @@ namespace AbilityKit.Demo.Moba.Services
         }
     }
 
-    internal static partial class MobaGeneratedSkillPhaseManifest
-    {
-        private static readonly HashSet<int> RegisteredPhaseTypes = CreateRegisteredPhaseTypes();
-
-        public static bool IsRegistered(SkillPhaseType phaseType)
-        {
-            return RegisteredPhaseTypes.Contains((int)phaseType);
-        }
-
-        private static HashSet<int> CreateRegisteredPhaseTypes()
-        {
-            var phaseTypes = new HashSet<int>();
-            AddGenerated(phaseTypes);
-            return phaseTypes;
-        }
-
-        static partial void AddGenerated(HashSet<int> phaseTypes);
-    }
-
     [WorldService(typeof(IMobaSkillPipelineLibrary), WorldLifetime.Scoped)]
     public sealed class TableDrivenMobaSkillPipelineLibrary : IMobaSkillPipelineLibrary
     {
@@ -289,11 +270,6 @@ namespace AbilityKit.Demo.Moba.Services
             if (phase == null) throw new InvalidOperationException($"Skill flow phase is missing. phaseId={fallbackPhaseId}");
 
             var type = (SkillPhaseType)phase.Type;
-            if (type != SkillPhaseType.Checks && type != SkillPhaseType.Handlers &&
-                !MobaGeneratedSkillPhaseManifest.IsRegistered(type))
-            {
-                throw new InvalidOperationException($"Unsupported skill phase type. phaseId={MakePhaseId(phase, fallbackPhaseId).Value}, type={phase.Type}");
-            }
             switch (type)
             {
                 case SkillPhaseType.Checks:

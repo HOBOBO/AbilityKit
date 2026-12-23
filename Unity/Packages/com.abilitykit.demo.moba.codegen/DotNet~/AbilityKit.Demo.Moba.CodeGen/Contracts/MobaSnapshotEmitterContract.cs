@@ -18,10 +18,10 @@ namespace AbilityKit.Demo.Moba.CodeGen
             out string error)
         {
             mapping = null!;
-            if (emitterType.IsAbstract || emitterType.IsGenericType ||
+            if (!GeneratedCodeSymbolRules.IsConcreteNonGeneric(emitterType) ||
                 !emitterType.AllInterfaces.Any(candidate =>
                     SymbolEqualityComparer.Default.Equals(candidate, interfaceType)) ||
-                !IsAccessibleFromGeneratedCode(emitterType))
+                !GeneratedCodeSymbolRules.CanReferenceType(emitterType))
             {
                 error = $"the type must be concrete, non-generic, accessible, and implement {interfaceType.Name}";
                 return false;
@@ -42,21 +42,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public static bool IsSourceManifest(INamedTypeSymbol? manifestType)
         {
             return manifestType != null && manifestType.Locations.Any(location => location.IsInSource);
-        }
-
-        private static bool IsAccessibleFromGeneratedCode(INamedTypeSymbol type)
-        {
-            for (var current = type; current != null; current = current.ContainingType)
-            {
-                if (current.DeclaredAccessibility != Accessibility.Public &&
-                    current.DeclaredAccessibility != Accessibility.Internal &&
-                    current.DeclaredAccessibility != Accessibility.ProtectedOrInternal)
-                {
-                    return false;
-                }
-            }
-
-            return true;
         }
     }
 

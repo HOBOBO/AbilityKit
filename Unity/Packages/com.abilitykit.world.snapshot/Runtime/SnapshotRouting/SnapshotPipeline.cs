@@ -1,3 +1,5 @@
+#nullable enable annotations
+
 using System;
 using System.Collections.Generic;
 using AbilityKit.Ability.Host;
@@ -14,33 +16,49 @@ namespace AbilityKit.Core.Snapshots.Routing
     {
         private readonly object _ctx;
         private readonly ISnapshotDispatcher _dispatcher;
+        private readonly Func<bool>? _canDispatch;
         private readonly Dictionary<int, IRoute> _routes = new Dictionary<int, IRoute>();
+        private bool _disposed;
 
         /// <summary>
         /// 借用具体派发器并立即订阅其原始快照事件，处理时向各阶段传入指定上下文。
         /// </summary>
         public SnapshotPipeline(object ctx, FrameSnapshotDispatcher dispatcher)
+            : this(ctx, (ISnapshotDispatcher)dispatcher, null)
         {
-            _ctx = ctx;
-            _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
-            _dispatcher.SnapshotReceived += OnSnapshot;
         }
 
         /// <summary>
         /// 借用外部派发接口并立即订阅其快照事件，不接管派发器生命周期。
         /// </summary>
         public SnapshotPipeline(object ctx, ISnapshotDispatcher dispatcher)
+            : this(ctx, dispatcher, null)
+        {
+        }
+
+        /// <summary>
+        /// 借用派发器，并在解码前及每个阶段前同步检查宿主提供的有效性条件。
+        /// </summary>
+        /// <remarks>
+        /// 条件可为空；非空时应为无副作用的状态查询，其异常向调用方传播。
+        /// 管线不解释宿主的会话、绑定或代际语义，也不支持并发修改。
+        /// </remarks>
+        public SnapshotPipeline(object ctx, ISnapshotDispatcher dispatcher, Func<bool>? canDispatch)
         {
             _ctx = ctx;
             _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+            _canDispatch = canDispatch;
             _dispatcher.SnapshotReceived += OnSnapshot;
         }
 
         /// <summary>
-        /// 解除快照事件订阅，不释放派发器；解除订阅抛出的异常只记录日志。
+        /// 先停止当前及后续派发，再解除事件订阅；允许重复释放，不释放派发器。
+        /// 解除订阅抛出的异常只记录日志，释放后不能继续注册解码器或阶段。
         /// </summary>
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             try
             {
                 _dispatcher.SnapshotReceived -= OnSnapshot;
@@ -68,6 +86,7 @@ namespace AbilityKit.Core.Snapshots.Routing
         /// <exception cref="InvalidOperationException">操作码已绑定到不同载荷类型。</exception>
         public void Register<T>(int opCode, TryDecode<T> decoder)
         {
+            ThrowIfDisposed();
             if (decoder == null) throw new ArgumentNullException(nameof(decoder));
 
             if (_routes.TryGetValue(opCode, out var existing))
@@ -89,12 +108,14 @@ namespace AbilityKit.Core.Snapshots.Routing
         /// </summary>
         /// <remarks>
         /// 阶段在快照事件所在的线程同步运行，各阶段异常分别记录；解码器异常向上传播。
-        /// 处理期间直接遍历阶段列表，回调不应修改该列表。
+        /// 每次派发捕获阶段视图；回调内退订立即生效，新增阶段从下一次或嵌套派发起可见。
+        /// 阶段视图仅在注册或退订时重建，派发不复制列表。
         /// </remarks>
         /// <exception cref="InvalidOperationException">路由未注册或载荷类型不匹配。</exception>
         /// <returns>仅撤销本次注册的令牌，可重复释放。</returns>
         public IDisposable AddStage<T>(int opCode, int order, Action<object, ISnapshotEnvelope, T> handler)
         {
+            ThrowIfDisposed();
             if (handler == null) throw new ArgumentNullException(nameof(handler));
 
             if (!_routes.TryGetValue(opCode, out var raw))
@@ -122,10 +143,17 @@ namespace AbilityKit.Core.Snapshots.Routing
 
         private void OnSnapshot(ISnapshotEnvelope envelope, WorldStateSnapshot snap)
         {
-            if (_routes.TryGetValue(snap.OpCode, out var route) && route != null)
+            if (CanDispatch && _routes.TryGetValue(snap.OpCode, out var route) && route != null)
             {
-                route.Dispatch(_ctx, envelope, in snap);
+                route.Dispatch(this, envelope, in snap);
             }
+        }
+
+        private bool CanDispatch => !_disposed && (_canDispatch == null || _canDispatch());
+
+        private void ThrowIfDisposed()
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(SnapshotPipeline));
         }
 
         /// <summary>
@@ -134,7 +162,7 @@ namespace AbilityKit.Core.Snapshots.Routing
         private interface IRoute
         {
             Type PayloadType { get; }
-            void Dispatch(object ctx, ISnapshotEnvelope envelope, in WorldStateSnapshot snap);
+            void Dispatch(SnapshotPipeline owner, ISnapshotEnvelope envelope, in WorldStateSnapshot snap);
         }
 
         /// <summary>
@@ -142,7 +170,7 @@ namespace AbilityKit.Core.Snapshots.Routing
         /// </summary>
         private sealed class Route<T> : IRoute
         {
-            private readonly List<Stage<T>> _stages = new List<Stage<T>>(4);
+            private Stage<T>[] _stages = Array.Empty<Stage<T>>();
 
             public Route(TryDecode<T> decoder)
             {
@@ -154,8 +182,8 @@ namespace AbilityKit.Core.Snapshots.Routing
 
             public void Add(Stage<T> stage)
             {
-                int idx = _stages.Count;
-                for (int i = 0; i < _stages.Count; i++)
+                int idx = _stages.Length;
+                for (int i = 0; i < _stages.Length; i++)
                 {
                     if (stage.Order < _stages[i].Order)
                     {
@@ -163,26 +191,39 @@ namespace AbilityKit.Core.Snapshots.Routing
                         break;
                     }
                 }
-                _stages.Insert(idx, stage);
+                var updated = new Stage<T>[_stages.Length + 1];
+                Array.Copy(_stages, 0, updated, 0, idx);
+                updated[idx] = stage;
+                Array.Copy(_stages, idx, updated, idx + 1, _stages.Length - idx);
+                _stages = updated;
             }
 
             public void Remove(Stage<T> stage)
             {
-                _stages.Remove(stage);
+                stage.IsRemoved = true;
+                int idx = Array.IndexOf(_stages, stage);
+                if (idx < 0) return;
+                var updated = new Stage<T>[_stages.Length - 1];
+                Array.Copy(_stages, 0, updated, 0, idx);
+                Array.Copy(_stages, idx + 1, updated, idx, updated.Length - idx);
+                _stages = updated;
             }
 
-            public void Dispatch(object ctx, ISnapshotEnvelope envelope, in WorldStateSnapshot snap)
+            public void Dispatch(SnapshotPipeline owner, ISnapshotEnvelope envelope, in WorldStateSnapshot snap)
             {
-                if (_stages.Count == 0) return;
+                var stages = _stages;
+                if (stages.Length == 0) return;
                 if (Decoder == null) return;
                 if (!Decoder(in snap, out var payload)) return;
 
-                for (int i = 0; i < _stages.Count; i++)
+                for (int i = 0; i < stages.Length; i++)
                 {
-                    var stage = _stages[i];
+                    if (!owner.CanDispatch) return;
+                    var stage = stages[i];
+                    if (stage.IsRemoved) continue;
                     try
                     {
-                        stage.Handler(ctx, envelope, payload);
+                        stage.Handler(owner._ctx, envelope, payload);
                     }
                     catch (Exception ex)
                     {
@@ -199,6 +240,7 @@ namespace AbilityKit.Core.Snapshots.Routing
         {
             public readonly int Order;
             public readonly Action<object, ISnapshotEnvelope, T> Handler;
+            public bool IsRemoved;
 
             public Stage(int order, Action<object, ISnapshotEnvelope, T> handler)
             {

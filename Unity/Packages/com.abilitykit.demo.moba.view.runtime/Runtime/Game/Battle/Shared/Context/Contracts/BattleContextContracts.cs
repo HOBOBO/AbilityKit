@@ -26,6 +26,19 @@ namespace AbilityKit.Game.Flow
     }
 
     /// <summary>
+    /// 可选的会话持久 HUD 初始化来源。只向请求消费者定向投递，
+    /// 每个通道前核验消费者是否仍有效，不经全局快照分发器。
+    /// </summary>
+    internal interface IBattleHudCommittedStateSource
+    {
+        /// <summary>
+        /// 初始化当前消费者；恢复、预测或绑定不匹配时返回假。
+        /// 返回假也可能表示回调重入失效后终止了剩余通道。
+        /// </summary>
+        bool TryInitializeCommittedHud(Func<bool> isCurrent, Action<int, WorldStateSnapshot> receive);
+    }
+
+    /// <summary>
     /// 会话运行期只读上下文契约，避免功能模块直接依赖完整的 BattleContext 大对象。
     /// </summary>
     public interface IBattleRuntimeContext

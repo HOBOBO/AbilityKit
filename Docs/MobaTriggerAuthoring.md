@@ -49,17 +49,41 @@
 
 位置参数接线不绑定某个领域：`has_query_target` 声明一个必填的查询模板引用；`source_target_tag_rules` 声明来源、目标两个可选的标签规则组引用，并要求至少填一个。查询模板和标签规则组字段只提供常量来源，编辑器仍使用对应配置的引用选择器。作者化校验和导出对动态 ID 沿用字段级诊断 `TRG2026`、`TRG2025`；编译仍检查正整数范围。未填的位置沿用零值占位，参数不会因省略或作者数据中的顺序而移位。
 
+**铺量接入回归。** [MobaTriggerAuthoringContractTests](../Unity/Packages/com.abilitykit.demo.moba.editor/Tests/TriggerAuthoring/MobaTriggerAuthoringContractTests.cs) 中的 `NewOwnerRule_CombinesGeneratedEventPredicateAndActionThroughProductionBinding` 是复用现有原语的最小所有者规则示例：在内存草稿中替换正式被动绑定的规则内容，选择 `DamagePipelineEvents.AfterApply`、`owner_matches_payload_source` 和 `set_gameplay_var`，用生成事件载荷的 `damage_value` 作为数值输入、`target_actor_id` 的字段 ID 作为变量作用域参数。通过正常校验、导出和 JSON 加载，在所有者绑定前安装草稿并重建订阅索引，随后由真实伤害管线派发；分别断言匹配来源写入目标作用域变量、不匹配来源不覆盖变量及对应的计划求值结果。该用例不修改正式配置，不直接调用谓词或动作执行器，也不另建事件、条件、行为注册表。
+
+新增同类原语时，事件声明与载荷字段、条件目录条目及求值委托、行为参数声明及执行模块分别是应编写的内容；类型映射、载荷读取注册、固定条件编译、行为参数 Schema 和目录注册复用既有生成或投影入口。新增内容规则则只组合这些原语及其配置绑定。事件生产时点、复杂条件的业务求值与动作副作用仍是显式领域职责，不按减少行数的目标自动生成。
+
+条件函数身份以 `CombatPredicateContracts.Function` 中的完整函数键为准，新增函数只声明键、目录条目与求值逻辑。`MobaPlanPredicateFunctions` 的 11 个逐函数公开 ID 字段已退役；需要查找已注册函数的调用方使用 `new FunctionId(StableStringId.Get(functionKey))`，导出整数 ID 使用同一个 `StableStringId.Get`。这里的键已经包含 `predicate:`，不要使用会额外拼接 `function:` 前缀的 `StableStringIdDsl.Function`，也不要维护另一份 ID 字段或注册表。函数键、哈希算法、计划序列化及正式配置不变。
+
+2026-12-21 核校了上述声明与调用路径；7 项现有 .NET 所有者订阅、来源条件与被动绑定回归全部通过（`local/Logs/dotnet/20261221-112457-moba-trigger-onboarding/trigger-runtime.trx`），Unity EditMode 作者化契约 300/300 通过，包含新增的真实伤害派发整链用例（`local/Logs/unity-manual/20261221-112800-moba-trigger-onboarding/editmode.xml`）。本批未修改运行时机制、生成器或生产配置，未重新发布。
+
+同日完成函数 ID 字段退役，目录回归同时检查不再出现逐函数公开 ID 字段、全部键对应的稳定 ID、确定性委托登记和作者化计划往返。Unity 作者化 300 项及技能 Headless 41 项全部通过（`local/Logs/unity-manual/20261221-114606-moba-predicate-function-ids/editmode.xml`）；.NET 触发器及两种同步模式的所有者绑定专项 167/167 通过（`local/Logs/dotnet/20261221-114415-moba-predicate-ids-retest/trigger-runtime.trx`）。扩大到全部 Veigar 场景时 207/217 通过，剩余 10 项均为施法当帧未进入 Timeline action 的断言；恢复旧 ID 字段的同环境对照得到完全相同的 10 个失败用例及消息（`local/Logs/dotnet/20261221-113900-moba-predicate-function-ids/trigger-runtime.trx`、`local/Logs/dotnet/20261221-114218-moba-predicate-id-baseline/baseline.trx`）。对照后已删除旧字段并重新验证专项，不修改无关施法机制，不以专项通过替代全量回归。
+
 固定函数、无参函数和根据常量选择的函数统一由 `FunctionConditionCompiler` 输出。`ConditionArgument` 负责引用编译，`ConstantConditionArgument` 负责附加的常量校验；编译器负责固定槽位的顺序与函数输出。固定函数先检查可选组约束，再按声明顺序编译槽位，遇到非法常量立即停止；其他函数可沿用先收集字段诊断、再选择函数的顺序。当前 11 个函数中有 7 个可直接作者化（5 个无参、2 个正整数配置引用条件），新增同类条件只需在函数目录声明求值委托、显示名和槽位，不需要另写编辑器注册或编译器。其余 4 个函数由参与者选择条件复用；生命百分比仍是独立比较节点而非函数。
 
-带参数的编辑器条件可用 `ConditionArgument` 复用字段描述、正式名与别名顺序、必填性和参数编译。单字段需要在导出时解析数值常量时，用 `ConstantConditionArgument` 一次声明字段、数值约束和失败诊断；多个字段共用诊断时，继续由编译器在参数组报告。正整数引用字段用 `ConstantConditionArgument.PositiveId`：常量来源错误在常规验证和预校验编译中使用同一诊断；引用是否存在仍由常规验证负责，预校验编译只检查整数范围并保留参数槽位。
+带参数的编辑器条件可用 `ConditionArgument` 复用字段描述、正式名与别名顺序、必填性和参数编译。需要解析数值常量时，用 `ConstantConditionArgument` 一次声明字段、数值约束和失败诊断，自动投影 Constant 来源限制；不再分别维护编辑器来源及编译约束。多个字段共用诊断时可声明组级诊断，常规来源校验和预校验编译均在参数组报告，同组同一诊断只报告一次。正整数引用字段用 `ConstantConditionArgument.PositiveId`：引用是否存在仍由常规验证负责，预校验编译只检查整数范围并保留参数槽位。普通值引用继续使用 `ConditionArgument`，不因某个条件的其他字段必须是常量而限制动态参数。
 
-`has_buff` 与 `payload_actor_type` 的参与者选项共用 `CombatPredicateTargetMode`，`health_percent` 的比较方向选项共用 `HealthPercentCompareType`，均由现有枚举选项生成目录提供。`ConstantChoiceMap` 显式声明数值到函数键或比较操作的映射，未匹配时可以拒绝或采用声明的回退值；编辑器选项本身不自动成为编译限制。选择函数的条件统一通过 `FunctionConditionCompiler.RegisterSelected` 声明选择字段、映射、左右槽位、附加常量约束、诊断范围和选择时机；字段布局仍用同一组 `ConditionArgument` 的描述显式组合。新增同类条件不需要独立注册类或手写选择流程。`has_buff` 先编译 Buff ID 和叠层引用，再按零／非零选择函数，保留嵌套别名与字段级诊断；`payload_actor_type` 先按声明顺序校验参与者和实体分类，再编译主类型与可选子类型，保留组级诊断 `TRG2027`。`health_percent` 共用数值映射，保留比较方向诊断和独立的生命值载荷缩放编译。此路径不新增 Source Generator，也不改变运行时谓词或计划格式。
+已注册的条件编译器可同时实现 `ITriggerAuthoringConditionArgumentValidator`，通过 `TriggerAuthoringConditionArgumentContext` 复用参数读取与诊断，无需单独注册校验器。普通规则与模板先完成基础字段（必填、类型、来源及引用）校验，再调用同一领域参数约束；固定函数、选择函数及生命百分比条件均复用导出时的数值范围、选择映射与组合约束。校验阶段不得修改作者化节点或生成计划，校验与编译均不执行运行时谓词。预校验导出仍独立检查编译依赖的约束，不保证跳过基础字段校验后所有诊断完全一致。新增同类条件应直接复用这些参数声明与共享读取流程，而非手写一份编辑器数值校验。
+
+`has_buff` 与 `payload_actor_type` 的参与者选项共用 `CombatPredicateTargetMode`，`health_percent` 的比较方向选项共用 `HealthPercentCompareType`，均由现有枚举选项生成目录提供。`ConstantChoiceMap` 显式声明数值到函数键或比较操作的映射，未匹配时可以拒绝或采用声明的回退值；编辑器选项本身不自动成为编译数值限制。选择函数的条件统一通过 `FunctionConditionCompiler.RegisterSelected` 声明常量选择字段、映射、左右槽位、附加常量字段和选择时机；约束与诊断范围由常量字段自身声明。字段布局仍用同一组 `ConditionArgument` 的描述显式组合，`DescribeInObject` 只投影已声明的嵌套别名并继承来源、选项、必填性和语义，不再另写改名字段描述。常规验证检查草稿中所有实际出现的已描述字段（包括低优先级别名），预校验编译保留正式名优先的读取顺序及已有隐藏别名。新增同类条件不需要独立注册类或手写选择流程。`has_buff` 先编译 Buff ID 和叠层引用，再按零／非零选择函数，保留嵌套别名与字段级诊断；`payload_actor_type` 先按声明顺序校验参与者和实体分类，再编译主类型与可选子类型，保留组级诊断 `TRG2027`。`health_percent` 共用数值映射，保留比较方向诊断和独立的生命值载荷缩放编译。此路径不新增 Source Generator，也不改变运行时谓词或计划格式。
 
 MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`health_percent` 以及上述无参数条件的编辑器描述和 Runtime Plan 编译器只由该扩展提供；编辑、校验和导出须使用带项目的上下文，框架默认目录和导出器不再兜底。声明的扩展找不到、存在重复实现或节点注册失败时，作者化校验与计划导出以 `TRG3004` 阻断，不使用部分注册结果。框架的标准示例和功能展示只使用通用节点，不要求启用 MOBA 扩展。此边界仅针对编辑器作者化，旧 Source JSON 转换入口和运行时计划消费不受影响。
+
+MOBA 条件运行时统一走 Plan：`WorldModulesStage` 注册 `MobaPlanPredicateFunctions`，`has_buff` 根据参与者编译为已登记函数，`health_percent` 编译为当前生命与缩放最大生命的比较。原 `HasBuffPredicate`、`HealthPercentPredicate` 两个 `AutoPredicate` 实现已删除：仓库内没有对应对象构造、解析器注入或自动注册实现，现有 Source JSON 也由 `TriggerPlanJsonParser` 转换为相同的计划节点。旧对象专用健康读取、日志与字段 ID 一并退役；仍被 Plan 使用的 `CombatPredicateRuntime` 参与者解析及实体查找保持原契约。框架 `AutoPredicate` 与 Source JSON 转换器不在本批删除范围，现存旧格式内容及其真实加载入口须另行盘点后决定迁移。
+
+2026-12-21 退役验证：.NET 触发器、名称契约及两种同步模式的所有者绑定专项 174/174 通过，含新增的无 MOBA `AutoPredicate` 派生类约束和 Source JSON 的来源／目标函数与生命比较加载回归（`local/Logs/dotnet/20261221-124105-moba-retire-object-predicates-retest/trigger-runtime.trx`）。Unity 作者化及技能 Headless 341/341 通过，覆盖真实生命百分比条件求值（`local/Logs/unity-manual/20261221-124300-moba-retire-object-predicates/editmode.xml`）。本批未改生产配置、计划格式、参与者解析或同步机制；未进行全量联机或发布回归。
+
+正式 Source 收口盘点已记录于 [加载基线：正式输入与旧 Source 边界](TriggerPlanLoadingBaseline.md#正式输入与旧-source-边界)。默认技能 release / commit 规则已迁入 `moba-skills`；前者使用 `Global + Callable` 的纯条件定义，后者声明提交行为。两个默认生产目录的旧 Source 和对应 Luban 节点已退役；保留通用目录覆盖能力。新增项目条件继续使用作者化项目扩展编译为 Runtime Plan，不扩大框架 Source 转换器的 MOBA 专用分支。
 
 条件接入回归 `MobaTriggerAuthoringContractTests.PlanPredicateCatalog_AllAuthoringNodesRoundTripToDeclaredRuntimeFunctions` 从直接作者化目录和实际配置引用选择器构造样例，另显式覆盖选择函数和缩放比较的分支。统一核对常规与预校验导出一致性、Runtime Plan JSON 加载后的函数 ID、位置参数、比较字段及确定性注册，并要求成功样例覆盖 MOBA 编辑器全部条件类型和全部声明的计划谓词。新增同类直接作者化条件自动纳入该测试；新增复合条件或函数分支需补对应样例。此测试验证接线与参数契约，不代替实际战斗中的谓词求值回归。
 
 新增或迁移简单标量行为时，在 Args 的 `[GenerateMobaPlanActionSchema]` 上声明显示名和分类即可；`MobaTriggerAuthoringExtension.RegisterActions` 统一消费生成目录，不再反射构造参数或逐项注册。第一个非空别名是编辑器展示并导出的正式参数名，迁移时应核对它与旧作者化名称一致；后续别名不作为新的编辑器字段。若同时替换手写 Schema，还要核对原解析默认值、数值精度及校验行为；不要在去重时顺带增加范围限制。该路径仅适用于启用 MOBA 编辑器扩展的项目，不改变通用目录或运行时计划格式。
+
+新增独立可选标量字段时，编辑器复用 `MobaGeneratedPlanActionParameterCatalog` 的实际解析缺省值，按动作、规范字段及参数类型投影到 `TriggerParameterDescriptor.NumericCreationDefault`。创建新字段统一由值编辑器初始化整数、浮点及布尔常量，枚举仍沿用生成的显示选项，不以首个选项替代解析缺省值。配置 ID、间接载荷引用、输出、必填字段、必填备选组、组合及自定义 Reader 不自动推断初始值；继续由相应编辑入口或实际读取契约处理。此初始值仅用于创建字段，不自动插入省略的可选参数，也不改写现有配置或导出时的缺省语义。枚举选项是编辑提示，不等同于运行时允许值的集合。
+
+普通行为字段的既有 `Min`、`Max`、`ValidateEnum` 由生成 Schema 提供同一数值约束方法，`MobaGeneratedPlanActionValidationCatalog` 索引键及数值校验入口。新增同类行为只需声明实际 Schema 约束，不另写编辑器校验器。普通规则／模板在基础字段及存在性校验通过后，对展开的运行时数值常量调用 `RuntimeNumericConstantValidator`；预校验导出对实际输出 Args 中的常量再次检查，错误为 `TRG1216`。沿用运行时别名、索引匹配、范围与枚举转换规则，不把显示选项当作允许值，也不执行表达式、读黑板或填补缺省参数。完整加载期校验仍负责必填性、值种类、领域组合及其他实际解析契约，保留原检查顺序；作者化常量校验并不等同于完整 Schema 校验。
+
+行为若要求可选字段一旦配置就必须是常量，可在 Args 声明 `MobaPlanActionConstantRange`（有限闭区间、可选精确整数）或 `MobaPlanActionNonEmptyString`（非空文本字面值），无需重复配置 `ConstantPolicy` 或手写校验。例如 `add_buff` 的 `duration_ms` 和 `duration_skill_level_parameter`。两类声明默认限制编辑器字段来源为 Constant，并接入普通规则、模板和预校验导出。对于区域动作的 `claim_unit_sub_type_mask` 等原本允许动态数值的字段，范围声明可设 `AllowNumericReferences = true`，仅提前检查已知常量，不执行引用求值；实际读取仍校验求值结果。`RuntimeTextLiteralValidator` 只接收展开后的文本字面值原文；空串和纯空白以 `TRG1216` 报错，不把字符串表 ID、动态引用、模板绑定或缺省参数当作字面值。此校验不改变导出编码。完整加载按输入顺序检查已出现的声明字段，默认在存在性规则之后、领域校验之前；`PresenceAfterAdditionalValidation` 可调整与存在性规则的顺序。声明选项见[代码生成使用指南](../Unity/Packages/com.abilitykit.demo.moba.codegen/Documentation~/Usage.md#动作常量校验入口)。
 
 | 作者化需求 | 接入方式 |
 | --- | --- |
@@ -80,17 +104,17 @@ MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`heal
 | 可选参数存在标识 | 对布尔构造参数声明 `Presence, 0, false`，唯一别名引用此前声明的单字段参数正式名。生成器复用被引用字段的全部别名作精确存在性判断，不把标识作为独立的编辑器或计划参数，也不把数值零误认为未填写。 |
 | 可选数值解析成功标识 | 对布尔构造参数声明 `ResolvedNumberPresence, 0, false`，引用此前声明的可选 `Int` 或 `Float` 字段正式名。生成器对被引用字段只调用一次 `TryReadNumber`，同时取得数值和成功标识，失败使用声明的默认值。数值零和成功的引用回退均算成功；仅有参数名、文本或无法解析的引用不算成功。与精确字段存在性 `Presence` 不等价；标识不进入作者化目录。 |
 | 非配置的构造默认值 | 对尾部可选构造参数声明 `ConstructorDefault, 0, false`，不提供任何别名或作者化元数据。生成的构造调用省略该参数，使用构造函数自身默认值；不从计划读取，也不进入编辑器目录。不要用隐藏配置字段替代非配置参数。 |
-| 复杂参数约束 | 在 Args 的 `[GenerateMobaPlanActionSchema]` 声明 `AdditionalValidation = true`，在对应 partial Schema 实现 `TryValidateAdditionalArgs(ReadOnlySpan<KeyValuePair<string, ActionArgValue>> args, out string error)`。生成的数值组合、必填项、范围等基础校验先执行，再进入附加校验。使用生成的 `ArgumentAliases.<构造参数名>` 获取完整别名，多字段组可用 `CombineAliases` 合并。公共 `ValidatePresenceDependency`、`ValidateMutualExclusion` 和 `ValidateCoPresence` 复用条件依赖、互斥及成对字段校验；无需为某个动作在生成器中增加分支。 |
+| 复杂参数约束 | 在 Args 的 `[GenerateMobaPlanActionSchema]` 声明 `AdditionalValidation = true`。跨字段使用 `TryValidateAdditionalArgs`，需保留单字段领域错误与声明式约束的输入顺序时改用 `TryValidateAdditionalArgument`，两者不能混用。基础校验始终先执行；签名和阶段见[生成器使用指南](../Unity/Packages/com.abilitykit.demo.moba.codegen/Documentation~/Usage.md#动作常量校验入口)。使用 `ArgumentAliases.<构造参数名>` 获取完整别名，多字段组可用 `CombineAliases` 合并；依赖、互斥及共现优先使用声明的存在性规则。 |
 | 作者化至少一项必填 | 对可选字段声明 `AuthoringRequiredGroup`，配置引用字段可同时声明 `AuthoringSemanticId`，保留引用选择器、常量校验和分组语义；数值来源组合将组标识传给公共 `WithMagnitude`，与回退字段同组。组内允许同时提供多项；此声明不自动收紧运行时校验。严格互斥、范围及条件依赖仍按原有契约显式验证。 |
 | 枚举选项 | 在枚举成员声明 `MobaPlanActionOption` 显示名，参数使用 `AuthoringOptionEnum = typeof(...)` 引用。生成的选项数值来自枚举常量，未标注成员不展示；整数存储也可引用枚举选项。既有普通整数输入可用 `AuthoringNumericEnum = true` 保留，不同时声明选项枚举。手写目录可共用生成的选项集合。作者化选项和运行时 `ValidateEnum` 独立，迁移时不可引入额外枚举校验。 |
-| 文本参数 | 声明 `String, 0, false`，复用已有字符串读取及字符串表解析；已有必填但仅检查存在性的文本可用 `RequirePresenceOnly = true`，非空文本等额外约束由附加校验处理。 |
-| 保留既有构造入口 | 在 Args 的 `[GenerateMobaPlanActionSchema]` 指定 `FactoryMethod`，指向 Schema 中返回对应 Args 的静态非泛型方法；在工厂参数上声明读取及作者化元数据，工厂只组装已解析值。普通 Args 继续优先使用构造参数声明，两种入口不重复维护。 |
+| 文本参数 | 声明 `String, 0, false`，复用已有字符串读取及字符串表解析；已有必填但仅检查存在性的文本可用 `RequirePresenceOnly = true`，可选非空字面值使用 `MobaPlanActionNonEmptyString`。自定义 JSON 内容仍由领域 Reader 校验。 |
+| 保留既有构造入口 | 普通 Args 优先在唯一显式 public 构造函数的参数上声明读取及作者化元数据，不额外维护纯转发工厂。无实例字段、属性、事件且只有隐式构造函数的普通空结构体直接生成无参构造。确有组装、类型转换或上下文补齐需求时，在 `[GenerateMobaPlanActionSchema]` 指定 `FactoryMethod`，指向 Schema 中返回对应 Args 的静态非泛型方法；各入口不重复维护。`PositiveIntList` 支持 `int[]` 和 `IReadOnlyList<int>`，复用同一正整数列表 Reader。 |
 | 构造时消费本次载荷 | 既有契约要求在普通参数读取完毕后按本次载荷补齐值时，声明 `FactoryUsesParseContext = true`，工厂最后接收未标注的 `ExecCtx<IWorldResolver>` 和 `in TriggerActionParseContext`。两者不进入配置或编辑器目录；无载荷的调用仍走默认解析上下文。这里只承接原有字段兜底，不在工厂派发事件或执行动作。 |
 | 同一解析契约的多个动作 | 在主 Args 上追加 `[MobaPlanActionSchemaVariant(动作名, typeof(派生Schema), 展示名)]`，主 Schema 为非 sealed partial，派生 Schema 为同命名空间的空 public partial 类并直接继承主 Schema。生成器仅生成派生动作身份、实例与目录，沿用主 Schema 的解析、验证、分类、字段顺序和引用策略。通过 `AuthoringRequiredFields`、`AuthoringOptionalFields` 声明相对主目录的单字段必填差异；只允许可见正式字段，拒绝重复、未知、复合组字段和违反严格运行时必填约束的覆盖。仍由各自的 `[PlanActionModule]` 声明执行入口，不使用派生声明添加玩法差异。 |
 | 特殊读取 | 在参数声明 `ReaderMethod`，默认绑定 partial Schema 内的静态方法；允许特殊读取的参数类型都可通过 `ReaderType` 直接绑定可访问的共享方法，不再手写 Schema 转发。读取方法接收参数字典、按实际签名可选的 `ExecCtx<IWorldResolver>`、以及显式依赖的前置值，返回该参数的强类型值。纯键存在性判断不必声明执行上下文。`ReaderInputs` 显式引用此前已读取的参数名，生成器校验可访问性、唯一匹配签名与依赖顺序。按原读取顺序声明参数；不能借此改变载荷或数值引用的求值语义。普通参数仍使用内置读取方式。 |
 | 复合参数与常量布尔 | `Custom` 必须指定读取器，其本身不作为编辑器字段；需要展示的简单配置项在实际读取方法上标注 `MobaPlanActionAuthoringField`，所有消费者直接复用投影，不再在构造参数重复声明。这类投影是作者化契约，不自动视作独立标量读取契约。`ConstantBool` 使用局部读取器保留原值转换及约束，作者化仅允许 Constant 来源。复杂 JSON、复合约束及诊断仍由所属 Schema 或共享领域读取器处理，不为单一动作增加生成器条件分支。 |
 | 常量来源 | `ConstantPolicy = DomainValidated` 声明已有领域读取或附加校验保证的常量来源，普通参数和 `Custom` 投影共用；`ValidateExactAliases` 为可选整数、浮点及字符串参数生成既有完整别名校验（数值必须为常量，文本必须非空），不改变运行时解析。两者均生成 Constant 来源限制；不与语义引用的 `AuthoringValidateConstant` 混用。无特殊约束的动态字段保留原来源。数值范围、JSON 格式及跨字段约束仍由实际领域契约处理，不从作者化类型推断。 |
-| 字段组关系 | `MobaPlanActionPresenceRule` 在 Args 类型声明具名可选字段组：`Required` 要求任一字段存在；`RequiredAll` 要求至少声明两个字段，且每个字段都必须命中一个别名；`MutualExclusion` 禁止两组共现；`CoPresence` 要求两组共现或共缺；`Dependency` 要求第一组存在时第二组也存在。除 `RequiredAll` 外，组内任一字段命中即视为组存在（零值仍为存在）。使用规范字段名，生成器展开完整别名（含 Custom Reader 的显式投影），拒绝未知、重复、按所选匹配方式重叠、必填或非具名复合字段。`Match` 默认 `IndexedAliases`（大小写不敏感、允许数字下标），完整别名使用 `ExactAliases`（大小写不敏感、不允许下标），精确键使用 `OrdinalKeys`（大小写敏感、不允许下标）。单字段 `Required` 仅在必填检查与 Reader 别名集合确有差异时用 `RequiredAliases` 明确选择已声明别名子集。基础字段校验后默认先执行声明规则再执行附加领域校验；需要保留领域值优先诊断时，Schema 声明 `PresenceAfterAdditionalValidation = true`，生成器负责先调用附加校验一次再按声明顺序执行规则，要求同时存在附加校验与关系声明。派生动作继承。`Required` 和 `RequiredAll` 的第三个参数默认为缺失参数显示名，`UseLiteralDiagnostic = true` 时为完整诊断；双组规则的第四个参数直接为失败诊断。生成目录将 `ValidatePresenceKeys` 绑定到描述符，编辑器即时校验使用展开后的参数键，编译使用实际输出键，共享 Schema 的规则实例与关系诊断（TRG1215），不求值动态来源，也不替代完整领域校验。作者化 `RequiredGroup` 的规范字段必填及 UI 选择职责与加载期规则不同，不自动相互推导。 |
+| 字段组关系 | `MobaPlanActionPresenceRule` 在 Args 类型声明具名可选字段组：`Required` 要求任一字段存在；`RequiredAll` 要求至少声明两个字段，且每个字段都必须命中一个别名；`MutualExclusion` 禁止两组共现；`CoPresence` 要求两组共现或共缺；`Dependency` 要求第一组存在时第二组也存在。除 `RequiredAll` 外，组内任一字段命中即视为组存在（零值仍为存在）。使用规范字段名，生成器展开完整别名（含 Custom Reader 的显式投影），拒绝未知、重复、按所选匹配方式重叠、必填或非具名复合字段。`Match` 默认 `IndexedAliases`（大小写不敏感、允许数字下标），完整别名使用 `ExactAliases`（大小写不敏感、不允许下标），精确键使用 `OrdinalKeys`（大小写敏感、不允许下标）。单字段 `Required` 仅在必填检查与 Reader 别名集合确有差异时用 `RequiredAliases` 明确选择已声明别名子集。基础字段校验后默认先执行存在性规则；需要值错误优先时使用 `PresenceAfterAdditionalValidation = true`，要求存在关系声明，且同时有声明式常量检查或附加领域校验。派生动作继承。`Required` 和 `RequiredAll` 的第三个参数默认为缺失参数显示名，`UseLiteralDiagnostic = true` 时为完整诊断；双组规则的第四个参数直接为失败诊断。生成目录将 `ValidatePresenceKeys` 绑定到描述符，编辑器即时校验使用展开后的参数键，编译使用实际输出键，共享 Schema 的规则实例与关系诊断（TRG1215），不求值动态来源，也不替代完整领域校验。作者化 `RequiredGroup` 的规范字段必填及 UI 选择职责与加载期规则不同，不自动相互推导。 |
 | 尚不支持的值表示、参数组合或校验行为 | 保留显式实现，先确认是否要改变契约。`debug_log` 的文本消息经导出转换为运行时字符串表 ID。 |
 
 `end_game.win_team_from_event` 在 MOBA 编辑器中使用布尔字段。积分与建筑结算显式选择 `true`，超时规则省略该字段；省略或 `false` 时仍使用 `win_team_id`，不从事件取胜方。布尔字段仍按普通参数导出为数值 `1/0`，运行时计划格式不变。
@@ -131,11 +155,11 @@ MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`heal
 
 `adjust_damage_from_gameplay_counter` 和 `consume_gameplay_counter` 已迁入生成目录。`key_id`、`scope_payload_field_id`、`threshold` 仍只检查字段是否存在，并保留两种动作各自的合并诊断。数值仍先按单精度读取再存入 `double`，枚举在编辑器保持整数输入。计数器作用域求值、消费、伤害修饰和后续触发仍由原执行模块负责。
 
-`damage_structure_from_minion` 的 Schema 与 MOBA 编辑器目录由同一声明生成。partial Schema 保留仅接受空参数列表的约束：有额外参数时拒绝，仍不返回诊断文本。生产规则 `900005` 继续导出为同一零参数动作，伤害输入仍来自事件载荷。
+`damage_structure_from_minion` 的 Schema 与 MOBA 编辑器目录由同一声明生成。`RequireEmptyArguments = true` 显式要求空参数列表，完整加载拒绝额外参数且保留 null 错误文本；普通规则、模板和预校验导出通过生成的存在性校验以 TRG1215 拒绝额外输出键。未声明此策略的零参数动作不改变既有校验行为，直接调用 `ParseArgs` 的行为也不变。生产规则 `900005` 继续导出为同一零参数动作，伤害输入仍来自事件载荷。
 
 `play_presentation` 复用生成的标量读取、校验和作者化目录。`template_id` 保留别名、仅检查存在和原诊断文本；`stop` 仍按非零读取，`scale` 默认 `1`，`target_mode` 仍展示为整数。工厂仅组装原参数对象，不开放 `request_key`，也不改动表现执行。生产规则 `30040021`、`30020404` 分别覆盖目标与投射物发射姿态的导出。
 
-`join_shared_shield`、`leave_shared_shield`、`transfer_shield`、`remove_shared_shield` 仅生成运行时 Schema，不新增作者化目录项。池／实例标识仍按原别名检查存在；目标读取不使用当前动作的载荷解析上下文，转移策略不新增枚举校验，权重、上限与比例仍先读单精度再转定点数。护盾事务保持在既有服务与执行模块。
+`join_shared_shield`、`leave_shared_shield`、`transfer_shield`、`remove_shared_shield` 仅生成运行时 Schema，不新增作者化目录项。池／实例标识仍按原别名检查存在；目标读取不使用当前动作的载荷解析上下文，转移策略不新增枚举校验。权重、上限与比例使用构造参数上的 `Float` 声明与 `Fixed64` 类型：全部实参读取后再转换，不再维护转发工厂。护盾事务保持在既有服务与执行模块。
 
 目录回归对清单中的每个动作检查运行时 handler 和 Schema，再按展示名与分类的声明核对是否应进入生成目录；声明进入目录的动作继续核对首选字段名及必填性。不用动作名或参数类型推断目录归属。
 
@@ -143,9 +167,9 @@ MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`heal
 
 以 MOBA `[PlanActionModule]` 动作为口径，58 个行为中 50 个同时生成 Schema 与 MOBA 编辑器目录；5 个仅生成运行时 Schema（`debug_log` 使用框架目录，四个共享护盾相关动作不新增目录项）；剩余 3 个仍手写运行时 Schema。不计内部目标读取器 `target_query`，也不把生成动作中必要的业务校验算作待迁移项；事件和条件另计。
 
-优先迁移同时维护两处、能复用现有参数声明的动作。`dash`、`jump`、`pull` 的五项连续运动参数仍共用 `MobaMotionContinuousSchemaReader` 和首选字段名。`jump` 由强类型工厂声明生成运行时 Schema 和 MOBA 编辑器目录：连续运动交给原读取器，落地列表沿用正整数解析，公开构造函数仍接收 `IReadOnlyList<int>`。落地列表在编辑器中仍显示于连续运动字段前，不改变运行时读取顺序。通用框架默认目录不依赖 MOBA。
+优先迁移同时维护两处、能复用现有参数声明的动作。`dash`、`jump`、`pull` 的五项连续运动参数仍共用 `MobaMotionContinuousSchemaReader` 和首选字段名。三个动作直接使用公开构造参数声明生成运行时 Schema 和 MOBA 编辑器目录，连续运动交给原读取器，`jump` 的落地列表沿用正整数解析，公开构造函数仍接收 `IReadOnlyList<int>`。落地列表在编辑器中仍显示于连续运动字段前，不改变运行时读取顺序。通用框架默认目录不依赖 MOBA。
 
-`dash` 同样由强类型工厂声明生成运行时 Schema 和 MOBA 编辑器目录；`collision_selection` 的常量 0／1 限制及原诊断保留在附加校验。`pull` 复用该生成流程，目标组不读取当前动作的载荷解析上下文；来源和缩放常量仍由附加校验检查，动态缩放值在解析后由原构造器校验。三个运动动作的编辑器字段顺序、运行时缺省值和动作执行均不变，MOBA 编辑器不再手写这三个动作的目录项。
+`dash` 的 `collision_selection` 常量 0／1 限制由 `MobaPlanActionConstantRange` 声明；`pull` 的目标组不读取当前动作的载荷解析上下文，来源和缩放常量仍由附加校验检查，动态缩放值在解析后由原构造器校验。三个运动动作的编辑器字段顺序、运行时缺省值和动作执行均不变，MOBA 编辑器不再手写这三个动作的目录项。`reset_cooldown` 同样直接声明构造参数，保留可缺省比例的 Custom Reader 和现有数值来源约束。
 
 `RuntimeActions_UseGeneratedModulesAndExposeSchemasToEditor` 逐项核对 Schema 中明确声明的作者化开放、生成目录和项目编辑器注册，不维护另一份动作名单。运动动作另走编辑器字段、导出和运行时解析的回归，防止依赖手写目录才能使用。
 
@@ -188,12 +212,14 @@ MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`heal
 | 环节 | 现有实现与扩展落点 |
 | --- | --- |
 | 发射与命中 | `SkillTimelinePhase` 对打点调用 `ExecuteWithResult`；仅 `Failed` 且该打点设了 `AbortOnFailure` 才因效果结果中止 Timeline。模拟投射物命中时先由 `MobaProjectileStageTriggerExecutor` 发布命中事实，再由 `MobaStageTriggerService` 传递带目标和原施法来源的 `ProjectileHitArgs`，先直调 `OnHitEffectId`，再直调 `OnHitTriggerIds`。两者都是按 ID 执行，不等同于命中事件订阅；同一个规则不要重复填入两个引用。 |
-| 结算与被动 | `DamagePipelineService` 提交伤害后发布 `damage.apply.after`，载荷是带攻击者和受击者的 `DamageResult`。被动 `TriggerIds` 由 `MobaPassiveSkillLifecycleService` 写入 `OngoingTriggerPlans`，再由 reconcile 安装或释放。`MobaTriggerPlanSubscriptionService` 按 ownerKey 持有句柄，先经过门禁和来源解析，再用所有者黑板求值；执行时再次检查门禁，动作成功后才完成所有者门禁。伤害参与者不是订阅所有者，规则条件需要显式区分两者。 |
+| 结算与被动 | `DamagePipelineService` 提交伤害后发布 `damage.apply.after`，载荷是带攻击者和受击者的 `DamageResult`。被动 `TriggerIds` 由 `MobaPassiveSkillLifecycleService` 写入 `OngoingTriggerPlans`，再由 reconcile 安装或释放。`MobaTriggerPlanSubscriptionService` 通过框架 `RegisterPlan` 与 `ITriggerPlanDecorator<IWorldResolver>` 安装类型化执行器，按 ownerKey 持有句柄；先经过门禁和来源解析，再用所有者黑板求值；执行时再次检查门禁，动作成功后才完成所有者门禁。伤害参与者不是订阅所有者，规则条件需要显式区分两者。 |
 | Buff 阶段与表现 | `BuffLifecycleNotifier` 在新增 Buff 时先发出应用通知等观察输出，再按 `OnAddEffects` 直调。`BuffStageEffectExecutor` 准备阶段上下文、冻结来源并传递 `BuffTriggerContext`；由 `PlayPresentationPlanActionModule` 产生表现请求，不调用 Unity 实例。阶段直调不向 Buff 或投射物返回 Timeline 的中止结果。阶段上下文、来源快照、载荷谱系共用 `MobaBuffTriggering.Stages` 的执行类型映射，添加沿用 `BuffApply`，周期和移除保留各自类型。 |
 
 **新增玩法事件规则：** 将有事件的 `Global` 规则引用到当前玩法的 `TriggerIds`。普通全局事件和玩法事件共用[事件计划装配](design/08-GameplayModules/02-TriggeringSystem.md#64-moba-计划绑定与释放)：有执行根时，只执行同一条生效记录的根；没有根才使用扁平计划。不需要为了通过玩法校验在树外重复声明动作。有时限的玩法仍需在 `gameplay.time_expired` 的有效动作中声明 `end_game`；树内需要调度时使用已有的显式调度节点，而不是给动作叶子挂扁平调度。切换玩法仍由玩法服务退订旧规则；不影响 `OwnerBound` 门禁或阶段直调。
 
 **新增被动监听规则：** 以 `30040001` 为例，作者化选择 `OwnerBound + Event` 并从被动 `TriggerIds` 引用；不在技能或伤害模块另写订阅。条件先区分事件来源和订阅所有者，再组合伤害值、来源类型和目标资格；条件未命中不执行动作，也不完成所有者门禁。移除被动后由计划收敛按 `ownerKey` 解绑；普通角色和召唤物清退时共用 `MobaTriggerPlanSubscriptionService.StopActorBindings`，不改两条清退路径的调用时序。退订清理该所有者的句柄、求值记录和订阅持有的黑板引用，不影响同一规则的其他所有者。
+
+**订阅代码规范：** 普通计划和所有者绑定计划均由正式宿主服务通过 `RegisterPlan` 装配、持有并释放句柄。无消费者的 `TriggerScope` 转发层已移除，不增设替代包装。框架 `AK1006` 将可静态确认的普通计划手写注册视为编译错误，包括相邻语句创建后仅注册一次的局部执行器；阶段直调仍是独立入口，不应改成事件订阅。低层 `Register` 保留给自定义触发器等正式扩展用途。
 
 **同一个 Buff 既监听事件也直调阶段：** 小乔落星 Buff `10020301` 从 `TriggerIds` 安装 `10020312`（`OwnerBound + Event`，`damage.attack.before_calc`），从 `OnIntervalEffects` 直调 `10020311`（`Global + Callable`）。两条规则虽同在技能模块，只有前者注册到事件 Runner。原生产配置忽略重复施加；使用 `AddStack` 或 `RefreshDuration` 的 Buff 在刷新既有活跃实例时复用已有订阅和所有者黑板，不随层数增加监听。移除实例时解绑监听并停止以后周期的直调。`OnAddEffects` 不是「只首次安装」：叠层策略实际应用到已有实例时也会直调；忽略重复施加不等于取消 apply/refresh 事实通知。新增规则应先选入口，再分开核对订阅数量和阶段执行次数。
 
@@ -221,19 +247,19 @@ MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`heal
 - `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaTriggerAuthoring/Sources/` 包含可编辑源快照，应通过工作区保持各 Source 同步。
 - 相关技能流程展示位于 `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Configs/MobaSkillFlowAuthoring/`。
 - `Unity/Packages/com.abilitykit.demo.moba.view.runtime/Resources/ability/ability_trigger_plans.json` 和 `src/AbilityKit.Demo.Moba.Console/Configs/luban/ability/ability_trigger_plans.json` 是生成的运行时产物。
-- `LubanConfig/Moba/Production/Datas/J-资源节点表.xlsx` 的 `Ability节点` 页及 `Resources/ability/triggers/` 保留迁移基线，不再发布或加载生产触发效果。两个缺失配置行的旧教程引用（Buff 100001、查询 101）在一次性迁移中映射到既有示例 Buff 1、范围查询 1。
+- 历史 `J-资源节点表.xlsx` 的 `Ability节点` 表、旧 Source 聚合及清单已退出生产源及发布目录；`Resources/ability/triggers/` 历史分片也已退役。验收草稿及覆盖率直接读取正式技能、Flow 与生效 Runtime Plan，不从历史资源重建生产规则。两个缺失配置行的旧教程引用（Buff 100001、查询 101）在一次性迁移中映射到既有示例 Buff 1、范围查询 1。
 - 空被动条目 10060000 因墨子被动表引用而保留为仅调试标记。
 
 ## 事件名与运行时绑定
 
 **全局玩法样例 `900005`。** 在 `moba-gameplay.trigger.json` 配置 `Global + Event`，从目录选 `minion.base_damage`，不填条件，添加零参数动作 `damage_structure_from_minion`。动作的编辑器目录与运行时 Schema 共用声明，不单独注册字段。导出以 `TriggerId`、全局作用域和同一稳定事件 ID 为准；运行时由玩法配置的 `TriggerIds` 选择规则，`MobaGameplayTriggerBindingService` 校验后通过公共注册入口绑定并持有句柄，不另加启动时订阅。
 
-兵线到达终点由 `MobaMinionWaveService` 发布载荷，动作模块转交 `MobaStructureService` 选目标并结算。生产者复用 `MobaBoundTriggerEvent.PublishTypedThenObjectIfSubscribed`；该规则目前由 `ResolveGlobalChannelType` 明确选择 `object` 通道，保持先发类型化事件、再按需发同载荷的顺序。验收一条兵线事件对下一目标只扣一次血；新规则复用已有事件时只改作者化内容与所属玩法的引用，不复制生产者或双发逻辑。
+兵线到达终点由 `MobaMinionWaveService` 发布载荷，动作模块转交 `MobaStructureService` 选目标并结算。生产者复用 `MobaBoundTriggerEvent.PublishTypedThenObjectIfSubscribed`；该规则目前由 `ResolveGlobalSubscription` 明确选择 `object` 通道，保持先发类型化事件、再按需发同载荷的顺序。验收一条兵线事件对下一目标只扣一次血；新规则复用已有事件时只改作者化内容与所属玩法的引用，不复制生产者或双发逻辑。
 
 - 配置、编辑器和诊断保留可读名称；C# 固定事件复用所属领域的名称定义和类型化绑定，不在战斗发布点写裸事件名。事件 ID 延用 `StableStringId.Get("event:" + name)`；已发布名称不是可随意重命名的显示文案。
 - 伤害、投射物、区域、施法与治疗的固定发布入口复用稳定 ID；伤害扩展阶段在阶段表首次验核时绑定。Buff 的 `buff.apply.<effectId>` 和 `buff.remove.<effectId>` 随 `BuffMO` 构造预绑定，保留原配置顺序和重复项，配置替换后用新实例的绑定。
 - 区域事件仍保留载荷中的名称，`area.tick` 是正式发布名，`area.stay` 仅沿用阶段路由兼容，不额外发布。施法的字符串发布入口继续支持扩展事件；内建生命周期和普攻发射通过已绑定事件进入相同派发路径。
-- 新增事实默认只发布生产者的类型化通道。已有的区域、Buff、施法、`health.change.committed`、实体生命周期、`unit.die` 和召唤物生命周期使用 `MobaBoundTriggerEvent.PublishTypedThenObjectIfSubscribed`：先发类型化事件，再检查同 ID 的 `object` 订阅。不要套用于通道载荷不同的治疗前置阶段、提前检查订阅的伤害管线阶段，或仅发类型化事实的投射物入口。
+- 新增事实默认使用 `MobaBoundTriggerEvent.PublishTyped`，只发布生产者的类型化通道（投射物、玩法及英雄击杀参与事实沿用该入口）。已有的区域、Buff、施法、`health.change.committed`、实体生命周期、`unit.die`、召唤物生命周期和治疗后置使用 `PublishTypedThenObjectIfSubscribed`：先发类型化事件，再检查同 ID 的 `object` 订阅。治疗前置使用同名重载分别传入请求和事务，确保两通道的载荷不混淆；伤害管线仍使用先检查 object 订阅、跳过空类型载荷的 `PublishNonNullTypedThenObjectIfInitiallySubscribed`。这些入口只收敛已有发布语义，不推断或改变事件通道。`AKSG3007` 拒绝业务调用点直接用绑定的 Key 进行普通底层发布（包括可静态确认的单次局部 Key）；订阅、配置解析等仍可读取 Key。
 - 清理 `object` 通道不能只查全局规则。`unit.spawn`、`unit.despawn` 和 `unit.die` 的全局规则仍走该通道；技能 `AwaitEvent` 初次订阅与回滚重绑也都按配置的事件名订阅 `object`，不受全局通道表限制，包含 `unit.respawn` 和召唤物的所有者事件。迁移时需先明确这些消费者的新通道与顺序，再移除旧发布。
 - `AwaitEvent` 的迁移边界：对同载荷双发的立即派发，等待在类型化回调结束后才过滤、捕获，后续 Pipeline 阶段仍由更新推进。召唤物所有者事件的定向用例覆盖了首次订阅和回滚重绑：同 ID 的纯类型化发布不会唤醒等待，双发时类型化回调中也看不到本次接收标记。不能直接按目录载荷类型切换订阅；迁移验收需按实际生产者核对通道、过滤／捕获字段和顺序，治疗前置的两种载荷尤其不能当作同一契约。
 - 2026-12-15 用户确认只补齐 `SummonEventPayload` 的五个既有整数字段：`summon_actor_id`、`summon_id`、`owner_actor_id`、`root_owner_actor_id`、`reason`。世界装配注册一个类型化访问器，`AwaitEvent` 通过原有对象载荷适配读取相同字段和值。过滤未命中不写黑板，必填捕获仍按既有规则处理。派发顺序、全局规则校验和 `object` 通道退役均不在本批范围。
@@ -241,18 +267,20 @@ MOBA 节点由项目声明的 `abilitykit.demo.moba` 注册。`has_buff`、`heal
 
 ### MOBA 项目事件目录
 
-项目内新增或查找 Trigger 事件，统一看 [`MobaTriggerEventCatalog`](../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Systems/Eventing/MobaTriggerEventCatalog.cs)。事件名仍由生产者所在领域定义，目录引用常量，不重写名称或稳定 ID。
+项目内查询 Trigger 事件统一使用 [`MobaTriggerEventCatalog`](../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Systems/Eventing/MobaTriggerEventCatalog.cs) 的生成目录。声明分布在实际生产者领域和尚未迁移的中心目录；事件名仍由生产者所在领域定义，不重写名称或稳定 ID。新增精确事件优先在领域 `static partial class` 声明 `MobaTriggerEvent`，需要固定发布绑定时以 `BindingMember = nameof(既有事件常量)` 指定生成的 `领域类型.Bound.成员名`。属性的第一个参数决定事件身份，允许直接引用框架或嵌套事件常量，无需转发常量、手写绑定或重复声明载荷。同一宿主内不同事件不得共用生成字段名，生成器与 Analyzer 拒绝冲突声明和残缺清单。伤害、治疗已采用此流程，投射物四个阶段、单位死亡与英雄击杀、小兵基地伤害和建筑两个事件共九条精确映射也已迁至生产领域。仅由阶段注册装配的伤害中间事件仍只生成映射；单位生命周期前缀、Buff/Effect 动态前缀及目录外小兵内部通知维持原契约。
 
 | 类型 | 登记规则 |
 | --- | --- |
-| 固定事件 | 先确认实际发布点和载荷。沿用前缀绑定的固定事件加入 `PrefixBoundEvents`；需要独立载荷绑定的事件用 `MobaTriggerEvent` 精确声明，例如 `unit.die` 和 `unit.hero.takedown`。不要为了列进目录，把已有前缀绑定改成精确映射。 |
+| 固定事件 | 先确认实际发布点和载荷。沿用前缀映射且需要类型化发布绑定时，在同一领域静态 partial 类声明 `MobaTriggerPrefixMember(事件常量, nameof(事件常量))`，继承前缀载荷并生成 Bound 字段及固定名称确认，不重复登记 `KnownEvents`。仅需确认名称的仍用 `KnownEvents` 或 `KnownGlobalObjectEvents`；需要独立载荷绑定时使用精确声明，例如 `unit.die` 和 `unit.hero.takedown`。不要为了让编辑器识别事件而新增精确映射。 |
 | 动态事件族 | 记录命名方式、生产者和载荷绑定，不枚举运行时实例。例如 Buff 生产者按 EffectId 派生 `buff.apply.<effectId>`、`buff.remove.<effectId>`；召唤物生产者通过 `MobaSummonTriggering.Events` 派生 `summon.{spawn,despawn,die}.owner.<rootOwnerActorId>`。 |
 | 兼容项 | 非发布兼容名称不当作正式事件推荐。例如 `area.stay` 只是阶段路由兼容项；保留 `on_buff_added` 既有载荷映射不代表当前 Buff 发布器会发出它。 |
 | 包外扩展 | 扩展包在自己的模块内定义名称、生产者及载荷，建议使用独立前缀；由项目装配显式调用 `RegisterExact` / `RegisterPrefix`，或显式启用对应程序集发现。仅在包外加属性不保证进入正式运行时的生成清单。 |
 
-运行时仍从 `MobaTriggerEvent` 声明生成映射，精确优先、最长前缀兜底。匹配到前缀只说明能选择载荷类型，不证明该事件有生产者。`PrefixBoundEvents` 供项目盘点和回归用，不改变编辑器目录资产、配置校验、订阅通道或触发顺序。其他总线的内部通知不纳入此目录。
+运行时仍从 `MobaTriggerEvent` 声明生成映射，精确优先、最长前缀兜底。匹配到前缀只说明能选择载荷类型，不证明该事件有生产者。`KnownEvents`、`KnownGlobalObjectEvents` 和 `MobaTriggerPrefixMember` 共同生成固定名称确认契约；编辑器在载荷类型一致时据此开放字段 ID 与配置派生字段选项，不再维护手写名单。前缀成员与精确绑定共用生成和 Analyzer 校验；禁止同一事件重复登记、名称或生成字段冲突，以及其他映射遮蔽生成成员的实际载荷。技能、区域、Gameplay 生命周期、表现、单位生命周期和召唤物共 29 个固定成员已迁移；Unit Spawn/Despawn 在成员声明中显式标注 `GlobalObjectChannel = true`，保留原有 object 全局订阅。Buff 三个精确绑定与动态前缀映射也已迁至生产者领域，按 EffectId 和根所有者派生的动态绑定继续由运行时构造。此流程不改变编辑器目录资产、运行时配置校验、订阅通道或触发顺序。其他总线的内部通知不纳入此目录。
 
-MOBA 项目扩展直接投影 `MobaGeneratedEventMappingManifest` 已登记的精确与前缀映射，不再独立扫描运行时程序集的事件属性。事件目录与事件字段 ID 选择器共用仅含生成映射的 registry；生成映射缺失时拒绝注册扩展，不使用开发期反射回退或动态发现结果代替。包外事件不会仅凭同名属性或说明文字自动加入项目目录；需要显式接入项目的作者化扩展或目录资产，同时完成运行时映射登记。运行时主动开启的动态发现策略和通用事件目录资产的手动扫描入口不变。
+**全局订阅通道与实际载荷分别声明。** 普通全局规则与玩法规则共用 `MobaGlobalEventPlanRegistration`。默认订阅类型通道；`unit.spawn`、`unit.despawn`、`unit.die`、生命提交、治疗前后和兵线基地伤害由 `ResolveGlobalSubscription` 显式选择 `object`，并说明实际载荷是否不同。不能从结构体、前缀或生产者是否双发推断：`unit.respawn` 也双发，但全局规则仍选类型通道。`heal.apply.before` 的 Owner 规则读 `MobaHealRequest` 的已登记字段；全局规则收到 `MobaHealTransaction`，当前无已登记字段，选择器不再提示请求字段，编辑器与运行时完整性校验也不会将它们判为可读。事件目录的类型通道描述保持原样。新增事件默认无需补通道名单；涉及既有 `object` 通道时，与实际生产者核对载荷、顺序、单次命中与解绑。
+
+MOBA 项目扩展直接投影 `MobaGeneratedEventMappingManifest` 已登记的精确与前缀映射，不再独立扫描运行时程序集的事件属性。事件目录与事件字段 ID 选择器共用仅含生成映射的 registry；运行时及编辑器均要求正式生成映射与全局通道契约，缺失时直接失败，不使用开发期反射回退或动态发现结果代替。包外事件不会仅凭同名属性或说明文字自动加入项目目录；需要显式接入项目的作者化扩展或目录资产，同时完成运行时映射登记。运行时主动开启的动态发现策略和通用事件目录资产的手动扫描入口不变。
 
 项目扩展通过 `RegisterSubscriptionEvent` 声明由生成映射确定的订阅载荷。项目目录仍可补充显示名、分类、外部派发标记和同类型的人工字段描述（支持完整类型名和短类型名），但不能用其他类型覆盖订阅载荷。合并时按照精确优先、最长前缀匹配核对，包括资产在生成前缀下新增的精确条目；类型不一致时使用订阅声明的载荷描述并标明差异，不改写资产。未登记订阅契约的普通扩展和资产保留原目录行为。
 
@@ -519,7 +547,7 @@ GiveDamage 生产源、导出与 Reader 核对（2026-12-20）：四份生产 So
 
 [Magnitude 契约收紧决策](../plans/MobaTriggerMagnitudeContractDecision.2026-12-20.md)记录三项变更。A：声明顶层 `Magnitude` 的动作，发布和加载时拒绝未登记的 `magnitude_` 键；分别报 `TRG1215` 和 `moba.trigger.plan.action_args_invalid`。B：加载校验与运行时从同一字段集合判定公式启用，动作自身参数不参与项列表冲突。C：顶层公式旧拼写从共享字段定义退役，发布与加载沿用 A 的诊断，不保留运行时双读。作者化量值组和正规配置的求值规则不变。
 
-普通全局规则与玩法规则默认订阅生产者的类型通道；已有装箱通道在 `MobaTriggerEventCatalog.ResolveGlobalChannelType` 显式声明，不按载荷是结构体还是类推断。新增事件用真实发布入口验证命中次数和解绑，不为兼容全局规则新增双发。有 `ExecutionRoot` 的规则按树叶校验动作参数、载荷引用和区域有效时序，不再校验该规则中不会执行的扁平动作。
+普通全局规则与玩法规则默认订阅生产者的类型通道；已有 object 通道与不同载荷在 `MobaTriggerEvent` 声明中通过 `GlobalObjectChannel`、`GlobalPayloadType` 或 `KnownGlobalObjectEvents` 显式标注，需要生成固定前缀绑定时使用 `MobaTriggerPrefixMember` 的 `GlobalObjectChannel`，不再重复登记通道名单。事件映射生成器派生 `ResolveGlobalSubscription` 所需的通道投影，不按载荷是结构体还是类推断，也不改变 OwnerBound 通道。新增事件用真实发布入口验证命中次数和解绑，不为兼容全局规则新增双发。有 `ExecutionRoot` 的规则按树叶校验动作参数、载荷引用和区域有效时序，不再校验该规则中不会执行的扁平动作。
 
 ### 热路径使用与验收
 
@@ -774,13 +802,25 @@ GiveDamage 生产源、导出与 Reader 核对（2026-12-20）：四份生产 So
 4. 检查每次批处理日志，确认目标方法实际执行，Unity 以 `Exiting batchmode successfully` 和返回码 0 退出。项目占用、校验错误或方法异常均判失败，即使命令启动器返回或产物时间戳改变。
 5. 运行 `python LubanConfig/Moba/export_pipeline.py --check-published`，再运行六英雄 .NET 冒烟、运行时校验和 Unity EditMode 验收。确认两份运行时文件匹配生产模块，启动校验无阻断 `invalid_trigger_scope` 错误。
 
-`GenerateBatch` 仅用于初始迁移，会从归档的拆分 JSON 覆盖四个生产模块，不得用于常规发布。当前归档全量转换回归已接入实际项目目录，仍发现旧 `has_buff.check_stack` 整数值不符合现行 Boolean Schema，以及若干旧动作参数警告；尚不能宣称归档可直接重建当前生产配置。常规开发沿用生产作者化模块，不为归档恢复运行时兼容分支。
+初始迁移的 `GenerateBatch`、对应菜单及旧分片转换实现已退役，不再提供从历史 JSON 覆盖四个生产模块的入口。正式回归校验当前生产模块编译及两端发布一致性；历史分片不再是可重建生产配置的维护源。通用 Runtime Plan 加载与项目条件注册保留，框架不再转换历史 MOBA 专用条件节点。
 
 从 MOBA 战斗预览的「实演排查」选择规则诊断，再点「编辑当前规则」，生产规则顶部会显示「MOBA 发布与验证」。在这里可保存并导出当前模块（不会强制覆盖冲突的 Source）、检查当前规则以及同批其他规则是否与 Unity 和 Console 的执行计划一致。预检比较的是编译后的规则内容；模块未保存、生产 Source 未同步或相关规则被独立目录覆盖时，会阻断本入口的发布重跑。
 
 「预检发布并重跑原用例」复用四个生产模块的全量发布，不是单条规则发布。确认后重新核对变更范围，写入并校验两份执行计划，再重跑同一已保存用例；已一致时不重写产物。失败则停在编辑器，不自动重跑旧版。「只重跑已发布」不会保存或发布作者改动。这两项都不刷新已经运行的对局，也不替代完整发布门禁。
 
-运行时仅加载一次编辑器聚合文件。Unity 另加载 `ability/rules`，Console 另加载 `luban/ability/rules`；归档 `ability/triggers` 不属于任一加载配置。
+运行时仅加载一次编辑器聚合文件。Unity 另加载 `ability/rules`，Console 另加载 `luban/ability/rules`；旧 `ability/triggers` 已从两端资源目录删除。验收草稿跟随正式加载 profile，不作为新增触发器的独立维护入口。
+
+动作的静态追踪候选使用 [MOBA CodeGen 动作静态追踪候选契约](../Unity/Packages/com.abilitykit.demo.moba.codegen/Documentation~/Usage.md#动作静态追踪候选) 声明，验收草稿不再维护独立的动作到追踪类型映射。新增动作是否需要声明取决于其真实执行追踪契约，而不是作者化语义 ID；静态候选不替代真实场景验收。
+
+Explain 对象引用和规则选择器共用 [静态对象引用与动作说明](../Unity/Packages/com.abilitykit.demo.moba.codegen/Documentation~/Usage.md#静态对象引用与动作说明) 契约。复用现有引用语义时，无需再添加动作／字段映射；对象关系只解释配置，追踪候选额外要求所声明的关联值可确定。动作变体须显式声明共享追踪契约，不能仅凭共用参数类型推断执行分类。
+
+玩法关系与总览共用同一份节点：声明作者化显示名称的动作默认获得通用配置卡片，不必另行维护总览动作白名单。对象、伤害、运动等必要领域说明在关系节点构建时补充；总览只投影这些节点的短说明和唯一节点 ID，不重复读取 Trigger 或按规则 ID 反查卡片。仅顶层 RulePlan／Timeline 的无谓词、无额外执行门控、瞬时计划及无进入条件的即时动作／Sequence 进入简明步骤；回调沿受支持的配置边界展开，保留命中、进入等触发前提。其他配置仍在关系树查看，不推断固定执行顺序。总览最多展示五个关键步骤，优先明确的领域说明，并保留选中节点的原有相对顺序。此投影不代表条件求值或实战执行证明，也不是新增动作的必接扩展点。
+
+规则入口说明以生效 Record 的 EventName、EventId 与 Plan.HasPredicate 为准，区分计划级条件与执行树内部条件，不将事件字段视作实际订阅证明。旧原始行只作引用诊断及来源定位。区域生成半径说明随静态对象引用一同读取，复用生成参数目录和字段别名；已有 AreaSpawn 领域分类的动作只需声明规范半径参数即可复用说明，未知值提示查看源规则，未声明该能力或非创建引用不显示生成半径来源。无额外领域事实的动作沿用生成的作者化名称，不新增仅用于改标题的分派分支。
+
+声明目标或量值组合参数组的动作共用玩法卡片的选敌、查询模板、范围与公式说明，不需逐动作登记。静态查询引用复用目标 Reader 的别名，公式存在性复用量值 Reader 的字段契约；不求值公式、不推断最终目标。创建类对象的回调说明统一登记字段、阅读文案及已有追踪分类，依赖和玩法图共用枚举；同字段重复 ID 合并，不同字段来源分别保留。新增动作复用已有对象语义与组合参数组时，不需同时修改两处说明遍历。
+
+动作参数的间接载荷引用由生成引用目录统一投影。普通字段、平铺组合字段及嵌套字段均经 `GeneratedActionParameter` 按动作 ID 和实际导出参数名匹配引用契约，自动设置字段 ID 语义、读取类型和限定载荷类型；嵌套名复用 Runtime Exporter 的拼接规则。未声明引用的目标字段保持普通参数，不因字段名相同便提供载荷 ID 选择器；语义声称是间接引用却缺少实际契约、或命中多个契约时拒绝构建描述器。新增间接引用沿用 Schema 的 `PayloadFieldReadKind` 等声明或已支持的目标 Reader 契约，不另写编辑器参数分支。全目录回归同时核对每个字段与每条引用的对应关系，保留已有典型动作的独立语义断言。
 # 已批准的 CastFrame 捕获
 
 `spawn_area` 支持可选 `capture_cast_frame`（默认 false），已获 `plans/LuxCastPresentationFrameDecision.2026-11-13.md` 批准。要求无显式目标请求的单一位置及存活原 Cast 句柄。它在该 Cast 回滚黑板中仅记录一次解析后、偏移前的原点及形状偏航前的归一化水平方向，不旋转角色，不改变区域几何或伤害时序。正式 CharacterAction v3 表现投影将此可选空间基准传给显式配置的 CastFrame 模板。

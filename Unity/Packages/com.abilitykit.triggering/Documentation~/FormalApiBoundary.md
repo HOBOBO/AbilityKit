@@ -12,7 +12,7 @@
 | 显式扩展 | `ActionRegistry.Register<TDelegate>`、`FunctionRegistry.Register<TDelegate>`，及 `ActionId`、`FunctionId`、条件/动作委托；`ITriggerContextSource<TCtx>.GetContext` 与处理器读取 `ExecCtx<TCtx>.Context` | 宿主提供和管理上下文。现有构造签名所需的服务接口与选项随该签名使用；不承诺服务实现、池化策略、`ExecCtx` 所有构造方式，也不把程序集扫描作为默认接入。 |
 | JSON 适配器 | `TriggerPlanJsonDatabase.Load(ITextLoader, string)` / `LoadFromJson`、`Records` / `TryGetRecordByTriggerId` / `TryGetPlanByTriggerId`、显式 `MergeFrom` | 成功加载替换存储，解析或转换失败保留原存储；正式环境允许宿主显式用规则覆盖聚合。宿主选择加载顺序、校验合并结果并持有注册句柄。JSON 格式不等于通用计划契约。 |
 
-**按 ID 绑定或执行配置。** 调用一次 `TryGetRecordByTriggerId`，从同一条 `Record` 读取事件、`Scope`、`Plan` 和 `ExecutionRoot`。无执行根时走扁平计划路径（订阅时使用 `RegisterPlan`）；有执行根时按执行树路径装配，不回退到其他同 ID 记录的根。直接加载的 `Records` 保留原始行和顺序；同 ID 最后一条为生效记录。`TryGetExecutionRootByTriggerId` 仍保留直接加载时的历史行为，可能返回早先的非空根，不能与 `TryGetPlanByTriggerId` 拼装规则。
+**按 ID 绑定或执行配置。** 调用一次 `TryGetRecordByTriggerId`，从同一条 `Record` 读取事件、`Scope`、`Plan` 和 `ExecutionRoot`。宿主校验并装配该记录；普通事件订阅统一使用 `RegisterPlan`，有执行根时传入该根，无执行根时执行扁平计划，不回退到其他同 ID 记录的根。直接加载的 `Records` 保留原始行和顺序；同 ID 最后一条为生效记录。`TryGetExecutionRootByTriggerId` 仍保留直接加载时的历史行为，可能返回早先的非空根，不能与 `TryGetPlanByTriggerId` 拼装规则。
 
 **替换数据库不会重绑事件。** 载入或合并只更新数据库内的记录。已绑定的 Runner 回调不会自动改用新计划；决定切换时，由注册方释放自己持有的旧句柄，再按新生效记录绑定。若只按 ID 显式执行，不需要为此创建事件订阅。
 
@@ -74,7 +74,11 @@
 
 新接入可通过 Package Manager 导入 **Triggering Mainline**。源码位于 [`Samples~/FormalMainline/FormalTriggeringMainlineExample.cs`](../Samples~/FormalMainline/FormalTriggeringMainlineExample.cs)，不默认编入运行时程序集。
 
-**扁平动作装配失败。** 类型化与动态 `RegisterPlan` 只检查是否已注入 `IFlatActionScheduler`；需要调度却未注入时，在新增订阅前抛出 `InvalidOperationException`，指出计划 `TriggerId`、首个需调度的动作索引及模式。经通用 `Register` 或直接调用 `PlannedTrigger.Execute` 时，运行时仍在任何扁平动作绑定与执行前检查缺失依赖。已注入的实现可在 `BindPlan` 检查整个动作列表和所有者，拒绝不支持的模式、策略或冲突分组；拒绝发生在任何动作调用或槽位登记之前，不消耗触发资格。实际使用执行根时不检查未使用的扁平列表。事件派发仍走已有失败通知；宿主负责推进所注入的实现。
+**扁平动作装配失败。** 类型化与动态 `RegisterPlan` 在执行扁平计划时只检查是否已注入 `IFlatActionScheduler`；需要调度却未注入时，在新增订阅前抛出 `InvalidOperationException`，指出计划 `TriggerId`、首个需调度的动作索引及模式。两种入口均可显式传入 `ITriggerPlanExecutable`（引用类型执行上下文），非空根取代扁平列表，空根沿用原扁平装配；保留计划条件、阶段、优先级和执行资格，不检查不会执行的扁平动作。经通用 `Register` 或直接调用 `PlannedTrigger.Execute` 时，运行时仍在任何扁平动作绑定与执行前检查缺失依赖。已注入的实现可在 `BindPlan` 检查整个动作列表和所有者，拒绝不支持的模式、策略或冲突分组；拒绝发生在任何动作调用或槽位登记之前，不消耗触发资格。事件派发仍走已有失败通知；宿主负责校验执行根、持有注册句柄并推进所注入的实现。
+
+**宿主包装计划。** 类型化和动态 `RegisterPlan` 均支持额外指定 `ITriggerPlanDecorator<TCtx>`（引用类型执行上下文）。框架先检查有效动作分支的调度依赖，再构造本次注册独享的类型化 `PlannedTrigger`，交给包装器；包装失败或返回空触发器时不新增订阅。包装器应保留计划 ID、Cue 和执行器实例，不重新构造计划或共享其他注册的执行状态。所有者门控、黑板选择、业务执行来源及完成语义仍归宿主，包装后的触发器沿用计划的阶段、优先级及普通订阅句柄。MOBA 的 `MobaTriggerPlanSubscriptionService` 使用此入口，不再自行进行泛型反射装配。该入口不承诺动态泛型在 AOT 中自动可用，也不替宿主恢复执行状态。
+
+**执行上下文派生。** 宿主首次装配执行服务使用 `ExecCtx<TCtx>` 构造函数；在同一次执行内切换所有者黑板使用 `WithBlackboards`，同时切换业务上下文与集合解析范围使用 `WithExecutionScope`。二者整体复制上下文再替换指定字段，未替换的服务（包括随机源、两类调度器）与 `ExecutionControl` 保持原引用，显式传入空值不回退。它们不创建新的执行会话、不隔离中断或拒绝状态，也不取得服务所有权。`ExecCtxTypeHelper.TryCast` 只接受完全相同的泛型类型，成功时保留完整上下文。不要手写字段列表重建已有上下文；宿主负责决定新会话何时独立装配、注入哪些服务。安装框架 Analyzer 后，`AK1005` 对可静态识别的同执行字段复制报错，`AK1006` 对可直接改用 `RegisterPlan` 的普通计划底层注册报错（包括显式空执行根及相邻语句中单次使用的局部执行器）。二者不替代运行时校验，也不禁止初始装配、自定义触发器或计划直接执行；复杂控制流和别名不作静态等价推断。
 
 **装配生命周期。** `TriggerPlan<TArgs>` 只读结构不等于深度不可变。从交给运行时起，不原地改计划、参数或替换活跃规则的注册表绑定。扁平动作首次成功绑定后复用缓存；执行树动作节点每次绑定，`RegistrationVersion` 不会让两条路径同步热更。需更新时由宿主结束旧注册及相关调度任务，再用新计划和已装配的注册表重建；这不限制启动装配时显式覆盖聚合。执行结果和通知的差异见[执行根基线](ExecutionRootOutcomeBaseline.md)。
 
@@ -148,7 +152,7 @@
 | 入口 | 现状 | 删除前需要的证据 |
 | --- | --- | --- |
 | `ITriggerDispatcher` / `TriggerDispatcherBase`、`DispatcherRegistration<TArgs>`、`EDispatcherType`、`TriggerExecutor<TArgs>`、`EventBusDispatcherContext` | 已从包源码移除。MOBA、示例及其他受检源码未发现实际调用。 | 使用类型化 `EventBus` + `TriggerRunner` 注册和派发，宿主持有订阅句柄。`ITriggerDispatcherContext` 和 `TriggerPredicate<TArgs>` 仍是主线依赖；`ActionSchedulerManager.Update` 只推进动作调度，不承担事件派发。 |
-| `TriggerPlanJsonDatabase.RegisterAll` 的两个重载 | 已从包源码移除。相关调用仅来自专测旧入口的测试；数据库加载、查询、合并均保留。 | 旧入口不返回句柄，中途失败不撤销前项，并忽略执行根。改用宿主显式读取、校验：扁平计划用 `RegisterPlan`，带执行根的计划按执行树路径装配再注册；宿主持有注册句柄。 |
+| `TriggerPlanJsonDatabase.RegisterAll` 的两个重载 | 已从包源码移除。相关调用仅来自专测旧入口的测试；数据库加载、查询、合并均保留。 | 旧入口不返回句柄，中途失败不撤销前项，并忽略执行根。改用宿主显式读取、校验，普通事件订阅统一使用 `RegisterPlan`（可传执行根）；宿主持有注册句柄。 |
 | `RpnNumericExprParserExtensions` / `AccessorRegistry` | 直接调用只在包内测试及扫描链内；扩展首次使用扫描已加载程序集，`RescanAccessors` 可重扫。`RpnNumericExprParserExtensionsTests` 覆盖稳定 ID、已声明域通过和未知域拒绝。 | `SkillCore` 已示范在宿主注册 `combat` 域，并用 `RpnNumericExprParser.Parse` 的显式回调拒绝未知域；`.NET` 的 `RpnNumericExprParserTests` 验证已声明域 ID 一致及未知域拒绝。扫描入口保留，不能用默认解析替换严格解析。 |
 | `HierarchicalTriggerRunner<TCtx>` / `HierarchicalOptions` | 已在首发前成组移除。受检自有源码、文本反射入口和 Unity 源资产中未发现实际调用，脚本与目录 GUID 只命中原有声明。原示例已归档。 | 普通 `TriggerRunner` 不提供父子级联派发。接入方如需要父子作用域，应在宿主定义顺序、传播与短路策略，再复用通用事件和规则执行入口。 |
 | `Runtime/Triggering/Contracts/ILegacyTriggerExecutor.cs` | **已清理**：文件仅含空命名空间，不定义类型；未发现源码或 Unity GUID 引用。 | 与原 `.meta` 一并删除，不建立替代占位。 |

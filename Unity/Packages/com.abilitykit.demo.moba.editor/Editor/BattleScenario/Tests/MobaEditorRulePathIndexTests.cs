@@ -21,7 +21,6 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
         {
             ResourcesTextAssetLoader.InvalidateEditorResourcePaths();
             var expected = ResourcesTextAssetLoader.EnumerateEditorResourcePaths(RuleDirectory, Pattern);
-            Assert.That(expected, Is.Not.Empty);
             var firstPaths = ResourcesTextAssetLoader.GetEditorResourcePaths(RuleDirectory, Pattern);
             Assert.That(firstPaths, Is.EqualTo(expected));
             Assert.That(firstPaths, Is.SameAs(ResourcesTextAssetLoader.GetEditorResourcePaths(RuleDirectory, Pattern)));

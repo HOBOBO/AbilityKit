@@ -306,6 +306,40 @@ namespace AbilityKit.HFSM.Runtime
         }
 
         /// <summary>
+        /// 按斜杠连接当前活动路径。仅当调用方提供的文本与当前完整路径逐段一致时复用它；
+        /// 不保留调用方数据，不依赖迁移通知或快照恢复时的缓存失效。
+        /// </summary>
+        public string GetActivePathText(string? previousPath = null)
+        {
+            if (!_initialized) return string.Empty;
+            if (previousPath != null)
+            {
+                var offset = 0;
+                var machine = _root;
+                while (!string.IsNullOrEmpty(machine.ActiveStateId))
+                {
+                    if (!MatchPathSegment(previousPath, ref offset, machine.Id) ||
+                        !MatchPathSegment(previousPath, ref offset, machine.ActiveStateId))
+                        return string.Join("/", GetActivePath());
+                    var child = machine.StatesById[machine.ActiveStateId].ChildMachine;
+                    if (child == null) break;
+                    machine = child;
+                }
+                if (offset == previousPath.Length) return previousPath;
+            }
+            return string.Join("/", GetActivePath());
+        }
+
+        private static bool MatchPathSegment(string path, ref int offset, string segment)
+        {
+            if (offset > 0 && (offset >= path.Length || path[offset++] != '/')) return false;
+            if (segment.Length > path.Length - offset ||
+                string.CompareOrdinal(path, offset, segment, 0, segment.Length) != 0) return false;
+            offset += segment.Length;
+            return true;
+        }
+
+        /// <summary>
         /// 捕获时钟、各机器的结构位置和参与状态的私有载荷；不捕获宿主，故障时拒绝捕获。
         /// </summary>
         public RuntimeSnapshot CaptureSnapshot()

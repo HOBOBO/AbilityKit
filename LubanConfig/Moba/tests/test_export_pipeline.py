@@ -335,6 +335,27 @@ class ReferenceValidationTests(unittest.TestCase):
 
 
 class TableInventoryTests(unittest.TestCase):
+    def test_resource_documents_only_project_table_owned_shapes(self):
+        tables = {
+            "battle_start": [{"RowId": 1, "TeamId": 2}],
+            "character_view_actions": [{"RowId": 2, "states": []}],
+            "vfx": [{"Id": 42}],
+            "continuous_tag_templates": [{"Id": 12}],
+        }
+        roots = {
+            "battle_start": {"kind": "object", "syntheticKey": True},
+            "character_view_actions": {"kind": "object", "syntheticKey": True},
+        }
+        documents = export_pipeline.build_table_documents(tables, roots)
+        self.assertEqual(set(documents), {
+            "moba/battle_start.json", "moba/character_view_actions.json",
+            "vfx/vfx.json", "moba/continuous_tag_templates.json",
+        })
+        self.assertEqual(json.loads(documents["moba/battle_start.json"]), {"TeamId": 2})
+        self.assertEqual(json.loads(documents["moba/character_view_actions.json"]), {"states": []})
+        self.assertEqual(json.loads(documents["vfx/vfx.json"]), tables["vfx"])
+        self.assertEqual(json.loads(documents["moba/continuous_tag_templates.json"]), tables["continuous_tag_templates"])
+
     def test_exported_json_and_binary_must_match_registered_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)

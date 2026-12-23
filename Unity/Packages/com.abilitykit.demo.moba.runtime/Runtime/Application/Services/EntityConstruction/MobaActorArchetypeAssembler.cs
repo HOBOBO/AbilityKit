@@ -15,23 +15,21 @@ namespace AbilityKit.Demo.Moba.Services.EntityConstruction
         }
     }
 
+    /// <summary>
+    /// 从标注的工厂构建默认原型表，不参与运行时自定义覆盖。
+    /// </summary>
     public static partial class MobaActorArchetypeAssembler
     {
+        /// <summary>
+        /// 按实体种类注册内置工厂；缺少生成实现时必须在编译期失败。
+        /// </summary>
         public static void RegisterDefaults(MobaActorArchetypeRegistry registry)
         {
             if (registry == null) return;
-            registry.Register(MobaEntityKind.Hero, CreateHero);
-            registry.Register(MobaEntityKind.Minion, CreateMinion);
-            registry.Register(MobaEntityKind.Monster, CreateMonster);
-            registry.Register(MobaEntityKind.Projectile, CreateProjectile);
-            registry.Register(MobaEntityKind.Summon, CreateSummon);
-            registry.Register(MobaEntityKind.ProjectileLauncher, CreateProjectileLauncher);
-            registry.Register(MobaEntityKind.Area, CreateArea);
-            registry.Register(MobaEntityKind.Building, CreateBuilding);
             AddGenerated(registry);
         }
 
-        static partial void AddGenerated(MobaActorArchetypeRegistry registry);
+        private static partial void AddGenerated(MobaActorArchetypeRegistry registry);
 
         [MobaActorArchetype(MobaEntityKind.Hero)]
         internal static ActorEntity CreateHero(ActorContext context, in MobaEntityInfo info)

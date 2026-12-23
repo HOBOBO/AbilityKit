@@ -99,7 +99,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Published artifacts differ or generation faile
 
 `J-效果表.xlsx` 的 `修饰器定义` 子 sheet 是 Buff、持续流程修饰器引用的主源。Buff/持续流程通过有序 `ModifierIds` 引用修饰器，并通过 `TagIds` 引用 `J-标签表.xlsx` 中的标签字典。标签规则组、逐行规则节点、持续模板以及结果 flag 映射统一由 `J-标签表.xlsx` 管理，导出二进制、JSON 和结果枚举；详见 [MobaTagAuthoring](../../Docs/MobaTagAuthoring.md)。持续模板 ID 保留，日常只编辑工作簿。
 
-无战斗消费路径的普通 `标签模板`、`演示物品` 和 `旧属性模板` 已退出生产导表；`Ability节点` 中由 Trigger Authoring 接管的旧触发器分文件行也已清除。非触发器 Ability 文档仍由 `Ability节点` 发布。
+无战斗消费路径的普通 `标签模板`、`演示物品` 和 `旧属性模板` 已退出生产导表。历史 `Ability节点` 表及旧 Ability 文档的重建发布职责也已全部退役，触发器由 Trigger Authoring 维护和发布。
 
 `效果`、`旧Buff`、`持续效果` 子 sheet 已因无战斗消费路径退出生产导表。旧 `effects` 的伤害数值不会影响技能；伤害动作参数在 Trigger Authoring 中维护。
 
@@ -189,7 +189,6 @@ PowerShell 包装器的 `-Apply` 与 `-CheckPublished` 互斥；Python 本身未
 | `J-投射物表.xlsx` | 投射发射器、投射物、区域、发射器 |
 | `J-召唤物表.xlsx` | 召唤物、召唤属性继承、召唤动作模板 |
 | `J-战斗场景表.xlsx` | 地图、开局、玩法 |
-| `J-资源节点表.xlsx` | 仍需发布的非触发器 Ability 文档节点 |
 | `J-头顶指示器表.xlsx` | 头顶指示器定义、布局、Actor 内容绑定 |
 | `J-资源自动回复表.xlsx` | 非 HP 资源到固定量回复属性的显式规则 |
 
@@ -203,6 +202,6 @@ PowerShell 包装器的 `-Apply` 与 `-CheckPublished` 互斥；Python 本身未
 
 其余 9 份 MOBA JSON 已各自升为 Luban 表。对象根、数组根和迁移时添加的 `RowId` 由 `table_roots.json` 记录，发布时还原原始 JSON 形状，保持现有消费者可用。这些表同时生成 Luban JSON、`.bytes` 和 C# 类型。
 
-`J-资源节点表.xlsx` 的 `Ability节点` 子 sheet 仍保存 96 份迁移时的 Ability JSON 节点，其中 87 份旧 `ability/triggers` 文件只作历史基线；Luban 不再发布它们。其余 Ability 文档仍按 `Path` 和 RFC 6901 `Pointer` 重建。运行时触发器从 Trigger Authoring 项目发布的 `ability/ability_trigger_plans.json` 加载，Unity 和 Console 均不加载旧分文件目录。
+`J-资源节点表.xlsx`、`ability_nodes` 表登记及历史资源重建已退役。Luban 只发布专属配置表及其声明的资源形状，触发器从 Trigger Authoring 项目发布的 `ability/ability_trigger_plans.json` 加载；另保留可选目录规则覆盖。旧 Console Ability 副本和 Unity 历史分片均已删除；验收草稿生成和覆盖率检查消费正式配置与生效计划库，不再要求旧 Source 副本。
 
 `resource_documents.xlsx` 已归档到 `local/moba-config-migration/`，不参与导出。通用 SO/JSON 导出命令不再是发布入口；英雄向导只创建草稿 SO。Console 正式入口读取 `Configs/luban`，其中 Flow 从 Pipeline 发布的 `Configs/moba/skill_flows.json` 读取。

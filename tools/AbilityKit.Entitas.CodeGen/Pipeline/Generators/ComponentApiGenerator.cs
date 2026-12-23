@@ -15,7 +15,7 @@ public sealed class ComponentApiGenerator : IGenerator
             foreach (var pinned in context.Components)
             {
                 if (!pinned.Generate || pinned.Custom || pinned.Definition is null) continue;
-                var path = $"{context.Name}/Components/{context.Name}{pinned.Name}Component.cs";
+                var path = context.ComponentApiPath(pinned.Name);
                 files.Add(path, Templates.ComponentApi(context.Name, pinned.Definition,
                     Templates.Header(HeaderNames.Resolve(model, "ComponentEntityApi", "Entitas.CodeGeneration.Plugins.ComponentEntityApiGenerator")),
                     Templates.Header(HeaderNames.Resolve(model, "ComponentMatcherApi", "Entitas.CodeGeneration.Plugins.ComponentMatcherApiGenerator"))));

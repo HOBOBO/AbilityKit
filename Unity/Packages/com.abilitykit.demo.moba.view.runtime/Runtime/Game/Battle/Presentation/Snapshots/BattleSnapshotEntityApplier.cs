@@ -10,6 +10,9 @@ using BattleNetId = AbilityKit.Game.Battle.Entity.BattleNetId;
 
 namespace AbilityKit.Game.Flow
 {
+    /// <summary>
+    /// 快照适配及表现实体基础操作；生命周期准入、字段覆盖和退场通知由调用方决定。
+    /// </summary>
     internal static class BattleSnapshotEntityApplier
     {
         public static void ApplyStateHash(BattleContext ctx, StateHashData payload)
@@ -61,12 +64,16 @@ namespace AbilityKit.Game.Flow
                 return;
             }
 
-            var dirty = GetDirtyEntities(ctx, 64);
-
             if (entries == null || entries.Length == 0) return;
+
+            var snapshots = ctx.FrameSnapshots;
+            var generation = ctx.SnapshotRoutingGeneration;
+            bool IsCurrent() => ctx.IsCurrentSnapshotRouting(generation, snapshots) &&
+                ReferenceEquals(ctx.EntityWorld, world) && ReferenceEquals(ctx.EntityLookup, lookup);
 
             for (int i = 0; i < entries.Length; i++)
             {
+                if (!IsCurrent()) return;
                 var entry = entries[i];
                 var netId = new BattleNetId(entry.ActorId);
 
@@ -79,15 +86,12 @@ namespace AbilityKit.Game.Flow
                 {
                     transform = new BattleTransformComponent();
                     entity.WithRef(transform);
+                    if (!IsCurrent() || !entity.IsValid) return;
                 }
 
-                transform.Position.x = entry.PositionX;
-                transform.Position.y = entry.PositionY;
-                transform.Position.z = entry.PositionZ;
-                transform.Forward = ResolveForward(entry.ForwardX, entry.ForwardY, entry.ForwardZ, transform.Forward);
+                ApplyPose(ctx, entity, transform, new Vector3(entry.PositionX, entry.PositionY, entry.PositionZ),
+                    ResolveForward(entry.ForwardX, entry.ForwardY, entry.ForwardZ, transform.Forward));
                 if (entry.HasScale) transform.Scale = ResolveScale(entry.Scale, transform.Scale);
-
-                dirty.Add(entity.Id);
             }
         }
 
@@ -108,12 +112,17 @@ namespace AbilityKit.Game.Flow
                 return;
             }
 
-            var dirty = GetDirtyEntities(ctx, entries?.Length ?? 8);
-
             if (entries == null || entries.Length == 0) return;
+
+            var snapshots = ctx.FrameSnapshots;
+            var generation = ctx.SnapshotRoutingGeneration;
+            bool IsCurrent() => ctx.IsCurrentSnapshotRouting(generation, snapshots) &&
+                ReferenceEquals(ctx.EntityWorld, world) && ReferenceEquals(ctx.EntityLookup, lookup) &&
+                ReferenceEquals(ctx.EntityFactory, factory);
 
             for (int i = 0; i < entries.Length; i++)
             {
+                if (!IsCurrent()) return;
                 var entry = entries[i];
                 if (entry.ActorId <= 0) continue;
                 ctx.ObserveActorSpawnIdentity(entry.ActorId, entry.EntityVersion);
@@ -121,15 +130,7 @@ namespace AbilityKit.Game.Flow
                 var netId = new BattleNetId(entry.ActorId);
                 if (!lookup.TryResolve(world, netId, out var entity))
                 {
-                    entity = entry.IsProjectile
-                        ? factory.CreateProjectile(netId, ownerNetId: new BattleNetId(entry.OwnerActorId), entityCode: entry.EntityCode)
-                        : entry.IsMinion
-                            ? factory.CreateMinion(netId, entityCode: entry.EntityCode)
-                            : entry.IsSummon
-                                ? factory.CreateSummon(netId, summonId: entry.EntityCode, ownerNetId: new BattleNetId(entry.OwnerActorId))
-                                : entry.IsBuilding
-                                    ? factory.CreateBuilding(netId, modelId: entry.EntityCode)
-                                    : factory.CreateCharacter(netId, entityCode: entry.EntityCode);
+                    entity = CreateActor(factory, netId, entry.Kind, entry.EntityCode, entry.OwnerActorId);
                 }
                 else if (!updateExisting)
                 {
@@ -140,17 +141,17 @@ namespace AbilityKit.Game.Flow
                     UpdateExistingSpawnEntity(entity, entry);
                 }
 
+                if (!IsCurrent() || !entity.IsValid) return;
                 if (!entity.TryGetRef(out BattleTransformComponent transform) || transform == null)
                 {
                     transform = new BattleTransformComponent();
                     entity.WithRef(transform);
+                    if (!IsCurrent() || !entity.IsValid) return;
                 }
 
-                transform.Position = new Vector3(entry.PositionX, entry.PositionY, entry.PositionZ);
-                if (transform.Forward == default) transform.Forward = Vector3.forward;
+                ApplyPose(ctx, entity, transform, new Vector3(entry.PositionX, entry.PositionY, entry.PositionZ),
+                    transform.Forward == default ? Vector3.forward : transform.Forward);
                 transform.Scale = ResolveScale(entry.Scale, transform.Scale);
-
-                dirty.Add(entity.Id);
             }
         }
 
@@ -162,25 +163,86 @@ namespace AbilityKit.Game.Flow
             var lookup = ctx.EntityLookup;
             if (world == null || lookup == null) return;
 
+            var snapshots = ctx.FrameSnapshots;
+            var generation = ctx.SnapshotRoutingGeneration;
+            bool IsCurrent() => ctx.IsCurrentSnapshotRouting(generation, snapshots) &&
+                ReferenceEquals(ctx.EntityWorld, world) && ReferenceEquals(ctx.EntityLookup, lookup);
+
             for (int i = 0; i < entries.Length; i++)
             {
+                if (!IsCurrent()) return;
                 var entry = entries[i];
                 if (entry.ActorId <= 0) continue;
+                var netId = new BattleNetId(entry.ActorId);
+                lookup.TryResolve(world, netId, out var entity);
                 ctx.ForgetActorIdentity(entry.ActorId);
 
                 ctx.ViewVfxManager?.DestroyVfxByFollowTargetActorId(
                     ctx.ViewVfxNode,
                     entry.ActorId);
+                if (!IsCurrent()) return;
 
-                var netId = new BattleNetId(entry.ActorId);
-                if (lookup.TryResolve(world, netId, out var entity) && entity.IsValid)
+                if (entity.IsValid)
                 {
                     ctx.NotifyActorDespawning(entity, entry.Reason);
-                    entity.Destroy();
+                    if (!IsCurrent()) return;
                 }
 
-                lookup.Unbind(netId);
+                RemoveActor(world, lookup, entry.ActorId, entity);
             }
+        }
+
+        /// <summary>
+        /// 按既有表现种类调用工厂。调用方先检查是否拥有创建权限及所需的出生字段。
+        /// </summary>
+        internal static IEntity CreateActor(BattleEntityFactory factory, BattleNetId netId,
+            ActorSpawnKind kind, int code, int ownerActorId)
+        {
+            switch (kind)
+            {
+                case ActorSpawnKind.Projectile: return factory.CreateProjectile(netId, new BattleNetId(ownerActorId), code);
+                case ActorSpawnKind.Minion: return factory.CreateMinion(netId, code);
+                case ActorSpawnKind.Summon: return factory.CreateSummon(netId, code, new BattleNetId(ownerActorId));
+                case ActorSpawnKind.Building: return factory.CreateBuilding(netId, code);
+                default: return factory.CreateCharacter(netId, code);
+            }
+        }
+
+        /// <summary>
+        /// 写入已解析的姿态并追加标脏；方向换算、缩放覆盖和缺失组件处理仍归各适配入口。
+        /// 主视图直接纠正传空上下文，沿用该路径原有的刷新方式。
+        /// </summary>
+        internal static void ApplyPose(IBattleEntityContext context, IEntity entity, BattleTransformComponent transform,
+            Vector3 position, Vector3 forward)
+        {
+            transform.Position = position;
+            transform.Forward = forward;
+            if (context != null) GetDirtyEntities(context, 8).Add(entity.Id);
+        }
+
+        /// <summary>
+        /// 销毁已绑定的表现实体后解绑。已知原因的通知、身份和跟随特效清理须由上层先完成。
+        /// </summary>
+        internal static void RemoveActor(IECWorld world, BattleEntityLookup lookup, int actorId)
+        {
+            lookup.TryResolve(world, new BattleNetId(actorId), out var entity);
+            RemoveActor(world, lookup, actorId, entity);
+        }
+
+        private static void RemoveActor(IECWorld world, BattleEntityLookup lookup, int actorId, IEntity entity)
+        {
+            /*
+             * 只撤销捕获实例的映射，销毁回调中新建的同 ActorId 实例仍保留。
+             */
+            if (entity.World == null)
+            {
+                var netId = new BattleNetId(actorId);
+                if (!lookup.TryResolve(world, netId, out _)) lookup.Unbind(netId);
+                return;
+            }
+            var id = entity.Id;
+            if (entity.IsValid) entity.Destroy();
+            lookup.Unbind(new BattleNetId(actorId), id);
         }
 
         private static void UpdateExistingSpawnEntity(IEntity entity, ActorSpawnData entry)
@@ -222,7 +284,7 @@ namespace AbilityKit.Game.Flow
             return new Vector3(scale, scale, scale);
         }
 
-        private static List<IEntityId> GetDirtyEntities(BattleContext ctx, int capacity)
+        private static List<IEntityId> GetDirtyEntities(IBattleEntityContext ctx, int capacity)
         {
             var dirty = ctx.DirtyEntities;
             if (dirty == null)
@@ -230,8 +292,7 @@ namespace AbilityKit.Game.Flow
                 dirty = new List<IEntityId>(capacity);
                 ctx.DirtyEntities = dirty;
             }
-            // Note: clearing is delegated to SharedDirtySyncSubFeature.Tick at the
-            // start of each frame to avoid accidentally clearing between producers.
+            /* 多个生产方只追加；SharedDirtySync 消费成功项，保留尚未就绪项，不在这里清空。 */
 
             return dirty;
         }

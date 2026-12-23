@@ -35,5 +35,27 @@ namespace AbilityKit.Analyzer
             category: "AbilityKit.Configuration",
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        /// <summary>
+        /// 同一执行内的上下文派生必须保留未替换的执行服务。
+        /// </summary>
+        public static readonly DiagnosticDescriptor PreferExecCtxDerivationRule = new DiagnosticDescriptor(
+            id: DiagnosticIds.PreferExecCtxDerivationRuleId,
+            title: "Use execution context derivation",
+            messageFormat: "Derive the existing ExecCtx with WithBlackboards or WithExecutionScope instead of copying its fields",
+            category: "AbilityKit.Triggering",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        /// <summary>
+        /// 普通计划应走具备装配检查的正式注册入口；底层注册仍是有效扩展点。
+        /// </summary>
+        public static readonly DiagnosticDescriptor PreferRegisterPlanRule = new DiagnosticDescriptor(
+            id: DiagnosticIds.PreferRegisterPlanRuleId,
+            title: "Use plan registration",
+            messageFormat: "Use RegisterPlan for a PlannedTrigger registered with its own plan phase and priority",
+            category: "AbilityKit.Triggering",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }

@@ -19,13 +19,7 @@ namespace AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages
 
         protected internal override void Configure(WorldContainerBuilder builder)
         {
-            builder.TryRegister<MobaEventSubscriptionRegistry>(WorldLifetime.Singleton, _ =>
-            {
-                var reg = new MobaEventSubscriptionRegistry();
-                reg.DiscoverAndRegister();
-                return reg;
-            });
-
+            builder.TryRegister<MobaEventSubscriptionRegistry>(WorldLifetime.Singleton, _ => new MobaEventSubscriptionRegistry());
         }
     }
 }

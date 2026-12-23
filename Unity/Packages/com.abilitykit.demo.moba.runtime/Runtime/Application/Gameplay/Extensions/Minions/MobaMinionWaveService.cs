@@ -41,8 +41,6 @@ namespace AbilityKit.Demo.Moba.Gameplay
         private const float DefaultSafeSpacing = 1.5f;
         private const long DefaultStallTimeoutMs = 1_000L;
         private const float ProgressTieEpsilon = 0.0001f;
-        private static readonly MobaBoundTriggerEvent<MobaMinionBaseDamageEvent> BaseDamageEvent =
-            new(MobaMinionEvents.BaseDamage);
 
         private readonly MobaGameplayService _gameplay;
         private readonly IMobaActorSpawnService _spawn;
@@ -594,7 +592,7 @@ namespace AbilityKit.Demo.Moba.Gameplay
         private void PublishBaseDamage(in MobaMinionBaseDamageEvent payload)
         {
             if (_eventBus == null) return;
-            BaseDamageEvent.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
+            MobaMinionEvents.Bound.BaseDamage.PublishTypedThenObjectIfSubscribed(_eventBus, in payload);
         }
 
         private void SweepMissingActors()

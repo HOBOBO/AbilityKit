@@ -8,7 +8,7 @@
 |------|------|----------|
 | `Configs/moba/` | MOBA 战局主配置——角色、技能、buff、属性、地图、AI 等数据表 | moba-demo（本 skill） |
 | `Configs/luban/` | Luban 原始表（4 个）—— 供 `Runtime/Infrastructure/Config/BattleDemo/LubanGen/` 生成代码消费 | moba-demo（本 skill） |
-| `Configs/ability/` | AbilityKit 触发器/技能规则配置 | **ability-kit skill** |
+| `Configs/luban/ability/` | Console 默认生效的 Trigger Authoring 聚合与独立目录规则 | **ability-kit skill** |
 
 ## Configs/moba/
 
@@ -20,15 +20,11 @@
 
 对应 `Runtime/Infrastructure/Config/BattleDemo/LubanGen/` 下的 `DR*.cs`（生成代码）。
 
-## Configs/ability/（详见 ability-kit skill）
+## Configs/luban/ability/（详见 ability-kit skill）
 
-`ability_trigger_plans.json` + `_source_example` / `ability_triggers.json` / `trigger_manifest.json` / `trigger_source_manifest.json` / `triggering_event_map.json`
-
-子目录：
-
-- `trigger_sources/`
-- `rules/{commit,release}/skill_*_default.json`
-- `triggers/{buffs,passives,skills}/trigger_*.json`（上百个分技能/buff/被动触发配置）
+- `ability_trigger_plans.json`：Trigger Authoring 导出的必需 Runtime Plan 聚合。
+- `rules/**/*.json`：保留独立规则覆盖聚合的能力；默认生产目录不再含 release / commit Source 文件，两条规则由 `moba-skills` 正式模块维护并编译入聚合。
+- 旧 `ability_triggers.json`、Source 聚合、清单、`trigger_sources/` 和两端历史 `triggers/` 已删除；Luban 不再重建旧 Ability 文档。验收工具读取正式技能、Flow 和生效计划库，不要恢复旧分片来修复加载或验收，见 [加载基线](../../../Docs/TriggerPlanLoadingBaseline.md)。
 
 ## 加载链
 
@@ -45,7 +41,7 @@ runtime 的 ConfigStage（Bootstrap 第 2 阶段）
     ↓
 Infrastructure/Config/BattleDemo/LubanGen/Tables.cs 消费 Luban 表
     ↓
-TriggerPlansStage + PlanTriggeringStage 经 TriggerPlanJsonDatabase 加载 Configs/ability/
+触发计划由 ConsoleConfigModule 经 MobaTriggerPlanLoader 加载 Configs/luban/ability/ 聚合和目录规则
 ```
 
 ## 配置表声明与生成

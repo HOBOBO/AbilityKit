@@ -172,7 +172,7 @@ MOBA 的主业务边界集中在可组合、可替换、可测试的 Service 中
 - `LogicWorldServiceBase<TService>`：统一日志、释放、`ObjectDisposedException`。
 - `LogicWorldInitializableServiceBase<TService>`：统一 `IWorldResolver` 注入。
 - `LogicWorldLifecycleServiceBase<TService>`：统一初始化/反初始化。
-- `LogicWorldEventServiceBase<TService>`：统一事件总线发布。
+- `LogicWorldEventServiceBase<TService>`：装配触发器总线；固定事件由发布方使用领域类型化键，不提供字符串发布入口。
 
 它的意义是把重复的“服务基础设施”抽出来，让业务服务专注于：
 

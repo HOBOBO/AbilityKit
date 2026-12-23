@@ -19,6 +19,12 @@ namespace AbilityKit.Demo.Moba.Console.Bootstrap
         private readonly string _resourcesDir;
         private readonly string _lubanResourcesDir;
         private readonly string _triggerPlansPath;
+        private readonly MobaConsoleProfileSession? _profile;
+
+        internal ConsoleConfigModule(MobaConsoleProfileSession? profile) : this()
+        {
+            _profile = profile;
+        }
 
         public ConsoleConfigModule(string resourcesDir = "luban/moba", string lubanResourcesDir = "luban/moba", string triggerPlansPath = "luban/ability/ability_trigger_plans.json")
         {
@@ -46,6 +52,7 @@ namespace AbilityKit.Demo.Moba.Console.Bootstrap
             builder.Register<LubanConfigGroup>(WorldLifetime.Singleton, container =>
             {
                 var textAssetLoader = container.Resolve<ITextAssetLoader>();
+                using var stage = _profile?.Measure("moba.config.lubanGroup");
                 return LubanConfigGroup.Create(textAssetLoader, _lubanResourcesDir);
             });
 
@@ -57,6 +64,7 @@ namespace AbilityKit.Demo.Moba.Console.Bootstrap
 
                 try
                 {
+                    using var stage = _profile?.Measure("moba.config.database");
                     return MobaConfigDatabaseFactory.Create(
                         textAssetLoader, registry, deserializer, bytesDeserializer: null,
                         profile: new LubanGroupsMobaConfigLoadProfile(textAssetLoader));
@@ -74,8 +82,10 @@ namespace AbilityKit.Demo.Moba.Console.Bootstrap
                 var cueFactory = new MobaPresentationCueFactory(container.Resolve<MobaPresentationCueSnapshotService>());
                 try
                 {
-                    var database = MobaTriggerPlanLoader.LoadWithAggregate(
-                        new ConsoleTriggerPlanTextSource(textAssetLoader), _triggerPlansPath, TriggerPlanOverlays, cueFactory);
+                    TriggerPlanJsonDatabase database;
+                    using (_profile?.Measure("moba.config.triggerPlans"))
+                        database = MobaTriggerPlanLoader.LoadWithAggregate(
+                            new ConsoleTriggerPlanTextSource(textAssetLoader), _triggerPlansPath, TriggerPlanOverlays, cueFactory);
                     Platform.Log.System($"[ConsoleConfigModule] Loaded {database.Records?.Count ?? 0} trigger plans from editor aggregate and rules");
                     return database;
                 }

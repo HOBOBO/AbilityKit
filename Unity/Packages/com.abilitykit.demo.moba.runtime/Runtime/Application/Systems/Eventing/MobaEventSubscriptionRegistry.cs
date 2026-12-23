@@ -9,49 +9,41 @@ using AbilityKit.Ability.World.Services.Attributes;
 
 namespace AbilityKit.Demo.Moba.Systems
 {
+    /// <summary>
+    /// 管理事件载荷绑定。默认使用生成清单，按精确名称、最长前缀的优先级查询。
+    /// </summary>
     [WorldService(typeof(MobaEventSubscriptionRegistry))]
     public sealed class MobaEventSubscriptionRegistry : IService
     {
         private readonly Dictionary<string, Type> _exact = new Dictionary<string, Type>(StringComparer.Ordinal);
         private readonly List<PrefixEntry> _prefixes = new List<PrefixEntry>(8);
 
+        /// <summary>
+        /// 安装本程序集生成的绑定，仅在显式启用动态发现时追加外部声明。
+        /// </summary>
         public MobaEventSubscriptionRegistry() : this(generatedOnly: false)
         {
         }
 
         /// <summary>
-        /// 作者化目录只消费正式生成映射，不受动态发现或开发期反射回退开关影响。
+        /// 作者化目录只消费正式生成映射，不受动态发现开关影响。
         /// </summary>
         internal static MobaEventSubscriptionRegistry CreateGeneratedOnly() => new MobaEventSubscriptionRegistry(generatedOnly: true);
 
         private MobaEventSubscriptionRegistry(bool generatedOnly)
         {
-            if (MobaGeneratedEventMappingManifest.Register(this) > 0)
+            var generatedCount = MobaGeneratedEventMappingManifest.Register(this);
+            if (generatedCount == 0)
+                throw new InvalidOperationException("The generated MOBA event mapping manifest is empty. Build and load the MOBA CodeGen before creating the registry.");
+            if (generatedCount != _exact.Count + _prefixes.Count)
+                throw new InvalidOperationException("The generated MOBA event mapping manifest contains inconsistent or duplicate bindings.");
+
+            if (!generatedOnly && AppContext.TryGetSwitch(
+                    "AbilityKit.Moba.EnableDynamicEventMappingDiscovery",
+                    out var dynamicDiscoveryEnabled) && dynamicDiscoveryEnabled)
             {
-                if (!generatedOnly && AppContext.TryGetSwitch(
-                        "AbilityKit.Moba.EnableDynamicEventMappingDiscovery",
-                        out var dynamicDiscoveryEnabled) && dynamicDiscoveryEnabled)
-                {
-                    DiscoverAndRegister();
-                }
-
-                return;
+                DiscoverAssemblies(excluded: typeof(MobaEventSubscriptionRegistry).Assembly);
             }
-
-            var reflectionFallbackDisabled =
-                AppContext.TryGetSwitch(
-                    "AbilityKit.Moba.DisableEventMappingReflectionFallback",
-                    out var configuredFallbackDisabled) && configuredFallbackDisabled;
-#if !UNITY_EDITOR && !DEVELOPMENT_BUILD
-            reflectionFallbackDisabled = true;
-#endif
-            if (generatedOnly || reflectionFallbackDisabled)
-            {
-                throw new InvalidOperationException(
-                    "The generated MOBA event mapping manifest is empty and reflection fallback is disabled.");
-            }
-
-            DiscoverAndRegister();
         }
 
         /// <summary>
@@ -140,6 +132,9 @@ namespace AbilityKit.Demo.Moba.Systems
             _prefixes.Insert(insertAt, new PrefixEntry(prefix, argsType));
         }
 
+        /// <summary>
+        /// 显式追加指定程序集的声明；未指定时扫描已加载程序集。相同绑定可重复登记，载荷冲突则报错。
+        /// </summary>
         public void DiscoverAndRegister(Assembly assembly = null)
         {
             if (assembly != null)
@@ -148,10 +143,18 @@ namespace AbilityKit.Demo.Moba.Systems
                 return;
             }
 
+            DiscoverAssemblies(excluded: null);
+        }
+
+        /// <summary>
+        /// 生成成功后仅自动发现外部扩展；显式扫描仍可扫描所有程序集。
+        /// </summary>
+        private void DiscoverAssemblies(Assembly excluded)
+        {
             var assemblies = AppDomain.CurrentDomain.GetAssemblies();
             for (var i = 0; i < assemblies.Length; i++)
             {
-                RegisterAssemblyMappings(assemblies[i]);
+                if (assemblies[i] != excluded) RegisterAssemblyMappings(assemblies[i]);
             }
         }
         private void RegisterAssemblyMappings(Assembly assembly)
@@ -195,12 +198,21 @@ namespace AbilityKit.Demo.Moba.Systems
             }
         }
 
+        /// <summary>
+        /// 仅查询精确登记的事件，不将前缀匹配视为固定事件声明。
+        /// </summary>
+        internal bool TryGetExactArgsType(string eventId, out Type argsType)
+        {
+            argsType = null;
+            return !string.IsNullOrEmpty(eventId) && _exact.TryGetValue(eventId, out argsType) && argsType != null;
+        }
+
         public bool TryGetArgsType(string eventId, out Type argsType)
         {
             argsType = null;
             if (string.IsNullOrEmpty(eventId)) return false;
 
-            if (_exact.TryGetValue(eventId, out argsType) && argsType != null)
+            if (TryGetExactArgsType(eventId, out argsType))
             {
                 return true;
             }

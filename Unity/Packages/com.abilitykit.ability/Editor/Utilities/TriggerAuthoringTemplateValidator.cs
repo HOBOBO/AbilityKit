@@ -551,7 +551,7 @@ namespace AbilityKit.Ability.Editor.Utilities
                 AddError(diagnostics, "TRG1612", "template.definition", "模板必须包含完整触发器定义。");
             else if (definition.EntryMode == TriggerEntryMode.Event && string.IsNullOrWhiteSpace(definition.Event))
                 AddError(diagnostics, "TRG1612", "template.definition.event", "事件触发模板必须设置事件。");
-            if (definition?.Actions == null)
+            if (definition?.Actions == null && !TriggerAuthoringValidator.AllowsConditionOnly(definition, definition?.Condition))
                 AddError(diagnostics, "TRG1616", "template.definition.actions", "模板必须包含执行行为。");
             if (definition?.Template != null)
                 AddError(diagnostics, "TRG1622", "template.definition.template", "模板原型不能再次绑定另一个触发器模板。");

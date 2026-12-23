@@ -41,40 +41,41 @@ public static class CodeGenRunner
                 sink.Info($"[export] 有效配置已导出: {Path.GetRelativePath(repoRoot, exportPath)}（默认值已填满、路径为仓库相对）");
             }
 
-            // --update-pin：先跑一遍拿漂移清单，追加后重跑。
-            if (options.UpdatePin)
-            {
-                var pin0 = PinFile.LoadOrEmpty(pinPath);
-                var probe = ModelBuilder.Build(config, repoRoot, pin0, sink);
-                if (probe.HasDrift)
-                {
-                    foreach (var ctx in config.Contexts)
-                    {
-                        var discovered = ExtractDiscoveredNames(probe, ctx);
-                        pin0.Contexts.TryGetValue(ctx, out var pc);
-                        pc ??= pin0.Contexts[ctx] = new PinFile.PinContext();
-                        foreach (var name in discovered.Except(pc.Components.Select(p => p.Name)))
-                        {
-                            pc.Components.Add(new PinFile.PinComponent { Name = name });
-                            sink.Info($"[pin] 追加 {ctx}.{name}");
-                        }
-                    }
-                    pin0.Save(pinPath);
-                    sink.Info($"[pin] 已写入 {pinPath}");
-                }
-                else
-                {
-                    sink.Info("[pin] 无漂移，未改动。");
-                }
-            }
-
             var pin = PinFile.LoadOrEmpty(pinPath);
             var build = ModelBuilder.Build(config, repoRoot, pin, sink);
+            var pinChanged = false;
+            if (options.UpdatePin && build.HasDrift)
+            {
+                foreach (var ctx in config.Contexts)
+                {
+                    var discovered = ExtractDiscoveredNames(build, ctx);
+                    pin.Contexts.TryGetValue(ctx, out var pc);
+                    pc ??= pin.Contexts[ctx] = new PinFile.PinContext();
+                    foreach (var name in discovered.Except(pc.Components.Select(p => p.Name)))
+                    {
+                        pc.Components.Add(new PinFile.PinComponent { Name = name });
+                        pinChanged = true;
+                        sink.Info($"[pin] 待追加 {ctx}.{name}");
+                    }
+                }
+                if (pinChanged) build = ModelBuilder.Build(config, repoRoot, pin, sink);
+            }
+
             if (build.HasDrift)
             {
                 sink.Error("== pin 对账失败 ==");
                 foreach (var f in build.DriftFailures) sink.Error("  " + f);
                 return ExitCodes.DriftOrDiff;
+            }
+
+            if (pinChanged)
+            {
+                pin.Save(pinPath);
+                sink.Info($"[pin] 已写入 {pinPath}");
+            }
+            else if (options.UpdatePin)
+            {
+                sink.Info("[pin] 无漂移，未改动。");
             }
 
             var model = build.Model!;

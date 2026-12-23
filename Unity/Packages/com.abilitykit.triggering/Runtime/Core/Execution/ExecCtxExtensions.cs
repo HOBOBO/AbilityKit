@@ -88,25 +88,14 @@ namespace AbilityKit.Triggering.Runtime
         }
 
         /// <summary>
-        /// 尝试将上下文转换为目标类型
+        /// 仅在上下文的泛型类型完全一致时转换，保留完整执行上下文及共享引用。
+        /// 不进行继承关系匹配或业务上下文重新装配。
         /// </summary>
         public static bool TryCast<TSourceContext, TTarget>(in ExecCtx<TSourceContext> ctx, out ExecCtx<TTarget> result)
         {
             if (typeof(TSourceContext) == typeof(TTarget))
             {
-                result = new ExecCtx<TTarget>(
-                    context: (TTarget)(object)ctx.Context,
-                    eventBus: ctx.EventBus,
-                    functions: ctx.Functions,
-                    actions: ctx.Actions,
-                    blackboards: ctx.Blackboards,
-                    payloads: ctx.Payloads,
-                    stronglyTypedPayloads: ctx.StronglyTypedPayloads,
-                    idNames: ctx.IdNames,
-                    numericDomains: ctx.NumericDomains,
-                    numericFunctions: ctx.NumericFunctions,
-                    policy: ctx.Policy,
-                    control: ctx.Control);
+                result = (ExecCtx<TTarget>)(object)ctx;
                 return true;
             }
             result = default;
