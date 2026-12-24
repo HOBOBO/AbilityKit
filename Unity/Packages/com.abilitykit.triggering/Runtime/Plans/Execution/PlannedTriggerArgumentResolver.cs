@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using AbilityKit.Triggering.Blackboard;
@@ -8,6 +9,37 @@ using AbilityKit.Triggering.Variables.Numeric;
 namespace AbilityKit.Triggering.Runtime.Plan
 {
     /// <summary>
+    /// 同线程同步调用的具名参数暂存区。嵌套调用独占各自的字典，超大映射不留存。
+    /// </summary>
+    internal readonly struct NamedArgsLease : IDisposable
+    {
+        private const int MaxArguments = 32;
+        private const int MaxRetained = 8;
+        [ThreadStatic] private static Stack<NamedArgsDict>? _available;
+        private readonly bool _borrowed;
+        internal readonly NamedArgsDict? Args;
+
+        internal NamedArgsLease(int count, bool borrow)
+        {
+            _borrowed = borrow && count > 0 && count <= MaxArguments;
+            if (count == 0) Args = NamedArgsDict.Empty;
+            else if (_borrowed && _available != null && _available.Count != 0) Args = _available.Pop();
+            else Args = new NamedArgsDict(new Dictionary<string, ActionArgValue>(count));
+        }
+
+        /// <summary>
+        /// 清除本次调用的键和值后再归还，异常路径也不保留部分求值结果。
+        /// </summary>
+        public void Dispose()
+        {
+            if (!_borrowed || Args == null) return;
+            Args.InnerDict.Clear();
+            var available = _available ??= new Stack<NamedArgsDict>(MaxRetained);
+            if (available.Count < MaxRetained) available.Push(Args);
+        }
+    }
+
+    /// <summary>
     /// PlannedTrigger 的参数解析辅助，统一处理具名参数、位置参数和 NumericValueRef 解析。
     /// </summary>
     internal static class PlannedTriggerArgumentResolver<TArgs, TCtx>
@@ -15,16 +47,30 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// <summary>
         /// 执行时求值具名参数，再交给动作 Schema 解析；不把黑板写入目标误当成待读取的值。
         /// </summary>
-        public static NamedArgsDict ResolveNamedArgs(in TArgs args, in ActionCallPlan call, in ExecCtx<TCtx> ctx)
+        public static NamedArgsLease ResolveNamedArgs(in TArgs args, in ActionCallPlan call, in ExecCtx<TCtx> ctx, bool borrow)
         {
-            var arguments = call.Arguments;
-            if (arguments.NamedArgs == null || arguments.NamedArgs.Count == 0)
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.action.namedArgs");
+#endif
+            var source = call.Arguments.NamedArgs;
+            var lease = new NamedArgsLease(source?.Count ?? 0, borrow);
+            try
             {
-                return NamedArgsDict.Empty;
+                if (source != null && source.Count != 0)
+                    FillNamedArgs(in args, source, in ctx, lease.Args!.InnerDict);
+                return lease;
             }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
+        }
 
-            var resolvedArgs = new Dictionary<string, ActionArgValue>(arguments.NamedArgs.Count);
-            foreach (var pair in arguments.NamedArgs)
+        private static void FillNamedArgs(in TArgs args, Dictionary<string, ActionArgValue> source,
+            in ExecCtx<TCtx> ctx, Dictionary<string, ActionArgValue> resolvedArgs)
+        {
+            foreach (var pair in source)
             {
                 var argument = pair.Value;
                 /*
@@ -53,7 +99,6 @@ namespace AbilityKit.Triggering.Runtime.Plan
                 resolvedArgs[pair.Key] = ActionArgValue.OfConst(value, argument.Name);
             }
 
-            return new NamedArgsDict(resolvedArgs);
         }
 
         private static ActionArgValue ResolveBlackboardValue(

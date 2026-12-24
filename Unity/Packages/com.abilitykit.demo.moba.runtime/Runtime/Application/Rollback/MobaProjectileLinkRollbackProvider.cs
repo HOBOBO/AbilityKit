@@ -20,6 +20,7 @@ namespace AbilityKit.Demo.Moba.Rollback
         private readonly MobaSkillCastRuntimeService _skills;
         private readonly IProjectileService _projectiles;
         private readonly MobaActorRegistry _actors;
+        private MobaEntitasComponentRollbackProvider.ActorSummaryReader _availableComponents;
 
         public MobaProjectileLinkRollbackProvider(MobaProjectileLinkService links, MobaSkillCastRuntimeService skills,
             IProjectileService projectiles = null, MobaActorRegistry actors = null)
@@ -58,21 +59,30 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         public void ValidateImport(FrameIndex frame, byte[] payload) => Read(payload);
 
+        /// <summary>
+        /// 独占本次组件索引，核对目标帧的弹体、发射器和生命周期关系。
+        /// </summary>
         public void ValidateSnapshot(RollbackSnapshotPreflightContext context)
         {
-            context.RequirePayload(Key);
+            var reader = System.Threading.Interlocked.Exchange(ref _availableComponents, null)
+                ?? new MobaEntitasComponentRollbackProvider.ActorSummaryReader();
+            try { ValidateRelations(context, reader); }
+            finally { System.Threading.Interlocked.CompareExchange(ref _availableComponents, reader, null); }
+        }
+
+        private void ValidateRelations(RollbackSnapshotPreflightContext context,
+            MobaEntitasComponentRollbackProvider.ActorSummaryReader reader)
+        {
             var state = Read(context.RequirePayload(Key).ToArray());
-            var projectileIds = ProjectileRollbackProvider.ReadProjectileIds(
-                context.RequirePayload(ProjectileRollbackProvider.DefaultKey).ToArray());
+            var projectilePayload = context.RequirePayload(ProjectileRollbackProvider.DefaultKey).ToArray();
+            var projectileIds = ProjectileRollbackProvider.ReadProjectileIds(projectilePayload);
             var actorIds = MobaEntitasEntityRollbackProvider.ReadSnapshotActorIds(
-                context.RequirePayload(MobaEntitasEntityRollbackProvider.DefaultKey).ToArray());
-            var components = MobaEntitasComponentRollbackProvider.IndexActorSummaries(
-                MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
-                    context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value));
+                context.RequirePayload(MobaEntitasEntityRollbackProvider.DefaultKey).Span);
+            var components = reader.ReadActors(
+                context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).Span, context.Frame.Value);
             var launchers = new Dictionary<int, MobaProjectileLauncherLinkRollbackEntry>();
             foreach (var launcher in state.Launchers) launchers.Add(launcher.ActorId, launcher);
-            var schedules = ProjectileRollbackProvider.ReadScheduleSnapshot(
-                context.RequirePayload(ProjectileRollbackProvider.DefaultKey).ToArray(), context.Frame);
+            var schedules = ProjectileRollbackProvider.ReadScheduleSnapshot(projectilePayload, context.Frame);
             var scheduledLaunchers = new HashSet<int>();
             foreach (var schedule in schedules)
             {
@@ -92,7 +102,7 @@ namespace AbilityKit.Demo.Moba.Rollback
                     "Active schedule does not match its source relationship.");
             }
             var lifecycle = MobaSkillLifecycleSnapshotIndex.Read(context.Frame,
-                context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).ToArray());
+                context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).Span);
 
             foreach (var entry in state.Projectiles)
             {

@@ -31,9 +31,10 @@ namespace AbilityKit.Demo.Moba.Services
             }
 
             context.TryResolve<TriggerPlanJsonDatabase>(out var triggers);
+            context.TryResolve<MobaEventSubscriptionRegistry>(out var eventRegistry);
 
             ValidateBattleAttributeTemplates(config, report);
-            ValidateSkills(config, triggers, report);
+            ValidateSkills(config, triggers, eventRegistry, report);
             ValidateSkillButtonTemplates(config, report);
             ValidatePassiveSkills(config, triggers, report);
             ValidateBuffs(config, triggers, report);
@@ -132,7 +133,11 @@ namespace AbilityKit.Demo.Moba.Services
             }
         }
 
-        private static void ValidateSkills(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report)
+        private static void ValidateSkills(
+            MobaConfigDatabase config,
+            TriggerPlanJsonDatabase triggers,
+            MobaEventSubscriptionRegistry eventRegistry,
+            MobaRuntimeValidationReport report)
         {
             TryGetRef<SkillButtonTemplateMO> findButton = config.TryGetSkillButtonTemplate;
             TryGetRef<SkillLevelTableMO> findLevels = config.TryGetSkillLevelTable;
@@ -181,13 +186,13 @@ namespace AbilityKit.Demo.Moba.Services
                 if (skill.CastFlowId > 0 && config.TryGetSkillFlow(skill.CastFlowId, out var castFlow))
                 {
                     var castPath = $"{path}.castFlow.{skill.CastFlowId}";
-                    ValidateSkillFlow(config, triggers, report, castFlow, castPath, skill.Id);
+                    ValidateSkillFlow(config, triggers, report, castFlow, castPath, skill.Id, eventRegistry);
                     ValidateExplicitCommitFlow(castFlow, report, castPath, skill.Id);
                 }
 
                 if (skill.PreCastFlowId > 0 && config.TryGetSkillFlow(skill.PreCastFlowId, out var preCastFlow))
                 {
-                    ValidateSkillFlow(config, triggers, report, preCastFlow, $"skill.{skill.Id}.preCastFlow.{skill.PreCastFlowId}", skill.Id);
+                    ValidateSkillFlow(config, triggers, report, preCastFlow, $"skill.{skill.Id}.preCastFlow.{skill.PreCastFlowId}", skill.Id, eventRegistry);
                 }
             }
 
@@ -1000,7 +1005,14 @@ namespace AbilityKit.Demo.Moba.Services
         /// <summary>
         /// 检查单条流程及其阶段引用，不替换配置库中的流程，也不执行技能装配级校验。
         /// </summary>
-        public static void ValidateSkillFlow(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, SkillFlowMO flow, string path, int businessId)
+        public static void ValidateSkillFlow(
+            MobaConfigDatabase config,
+            TriggerPlanJsonDatabase triggers,
+            MobaRuntimeValidationReport report,
+            SkillFlowMO flow,
+            string path,
+            int businessId,
+            MobaEventSubscriptionRegistry eventRegistry = null)
         {
             if (flow == null) return;
             OptionalRef(Ref<ContinuousTagTemplateMO>(config.TryGetContinuousTagTemplate), flow.PipelineContinuousTagTemplateId, report, path + ".pipelineContinuousTagTemplateId", "continuous tag template", businessId);
@@ -1020,7 +1032,7 @@ namespace AbilityKit.Demo.Moba.Services
 
             for (int i = 0; i < flow.Phases.Count; i++)
             {
-                ValidateSkillPhase(config, triggers, report, flow.Phases[i], $"{path}.phases[{i}]", businessId);
+                ValidateSkillPhase(config, triggers, eventRegistry, report, flow.Phases[i], $"{path}.phases[{i}]", businessId);
             }
 
             var expandedCount = CountExpandedPhases(flow.Phases, MaxExpandedSkillFlowPhaseCount + 1L);
@@ -1065,7 +1077,14 @@ namespace AbilityKit.Demo.Moba.Services
             }
         }
 
-        private static void ValidateSkillPhase(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, SkillPhaseDTO phase, string path, int businessId)
+        private static void ValidateSkillPhase(
+            MobaConfigDatabase config,
+            TriggerPlanJsonDatabase triggers,
+            MobaEventSubscriptionRegistry eventRegistry,
+            MobaRuntimeValidationReport report,
+            SkillPhaseDTO phase,
+            string path,
+            int businessId)
         {
             if (phase == null)
             {
@@ -1100,7 +1119,7 @@ namespace AbilityKit.Demo.Moba.Services
                     ValidateSkillPhaseTriggerRefs(triggers, report, phase, path, businessId);
                     break;
                 case var kind when MobaSkillFlowTriggerReferences.UsesChildList(kind):
-                    ValidateChildPhases(config, triggers, report, phase.Children, path + ".children", businessId);
+                    ValidateChildPhases(config, triggers, eventRegistry, report, phase.Children, path + ".children", businessId);
                     break;
                 case SkillPhaseType.Repeat:
                     if (phase.Repeat == null)
@@ -1112,7 +1131,7 @@ namespace AbilityKit.Demo.Moba.Services
                         if (phase.Repeat.RepeatCount <= 0) report.Error(Source, path + ".repeat.repeatCount", "repeat count must be greater than zero.", businessId.ToString());
                         if (phase.Repeat.IntervalMs < 0) report.Error(Source, path + ".repeat.intervalMs", "repeat interval is negative.", businessId.ToString());
                         if (phase.Repeat.Phase == null) report.Error(Source, path + ".repeat.phase", "repeat phase has no explicit child phase.", businessId.ToString());
-                        else ValidateSkillPhase(config, triggers, report, phase.Repeat.Phase, path + ".repeat.phase", businessId);
+                        else ValidateSkillPhase(config, triggers, eventRegistry, report, phase.Repeat.Phase, path + ".repeat.phase", businessId);
                     }
                     break;
                 case SkillPhaseType.Delay:
@@ -1123,7 +1142,7 @@ namespace AbilityKit.Demo.Moba.Services
                     ValidateWaitUntilPhase(report, phase.WaitUntil, path + ".waitUntil", businessId);
                     break;
                 case SkillPhaseType.AwaitEvent:
-                    ValidateAwaitEventPhase(report, phase.AwaitEvent, path + ".awaitEvent", businessId);
+                    ValidateAwaitEventPhase(eventRegistry, report, phase.AwaitEvent, path + ".awaitEvent", businessId);
                     break;
                 case SkillPhaseType.Window:
                     ValidateWindowPhase(report, phase.Window, path + ".window", businessId);
@@ -1154,7 +1173,14 @@ namespace AbilityKit.Demo.Moba.Services
             }
         }
 
-        private static void ValidateChildPhases(MobaConfigDatabase config, TriggerPlanJsonDatabase triggers, MobaRuntimeValidationReport report, IReadOnlyList<SkillPhaseDTO> phases, string path, int businessId)
+        private static void ValidateChildPhases(
+            MobaConfigDatabase config,
+            TriggerPlanJsonDatabase triggers,
+            MobaEventSubscriptionRegistry eventRegistry,
+            MobaRuntimeValidationReport report,
+            IReadOnlyList<SkillPhaseDTO> phases,
+            string path,
+            int businessId)
         {
             if (phases == null || phases.Count == 0)
             {
@@ -1171,7 +1197,7 @@ namespace AbilityKit.Demo.Moba.Services
 
             for (int i = 0; i < phases.Count; i++)
             {
-                ValidateSkillPhase(config, triggers, report, phases[i], $"{path}[{i}]", businessId);
+                ValidateSkillPhase(config, triggers, eventRegistry, report, phases[i], $"{path}[{i}]", businessId);
             }
         }
 
@@ -1225,7 +1251,12 @@ namespace AbilityKit.Demo.Moba.Services
                 report.Error(Source, path + ".resourceAmount", "resource consumption requires a positive amount.", businessId.ToString());
         }
 
-        private static void ValidateAwaitEventPhase(MobaRuntimeValidationReport report, SkillAwaitEventPhaseDTO wait, string path, int businessId)
+        private static void ValidateAwaitEventPhase(
+            MobaEventSubscriptionRegistry eventRegistry,
+            MobaRuntimeValidationReport report,
+            SkillAwaitEventPhaseDTO wait,
+            string path,
+            int businessId)
         {
             if (wait == null)
             {
@@ -1233,7 +1264,44 @@ namespace AbilityKit.Demo.Moba.Services
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(wait.EventId)) report.Error(Source, path + ".eventId", "event id is required.", businessId.ToString());
+            if (string.IsNullOrWhiteSpace(wait.EventId))
+            {
+                report.Error(Source, path + ".eventId", "event id is required.", businessId.ToString());
+            }
+            else if (eventRegistry == null)
+            {
+                report.Warning(
+                    Source,
+                    path + ".eventId",
+                    "MobaEventSubscriptionRegistry is not resolved; await event registration cannot be checked.",
+                    businessId.ToString(),
+                    code: "moba.skill.configuration.await_event_registry_missing",
+                    category: MobaRuntimeValidationCategory.Config,
+                    businessNumericId: businessId);
+            }
+            else if (!eventRegistry.TryGetArgsType(wait.EventId, out _))
+            {
+                report.Error(
+                    Source,
+                    path + ".eventId",
+                    $"await event is not registered in MobaEventSubscriptionRegistry. eventId={wait.EventId}",
+                    businessId.ToString(),
+                    code: "moba.skill.configuration.await_event_unregistered",
+                    category: MobaRuntimeValidationCategory.Config,
+                    businessNumericId: businessId);
+            }
+            else if (MobaTriggerEventCatalog.TryGetPublication(wait.EventId, out var publication) &&
+                     publication == MobaTriggerPublication.TypedOnly)
+            {
+                report.Error(
+                    Source,
+                    path + ".eventId",
+                    $"await event is declared as typed-only and cannot be received by the object channel. eventId={wait.EventId}",
+                    businessId.ToString(),
+                    code: "moba.skill.configuration.await_event_typed_only",
+                    category: MobaRuntimeValidationCategory.Config,
+                    businessNumericId: businessId);
+            }
             if (wait.TimeoutMs < 0) report.Error(Source, path + ".timeoutMs", "event wait timeout is negative.", businessId.ToString());
             else if (wait.TimeoutMs == 0) report.Warning(Source, path + ".timeoutMs", "event wait has no timeout and can keep the skill runtime alive indefinitely.", businessId.ToString());
             var filters = wait.Filters;

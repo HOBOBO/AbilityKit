@@ -48,6 +48,54 @@ namespace AbilityKit.Game.Flow
             TryGetProjectionView(FrameSyncPredictionComparisonViewId, out _) &&
             TryGetProjectionView(FrameSyncConfirmedComparisonViewId, out _);
 
+        private const string StatePredictionId = "StateSyncComparison:Prediction";
+        private const string StateConfirmedId = "StateSyncComparison:Confirmed";
+
+        internal bool TryGetComparisonModel(BattleContext context, int actorId, out GameObject model, out string reason)
+        {
+            model = null;
+            reason = "viewsMissing";
+            if (_projectionViews == null) return false;
+            reason = "actorMissing";
+            if (!context.EntityLookup.TryResolve(context.EntityWorld, new(actorId), out var actor)) return false;
+            reason = "contextMissing";
+            foreach (var instance in _projectionViews.Values)
+                if (ReferenceEquals(instance.Context, context))
+                {
+                    reason = "binderMissing";
+                    var binder = ((AbilityKit.Game.Flow.IViewFeatureRuntime)instance.Feature).Binder;
+                    return binder != null && binder.TryGetShellGameObject(actor.Id, out model, out reason);
+                }
+            return false;
+        }
+
+        internal bool TryGetComparisonContexts(bool stateSync, out BattleContext prediction, out BattleContext confirmed)
+        {
+            confirmed = null;
+            return TryGetProjectionContext(stateSync ? StatePredictionId : FrameSyncPredictionComparisonViewId, out prediction) &&
+                TryGetProjectionContext(stateSync ? StateConfirmedId : FrameSyncConfirmedComparisonViewId, out confirmed) &&
+                prediction.EntityLookup.Count > 0 && confirmed.EntityLookup.Count > 0;
+        }
+
+        internal bool TryReadComparison(bool stateSync, out int predictionFrame, out int confirmedFrame)
+        {
+            predictionFrame = confirmedFrame = 0;
+            if (!TryGetComparisonContexts(stateSync, out var prediction, out var confirmed)) return false;
+            predictionFrame = prediction.LastFrame;
+            confirmedFrame = confirmed.LastFrame;
+            return true;
+        }
+
+        internal void HideComparisonViews(bool stateSync, string scope)
+        {
+            if (!stateSync) BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, false);
+            SessionSimRuntimeDisposer.ExecuteCleanupSteps("Failed to remove comparison views.", new Action[]
+            {
+                () => RemoveProjectionView(stateSync ? StatePredictionId : FrameSyncPredictionComparisonViewId),
+                () => RemoveProjectionView(stateSync ? StateConfirmedId : FrameSyncConfirmedComparisonViewId)
+            });
+        }
+
         /// <summary>
         /// 装配仅显示 Actor 的对照视图对；允许零偏移重叠，来源不可用时不保留半组视图。
         /// </summary>
@@ -55,33 +103,40 @@ namespace AbilityKit.Game.Flow
             IBattleViewFeatureHost flow, Action<IEntity> destroyEntityTree,
             Func<IBattleProjectionViewSource> resolvePrediction, Func<IBattleProjectionViewSource> resolveConfirmed)
         {
-            BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, false);
-            if (FrameSyncComparisonViewsCreated)
+            ShowComparisonViews(false, scope, context, flow, destroyEntityTree, resolvePrediction, resolveConfirmed);
+        }
+
+        internal void ShowComparisonViews(bool stateSync, string scope, BattleContext context,
+            IBattleViewFeatureHost flow, Action<IEntity> destroyEntityTree,
+            Func<IBattleProjectionViewSource> resolvePrediction, Func<IBattleProjectionViewSource> resolveConfirmed)
+        {
+            var predictionId = stateSync ? StatePredictionId : FrameSyncPredictionComparisonViewId;
+            var confirmedId = stateSync ? StateConfirmedId : FrameSyncConfirmedComparisonViewId;
+            if (TryGetProjectionView(predictionId, out _) && TryGetProjectionView(confirmedId, out _))
             {
-                BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, true);
+                if (!stateSync) BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, true);
                 return;
             }
-
-            RemoveProjectionView(FrameSyncPredictionComparisonViewId);
-            RemoveProjectionView(FrameSyncConfirmedComparisonViewId);
-            var predictionShown = false;
+            HideComparisonViews(stateSync, scope);
             try
             {
                 var prediction = resolvePrediction();
-                predictionShown = prediction != null && AddProjectionView(FrameSyncPredictionComparisonViewId,
-                    BattleProjectionViewRole.Prediction, prediction, context, flow, Vector3.zero, destroyEntityTree);
-                var confirmed = predictionShown ? resolveConfirmed() : null;
-                if (confirmed == null || !confirmed.TryGetProjection(out var producer, out _) || producer == null ||
-                    !AddProjectionView(FrameSyncConfirmedComparisonViewId, BattleProjectionViewRole.Confirmed,
+                var confirmed = resolveConfirmed();
+                if (prediction == null || confirmed == null ||
+                    !prediction.TryGetProjection(out var predicted, out _) || predicted == null ||
+                    !confirmed.TryGetProjection(out var producer, out _) || producer == null ||
+                    ReferenceEquals(predicted, producer)) return;
+                if (!AddProjectionView(predictionId, BattleProjectionViewRole.Prediction, prediction,
+                        context, flow, Vector3.zero, destroyEntityTree) ||
+                    !AddProjectionView(confirmedId, BattleProjectionViewRole.Confirmed,
                         confirmed, context, flow, Vector3.zero, destroyEntityTree))
-                    throw new InvalidOperationException("Unable to create both frame-sync comparison views.");
-                BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, true);
+                    throw new InvalidOperationException("Unable to create both comparison views.");
+                if (!stateSync) BattleFlowDebugProvider.PublishFrameSyncComparisonViews(scope, true);
             }
             catch (Exception exception)
             {
-                RemoveProjectionView(FrameSyncConfirmedComparisonViewId);
-                if (predictionShown) RemoveProjectionView(FrameSyncPredictionComparisonViewId);
-                Log.Warning("[BattleSessionFeature] Frame-sync comparison views were not created: " + exception.Message);
+                HideComparisonViews(stateSync, scope);
+                Log.Warning("[BattleSessionFeature] Comparison views were not created: " + exception.Message);
             }
         }
 
@@ -230,6 +285,14 @@ namespace AbilityKit.Game.Flow
             if (_projectionViews == null) return;
             foreach (var instance in _projectionViews.Values)
                 SyncProjectionView(instance);
+            if (_projectionViews.TryGetValue(StatePredictionId, out var prediction) &&
+                _projectionViews.TryGetValue(StateConfirmedId, out var confirmed) &&
+                (prediction.LastProducer == null || confirmed.LastProducer == null ||
+                 ReferenceEquals(prediction.LastProducer, confirmed.LastProducer)))
+            {
+                ResetProjection(prediction);
+                ResetProjection(confirmed);
+            }
         }
 
         private static void SyncProjectionView(ProjectionViewInstance instance)

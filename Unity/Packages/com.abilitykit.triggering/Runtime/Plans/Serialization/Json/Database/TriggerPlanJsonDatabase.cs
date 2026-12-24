@@ -9,6 +9,7 @@ using AbilityKit.Triggering.Blackboard;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
 
 namespace AbilityKit.Triggering.Runtime.Plan.Json
 {
@@ -501,8 +502,85 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
         internal void LoadFromDto(TriggerPlanDatabaseDto dto) =>
             Publish(TriggerPlanJsonReader.Read(dto, CreateCue), ComputeRevision(dto));
 
-        private static string ComputeRevision(TriggerPlanDatabaseDto dto) =>
-            HashRevision(dto == null ? JValue.CreateNull() : JToken.FromObject(dto, new JsonSerializer()));
+        private static string ComputeRevision(TriggerPlanDatabaseDto dto)
+        {
+            string canonical;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.revisionSerialize"))
+#endif
+                canonical = SerializeRevision(dto);
+            return HashCanonicalRevision(canonical);
+        }
+
+        private static readonly RevisionContractResolver RevisionContracts = new RevisionContractResolver();
+
+        private static string SerializeRevision(TriggerPlanDatabaseDto dto)
+        {
+            using var buffer = new StringWriter(CultureInfo.InvariantCulture);
+            using var writer = new JsonTextWriter(buffer) { Formatting = Formatting.None };
+            new JsonSerializer { ContractResolver = RevisionContracts }.Serialize(writer, dto);
+            return buffer.ToString();
+        }
+
+        /// <summary>
+        /// 只为版本计算缓存按最终 JSON 名称排序的对象契约，保留数组及动作顺序。
+        /// </summary>
+        private sealed class RevisionContractResolver : DefaultContractResolver
+        {
+            protected override IList<JsonProperty> CreateProperties(Type type, MemberSerialization serialization)
+                => base.CreateProperties(type, serialization)
+                    .OrderBy(property => property.PropertyName, StringComparer.Ordinal).ToList();
+
+            protected override JsonDictionaryContract CreateDictionaryContract(Type type)
+            {
+                var contract = base.CreateDictionaryContract(type);
+                contract.Converter = new RevisionDictionaryWriter();
+                return contract;
+            }
+        }
+
+        /// <summary>
+        /// 版本 DTO 的字典键为字符串或整数，整数先转成属性名再排序，例如 10 在 2 前。
+        /// </summary>
+        private sealed class RevisionDictionaryWriter : JsonConverter
+        {
+            /// <summary>
+            /// 仅用于非泛型字典接口可枚举的 DTO 字典。
+            /// </summary>
+            public override bool CanConvert(Type type) => typeof(System.Collections.IDictionary).IsAssignableFrom(type);
+
+            /// <summary>
+            /// 按序写出键值，不改变输入字典或嵌套对象。
+            /// </summary>
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+            {
+                var dictionary = (System.Collections.IDictionary)value;
+                var entries = new KeyValuePair<string, object>[dictionary.Count];
+                var index = 0;
+                foreach (System.Collections.DictionaryEntry entry in dictionary)
+                    entries[index++] = new KeyValuePair<string, object>(
+                        Convert.ToString(entry.Key, CultureInfo.InvariantCulture), entry.Value);
+                Array.Sort(entries, (left, right) => string.CompareOrdinal(left.Key, right.Key));
+                writer.WriteStartObject();
+                foreach (var entry in entries)
+                {
+                    writer.WritePropertyName(entry.Key);
+                    serializer.Serialize(writer, entry.Value);
+                }
+                writer.WriteEndObject();
+            }
+
+            /// <summary>
+            /// 版本写入器不参与反序列化。
+            /// </summary>
+            public override bool CanRead => false;
+
+            /// <summary>
+            /// 不支持使用版本写入器读取配置。
+            /// </summary>
+            public override object ReadJson(JsonReader reader, Type type, object existingValue, JsonSerializer serializer)
+                => throw new NotSupportedException();
+        }
 
         private void Publish(TriggerPlanRecordStore<Record> store, string revision)
         {
@@ -513,8 +591,25 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
 
         private static string HashRevision(JToken value)
         {
+            string canonical;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.revisionRender"))
+#endif
+                canonical = RenderCanonicalRevision(value);
+            return HashCanonicalRevision(canonical);
+        }
+
+        private static string HashCanonicalRevision(string canonical)
+        {
             using var hash = SHA256.Create();
-            var bytes = Encoding.UTF8.GetBytes(RenderCanonicalRevision(value));
+            byte[] bytes;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.revisionUtf8"))
+#endif
+                bytes = Encoding.UTF8.GetBytes(canonical);
+#if NET10_0_OR_GREATER
+            using var digestStage = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.revisionDigest");
+#endif
             return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", string.Empty);
         }
 
@@ -535,7 +630,12 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
                  * 规范化对象属性顺序消除属性排列造成的差异；数组保持输入顺序，
                  * 因为触发器记录与动作在数组中的顺序具有运行含义。
                  */
-                foreach (var property in obj.Properties().OrderBy(property => property.Name, StringComparer.Ordinal))
+                var properties = new JProperty[obj.Count];
+                var index = 0;
+                for (var child = obj.First; child != null; child = child.Next)
+                    properties[index++] = (JProperty)child;
+                Array.Sort(properties, ComparePropertyNames);
+                foreach (var property in properties)
                 {
                     writer.WritePropertyName(property.Name);
                     WriteCanonicalRevision(writer, property.Value);
@@ -546,7 +646,7 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
             else if (value is JArray array)
             {
                 writer.WriteStartArray();
-                foreach (var item in array)
+                for (var item = array.First; item != null; item = item.Next)
                     WriteCanonicalRevision(writer, item);
                 writer.WriteEndArray();
             }
@@ -555,6 +655,9 @@ namespace AbilityKit.Triggering.Runtime.Plan.Json
                 value.WriteTo(writer);
             }
         }
+
+        private static readonly Comparison<JProperty> ComparePropertyNames =
+            (left, right) => string.CompareOrdinal(left.Name, right.Name);
 
         private ITriggerCue CreateCue(TriggerCueDescriptor descriptor) => CueFactory.Create(in descriptor);
     }

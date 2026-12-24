@@ -2333,6 +2333,7 @@ public sealed class MobaGeneratorTests
         using System;
         namespace AbilityKit.Demo.Moba.Systems
         {
+            public enum MobaTriggerPublication { Unknown, TypedOnly, IncludesObject }
             [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = true)]
             public sealed class MobaTriggerEventAttribute : Attribute
             {
@@ -2342,18 +2343,21 @@ public sealed class MobaGeneratorTests
                 public Type GlobalPayloadType { get; set; }
                 public string[] KnownGlobalObjectEvents { get; set; }
                 public string BindingMember { get; set; }
+                public MobaTriggerPublication Publication { get; set; }
             }
             [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
             public sealed class MobaTriggerPrefixMemberAttribute : Attribute
             {
                 public MobaTriggerPrefixMemberAttribute(string eventName, string bindingMember) { }
                 public bool GlobalObjectChannel { get; set; }
+                public MobaTriggerPublication Publication { get; set; }
             }
             internal class MobaEventSubscriptionRegistry { }
             internal static partial class MobaGeneratedEventMappingManifest
             {
                 static partial void AddGenerated(MobaEventSubscriptionRegistry registry, ref int count);
                 static partial void CheckKnownPrefixEvent(string eventName, ref bool known);
+                static partial void ResolvePublication(string eventName, ref MobaTriggerPublication publication);
                 static partial void AddGlobalObjectEvents(System.Collections.Generic.Dictionary<string, Type> events, ref bool complete);
                 static void AddExact<T>(MobaEventSubscriptionRegistry registry, string key, ref int count) => count++;
                 static void AddPrefix<T>(MobaEventSubscriptionRegistry registry, string key, ref int count) => count++;
@@ -2573,6 +2577,81 @@ public sealed class MobaGeneratorTests
         Assert.Contains("MobaBoundTriggerEvent<string> @Before", result.GeneratedText, StringComparison.Ordinal);
         Assert.Equal(result.GeneratedText, Run(generator, entries, GeneratedBindingContracts, ManifestContracts).GeneratedText);
         CompileReference("GeneratedBindings", ManifestContracts + GeneratedBindingContracts + entries + result.GeneratedText);
+    }
+
+    [Fact]
+    public void EventMappingManifest_EmitsDeclaredPublicationCapabilities()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.typed", typeof(int), Publication = MobaTriggerPublication.TypedOnly)]
+                [MobaTriggerEvent("probe.object", typeof(string), Publication = MobaTriggerPublication.IncludesObject)]
+                public static class Producer { }
+            }
+            """;
+        var generator = new MobaEventMappingManifestGenerator();
+        var result = Run(generator, ManifestContracts, entries);
+
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("case \"probe.typed\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.TypedOnly", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("case \"probe.object\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Equal(result.GeneratedText, Run(generator, entries, ManifestContracts).GeneratedText);
+        CompileReference("PublicationCapabilities", ManifestContracts + entries + result.GeneratedText);
+    }
+
+    [Fact]
+    public void EventMappingManifest_EmitsPublicationForFixedPrefixMember()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.", typeof(int), true)]
+                [MobaTriggerPrefixMember("probe.start", nameof(Producer.Events.Start),
+                    Publication = MobaTriggerPublication.IncludesObject)]
+                public static partial class Producer
+                {
+                    public static class Events
+                    {
+                        public const string Start = "probe.start";
+                    }
+                }
+            }
+            """;
+        var generator = new MobaEventMappingManifestGenerator();
+        var result = Run(generator, ManifestContracts, GeneratedBindingContracts, entries);
+
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains("case \"probe.start\":", result.GeneratedText, StringComparison.Ordinal);
+        Assert.Contains("publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject", result.GeneratedText, StringComparison.Ordinal);
+        CompileReference("PrefixPublication", ManifestContracts + GeneratedBindingContracts + entries + result.GeneratedText);
+    }
+
+    [Fact]
+    public async Task EventMappingManifest_ReportsConflictingPublicationCapabilities()
+    {
+        const string entries = """
+            namespace Domain
+            {
+                using AbilityKit.Demo.Moba.Systems;
+                [MobaTriggerEvent("probe.start", typeof(int), Publication = MobaTriggerPublication.TypedOnly)]
+                public static class First { }
+                [MobaTriggerEvent("probe.start", typeof(int), Publication = MobaTriggerPublication.IncludesObject)]
+                public static class Second { }
+            }
+            """;
+        var result = Run(new MobaEventMappingManifestGenerator(), ManifestContracts, entries);
+
+        Assert.Contains("Incomplete MOBA EventMapping manifest", result.GeneratedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("case \"probe.start\":", result.GeneratedText, StringComparison.Ordinal);
+        var diagnostics = await AnalyzeManifestSource(new MobaEventMappingAnalyzer(), ManifestContracts + entries);
+        Assert.Contains(diagnostics, diagnostic =>
+            diagnostic.Id == MobaDiagnosticIds.InvalidEventMappingRuleId &&
+            diagnostic.GetMessage().Contains("publication capability for 'probe.start'", StringComparison.Ordinal));
     }
 
     [Theory]

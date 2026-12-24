@@ -40,6 +40,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             internal readonly HashSet<MobaSummonRequestKey> RequestKeys = new HashSet<MobaSummonRequestKey>();
             internal readonly Dictionary<MobaSummonInputIdentity, int> Ordinals = new Dictionary<MobaSummonInputIdentity, int>();
             internal readonly MobaEntitasEntityRollbackProvider.RosterReader Roster = new MobaEntitasEntityRollbackProvider.RosterReader();
+            internal MobaEntitasComponentRollbackProvider.ActorSummaryReader Components;
         }
 
         private Scratch Rent() => Interlocked.Exchange(ref _available, null) ?? new Scratch();
@@ -168,11 +169,11 @@ namespace AbilityKit.Demo.Moba.Rollback
         {
             Read(context.RequirePayload(DefaultKey).Span, payload);
             var actorIds = payload.Roster.ReadIds(context.RequirePayload(MobaEntitasEntityRollbackProvider.DefaultKey).Span);
-            var components = MobaEntitasComponentRollbackProvider.IndexActorSummaries(
-                MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
-                    context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value));
+            payload.Components ??= new MobaEntitasComponentRollbackProvider.ActorSummaryReader();
+            var components = payload.Components.ReadActors(
+                context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).Span, context.Frame.Value);
             var lifecycle = MobaSkillLifecycleSnapshotIndex.Read(context.Frame,
-                context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).ToArray());
+                context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).Span);
 
             foreach (var entry in payload.Entries)
             {

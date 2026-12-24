@@ -241,11 +241,7 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
             else
             {
                 if (Services.TryResolve<MobaLocomotionRuntimeService>(out var locomotion)) locomotion.Remove(actorId);
-                if (entity.hasCollisionId && Services.TryResolve<ICollisionService>(out var collisions))
-                {
-                    collisions.World.Remove(entity.collisionId.Value);
-                    entity.RemoveCollisionId();
-                }
+                ReleaseCollision(entity);
             }
             ReclaimActorState(actorId, ToExecutionEndReason(request.Reason));
 
@@ -271,7 +267,11 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
                 actorId,
                 out _,
                 publishDespawn: true);
+            var replaced = request.Reason == ActorDespawnReason.HeroReplaced && request.SourceActorId != actorId &&
+                _registry != null && _registry.TryGet(request.SourceActorId, out var successor) && successor.hasSkillLoadout &&
+                entity.hasSkillLoadout && _time != null;
             TryDestroy(entity, actorId, request.Reason);
+            if (replaced) _registry.RecordReplacedActor(actorId, entity, _time.Frame.Value, _executionContexts);
             ReleaseActorBlackboard(actorId);
         }
 
@@ -381,10 +381,18 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
             }
         }
 
+        private void ReleaseCollision(global::ActorEntity entity)
+        {
+            if (!entity.hasCollisionId || !Services.TryResolve<ICollisionService>(out var collisions)) return;
+            collisions.World.Remove(entity.collisionId.Value);
+            entity.RemoveCollisionId();
+        }
+
         private void TryDestroy(global::ActorEntity entity, int actorId, ActorDespawnReason reason)
         {
             try
             {
+                ReleaseCollision(entity);
                 if (entity.hasActorStateMachine)
                 {
                     entity.RemoveActorStateMachine();

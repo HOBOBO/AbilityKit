@@ -378,11 +378,7 @@ namespace AbilityKit.Demo.Moba.Services
                         var boundStages = new (IMobaDamagePipelineStage, MobaBoundTriggerEvent<AttackCalcInfo>)[stages.Count];
                         for (var index = 0; index < stages.Count; index++)
                         {
-                            var stage = stages[index].Stage;
-                            var eventName = stage?.EventId;
-                            boundStages[index] = (stage, string.IsNullOrEmpty(eventName)
-                                ? default
-                                : new MobaBoundTriggerEvent<AttackCalcInfo>(eventName));
+                            boundStages[index] = (stages[index].Stage, stages[index].EventBinding);
                         }
                         _validatedStages = boundStages;
                     }

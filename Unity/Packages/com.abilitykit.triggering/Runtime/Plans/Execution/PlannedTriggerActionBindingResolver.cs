@@ -11,11 +11,13 @@ namespace AbilityKit.Triggering.Runtime.Plan
     {
         internal readonly Delegate Callback;
         internal readonly bool UseNamedArgs;
+        internal readonly bool BorrowNamedArgs;
 
-        internal TriggerPlanActionBinding(Delegate callback, bool useNamedArgs)
+        internal TriggerPlanActionBinding(Delegate callback, bool useNamedArgs, bool borrowNamedArgs)
         {
             Callback = callback;
             UseNamedArgs = useNamedArgs;
+            BorrowNamedArgs = useNamedArgs && borrowNamedArgs;
         }
     }
 
@@ -29,6 +31,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
         /// </summary>
         internal static TriggerPlanActionBinding Resolve(in ActionCallPlan call, in ExecCtx<TCtx> ctx)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.action.bind");
+#endif
             var arguments = call.Arguments;
             if (arguments.Arity > 2)
             {
@@ -36,46 +41,47 @@ namespace AbilityKit.Triggering.Runtime.Plan
             }
 
             var useNamedArgs = arguments.HasNamedArgs;
-            var callback = FindAction(call.Id, arguments.Arity, in ctx, out var isDeterministic);
+            var callback = FindAction(call.Id, arguments.Arity, in ctx, out var isDeterministic, out var borrowNamedArgs);
             if (callback == null)
             {
                 throw new InvalidOperationException($"Action not found or signature mismatch. id={FormatActionId(in ctx, call.Id)} arity={arguments.Arity}");
             }
 
             EnsureDeterministic(in ctx, call.Id, isDeterministic, useNamedArgs ? "named action" : "positional action");
-            return new TriggerPlanActionBinding(callback, useNamedArgs);
+            return new TriggerPlanActionBinding(callback, useNamedArgs, borrowNamedArgs);
         }
 
-        private static Delegate? FindAction(ActionId id, byte arity, in ExecCtx<TCtx> ctx, out bool isDeterministic)
+        private static Delegate? FindAction(ActionId id, byte arity, in ExecCtx<TCtx> ctx, out bool isDeterministic, out bool borrowNamedArgs)
         {
             switch (arity)
             {
                 case 0:
-                    if (ctx.Actions.TryGet<NamedAction0<TArgs, object, TCtx>>(id, out var typed0, out isDeterministic)) return typed0;
-                    if (ctx.Actions.TryGet<NamedAction0<object, object, TCtx>>(id, out var fallback0, out isDeterministic))
-                    {
-                        return new NamedAction0<TArgs, object, TCtx>((args, actionArgs, execCtx) => fallback0(args!, actionArgs, execCtx));
-                    }
+                    if (ctx.Actions.TryGet<NamedAction0<TArgs, object, TCtx>>(id, out var typed0, out isDeterministic, out borrowNamedArgs)) return typed0;
+                    if (ctx.Actions.TryGet<NamedAction0<object, object, TCtx>>(id, out var fallback0, out isDeterministic, out borrowNamedArgs)) return Adapt(fallback0);
                     break;
                 case 1:
-                    if (ctx.Actions.TryGet<NamedAction1<TArgs, object, TCtx>>(id, out var typed1, out isDeterministic)) return typed1;
-                    if (ctx.Actions.TryGet<NamedAction1<object, object, TCtx>>(id, out var fallback1, out isDeterministic))
-                    {
-                        return new NamedAction1<TArgs, object, TCtx>((args, actionArgs, execCtx) => fallback1(args!, actionArgs, execCtx));
-                    }
+                    if (ctx.Actions.TryGet<NamedAction1<TArgs, object, TCtx>>(id, out var typed1, out isDeterministic, out borrowNamedArgs)) return typed1;
+                    if (ctx.Actions.TryGet<NamedAction1<object, object, TCtx>>(id, out var fallback1, out isDeterministic, out borrowNamedArgs)) return Adapt(fallback1);
                     break;
                 case 2:
-                    if (ctx.Actions.TryGet<NamedAction2<TArgs, object, TCtx>>(id, out var typed2, out isDeterministic)) return typed2;
-                    if (ctx.Actions.TryGet<NamedAction2<object, object, TCtx>>(id, out var fallback2, out isDeterministic))
-                    {
-                        return new NamedAction2<TArgs, object, TCtx>((args, actionArgs, execCtx) => fallback2(args!, actionArgs, execCtx));
-                    }
+                    if (ctx.Actions.TryGet<NamedAction2<TArgs, object, TCtx>>(id, out var typed2, out isDeterministic, out borrowNamedArgs)) return typed2;
+                    if (ctx.Actions.TryGet<NamedAction2<object, object, TCtx>>(id, out var fallback2, out isDeterministic, out borrowNamedArgs)) return Adapt(fallback2);
                     break;
             }
 
             isDeterministic = false;
+            borrowNamedArgs = false;
             return null;
         }
+
+        private static NamedAction0<TArgs, object, TCtx> Adapt(NamedAction0<object, object, TCtx> callback) =>
+            (args, actionArgs, ctx) => callback(args!, actionArgs, ctx);
+
+        private static NamedAction1<TArgs, object, TCtx> Adapt(NamedAction1<object, object, TCtx> callback) =>
+            (args, actionArgs, ctx) => callback(args!, actionArgs, ctx);
+
+        private static NamedAction2<TArgs, object, TCtx> Adapt(NamedAction2<object, object, TCtx> callback) =>
+            (args, actionArgs, ctx) => callback(args!, actionArgs, ctx);
 
         private static void EnsureDeterministic(in ExecCtx<TCtx> ctx, ActionId id, bool isDeterministic, string bindingKind)
         {

@@ -45,7 +45,7 @@
             "Type": 16,
             "PhaseId": "charge.interrupt_event",
             "AwaitEvent": {
-              "EventId": "skill.charge.interrupted",
+              "EventId": "skill.cast.interrupt",
               "TimeoutMs": 1500,
               "CompleteOnTimeout": true,
               "Filters": [

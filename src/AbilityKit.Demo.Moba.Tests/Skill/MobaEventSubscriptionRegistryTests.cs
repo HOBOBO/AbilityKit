@@ -1,3 +1,4 @@
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Config.BattleDemo.MO;
@@ -148,7 +149,7 @@ public sealed class MobaEventSubscriptionRegistryTests
             Assert.True(MobaGeneratedEventMappingManifest.IsKnownPrefixEvent(eventName), eventName));
         Assert.All(mappings.Where(mapping => !mapping.IsPrefix), mapping =>
             Assert.False(MobaGeneratedEventMappingManifest.IsKnownPrefixEvent(mapping.EventIdOrPrefix), mapping.EventIdOrPrefix));
-        Assert.False(MobaGeneratedEventMappingManifest.IsKnownPrefixEvent(MobaAreaTriggering.Stay));
+        Assert.False(MobaGeneratedEventMappingManifest.IsKnownPrefixEvent(AreaTriggering.Events.Stay));
         Assert.False(MobaGeneratedEventMappingManifest.IsKnownPrefixEvent("skill.generated_manifest_probe"));
 
         var registry = new MobaEventSubscriptionRegistry();
@@ -190,6 +191,23 @@ public sealed class MobaEventSubscriptionRegistryTests
         Assert.Null(MobaTriggerEventCatalog.ResolveConfirmedEventType("test.external.prefix.start"));
         Assert.Null(MobaTriggerEventCatalog.ResolveConfirmedEventType(null));
         Assert.Null(MobaTriggerEventCatalog.ResolveConfirmedEventType(string.Empty));
+    }
+
+    [Theory]
+    [InlineData(ProjectileTriggering.Events.Hit, MobaTriggerPublication.TypedOnly)]
+    [InlineData(MobaSkillTriggering.Events.CastStart, MobaTriggerPublication.IncludesObject)]
+    [InlineData(DamagePipelineEvents.AfterApply, MobaTriggerPublication.IncludesObject)]
+    public void ProjectCatalog_Exposes_generated_publication_capabilities(string eventName, MobaTriggerPublication expected)
+    {
+        Assert.True(MobaTriggerEventCatalog.TryGetPublication(eventName, out var publication));
+        Assert.Equal(expected, publication);
+    }
+
+    [Fact]
+    public void ProjectCatalog_Does_not_infer_publication_for_unlisted_prefix_instances()
+    {
+        Assert.False(MobaTriggerEventCatalog.TryGetPublication(
+            MobaSkillTriggering.Events.CastStart + ".unlisted", out _));
     }
 
     [Fact]

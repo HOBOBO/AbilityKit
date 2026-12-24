@@ -61,11 +61,18 @@ namespace AbilityKit.Demo.Moba.Services
 
     public readonly struct MobaDamageStageDescriptor
     {
-        internal MobaDamageStageDescriptor(string id, int order, IMobaDamagePipelineStage stage, bool isCore, long sequence)
+        internal MobaDamageStageDescriptor(
+            string id,
+            int order,
+            IMobaDamagePipelineStage stage,
+            MobaBoundTriggerEvent<AttackCalcInfo> eventBinding,
+            bool isCore,
+            long sequence)
         {
             Id = id;
             Order = order;
             Stage = stage;
+            EventBinding = eventBinding;
             IsCore = isCore;
             Sequence = sequence;
         }
@@ -73,6 +80,7 @@ namespace AbilityKit.Demo.Moba.Services
         public string Id { get; }
         public int Order { get; }
         public IMobaDamagePipelineStage Stage { get; }
+        internal MobaBoundTriggerEvent<AttackCalcInfo> EventBinding { get; }
         public bool IsCore { get; }
         internal long Sequence { get; }
     }
@@ -114,10 +122,10 @@ namespace AbilityKit.Demo.Moba.Services
             MobaDamageMitigationService mitigation = null,
             MobaShieldService shields = null)
         {
-            AddCore(BaseStageId, MobaDamageStageOrders.Base, new MobaBaseDamagePipelineStage());
-            AddCore(MitigationStageId, MobaDamageStageOrders.Mitigation, new MobaDamageMitigationPipelineStage(mitigation));
-            AddCore(ShieldStageId, MobaDamageStageOrders.Shield, new MobaShieldAbsorbPipelineStage(shields));
-            AddCore(FinalStageId, MobaDamageStageOrders.Final, new MobaFinalDamagePipelineStage());
+            AddCore(BaseStageId, MobaDamageStageOrders.Base, new MobaBaseDamagePipelineStage(), DamagePipelineEvents.Bound.AfterBase);
+            AddCore(MitigationStageId, MobaDamageStageOrders.Mitigation, new MobaDamageMitigationPipelineStage(mitigation), DamagePipelineEvents.Bound.AfterMitigate);
+            AddCore(ShieldStageId, MobaDamageStageOrders.Shield, new MobaShieldAbsorbPipelineStage(shields), DamagePipelineEvents.Bound.AfterShield);
+            AddCore(FinalStageId, MobaDamageStageOrders.Final, new MobaFinalDamagePipelineStage(), DamagePipelineEvents.Bound.CalcFinal);
         }
 
         public void RegisterExtension(string id, int order, IMobaDamagePipelineStage stage)
@@ -132,7 +140,13 @@ namespace AbilityKit.Demo.Moba.Services
             }
 
             EnsureUnique(id, stage.EventId);
-            _registrations.Add(new MobaDamageStageDescriptor(id, order, stage, isCore: false, _nextSequence++));
+            _registrations.Add(new MobaDamageStageDescriptor(
+                id,
+                order,
+                stage,
+                new MobaBoundTriggerEvent<AttackCalcInfo>(stage.EventId),
+                isCore: false,
+                _nextSequence++));
         }
 
         public IReadOnlyList<MobaDamageStageDescriptor> GetStages()
@@ -175,6 +189,10 @@ namespace AbilityKit.Demo.Moba.Services
                 if (descriptor.Stage == null) result.AddError("Damage stage '" + descriptor.Id + "' has no implementation.");
                 else if (string.IsNullOrWhiteSpace(eventId)) result.AddError("Damage stage '" + descriptor.Id + "' has an empty event id.");
                 else if (!events.Add(eventId)) result.AddError("Duplicate damage stage event id: " + eventId + ".");
+                else if (!string.Equals(descriptor.EventBinding.Name, eventId, StringComparison.Ordinal))
+                {
+                    result.AddError("Damage stage '" + descriptor.Id + "' has an event binding that does not match its event id.");
+                }
 
                 if (descriptor.IsCore)
                 {
@@ -197,9 +215,19 @@ namespace AbilityKit.Demo.Moba.Services
             return result;
         }
 
-        private void AddCore(string id, int order, IMobaDamagePipelineStage stage)
+        private void AddCore(
+            string id,
+            int order,
+            IMobaDamagePipelineStage stage,
+            MobaBoundTriggerEvent<AttackCalcInfo> eventBinding)
         {
-            _registrations.Add(new MobaDamageStageDescriptor(id, order, stage, isCore: true, _nextSequence++));
+            _registrations.Add(new MobaDamageStageDescriptor(
+                id,
+                order,
+                stage,
+                eventBinding,
+                isCore: true,
+                _nextSequence++));
         }
 
         private void EnsureUnique(string id, string eventId)

@@ -26,8 +26,8 @@ namespace AbilityKit.Demo.Moba.Gameplay
     {
         private const long MeleeAttackCooldownMs = 1200;
         private const long RangedAttackCooldownMs = 1500;
-        private static readonly MobaBoundTriggerEvent<MobaMinionAttackEvent> AttackEvent = new(MobaMinionEvents.Attack);
-        private static readonly MobaBoundTriggerEvent<MobaMinionKilledEvent> KilledEvent = new(MobaMinionEvents.Killed);
+        private static readonly MobaBoundTriggerEvent<MobaMinionAttackEvent> AttackEvent = MobaMinionEvents.Bound.Attack;
+        private static readonly MobaBoundTriggerEvent<MobaMinionKilledEvent> KilledEvent = MobaMinionEvents.Bound.Killed;
         private const int RangedBasicAttackLauncherId = 31020001;
         private const int RangedBasicAttackProjectileId = 30020001;
 

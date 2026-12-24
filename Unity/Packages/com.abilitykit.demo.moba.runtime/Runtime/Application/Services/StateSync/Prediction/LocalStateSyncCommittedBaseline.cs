@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Ability.Host;
+using AbilityKit.Protocol.Moba;
 using AbilityKit.Game.Battle.Agent;
 using AbilityKit.Protocol.Moba.StateSync;
 
@@ -61,6 +63,19 @@ namespace AbilityKit.Game.Flow
             if (_bindings.Count != count || !_bindings.TryGetValue(scope.ActorId, out var owner) ||
                 owner.PlayerId != scope.PlayerId.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 throw new InvalidOperationException("技能恢复角色覆盖或主控绑定与当前会话不匹配。");
+        }
+
+        internal MobaPlayerLoadout CreateMovementLoadout(int actorId)
+        {
+            var binding = _bindings[actorId];
+            if (binding.EntityVersion != 1 || binding.BasicAttackSlot <= 0)
+                throw new InvalidOperationException("移动候选需要首次生命周期和完整的英雄技能装载。");
+            var skills = new int[binding.BasicAttackSlot - 1];
+            for (var index = 0; index < binding.Slots.Length; index++)
+                if (binding.Slots[index] < binding.BasicAttackSlot)
+                    skills[binding.Slots[index] - 1] = binding.SkillIds[index];
+            return new MobaPlayerLoadout(new PlayerId(binding.PlayerId), binding.TeamId, binding.HeroId,
+                binding.AttributeTemplateId, binding.Level, binding.BasicAttackSkillId, skills, 0, enableBrainOnSpawn: false);
         }
 
         internal void ValidateRole(int actorId, int version, LocalStateSyncCastSlot[] slots)

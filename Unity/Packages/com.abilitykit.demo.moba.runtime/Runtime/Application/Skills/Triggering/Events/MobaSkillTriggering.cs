@@ -4,15 +4,15 @@ using AbilityKit.Demo.Moba.Diagnostics;
 namespace AbilityKit.Demo.Moba.Services
 {
     [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent("skill.", typeof(SkillCastContext), isPrefix: true)]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastStart, nameof(MobaSkillTriggering.Events.PreCastStart))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastComplete, nameof(MobaSkillTriggering.Events.PreCastComplete))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastFail, nameof(MobaSkillTriggering.Events.PreCastFail))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastInterrupt, nameof(MobaSkillTriggering.Events.PreCastInterrupt))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastStart, nameof(MobaSkillTriggering.Events.CastStart))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastComplete, nameof(MobaSkillTriggering.Events.CastComplete))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastFail, nameof(MobaSkillTriggering.Events.CastFail))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastInterrupt, nameof(MobaSkillTriggering.Events.CastInterrupt))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.BasicAttackLaunched, nameof(MobaSkillTriggering.Events.BasicAttackLaunched))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastStart, nameof(MobaSkillTriggering.Events.PreCastStart), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastComplete, nameof(MobaSkillTriggering.Events.PreCastComplete), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastFail, nameof(MobaSkillTriggering.Events.PreCastFail), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.PreCastInterrupt, nameof(MobaSkillTriggering.Events.PreCastInterrupt), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastStart, nameof(MobaSkillTriggering.Events.CastStart), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastComplete, nameof(MobaSkillTriggering.Events.CastComplete), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastFail, nameof(MobaSkillTriggering.Events.CastFail), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.CastInterrupt, nameof(MobaSkillTriggering.Events.CastInterrupt), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaSkillTriggering.Events.BasicAttackLaunched, nameof(MobaSkillTriggering.Events.BasicAttackLaunched), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject)]
     public static partial class MobaSkillTriggering
     {
         public static class Events
@@ -51,7 +51,12 @@ namespace AbilityKit.Demo.Moba.Services
             if (ctx == null) return;
 
             var eventId = triggerEvent.Name;
-            ResolveLogger(ctx).LogTriggerEvent(ctx.CasterActorId, ctx.SkillId, ctx.SourceContextId, eventId);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.eventLog"))
+#endif
+            {
+                ResolveLogger(ctx).LogTriggerEvent(ctx.CasterActorId, ctx.SkillId, ctx.SourceContextId, eventId);
+            }
 
             var oldFailReason = ctx.FailReason;
             try
@@ -61,7 +66,12 @@ namespace AbilityKit.Demo.Moba.Services
                     ctx.FailReason = failReason;
                 }
 
-                TryCollect(eventId, ctx);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.eventDiagnostics"))
+#endif
+                {
+                    TryCollect(eventId, ctx);
+                }
 
                 var services = ctx.WorldServices;
                 if (services == null)
@@ -76,7 +86,12 @@ namespace AbilityKit.Demo.Moba.Services
                     return;
                 }
 
-                triggerEvent.PublishTypedThenObjectIfSubscribed(planBus, in ctx);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.eventDispatch"))
+#endif
+                {
+                    triggerEvent.PublishTypedThenObjectIfSubscribed(planBus, in ctx);
+                }
             }
             catch (System.Exception ex)
             {

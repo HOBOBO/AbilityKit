@@ -27,7 +27,7 @@ MonoBehaviour:
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12
-      Data: 65
+      Data: 64
     - Name: 
       Entry: 7
       Data: 1|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
@@ -1882,16 +1882,16 @@ MonoBehaviour:
       Data: 87|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: on_buff_added
+      Data: projectile.spawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: on_buff_added
+      Data: projectile.spawn
     - Name: Category
       Entry: 1
-      Data: "\u589E\u76CA\u6548\u679C"
+      Data: "\u6295\u5C04\u7269"
     - Name: PayloadType
       Entry: 1
       Data: 
@@ -1925,13 +1925,13 @@ MonoBehaviour:
       Data: 89|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: projectile.spawn
+      Data: projectile.tick
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: projectile.spawn
+      Data: projectile.tick
     - Name: Category
       Entry: 1
       Data: "\u6295\u5C04\u7269"
@@ -1968,13 +1968,13 @@ MonoBehaviour:
       Data: 91|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: projectile.tick
+      Data: projectile.exit
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: projectile.tick
+      Data: projectile.exit
     - Name: Category
       Entry: 1
       Data: "\u6295\u5C04\u7269"
@@ -2011,13 +2011,13 @@ MonoBehaviour:
       Data: 93|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: projectile.exit
+      Data: projectile.hit
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: projectile.exit
+      Data: "\u6295\u5C04\u7269\u547D\u4E2D"
     - Name: Category
       Entry: 1
       Data: "\u6295\u5C04\u7269"
@@ -2054,16 +2054,16 @@ MonoBehaviour:
       Data: 95|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: projectile.hit
+      Data: area.spawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: "\u6295\u5C04\u7269\u547D\u4E2D"
+      Data: area.spawn
     - Name: Category
       Entry: 1
-      Data: "\u6295\u5C04\u7269"
+      Data: "\u533A\u57DF"
     - Name: PayloadType
       Entry: 1
       Data: 
@@ -2097,13 +2097,13 @@ MonoBehaviour:
       Data: 97|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: area.spawn
+      Data: area.tick
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: area.spawn
+      Data: area.tick
     - Name: Category
       Entry: 1
       Data: "\u533A\u57DF"
@@ -2140,13 +2140,13 @@ MonoBehaviour:
       Data: 99|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: area.tick
+      Data: area.enter
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: area.tick
+      Data: area.enter
     - Name: Category
       Entry: 1
       Data: "\u533A\u57DF"
@@ -2183,13 +2183,13 @@ MonoBehaviour:
       Data: 101|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: area.enter
+      Data: area.cross
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: area.enter
+      Data: area.cross
     - Name: Category
       Entry: 1
       Data: "\u533A\u57DF"
@@ -2226,13 +2226,13 @@ MonoBehaviour:
       Data: 103|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: area.cross
+      Data: area.exit
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: area.cross
+      Data: area.exit
     - Name: Category
       Entry: 1
       Data: "\u533A\u57DF"
@@ -2269,13 +2269,13 @@ MonoBehaviour:
       Data: 105|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: area.exit
+      Data: area.end
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: area.exit
+      Data: area.end
     - Name: Category
       Entry: 1
       Data: "\u533A\u57DF"
@@ -2312,16 +2312,16 @@ MonoBehaviour:
       Data: 107|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: area.end
+      Data: summon.spawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: area.end
+      Data: summon.spawn
     - Name: Category
       Entry: 1
-      Data: "\u533A\u57DF"
+      Data: "\u53EC\u5524\u7269"
     - Name: PayloadType
       Entry: 1
       Data: 
@@ -2355,13 +2355,13 @@ MonoBehaviour:
       Data: 109|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: summon.spawn
+      Data: summon.despawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: summon.spawn
+      Data: summon.despawn
     - Name: Category
       Entry: 1
       Data: "\u53EC\u5524\u7269"
@@ -2398,13 +2398,13 @@ MonoBehaviour:
       Data: 111|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: summon.despawn
+      Data: summon.die
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: summon.despawn
+      Data: summon.die
     - Name: Category
       Entry: 1
       Data: "\u53EC\u5524\u7269"
@@ -2441,16 +2441,16 @@ MonoBehaviour:
       Data: 113|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: summon.die
+      Data: unit.spawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: summon.die
+      Data: unit.spawn
     - Name: Category
       Entry: 1
-      Data: "\u53EC\u5524\u7269"
+      Data: "\u5355\u4F4D"
     - Name: PayloadType
       Entry: 1
       Data: 
@@ -2484,13 +2484,13 @@ MonoBehaviour:
       Data: 115|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: unit.spawn
+      Data: unit.despawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: unit.spawn
+      Data: unit.despawn
     - Name: Category
       Entry: 1
       Data: "\u5355\u4F4D"
@@ -2527,13 +2527,13 @@ MonoBehaviour:
       Data: 117|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: unit.despawn
+      Data: unit.respawn
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: unit.despawn
+      Data: unit.respawn
     - Name: Category
       Entry: 1
       Data: "\u5355\u4F4D"
@@ -2570,16 +2570,16 @@ MonoBehaviour:
       Data: 119|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: unit.respawn
+      Data: gameplay.started
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: unit.respawn
+      Data: gameplay.started
     - Name: Category
       Entry: 1
-      Data: "\u5355\u4F4D"
+      Data: "\u73A9\u6CD5"
     - Name: PayloadType
       Entry: 1
       Data: 
@@ -2598,7 +2598,7 @@ MonoBehaviour:
       Data: 
     - Name: AllowExternal
       Entry: 5
-      Data: false
+      Data: true
     - Name: Deterministic
       Entry: 5
       Data: true
@@ -2613,13 +2613,13 @@ MonoBehaviour:
       Data: 121|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: gameplay.started
+      Data: gameplay.tick
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: gameplay.started
+      Data: gameplay.tick
     - Name: Category
       Entry: 1
       Data: "\u73A9\u6CD5"
@@ -2656,13 +2656,13 @@ MonoBehaviour:
       Data: 123|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: gameplay.tick
+      Data: gameplay.time_expired
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: gameplay.tick
+      Data: gameplay.time_expired
     - Name: Category
       Entry: 1
       Data: "\u73A9\u6CD5"
@@ -2699,13 +2699,13 @@ MonoBehaviour:
       Data: 125|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: gameplay.time_expired
+      Data: gameplay.score_changed
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: gameplay.time_expired
+      Data: gameplay.score_changed
     - Name: Category
       Entry: 1
       Data: "\u73A9\u6CD5"
@@ -2742,13 +2742,13 @@ MonoBehaviour:
       Data: 127|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
     - Name: Id
       Entry: 1
-      Data: gameplay.score_changed
+      Data: gameplay.ended
     - Name: MatchMode
       Entry: 3
       Data: 0
     - Name: DisplayName
       Entry: 1
-      Data: gameplay.score_changed
+      Data: gameplay.ended
     - Name: Category
       Entry: 1
       Data: "\u73A9\u6CD5"
@@ -2758,49 +2758,6 @@ MonoBehaviour:
     - Name: PayloadFields
       Entry: 7
       Data: 128|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerPayloadFieldData,
-        AbilityKit.Ability]], mscorlib
-    - Name: 
-      Entry: 12
-      Data: 0
-    - Name: 
-      Entry: 13
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: AllowExternal
-      Entry: 5
-      Data: true
-    - Name: Deterministic
-      Entry: 5
-      Data: true
-    - Name: Description
-      Entry: 6
-      Data: 
-    - Name: 
-      Entry: 8
-      Data: 
-    - Name: 
-      Entry: 7
-      Data: 129|AbilityKit.Ability.Config.Authoring.TriggerEventDefinitionData, AbilityKit.Ability
-    - Name: Id
-      Entry: 1
-      Data: gameplay.ended
-    - Name: MatchMode
-      Entry: 3
-      Data: 0
-    - Name: DisplayName
-      Entry: 1
-      Data: gameplay.ended
-    - Name: Category
-      Entry: 1
-      Data: "\u73A9\u6CD5"
-    - Name: PayloadType
-      Entry: 1
-      Data: 
-    - Name: PayloadFields
-      Entry: 7
-      Data: 130|System.Collections.Generic.List`1[[AbilityKit.Ability.Config.Authoring.TriggerPayloadFieldData,
         AbilityKit.Ability]], mscorlib
     - Name: 
       Entry: 12

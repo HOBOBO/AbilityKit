@@ -196,37 +196,39 @@ public sealed class MobaTriggerEventUsageAnalyzerTests
     [Theory]
     [InlineData("AbilityKit.Demo.Moba.Runtime")]
     [InlineData("AbilityKit.Demo.Moba.Core")]
-    public async Task Fixed_bindings_require_static_readonly_declaration_and_fixed_publishing_reuses_it(string assembly)
+    public async Task Fixed_bindings_require_generation_and_callsites_cannot_bypass_them(string assembly)
     {
         var diagnostics = (await AnalyzeAsync(assembly, "Consumer.cs", BindingConsumer))
             .OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start).ToArray();
-        Assert.All(diagnostics, diagnostic =>
-        {
-            Assert.Equal("AKSG3004", diagnostic.Id);
-            Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
-        });
-        Assert.Equal(new[] { "Health", @"""presentation.play""", "Health", @"""presentation."" + ""play""", @"""gameplay.tick""" },
+        Assert.Equal(new[] { "AKSG3008", "AKSG3008", "AKSG3004", "AKSG3004", "AKSG3004", "AKSG3004", "AKSG3004" },
+            diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
+        Assert.Equal(new[] { "Health", @"""presentation.play""", "Health", @"""presentation.play""", "Health", @"""presentation."" + ""play""", @"""gameplay.tick""" },
             diagnostics.Select(diagnostic => BindingConsumer.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)));
+        Assert.Contains("BindingMember", diagnostics[0].GetMessage());
+        Assert.Contains("MobaTriggerPrefixMember", diagnostics[1].GetMessage());
     }
 
     [Theory]
     [InlineData("AbilityKit.Demo.Moba.Runtime")]
     [InlineData("AbilityKit.Demo.Moba.Core")]
-    public async Task Fixed_declarations_match_effective_catalog_payload_and_have_one_binding(string assembly)
+    public async Task Fixed_declarations_match_effective_catalog_payload_and_cannot_be_handwritten(string assembly)
     {
         var diagnostics = (await AnalyzeAsync(assembly, "Consumer.cs", DeclarationConsumer))
             .OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start).ToArray();
-        Assert.Equal(new[] { "AKSG3005", "AKSG3005", "AKSG3005", "AKSG3006", "AKSG3006" },
+        Assert.Equal(new[] { "AKSG3008", "AKSG3008", "AKSG3008", "AKSG3005", "AKSG3005", "AKSG3005", "AKSG3008", "AKSG3008" },
             diagnostics.Select(diagnostic => diagnostic.Id));
         Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
-        Assert.Equal(new[] { @"""unit.die""", @"""unit.special.enter""", @"""health.change.committed""", "SpawnName", @"""unit.spawn""" },
+        Assert.Equal(new[] { @"""unit.spawn""", @"""unit.die""", @"""unit.special.enter""", @"""unit.die""", @"""unit.special.enter""", @"""health.change.committed""", "SpawnName", @"""unit.spawn""" },
             diagnostics.Select(diagnostic => DeclarationConsumer.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)));
-        Assert.Contains("string", diagnostics[0].GetMessage());
-        Assert.Contains("long", diagnostics[1].GetMessage());
-        foreach (var diagnostic in diagnostics.Skip(3))
+        Assert.Contains("string", diagnostics[3].GetMessage());
+        Assert.Contains("long", diagnostics[4].GetMessage());
+        Assert.Contains(@"MobaTriggerEvent(""unit.special.""", Assert.Single(diagnostics[2].AdditionalLocations).SourceTree!
+            .GetText().ToString(diagnostics[2].AdditionalLocations[0].SourceSpan));
+        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Id == "AKSG3008"))
         {
-            var first = Assert.Single(diagnostic.AdditionalLocations);
-            Assert.Equal(DeclarationConsumer.IndexOf(@"""unit.spawn""", System.StringComparison.Ordinal), first.SourceSpan.Start);
+            var declaration = Assert.Single(diagnostic.AdditionalLocations);
+            Assert.Contains("MobaTriggerEvent", declaration.SourceTree!.GetText().ToString(declaration.SourceSpan));
         }
     }
 
@@ -236,7 +238,7 @@ public sealed class MobaTriggerEventUsageAnalyzerTests
         using AbilityKit.Triggering.Eventing;
         internal class Consumer
         {
-            private static readonly MobaBoundTriggerEvent<int> Bound = new("health.change.committed");
+            private static readonly MobaBoundTriggerEvent<int> Bound = new("internal.event");
             void Publish(IEventBus bus, EventBus concrete, string dynamicName, EventKey<int> unrelated)
             {
                 bus.Publish(Bound.Key, 42);

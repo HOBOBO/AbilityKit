@@ -66,9 +66,11 @@ namespace AbilityKit.Demo.Moba.Console.Bootstrap
 
                 try
                 {
+                    var payload = WireCustomBinary.Serialize(in request);
+                    using var send = AbilityKit.Diagnostics.ThreadStage.Begin("moba.input.send");
                     _connection.Send(
                         OpCodes.SubmitFrameInput,
-                        WireCustomBinary.Serialize(in request),
+                        payload,
                         (ushort)NetworkPacketFlags.Request,
                         sequence);
                 }

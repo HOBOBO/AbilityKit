@@ -27,6 +27,35 @@ public sealed class MobaRollbackAllocationCollection { }
 [Collection("Moba rollback allocation measurements")]
 public sealed class MobaEntitasRollbackTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact]
+    public void Unchanged_registration_preserves_identity_and_repairs_missing_or_changed_keys()
+    {
+        var context = new ActorContext();
+        using var entities = new MobaEntityManager(null);
+        var actor = context.CreateEntity();
+        var replacement = context.CreateEntity();
+        var owner = new PlayerId("owner");
+        bool Register(ActorEntity entity, Team team, PlayerId player) =>
+            entities.RegisterSilently(1, entity, team, default, default, player, false);
+
+        Assert.True(Register(actor, (Team)1, owner));
+        Assert.False(Register(actor, (Team)1, new PlayerId(new string("owner".ToCharArray()))));
+        Assert.Throws<InvalidOperationException>(() => Register(replacement, (Team)1, owner));
+        entities.ByTeam.ClearKey(1);
+        Assert.False(Register(actor, (Team)1, owner));
+        Assert.Contains(1, entities.GetTeam((Team)1));
+        Assert.False(Register(actor, (Team)2, default));
+        Assert.DoesNotContain(1, entities.GetTeam((Team)1));
+        Assert.Contains(1, entities.GetTeam((Team)2));
+        Assert.DoesNotContain(1, entities.GetOwner(owner));
+        Assert.Contains(1, entities.GetOwner(default));
+        Assert.True(entities.UnregisterSilently(1, out var removed, false));
+        Assert.Same(actor, removed);
+        Assert.True(Register(replacement, (Team)2, default));
+        Assert.True(entities.TryGetActorEntity(1, out var current));
+        Assert.Same(replacement, current);
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(1, 0)]

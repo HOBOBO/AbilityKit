@@ -327,8 +327,7 @@ public sealed class KarthusRuntimeTests
         Assert.Equal(1,b.Setup.CountActorBuffs(b.Caster,30060090));
         Assert.Equal(1,b.Setup.CountActorBuffs(b.Caster,30060490));
         int? deathBuffsAtRespawn = null;
-        var respawnKey = new EventKey<UnitEventPayload>(TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.Respawn));
-        using var respawn = b.Services.Resolve<IEventBus>().Subscribe(respawnKey, payload =>
+        using var respawn = b.Services.Resolve<IEventBus>().Subscribe(MobaUnitTriggering.Bound.Respawn.Key, payload =>
         {
             if (payload.ActorId == b.Caster)
                 deathBuffsAtRespawn = b.Setup.CountActorBuffs(b.Caster, 30060090) + b.Setup.CountActorBuffs(b.Caster, 30060490);
@@ -466,7 +465,7 @@ public sealed class KarthusRuntimeTests
             .Count(node => node.Metadata?.ConfigId == skill && (!target.HasValue || node.Metadata.TargetActorId == target.Value));
         public IDisposable CaptureDefileCues(List<int> cues)
         {
-            var key = new EventKey<PresentationEventArgs>(TriggeringIdUtil.GetEventEid(MobaPresentationTriggering.Events.Play));
+            var key = MobaPresentationTriggering.Bound.Play.Key;
             return Services.Resolve<IEventBus>().Subscribe(key, cue =>
             {
                 if (cue.SourceActorId == Caster && cue.TemplateId is 90036017 or 90036018)

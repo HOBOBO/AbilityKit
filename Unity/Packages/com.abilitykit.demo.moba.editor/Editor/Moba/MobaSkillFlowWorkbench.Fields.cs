@@ -8,6 +8,7 @@ using AbilityKit.Ability.Explain;
 using AbilityKit.Demo.Moba.Editor.BattleScenario;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
+using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using Sirenix.Utilities.Editor;
 using UnityEditor;
@@ -106,6 +107,7 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
             using (new EditorGUI.DisabledScope(!CanEdit))
             {
                 var timeline = _selected.Phase as SkillTimelinePhaseDef;
+                var isAwaitEvent = _selected.Phase is SkillAwaitEventPhaseDef;
                 var fields = DirectFields(phase).Where(field => field.name is not (nameof(SkillPhaseDef.PhaseId) or
                     nameof(SkillCompositePhaseDef.Children) or nameof(SkillRepeatPhaseDef.Phase) or
                     nameof(SkillTimelinePhaseDef.MobaLogicTimeline))).ToArray();
@@ -138,10 +140,35 @@ namespace AbilityKit.Ability.Impl.BattleDemo.Moba.Editor
                 if (basic.Length > 0)
                     DrawStageGroup(ref _showBasicFields, "基础参数", () =>
                     {
-                        foreach (var field in basic) EditorGUILayout.PropertyField(field, includeChildren: true);
+                        foreach (var field in basic)
+                        {
+                            EditorGUILayout.PropertyField(field, includeChildren: true);
+                            if (isAwaitEvent && field.name == nameof(SkillAwaitEventPhaseDef.EventId))
+                            {
+                                var hint = DescribeAwaitEventChannel(field.stringValue);
+                                EditorGUILayout.HelpBox(hint.Text, hint.Severity);
+                            }
+                        }
                     });
                 if (_serialized.ApplyModifiedProperties()) UpdateStatus();
             }
+        }
+
+        /// <summary>
+        /// 根据实际发布声明提示等待通道，不把订阅映射、全局通道或未声明的前缀后缀当作发布证据。
+        /// </summary>
+        internal static (string Text, MessageType Severity) DescribeAwaitEventChannel(string eventName)
+        {
+            if (string.IsNullOrWhiteSpace(eventName))
+                return ("请输入事件名。AwaitEvent 只监听 object 通道。", MessageType.Info);
+
+            MobaTriggerEventCatalog.TryGetPublication(eventName, out var publication);
+            return publication switch
+            {
+                MobaTriggerPublication.IncludesObject => ("可等待：生产者支持 object 通道。请核对过滤和捕获字段。", MessageType.Info),
+                MobaTriggerPublication.TypedOnly => ("仅类型化发布：该生产者不会唤醒 AwaitEvent。", MessageType.Warning),
+                _ => ("发布通道未知：仍可填写。请确认生产者会发布 object 载荷，并通过实际事件验证。", MessageType.Info),
+            };
         }
 
         private static void DrawStageGroup(ref bool expanded, string title, Action draw)

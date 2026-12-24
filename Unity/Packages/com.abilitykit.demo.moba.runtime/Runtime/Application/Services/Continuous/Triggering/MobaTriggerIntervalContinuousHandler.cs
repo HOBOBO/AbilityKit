@@ -26,7 +26,10 @@ namespace AbilityKit.Demo.Moba.Services
         {
             var triggerIds = periodicConfig?.IntervalEffectIds;
             if (continuous == null || triggerIds == null || triggerIds.Count == 0) return;
-            if (!CanRunInterval(continuous)) return;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.intervalGate"))
+#endif
+                if (!CanRunInterval(continuous)) return;
 
             var source = continuous is MobaTriggerIntervalContinuousRuntime
                 ? "continuous.trigger_interval.interval"
@@ -37,7 +40,10 @@ namespace AbilityKit.Demo.Moba.Services
                 if (triggerId <= 0) continue;
 
                 var request = MobaTriggerExecutionRequest<IContinuous>.Create(triggerId, continuous, source);
-                _triggers?.ExecuteDirectTrigger(in request);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.intervalExecute"))
+#endif
+                    _triggers?.ExecuteDirectTrigger(in request);
             }
         }
 

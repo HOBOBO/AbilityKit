@@ -50,11 +50,17 @@ namespace AbilityKit.Demo.Moba.Services
                 return;
             }
 
-            if (!(continuous is IMobaContinuousExecutionContextProvider contextProvider)
-                || !contextProvider.TryGetCombatExecutionContext(out var executionContext))
+            MobaCombatExecutionContext executionContext;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.context"))
+#endif
             {
-                runtimeBase.IntervalRemainingRaw = NormalizeRemainderRaw(remainingRaw, intervalRaw);
-                return;
+                if (!(continuous is IMobaContinuousExecutionContextProvider contextProvider)
+                    || !contextProvider.TryGetCombatExecutionContext(out executionContext))
+                {
+                    runtimeBase.IntervalRemainingRaw = NormalizeRemainderRaw(remainingRaw, intervalRaw);
+                    return;
+                }
             }
 
             var executionCount = 0;
@@ -93,6 +99,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         private bool HasIntervalHandler(IContinuous continuous)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.hasHandler");
+#endif
             if (_intervalHandlers == null) return false;
 
             for (var i = 0; i < _intervalHandlers.Count; i++)
@@ -110,12 +119,20 @@ namespace AbilityKit.Demo.Moba.Services
             IMobaContinuousPeriodicConfig periodicConfig,
             in MobaCombatExecutionContext executionContext)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.intervalDispatch");
+#endif
             for (var i = 0; i < _intervalHandlers.Count; i++)
             {
                 var handler = _intervalHandlers[i];
                 if (handler == null || !handler.CanHandle(continuous)) continue;
 
-                handler.OnInterval(continuous, periodicConfig, in executionContext);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.intervalHandler"))
+#endif
+                {
+                    handler.OnInterval(continuous, periodicConfig, in executionContext);
+                }
                 if (continuous.IsTerminated || !continuous.IsActive || continuous.IsPaused)
                     return;
             }

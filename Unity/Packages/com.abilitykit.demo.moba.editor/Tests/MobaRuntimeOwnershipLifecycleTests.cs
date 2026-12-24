@@ -361,8 +361,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                     targetHp: 0f,
                     targetMaxHp: 10f,
                     origin: default);
-                var eventKey = new EventKey<MobaHealthChangeResult>(
-                    TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted));
+                var eventKey = DamagePipelineEvents.Bound.HealthCommitted.Key;
 
                 eventBus.Publish(eventKey, in death);
 

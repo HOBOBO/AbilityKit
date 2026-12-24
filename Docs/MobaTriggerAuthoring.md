@@ -258,11 +258,13 @@ MOBA 条件运行时统一走 Plan：`WorldModulesStage` 注册 `MobaPlanPredica
 
 - 配置、编辑器和诊断保留可读名称；C# 固定事件复用所属领域的名称定义和类型化绑定，不在战斗发布点写裸事件名。事件 ID 延用 `StableStringId.Get("event:" + name)`；已发布名称不是可随意重命名的显示文案。
 - 伤害、投射物、区域、施法与治疗的固定发布入口复用稳定 ID；伤害扩展阶段在阶段表首次验核时绑定。Buff 的 `buff.apply.<effectId>` 和 `buff.remove.<effectId>` 随 `BuffMO` 构造预绑定，保留原配置顺序和重复项，配置替换后用新实例的绑定。
-- 区域事件仍保留载荷中的名称，`area.tick` 是正式发布名，`area.stay` 仅沿用阶段路由兼容，不额外发布。施法的字符串发布入口继续支持扩展事件；内建生命周期和普攻发射通过已绑定事件进入相同派发路径。
+- 区域服务的停留通知 `AreaStayEvent` 由 MOBA 转为 `area.tick`，该名称是执行 `OnIntervalTriggerIds` 的唯一阶段入口。旧 `area.stay` 已从 MOBA 阶段路由移除；框架的同名常量不属于 MOBA 发布契约。施法的字符串发布入口继续支持扩展事件；内建生命周期和普攻发射通过已绑定事件进入相同派发路径。
 - 新增事实默认使用 `MobaBoundTriggerEvent.PublishTyped`，只发布生产者的类型化通道（投射物、玩法及英雄击杀参与事实沿用该入口）。已有的区域、Buff、施法、`health.change.committed`、实体生命周期、`unit.die`、召唤物生命周期和治疗后置使用 `PublishTypedThenObjectIfSubscribed`：先发类型化事件，再检查同 ID 的 `object` 订阅。治疗前置使用同名重载分别传入请求和事务，确保两通道的载荷不混淆；伤害管线仍使用先检查 object 订阅、跳过空类型载荷的 `PublishNonNullTypedThenObjectIfInitiallySubscribed`。这些入口只收敛已有发布语义，不推断或改变事件通道。`AKSG3007` 拒绝业务调用点直接用绑定的 Key 进行普通底层发布（包括可静态确认的单次局部 Key）；订阅、配置解析等仍可读取 Key。
 - 清理 `object` 通道不能只查全局规则。`unit.spawn`、`unit.despawn` 和 `unit.die` 的全局规则仍走该通道；技能 `AwaitEvent` 初次订阅与回滚重绑也都按配置的事件名订阅 `object`，不受全局通道表限制，包含 `unit.respawn` 和召唤物的所有者事件。迁移时需先明确这些消费者的新通道与顺序，再移除旧发布。
-- `AwaitEvent` 的迁移边界：对同载荷双发的立即派发，等待在类型化回调结束后才过滤、捕获，后续 Pipeline 阶段仍由更新推进。召唤物所有者事件的定向用例覆盖了首次订阅和回滚重绑：同 ID 的纯类型化发布不会唤醒等待，双发时类型化回调中也看不到本次接收标记。不能直接按目录载荷类型切换订阅；迁移验收需按实际生产者核对通道、过滤／捕获字段和顺序，治疗前置的两种载荷尤其不能当作同一契约。
+- `AwaitEvent` 首次订阅与回滚重绑共用同一入口，以配置名计算稳定 ID，不区分固定目录项与动态名称。固定名称在 C# 中复用生产者的常量，动态名称沿用生产者的命名方式。配置等待前应确认生产者会发布 `object` 载荷；目录中有事件不等于可等待，例如投射物命中仅发布类型化通知。`unit.respawn` 和召唤物所有者事件的回归覆盖首次订阅和回滚重绑：纯类型化发布不会唤醒等待，双发时类型化回调完成后才过滤、捕获，后续 Pipeline 阶段仍由更新推进。治疗前置的两种载荷不能当作同一契约。
+- Flow 工作台在 `AwaitEvent.EventId` 下显示「可等待」「仅类型化发布」或「发布通道未知」。提示读取生产者在 `MobaTriggerEvent` 或 `MobaTriggerPrefixMember` 上明确标注的 `Publication`，不根据订阅目录、全局规则通道或任意前缀后缀推断。它不改写名称、阻断保存或改变运行时；动态扩展和未核实声明仍可填入。P2 展示的 `damage.apply.after` 与 P1 展示的 `skill.cast.interrupt` 均已核实支持 `object` 通道；原 P1 的 `skill.charge.interrupted` 没有生产者，已从示例配置移除。新增或迁移发布通道时，先核对生产端和载荷字段，再更新标注，并验证由事件命中推进，而非仅验证超时后可以继续。
 - 2026-12-15 用户确认只补齐 `SummonEventPayload` 的五个既有整数字段：`summon_actor_id`、`summon_id`、`owner_actor_id`、`root_owner_actor_id`、`reason`。世界装配注册一个类型化访问器，`AwaitEvent` 通过原有对象载荷适配读取相同字段和值。过滤未命中不写黑板，必填捕获仍按既有规则处理。派发顺序、全局规则校验和 `object` 通道退役均不在本批范围。
+- 投射物的生成、周期、命中、退场统一引用框架 `ProjectileTriggering.Events`。事件订阅读取各自的物理通知载荷；阶段直调按配置传入 `ProjectileEventArgs` 或 `ProjectileHitArgs`，同名不等于同载荷。到达仅通过 `OnArrivalTriggerIds` 直调，`projectile.arrival` 是阶段标识，不进入发布绑定或编辑器订阅目录。
 - 事件发布不代替阶段直调。调用方先判断领域资格并准备上下文，计划再判断谓词、执行动作。以区域为例：先发布事实，再显式直调阶段，最后清理本次事件上下文。不要通过订阅同一事实来补跑已直调的那条规则，也不要把条件未命中当成动作失败。
 
 ### MOBA 项目事件目录
@@ -273,12 +275,15 @@ MOBA 条件运行时统一走 Plan：`WorldModulesStage` 注册 `MobaPlanPredica
 | --- | --- |
 | 固定事件 | 先确认实际发布点和载荷。沿用前缀映射且需要类型化发布绑定时，在同一领域静态 partial 类声明 `MobaTriggerPrefixMember(事件常量, nameof(事件常量))`，继承前缀载荷并生成 Bound 字段及固定名称确认，不重复登记 `KnownEvents`。仅需确认名称的仍用 `KnownEvents` 或 `KnownGlobalObjectEvents`；需要独立载荷绑定时使用精确声明，例如 `unit.die` 和 `unit.hero.takedown`。不要为了让编辑器识别事件而新增精确映射。 |
 | 动态事件族 | 记录命名方式、生产者和载荷绑定，不枚举运行时实例。例如 Buff 生产者按 EffectId 派生 `buff.apply.<effectId>`、`buff.remove.<effectId>`；召唤物生产者通过 `MobaSummonTriggering.Events` 派生 `summon.{spawn,despawn,die}.owner.<rootOwnerActorId>`。 |
-| 兼容项 | 非发布兼容名称不当作正式事件推荐。例如 `area.stay` 只是阶段路由兼容项；保留 `on_buff_added` 既有载荷映射不代表当前 Buff 发布器会发出它。 |
 | 包外扩展 | 扩展包在自己的模块内定义名称、生产者及载荷，建议使用独立前缀；由项目装配显式调用 `RegisterExact` / `RegisterPrefix`，或显式启用对应程序集发现。仅在包外加属性不保证进入正式运行时的生成清单。 |
 
 运行时仍从 `MobaTriggerEvent` 声明生成映射，精确优先、最长前缀兜底。匹配到前缀只说明能选择载荷类型，不证明该事件有生产者。`KnownEvents`、`KnownGlobalObjectEvents` 和 `MobaTriggerPrefixMember` 共同生成固定名称确认契约；编辑器在载荷类型一致时据此开放字段 ID 与配置派生字段选项，不再维护手写名单。前缀成员与精确绑定共用生成和 Analyzer 校验；禁止同一事件重复登记、名称或生成字段冲突，以及其他映射遮蔽生成成员的实际载荷。技能、区域、Gameplay 生命周期、表现、单位生命周期和召唤物共 29 个固定成员已迁移；Unit Spawn/Despawn 在成员声明中显式标注 `GlobalObjectChannel = true`，保留原有 object 全局订阅。Buff 三个精确绑定与动态前缀映射也已迁至生产者领域，按 EffectId 和根所有者派生的动态绑定继续由运行时构造。此流程不改变编辑器目录资产、运行时配置校验、订阅通道或触发顺序。其他总线的内部通知不纳入此目录。
 
 **全局订阅通道与实际载荷分别声明。** 普通全局规则与玩法规则共用 `MobaGlobalEventPlanRegistration`。默认订阅类型通道；`unit.spawn`、`unit.despawn`、`unit.die`、生命提交、治疗前后和兵线基地伤害由 `ResolveGlobalSubscription` 显式选择 `object`，并说明实际载荷是否不同。不能从结构体、前缀或生产者是否双发推断：`unit.respawn` 也双发，但全局规则仍选类型通道。`heal.apply.before` 的 Owner 规则读 `MobaHealRequest` 的已登记字段；全局规则收到 `MobaHealTransaction`，当前无已登记字段，选择器不再提示请求字段，编辑器与运行时完整性校验也不会将它们判为可读。事件目录的类型通道描述保持原样。新增事件默认无需补通道名单；涉及既有 `object` 通道时，与实际生产者核对载荷、顺序、单次命中与解绑。
+
+**固定绑定不可手写。** MOBA 逻辑运行时需要为正式目录中的固定事件创建发布绑定时，使用生成的领域 `Bound` 字段。没有生成声明而手写正确载荷的静态绑定报 `AKSG3008`，已有生成绑定时重复构造报 `AKSG3006`。仅做订阅映射的事件不必生成字段；动态名称和目录外小兵内部通知不纳入此约束。
+
+**中心目录保留项。** `effect.apply`、`effect.tick`、`effect.remove` 仍由框架 `EffectContainer` 使用 `EffectTriggering.Events` 发布 `EffectEventArgs`，MOBA 只保留订阅映射，不复制绑定。无发布者的 `on_buff_added` 与唯一订阅它的禁用规则 101 已一并从生产 Source、模块资产和事件目录退役；同号 Buff 配置及现有 Buff 派发不变。
 
 MOBA 项目扩展直接投影 `MobaGeneratedEventMappingManifest` 已登记的精确与前缀映射，不再独立扫描运行时程序集的事件属性。事件目录与事件字段 ID 选择器共用仅含生成映射的 registry；运行时及编辑器均要求正式生成映射与全局通道契约，缺失时直接失败，不使用开发期反射回退或动态发现结果代替。包外事件不会仅凭同名属性或说明文字自动加入项目目录；需要显式接入项目的作者化扩展或目录资产，同时完成运行时映射登记。运行时主动开启的动态发现策略和通用事件目录资产的手动扫描入口不变。
 

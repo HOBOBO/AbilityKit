@@ -83,6 +83,9 @@ namespace AbilityKit.Ability.Editor.Tests
                     Directory.GetParent(Application.dataPath)?.FullName ?? Directory.GetCurrentDirectory(),
                     module.SourceJsonPath);
                 Assert.That(File.Exists(sourcePath), Is.True, sourcePath);
+                var sync = TriggerAuthoringSourceSync.Inspect(module, sourcePath);
+                Assert.That(sync.State, Is.EqualTo(TriggerAuthoringSyncState.InSync),
+                    $"{path} 与 {module.SourceJsonPath} 未同步：{sync.Error}");
             }
         }
 

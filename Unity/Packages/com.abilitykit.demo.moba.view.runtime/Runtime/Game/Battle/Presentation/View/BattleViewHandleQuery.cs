@@ -15,12 +15,19 @@ namespace AbilityKit.Game.Flow
         }
 
         public bool TryGetShellGameObject(EC.IEntityId id, out GameObject go)
+            => TryGetShellGameObject(id, out go, out _);
+
+        internal bool TryGetShellGameObject(EC.IEntityId id, out GameObject go, out string reason)
         {
             go = null;
+            reason = "handleMissing";
             if (!_handles.TryGet(id, out var handle)) return false;
+            reason = "handleDestroyed";
             if (handle.Destroyed) return false;
+            reason = "shellMissing";
             if (handle.GameObject == null) return false;
 
+            reason = string.Empty;
             go = handle.GameObject;
             return true;
         }

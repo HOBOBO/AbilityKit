@@ -158,6 +158,13 @@ namespace AbilityKit.Demo.Moba.Services
 
         public SkillLogLevel GetLevel() => _level;
 
+        internal bool CanSkipScope(SkillLogLevel level)
+        {
+            return _level == SkillLogLevel.Off || level > _level ||
+                (ReferenceEquals(_filter, DefaultFilter) && _sink.HasOnlyDefaultSink &&
+                 AbilityKit.Core.Logging.Log.Sink is AbilityKit.Core.Logging.NullLogSink);
+        }
+
         public void LogInfo(string message)
         {
             Log(new SkillLogEntry { Level = SkillLogLevel.Info, Type = "Skill", Message = message });
@@ -252,6 +259,8 @@ namespace AbilityKit.Demo.Moba.Services
     public class SkillLogSink : ISkillLogSink
     {
         private readonly List<ISkillLogSink> _sinks = new List<ISkillLogSink>();
+
+        internal bool HasOnlyDefaultSink => _sinks.Count == 1 && _sinks[0] is DefaultSkillLogSink;
 
         public SkillLogSink(ISkillLogSink defaultSink)
         {
@@ -379,6 +388,7 @@ namespace AbilityKit.Demo.Moba.Services
     {
         public static void LogSkillStart(this ISkillLogger logger, int casterActorId, int skillId, int skillSlot, int skillLevel, int targetActorId, Vec3 aimPos, Vec3 aimDir, long instanceId)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithSlot(skillSlot).WithLevel(skillLevel).WithTarget(targetActorId)
@@ -390,6 +400,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillStage(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string stage, string state)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithPhase(stage).Log(SkillLogLevel.Info, "SkillStage", state);
@@ -398,6 +409,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillComplete(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, float elapsedMs)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("ElapsedMs", elapsedMs).Log(SkillLogLevel.Info, "SkillComplete", "Skill completed");
@@ -406,6 +418,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillFail(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string reason)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Warning)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("Reason", reason).Log(SkillLogLevel.Warning, "SkillFail", "Skill failed");
@@ -414,6 +427,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillCancel(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string cancelType)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("CancelType", cancelType).Log(SkillLogLevel.Info, "SkillCancel", "Skill cancelled");
@@ -422,6 +436,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillInterrupt(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string stage)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Warning)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithPhase(stage).Log(SkillLogLevel.Warning, "SkillInterrupt", "Skill interrupted");
@@ -430,6 +445,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogTriggerEvaluate(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string eventKey, bool passed, string extraInfo = null)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Debug)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("EventKey", eventKey).WithExtra("Result", passed ? "Pass" : "Fail")
@@ -439,6 +455,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogTriggerExecute(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string eventKey, string actionType)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("EventKey", eventKey).WithExtra("Action", actionType)
@@ -448,6 +465,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogBuffApply(this ISkillLogger logger, int targetActorId, int sourceActorId, int buffId, int stackCount, long contextId)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(sourceActorId, buffId, contextId))
             {
                 scope.WithTarget(targetActorId).WithExtra("Stacks", stackCount)
@@ -457,6 +475,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogBuffRemove(this ISkillLogger logger, int targetActorId, int buffId, int stackCount, long contextId, string reason)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(0, buffId, contextId))
             {
                 scope.WithTarget(targetActorId).WithExtra("Stacks", stackCount).WithExtra("Reason", reason)
@@ -466,6 +485,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogPassiveRegister(this ISkillLogger logger, int ownerActorId, int passiveSkillId, long contextId)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(ownerActorId, passiveSkillId, contextId))
             {
                 scope.Log(SkillLogLevel.Info, "PassiveRegister", $"Registered passive skill {passiveSkillId}");
@@ -474,6 +494,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogPassiveUnregister(this ISkillLogger logger, int ownerActorId, int passiveSkillId, long contextId, string reason)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(ownerActorId, passiveSkillId, contextId))
             {
                 scope.WithExtra("Reason", reason)
@@ -483,6 +504,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogPassiveTrigger(this ISkillLogger logger, int ownerActorId, int passiveSkillId, long contextId, string triggerEvent, bool triggered)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(ownerActorId, passiveSkillId, contextId))
             {
                 scope.WithExtra("TriggerEvent", triggerEvent).WithExtra("Result", triggered ? "Triggered" : "Skipped")
@@ -492,6 +514,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogTriggerEvent(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string eventId)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("EventId", eventId)
@@ -501,6 +524,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillTick(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, float deltaTime, float elapsedTime, string state)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Debug)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("DeltaTime", deltaTime.ToString("F3"))
@@ -511,6 +535,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillPhase(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string phaseId, string action)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Debug)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithPhase(phaseId).Log(SkillLogLevel.Debug, "SkillPhase", action);
@@ -519,6 +544,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillEffect(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, int effectId, string effectType)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("EffectId", effectId).WithExtra("Type", effectType)
@@ -528,6 +554,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillPreCheck(this ISkillLogger logger, int casterActorId, int skillId, long instanceId, string checkName, bool result)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Info)) return;
             using (var scope = logger.Scope(casterActorId, skillId, instanceId))
             {
                 scope.WithExtra("Check", checkName).WithExtra("Result", result ? "Pass" : "Fail")
@@ -537,6 +564,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         public static void LogSkillTarget(this ISkillLogger logger, int casterActorId, int skillId, int targetActorId, Vec3 aimPos)
         {
+            if (logger is SkillLogger builtIn && builtIn.CanSkipScope(SkillLogLevel.Debug)) return;
             using (var scope = logger.Scope(casterActorId, skillId, 0))
             {
                 scope.WithTarget(targetActorId)

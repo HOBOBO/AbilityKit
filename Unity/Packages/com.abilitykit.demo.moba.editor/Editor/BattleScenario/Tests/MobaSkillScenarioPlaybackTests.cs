@@ -2252,7 +2252,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 if (shell == null || !world.Services.Resolve<MobaActorRegistry>().TryGet(petId, out var pet)) return;
                 attacks.Observe(pet, shell.GetComponentInChildren<Animator>(), context.LastFrame);
                 subscription ??= world.Services.Resolve<IEventBus>().Subscribe(
-                    new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)), result =>
+                    DamagePipelineEvents.Bound.AfterApply.Key, result =>
                     {
                         if (result.AttackerActorId == petId)
                             samples.Add($"{context.LastFrame}: attack target={result.TargetActorId}");
@@ -2829,9 +2829,9 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                 if (subscriptions.Count == 0)
                 {
                     var bus = world.Services.Resolve<IEventBus>();
-                    var play = new EventKey<PresentationEventArgs>(TriggeringIdUtil.GetEventEid(MobaPresentationTriggering.Events.Play));
-                    var afterDamage = new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply));
-                    var despawn = new EventKey<SummonEventPayload>(TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.Despawned));
+                    var play = MobaPresentationTriggering.Bound.Play.Key;
+                    var afterDamage = DamagePipelineEvents.Bound.AfterApply.Key;
+                    var despawn = MobaSummonTriggering.Bound.Despawned.Key;
                     subscriptions.Add(bus.Subscribe(despawn, payload =>
                     {
                         if (payload.SummonId == summonId)
@@ -4055,7 +4055,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
                     _trace ??= world.Services.Resolve<MobaTraceRegistry>();
                     if (subscription == null)
                     {
-                        var play = new EventKey<PresentationEventArgs>(TriggeringIdUtil.GetEventEid(MobaPresentationTriggering.Events.Play));
+                        var play = MobaPresentationTriggering.Bound.Play.Key;
                         subscription = world.Services.Resolve<IEventBus>().Subscribe(play, request =>
                         {
                             if (request.TemplateId == _contactAssetId) RequestFrames.Add(context.LastFrame);
@@ -4512,7 +4512,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario.Tests
             List<string> records, List<System.IDisposable> subscriptions)
         {
             records.Add($"impact observer attached frame={context.LastFrame} vfx={vfxId}");
-            var play = new EventKey<PresentationEventArgs>(TriggeringIdUtil.GetEventEid(MobaPresentationTriggering.Events.Play));
+            var play = MobaPresentationTriggering.Bound.Play.Key;
             subscriptions.Add(bus.Subscribe(play, request =>
             {
                 if (request.TemplateId == vfxId)

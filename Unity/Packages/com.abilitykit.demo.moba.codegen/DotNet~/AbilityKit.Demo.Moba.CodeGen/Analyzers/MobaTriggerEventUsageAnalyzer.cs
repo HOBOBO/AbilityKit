@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -17,12 +16,12 @@ namespace AbilityKit.Demo.Moba.CodeGen
     public sealed class MobaTriggerEventUsageAnalyzer : DiagnosticAnalyzer
     {
         /// <summary>
-        /// 固定事件的调用、载荷一致性和重复绑定诊断。
+        /// 固定事件的调用、载荷一致性及生成绑定规范诊断。
         /// </summary>
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
             ImmutableArray.Create(MobaDiagnosticRules.PreferBoundTriggerEventRule,
                 MobaDiagnosticRules.InvalidBoundTriggerEventPayloadRule, MobaDiagnosticRules.DuplicateBoundTriggerEventRule,
-                MobaDiagnosticRules.PreferBoundTriggerEventPublishRule);
+                MobaDiagnosticRules.PreferBoundTriggerEventPublishRule, MobaDiagnosticRules.RequireGeneratedTriggerEventBindingRule);
 
         /// <summary>
         /// 仅在 MOBA 逻辑运行时和 .NET 镜像中注册语义调用点检查。
@@ -47,7 +46,6 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 var concreteBus = compilation.GetTypeByMetadataName("AbilityKit.Triggering.Eventing.EventBus");
                 var gameplayService = compilation.GetTypeByMetadataName("AbilityKit.Demo.Moba.Gameplay.MobaGameplayService");
                 var fixedEvents = CollectFixedEvents(compilation);
-                var bindings = new ConcurrentBag<(string EventName, IFieldSymbol Field, Location Site)>();
 
                 start.RegisterOperationAction(operation =>
                 {
@@ -108,10 +106,12 @@ namespace AbilityKit.Demo.Moba.CodeGen
                             eventName, generatedBinding.QualifiedMemberName, field.ToDisplayString()));
                         return;
                     }
-                    bindings.Add((eventName, field, site));
+                    var guidance = mapping.IsPrefix
+                        ? "declare a MobaTriggerPrefixMember on the domain prefix owner and remove any duplicate known-name entry"
+                        : "set BindingMember on the exact MobaTriggerEvent declaration in a domain static partial class";
+                    operation.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.RequireGeneratedTriggerEventBindingRule,
+                        site, new[] { mapping.DeclarationLocation }, null, eventName, guidance));
                 }, OperationKind.ObjectCreation);
-
-                start.RegisterCompilationEndAction(end => ReportDuplicateBindings(end, bindings));
             });
         }
 
@@ -176,57 +176,17 @@ namespace AbilityKit.Demo.Moba.CodeGen
             return references == 1 ? declaration?.Initializer?.Value : null;
         }
 
-        private static void ReportDuplicateBindings(CompilationAnalysisContext context,
-            IEnumerable<(string EventName, IFieldSymbol Field, Location Site)> bindings)
-        {
-            foreach (var group in bindings.GroupBy(binding => binding.EventName, StringComparer.Ordinal))
-            {
-                var ordered = group.OrderBy(binding => binding.Site.SourceTree?.FilePath, StringComparer.Ordinal)
-                    .ThenBy(binding => binding.Site.SourceSpan.Start)
-                    .ThenBy(binding => binding.Field.ToDisplayString(), StringComparer.Ordinal).ToArray();
-                var first = ordered[0];
-                foreach (var other in ordered.Skip(1))
-                    context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.DuplicateBoundTriggerEventRule,
-                        other.Site, new[] { first.Site }, null, other.EventName,
-                        first.Field.ToDisplayString(), other.Field.ToDisplayString()));
-            }
-        }
-
         private static Dictionary<string, MobaEventMapping?> CollectFixedEvents(Compilation compilation)
         {
-            var result = new Dictionary<string, MobaEventMapping?>(StringComparer.Ordinal);
             var attributeType = compilation.GetTypeByMetadataName(MobaEventMappingContract.AttributeMetadataName);
             var memberType = compilation.GetTypeByMetadataName(MobaEventMappingContract.PrefixMemberMetadataName);
-            if (attributeType == null) return result;
+            if (attributeType == null) return new Dictionary<string, MobaEventMapping?>(StringComparer.Ordinal);
 
             var mappings = new List<MobaEventMapping>();
             foreach (var owner in MobaEventMappingContract.EnumerateSourceTypes(compilation.Assembly.GlobalNamespace))
             foreach (var mapping in MobaEventMappingContract.CollectMappings(owner, attributeType, memberType, (_, _) => { }))
-            {
                 mappings.Add(mapping);
-                if (mapping.IsPrefix)
-                {
-                    foreach (var eventName in mapping.KnownEvents) result[eventName] = null;
-                }
-                else result[mapping.EventId] = null;
-            }
-
-            foreach (var eventName in result.Keys.ToArray())
-            {
-                var exact = mappings.Where(mapping => !mapping.IsPrefix && mapping.EventId == eventName).ToArray();
-                if (exact.Length != 0)
-                {
-                    if (exact.Length == 1) result[eventName] = exact[0];
-                    continue;
-                }
-
-                var prefixes = mappings.Where(mapping => mapping.IsPrefix && eventName.StartsWith(mapping.EventId, StringComparison.Ordinal))
-                    .OrderByDescending(mapping => mapping.EventId.Length).ToArray();
-                if (prefixes.Length > 0 && (prefixes.Length == 1 || prefixes[0].EventId.Length > prefixes[1].EventId.Length))
-                    result[eventName] = prefixes[0];
-            }
-
-            return result;
+            return MobaEventMappingContract.BuildFixedEventIndex(mappings);
         }
     }
 }

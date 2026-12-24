@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using AbilityKit.Core.Logging;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Triggering.Eventing;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.Services.Attributes;
+using AbilityKit.Demo.Moba.Services;
 
 namespace AbilityKit.Demo.Moba.Systems
 {
@@ -248,9 +248,8 @@ namespace AbilityKit.Demo.Moba.Systems
                 return false;
             }
 
-            var eid = AbilityKit.Demo.Moba.Services.TriggeringIdUtil.GetEventEid(eventId);
-            var key = new EventKey<TArgs>(eid);
-            sub = eventBus.Subscribe(key, handler);
+            var triggerEvent = new MobaBoundTriggerEvent<TArgs>(eventId);
+            sub = eventBus.Subscribe(triggerEvent.Key, handler);
             return true;
         }
 

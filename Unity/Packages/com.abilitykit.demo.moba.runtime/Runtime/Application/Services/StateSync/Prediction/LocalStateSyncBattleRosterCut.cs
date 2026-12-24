@@ -56,6 +56,8 @@ namespace AbilityKit.Game.Flow
         private readonly ProjectileService.LocalAreaCut _areaPhysics;
         private readonly int[] _colliderActorOrder;
         private readonly MobaPlayerLoadout[] _assembly;
+        private LocalStateSyncCommittedBaseline _movementBaseline;
+        private string _movementFingerprint;
         private readonly long _configRevision;
         private LocalStateSyncMotionCollisionCut _motionCollision;
         private LocalStateSyncCharacterHfsmCut _characterHfsm;
@@ -246,12 +248,24 @@ namespace AbilityKit.Game.Flow
         /// 仅用于已经初始化系统、但未走正式开局发布的私有空世界。
         /// </summary>
         internal void Assemble(IWorldResolver services)
+            => Assemble(services, _assembly, _configRevision);
+
+        internal void AssembleCommittedMovement(IWorldResolver services)
+        {
+            if (_movementBaseline == null || !SupportsLocalMovementInput || _characterHfsm == null ||
+                _nextActor <= _rows[^1].ActorId || _rows.Select(item => item.OwnerNetId).Distinct().Count() != _rows.Length ||
+                services.Resolve<LocalStateSyncSkillRecoverySettings>().Fingerprint != _movementFingerprint)
+                throw new InvalidOperationException("移动候选缺少同次玩家名单、生命周期或完整移动证明。");
+            Assemble(services, _rows.Select(row => _movementBaseline.CreateMovementLoadout(row.ActorId)).ToArray(), null);
+        }
+
+        private void Assemble(IWorldResolver services, MobaPlayerLoadout[] loadouts, long? revision)
         {
             var registry = services.Resolve<MobaActorRegistry>();
             var initializer = services.Resolve<ActorEntityInitPipeline>();
             var allocator = services.Resolve<ActorIdAllocator>();
-            if (!HasAssembly || registry.CopyActorIdsInOrder().Count != 0 || allocator.NextId != 1 ||
-                services.Resolve<IFrameTime>().Frame.Value != 0 || services.Resolve<MobaConfigDatabase>().Version != _configRevision ||
+            if (loadouts == null || registry.CopyActorIdsInOrder().Count != 0 || allocator.NextId != 1 ||
+                services.Resolve<IFrameTime>().Frame.Value != 0 || revision.HasValue && services.Resolve<MobaConfigDatabase>().Version != revision.Value ||
                 !initializer.Initializers.Steps.Select(step => step.Id).SequenceEqual(
                     new[] { "core.model", "core.attributes", "core.skills", "core.brain" }))
                 throw new InvalidOperationException("名单恢复需要同配置修订、无扩展初始化器的私有空世界。");
@@ -260,7 +274,7 @@ namespace AbilityKit.Game.Flow
             for (var index = 0; index < requests.Length; index++)
             {
                 var actorId = _colliderActorOrder[index];
-                var loadout = _assembly[Array.FindIndex(_rows, row => row.ActorId == actorId)];
+                var loadout = loadouts[Array.FindIndex(_rows, row => row.ActorId == actorId)];
                 var spec = MobaConverter.ToActorBuildSpec(actorId, in loadout);
                 var request = MobaActorSpawnRequest.FromSpec(in spec);
                 request.Initializer = (entity, _) =>
@@ -277,7 +291,7 @@ namespace AbilityKit.Game.Flow
 
             var players = services.Resolve<MobaPlayerActorMapService>();
             for (var index = 0; index < _rows.Length; index++)
-                players.Bind(_assembly[index].PlayerId, _rows[index].ActorId);
+                players.Bind(loadouts[index].PlayerId, _rows[index].ActorId);
         }
 
         /// <summary>

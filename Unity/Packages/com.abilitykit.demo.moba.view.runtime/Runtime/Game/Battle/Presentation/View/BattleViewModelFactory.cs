@@ -13,6 +13,7 @@ namespace AbilityKit.Game.Flow
         private readonly BattleViewAttachRootUtility _attachRoots;
         private BattleViewHierarchyManager _hierarchy;
         private bool _authorityDebugTint;
+        private Material _authorityMaterial;
 
         public BattleViewModelFactory(
             BattleViewPrimitiveFactory primitives = null,
@@ -39,6 +40,10 @@ namespace AbilityKit.Game.Flow
         public void SetAuthorityDebugTint(bool enabled)
         {
             _authorityDebugTint = enabled;
+            if (enabled || _authorityMaterial == null) return;
+            if (Application.isPlaying) Object.Destroy(_authorityMaterial);
+            else Object.DestroyImmediate(_authorityMaterial);
+            _authorityMaterial = null;
         }
 
         /// <summary>
@@ -212,32 +217,43 @@ namespace AbilityKit.Game.Flow
 
         private void ApplyAuthorityDebugTint(GameObject model)
         {
-            if (_authorityDebugTint) ApplyVisibilityTint(model);
+            if (!_authorityDebugTint) return;
+            if (_authorityMaterial == null) _authorityMaterial = CreateAuthorityMaterial();
+            ApplyAuthorityMaterial(model, _authorityMaterial);
         }
 
-        internal static void ApplyVisibilityTint(GameObject model)
+        internal static Material CreateAuthorityMaterial()
         {
-            if (model == null) return;
-            var renderers = model.GetComponentsInChildren<Renderer>(true);
-            var darkTint = new Color(0.32f, 0.36f, 0.39f, 1f);
-            var block = new MaterialPropertyBlock();
-            for (var i = 0; i < renderers.Length; i++)
+            var shader = Shader.Find("Standard");
+            if (shader == null || !shader.isSupported)
+                throw new System.InvalidOperationException("当前环境无法渲染确认视图的灰色材质。");
+
+            var material = new Material(shader)
             {
-                var renderer = renderers[i];
-                if (renderer == null) continue;
-                renderer.GetPropertyBlock(block);
+                color = new Color(0.28f, 0.30f, 0.33f),
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            material.SetFloat("_Glossiness", 0f);
+            return material;
+        }
+
+        internal static void ApplyAuthorityMaterial(GameObject actor, Material material)
+        {
+            foreach (var renderer in actor.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
+
                 var materials = renderer.sharedMaterials;
-                for (var materialIndex = 0; materialIndex < materials.Length; materialIndex++)
+                for (var index = 0; index < materials.Length; index++)
                 {
-                    var material = materials[materialIndex];
-                    if (material == null) continue;
-                    if (material.HasProperty("_BaseColor")) block.SetColor("_BaseColor", darkTint);
-                    if (material.HasProperty("_Color")) block.SetColor("_Color", darkTint);
+                    if (materials[index] != null) materials[index] = material;
+                    renderer.SetPropertyBlock(null, index);
                 }
-                renderer.SetPropertyBlock(block);
-                block.Clear();
+                renderer.SetPropertyBlock(null);
+                renderer.sharedMaterials = materials;
             }
         }
+
 
         private GameObject InstantiateOrFallback(MobaConfigDatabase configs, int modelId, System.Func<GameObject> fallback)
         {

@@ -77,6 +77,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     GetLocation(entries[1].OwnerType), entries[1].OwnerType.Name,
                     $"global object channel for '{group.Key}' is declared more than once"));
             }
+            foreach (var group in MobaEventMappingContract.EnumeratePublicationDeclarations(mappings)
+                         .GroupBy(entry => entry.EventName, StringComparer.Ordinal)
+                         .Where(group => group.Select(entry => entry.Publication).Distinct().Count() > 1))
+            {
+                var entries = group.ToArray();
+                context.ReportDiagnostic(Diagnostic.Create(MobaDiagnosticRules.InvalidEventMappingRule,
+                    entries[1].Location, new[] { entries[0].Location }, null, entries[1].OwnerName,
+                    $"publication capability for '{group.Key}' is declared with conflicting values"));
+            }
             foreach (var group in mappings.GroupBy(
                          MobaEventMappingContract.GetDuplicateKey,
                          StringComparer.Ordinal))

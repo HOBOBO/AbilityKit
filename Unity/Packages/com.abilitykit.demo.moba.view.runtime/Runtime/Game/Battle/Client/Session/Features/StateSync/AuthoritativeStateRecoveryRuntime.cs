@@ -873,6 +873,10 @@ namespace AbilityKit.Game.Flow
                 result = session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: allowPrediction,
                     withdrawPreviousOnFailure: true, allowPrediction: allowPrediction,
                     deferCandidate: session.DeferNetworkCandidate);
+#if UNITY_EDITOR
+                if (result == LocalStateSyncCastResult.Published && ReferenceEquals(session, HostedBattleCast))
+                    NetworkCandidatePublished?.Invoke();
+#endif
                 return;
             }
             catch (InvalidOperationException failure)
@@ -1237,6 +1241,9 @@ namespace AbilityKit.Game.Flow
                 FinishStateImport(snapshot.Frame);
             if (!_operation.IsCurrent(generation)) return;
 
+            if (observeCommitted == null && _localBinding?.NetworkFingerprint != null)
+                TryRebindReplacedHud(in snapshot, in materialized);
+            if (!_operation.IsCurrent(generation)) return;
             if (observeCommitted == null && _localBinding?.NetworkInputFailure is StateSyncNetworkBattleInput.InputGapException)
             {
                 TryRebindNetworkHud(in snapshot);

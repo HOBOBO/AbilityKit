@@ -61,6 +61,11 @@ namespace AbilityKit.Game.Flow
                 var economy = roster._economies[index];
                 baseline.ValidateRole(roster._rows[index].ActorId, economy.Version, economy.Slots);
             }
+            if (requireMovement && roster.SupportsLocalMovementInput)
+            {
+                roster._movementBaseline = baseline;
+                roster._movementFingerprint = fingerprint;
+            }
             var ownerIndex = Array.FindIndex(roster._rows, row => row.ActorId == proof.ActorId);
             var owner = roster._rows[ownerIndex]; var values = roster._economies[ownerIndex];
             var economyCut = new LocalStateSyncCastEconomy(values.Mana, values.Slots.Single(slot => slot.Slot == firstSlot),
@@ -77,12 +82,12 @@ namespace AbilityKit.Game.Flow
         /// <summary>
         /// 同次角色域封装既有领域基线，保持其独立版本；总预算由 v5 编解码器统一检查。
         /// </summary>
-        internal byte[] WriteCharacterNetwork(string fingerprint, int baselineVersion)
+        internal byte[] WriteCharacterNetwork(string fingerprint, int baselineVersion, bool forRecipient = false)
         {
             if (_characterHfsm == null) throw new InvalidOperationException("Character HFSM domain is not ready.");
             var baseline = baselineVersion switch {
                 1 => WriteNetwork(fingerprint), 2 => WriteMotionNetwork(fingerprint),
-                3 => WriteExecutionNetwork(fingerprint), 4 => WriteMovementNetwork(fingerprint),
+                3 => WriteExecutionNetwork(fingerprint, forRecipient), 4 => WriteMovementNetwork(fingerprint, forRecipient),
                 _ => throw new ArgumentException("Unsupported character baseline version.") };
             var value = new MobaSkillRecoveryPayloadV5 { Version = MobaSkillRecoveryCharacterCodec.Version,
                 Baseline = baseline, Characters = _characterHfsm.CopyValues() };

@@ -32,6 +32,9 @@ namespace AbilityKit.Demo.Moba.Services
                     Log.Warning($"[SkillRulePlanPhase] Rule plan executor missing. phase={PhaseId.Value}, triggerId={triggerId}, skillId={context.SkillId}, caster={context.CasterActorId}");
                 }
 
+#if NET10_0_OR_GREATER
+                using var ruleStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.rulePlan");
+#endif
                 var transaction = MobaSkillCommitTransaction.Capture(context);
                 MobaCombatTransactionPipeline transactions = null;
                 var ok = context.WorldServices != null &&

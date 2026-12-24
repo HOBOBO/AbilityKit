@@ -307,6 +307,45 @@ public sealed class MobaLubanConfigPipelineTests
     }
 
     [Fact]
+    public void Binary_modifier_descriptions_rebuild_independent_rows_without_reloading_references()
+    {
+        var assets = new ConsoleTextAssetLoader();
+        foreach (var type in new[] { typeof(BuffDTO), typeof(ContinuousProcessDTO) })
+        {
+            var table = MobaRuntimeConfigTableRegistry.Tables.Single(item => item.DtoType == type);
+            Assert.True(assets.TryLoadBytes($"luban/moba_bytes/{table.FilePath}.bytes", out var bytes));
+            var description = new MobaLubanBinaryGroupDeserializer(assets).DescribeTable(bytes, type);
+            var reader = MobaLubanBinaryGroupDeserializer.Instance;
+            var first = reader.CreateRows(description, type);
+            var expected = MobaLubanJsonGroupDeserializer.Create(assets).DeserializeFromText(description, type);
+            Assert.True(JToken.DeepEquals(JToken.FromObject(expected), JToken.FromObject(first)));
+            var modifiers = type == typeof(BuffDTO)
+                ? (Array)first.Cast<BuffDTO>().First(row => row.Modifiers.Length > 0).Modifiers
+                : first.Cast<ContinuousProcessDTO>().First(row => row.Modifiers.Length > 0).Modifiers;
+            Array.Clear(modifiers, 0, modifiers.Length);
+            var second = reader.CreateRows(description, type);
+            Assert.True(JToken.DeepEquals(JToken.FromObject(expected), JToken.FromObject(second)));
+            Assert.False(JToken.DeepEquals(JToken.FromObject(first), JToken.FromObject(second)));
+        }
+    }
+
+    [Fact]
+    public void Json_modifier_bindings_still_require_tables_and_validate_ids_and_kind()
+    {
+        var assets = new ConsoleTextAssetLoader();
+        Assert.True(assets.TryLoadBytes("luban/moba_bytes/modifier_templates.bytes", out var bytes));
+        var id = new moba_luban.ModifierTemplates(Luban.ByteBuf.Wrap(bytes)).DataList.First(row => (int)row.Kind == 0).Id;
+        var text = new JArray(new JObject { ["Id"] = 1, ["ModifierIds"] = new JArray(id, id) }).ToString();
+        var json = MobaLubanJsonGroupDeserializer.Create(assets);
+        Assert.Contains("Missing Luban reference", Assert.Throws<InvalidOperationException>(() =>
+            MobaLubanJsonGroupDeserializer.Instance.DeserializeFromText(text, typeof(BuffDTO))).Message);
+        Assert.Contains("duplicate modifier", Assert.Throws<InvalidOperationException>(() =>
+            json.DeserializeFromText(text, typeof(BuffDTO))).Message);
+        Assert.Contains("wrong-kind modifier", Assert.Throws<InvalidOperationException>(() =>
+            json.DeserializeFromText(text, typeof(ContinuousProcessDTO))).Message);
+    }
+
+    [Fact]
     public void Binary_effect_references_resolve_modifiers_and_tags()
     {
         var assets = new ConsoleTextAssetLoader();

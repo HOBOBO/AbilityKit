@@ -22,6 +22,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public const string InvalidBoundTriggerEventPayloadRuleId = "AKSG3005";
         public const string DuplicateBoundTriggerEventRuleId = "AKSG3006";
         public const string PreferBoundTriggerEventPublishRuleId = "AKSG3007";
+        public const string RequireGeneratedTriggerEventBindingRuleId = "AKSG3008";
         public const string InvalidTargetQueryFactoryRuleId = "AKSG4001";
         public const string DuplicateTargetQueryFactoryCodeRuleId = "AKSG4002";
         public const string IncompleteTargetQueryFactoryManifestRuleId = "AKSG4003";

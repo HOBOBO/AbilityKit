@@ -374,6 +374,9 @@ public sealed class SkillCommitAtomicityTests
             new SkillRulePlanPhaseDTO { TriggerIds = new[] { ReleaseTriggerId }, AbortOnFailure = true }, executor);
         release.Execute(context);
         Assert.Equal(!expected, context.IsAborted);
+        Assert.False(effects.TryGetCurrentExecutionContext(out _));
+        Assert.Equal(0L, effects.CurrentEffectContextId);
+        Assert.Empty(effects.CurrentActionChain);
         Assert.Equal(AbilityKit.Deterministic.Fixed64.FromInt32(mana), resource.Current);
         Assert.Equal(now + cooldownRemaining, skill.CooldownEndTimeMs);
         if (!expected) return;
@@ -382,6 +385,9 @@ public sealed class SkillCommitAtomicityTests
             new SkillRulePlanPhaseDTO { TriggerIds = new[] { CommitTriggerId }, AbortOnFailure = true }, executor);
         commit.Execute(context);
         Assert.False(context.IsAborted, context.FailReason);
+        Assert.False(effects.TryGetCurrentExecutionContext(out _));
+        Assert.Equal(0L, effects.CurrentEffectContextId);
+        Assert.Empty(effects.CurrentActionChain);
         Assert.Equal(AbilityKit.Deterministic.Fixed64.FromInt32(mana - 20), resource.Current);
         Assert.Equal(1000, skill.CooldownDurationMs);
         Assert.Equal(now + 1000L, skill.CooldownEndTimeMs);

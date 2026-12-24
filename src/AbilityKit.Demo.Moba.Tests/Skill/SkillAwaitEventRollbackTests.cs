@@ -1,6 +1,7 @@
 using AbilityKit.Core.Eventing;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Events.Summon;
+using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Systems;
@@ -167,19 +168,36 @@ public sealed class SkillAwaitEventRollbackTests
     public void Owner_summon_wait_observes_object_channel_after_typed_callbacks(bool restoreBeforePublish)
     {
         const int ownerActorId = 41;
+        var payload = new SummonEventPayload { OwnerActorId = ownerActorId, RootOwnerActorId = ownerActorId };
+        AssertWaitObservesObjectChannel(MobaSummonTriggering.Bound.SpawnedByOwner(ownerActorId), payload,
+            ownerActorId, restoreBeforePublish);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Fixed_respawn_wait_observes_object_channel_after_typed_callbacks(bool restoreBeforePublish)
+    {
+        const int actorId = 41;
+        var payload = new UnitEventPayload(actorId, default, default, default, default, 0, MobaExecutionKind.UnitRespawn);
+        AssertWaitObservesObjectChannel(MobaUnitTriggering.Bound.Respawn, payload, actorId, restoreBeforePublish);
+    }
+
+    private static void AssertWaitObservesObjectChannel<TPayload>(
+        MobaBoundTriggerEvent<TPayload> triggerEvent, TPayload payload, int casterActorId, bool restoreBeforePublish)
+    {
         var events = new EventBus();
-        var name = MobaSummonTriggering.Events.SpawnedByOwner(ownerActorId);
-        var triggerEvent = new MobaBoundTriggerEvent<SummonEventPayload>(name);
+        var name = triggerEvent.Name;
         var registry = new MobaEventSubscriptionRegistry();
         Assert.True(registry.TryGetArgsType(name, out var declaredType));
-        Assert.Equal(typeof(SummonEventPayload), declaredType);
+        Assert.Equal(typeof(TPayload), declaredType);
         var pipeline = new SkillCastPipeline();
         pipeline.AddPhase(new SkillAwaitEventPhase(new AbilityPipelinePhaseId("wait"),
             new SkillAwaitEventPhaseDTO { EventId = name, TimeoutMs = 1000 }));
         var config = new TestConfig();
         var aim = Vec3.Zero;
         var direction = Vec3.Forward;
-        var request = new SkillCastRequest(ownerActorId, 1, 1, 0, in aim, in direction, null, events, null, null);
+        var request = new SkillCastRequest(casterActorId, 1, 1, 0, in aim, in direction, null, events, null, null);
         var context = new SkillPipelineContext();
         context.Initialize(null, in request);
         var run = pipeline.Start(config, context);
@@ -201,7 +219,6 @@ public sealed class SkillAwaitEventRollbackTests
         var wait = Assert.IsType<SkillAwaitEventPhase>(Assert.Single(run.Phases));
         Assert.True(events.HasSubscribers(triggerEvent.ObjectKey));
         Assert.False(events.HasSubscribers(triggerEvent.Key));
-        var payload = new SummonEventPayload { OwnerActorId = ownerActorId, RootOwnerActorId = ownerActorId };
         events.Publish(triggerEvent.Key, in payload);
         run.Tick(0f);
         Assert.Equal(EAbilityPipelineState.Executing, run.State);

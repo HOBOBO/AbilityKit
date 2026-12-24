@@ -140,6 +140,11 @@ namespace AbilityKit.Demo.Moba.Services.EntityManager
             var hadMainType = ByMainType.TryGetKey(actorId, out var oldMainType);
             var hadUnitSubType = ByUnitSubType.TryGetKey(actorId, out var oldUnitSubType);
             var hadOwnerPlayer = ByOwnerPlayer.TryGetKey(actorId, out var oldOwnerPlayer);
+            if (!isNew && hadTeam && oldTeam == team && hadMainType && oldMainType == mainType &&
+                hadUnitSubType && oldUnitSubType == unitSubType && hadOwnerPlayer &&
+                string.Equals(oldOwnerPlayer.Value, ownerPlayer.Value, StringComparison.Ordinal))
+                return false;
+
             try
             {
                 _byActorId[actorId] = entity;

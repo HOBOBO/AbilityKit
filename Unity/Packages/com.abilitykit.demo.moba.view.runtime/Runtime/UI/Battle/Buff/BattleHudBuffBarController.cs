@@ -78,7 +78,7 @@ namespace AbilityKit.Game.Flow.Battle.Hud
                 }
                 else if (entry.SnapshotKind == PresentationCueSnapshotKind.ActiveBaselineEnd)
                 {
-                    _baseline.End(ReconcileBaselineActor);
+                    ReconcileCompleteBaseline();
                     continue;
                 }
 
@@ -198,22 +198,19 @@ namespace AbilityKit.Game.Flow.Battle.Hud
             _actorByInstanceKey.Remove(instanceKey);
         }
 
-        private void ReconcileBaselineActor(int actorId, ISet<string> desiredKeys)
+        private void ReconcileCompleteBaseline()
         {
-            if (!_barsByActorId.TryGetValue(actorId, out var bar) || bar == null) return;
-
             _baselineStaleKeys.Clear();
             foreach (var mapping in _actorByInstanceKey)
             {
-                if (mapping.Value == actorId && !desiredKeys.Contains(mapping.Key))
+                if (!_baseline.Contains(mapping.Value, mapping.Key))
                     _baselineStaleKeys.Add(mapping.Key);
             }
-
+            _baseline.End(null);
             for (var i = 0; i < _baselineStaleKeys.Count; i++)
             {
                 var key = _baselineStaleKeys[i];
-                bar.RemoveIcon(key);
-                _actorByInstanceKey.Remove(key);
+                RemoveStatus(_actorByInstanceKey[key], key);
             }
         }
 

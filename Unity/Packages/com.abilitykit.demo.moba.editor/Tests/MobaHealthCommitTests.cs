@@ -358,6 +358,16 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 "extension.before_shield",
                 MobaDamageStageRegistry.ShieldStageId,
             }));
+            Assert.That(StageEventBindings(stages), Is.EqualTo(new[]
+            {
+                DamagePipelineEvents.AfterBase,
+                "damage.test.first",
+                "damage.test.second",
+                DamagePipelineEvents.AfterMitigate,
+                DamagePipelineEvents.CalcFinal,
+                "damage.test.before_shield",
+                DamagePipelineEvents.AfterShield,
+            }));
             Assert.That(registry.Validate().Succeeded, Is.True);
         }
 
@@ -399,10 +409,10 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                     Assert.That(target.GetMobaAttrs().Hp, Is.EqualTo(MaxHp));
                 });
             using var before = eventBus.Subscribe(
-                new EventKey<MobaHealRequest>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.BeforeApply)),
+                HealPipelineEvents.Bound.BeforeApply.Key,
                 _ => pipelineEventCount++);
             using var after = eventBus.Subscribe(
-                new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.AfterApply)),
+                HealPipelineEvents.Bound.AfterApply.Key,
                 _ => pipelineEventCount++);
 
             var result = service.CommitHeal(
@@ -472,13 +482,13 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             var pipeline = new HealPipelineService(commitPort, eventBus);
             var events = new List<string>();
             using var before = eventBus.Subscribe(
-                new EventKey<MobaHealRequest>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.BeforeApply)),
+                HealPipelineEvents.Bound.BeforeApply.Key,
                 _ => events.Add("before"));
             using var committed = eventBus.Subscribe(
                 CreateHealthCommittedKey(),
                 _ => events.Add("committed"));
             using var after = eventBus.Subscribe(
-                new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.AfterApply)),
+                HealPipelineEvents.Bound.AfterApply.Key,
                 _ => events.Add("after"));
             var request = new MobaHealRequest(7, TargetActorId, 5, 50f, reasonKind: 3, reasonParam: 4);
 
@@ -499,7 +509,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             var pipeline = new HealPipelineService(commitPort, eventBus);
             var eventCount = 0;
             using var before = eventBus.Subscribe(
-                new EventKey<MobaHealRequest>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.BeforeApply)),
+                HealPipelineEvents.Bound.BeforeApply.Key,
                 _ => eventCount++);
             using var committed = eventBus.Subscribe(
                 CreateHealthCommittedKey(),
@@ -606,7 +616,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             SetPrivateField(service, "_executionContexts", (MobaExecutionContextRegistry)null);
             var beforeCount = 0;
             using var before = eventBus.Subscribe(
-                new EventKey<MobaHealRequest>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.BeforeApply)),
+                HealPipelineEvents.Bound.BeforeApply.Key,
                 _ => beforeCount++);
 
             Assert.Throws<InvalidOperationException>(() => service.CommitHeal(7, TargetActorId, 5, 10f));
@@ -861,10 +871,10 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             });
             var stages = new List<string>();
             using var beforeCalc = eventBus.Subscribe(
-                new EventKey<AttackInfo>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.BeforeCalc)),
+                DamagePipelineEvents.Bound.BeforeCalc.Key,
                 _ => stages.Add("before_calc"));
             using var afterApply = eventBus.Subscribe(
-                new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+                DamagePipelineEvents.Bound.AfterApply.Key,
                 _ => stages.Add("after_apply"));
             var attack = new AttackInfo
             {
@@ -1048,7 +1058,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                     MaxValue = Fixed64.FromSingle(20f), InitialValue = Fixed64.FromSingle(20f), AbsorbRatio = Fixed64.One,
                     StackingPolicy = ShieldStackingPolicy.Independent, ConsumePolicy = ShieldConsumePolicy.PriorityThenOldest
                 });
-            using var beforeApply = eventBus.Subscribe(new EventKey<AttackCalcInfo>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.BeforeApply)),
+            using var beforeApply = eventBus.Subscribe(DamagePipelineEvents.Bound.BeforeApply.Key,
                 _ => { if (scenario == 7) shields.RemoveActor(TargetActorId); });
             using var trace = new MobaTraceRegistry();
             trace.AttachExecutionContexts(_damageExecutionContexts[_damageExecutionContexts.Count - 1]);
@@ -1095,9 +1105,9 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 transactions.Register(new DelegateTransactionInterceptor<MobaDamageTransaction>((transaction, current, context) =>
                 { if (current == MobaCombatTransactionStage.Complete) throw new InvalidOperationException("complete failure"); }));
             var pipeline = CreateDamagePipeline(80f, eventBus, transactions, out var target, out _, collector);
-            using var beforeApply = eventBus.Subscribe(new EventKey<AttackCalcInfo>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.BeforeApply)),
+            using var beforeApply = eventBus.Subscribe(DamagePipelineEvents.Bound.BeforeApply.Key,
                 _ => { if (scenario == 0) throw new InvalidOperationException("before apply failure"); });
-            using var afterApply = eventBus.Subscribe(new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+            using var afterApply = eventBus.Subscribe(DamagePipelineEvents.Bound.AfterApply.Key,
                 _ => { if (scenario == 1) throw new InvalidOperationException("after apply failure"); });
             using var trace = new MobaTraceRegistry();
             trace.AttachExecutionContexts(_damageExecutionContexts[_damageExecutionContexts.Count - 1]);
@@ -1134,7 +1144,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             var pipeline = CreateDamagePipeline(80f, eventBus, transactions, out var target, out _);
             var eventCount = 0;
             using var attackCreated = eventBus.Subscribe(
-                new EventKey<AttackInfo>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AttackCreated)),
+                DamagePipelineEvents.Bound.AttackCreated.Key,
                 _ => eventCount++);
             var attack = new AttackInfo
             {
@@ -1313,7 +1323,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             using var committedSubscription = eventBus.Subscribe(
                 CreateHealthCommittedKey(), _ => committed++);
             using var afterSubscription = eventBus.Subscribe(
-                new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(HealPipelineEvents.AfterApply)),
+                HealPipelineEvents.Bound.AfterApply.Key,
                 _ => after++);
 
             var result = new HealPipelineService(commitPort, eventBus)
@@ -1476,14 +1486,12 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
 
         private static EventKey<MobaHealthChangeResult> CreateHealthCommittedKey()
         {
-            return new EventKey<MobaHealthChangeResult>(
-                TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted));
+            return DamagePipelineEvents.Bound.HealthCommitted.Key;
         }
 
         private static EventKey<UnitDieEventPayload> CreateUnitDieKey()
         {
-            return new EventKey<UnitDieEventPayload>(
-                TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.Die));
+            return MobaUnitTriggering.Bound.Die.Key;
         }
 
         private static MobaActorBuildSpec CreateSpec()
@@ -1510,6 +1518,13 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             var ids = new string[stages.Count];
             for (var i = 0; i < stages.Count; i++) ids[i] = stages[i].Id;
             return ids;
+        }
+
+        private static string[] StageEventBindings(IReadOnlyList<MobaDamageStageDescriptor> stages)
+        {
+            var eventIds = new string[stages.Count];
+            for (var i = 0; i < stages.Count; i++) eventIds[i] = stages[i].EventBinding.Name;
+            return eventIds;
         }
 
         private sealed class TestHealStage : IMobaHealPipelineStage

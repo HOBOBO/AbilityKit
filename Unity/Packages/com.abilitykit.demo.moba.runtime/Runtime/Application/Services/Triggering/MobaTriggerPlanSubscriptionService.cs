@@ -446,6 +446,9 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
 
             public bool Evaluate(in TArgs args, in ExecCtx<IWorldResolver> ctx)
             {
+#if NET10_0_OR_GREATER
+                using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.subscription.evaluate");
+#endif
                 var gatePassed = _gates.CanExecute(_ownerKey, _triggerId);
                 if (!gatePassed)
                 {
@@ -463,7 +466,11 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
                 using (_gates.BeginEvaluationScope(in source))
                 {
                     var ownerCtx = ctx.WithBlackboards(_ownerBlackboards);
-                    var planPassed = _inner.Evaluate(in args, in ownerCtx);
+                    bool planPassed;
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.subscription.predicate"))
+#endif
+                        planPassed = _inner.Evaluate(in args, in ownerCtx);
                     _recordEvaluation?.Invoke(_ownerKey, _triggerId, true, true, planPassed);
                     return planPassed;
                 }
@@ -471,11 +478,19 @@ namespace AbilityKit.Demo.Moba.Services.Triggering
 
             public void Execute(in TArgs args, in ExecCtx<IWorldResolver> ctx)
             {
+#if NET10_0_OR_GREATER
+                using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.subscription.execute");
+#endif
                 if (!_gates.CanExecute(_ownerKey, _triggerId)) return;
                 if (!_gates.TryGetExecutionSource(_ownerKey, _triggerId, out var source)) return;
 
                 var ownerCtx = ctx.WithBlackboards(_ownerBlackboards);
-                if (_effects.ExecuteOwnerBoundTriggerActions(_triggerId, args, in ownerCtx, in source, _inner))
+                bool executed;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.subscription.actions"))
+#endif
+                    executed = _effects.ExecuteOwnerBoundTriggerActions(_triggerId, args, in ownerCtx, in source, _inner);
+                if (executed)
                 {
                     _gates.Complete(_ownerKey, _triggerId);
                 }

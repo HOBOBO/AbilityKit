@@ -107,13 +107,13 @@ public sealed class MobaDelayedSummonReplayTests(ITestOutputHelper output)
             var events = new List<SpawnRecord>();
             var eventBus = services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>();
             using var subscription = eventBus.Subscribe(
-                new EventKey<SummonEventPayload>(TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.Spawned)),
+                MobaSummonTriggering.Bound.Spawned.Key,
                 e => { if (e.OwnerActorId == caster) events.Add(new SpawnRecord(battle.Context.LastFrame, e.SummonActorId)); });
-            var ownerEventId = TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.SpawnedByOwner(caster));
             var ownerTyped = new List<SummonEventPayload>();
             var ownerUntyped = new List<object>();
-            using var ownerTypedSubscription = eventBus.Subscribe(new EventKey<SummonEventPayload>(ownerEventId), ownerTyped.Add);
-            using var ownerUntypedSubscription = eventBus.Subscribe(new EventKey<object>(ownerEventId), ownerUntyped.Add);
+            var ownerTrigger = MobaSummonTriggering.Bound.SpawnedByOwner(caster);
+            using var ownerTypedSubscription = eventBus.Subscribe(ownerTrigger.Key, ownerTyped.Add);
+            using var ownerUntypedSubscription = eventBus.Subscribe(ownerTrigger.ObjectKey, ownerUntyped.Add);
 
             if (checkpointRunningCast)
             {

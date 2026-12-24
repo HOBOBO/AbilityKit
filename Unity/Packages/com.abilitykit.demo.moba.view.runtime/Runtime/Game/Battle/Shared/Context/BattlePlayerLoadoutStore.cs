@@ -40,6 +40,14 @@ namespace AbilityKit.Game.Flow
             return true;
         }
 
+        internal int CommittedActorId(string playerId)
+        {
+            if (_bindings != null)
+                foreach (var binding in _bindings)
+                    if (string.Equals(binding.PlayerId, playerId, StringComparison.OrdinalIgnoreCase)) return binding.ActorId;
+            return 0;
+        }
+
         private static bool SameBindings(MobaStateSyncPlayerBinding[] left, MobaStateSyncPlayerBinding[] right)
         {
             if (left == null || left.Length != right.Length) return false;

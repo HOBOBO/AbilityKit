@@ -47,11 +47,10 @@ namespace AbilityKit.Demo.Moba.Rollback
 
         internal void ValidateProjectedActorRoster(RollbackSnapshotPreflightContext context, int[] actorIds)
         {
-            var payload = context.RequirePayload(Key).ToArray();
-            var target = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(payload);
+            var target = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(context.RequirePayload(Key).Span);
             if (actorIds == null || target.ActorIds == null || !actorIds.AsSpan().SequenceEqual(target.ActorIds))
                 throw new InvalidOperationException("Provider actor roster differs from target lifecycle roster.");
-            _lifecycle.PrepareSnapshot(context, payload);
+            _lifecycle.PrepareSnapshot(context, target);
         }
 
         /// <summary>
@@ -60,7 +59,8 @@ namespace AbilityKit.Demo.Moba.Rollback
         /// </summary>
         public void ValidateSnapshot(RollbackSnapshotPreflightContext context)
         {
-            var target = _lifecycle.PrepareSnapshot(context, context.RequirePayload(Key).ToArray());
+            var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(context.RequirePayload(Key).Span);
+            var target = _lifecycle.PrepareSnapshot(context, checkpoint);
             var sections = target.Sections;
             var metadata = MobaSkillLifecycleCheckpointCodec.Decode<MobaAreaRuntimeRollbackCheckpoint>(sections["areas"]);
             if (metadata == null || metadata.Version != 1 || metadata.Areas == null)

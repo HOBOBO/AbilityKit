@@ -485,7 +485,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                     : settings.Version == 2
                     ? LocalStateSyncBattleRosterCut.CaptureFiniteMotion(world, in stamp, rows, settings.Mask, networkProjection: true)
                     : LocalStateSyncBattleRosterCut.CaptureWithFlight(world, in stamp, rows, settings.Mask, networkProjection: true);
-                var bytes = cut.WriteCharacterNetwork(settings.Fingerprint, settings.Version);
+                var bytes = cut.WriteCharacterNetwork(settings.Fingerprint, settings.Version, forRecipient: true);
                 sample = new MobaCommittedSkillSample(_battleId, _worldId, tick, playerId, actorId, version,
                     sourceConnectionGeneration, inputGeneration, through, bytes);
                 SkillRecoveryUnavailableReason = string.Empty;

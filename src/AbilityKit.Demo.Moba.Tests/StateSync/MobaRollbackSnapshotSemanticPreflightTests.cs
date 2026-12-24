@@ -19,8 +19,59 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 /// Cross-provider semantic checks must fail while the world is still untouched. These tests use
 /// the same detached payload parsers as the coordinator, with a tiny synthetic target frame.
 /// </summary>
-public sealed class MobaRollbackSnapshotSemanticPreflightTests
+[Collection("Moba rollback allocation measurements")]
+public sealed class MobaRollbackSnapshotSemanticPreflightTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact]
+    public void Active_summon_preflight_and_import_reuse_warm_buffers()
+    {
+        using var fixture = SummonFixture.Create(hasSummonMeta: true);
+        var relation = fixture.CreateActualRelationProvider();
+        var payload = relation.Export(fixture.Frame);
+        fixture.CreateProviders(relation, payload);
+        var context = new RollbackSnapshotPreflightContext(fixture.Frame, fixture.Snapshot.Entries, null);
+        const int iterations = 512;
+        static long Measure(Action action)
+        {
+            for (var index = 0; index < 128; index++) action();
+            var start = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var index = 0; index < iterations; index++) action();
+            return System.GC.GetAllocatedBytesForCurrentThread() - start;
+        }
+        var preflight = Measure(() => relation.ValidateSnapshot(context));
+        var reader = new MobaEntitasComponentRollbackProvider.ActorSummaryReader();
+        var components = Measure(() => reader.ReadActors(fixture.ComponentPayload, fixture.Frame.Value));
+        var import = Measure(() => relation.Import(fixture.Frame, payload));
+        output.WriteLine($"Active summon B/op: preflight={preflight / iterations}, import={import / iterations}, components={components / iterations}");
+        Assert.Equal(payload, relation.Export(fixture.Frame));
+        Assert.Equal(0, import);
+        Assert.True(components < iterations * 1024L, $"Component inspection allocated {components} bytes");
+    }
+
+    [Fact]
+    public void Summon_preflight_rechecks_same_frame_and_recovers_after_invalid_components()
+    {
+        using var valid = SummonFixture.Create(hasSummonMeta: true);
+        using var invalid = SummonFixture.Create(hasSummonMeta: false);
+        var relation = valid.CreateActualRelationProvider();
+        var payload = relation.Export(valid.Frame);
+        valid.CreateProviders(relation, payload);
+        invalid.CreateProviders(relation, payload);
+        var good = new RollbackSnapshotPreflightContext(valid.Frame, valid.Snapshot.Entries, null);
+        var bad = new RollbackSnapshotPreflightContext(invalid.Frame, invalid.Snapshot.Entries, null);
+        relation.ValidateSnapshot(good);
+        var error = Assert.Throws<InvalidOperationException>(() => relation.ValidateSnapshot(bad));
+        Assert.Contains("SummonMeta", error.Message);
+        relation.ValidateSnapshot(good);
+        Assert.Equal(payload, relation.Export(valid.Frame));
+
+        var empty = new MobaSummonRollbackProvider(new MobaSummonService(), valid.Actors, valid.Skills).Export(valid.Frame);
+        relation.Import(valid.Frame, empty);
+        Assert.Equal(empty, relation.Export(valid.Frame));
+        relation.Import(valid.Frame, payload);
+        Assert.Equal(payload, relation.Export(valid.Frame));
+    }
+
     [Theory]
     [InlineData("missing-projectile")]
     [InlineData("missing-actor")]

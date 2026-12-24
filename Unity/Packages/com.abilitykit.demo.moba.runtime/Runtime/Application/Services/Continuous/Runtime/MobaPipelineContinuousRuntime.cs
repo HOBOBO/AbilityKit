@@ -92,6 +92,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         public void TickManaged(float deltaTimeSeconds)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.managed.pipeline");
+#endif
             if (!IsActive || deltaTimeSeconds <= 0f) return;
 
             AdvanceElapsed(deltaTimeSeconds);

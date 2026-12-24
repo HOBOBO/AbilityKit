@@ -1,17 +1,83 @@
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.Share.ECS;
 using AbilityKit.Ability.Share.ECS.Entitas;
 using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.World.Services.Attributes;
+using AbilityKit.Attributes.Core;
+using AbilityKit.Demo.Moba.Attributes;
+using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Diagnostics;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.ECS;
 using AbilityKit.Effect;
+using AbilityKit.Modifiers;
 using Xunit;
 
 namespace AbilityKit.Demo.Moba.Tests.Diagnostics;
 
 public sealed class MobaBattleDiagnosticSnapshotCaptureTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Sample_MissingOrEmptyExplanation_PreservesRawModifier(bool registerExplanation)
+    {
+        var session = new BattleDiagnosticSessionScope("attribute-test", "world", 1);
+        var attributes = new BattleDiagnosticActorAttributeStore(session);
+        var registry = new MobaActorRegistry();
+        var entity = new ActorContext().CreateEntity();
+        var context = new AttributeContext();
+        var group = new AttributeGroup("sample", context);
+        group.SetBase(MobaAttributeIds.PHYSICS_ATTACK, 20f);
+        group.AddModifier(MobaAttributeIds.PHYSICS_ATTACK, ModifierOp.Add, 5f, 77);
+        entity.AddAttributeGroup(group, context);
+        registry.Register(10, entity);
+
+        var explanations = new EmptyExplanationService();
+        var injection = WorldTestInjector.For(new MobaBattleDiagnosticStateSampler(
+                registry, new BattleDiagnosticStateStore(session), () => 27, () => 100L))
+            .With<IBattleDiagnosticActorAttributeStore>(attributes);
+        if (registerExplanation)
+            injection.With<IMobaContinuousModifierExplainService>(explanations);
+        var sampler = injection.Build();
+
+        Assert.True(sampler.Sample(), sampler.LastSampleError);
+        Assert.Equal(27, sampler.LastSuccessfulSampleFrame);
+        if (registerExplanation)
+            Assert.Equal((10, MobaContinuousModifierTargetKind.Attribute), Assert.Single(explanations.Calls));
+        else
+            Assert.Empty(explanations.Calls);
+        var attribute = Assert.Single(attributes.QueryActorAttributes(1, 27, 10).Items,
+            item => item.AttributeId == MobaAttributeIds.PHYSICS_ATTACK.RawId);
+        Assert.Equal(20f, attribute.BaseValue);
+        Assert.Equal(25f, attribute.FinalValue);
+        Assert.Equal(1, attribute.ModifierCount);
+        var modifier = Assert.Single(attributes.QueryActorAttributeModifiers(2, 27, 10).Items);
+        Assert.Equal(77, modifier.SourceId);
+        Assert.False(modifier.HasExplanation);
+    }
+
+    private sealed class EmptyExplanationService : IMobaContinuousModifierExplainService
+    {
+        public List<(int ActorId, int TargetKind)> Calls { get; } = new();
+
+        public IReadOnlyList<MobaContinuousModifierExplainResult> ExplainActiveModifiers(int ownerActorId, int targetKind)
+        {
+            Calls.Add((ownerActorId, targetKind));
+            return Array.Empty<MobaContinuousModifierExplainResult>();
+        }
+
+        public IReadOnlyList<MobaContinuousModifierExplainResult> ExplainActiveModifiers(int ownerActorId) =>
+            throw new NotSupportedException();
+
+        public IReadOnlyList<MobaContinuousModifierExplainResult> ExplainActiveModifiers(int ownerActorId, int targetKind, int targetId) =>
+            throw new NotSupportedException();
+
+        public bool TryExplainModifier(MobaContinuousModifierEntry entry, out MobaContinuousModifierExplainResult result) =>
+            throw new NotSupportedException();
+    }
+
     [Fact]
     public void EffectApplication_RoundTripsOnlyTheObservedInstanceAndKeepsUnobservedSourceMissing()
     {
@@ -50,6 +116,31 @@ public sealed class MobaBattleDiagnosticSnapshotCaptureTests
     private sealed class EffectObserverProvider(IEffectApplicationObserver observer) : IServiceProvider
     {
         public object? GetService(Type serviceType) => serviceType == typeof(IEffectApplicationObserver) ? observer : null;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalSession_ActorStoresRemainAvailableRegardlessOfTrace(bool withTrace)
+    {
+        var builder = CreateBuilder();
+        if (withTrace)
+            builder.AddModule(new MobaTraceAdapterModule());
+        using var container = builder.Build();
+        using var scope = container.CreateScope();
+        var session = scope.Resolve<IBattleDiagnosticReadOnlySession>();
+        var info = session.SessionInfo;
+        Assert.Equal(withTrace, info.Supports(BattleDiagnosticCapabilities.Trace));
+        Assert.True(info.Supports(BattleDiagnosticCapabilities.ActorAttributes));
+        Assert.True(info.Supports(BattleDiagnosticCapabilities.ActorBuffs));
+        Assert.True(info.Supports(BattleDiagnosticCapabilities.ActorTags));
+        Assert.True(info.Supports(BattleDiagnosticCapabilities.ActorEffects));
+        Assert.True(info.Supports(BattleDiagnosticCapabilities.RuntimeObjects));
+
+        var buffs = scope.Resolve<IBattleDiagnosticActorBuffStore>();
+        Assert.True(buffs.TryReplaceSnapshot(27, new long[] { 10 }, Array.Empty<BattleDiagnosticActorBuff>()));
+        Assert.Equal(buffs.Revision, session.ActorBuffStoreRevision);
+        Assert.Equal(BattleDiagnosticQueryPhase.Empty, session.QueryActorBuffs(1, 27, 10).Status.Phase);
     }
 
     [Fact]
@@ -114,6 +205,7 @@ public sealed class MobaBattleDiagnosticSnapshotCaptureTests
                 WorldServiceProfile.Default,
                 new[] { typeof(MobaBattleDiagnosticSnapshotCapture).Assembly },
                 new[] { "AbilityKit.Demo.Moba.Services" }))
+            .RegisterExternalInstance<IMobaContinuousModifierExplainService>(new EmptyExplanationService())
             .RegisterExternalInstance(new MobaBattleDiagnosticEventCollector(
                 new BattleDiagnosticSessionScope("snapshot-test", "world", 1),
                 16,

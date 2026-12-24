@@ -121,7 +121,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             var currentContext = new RollbackSnapshotPreflightContext(frame, entries, context.Providers);
             var current = MobaSkillLifecycleSnapshotIndex.Read(frame, currentPayload);
             var components = MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
-                currentContext.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), frame.Value);
+                currentContext.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).Span, frame.Value);
             var launcherIds = new HashSet<int>();
             foreach (var component in components)
                 if (component.HasProjectileLauncher) launcherIds.Add(component.ActorId);

@@ -34,6 +34,48 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
     private const string RuleDirectory = "ability/rules";
     private const string RulePath = RuleDirectory + "/nested/override.json";
 
+    [Fact]
+    public void Published_revision_matches_legacy_token_tree()
+    {
+        Assert.True(new ConsoleTextAssetLoader().TryLoadText("luban/" + AggregatePath, out var json));
+        var database = new TriggerPlanJsonDatabase();
+        database.LoadFromJson(json);
+        var canonical = AssertCanonicalRevision(json);
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(canonical))), database.ContentRevision);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"Strings":{"2":"二","10":"十","-1":null},"Templates":{"z":{},"A":{"Defaults":{"中":{"ConstValue":-0.125},"a":null}}}}""")]
+    [InlineData("""{"Triggers":[{"TriggerId":3,"EventName":"a\n\"b","Scope":1,"Actions":[{"Args":{"b":{"ConstValue":1e-15},"A":{"ConstValue":-0.0}}}]},{"TriggerId":1}]}""")]
+    public void Revision_preserves_nested_keys_defaults_and_arrays(string json) => AssertCanonicalRevision(json);
+
+    private static string AssertCanonicalRevision(string json)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic;
+        var database = typeof(TriggerPlanJsonDatabase);
+        var dto = JsonConvert.DeserializeObject(json, database.GetNestedType("TriggerPlanDatabaseDto", flags)!)!;
+        var expected = (string)database.GetMethod("RenderCanonicalRevision", flags | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, new object[] { JToken.FromObject(dto, new JsonSerializer()) })!;
+        var actual = (string)database.GetMethod("SerializeRevision", flags | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, new[] { dto })!;
+        Assert.Equal(expected, actual);
+        return actual;
+    }
+
+    [Fact]
+    public void Revision_render_preserves_legacy_ordinal_order_and_nested_array_order()
+    {
+        var render = typeof(TriggerPlanJsonDatabase).GetMethod("RenderCanonicalRevision",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var source = JObject.Parse("""{"z":{},"a":[{"中":"值\n","B":null,"A":true},2,1],"Z":[],"10":0.25,"2":-1}""");
+        var original = source.ToString(Formatting.None);
+        Assert.Equal("""{"10":0.25,"2":-1,"Z":[],"a":[{"A":true,"B":null,"中":"值\n"},2,1],"z":{}}""",
+            (string)render.Invoke(null, new object[] { source })!);
+        Assert.Equal(original, source.ToString(Formatting.None));
+    }
+
     [Theory]
     [InlineData("give_damage", true)]
     [InlineData("add_shield", true)]
@@ -120,6 +162,53 @@ public sealed class MobaTriggerPlanLoadingBaselineTests(ITestOutputHelper output
     {
         Assert.DoesNotContain(typeof(MobaPlanPredicateFunctions).Assembly.GetTypes(),
             type => !type.IsAbstract && typeof(AutoPredicate).IsAssignableFrom(type));
+    }
+
+    [Fact]
+    public void Integrity_rejects_event_id_that_does_not_match_event_name()
+    {
+        const string eventName = "test.event_id.contract";
+        const int triggerId = 990100;
+        var events = new MobaEventSubscriptionRegistry();
+        events.RegisterExact<ProjectileHitArgs>(eventName);
+        var plan = new TriggerPlan<object>(0, 0, triggerId);
+        var database = new TriggerPlanJsonDatabase();
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(
+            triggerId,
+            eventName,
+            TriggeringIdUtil.GetEventEid(eventName) + 1,
+            TriggerPlanScope.Global,
+            in plan));
+
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, events, new PayloadAccessorRegistry(), report);
+
+        var diagnostic = Assert.Single(report.Entries,
+            entry => entry.Code == "moba.trigger.plan.event_id_mismatch");
+        Assert.EndsWith(".eventId", diagnostic.Path);
+    }
+
+    [Fact]
+    public void Integrity_accepts_event_id_derived_from_event_name()
+    {
+        const string eventName = "test.event_id.contract.valid";
+        const int triggerId = 990099;
+        var events = new MobaEventSubscriptionRegistry();
+        events.RegisterExact<ProjectileHitArgs>(eventName);
+        var plan = new TriggerPlan<object>(0, 0, triggerId);
+        var database = new TriggerPlanJsonDatabase();
+        database.AddRecord(new TriggerPlanJsonDatabase.Record(
+            triggerId,
+            eventName,
+            TriggeringIdUtil.GetEventEid(eventName),
+            TriggerPlanScope.Global,
+            in plan));
+
+        var report = new MobaRuntimeValidationReport();
+        MobaTriggerPlanIntegrityValidator.ValidateDatabase(database, events, new PayloadAccessorRegistry(), report);
+
+        Assert.DoesNotContain(report.Entries,
+            entry => entry.Code == "moba.trigger.plan.event_id_mismatch");
     }
 
     [Theory]

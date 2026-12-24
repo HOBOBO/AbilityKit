@@ -4,7 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using AbilityKit.Ability.Host;
+using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host.Extensions.Moba.CreateWorld;
+using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Ability.World.DI;
@@ -62,7 +64,7 @@ namespace AbilityKit.Game.Test.UnitTest
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
             config.UseStateSyncSkillRecovery = true;
-            config.UseStateSyncInputBatch = _options!.StateSyncMovement;
+            config.UseStateSyncInputBatch = _options!.StateSyncMovement || _options.StateSyncMoveCast;
             BattleSessionFeature.TraceHeadlessStateSyncDispatch = _options.TraceStateSyncDispatch || _options.IsolateRepeatedCandidateValidation;
             config.EnableGmTools = true;
             /* 本地 Orleans 使用当前协议目录，克隆宿主资产后覆盖，避免写回共享配置。 */
@@ -78,7 +80,8 @@ namespace AbilityKit.Game.Test.UnitTest
             }
             else config.GatewaySO = runtimeGateway;
             selection.SelectRemote(config, config.Preset);
-            config.AdditionalWorldModules = new IWorldModule[] { new StateSyncSpawnModule(), StateSyncRecipe(_options!.StateSyncRecipe, _options.StateSyncMovement) };
+            config.AdditionalWorldModules = new IWorldModule[] { new StateSyncSpawnModule(), StateSyncRecipe(_options!.StateSyncRecipe,
+                _options.StateSyncMovement || _options.StateSyncMoveCast) };
             _stateSyncConfigured = config;
         }
 
@@ -123,6 +126,12 @@ namespace AbilityKit.Game.Test.UnitTest
             private readonly BattleContext _context;
             private readonly ClientOptions _options;
             private readonly BattleSessionFeature _feature;
+            private int _comparisonSamples;
+            private bool _tintVerified;
+            private string[] _routedBuffKeys = Array.Empty<string>();
+            private IDisposable? _cueSubscription;
+            private int _comparisonLead;
+            private float _comparisonMaxDistance;
             private readonly AuthoritativeStateRecoveryRuntime _recovery;
             private readonly DateTime _started = DateTime.UtcNow;
             private readonly LocalCandidateConfigDescriptionReuse _configDescriptions;
@@ -161,7 +170,7 @@ namespace AbilityKit.Game.Test.UnitTest
             internal StateSyncPredictionProbe(BattleContext context, ClientOptions options)
             {
                 _context = context; _options = options;
-                _compileConfigWriters = options.StateSyncMovement && options.TraceStateSyncDispatch &&
+                _compileConfigWriters = (options.StateSyncMovement ? options.TraceStateSyncDispatch : options.CompareWorlds) &&
                     !options.IsolateRepeatedCandidateValidation &&
                     Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_COMPILE_CONFIG_WRITERS") == "1";
                 _configDescriptions = new LocalCandidateConfigDescriptionReuse(
@@ -172,8 +181,314 @@ namespace AbilityKit.Game.Test.UnitTest
                 _feature = AbilityKit.Game.Flow.Battle.Replay.BattleReplayControlProvider.Current as BattleSessionFeature ??
                     throw new InvalidOperationException("No current formal battle session.");
                 _recovery = _feature.HostedStateSyncRecovery;
+                if (!options.StateSyncMovement)
+                    _cueSubscription = context.FrameSnapshots?.Subscribe<AbilityKit.Demo.Moba.Share.PresentationCueData[]>(
+                        MobaOpCodes.Snapshot.PresentationCue, (_, entries) => _routedBuffKeys = entries.Where(cue =>
+                            cue.Domain == PresentationCueDomain.Buff && cue.SnapshotKind == PresentationCueSnapshotKind.ActiveBaseline &&
+                            cue.TargetActorId == context.LocalActorId).Select(cue => cue.InstanceKey).ToArray());
+                if (options.CompareWorlds)
+                {
+                    _feature.SetComparisonRequested(true);
+                    _feature.StateComparisonPresented += SampleComparison;
+                    if (!options.StateSyncMovement && options.Role == options.StateSyncCaster)
+                    {
+                        _recovery.NetworkHudInputSampling += TrySubmitComparisonCast;
+                        _recovery.NetworkCandidatePublished += SampleCastReplay;
+                    }
+                }
                 if (options.StateSyncMovement && options.TraceStateSyncDispatch) _recovery.BeginMoveTrace = BeginMoveTrace;
                 _recovery.ExperimentStartLast = options.StateSyncMovement && options.ExperimentStartLast;
+            }
+
+            private int _comparisonFrame = -1;
+            private sealed class RemoteCastCycle
+            {
+                public int firstHudTick, firstExpiryTick, firstFallbackTick;
+                public int firstPredictionAfterExpiryTick, firstTintedPairAfterExpiryTick;
+                public int predictionFrame, tintedFrame, missingViewSamples, staleSamples, tintMisses, predictionLostSamples;
+                public double predictionSeconds, tintedSeconds;
+                public readonly System.Collections.Generic.List<object> tintWait = new();
+
+                internal void RecordTintWait(string reason) => tintWait.Add(new {
+                    reason, frame = Time.frameCount, seconds = Time.realtimeSinceStartupAsDouble
+                });
+
+                internal void ObservePrediction(int tick)
+                {
+                    if (firstPredictionAfterExpiryTick != 0 || firstExpiryTick == 0 || firstFallbackTick == 0 ||
+                        tick <= Math.Max(firstExpiryTick, firstFallbackTick)) return;
+                    firstPredictionAfterExpiryTick = tick;
+                    predictionFrame = Time.frameCount;
+                    predictionSeconds = Time.realtimeSinceStartupAsDouble;
+                }
+            }
+
+            private readonly System.Collections.Generic.List<RemoteCastCycle> _remoteCycles = new();
+            private RemoteCastCycle? CurrentRemoteCycle => _remoteCycles.Count == 0 ? null : _remoteCycles[_remoteCycles.Count - 1];
+            private void SampleCastReplay()
+            {
+                var session = _session;
+                if (session == null || !ReferenceEquals(session, _recovery.HostedBattleCast) || !session.HasPrediction ||
+                    ReferenceEquals(_sampledReplay, session.LastReplay)) return;
+                _sampledReplay = session.LastReplay;
+                if (session.LastReplay.Any(step => step.Commands.Count > 0)) _pendingReplay++;
+            }
+
+            private DateTime? _bothModelsReady;
+            private int _modelReadyTick;
+            private int _bothModelsReadyTick;
+            private bool WaitForModels => _options.CompareWorlds && !_options.StateSyncMovement;
+
+            private void ObserveModelReadiness()
+            {
+                if (!WaitForModels || _bothModelsReady.HasValue || !_tintVerified || _session == null ||
+                    !ReferenceEquals(_session, _recovery.HostedBattleCast)) return;
+                var suffix = ".comparison-ready." + _session.Scope.Stream.ToString("N");
+                var owner = _options.Role == ClientRole.Owner;
+                if (_modelReadyTick == 0)
+                {
+                    var ownPath = owner ? _options.OwnerObservedSignalPath : _options.MemberObservedSignalPath;
+                    File.WriteAllText(ownPath + suffix, _session.Scope.ActorId.ToString(CultureInfo.InvariantCulture));
+                    _modelReadyTick = _session.AuthorityTick;
+                }
+                var peerPath = owner ? _options.MemberObservedSignalPath : _options.OwnerObservedSignalPath;
+                if (!File.Exists(peerPath + suffix)) return;
+                _bothModelsReady = DateTime.UtcNow;
+                _bothModelsReadyTick = _session.AuthorityTick;
+                if (_casts == 0) _nextCast = _bothModelsReady.Value;
+            }
+
+            private void TrySubmitComparisonCast()
+            {
+                var session = _session;
+                if (_options.StateSyncMoveCast && _moveStops.Count != _casts + 1) return;
+                var wait = DateTime.UtcNow - _nextCast;
+                if (session == null || !ReferenceEquals(session, _recovery.HostedBattleCast) ||
+                    !_bothModelsReady.HasValue || _casts >= 2 || wait < TimeSpan.Zero || !session.HasPrediction ||
+                    session.HasInputBarrier || session.PendingCount != 0 ||
+                    wait.TotalSeconds < 8 && session.ClockTick - session.AuthorityTick < 18)
+                    return;
+                SubmitProbeCast();
+            }
+
+            private void SubmitProbeCast()
+            {
+                var session = _session!;
+                var clock = _recovery.NetworkPredictionClock;
+                File.AppendAllText(_options.ResultPath + ".input.jsonl", JsonConvert.SerializeObject(new {
+                    frame = Time.frameCount, elapsedSeconds = (DateTime.UtcNow - _started).TotalSeconds,
+                    session.ClockTick, session.AuthorityTick, session.LastInputSequence, session.PendingCount,
+                    clockReason = clock?.Reason.ToString(), clockTarget = clock?.TargetTick, clockSteps = clock?.Steps,
+                    slot = 2, revision = _networkRevision, bothModelsReadyTick = _bothModelsReadyTick
+                }) + Environment.NewLine);
+                _context.SubmitHudSkillClick(2);
+                _casts++;
+                _nextCast = DateTime.UtcNow.AddSeconds(12);
+            }
+
+            private int _presentations, _unpaired, _outOfDate;
+            private int _castPresentationFrame = -1;
+            private bool SampleCastOnPresentation => _options.CompareWorlds && !_options.StateSyncMovement &&
+                _options.Role == _options.StateSyncCaster;
+
+            private void SampleCastPresentation(bool pendingActivity, BattleHudBuffIconView[] icons, bool poseMatches)
+            {
+                var session = _session!;
+                var current = session.Observation;
+                if (pendingActivity) _predictedBeforeConfirmation++;
+                if (poseMatches && current.MotionCount > 0) _motionPose++;
+                if (pendingActivity && current.BuffCount > 0 && session.PublishedWorld is LocalStateSyncBattleCastWorld candidate &&
+                    candidate.ProjectionWorld.Services.TryResolve<MobaPresentationCueSnapshotService>(out var cues) &&
+                    cues.TryCaptureStateSyncBaseline(new FrameIndex(session.ClockTick), out var baseline))
+                {
+                    var activeBuffs = MobaPresentationCueSnapshotCodec.Deserialize(baseline.Payload)
+                        .Where(cue => cue.TargetActorId == session.Scope.ActorId && cue.Domain == (int)PresentationCueDomain.Buff &&
+                            cue.SnapshotKind == (int)PresentationCueSnapshotKind.ActiveBaseline).ToArray();
+                    var keys = activeBuffs.Select(cue => cue.InstanceKey).ToArray();
+                    if (_context.LocalActorId == session.Scope.ActorId && icons.Any(icon => icon.TargetActorId == session.Scope.ActorId &&
+                        keys.Contains(icon.InstanceKey) && _routedBuffKeys.Contains(icon.InstanceKey))) _predictedHud++;
+                    File.AppendAllText(_options.ResultPath + ".buff.jsonl", JsonConvert.SerializeObject(new {
+                        frame = Time.frameCount, session.ClockTick, session.AuthorityTick, session.Scope.ActorId,
+                        hasRoster = candidate.PublishedRoster != null, keys, routedKeys = _routedBuffKeys, _context.LocalActorId,
+                        cues = activeBuffs.Select(cue => new { cue.OwnerKind, cue.Stage, cue.RemainingSeconds }),
+                        icons = icons.Select(icon => new { icon.TargetActorId, icon.InstanceKey })
+                    }) + Environment.NewLine);
+                }
+            }
+
+            private void SampleComparison()
+            {
+                if (SampleCastOnPresentation && _castPresentationFrame != Time.frameCount && _session is { } session &&
+                    ReferenceEquals(_recovery.HostedBattleCast, session) && session.HasPrediction)
+                {
+                    var current = session.Observation;
+                    var pendingActivity = session.PendingCount > 0 && current.RunnerCount + current.BuffCount + current.MotionCount > 0;
+                    if (pendingActivity || current.MotionCount > 0)
+                    {
+                        _castPresentationFrame = Time.frameCount;
+                        var icons = ReadActiveBuffIcons();
+                        var poseMatches = TryGetViewPosition(_context, session.Scope.ActorId, out var pose) &&
+                            Vector3.Distance(pose, new Vector3(current.Position.X, current.Position.Y, current.Position.Z)) < 0.02f;
+                        SampleCastPresentation(pendingActivity, icons, poseMatches);
+                    }
+                }
+                if (_comparisonFrame == Time.frameCount) return;
+                _presentations++;
+                var cycle = CurrentRemoteCycle;
+                var recovering = cycle != null && cycle.firstExpiryTick > 0 && cycle.firstTintedPairAfterExpiryTick == 0;
+                if (recovering && _session != null && ReferenceEquals(_recovery.HostedBattleCast, _session) && _session.HasPrediction)
+                    cycle.ObservePrediction(_session.AuthorityTick);
+                var waitingForPair = recovering && cycle.firstPredictionAfterExpiryTick > 0;
+                if (_session != null && ReferenceEquals(_recovery.HostedBattleCast, _session) && _session.HasPrediction &&
+                    _feature.TryGetComparisonContexts(out var prediction, out var confirmed) &&
+                    TryGetViewPosition(prediction, _session.Scope.ActorId, out var predictedPosition) &&
+                    TryGetViewPosition(confirmed, _session.Scope.ActorId, out var confirmedPosition))
+                {
+                    if (confirmed.LastFrame != _session.AuthorityTick || prediction.LastFrame != _session.PublishedTick ||
+                        prediction.LastFrame < confirmed.LastFrame || confirmed.LastFrame <= 0)
+                    {
+                        _outOfDate++;
+                        if (waitingForPair) cycle.staleSamples++;
+                        return;
+                    }
+                    _comparisonFrame = Time.frameCount;
+                    _comparisonSamples++;
+                    if (waitingForPair && confirmed.LastFrame >= cycle.firstPredictionAfterExpiryTick)
+                    {
+                        if (HasComparisonTint(_feature, prediction, confirmed, _session.Scope.ActorId, cycle.RecordTintWait))
+                        {
+                            cycle.firstTintedPairAfterExpiryTick = confirmed.LastFrame;
+                            cycle.tintedFrame = Time.frameCount;
+                            cycle.tintedSeconds = Time.realtimeSinceStartupAsDouble;
+                            if (_options.StateSyncReplaceHero && _remoteCycles.Count == 2)
+                                File.WriteAllText(ReplacementSignal, confirmed.LastFrame.ToString(CultureInfo.InvariantCulture));
+                        }
+                        else cycle.tintMisses++;
+                    }
+                    if (!_tintVerified)
+                        _tintVerified = HasComparisonTint(_feature, prediction, confirmed, _session.Scope.ActorId);
+                    _comparisonLead = Math.Max(_comparisonLead, prediction.LastFrame - confirmed.LastFrame);
+                    var distance = Vector3.Distance(predictedPosition, confirmedPosition);
+                    _comparisonMaxDistance = Mathf.Max(_comparisonMaxDistance, distance);
+                    if (_options.StateSyncMovement && _stopFrame > 0 && !_moving && _session.PendingCount == 0 &&
+                        _session.TerminalThrough == _session.LastInputSequence && _session.TerminalThrough > _lastMoveSequence)
+                        _stop.Observe(_networkRevision, _session.Scope.ActorId, confirmed.LastFrame, distance);
+                }
+                else
+                {
+                    _unpaired++;
+                    if (waitingForPair)
+                    {
+                        if (_session == null || !_session.HasPrediction) cycle.predictionLostSamples++;
+                        else cycle.missingViewSamples++;
+                    }
+                }
+            }
+
+            private static BattleHudBuffIconView[] ReadActiveBuffIcons()
+            {
+                var icons = UnityEngine.Object.FindObjectsOfType<BattleHudBuffIconView>()
+                    .Where(icon => icon.gameObject.activeInHierarchy && icon.IsActive).ToArray();
+                if (icons.GroupBy(icon => (icon.transform.parent, icon.TargetActorId, icon.InstanceKey)).Any(group => group.Count() > 1))
+                    throw new InvalidOperationException("Duplicate active Buff HUD instance.");
+                return icons;
+            }
+
+            private readonly System.Collections.Generic.List<object> _moveStops = new();
+            private int _moveStartTick, _buffSeenForCast, _expiredForCast;
+            private float _moveOrigin;
+
+            private int ReplacementHero => _options.StateSyncReplacementHeroId;
+            private int _boundActor, _boundHero, _proofActor, _proofTick;
+            private int _previousActor, _replacementActor, _replacementTick, _requestTick;
+            private string ReplacementSignal => _options.OwnerObservedSignalPath + ".second-pair";
+
+            private void ObserveReplacement(bool caster)
+            {
+                var session = _session!;
+                var room = _controller?.CurrentSnapshot;
+                if (room?.Players == null) return;
+                var player = room.Players.Single(entry => string.Equals(entry.AccountId, room.OwnerAccountId,
+                    StringComparison.Ordinal) == (_options.StateSyncCaster == ClientRole.Owner));
+                var playerId = new PlayerId(player.PlayerId.ToString(CultureInfo.InvariantCulture));
+                var actor = _context.CommittedPlayerActorId(playerId.Value);
+                if (actor <= 0) return;
+                if (_previousActor == 0) _previousActor = actor;
+                _boundActor = actor;
+                _boundHero = _context.BuildEffectivePlayerLoadouts().Where(loadout => loadout.PlayerId.Value == playerId.Value)
+                    .Select(loadout => loadout.HeroId).SingleOrDefault();
+                if (_recovery.CommittedSkillRecovery is { } proof && proof.Tick == _recovery.CommittedTiming?.Tick)
+                {
+                    _proofActor = proof.ActorId;
+                    _proofTick = proof.Tick;
+                }
+                if (actor == _previousActor)
+                {
+                    if (!caster || _requestTick != 0 || _casts != 2 || _expiredForCast != 2 ||
+                        !File.Exists(ReplacementSignal) || !session.HasPrediction || session.HasInputBarrier ||
+                        session.Scope.ActorId != actor || session.PendingCount != 0 ||
+                        session.TerminalThrough != session.LastInputSequence) return;
+                    if (_boundHero == ReplacementHero) throw new InvalidOperationException("Replacement must change the hero.");
+                    var debug = new BattleLocalDebugController(() => _context, () => BattleFlowDebugProvider.CurrentHud);
+                    if (!debug.TryReplaceHero(ReplacementHero, out var reason)) throw new InvalidOperationException(reason);
+                    _requestTick = session.AuthorityTick;
+                    return;
+                }
+                if ((actor == _context.LocalActorId) != caster || _boundHero != ReplacementHero ||
+                    !ReferenceEquals(_recovery.HostedBattleCast, session) || !session.HasPrediction ||
+                    session.Scope.ActorId != _context.LocalActorId ||
+                    !_feature.TryGetComparisonContexts(out var prediction, out var confirmed) ||
+                    confirmed.LastFrame != session.AuthorityTick || prediction.LastFrame != session.PublishedTick ||
+                    !HasComparisonTint(_feature, prediction, confirmed, actor)) return;
+                _replacementActor = actor;
+                _replacementTick = session.AuthorityTick;
+            }
+
+            private void ObserveMoveCast(bool expired, int localIcons)
+            {
+                var session = _session!;
+                if (_casts > 0 && localIcons > 0 && session.Observation.BuffCount > 0) _buffSeenForCast = _casts;
+                if (expired && _buffSeenForCast == _casts && session.Observation.MotionCount == 0 &&
+                    session.Observation.RunnerCount == 0) _expiredForCast = _casts;
+                if (!_bothModelsReady.HasValue || _moveStops.Count != _casts || _expiredForCast != _casts ||
+                    !session.HasPrediction || session.HasInputBarrier || !ReferenceEquals(_recovery.HostedBattleCast, session)) return;
+                if (_options.StateSyncReplaceHero && _casts == 2 &&
+                    (_replacementActor == 0 || session.Scope.ActorId != _replacementActor)) return;
+                var direction = _casts == 1 ? -1f : 1f;
+                if (_moving)
+                {
+                    if (DateTime.UtcNow < _turnAt || session.LastInputSequence <= _moveStartSequence) return;
+                    _lastMoveSequence = session.LastInputSequence;
+                    _context.SetHudMove(0f, 0f);
+                    _context.EndHudMove();
+                    _moving = false;
+                    _stopFrame = Time.frameCount;
+                    return;
+                }
+                if (session.PendingCount != 0 || session.TerminalThrough != session.LastInputSequence ||
+                    !_feature.TryGetComparisonContexts(out var prediction, out var confirmed) ||
+                    confirmed.LastFrame != session.AuthorityTick || prediction.LastFrame != session.PublishedTick ||
+                    !TryGetViewPosition(confirmed, session.Scope.ActorId, out var position) ||
+                    !TryGetViewPosition(prediction, session.Scope.ActorId, out var predicted)) return;
+                if (_stopFrame > 0)
+                {
+                    var distance = (position.x - _moveOrigin) * direction;
+                    if (session.TerminalThrough <= _lastMoveSequence || session.AuthorityTick <= _moveStartTick ||
+                        distance <= 0.01f || Vector3.Distance(position, predicted) > 0.02f) return;
+                    _moveStops.Add(new { actorId = session.Scope.ActorId, afterCasts = _casts, startTick = _moveStartTick, stopTick = session.AuthorityTick,
+                        moveSequence = _lastMoveSequence, stopSequence = session.TerminalThrough, signedDistance = distance,
+                        error = Vector3.Distance(position, predicted) });
+                    _stopFrame = 0;
+                    return;
+                }
+                _moveOrigin = position.x;
+                _moveStartTick = session.AuthorityTick;
+                _moveStartSequence = session.LastInputSequence;
+                _context.BeginHudMove();
+                _context.SetHudMove(direction, 0f);
+                _turnAt = DateTime.UtcNow.AddSeconds(1);
+                _moving = true;
+                _movePulses++;
             }
 
             internal bool Tick()
@@ -181,11 +496,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 _probePass++;
                 FlushRoundTrips();
                 FlushCandidateDiagnostics();
-                PollNetwork();
-                /*
-                 * EditorApplication.update 可能在同一渲染帧内运行多次。
-                 * 表现证据每个实际帧只采一次，避免空转次数被记为独立样本。
-                 */
+                PollNetwork(_context, _options, ref _networkRevision, ref _networkReadDenials);
                 if (_sampledFrame == Time.frameCount) return false;
                 _sampledFrame = Time.frameCount;
                 if (_session != null && _recovery.HostedBattleCast is { } replacement &&
@@ -194,6 +505,13 @@ namespace AbilityKit.Game.Test.UnitTest
                     replacement.MeasureRecovery = true;
                     replacement.DeferNetworkCandidate = _session.DeferNetworkCandidate;
                     _session = replacement;
+                    if (WaitForModels)
+                    {
+                        _tintVerified = false;
+                        _bothModelsReady = null;
+                        _modelReadyTick = _bothModelsReadyTick = 0;
+                    }
+                    _stop.Reset();
                     _observedPublication = 0;
                     if (_options.StateSyncMovement)
                     {
@@ -211,7 +529,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         if (_options.IsolateRepeatedCandidateValidation && settings.Version != 4)
                             throw new InvalidOperationException("Candidate validation isolation requires recovery v4.");
                         _session = _feature.AttachHostedNetworkHudBattleCast(in scope, () => TakeCandidate(bootstrap),
-                            settings.Fingerprint, 2, 3, settings.Version, settings.Mask, _options.StateSyncMovement, 2d / 30);
+                            settings.Fingerprint, 2, 3, settings.Version, settings.Mask, _options.StateSyncMovement || _options.StateSyncMoveCast, 2d / 30);
                         _bootstrap = bootstrap;
                     }
                     catch
@@ -231,6 +549,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     _nextCast = DateTime.UtcNow.AddSeconds(2);
                 }
                 var session = _session;
+                ObserveModelReadiness();
                 var timing = _recovery.CommittedTiming;
                 var clock = _recovery.NetworkPredictionClock;
                 var sampledInput = _recovery.NetworkPredictionInput;
@@ -275,24 +594,36 @@ namespace AbilityKit.Game.Test.UnitTest
                 }
                 var pendingActivity = session.HasPrediction && session.PendingCount > 0 &&
                     current.RunnerCount + current.BuffCount + current.MotionCount > 0;
-                if (pendingActivity) _predictedBeforeConfirmation++;
-                var icons = UnityEngine.Object.FindObjectsOfType<BattleHudBuffIconView>()
-                    .Where(icon => icon.gameObject.activeInHierarchy && icon.IsActive).ToArray();
-                if (icons.GroupBy(icon => (icon.transform.parent, icon.TargetActorId, icon.InstanceKey)).Any(group => group.Count() > 1))
-                    throw new InvalidOperationException("Duplicate active Buff HUD instance.");
+                var icons = ReadActiveBuffIcons();
                 var localIcons = icons.Count(icon => icon.TargetActorId == _context.LocalActorId);
                 var remoteIcons = icons.Length - localIcons;
                 _localHud = Math.Max(_localHud, localIcons);
                 _remoteHud = Math.Max(_remoteHud, remoteIcons);
-                if (pendingActivity && localIcons > 0) _predictedHud++;
                 var poseMatches = session.HasPrediction && TryGetViewPosition(_context, session.Scope.ActorId, out var pose) &&
                     Vector3.Distance(pose, new Vector3(current.Position.X, current.Position.Y, current.Position.Z)) < 0.02f;
-                if (poseMatches && current.MotionCount > 0) _motionPose++;
+                if (!SampleCastOnPresentation) SampleCastPresentation(pendingActivity, icons, poseMatches);
                 var authorityCues = _recovery.CommittedCueBaseline;
-                if (authorityCues != null && icons.Length == 0 && _localHud + _remoteHud > 0 && current.BuffCount == 0 &&
+                var expired = authorityCues != null && icons.Length == 0 && _localHud + _remoteHud > 0 && current.BuffCount == 0 &&
                     !MobaPresentationCueSnapshotCodec.Deserialize(authorityCues).Any(entry =>
                         entry.Domain == (int)PresentationCueDomain.Buff &&
-                        entry.SnapshotKind == (int)PresentationCueSnapshotKind.ActiveBaseline)) _expiredHud++;
+                        entry.SnapshotKind == (int)PresentationCueSnapshotKind.ActiveBaseline);
+                if (expired) _expiredHud++;
+                if (_options.CompareWorlds && !_options.StateSyncMovement && _options.Role != _options.StateSyncCaster)
+                {
+                    var cycle = CurrentRemoteCycle;
+                    if (remoteIcons > 0 && (cycle == null || cycle.firstExpiryTick > 0))
+                    {
+                        cycle = new RemoteCastCycle { firstHudTick = session.AuthorityTick };
+                        _remoteCycles.Add(cycle);
+                    }
+                    if (cycle != null)
+                    {
+                        if (!session.HasPrediction && cycle.firstFallbackTick == 0 && cycle.firstExpiryTick == 0)
+                            cycle.firstFallbackTick = session.AuthorityTick;
+                        if (expired && cycle.firstExpiryTick == 0) cycle.firstExpiryTick = session.AuthorityTick;
+                        if (session.HasPrediction) cycle.ObservePrediction(session.AuthorityTick);
+                    }
+                }
                 var budget = _recovery.NetworkPredictionBudget;
                 if (budget.HasValue) _shadowRtt?.Observe(budget.Value);
                 var updateStamp = $"{budget?.RoundTripSample}/{session.ClockTick}/{session.AuthorityTick}/{session.PendingCount}/{session.TerminalThrough}/" +
@@ -370,6 +701,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 }
                 if (session.LastCandidateFailure != null) throw new InvalidOperationException("Candidate recovery failed.", session.LastCandidateFailure);
                 var caster = _options.Role == _options.StateSyncCaster;
+                if (_options.StateSyncMoveCast && caster) ObserveMoveCast(expired, localIcons);
+                if (_options.StateSyncReplaceHero && _replacementActor == 0) ObserveReplacement(caster);
                 if (_options.StateSyncMovement && timing.HasValue)
                     SampleMovementPose(caster, timing.Value.Tick, session, newReplay);
                 if (_options.StateSyncMovement && caster)
@@ -394,6 +727,7 @@ namespace AbilityKit.Game.Test.UnitTest
                             _context.SetHudMove(0f, 0f);
                             _context.EndHudMove();
                             _stopFrame = _sampledFrame;
+                            _stop.Reset();
                             _moving = false;
                             _nextCast = DateTime.UtcNow.AddSeconds(_movePulses == 1 ? 5 : 1);
                         }
@@ -408,19 +742,10 @@ namespace AbilityKit.Game.Test.UnitTest
                         _moving = true;
                     }
                 }
-                if (!_options.StateSyncMovement && caster && session.HasPrediction && DateTime.UtcNow >= _nextCast && _casts < 2)
-                {
-                    File.AppendAllText(_options.ResultPath + ".input.jsonl", JsonConvert.SerializeObject(new {
-                        frame = _sampledFrame, elapsedSeconds = (DateTime.UtcNow - _started).TotalSeconds,
-                        session.ClockTick, session.AuthorityTick, session.LastInputSequence, session.PendingCount,
-                        clockReason, clockTarget = clock?.TargetTick, clockSteps = clock?.Steps,
-                        slot = 2, revision = _networkRevision
-                    }) + Environment.NewLine);
-                    _context.SubmitHudSkillClick(2);
-                    _casts++;
-                    _nextCast = DateTime.UtcNow.AddSeconds(12);
-                }
-                if (DateTime.UtcNow - _started < TimeSpan.FromSeconds(30)) return false;
+                if (!_options.CompareWorlds && !_options.StateSyncMovement && caster && session.HasPrediction &&
+                    DateTime.UtcNow >= _nextCast && _casts < 2) SubmitProbeCast();
+                var duration = !_options.CompareWorlds ? 30 : _options.StateSyncMovement ? 45 : 55;
+                if (DateTime.UtcNow - (_bothModelsReady ?? _started) < TimeSpan.FromSeconds(duration)) return false;
                 var buff = _options.StateSyncRecipe != "pipeline-only";
                 var passed = _options.StateSyncMovement
                     ? _published > 0 && session.PendingCount == 0 && session.TerminalThrough == session.LastInputSequence &&
@@ -432,7 +757,31 @@ namespace AbilityKit.Game.Test.UnitTest
                         (_options.StateSyncRecipe != "pipeline-buff-motion" || _motionPose > 0)
                     : session.AuthorityTick > 0 && _casts == 0 && session.PendingCount == 0 &&
                         (!buff || _remoteHud > 0 && _expiredHud > 0);
+                passed &= !_options.CompareWorlds || (_comparisonSamples > 0 && (_options.StateSyncMovement || !caster || _casts == 2));
+                passed &= !WaitForModels || _bothModelsReady.HasValue;
+                passed &= !_options.StateSyncReplaceHero || _replacementActor > 0 && (!caster ||
+                    _requestTick > 0 && _replacementTick > _requestTick && session.Scope.ActorId == _replacementActor);
+                passed &= !_options.StateSyncMoveCast || !caster || _moveStops.Count == 3 && !_moving &&
+                    session.PendingCount == 0 && session.TerminalThrough == session.LastInputSequence;
                 File.WriteAllText(_options.ResultPath + ".state-sync.json", JsonConvert.SerializeObject(new {
+                    moveCast = _options.StateSyncMoveCast, moveStops = _moveStops,
+                    replacement = _options.StateSyncReplaceHero ? new { previousActor = _previousActor,
+                        boundActor = _boundActor, boundHero = _boundHero, lastProofActor = _proofActor, lastProofTick = _proofTick,
+                        actor = _replacementActor, hero = ReplacementHero, tick = _replacementTick, requestTick = _requestTick } : null,
+                    comparisonSamples = _comparisonSamples, comparisonLead = _comparisonLead, comparisonStatus = _feature.ComparisonStatus,
+                    presentations = _presentations, unpaired = _unpaired, outOfDate = _outOfDate,
+                    comparisonActor = session.Scope.ActorId, comparisonMaxDistance = _comparisonMaxDistance, stoppedDistance = _stop.Distance,
+                    stoppedRevision = _stop.Revision, stoppedActor = _stop.Actor, stoppedSamples = _stop.Samples, stoppedConfirmed = _stop.Confirmed,
+                    comparisonTintVerified = _tintVerified,
+                    modelReadyTick = _modelReadyTick, bothModelsReadyTick = _bothModelsReadyTick,
+                    remoteObservation = new {
+                        firstHudTick = _remoteCycles.FirstOrDefault()?.firstHudTick ?? 0,
+                        firstExpiryTick = _remoteCycles.FirstOrDefault()?.firstExpiryTick ?? 0,
+                        firstFallbackTick = _remoteCycles.FirstOrDefault()?.firstFallbackTick ?? 0,
+                        firstPredictionAfterExpiryTick = _remoteCycles.FirstOrDefault()?.firstPredictionAfterExpiryTick ?? 0,
+                        firstTintedPairAfterExpiryTick = _remoteCycles.FirstOrDefault()?.firstTintedPairAfterExpiryTick ?? 0,
+                        lastAuthorityTick = session.AuthorityTick, cycles = _remoteCycles
+                    },
                     success = passed, recipe = _options.StateSyncRecipe, caster, published = _published, active = _active,
                     movementOnly = _options.StateSyncMovement, movePulses = _movePulses, rebasedMoves = _rebasedMoves,
                     isolationRequested = _options.IsolateRepeatedCandidateValidation, candidateCount = _worldNumber,
@@ -453,6 +802,10 @@ namespace AbilityKit.Game.Test.UnitTest
                     targetFrameRate = Application.targetFrameRate, vSyncCount = QualitySettings.vSyncCount,
                     graphics = SystemInfo.graphicsDeviceType.ToString()
                 }, Formatting.Indented));
+                if (WaitForModels && !_bothModelsReady.HasValue)
+                    throw new InvalidOperationException($"Comparison readiness timeout: localTint={_tintVerified}, pairs={_comparisonSamples}, status={_feature.ComparisonStatus}.");
+                if (_options.CompareWorlds && _comparisonSamples == 0)
+                    throw new InvalidOperationException("No comparison samples: " + _feature.ComparisonStatus);
                 if (!passed && _options.StateSyncMovement)
                     throw new InvalidOperationException($"Movement evidence missing: published={_published}, pulses={_movePulses}, moving={_moving}, reversed={_reversed}, " +
                         $"stopFrame={_stopFrame}, displacement={_maxDisplacement}, pending={session.PendingCount}, terminal={session.TerminalThrough}/{session.LastInputSequence}, lastMove={_lastMoveSequence}.");
@@ -543,8 +896,10 @@ namespace AbilityKit.Game.Test.UnitTest
                     .WithHostMode(BattleHostMode.Local).WithSync(BattleSyncMode.SnapshotAuthority, BattleViewEventSourceMode.SnapshotOnly)
                     .WithLaunchSpec(launch).WithCreateWorld(init.OpCode, init.Payload).Build();
                 var options = SessionMobaWorldBootstrapFactory.CreateWorldOptions(plan, new WorldId(name));
+                if (_options.StateSyncReplaceHero)
+                    options.ServiceBuilder.RegisterInstance<IMobaGameStartPort>(new LocalStateSyncBattleCastWorld.CommittedRosterStart());
                 var servicesMs = watch.Elapsed.TotalMilliseconds;
-                var recipe = StateSyncRecipe(_options.StateSyncRecipe, _options.StateSyncMovement);
+                var recipe = StateSyncRecipe(_options.StateSyncRecipe, _options.StateSyncMovement || _options.StateSyncMoveCast);
                 recipe.ConfigDescriptions = _configDescriptions;
                 recipe.TriggerDocuments = _triggerDocuments;
                 options.Modules.Add(recipe);
@@ -628,37 +983,39 @@ namespace AbilityKit.Game.Test.UnitTest
                 }
             }
 
-            private void PollNetwork()
+            private readonly StopEvidence _stop = new();
+
+            internal static void PollNetwork(BattleContext context, ClientOptions options, ref string revisionApplied, ref int denials)
             {
-                if (string.IsNullOrEmpty(_options.NetworkControlPath) || !File.Exists(_options.NetworkControlPath)) return;
+                if (string.IsNullOrEmpty(options.NetworkControlPath) || !File.Exists(options.NetworkControlPath)) return;
                 NetworkControl? command;
                 /*
                  * 热调文件可能正在被本地工具替换或写入；下一次轮询重读完整命令，
                  * 不发布半份参数，也不因暂态短读终止联网验收。
                  */
-                try { command = JsonConvert.DeserializeObject<NetworkControl>(File.ReadAllText(_options.NetworkControlPath)); }
-                catch (UnauthorizedAccessException) when (_networkReadDenials < 3)
+                try { command = JsonConvert.DeserializeObject<NetworkControl>(File.ReadAllText(options.NetworkControlPath)); }
+                catch (UnauthorizedAccessException) when (denials < 3)
                 {
-                    _networkReadDenials++;
+                    denials++;
                     return;
                 }
                 catch (IOException) { return; }
                 catch (JsonException) { return; }
-                _networkReadDenials = 0;
+                denials = 0;
                 if (command == null) return;
                 var revision = command.Revision.ToString(CultureInfo.InvariantCulture);
-                if (command.Revision <= (int.TryParse(_networkRevision, out var previous) ? previous : 0)) return;
+                if (command.Revision <= (int.TryParse(revisionApplied, out var previous) ? previous : 0)) return;
                 if (command.SendLatencyMs < 0 || command.SendLatencyMs > 60000 ||
                     command.ReceiveLatencyMs < 0 || command.ReceiveLatencyMs > 60000 ||
                     command.JitterMs < 0 || command.JitterMs > 60000 || command.Revision <= 0)
                     throw new InvalidOperationException("Invalid network control.");
-                var condition = _context.NetworkCondition;
+                var condition = context.NetworkCondition;
                 if (condition?.HasPipeline != true) throw new InvalidOperationException("The battle connection has no conditioning pipeline.");
                 condition.UpdateScenario(new NetworkConditionScenario(NetworkConditionProfile.Ideal,
                     new NetworkConditionScenario.Phase(0, long.MaxValue, new NetworkConditionProfile(command.SendLatencyMs, command.JitterMs, 0, 0, 0), NetworkConditionDirection.Outbound),
                     new NetworkConditionScenario.Phase(0, long.MaxValue, new NetworkConditionProfile(command.ReceiveLatencyMs, command.JitterMs, 0, 0, 0), NetworkConditionDirection.Inbound)), command.Seed);
-                _networkRevision = revision;
-                File.AppendAllText(_options.ResultPath + ".network.jsonl", JsonConvert.SerializeObject(new {
+                revisionApplied = revision;
+                File.AppendAllText(options.ResultPath + ".network.jsonl", JsonConvert.SerializeObject(new {
                     command.Revision, command.SendLatencyMs, command.ReceiveLatencyMs, command.JitterMs, command.Seed,
                     condition.ConnectionId, condition.AttachmentVersion, condition.IsEnabled, timestamp = DateTime.UtcNow
                 }) + Environment.NewLine);
@@ -800,6 +1157,10 @@ namespace AbilityKit.Game.Test.UnitTest
 
             public void Dispose()
             {
+                _feature.StateComparisonPresented -= SampleComparison;
+                _recovery.NetworkHudInputSampling -= TrySubmitComparisonCast;
+                _recovery.NetworkCandidatePublished -= SampleCastReplay;
+                _cueSubscription?.Dispose();
                 _recovery.BeginMoveTrace = null;
                 _recovery.ExperimentStartLast = false;
                 FlushRoundTrips();

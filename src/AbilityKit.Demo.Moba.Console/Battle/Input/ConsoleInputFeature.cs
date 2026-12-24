@@ -83,8 +83,11 @@ namespace AbilityKit.Demo.Moba.Console.Battle.Input
                 return;
             }
 
-            ProcessMoveInput();
-            ProcessSkillInput();
+            using var input = AbilityKit.Diagnostics.ThreadStage.Begin("moba.flow.input");
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.input.move"))
+                ProcessMoveInput();
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.input.skill"))
+                ProcessSkillInput();
 
             _inputQueue.Flush();
         }
@@ -170,6 +173,7 @@ namespace AbilityKit.Demo.Moba.Console.Battle.Input
                 return;
             }
 
+            using var submit = AbilityKit.Diagnostics.ThreadStage.Begin("moba.input.submit");
             _inputSink.Submit(frame, new[] { command });
         }
 

@@ -176,6 +176,8 @@ namespace AbilityKit.Game.Flow
 
         private int _snapshotLocalActorId;
 
+        internal int CommittedPlayerActorId(string playerId) => _playerLoadouts.CommittedActorId(playerId);
+
         /// <summary>
         /// 仅提交已通过世界准入的完整绑定；主控只由认证玩家决定，允许显式清空。
         /// </summary>

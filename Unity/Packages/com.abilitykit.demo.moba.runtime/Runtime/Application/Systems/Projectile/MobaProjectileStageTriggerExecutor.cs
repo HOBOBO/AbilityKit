@@ -3,13 +3,14 @@ using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Logging;
 using AbilityKit.Demo.Moba.Services;
+using AbilityKit.Demo.Moba.Systems;
 
 namespace AbilityKit.Demo.Moba.Runtime.Application.Systems.Projectile
 {
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Spawn, typeof(ProjectileSpawnEvent), BindingMember = nameof(ProjectileTriggering.Events.Spawn))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Tick, typeof(ProjectileTickEvent), BindingMember = nameof(ProjectileTriggering.Events.Tick))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Exit, typeof(ProjectileExitEvent), BindingMember = nameof(ProjectileTriggering.Events.Exit))]
-    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(ProjectileTriggering.Events.Hit, typeof(ProjectileHitEvent), BindingMember = nameof(ProjectileTriggering.Events.Hit))]
+    [MobaTriggerEvent(ProjectileTriggering.Events.Spawn, typeof(ProjectileSpawnEvent), BindingMember = nameof(ProjectileTriggering.Events.Spawn), Publication = MobaTriggerPublication.TypedOnly)]
+    [MobaTriggerEvent(ProjectileTriggering.Events.Tick, typeof(ProjectileTickEvent), BindingMember = nameof(ProjectileTriggering.Events.Tick), Publication = MobaTriggerPublication.TypedOnly)]
+    [MobaTriggerEvent(ProjectileTriggering.Events.Exit, typeof(ProjectileExitEvent), BindingMember = nameof(ProjectileTriggering.Events.Exit), Publication = MobaTriggerPublication.TypedOnly)]
+    [MobaTriggerEvent(ProjectileTriggering.Events.Hit, typeof(ProjectileHitEvent), BindingMember = nameof(ProjectileTriggering.Events.Hit), Publication = MobaTriggerPublication.TypedOnly)]
     internal static partial class MobaProjectileStageTriggerExecutor
     {
         public static void ExecuteSpawn(MobaProjectileSyncSystem sys, in ProjectileSpawnEvent evt)

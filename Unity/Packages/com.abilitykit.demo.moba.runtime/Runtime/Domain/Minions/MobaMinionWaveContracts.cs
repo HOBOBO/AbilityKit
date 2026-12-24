@@ -6,6 +6,8 @@ using Newtonsoft.Json;
 namespace AbilityKit.Demo.Moba.Minions
 {
     [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaMinionEvents.BaseDamage, typeof(MobaMinionBaseDamageEvent), GlobalObjectChannel = true, BindingMember = nameof(MobaMinionEvents.BaseDamage))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaMinionEvents.Attack, typeof(MobaMinionAttackEvent), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject, BindingMember = nameof(MobaMinionEvents.Attack))]
+    [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaMinionEvents.Killed, typeof(MobaMinionKilledEvent), Publication = global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject, BindingMember = nameof(MobaMinionEvents.Killed))]
     public static partial class MobaMinionEvents
     {
         public const string BaseDamage = "minion.base_damage";

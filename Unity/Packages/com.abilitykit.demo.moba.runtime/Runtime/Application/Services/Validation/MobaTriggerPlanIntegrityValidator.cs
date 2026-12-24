@@ -125,6 +125,19 @@ namespace AbilityKit.Demo.Moba.Services
                 return;
             }
 
+            var expectedEventId = TriggeringIdUtil.GetEventEid(record.EventName);
+            if (record.EventId != expectedEventId)
+            {
+                report.Error(
+                    SourceName,
+                    path + ".eventId",
+                    $"trigger event id does not match the stable id derived from event name. eventName={record.EventName}, expected={expectedEventId}, actual={record.EventId}",
+                    businessId,
+                    code: "moba.trigger.plan.event_id_mismatch",
+                    category: MobaRuntimeValidationCategory.Config,
+                    businessNumericId: record.TriggerId);
+            }
+
             if (eventRegistry == null)
             {
                 report.Warning(SourceName, path + ".eventRegistry", "MobaEventSubscriptionRegistry is not resolved; event args type cannot be checked.", businessId, code: "moba.trigger.plan.event_registry_missing", category: MobaRuntimeValidationCategory.Config, businessNumericId: record.TriggerId);

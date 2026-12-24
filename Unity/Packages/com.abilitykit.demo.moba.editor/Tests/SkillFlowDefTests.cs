@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using AbilityKit.Ability.Impl.BattleDemo.Moba.Editor;
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Demo.Moba.Config.BattleDemo;
 using AbilityKit.Demo.Moba.Config.Core;
+using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share.Config;
 using NUnit.Framework;
 using UnityEditor;
@@ -16,6 +18,34 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
     {
         private const string SerializationRegressionFolder = "Assets/SkillFlowSerializationRegressionTmp";
         private const string SerializationRegressionAssetPath = SerializationRegressionFolder + "/SkillFlow.asset";
+
+        [TestCase(DamagePipelineEvents.AfterApply, "可等待", MessageType.Info)]
+        [TestCase(MobaUnitTriggering.Events.Respawn, "可等待", MessageType.Info)]
+        [TestCase("skill.cast.interrupt", "可等待", MessageType.Info)]
+        [TestCase(ProjectileTriggering.Events.Hit, "仅类型化发布", MessageType.Warning)]
+        [TestCase(DamagePipelineEvents.BeforeApply, "发布通道未知", MessageType.Info)]
+        [TestCase("skill.charge.interrupted", "发布通道未知", MessageType.Info)]
+        [TestCase("", "请输入事件名", MessageType.Info)]
+        public void AwaitEventHint_UsesPublicationEvidence(string eventName, string expectedText, MessageType expectedSeverity)
+        {
+            var hint = MobaSkillFlowWorkbench.DescribeAwaitEventChannel(eventName);
+
+            Assert.That(hint.Text, Does.StartWith(expectedText));
+            Assert.That(hint.Severity, Is.EqualTo(expectedSeverity));
+        }
+
+        [TestCase("summon.spawn.owner.123")]
+        [TestCase("unit.respawn ")]
+        public void AwaitEventHint_DoesNotGuessOrRewriteConfiguredName(string eventName)
+        {
+            var phase = new SkillAwaitEventPhaseDef { EventId = eventName, TimeoutMs = 1500 };
+            var hint = MobaSkillFlowWorkbench.DescribeAwaitEventChannel(phase.EventId);
+            var reloaded = (SkillAwaitEventPhaseDef)SkillPhaseDef.FromDto(phase.ToDto());
+
+            Assert.That(hint.Text, Does.StartWith("发布通道未知"));
+            Assert.That(reloaded.EventId, Is.EqualTo(eventName));
+            Assert.That(reloaded.TimeoutMs, Is.EqualTo(1500));
+        }
 
         [Test]
         public void CastContracts_SurviveJsonImportAuthoringSaveAndReload()
@@ -313,6 +343,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             Assert.That(restored.Phases[0].Economy.MaxCharges, Is.EqualTo(3));
             Assert.That(restored.Phases[0].Economy.CooldownGroup, Is.EqualTo("mobility"));
             Assert.That(restored.Phases[1].Type, Is.EqualTo((int)SkillPhaseType.Race));
+            Assert.That(restored.Phases[1].Children[1].AwaitEvent.EventId, Is.EqualTo("skill.cast.interrupt"));
             Assert.That(restored.Phases[2].CommitPoint.CommitId, Is.EqualTo("p1.release"));
             Assert.That(restored.Phases[3].Children[1].Repeat.Phase.Economy.Operation,
                 Is.EqualTo((int)SkillEconomyOperation.ConsumeResource));

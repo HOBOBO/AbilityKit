@@ -754,7 +754,7 @@ namespace AbilityKit.Game.Tests
                 var actorId = harness.AssertPlayerActorBound();
                 var targetActorId = HeroSkillHeadlessContract.SpawnEnemyHero(
                     harness, "annie_unity_r_target", 9308, x: 3f, z: 0f);
-                var eventId = TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.Spawned);
+                var eventId = MobaSummonTriggering.Bound.Spawned.Id;
                 SummonEventPayload summonSpawn = null;
                 var eventBus = harness.World.Services.Resolve<IEventBus>();
                 using (eventBus.Subscribe(

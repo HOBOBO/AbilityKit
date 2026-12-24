@@ -6,6 +6,60 @@ namespace AbilityKit.Demo.Moba.Tests.Smoke;
 public sealed class MobaRuntimeLogTests
 {
     [Fact]
+    public void Default_skill_events_allocate_nothing_without_output_and_notice_late_sinks()
+    {
+        var previous = AbilityKit.Core.Logging.Log.Sink;
+        try
+        {
+            AbilityKit.Core.Logging.Log.SetSink(null);
+            ISkillLogger logger = new SkillLogger();
+            WriteCastLogs(logger);
+            var start = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var iteration = 0; iteration < 128; iteration++) WriteCastLogs(logger);
+            var bytes = System.GC.GetAllocatedBytesForCurrentThread() - start;
+            Assert.Equal(0L, bytes);
+
+            var observer = new SkillLogObserver();
+            logger.SetFilter(observer);
+            logger.LogTriggerEvent(1, 2, 3, "cast");
+            Assert.Equal(1, observer.FilterCalls);
+            logger.SetFilter(null);
+            logger.AddSink(observer);
+            logger.LogTriggerEvent(1, 2, 3, "cast");
+            Assert.Equal("cast", observer.LastEntry.Extras["EventId"]);
+            Assert.Equal("[TriggerEvent] Caster=1 SkillId=2 InstanceId=3 EventId=cast | Event published", observer.LastEntry.FormattedMessage);
+            logger.SetLevel(SkillLogLevel.Warning);
+            logger.LogTriggerEvent(1, 2, 3, "ignored");
+            Assert.Equal("cast", observer.LastEntry.Extras["EventId"]);
+        }
+        finally
+        {
+            AbilityKit.Core.Logging.Log.SetSink(previous);
+        }
+    }
+
+    private static void WriteCastLogs(ISkillLogger logger)
+    {
+        logger.LogSkillStart(1, 2, 1, 3, 4, default, default, 3);
+        logger.LogSkillStage(1, 2, 3, "Cast", "Starting");
+        logger.LogTriggerEvent(1, 2, 3, "cast");
+        logger.LogSkillComplete(1, 2, 3, 100);
+    }
+
+    private sealed class SkillLogObserver : ISkillLogFilter, ISkillLogSink
+    {
+        public int FilterCalls { get; private set; }
+        public SkillLogEntry LastEntry { get; private set; } = null!;
+        public bool ShouldLog(SkillLogEntry entry)
+        {
+            FilterCalls++;
+            return true;
+        }
+
+        public void Write(SkillLogEntry entry) => LastEntry = entry;
+    }
+
+    [Fact]
     public void Message_factory_is_not_called_when_log_level_is_disabled()
     {
         var previousLevel = MobaRuntimeLog.MinimumLevel;

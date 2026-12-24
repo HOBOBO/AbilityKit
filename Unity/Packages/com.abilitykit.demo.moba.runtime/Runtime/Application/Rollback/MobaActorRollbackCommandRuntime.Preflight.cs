@@ -49,7 +49,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             StateProvider.ValidateImport(context.Frame, commandPayload);
             var checkpoint = CommandJournalCheckpointCodec.Decode(commandPayload);
             var target = MobaSkillLifecycleSnapshotIndex.Read(context.Frame,
-                context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).ToArray());
+                context.RequirePayload(MobaSkillLifecycleRollbackProvider.DefaultKey).Span);
             ValidateLiveSummonBirths(context.Frame, candidates, summons, checkpoint.NextOrder, target);
             return candidates;
         }

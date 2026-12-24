@@ -963,7 +963,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             var hits = new List<DamageType>();
             var events = harness.World.Services.Resolve<IEventBus>();
             using var damageSubscription = events.Subscribe(
-                new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+                DamagePipelineEvents.Bound.AfterApply.Key,
                 result =>
                 {
                     if (result.AttackerActorId == caster && result.TargetActorId == target && result.ReasonParam == skillId)
@@ -1016,7 +1016,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             var plans = BuildProductionDraft(LoadProject(), module);
             Assert.That(plans.TryGetRecordByTriggerId(ruleId, out var record), Is.True);
             Assert.That(record.Scope, Is.EqualTo(TriggerPlanScope.OwnerBound));
-            Assert.That(record.EventId, Is.EqualTo(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)));
+            Assert.That(record.EventId, Is.EqualTo(DamagePipelineEvents.Bound.AfterApply.Id));
             var hero = new HeroSkillContract("Veigar", heroId, heroId, new[] { 30040101, 30040201, 30040301, 30040401, 30040501 });
             using var harness = HeroSkillHeadlessContract.CreateHarness(hero, "generated_owner_rule_draft");
             var subscriptions = InstallTriggerDraftsBeforeOwnerBinding(harness, plans);
@@ -1561,6 +1561,15 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             Assert.That(actual.PayloadFields.Select(field => field.Path), Does.Not.Contain("source_actor_id"));
             Assert.That(actual.DisplayName, Is.EqualTo(authored.DisplayName));
             Assert.That(catalog.TryResolve("projectile.__unregistered__", out _), Is.False);
+        }
+
+        [Test]
+        public void GeneratedEvents_ProjectileArrivalIsStageOnly()
+        {
+            const string stageName = "projectile.arrival";
+            var catalog = TriggerEventDescriptorCatalog.FromProject(LoadProject());
+            Assert.That(catalog.TryResolve(stageName, out _), Is.False);
+            Assert.That(MobaEventSubscriptionRegistry.CreateGeneratedOnly().TryGetArgsType(stageName, out _), Is.False);
         }
 
         [Test]
@@ -2823,7 +2832,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             Assert.That(database.TryGetRecordByTriggerId(ruleId, out var record), Is.True);
             Assert.That(record.Scope, Is.EqualTo(TriggerPlanScope.Global));
             Assert.That(record.EventName, Is.EqualTo(MobaMinionEvents.BaseDamage));
-            Assert.That(record.EventId, Is.EqualTo(TriggeringIdUtil.GetEventEid(MobaMinionEvents.BaseDamage)));
+            Assert.That(record.EventId, Is.EqualTo(MobaMinionEvents.Bound.BaseDamage.Id));
             Assert.That(TriggerEventDescriptorCatalog.FromProject(project).TryResolve(record.EventName, out var triggerEvent), Is.True);
             Assert.That(triggerEvent.PayloadType, Is.EqualTo(typeof(MobaMinionBaseDamageEvent).FullName));
             Assert.That(database.TryGetPlanByTriggerId(ruleId, out var plan), Is.True);

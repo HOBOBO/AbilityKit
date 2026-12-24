@@ -38,10 +38,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
     public sealed class MobaStageTriggerService : IService, IMobaStageTriggerService, IDisposable
     {
         private const string CueKindProjectile = "Projectile";
-        private const string EventProjectileSpawn = "projectile.spawn";
-        private const string EventProjectileTick = "projectile.tick";
-        private const string EventProjectileExit = ProjectileEventArgs.ExitEventId;
-        private const string EventProjectileHit = "projectile.hit";
+        private const string ProjectileArrivalStage = "projectile.arrival";
 
         [WorldInject(required: false)] private MobaConfigDatabase _configs = null;
         [WorldInject(required: false)] private MobaTriggerExecutionGateway _triggers = null;
@@ -90,8 +87,8 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
 
             var sourceContext = ResolveProjectileSource(evt.Projectile);
             var sourceActorId = ResolveSourceActorId(in sourceContext, evt.OwnerId, evt.LauncherActorId);
-            ReportProjectileCue(MobaPresentationCueStage.Started, projectile.OnSpawnVfxId, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt.Position, in sourceContext, EventProjectileSpawn, 0);
-            ExecuteProjectileTriggers(projectile.OnSpawnTriggerIds, BuildProjectileEventArgs(EventProjectileSpawn, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt, evt.Position, evt.Direction, default, in sourceContext));
+            ReportProjectileCue(MobaPresentationCueStage.Started, projectile.OnSpawnVfxId, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt.Position, in sourceContext, ProjectileTriggering.Events.Spawn, 0);
+            ExecuteProjectileTriggers(projectile.OnSpawnTriggerIds, BuildProjectileEventArgs(ProjectileTriggering.Events.Spawn, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt, evt.Position, evt.Direction, default, in sourceContext));
         }
 
         public void ExecuteProjectileArrival(in ProjectileArrivalEvent evt)
@@ -99,7 +96,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
             if (!TryGetProjectile(evt.TemplateId, out var projectile)) return;
             var source = ResolveProjectileSource(evt.Projectile);
             var actor = ResolveSourceActorId(in source, evt.OwnerId, evt.LauncherActorId);
-            ExecuteProjectileTriggers(projectile.OnArrivalTriggerIds, BuildProjectileEventArgs("projectile.arrival",
+            ExecuteProjectileTriggers(projectile.OnArrivalTriggerIds, BuildProjectileEventArgs(ProjectileArrivalStage,
                 projectile, evt.Projectile, actor, 0, evt.Frame, evt, evt.Position, evt.Direction, default, in source));
         }
 
@@ -109,7 +106,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
 
             var sourceContext = ResolveProjectileSource(evt.Projectile);
             var sourceActorId = ResolveSourceActorId(in sourceContext, evt.OwnerId, evt.LauncherActorId);
-            ExecuteProjectileTriggers(projectile.OnTickTriggerIds, BuildProjectileEventArgs(EventProjectileTick, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt, evt.Position, default, default, in sourceContext));
+            ExecuteProjectileTriggers(projectile.OnTickTriggerIds, BuildProjectileEventArgs(ProjectileTriggering.Events.Tick, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt, evt.Position, default, default, in sourceContext));
         }
 
         public void ExecuteProjectileExit(in ProjectileExitEvent evt)
@@ -118,8 +115,8 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
 
             var sourceContext = ResolveProjectileSource(evt.Projectile);
             var sourceActorId = ResolveSourceActorId(in sourceContext, evt.OwnerId, evt.LauncherActorId);
-            ReportProjectileCue(MobaPresentationCueStage.Completed, projectile.OnExpireVfxId, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt.Position, in sourceContext, EventProjectileExit, (int)evt.Reason);
-            ExecuteProjectileTriggers(projectile.OnExitTriggerIds, BuildProjectileEventArgs(EventProjectileExit, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt, evt.Position, default, evt.Reason, in sourceContext));
+            ReportProjectileCue(MobaPresentationCueStage.Completed, projectile.OnExpireVfxId, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt.Position, in sourceContext, ProjectileTriggering.Events.Exit, (int)evt.Reason);
+            ExecuteProjectileTriggers(projectile.OnExitTriggerIds, BuildProjectileEventArgs(ProjectileTriggering.Events.Exit, projectile, evt.Projectile, sourceActorId, 0, evt.Frame, evt, evt.Position, default, evt.Reason, in sourceContext));
         }
 
         public void ExecuteProjectileHit(in ProjectileHitEvent evt, int hitActorId)
@@ -163,7 +160,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
 
             try
             {
-                ReportProjectileCue(MobaPresentationCueStage.Executed, projectile.ResolveHitVfxId(evt.HitCount), projectile, evt.Projectile, sourceActorId, hitActorId, evt.Frame, evt.Point, in sourceContext, EventProjectileHit, evt.HitCount);
+                ReportProjectileCue(MobaPresentationCueStage.Executed, projectile.ResolveHitVfxId(evt.HitCount), projectile, evt.Projectile, sourceActorId, hitActorId, evt.Frame, evt.Point, in sourceContext, ProjectileTriggering.Events.Hit, evt.HitCount);
 
                 if (_triggers == null) return;
 
@@ -219,7 +216,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
 
                 if (projectile.OnHitEffectId > 0)
                 {
-                    var effectRequest = MobaTriggerExecutionRequest<ProjectileHitArgs>.Create(projectile.OnHitEffectId, payload, EventProjectileHit);
+                    var effectRequest = MobaTriggerExecutionRequest<ProjectileHitArgs>.Create(projectile.OnHitEffectId, payload, ProjectileTriggering.Events.Hit);
                     _triggers.ExecuteDirectTrigger(in effectRequest);
                 }
 
@@ -302,7 +299,7 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
             {
                 var triggerId = triggerIds[i];
                 if (triggerId <= 0) continue;
-                var request = MobaTriggerExecutionRequest<ProjectileHitArgs>.Create(triggerId, payload, EventProjectileHit);
+                var request = MobaTriggerExecutionRequest<ProjectileHitArgs>.Create(triggerId, payload, ProjectileTriggering.Events.Hit);
                 _triggers.ExecuteDirectTrigger(in request);
             }
         }
@@ -339,10 +336,10 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
                 OwnerKind = CueKindProjectile,
                 InstanceId = projectileId.Value,
                 InstanceKey = instanceKey,
-                SourceFrame = eventId == EventProjectileHit ? frame : 0,
+                SourceFrame = eventId == ProjectileTriggering.Events.Hit ? frame : 0,
                 LifecycleReason = lifecycleReason,
                 ContextKind = (int)EffectContextKind.Projectile,
-                OriginKind = (int)(eventId == EventProjectileHit ? MobaExecutionKind.ProjectileHit : MobaExecutionKind.ProjectileLaunch),
+                OriginKind = (int)(eventId == ProjectileTriggering.Events.Hit ? MobaExecutionKind.ProjectileHit : MobaExecutionKind.ProjectileLaunch),
                 SourceContextId = sourceContext.SourceContextId,
                 RootContextId = sourceContext.RootContextId != 0L ? sourceContext.RootContextId : sourceContext.SourceContextId,
                 OwnerContextId = sourceContext.OwnerContextId != 0L ? sourceContext.OwnerContextId : sourceContext.SourceContextId,
@@ -391,7 +388,6 @@ namespace AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering
                 case MobaAreaTriggering.Exit:
                     return aoe.OnExitTriggerIds;
                 case MobaAreaTriggering.Tick:
-                case MobaAreaTriggering.Stay:
                     return aoe.OnIntervalTriggerIds;
                 default:
                     return Array.Empty<int>();

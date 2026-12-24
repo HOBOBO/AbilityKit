@@ -90,6 +90,12 @@ namespace AbilityKit.Triggering.Runtime.Plan
         protected abstract IActionSchema<TActionArgs, TCtx> Schema { get; }
 
         /// <summary>
+        /// 仅当解析器和动作均同步读取、不修改也不保留参数字典及其视图时才可开启。
+        /// 默认每次交付独立快照；开启后字典仅在本次回调期间有效。
+        /// </summary>
+        protected virtual bool BorrowNamedArgs => false;
+
+        /// <summary>
         /// 子类实现具体的 Action 执行逻辑
         /// </summary>
         /// <param name="triggerArgs">Trigger 的事件 payload（用于解析 caster/target 等上下文信息）</param>
@@ -111,9 +117,10 @@ namespace AbilityKit.Triggering.Runtime.Plan
              * 注意：TTriggerArgs=object（来自 PlannedTrigger<object>），TActionArgs=object（Schema 在运行时解析）
              * 因为 PlannedTrigger<object, TCtx> 中的 NamedAction 数组类型是 NamedAction2<object, object, TCtx>
              */
-            actions.Register<NamedAction0<object, object, TCtx>>(ActionId, CreateHandler0(), isDeterministic: true);
-            actions.Register<NamedAction1<object, object, TCtx>>(ActionId, CreateHandler1(), isDeterministic: true);
-            actions.Register<NamedAction2<object, object, TCtx>>(ActionId, CreateHandler2(), isDeterministic: true);
+            var borrow = BorrowNamedArgs;
+            actions.Register(ActionId, CreateHandler0(), isDeterministic: true, borrowNamedArgs: borrow);
+            actions.Register(ActionId, CreateHandler1(), isDeterministic: true, borrowNamedArgs: borrow);
+            actions.Register(ActionId, CreateHandler2(), isDeterministic: true, borrowNamedArgs: borrow);
 
             /*
              * 注册 Schema（供 PlannedTrigger 解析时使用）
@@ -192,6 +199,9 @@ namespace AbilityKit.Triggering.Runtime.Plan
 
         private TActionArgs ParseActionArgs(ExecCtx<TCtx> ctx, object triggerArgs, object rawArgs)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.action.schema");
+#endif
             if (rawArgs is TActionArgs typed)
             {
                 return typed;

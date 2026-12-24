@@ -520,8 +520,13 @@ namespace AbilityKit.Demo.Moba.Services
 
             if (policy.TargetLostPolicy != SkillTargetLostPolicy.Legacy && request.TargetActorId > 0)
             {
-                entry.Context = new SkillPipelineContext();
-                entry.Context.Initialize(abilityInstance, in request, triggerContext);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.targetContext"))
+#endif
+                {
+                    entry.Context = new SkillPipelineContext();
+                    entry.Context.Initialize(abilityInstance, in request, triggerContext);
+                }
                 if (!ResolveLostTarget(ref entry))
                     return RejectStart(in request, triggerContext, SkillFailureCodes.Cast.TargetMissing,
                         "Skill target is no longer valid.");
@@ -591,8 +596,13 @@ namespace AbilityKit.Demo.Moba.Services
                 entry.Pipeline.AddPhase(entry.PreCastPhases[i]);
             }
 
-            entry.Context = new SkillPipelineContext();
-            entry.Context.Initialize(entry.AbilityInstance, in entry.Request, entry.TriggerContext);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.preCastContext"))
+#endif
+            {
+                entry.Context = new SkillPipelineContext();
+                entry.Context.Initialize(entry.AbilityInstance, in entry.Request, entry.TriggerContext);
+            }
             entry.Context.SetFrame(entry.StartFrame);
             entry.Context.SetCastFlowId(0);
             if (!TryBindPipelineContinuous(ref entry, entry.PreCastConfig, out var preCastBindError))
@@ -653,15 +663,28 @@ namespace AbilityKit.Demo.Moba.Services
 
         private bool StartCast(ref Entry entry)
         {
+#if NET10_0_OR_GREATER
+            using var castStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.startCast");
+#endif
             entry.Stage = EntryStage.Cast;
-            entry.Pipeline = CreatePipeline();
-            for (int i = 0; i < entry.CastPhases.Count; i++)
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.castPipeline"))
+#endif
             {
-                entry.Pipeline.AddPhase(entry.CastPhases[i]);
+                entry.Pipeline = CreatePipeline();
+                for (int i = 0; i < entry.CastPhases.Count; i++)
+                {
+                    entry.Pipeline.AddPhase(entry.CastPhases[i]);
+                }
             }
 
-            entry.Context = new SkillPipelineContext();
-            entry.Context.Initialize(entry.AbilityInstance, in entry.Request, entry.TriggerContext);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.castContext"))
+#endif
+            {
+                entry.Context = new SkillPipelineContext();
+                entry.Context.Initialize(entry.AbilityInstance, in entry.Request, entry.TriggerContext);
+            }
             entry.Context.SetFrame(ResolveCurrentFrame(in entry, entry.StartFrame));
             entry.Context.SetCastFlowId(entry.TriggerContext?.CastFlowId ?? 0);
             if (!TryBindPipelineContinuous(ref entry, entry.CastConfig, out var castBindError))
@@ -672,8 +695,14 @@ namespace AbilityKit.Demo.Moba.Services
                 RunCleanups(in entry, "cast.continuous.failed");
                 return false;
             }
-            TryBeginPhaseContext(ref entry);
-            entry.Run = entry.Pipeline.Start(entry.CastConfig, entry.Context);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.castPhaseContext"))
+#endif
+                TryBeginPhaseContext(ref entry);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.castRunStart"))
+#endif
+                entry.Run = entry.Pipeline.Start(entry.CastConfig, entry.Context);
 
             var instanceId = entry.TriggerContext != null ? entry.TriggerContext.SourceContextId : 0L;
             _logger.LogSkillStage(entry.TriggerContext.CasterActorId, entry.TriggerContext.SkillId, instanceId, "Cast", "Starting");
@@ -685,14 +714,25 @@ namespace AbilityKit.Demo.Moba.Services
                 // the starting snapshot. Cast-start logic can write HFSM parameters
                 // and immediately re-evaluate the character state; without this
                 // window those writes are evaluated as an unowned/next-slot cast.
-                MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastStart, entry.TriggerContext);
-                entry.Run.Tick(0f);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.publishCastStart"))
+#endif
+                    MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastStart, entry.TriggerContext);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.castFirstTick"))
+#endif
+                    entry.Run.Tick(0f);
                 // A rejected first tick must not replace the action of an older
                 // cast that is still waiting for a successful recovery handoff.
                 if (!entry.Context.IsAborted &&
                     (entry.Run.State == EAbilityPipelineState.Executing ||
                      entry.Run.State == EAbilityPipelineState.Completed))
+                {
+#if NET10_0_OR_GREATER
+                    using var syncStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.castSyncHfsm");
+#endif
                     entry.Context.SynchronizeCharacterHfsm();
+                }
             }
             finally
             {
@@ -737,7 +777,7 @@ namespace AbilityKit.Demo.Moba.Services
             if (context == null || !(pipelineConfig is MobaSkillPipelineConfig config)) return true;
 
             var failContext = $"actor={entry.Request.CasterActorId}, skill={entry.Request.SkillId}, config={config.ConfigId}, tagTemplate={config.PipelineContinuousTagTemplateId}";
-            var requirements = new ContinuousTagRequirements();
+            ContinuousTagRequirements requirements;
             if (config.HasPipelineContinuousTagTemplate)
             {
                 var registry = SafeResolve<IMobaContinuousTagTemplateRegistry>(in entry, failContext);
@@ -747,22 +787,26 @@ namespace AbilityKit.Demo.Moba.Services
                     return false;
                 }
             }
+            else
+            {
+                requirements = new ContinuousTagRequirements();
+            }
 
-            // Template gates may constrain the owner. Skill-table masks only consume
-            // external control results; casting a skill must not grant silence itself.
             var ownerExecutionBlockedResultMask = requirements.ExecutionBlockedResultMask;
             if (config.ExecutionBlockedResultMask != 0UL)
             {
-                var applicationTags = new GameplayTagContainer();
-                applicationTags.AppendTags(requirements.ApplicationTags);
-                requirements = new ContinuousTagRequirements
+                if (config.HasPipelineContinuousTagTemplate)
                 {
-                    ActivationRequired = requirements.ActivationRequired,
-                    ApplicationTags = applicationTags,
-                    RemovalRequired = requirements.RemovalRequired,
-                    OngoingRequired = requirements.OngoingRequired,
-                    ExecutionBlockedResultMask = requirements.ExecutionBlockedResultMask | config.ExecutionBlockedResultMask
-                };
+                    var template = requirements;
+                    requirements = new ContinuousTagRequirements
+                    {
+                        ActivationRequired = template.ActivationRequired,
+                        RemovalRequired = template.RemovalRequired,
+                        OngoingRequired = template.OngoingRequired
+                    };
+                    requirements.ApplicationTags.AppendTags(template.ApplicationTags);
+                }
+                requirements.ExecutionBlockedResultMask = ownerExecutionBlockedResultMask | config.ExecutionBlockedResultMask;
             }
 
             var continuous = SafeResolve<IContinuousManager>(in entry, failContext);
@@ -817,7 +861,7 @@ namespace AbilityKit.Demo.Moba.Services
         }
 
         // 统一的 WorldServices 安全解析入口：空容器返回 null，解析异常被隔离并落日志，避免在运行时各处重复 try/catch。
-        private static T SafeResolve<T>(in Entry entry, string failContext) where T : class
+        private static T SafeResolve<T>(in Entry entry, string failContext = null, int? defaultFrame = null) where T : class
         {
             var services = entry.Request.WorldServices;
             if (services == null) return null;
@@ -828,6 +872,8 @@ namespace AbilityKit.Demo.Moba.Services
             }
             catch (Exception ex)
             {
+                failContext ??= $"actor={entry.Request.CasterActorId}, skill={entry.Request.SkillId}";
+                if (defaultFrame.HasValue) failContext += $", defaultFrame={defaultFrame.Value}";
                 Log.Exception(ex, $"[SkillPipelineRunner] resolve {typeof(T).Name} failed ({failContext})");
                 return null;
             }
@@ -855,6 +901,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static void TryEndExecutionContext(in Entry entry, MobaExecutionEndReason reason)
         {
+#if NET10_0_OR_GREATER
+            using var executionStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.endExecution");
+#endif
             if (entry.TriggerContext != null && entry.TriggerContext.RuntimeHandle.IsValid)
             {
                 TryEndSkillRuntime(in entry, ToRuntimeEndReason(reason));
@@ -1017,6 +1066,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static void TryEndPhaseContext(ref Entry entry, MobaExecutionEndReason reason)
         {
+#if NET10_0_OR_GREATER
+            using var phaseStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.endPhase");
+#endif
             var phaseContextId = entry.PhaseContextId;
             if (phaseContextId == 0) return;
 
@@ -1070,7 +1122,7 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static int ResolveCurrentFrame(in Entry entry, int defaultFrame)
         {
-            var time = SafeResolve<IFrameTime>(in entry, $"actor={entry.Request.CasterActorId}, skill={entry.Request.SkillId}, defaultFrame={defaultFrame}");
+            var time = SafeResolve<IFrameTime>(in entry, defaultFrame: defaultFrame);
             return time != null ? time.Frame.Value : defaultFrame;
         }
 
@@ -1180,9 +1232,15 @@ namespace AbilityKit.Demo.Moba.Services
             _running.RemoveAt(index);
         }
 
+        /// <summary>
+        /// 推进已有技能实例，依次核对目标与执行条件、更新上下文并处理阶段结束。
+        /// </summary>
         public void Step(float deltaTime)
         {
             if (_running.Count == 0) return;
+#if NET10_0_OR_GREATER
+            using var activeStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.active");
+#endif
 
             var diagnostics = _diagnostics;
             var start = diagnostics != null ? diagnostics.GetTimestamp() : 0L;
@@ -1207,7 +1265,12 @@ namespace AbilityKit.Demo.Moba.Services
                     continue;
                 }
 
-                if (!ResolveLostTarget(ref entry))
+                bool targetValid;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.target"))
+#endif
+                    targetValid = ResolveLostTarget(ref entry);
+                if (!targetValid)
                 {
                     CancelAt(i, in entry, "TargetLost");
                     ended++;
@@ -1216,24 +1279,44 @@ namespace AbilityKit.Demo.Moba.Services
 
                 if (p.State == EAbilityPipelineState.Executing)
                 {
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.permission"))
+#endif
                     if (entry.Continuous != null && entry.EffectiveTags != null &&
                         !entry.EffectiveTags.CanExecute(entry.Continuous))
                         continue;
                     ticked++;
-                    entry.Context.SetFrame(ResolveCurrentFrame(in entry, entry.StartFrame));
-                    entry.Context.AdvanceTime(deltaTime);
-                    p.Tick(deltaTime);
-                    entry.Context.SynchronizeCharacterHfsm();
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.advanceContext"))
+#endif
+                    {
+                        entry.Context.SetFrame(ResolveCurrentFrame(in entry, entry.StartFrame));
+                        entry.Context.AdvanceTime(deltaTime);
+                    }
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.pipelineTick"))
+#endif
+                        p.Tick(deltaTime);
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.syncHfsm"))
+#endif
+                        entry.Context.SynchronizeCharacterHfsm();
                 }
 
                 if (p.State != EAbilityPipelineState.Executing)
                 {
+#if NET10_0_OR_GREATER
+                    using var terminalStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.finishPhase");
+#endif
                     var instanceId = entry.TriggerContext != null ? entry.TriggerContext.SourceContextId : 0L;
 
                     if (p.State == EAbilityPipelineState.Completed && entry.Stage == EntryStage.PreCast)
                     {
                         _logger.LogSkillStage(entry.Context.CasterActorId, entry.Context.SkillId, instanceId, "PreCast", "Completed_ChainingToCast");
-                        MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastComplete, entry.TriggerContext);
+#if NET10_0_OR_GREATER
+                        using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.publishPreCastComplete"))
+#endif
+                            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastComplete, entry.TriggerContext);
                         TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
                         RunCleanups(entry.Context, "precast.complete");
                         // 衔接到 Cast。
@@ -1266,7 +1349,10 @@ namespace AbilityKit.Demo.Moba.Services
                     if (p.State == EAbilityPipelineState.Completed && entry.Stage == EntryStage.Cast)
                     {
                         _logger.LogSkillComplete(entry.Context.CasterActorId, entry.Context.SkillId, instanceId, (int)(entry.Context.ElapsedTime * 1000f));
-                        MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastComplete, entry.TriggerContext);
+#if NET10_0_OR_GREATER
+                        using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.publishCastComplete"))
+#endif
+                            MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.CastComplete, entry.TriggerContext);
 
                         TryEndPhaseContext(ref entry, MobaExecutionEndReason.Completed);
                         TryEndExecutionContext(entry, MobaExecutionEndReason.Completed);
@@ -1286,6 +1372,9 @@ namespace AbilityKit.Demo.Moba.Services
                         var stageStr = GetStageName(entry.Stage);
                         _logger.LogSkillFail(entry.Context.CasterActorId, entry.Context.SkillId, instanceId, $"{stageStr}Failed: {entry.FailReason}");
 
+#if NET10_0_OR_GREATER
+                        using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.publishFailure"))
+#endif
                         if (entry.Stage == EntryStage.PreCast)
                         {
                             MobaSkillTriggering.Publish(MobaSkillTriggering.Bound.PreCastFail, entry.TriggerContext, entry.FailReason);
@@ -1366,6 +1455,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         private void RunCleanups(SkillPipelineContext context, string reason)
         {
+#if NET10_0_OR_GREATER
+            using var cleanupStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.cleanups");
+#endif
             try
             {
                 context?.RunAndClearCleanups();
@@ -1398,12 +1490,12 @@ namespace AbilityKit.Demo.Moba.Services
 
         private static IMobaBattleExceptionPolicy ResolveExceptions(in Entry entry)
         {
-            return SafeResolve<IMobaBattleExceptionPolicy>(in entry, $"actor={entry.Request.CasterActorId}, skill={entry.Request.SkillId}");
+            return SafeResolve<IMobaBattleExceptionPolicy>(in entry);
         }
 
         private static IMobaBattleDiagnosticsService ResolveDiagnostics(in Entry entry)
         {
-            return SafeResolve<IMobaBattleDiagnosticsService>(in entry, $"actor={entry.Request.CasterActorId}, skill={entry.Request.SkillId}");
+            return SafeResolve<IMobaBattleDiagnosticsService>(in entry);
         }
 
         private static void ReportCleanupException(IMobaBattleExceptionPolicy exceptions, IMobaBattleDiagnosticsService diagnostics, Exception ex, int actorId, int skillId, long runtimeId, long sourceContextId, MobaSkillCastRuntimeHandle runtimeHandle, string reason)
@@ -1448,6 +1540,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         private void TryAddEndedSnapshot(in Entry e, SkillCastStage terminalStage)
         {
+#if NET10_0_OR_GREATER
+            using var snapshotStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.endedSnapshot");
+#endif
             if (e.Context == null) return;
             if (GetInstanceId(in e) == 0L) return;
 

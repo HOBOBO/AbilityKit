@@ -19,6 +19,13 @@ namespace AbilityKit.Demo.Moba.Services.Triggering.PlanActions
     {
         protected sealed override ActionId ActionId => Schema.ActionId;
 
+        /// <summary>
+        /// 包内结构体动作只消费同步解析出的值，不向执行上下文传递原字典。
+        /// 外部扩展模块默认仍使用独立快照。
+        /// </summary>
+        protected override bool BorrowNamedArgs => typeof(TActionArgs).IsValueType &&
+            GetType().Assembly == typeof(IMobaPlanActionMetadata).Assembly;
+
         public string ActionName => Schema is MobaPlanActionSchemaBase<TActionArgs> schema
             ? schema.ConfigActionName
             : null;

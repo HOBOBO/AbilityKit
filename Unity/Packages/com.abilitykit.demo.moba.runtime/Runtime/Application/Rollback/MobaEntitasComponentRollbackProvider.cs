@@ -215,9 +215,9 @@ namespace AbilityKit.Demo.Moba.Rollback
             /// <summary>
             /// 在独占槽位内读取当前版本的完整布局。其他布局交回原格式化器，保留其兼容和报错行为。
             /// </summary>
-            internal MobaEntitasComponentRollbackEntry[] Decode(byte[] payload)
+            internal MobaEntitasComponentRollbackEntry[] Decode(ReadOnlySpan<byte> payload)
             {
-                if (payload == null || payload.Length == 0) throw new InvalidOperationException("Missing Entitas component snapshot.");
+                if (payload.IsEmpty) throw new InvalidOperationException("Missing Entitas component snapshot.");
                 using var state = MemoryPackReaderOptionalStatePool.Rent(null);
                 var reader = new MemoryPackReader(payload, state);
                 try
@@ -258,7 +258,27 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
         }
 
-        internal static MobaEntitasComponentSnapshotSummary[] ReadSnapshotSummaries(byte[] payload, int frame)
+        /// <summary>
+        /// 关系预检独占的组件读取器。每次重新解析并检查全部 Actor 和 Cast，索引仅在本次调用内有效。
+        /// </summary>
+        internal sealed class ActorSummaryReader
+        {
+            private readonly RecoveryScratch _scratch = new RecoveryScratch();
+            private readonly Dictionary<int, MobaEntitasComponentSnapshotSummary> _actors = new Dictionary<int, MobaEntitasComponentSnapshotSummary>();
+
+            internal Dictionary<int, MobaEntitasComponentSnapshotSummary> ReadActors(ReadOnlySpan<byte> payload, int frame)
+            {
+                _actors.Clear();
+                try
+                {
+                    Inspect(_scratch.Decode(payload), frame, _scratch, null, _actors);
+                    return _actors;
+                }
+                finally { _scratch.Clear(); }
+            }
+        }
+
+        internal static MobaEntitasComponentSnapshotSummary[] ReadSnapshotSummaries(ReadOnlySpan<byte> payload, int frame)
         {
             var entries = Read(payload).Entries ?? Array.Empty<MobaEntitasComponentRollbackEntry>();
             var summaries = new MobaEntitasComponentSnapshotSummary[entries.Length];
@@ -267,7 +287,8 @@ namespace AbilityKit.Demo.Moba.Rollback
         }
 
         private static void Inspect(MobaEntitasComponentRollbackEntry[] entries, int frame,
-            RecoveryScratch scratch, MobaEntitasComponentSnapshotSummary[] summaries)
+            RecoveryScratch scratch, MobaEntitasComponentSnapshotSummary[] summaries,
+            Dictionary<int, MobaEntitasComponentSnapshotSummary> actors = null)
         {
             for (var i = 0; i < entries.Length; i++)
             {
@@ -284,8 +305,8 @@ namespace AbilityKit.Demo.Moba.Rollback
                     if (temporary.hasActorId || temporary.hasSkillCastInstanceId)
                         throw new InvalidOperationException("Entitas component data must not redefine rollback identity.");
                     ValidateRetention(temporary, entry.CastId, frame);
-                    if (summaries == null) continue;
-                    summaries[i] = new MobaEntitasComponentSnapshotSummary(
+                    if (summaries == null && (actors == null || entry.ActorId == 0)) continue;
+                    var summary = new MobaEntitasComponentSnapshotSummary(
                         entry.ActorId,
                         entry.CastId,
                         (metadata.Flags & FlyingProjectileFlag) != 0,
@@ -300,6 +321,8 @@ namespace AbilityKit.Demo.Moba.Rollback
                         temporary.hasProjectileLauncher ? temporary.projectileLauncher.TotalCount : 0,
                         temporary.hasProjectileLauncher ? temporary.projectileLauncher.EndTimeMs : 0,
                         temporary.hasProjectileLauncher ? temporary.projectileLauncher.ActiveBullets : 0);
+                    if (summaries != null) summaries[i] = summary;
+                    if (actors != null && entry.ActorId > 0) actors.Add(entry.ActorId, summary);
                 }
                 finally
                 {
@@ -406,9 +429,9 @@ namespace AbilityKit.Demo.Moba.Rollback
             public int SummonId { get; }
         }
 
-        private static MobaEntitasComponentRollbackPayload Read(byte[] payload)
+        private static MobaEntitasComponentRollbackPayload Read(ReadOnlySpan<byte> payload)
         {
-            if (payload == null || payload.Length == 0) throw new InvalidOperationException("Missing Entitas component snapshot.");
+            if (payload.IsEmpty) throw new InvalidOperationException("Missing Entitas component snapshot.");
             var snapshot = MemoryPackSerializer.Deserialize<MobaEntitasComponentRollbackPayload>(payload);
             if (snapshot.Version != CurrentVersion) throw new InvalidOperationException("Unsupported Entitas component snapshot version.");
             return snapshot;

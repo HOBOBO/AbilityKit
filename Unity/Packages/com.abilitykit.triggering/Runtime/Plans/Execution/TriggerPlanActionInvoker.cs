@@ -72,8 +72,14 @@ namespace AbilityKit.Triggering.Runtime.Plan
 
         private void Invoke(in TArgs args, in ActionCallPlan call, in ExecCtx<TCtx> ctx, in TriggerPlanActionBinding binding, int index)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("trigger.action.invoke");
+#endif
             var arguments = call.Arguments;
-            var resolverArgs = binding.UseNamedArgs ? PlannedTriggerArgumentResolver<TArgs, TCtx>.ResolveNamedArgs(in args, in call, in ctx) : null;
+            using var lease = binding.UseNamedArgs
+                ? PlannedTriggerArgumentResolver<TArgs, TCtx>.ResolveNamedArgs(in args, in call, in ctx, binding.BorrowNamedArgs)
+                : default;
+            var resolverArgs = lease.Args;
             switch (arguments.Arity)
             {
                 case 0:

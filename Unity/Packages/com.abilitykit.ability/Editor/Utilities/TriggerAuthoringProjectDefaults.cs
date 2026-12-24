@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using AbilityKit.Ability.Config.Authoring;
+using AbilityKit.Ability.Share.Effect;
 
 namespace AbilityKit.Ability.Editor.Utilities
 {
@@ -45,11 +46,11 @@ namespace AbilityKit.Ability.Editor.Utilities
             AddExactEvents(events, new[]
             {
                 "buff.apply", "buff.remove", "buff.interval", "buff.stack", "buff.refresh", "buff.tick",
-                "buff.end", "buff.added", "buff.removed", "buff.stack_changed", "buff.effect_tick", "on_buff_added"
+                "buff.end", "buff.added", "buff.removed", "buff.stack_changed", "buff.effect_tick"
             }, "增益效果", string.Empty, new List<TriggerPayloadFieldData>());
-            AddExactEvents(events, new[] { "projectile.spawn", "projectile.tick", "projectile.exit" },
+            AddExactEvents(events, new[] { ProjectileTriggering.Events.Spawn, ProjectileTriggering.Events.Tick, ProjectileTriggering.Events.Exit },
                 "投射物", string.Empty, new List<TriggerPayloadFieldData>());
-            events.Add(Exact("projectile.hit", "投射物命中", "投射物", string.Empty, new List<TriggerPayloadFieldData>(), false, true));
+            events.Add(Exact(ProjectileTriggering.Events.Hit, "投射物命中", "投射物", string.Empty, new List<TriggerPayloadFieldData>(), false, true));
             AddExactEvents(events, new[] { "area.spawn", "area.tick", "area.enter", "area.cross", "area.exit", "area.end" },
                 "区域", string.Empty, new List<TriggerPayloadFieldData>());
             AddExactEvents(events, new[] { "summon.spawn", "summon.despawn", "summon.die" },

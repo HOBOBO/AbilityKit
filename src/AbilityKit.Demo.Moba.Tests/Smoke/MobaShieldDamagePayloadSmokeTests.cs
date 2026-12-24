@@ -28,17 +28,15 @@ public sealed class MobaShieldDamagePayloadSmokeTests
         services.Resolve<DamagePipelineService>().Execute(CreateTrueDamage(attacker.Key, target.Key, 20f));
 
         var bus = services.Resolve<IEventBus>();
-        var beforeId = StableStringId.Get("event:heal.apply.before");
-        var afterId = StableStringId.Get("event:heal.apply.after");
         var observed = new List<object>();
-        using var typedBefore = bus.Subscribe(new EventKey<MobaHealRequest>(beforeId), payload => observed.Add(payload));
-        using var objectBefore = bus.Subscribe(new EventKey<object>(beforeId), payload =>
+        using var typedBefore = bus.Subscribe(HealPipelineEvents.Bound.BeforeApply.Key, payload => observed.Add(payload));
+        using var objectBefore = bus.Subscribe(HealPipelineEvents.Bound.BeforeApply.ObjectKey, payload =>
         {
             observed.Add(payload);
             if (payload is MobaHealTransaction transaction) transaction.SetValue(7f);
         });
-        using var typedAfter = bus.Subscribe(new EventKey<MobaHealthChangeResult>(afterId), payload => observed.Add(payload));
-        using var objectAfter = bus.Subscribe(new EventKey<object>(afterId), payload => observed.Add(payload));
+        using var typedAfter = bus.Subscribe(HealPipelineEvents.Bound.AfterApply.Key, payload => observed.Add(payload));
+        using var objectAfter = bus.Subscribe(HealPipelineEvents.Bound.AfterApply.ObjectKey, payload => observed.Add(payload));
 
         var result = services.Resolve<HealPipelineService>().Execute(new MobaHealRequest(attacker.Key, target.Key, 0, 10f));
 
@@ -85,9 +83,8 @@ public sealed class MobaShieldDamagePayloadSmokeTests
         var shieldRollback = new MobaShieldRollbackProvider(actors, shields);
         var shieldCheckpoint = shieldRollback.Export(frame);
         DamageResult afterApply = null;
-        var afterApplyEventId = TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply);
         using var subscription = services.Resolve<IEventBus>()
-            .Subscribe(new EventKey<DamageResult>(afterApplyEventId), result => afterApply = result);
+            .Subscribe(DamagePipelineEvents.Bound.AfterApply.Key, result => afterApply = result);
         var accessor = new MobaDamageResultPayloadAccessor();
         var shieldAbsorbField = MobaBattlePayloadFields.FieldId(MobaBattlePayloadFields.ShieldAbsorb);
         double payloadAbsorb;

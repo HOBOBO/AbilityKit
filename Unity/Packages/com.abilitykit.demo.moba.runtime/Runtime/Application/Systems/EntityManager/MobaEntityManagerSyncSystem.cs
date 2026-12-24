@@ -32,14 +32,21 @@ namespace AbilityKit.Demo.Moba.Systems.EntityManager
         protected override void OnExecute()
         {
             if (_entities == null) return;
-            var arr = _group.GetEntities();
+            global::ActorEntity[] arr;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.entity.group"))
+#endif
+                arr = _group.GetEntities();
             if (arr == null || arr.Length == 0) return;
 
             for (int i = 0; i < arr.Length; i++)
             {
                 var e = arr[i];
                 if (e == null) continue;
-                _entities.TryRegisterFromEntity(e);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.entity.register"))
+#endif
+                    _entities.TryRegisterFromEntity(e);
             }
         }
     }

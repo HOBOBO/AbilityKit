@@ -127,9 +127,8 @@ namespace AbilityKit.Demo.Moba.Rollback
                 targetState.Skills.Runtimes?.Length ?? 0, prepared.Metadata.Length, prepared.BuffContinuousCount);
         }
 
-        internal MobaSkillLifecycleSnapshotIndex PrepareSnapshot(RollbackSnapshotPreflightContext context, byte[] payload)
+        internal MobaSkillLifecycleSnapshotIndex PrepareSnapshot(RollbackSnapshotPreflightContext context, MobaSkillLifecycleCheckpoint checkpoint)
         {
-            var checkpoint = MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(payload);
             var targetState = MobaSkillLifecycleSnapshotIndex.Read(context.Frame, checkpoint);
             if (!context.TryGetPayload(MobaEntitasEntityRollbackProvider.DefaultKey, out var entityPayload))
             {
@@ -148,10 +147,9 @@ namespace AbilityKit.Demo.Moba.Rollback
             if (actorsAt < 0 || commandsAt <= actorsAt || lifecycleAt <= commandsAt)
                 throw new InvalidOperationException("Lifecycle requires actor roster, actor commands and lifecycle in standard structural restore order.");
 
-            var target = MobaEntitasEntityRollbackProvider.ReadSnapshotActorIds(entityPayload.ToArray());
-            var versions = MobaEntitasEntityRollbackProvider.ReadSnapshotActorEntityVersions(entityPayload.ToArray());
+            var target = MobaEntitasEntityRollbackProvider.ReadVersionedRoster(entityPayload.Span, out var versions);
             var summaries = MobaEntitasComponentRollbackProvider.ReadSnapshotSummaries(
-                context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).ToArray(), context.Frame.Value);
+                context.RequirePayload(MobaEntitasComponentRollbackProvider.DefaultKey).Span, context.Frame.Value);
             if (target.Count != checkpoint.ActorIds.Length)
                 throw new InvalidOperationException("Lifecycle and Entitas target actor rosters differ.");
             var targetProjectiles = new HashSet<int>();

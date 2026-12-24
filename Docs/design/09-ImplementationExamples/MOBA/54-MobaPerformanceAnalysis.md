@@ -163,6 +163,238 @@ $rows | Where-Object { -not $_.detail -and $_.window -eq 'measured' } |
 
 相同参数追加 `--baseline <上次目录>/matrix.json`。`diff.csv` 保留全部差异；`ranked.csv` 按场景、次数、窗口和指标分别对非零绝对变化降序排名，保留符号，仅收两组都稳定的项。生命周期看总分配和总耗时，正式窗口看每 Tick 分配和耗时且须通过活动序列核对。无合格项只写表头，不代表没有变化。动作投影 `moba.hfsm.project` 和瞄准 `moba.hfsm.aim` 分开记录；配置 `flattenDefinitions`、`expandTemplates` 按直接父级区分，`cloneDefinition` 是后者的子项，可能跨更外层路径聚合。
 
+### 4.6 跨阵容趋势与分配预算草案
+
+先按 §4.5 跑完整阵容，再以该轮 `release/` 为 `--release-dir`，保持场景、次数、轮数、预热和明细开关一致，分别追加 `--team-size 1` 和 `--team-size 2`。保留每组 `matrix.json` 旁的 `release/`，执行 `python -B -X utf8 tools/profile_moba_matrix.py --scale <1v1>/matrix.json <2v2>/matrix.json <3v3>/matrix.json`。输出在 `local/Logs/moba-console-profile/scale-*/`，`sources.json` 记录输入，`scale.csv` 按场景、次数、窗口、直接父级、阶段、指标和队伍规模列出中位数与稳定性。
+
+`--scale` 不启动战斗，也不放宽 `--baseline`。核对副本签名、同构建、同环境和非阵容配置；小阵容必须按最大阵容原序截取，除 Players 外的开局字段一致。每档各轮活动序列须一致，正式窗口每个 Tick 的 `moba.hfsm.actor` 次数必须等于双队人数；召唤等导致计数不恒定时拒绝用此分母。相邻输入档均稳定才计算 `deltaPerActor = (本档中位数 − 上档中位数) / 双队人数差`，缺行、缺轮或波动过大不填增量，不按零补齐。该值包含新增角色组合带来的交互变化，不是单个英雄的独立成本。
+
+构建看 `moba.host.configure` 的 `allocatedBytes`，正式窗口看 `moba.simulation.runtime` 的 `bytesPerTick`，规模敏感度看后者的 `deltaPerActor`。三项按场景分组，先用同构建重复采集确认噪声，再用独立候选构建复核。预算仅作排查提示，未批准为门禁；计时、分配和保留内存不能互相替代。
+
+二进制描述在还原引用后直接构造独占 DTO，外部原始 JSON 仍走 `modifierRewrite`。§4.5 的 `flattenDefinitions` 和 `cloneDefinition` 是旧探针；现用 `decodeDefinitions` 记录定义表读取，`expandTemplates` 下的 `materializeTemplate` 记录逐模板创建对象。新旧阶段不做同名差值，比较共同父级 `config.binary` 和 `moba.config.database`。
+
+### 4.7 技能推进、同构建噪声与预算提示
+
+`moba.skill.step` 是每个候选角色进入协调器的次数，不等于在跑技能数。`active` 只记录有运行项的执行器，`target`、`permission`、`advanceContext`、`pipelineTick`、`syncHfsm` 和 `finishPhase` 分别观察目标、执行资格检查（含短路）、上下文推进、管线执行、状态机同步和阶段收尾。`targetContext`、`preCastContext`、`castContext` 只包创建与初始化，可能归在不同父级。`diagnostics` 是系统末尾的采样与耗时上报。无效步长告警、死亡保留判定只在对应分支构建回调。
+
+实体同步分 `moba.entity.group` 和逐实体 `register`；持续效果分 `moba.continuous.collect`、逐活动项 `item` 及其 `managed`、`process`。用 §4.6 对照每 Tick 次数和分配，不把活动项当作角色。`trigger.revision` 下的 `revisionToken`、`revisionRender`、`revisionUtf8`、`revisionDigest` 对应对象树、规范文本、编码与摘要；命中已有版本缓存时可能没有这些子项，不能补成零。不同版本采样点变化时，耗时只用于定位。
+
+1. 按 §4.5 独立运行两次，第二次用第一轮的 `--release-dir <首轮>/release`，不复用原始报告。执行 `python -B -X utf8 tools/profile_moba_matrix.py --aa <首轮>/matrix.json <复跑>/matrix.json`。要求构建指纹和契约相同、每组至少三轮。`aa-*/noise.csv` 保留差值，只有双侧稳定且正式窗口活动匹配才填 `absoluteNoise` 和 `noisePercent`，基线为零不算百分比。单对 A/A 是观察差，不是统计置信区间；候选变化未超出观察差时优先复测。
+2. 在 §4.6 的 `--scale` 命令后按需追加 `--build-budget 125000000 --tick-budget 8000 --actor-budget 250`，单位依次为 B/构建、B/Tick、B/Tick/新增角色。数值仅为示例，分别按场景、规模检查，输出 `budgets.csv`。等于上限为 `within`，严格超过为 `over`，缺值或不稳定为 `unavailable`；首档没有增量。超限不改变退出码，不能作为上线门禁。
+
+### 4.8 收尾、重复注册与版本排序的归因
+
+`moba.skill.finishPhase` 按直接子级区分 `publishPreCastComplete`、`publishCastComplete`、`publishFailure`、`endPhase`、`endExecution`、`cleanups`、`endedSnapshot` 和 `startCast`。这些阶段可能由其他入口调用，按父级筛选再看调用次数和每次分配；收尾后同步衔接的施法算在 `startCast` 内，不能再加上其内部的上下文创建。提前返回的结束尝试不代表成功写入快照。`moba.continuous.item` 新增执行许可 `permission`、衰减重投影 `reproject` 和托管状态回写 `sync`，仅实际进入相应路径才有样本。
+
+`moba.entity.register` 仍计每次注册尝试。只有主索引与字典一致、实体引用相同、四种分类键均存在且相同时才跳过写入。用相同阵容的每 Tick 次数核对工作量，换队、缺键、注销重建与回滚另做功能回归。`trigger.revisionRender` 按 Ordinal 排序当前对象的属性引用，保留数组顺序；对比该阶段及共同父级，不将规范文本排序的收益归给 `revisionToken`。版本值、原始对象和发布资源不得因采样改变。
+
+### 4.9 发布分发、持续效果与跨批次趋势
+
+技能事件复用已有 `SkillCastContext`。在 `moba.skill.publishCastComplete` 下检查 `eventLog`、`eventDiagnostics`（含按需创建诊断草稿）和 `eventDispatch`。后者保持 `moba.event.typed → objectCheck → object` 的顺序，类型化回调可能改变订阅，只有检查命中才发 object。`moba.trigger.run` 包含条件与执行，`moba.trigger.actions` 仅覆盖进入动作的路径。共享分发及执行阶段按直接父级聚合；要归因到某一次收尾，回到原始样本核对调用链，不能把所有事件的总量都算给它。低频事件同时报告正式 Tick 数、调用次数、B/次和 B/Tick。
+
+`moba.continuous.process` 可下钻到 `hasHandler`、`context`、`intervalDispatch` 及其 `intervalHandler`，计时未到、无处理器、上下文缺失均可能提前退出，追赶时一次处理可多次派发。`moba.continuous.managed` 下按 `buff`、`trigger`、`pipeline`、`motion`、`projectile` 区分实际实现。所有这些分段均为包含子调用的值，不能父子相加。
+
+从本批起，Trigger DTO 直接写出规范 JSON；`trigger.revisionSerialize` 取代该路径的 `revisionToken` 和 `revisionRender`。对象和字典按最终属性名 Ordinal 排序，保留数组顺序、默认值、空值和原有编码与摘要算法。合并版本等已有 JToken 路径仍使用 `revisionRender`。跨版本只比较共同父级 `trigger.revision` 和 `moba.host.configure`，以完整发布表的规范文本和 `ContentRevision` 对照测试约束兼容性。
+
+按时间顺序传入至少两份同契约矩阵，最后一份可另配同构建独立复跑：
+
+```powershell
+python -B -X utf8 tools/profile_moba_matrix.py --trend <旧>/matrix.json <中>/matrix.json <新>/matrix.json --trend-repeat <新复跑>/matrix.json --build-budget 125000000 --tick-budget 8000
+```
+
+`local/Logs/moba-console-profile/trend-*/sources.json` 记录顺序；`trend.csv` 从第 2 批开始逐对列出前后构建、中位数、差值与 §4.5 排名。不稳定、缺项和工作量变化仍保留原始行，不参与排名。`headroom` 是本批稳定值距提示上限的余量，负值表示超出；不跨阵容换算。仅末对附带 §4.7 的 `absoluteNoise`；`exceedsNoise` 仅对有排名且有有效 A/A 的项判断绝对变化是否严格大于观察差。空白不表示零或通过。
+
+### 4.10 订阅回调、间隔执行与 Motion 结束
+
+`trigger.subscription.evaluate`、`trigger.subscription.execute` 记录 TriggerRunner 实际进入的条件和执行回调。带所有者的订阅进一步观察 `moba.subscription.evaluate` 下的 `predicate` 和 `moba.subscription.execute` 下的 `actions`。不经过该装饰器的订阅没有对应子项。若回调未覆盖分发分配，先检查其他监听器与分发准备，不把差额自动算作总线开销。
+
+持续效果按 `moba.continuous.intervalGate` 和 `intervalExecute` 区分许可检查与每个有效触发请求。`moba.trigger.context` 为执行上下文创建，`moba.trigger.run` 下的 `predicate` 和 `actions` 为条件与动作。直接父级相同的动作可能跨入口合并；单次间隔归因需核对原始样本。Motion 的 `advance` 记录日常推进，`landing` 为落地尝试，`landingExecute` 才是服务调用，`end` 和 `stopSource` 分别观察完成及运动源清理。按父级区分托管更新和状态回写，不能把完成次数视为每 Tick 工作量。
+
+§4.9 的 `--trend` 同时生成 `summary.md`，只展示最后一对。生命周期和正式窗口分别按负载、指标列出当前稳定中位数前五，即使没有变化也保留热点；变化另按是否超过同构建 A/A 观察差分组。预算区只列已指定上限且余量为负或无法判定的行，未提供预算时不能据空表判定通过。完整变化、稳定性和工作量匹配仍查 `trend.csv`。
+
+### 4.11 样本审计与实施成熟度
+
+在 §4.9 命令追加 `--audit-samples`，保留每份矩阵同目录的原始 `*.stages.json`。离线检查轮数、报告路径、运行环境、丢样、正式窗口汇总次数和四项活动签名；缺档或冲突时停止，不生成看似通过的报告。普通 `--trend` 仍可只用矩阵。`summary.md` 列首差，`activity-diff.csv` 保留每轮每处差异：`within` 对本组同负载首轮，`adjacent` 对上组同负载同序号，`repeat` 对最后一组同序号；复跑编号在最后一组之后。`attempt` 从首次 Tick 起算，`measuredTick` 从预热后起算，均从 1 开始，不是权威帧号。
+
+第十、十一批及十一批同构建复跑共 27 份报告：移动 attempt 16、62（正式 5、51），压力 33、57（正式 22、46），三轮都是 `moba.hfsm.pass` 从 13 到 14；其他三项活动序列一致。该点记录当前帧重新求值循环，不等于角色数变化。样本不含请求方和状态迁移原因，不能据此断言具体机制回归，也不应忽略这些 Tick 重新排名。
+
+`exclusive.csv` 仅覆盖正式窗口，按组、负载、轮次和阶段汇总。同一次尝试、同线程、同名阶段的包含成本之和减直接子调用成本之和，分别除以正式 Tick 数或调用次数；递归同名也按直接边扣一次。缺父级或负残差拒绝统计（耗时允许浮点舍入误差）。这是已采样边界内的剩余成本，含未打点逻辑和探针开销，不代表函数体净成本；不区分同名阶段的不同祖先。输入、宿主与模拟不可混用预算。本批不增业务探针，不根据独占排名改执行链。
+
+| 归属与证据 | 成熟度 / 风险分类 | 当前处置与重评条件 |
+|---|---|---|
+| HFSM / 跨批活动漂移 | 工作量异常待查 | 保留不可比标记；先核对重新求值来源，场景稳定后重建对照 |
+| Trigger 订阅 / 低频高分配 | 实现成熟度待核，尚未证明为临时实现 | 核对订阅、上下文所有权和替换计划，稳定复现后再评估缓存 |
+| 持续效果与 Motion / 落地低频 | 共享机制，样本不足 | 分开报告日常与结束，增加有效事件数，不为单次峰值引入池化 |
+| Trigger 版本生成 / 已有一致性测试 | 已验证契约，保留现状 | DTO、序列化或发布表变化后复验完整版本值 |
+| Console 采集 / 探针自身成本 | §4.17 已量化固定技能脚本的当前线程分配差异；耗时排序不稳定 | 不把探针增量算成玩法成本，不从单个模块机械扣除整帧差值 |
+| 战斗诊断采集 | §4.18 关闭 Console 探针后独立对照四档；Full 每帧写入状态快照 | 对比玩法前先对齐采集模式、通道、采样间隔和实际写入量 |
+| 快照采样间隔与阵容 | §4.19 对照 1v1、3v3 的四种采样间隔 | 分开看全窗均值、采样帧和非采样帧峰值；降频不保证削峰 |
+
+对临时路径须记录替换依据和责任模块；未核实则标待核。架构复杂度或框架能力缺口先记录规模证据与复评条件；资源泄漏、无界增长和错误重复执行优先按正确性排查。预算仍仅提示。
+
+### 4.12 架构成熟度与探针保留清单
+
+本节只判断具体路径，不给整个模块贴“临时”标签。显式弃用且有替代接口的路径列为迁移候选；仍有调用契约、旧数据恢复或失败隔离责任的路径保留；同名或相邻操作只能作为重复职责的核查线索。下表为源码核对，测试名指向复评入口，不表示本次已执行战斗回归。
+
+| 责任边界与源码入口 | 本次判断 | 复评条件与验证入口 |
+|---|---|---|
+| 技能管线：[SkillPipelineRunner](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Skills/Pipeline/SkillPipelineRunner.cs) 的 `StartCast`、阶段收尾与 `SkillTargetLostPolicy.Legacy` | 多处可发布 `Bound.CastComplete`，但命名探针 `publishCastComplete` 只包其中一处。不能用它代表所有完成事件，也不能据多个发布点判定重复执行。旧目标丢失策略属于显式分支。 | 先按同一次施法核对完成、结束及失败顺序，列出仍选旧策略的配置；覆盖即时与跨 Tick 收尾后再讨论收敛。定义预热由 `MobaSkillPipelinePrewarmTests` 覆盖，不能替代收尾断言。 |
+| Trigger：[订阅装饰器](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Triggering/MobaTriggerPlanSubscriptionService.cs) 与 [执行器](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Triggering/Execution/MobaTriggerPlanExecutorRuntime.cs) | 所有者门控、来源及黑板绑定与执行器的条件求值、停止传播、动作结果不是同一职责。类型化回调能改变 object 订阅，双通道不是无用重复。 | 保留订阅时序；用 `MobaBoundTriggerEventTests` 的回调增删订阅、`MobaTriggerPlanSubscriptionServiceTests` 的所有者匹配及 `MobaTriggerPlanExecutionRunnerTests` 的执行结果分别验证。不要从两层 `evaluate` 推断同一条件执行两次。 |
+| 上下文：[构造](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Execution/MobaCombatExecutionContextFactory.cs)、[运行时身份](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Runtime/MobaRuntimeContextService.cs) 与 [管线数据袋](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Runtime/AbilityContextExtensions.PartialGuidelines.cs) | 强类型载荷优先；数据袋是管线兼容入口。来源消失后从快照构造执行上下文，与给缺身份的旧快照补造身份是两回事。不能合并成一个长期缓存。 | 新增字段先说明查询目的和身份所有者；替换数据袋前逐个核对读写方，用 `MobaContinuousExecutionContextTests` 的来源失效和句柄保留用例、`MobaRuntimeContextIdentityTests` 复查。 |
+| 持续效果：[间隔推进](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Runtime/MobaContinuousTickProcessor.cs) 与 [修饰查询](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Modifiers/MobaContinuousModifierQueryService.cs) | `TickLegacyFloat` 是兼容分支；标记 `Obsolete` 的合并查询契约才是明确迁移候选。投影查询与解释服务已有独立接口，不能把诊断辅助入口当作正式战斗取值路径。 | 先盘点旧接口引用及注册，分别转向 `IMobaContinuousModifierProjectionQuery` 和 `IMobaContinuousModifierExplainService`；正式数值走属性上下文或领域参数解析。退役前核对周期计时、恢复与数值精度，参见 `MobaContinuousLifecycleTests`、`MobaModifierPrecisionPolicyTests`。 |
+| HFSM：[MobaCharacterHfsmRuntime](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/StateMachine/MobaCharacterHfsmRuntime.cs) 的 `ReevaluateCurrentFrame` 与 `CreateLegacyNormalModeSnapshot` | 重入请求设置 `_reevaluateRequested`，单次外层调用最多推进 8 轮；同 Tick 跨角色、跨入口计数不是这个上限。缺 Mode 的旧快照有独立恢复分支。 | 不通过删轮次或删恢复分支压低读数。先区分外部调用与重入请求，再用 `MobaCharacterHfsmTests`、`MobaCharacterHfsmRollbackPreflightTests` 核对迁移和恢复。 |
+
+**跨批归因。** 已按直接父级逐轮复核，父级是当前采样栈的边界，不一定是实际发起重新求值的调用方。 第十批到第十一批，三轮一致且同构建复跑一致的直接父级变化如下（次数为该父级下的 `pass` 次数，不是整帧总次数）：move attempt 16 的 `moba.skill.castSyncHfsm` 0 → 1；move attempt 62 的 `moba.skill.castSyncHfsm` 0 → 1；stress attempt 33 的 `moba.skill.castSyncHfsm` 0 → 1；stress attempt 57 的 `moba.skill.castSyncHfsm` 0 → 1。 这里没有角色、施法实例或重入请求标识，不能证明具体状态迁移的因果关系。沿用 §4.11 的不可比标记。
+
+**探针取舍。** 对照第十一批及其同构建 A/A 复跑（`00f53925e4a0`，标准模式，3 个负载 × 3 轮 × 2 组）。在 MOBA `Runtime/Application` 与 Triggering `Runner/TriggerRunner.Dispatch.cs` 中，仅枚举字面量 `ThreadStage.Begin` 的 `moba.skill/hfsm/event/trigger/subscription/continuous/motion` 七个前缀及 `trigger.subscription`。将当前源码名称与 18 份历史报告的正式窗口按名关联，83 个名称中 71 个有记录，13 个出现多个直接父级。不是全仓覆盖率，也不证明当前工作区与历史二进制一致。
+
+| 建议级别 | 范围与理由 | 处理规则 |
+|---|---|---|
+| 基线保留 | [矩阵工具](../../../../tools/profile_moba_matrix.py) 用 `moba.hfsm.actor`、`moba.skill.step`、`moba.hfsm.pass`、`moba.hfsm.tick` 构造活动签名；`moba.trigger.reconcile` 另有必需父级校验。 | 不随清理改名、移动或关停。要改先更新校验、版本及对照基线；构建与系统级必需点同理。 |
+| 保留归因边界 | `moba.trigger.run` 出现 5 个直接父级，`moba.hfsm.pass` 出现 4 个。 | 继续按父级拆读；跨入口聚合的独占成本不能反推出具体施法。 |
+| 专项明细候选 | `moba.hfsm.path`、`project`、`aim` 在 18 份正式窗口各出现 51,978 次；`moba.motion.landingExecute` 仅 12 次。 | 前者先测开关扰动，后者先补有效场景；频次高不等于开销高。这里只提出分层建议，未改变 `PROFILE_DETAIL` 或采集行为。 |
+| 未命中待验证 | 12 个名称在上述正式窗口无样本，包括 `moba.event.object`、`moba.skill.publishFailure`、`moba.hfsm.create`。 | 先查首次与预热窗口，再用有订阅、失败或创建场景核验。无样本不等于无调用方或零成本。 |
+
+优先复用现有 `ThreadStage`、阶段报告和 `--audit-samples`；尚缺的是同名阶段的实例关联、重入请求来源和采集扰动对照，不是另一套计时器。先验证现有报告和测试能否回答问题，再决定是否需要扩展框架。本文不批准新增机制、退役接口或更改采样默认值。
+
+### 4.13 兼容路径的消费者与退役条件
+
+本次以 `Unity/Packages` 和 `src` 中可检索的 C# 源码为准，区分声明、服务注册、调用和测试替身。下列“未找到”不覆盖外部程序集、反射、未展开的生成代码或动态写入的字符串键。这里记录迁移前提，不改变运行契约。
+
+**上下文数据袋：保留读边界，按字段核对写方。**
+
+| 路径 | 调用证据与替代边界 | 复评条件 |
+|---|---|---|
+| 动作输入 | [MobaPlanActionInputAssembler](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Triggering/PlanActions/Core/MobaPlanActionInputAssembler.cs) 先尝试 `triggerArgs`，未解析到瞄准输入才尝试 `executionContext.Payload`。除技能载荷外，数据袋分支读取 `AimPos`、`AimDir`，位置不可用时还读 `AreaCenter`。 | 新链路优先使用已有强类型输入。迁移前验证显式原点、缺位置但有方向、区域中心回退及两个来源同时存在的优先级，不能把字段逐项拼成一次输入。 |
+| 效果上下文 | [EffectContextWrapper](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Effect/EffectContextWrapper.cs) 读取 `ContextKind`，并从内层上下文读取 `TriggerId`、`SourceConfigId`、`OwnerKey`、`Frame`；这是适配层读取证据，不等于每条技能路径都会创建包装器。 | 按字段列出写入者、读取时点及缺值语义；不能以模板 ID 代替实例身份，也不能用现在的状态重建当时的事件。 |
+| 扩展方法 | [AbilityContextExtensions](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Runtime/AbilityContextExtensions.cs) 定义数据袋读写辅助方法。声明了 setter 不证明存在写入，按键直接读取也不依赖同名 getter。 | 未核实接收者类型、实际写方和外部管线前，不按同名检索次数删除公开成员。优先核对上述直接读取的 8 个键，而不是一次替换整个数据袋。 |
+
+**修饰查询：先迁移诊断消费者，最后才考虑旧注册。**
+
+1. **正式保留**：[查询实现](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Modifiers/MobaContinuousModifierQueryService.cs) 同时声明投影、解释和已弃用合并接口的 `WorldService` 注册。[持续效果视图](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Runtime/Views/MobaContinuousRuntimeViewBuilder.cs) 已依赖 `IMobaContinuousModifierExplainService`。分开的能力已有实现，无需另建一套查询缓存。
+2. **已迁移**：[诊断采样器](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Diagnostics/MobaBattleDiagnosticStateSampler.cs) 可选注入 `IMobaContinuousModifierExplainService`，按角色和属性类别查询解释。[编辑器测试](../../../../Unity/Packages/com.abilitykit.demo.moba.editor/Tests/MobaBattleDiagnosticStateSamplerTests.cs) 和 .NET 快照测试只替换解释接口，不再要求替身提供投影查询或数值计算。采样边界见 §4.15。
+3. **有条件退役**：旧合并接口和对应注册必须晚于消费者、测试替身及外部接入核对。仅退役旧契约，不删除承载新接口的实现。带 `Obsolete` 的诊断数值辅助方法另行核对，不作为正式战斗的数值来源；投影和解释均不替代属性上下文或领域参数解析。
+
+**周期计时：保留定点推进与浮点视图，旧算法单独评估。**
+
+- 本次找到的四个显式生产实现（`BuffContinuousRuntime`、`MobaMotionContinuousRuntime`、`MobaProjectileLaunchContinuous`、`MobaTriggerIntervalContinuousRuntime`）都继承 `MobaContinuousRuntimeBase`。满足周期配置、有效间隔、处理器等前置条件后，[Tick 处理器](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Continuous/Runtime/MobaContinuousTickProcessor.cs) 走 `IntervalRemainingRaw` 定点路径。实现 `IMobaContinuousIntervalState` 本身不证明实际发生了周期派发。
+- `TickLegacyFloat` 只对非该基类的间隔状态实现可达；它处理非有限余量、扣时和归一化，不调用 `DispatchInterval`。在上述实现中未找到进入该分支的类型。`IntervalRemainingSeconds` 仍是视图和诊断读取的接口，不能随旧算法一并移除。
+- [生命周期测试](../../../../src/AbilityKit.Demo.Moba.Tests/Continuous/MobaContinuousLifecycleTests.cs) 的 `TestPeriodicContinuous` 同样继承运行时基类。追赶、上限与无效间隔用例不能证明旧分支等价。待核对外部实现和扩展契约，并以非基类夹具记录到期余量及回调次数后再决定退役。把旧分支改成派发效果属于行为变化，不纳入清理。
+
+上下文写入证据见 §4.16。后续仍须核对外部接入与非基类计时契约。仅凭仓库内引用减少，不删除兼容入口，也不推断耗时或内存收益。
+
+### 4.14 迁移前的兼容行为测试
+
+以下用例固定当前实现的可观察结果，不授权改变玩法，也不表示旧接口可以直接移除。复验时在现有 `AbilityKit.Demo.Moba.Tests` 工程按类名筛选，报告落在 `local/Logs/` 下独立的时间戳目录。
+
+| 入口 | 断言与限制 |
+|---|---|
+| [TraceScopeLifecycleTests](../../../../src/AbilityKit.Demo.Moba.Tests/Trace/TraceScopeLifecycleTests.cs) | 在效果作用域内调用真实动作输入组装器：空数据袋退回执行载荷；只有方向时不从另一载荷拼位置；零位置可回退区域中心，有效瞄准位置优先；投射物命中明确提供的原点仍有效。退出作用域后拒绝组装。 |
+| [MobaCastModifierContextTests](../../../../src/AbilityKit.Demo.Moba.Tests/Continuous/MobaCastModifierContextTests.cs) | 用同一查询实例对照旧合并接口与独立解释接口，按采样器使用的角色、属性类别查询已激活修饰，核对来源、值和捕获信息，另查空结果、过滤及暂停。验证的是查询契约，不是 Unity 采样器注入、服务缺失或编辑器装配。 |
+| [MobaContinuousLifecycleTests](../../../../src/AbilityKit.Demo.Moba.Tests/Continuous/MobaContinuousLifecycleTests.cs) | 非基类夹具有可用上下文和匹配处理器。覆盖未到期、恰好到期、跨多周期、NaN 和正无穷余量；旧分支更新浮点余量，不请求上下文、不派发。与已有定点追赶用例并列，不能把两条路径视为等价。 |
+
+### 4.15 诊断采样的可选解释依赖
+
+- [快照测试](../../../../src/AbilityKit.Demo.Moba.Tests/Diagnostics/MobaBattleDiagnosticSnapshotCaptureTests.cs) 的 `Sample_MissingOrEmptyExplanation_PreservesRawModifier` 通过 `WorldTestInjector` 执行成员注入，不扫描自动注册。分别省略解释服务、提供只返回空列表的解释服务；后者须按角色和 `Attribute` 类别调用一次。两种情况均通过 `Sample()` 写入同一帧的属性和修饰，物攻基础值 20、最终值 25，保留来源 77，`HasExplanation` 为假。
+- 采用 `AttributeWorldServicesModule` 的夹具会自动注册真实查询实现，省略替身不等于缺少服务。快照与编辑器装配测试显式覆盖解释接口，避免为验证诊断读数而初始化持续效果与战斗执行服务。非空解释的属性映射及同源解释只消费一次，由编辑器 `TrySampleActorAttributes_ExplainMatchesMappedAttributeAndIsConsumedOnce` 单独验证。
+- 本次在 `Unity/Packages` 与 `src` 的 C# 源码中，旧合并接口只见声明、注册、实现和 §4.14 的兼容对照测试。保留旧注册；以上验证不覆盖外部宿主，也不构成性能对比。
+
+### 4.16 上下文数据袋：写入方、读优先级与缺值
+
+沿 §4.13 的两个读取入口，按 [键名转换](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Runtime/AbilityContextKeys.cs)、扩展方法调用和字符串键核对 `Unity/Packages`、`src` 中的 C# 源码。下表区分写入数据袋与仅设置同名强类型字段。未找到直接写方不排除外部调用、动态键或配置回调。
+
+| 键与类型 | 已核对的写入方 | 读取时点与缺值 |
+|---|---|---|
+| `aim.pos`、`aim.dir`（`Vec3`） | [技能管线](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Skills/Pipeline/SkillPipelineContext.cs) 初始化及 `UpdateInput` 经 `SetAim` 同步；[效果管线](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Effect/EffectPipelineContext.cs) 初始化显式写入零位置和前向。 | 动作组装优先读技能管线或效果的技能视图；数据袋分支使用 `TryGetData`，方向缺失不会套用 `GetAimDir` 的前向默认值。效果管线已写入的前向则算有效方向，阻止回退到另一载荷。 |
+| `area.center`（`Vec3`） | `SetAreaInfo` 有写入实现，本次仅找到测试调用，未确认生产写方。 | 仅在数据袋位置缺失、类型不符或为零时尝试；中心也须非零。显式命中原点另走命中载荷语义。 |
+| `context.kind`（`int`） | 技能管线初始化写 `Skill`；效果管线写入调用方传入的种类。[效果调用器](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Effect/MobaEffectInvokerService.cs) 先初始化，再执行可选配置回调。 | `Wrap` 对已有 `IEffectContext` 原样返回；新包装器在创建时确定种类。无匹配整数时，技能管线取 `Skill`，其他取 `Unknown`。后续改键不更新包装器种类。 |
+| `trigger.id`、`source.config.id`、`frame`（`int`），`owner.key`（`long`） | 未确认这四个键的直接生产写方。强类型执行快照中的同名值不算写袋。 | 包装器每次请求执行快照时先询问内层提供者。成功则整份返回，不用袋中值填零；否则读这四键，缺失或装箱类型不匹配时为零，来源及根均用 `SourceContextId`。 |
+
+[回归入口](../../../../src/AbilityKit.Demo.Moba.Tests/Trace/TraceScopeLifecycleTests.cs)：`Action_input_resolves_one_aim_source_and_preserves_explicit_origin` 对照空袋、真实效果初始化和区域回退；`Effect_wrapper_` 两例验证提供者优先、种类固定、回退字段重读和类型不匹配。[执行快照](../../../../Unity/Packages/com.abilitykit.demo.moba.runtime/Runtime/Application/Services/Context/Snapshots/MobaTriggerExecutionSnapshot.cs) 仅有非零帧也能通过 `IsValid`，但不满足 `HasExecutionSource`。统计时不能把快照有效计为执行来源完整，也不能把测试写入当作生产调用频次。
+
+### 4.17 Console 性能探针的三档对照
+
+[对照测试](../../../../src/AbilityKit.Demo.Moba.Tests/Smoke/MobaConsoleProfilingTests.cs) 使用同一 Release 构建、同一进程，逐局新建本地 Lockstep 宿主。槽位 1 重复 5 次，固定脚本而非默认联网入口。三轮顺序分别为 `off/basic/detail`、`basic/detail/off`、`detail/off/basic`。这里比较的是 Console 性能探针，不切换战斗事件、状态快照的 `BattleDiagnosticCaptureMode`，也不表示关闭全部诊断。
+
+| 档位 | `PROFILE` / `PROFILE_DETAIL`（均以 `ABILITYKIT_MOBA_` 为前缀） | 本机三轮 B/Tick 范围 | 各轮平均耗时范围（ms/Tick） |
+|---|---|---:|---:|
+| off：无 Console 分析会话 | 0 / 0 | 3,161–3,221 | 0.246–0.885 |
+| basic：阶段、跨度及计数器 | 1 / 0 | 7,237–7,251 | 0.497–0.663 |
+| detail：另启用带业务标识的明细标记 | 1 / 1 | 8,137–8,242 | 0.369–0.543 |
+
+计量包住 `ConsoleBattleTestScriptDriver.Tick()`，等待间隔为零；含帧准入、上一批探针合并及当前帧记录，不含脚本 `Apply`、初始化、结束导出与报告写盘。不能用内部 `moba.host.tick` 直接替换这个窗口：它在 `FlushPending` 之后才开始，关闭时根本不存在。每局校验 155 帧连续推进，首帧和后续 10 帧只保留原始样本，正式 144 帧。开启时另核对实际模式、尝试数及三项丢弃计数；任一检查失败不产出整组汇总。
+
+2026-12-23 本机首组同轮相减，basic 比 off 多约 4.0–4.1 KB/Tick，detail 比 basic 再多约 0.89–0.99 KB/Tick（十进制）。这是当前线程托管分配差，不是保留内存，也不是某个探针函数的净成本。三轮耗时排序发生反转，不能据此给出固定减速比例。相同脚本与帧数不证明每次施法都命中；跨版本还要核对业务负载。此用例不设性能阈值，不加入常规冒烟门禁。
+
+复跑：先按 §3 完成正确性预检，再在仓库根目录单独运行以下测试。`overhead-*/summary.json` 保存每轮顺序、正式帧数、平均耗时、P95 与 B/Tick，子目录 `outer.json` 保存逐帧原件，开启组另有标准分析导出。
+
+```powershell
+$root = (New-Item -ItemType Directory -Path ("local/Logs/moba-console-profile/overhead-" + (Get-Date -Format yyyyMMdd-HHmmss-fff)) -ErrorAction Stop).FullName
+$env:SYNC_MODE = 'Lockstep'
+$env:ABILITYKIT_MOBA_PROFILE = '0'
+$env:ABILITYKIT_MOBA_PROFILE_DIR = $root
+dotnet test src/AbilityKit.Demo.Moba.Tests/AbilityKit.Demo.Moba.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~Compare_profiler_overhead_on_identical_skill_ticks' --results-directory "$root/tests" --logger 'trx;LogFileName=overhead.trx' *> "$root/test.log"
+if ($LASTEXITCODE -or @(Get-ChildItem "$root/overhead-*/summary.json").Count -ne 1) { throw "invalid comparison: $root" }
+```
+
+### 4.18 战斗诊断采集的四档对照
+
+沿用 §4.17 的脚本、外层 Tick 和 11 + 144 帧分窗，固定关闭 Console 基础和明细探针。每局 `SetupBattle` 后从当前世界解析真实采集器与采样器，设置 `EnabledChannels=All`、`StateSampleIntervalFrames=1`，只切换 `BattleDiagnosticCaptureMode`。首轮按下表顺序，随后每轮左移一档，共 16 局。不计初始化、切档回填、计数读取和导出，不手工补事件或调用采样器。
+
+2026-12-23 本机 Release、Console Lockstep 独立运行。分配为当前线程每局正式窗口平均值的四轮范围，非保留内存；事件和快照均为每局正式窗口增量。
+
+| 模式 | B/Tick | 平均 ms/Tick | 事件 | 状态快照 | 指标历史 |
+|---|---:|---:|---:|---:|---:|
+| Off | 2,884–2,952 | 0.192–0.944 | 0 | 0 | 0 |
+| Metrics | 3,106–3,160 | 0.134–0.584 | 0 | 0 | 0 |
+| Events | 3,037–3,114 | 0.212–0.394 | 98 | 0 | 0 |
+| Full | 35,590–35,843 | 0.262–0.435 | 99–100 | 144 | 0 |
+
+同轮 Full 比 Events 多约 32.55–32.73 KB/Tick（十进制）。两档事件数不同，不能将全部增量归给单个采样函数。耗时排序有反转，不据此定预算。`MobaBattleDiagnosticEventCollector` 仅在 Full 开启指标历史写口，本脚本四档均未观察到历史写入；不能用 Metrics 与 Off 之差估算单条指标成本。`MobaDiagnosticStateSampleSystem` 在状态门控前仍尝试追踪属性，Off 不代表移除所有诊断代码。结果不外推到 Unity 或状态同步。
+
+按 §3 预检后单独复跑。`capture-overhead-*/summary.json` 的 `capture.start/warm/end` 分别记录切档后、第 11 帧后和脚本结束时的累计值；`events/metricHistory/snapshots` 为后两次之差，末帧另记快照帧号与角色数。各局 `outer.json` 保留逐帧样本。检查模式、冻结、采集及采样失败计数、环存储序号与条数一致性，并验证事件开关和 Full 正式窗口逐帧快照修订数；失败不发布整组汇总。不加入常规冒烟门禁。
+
+```powershell
+$root = (New-Item -ItemType Directory -Path ("local/Logs/moba-console-profile/diagnostics-" + (Get-Date -Format yyyyMMdd-HHmmss-fff)) -ErrorAction Stop).FullName
+$env:ABILITYKIT_MOBA_PROFILE_DIR = $root
+dotnet test src/AbilityKit.Demo.Moba.Tests/AbilityKit.Demo.Moba.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~Compare_capture_overhead_on_identical_skill_ticks' --results-directory "$root/tests" --logger 'trx;LogFileName=capture.trx' *> "$root/test.log"
+if ($LASTEXITCODE -or @(Get-ChildItem "$root/capture-overhead-*/summary.json").Count -ne 1) { throw "invalid comparison: $root" }
+```
+
+### 4.19 Full 快照采样间隔与阵容对照
+
+沿用 §4.18 的本地 Lockstep 技能脚本、全通道和关闭 Console 探针的设置。固定 Full，从默认阵容每队按原顺序取前 1 或 3 名，保留本地玩家。每轮轮换间隔起点，同一间隔下两种阵容相邻运行，逐轮交换先后，共 4 轮、32 局。每局 155 帧，正式窗口为第 12–155 帧。**以实际状态修订变化标记采样帧**，在 Tick 计量结束后校验修订增量、快照帧、采样器成功帧及角色数；不按配置推算后直接分组。窗口内快照数应为 `floor(155 / 间隔) - floor(11 / 间隔)`。
+
+2026-12-23 本机 Release 独立运行。表中为四轮范围，分配单位为当前线程托管 KB（十进制），平均值和单帧峰值均基于正式窗口全部 144 帧。
+
+| 每隔几帧采样 | 快照数/局 | 1v1 平均 KB/Tick | 1v1 峰值 KB | 3v3 平均 KB/Tick | 3v3 峰值 KB |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 144 | 20.99–21.03 | 111.26–113.29 | 35.28–35.68 | 121.38–122.47 |
+| 5 | 29 | 6.34–6.63 | 110.84–116.54 | 9.33–9.90 | 121.76–123.74 |
+| 10 | 14 | 4.36–4.77 | 110.02–112.28 | 5.83–6.50 | 120.91–123.17 |
+| 30 | 5 | 3.77–3.89 | 92.01–97.62 | 4.79–4.98 | 94.85–95.26 |
+
+3v3 每 10 帧采样时，采样帧平均 39.62–40.54 KB，而非采样帧平均 2.19–2.83 KB；全窗平均下降不代表单帧峰值等比例下降。1v1 每 30 帧采样时，四轮最大分配都出现在非采样帧。此档只有 5 个采样点，采样帧 P95 即最大值。固定采样帧可能与脚本动作重合，采样与非采样的差值不是单次快照净成本；两档阵容也不支持按角色数线性外推。3v3 每 5 帧采样的全窗平均耗时跨轮为 0.240–1.238 ms/Tick，不据此设置耗时门槛或更改生产默认值。
+
+按 §3 预检后单独复跑。`snapshot-intervals-*/summary.json` 每局记录 `teamSize`、`interval`、实际采集计数及 `all/sampled/unsampled` 三组帧数、平均耗时、P95、耗时峰值、平均分配与分配峰值。每帧采样时 `unsampled` 为 `null`，不是零成本。各局 `outer.json` 包含预热帧和逐帧 `Sampled` 标记。
+
+```powershell
+$root = (New-Item -ItemType Directory -Path ("local/Logs/moba-console-profile/intervals-" + (Get-Date -Format yyyyMMdd-HHmmss-fff)) -ErrorAction Stop).FullName
+$env:ABILITYKIT_MOBA_PROFILE_DIR = $root
+dotnet test src/AbilityKit.Demo.Moba.Tests/AbilityKit.Demo.Moba.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~Compare_snapshot_intervals_on_identical_skill_ticks' --results-directory "$root/tests" --logger 'trx;LogFileName=intervals.trx' *> "$root/test.log"
+if ($LASTEXITCODE -or @(Get-ChildItem "$root/snapshot-intervals-*/summary.json").Count -ne 1) { throw "invalid comparison: $root" }
+```
+
+### 4.20 峰值帧与输入、事件、快照的关联
+
+按 §4.18 和 §4.19 原命令复跑，无需开启 Console 探针。每局 `outer.json` 增加 `Action`（本次 `Apply` 提交的脚本动作）、`EventWrites`（仅包围本次 Tick 的采集器事件序号差）及 `Sampled`（实际状态修订是否增长）。动作提交、计数读取及报告生成均在计时和分配窗口外。用脚本步骤展开序列核对动作，逐帧核对快照，正式窗口事件增量之和须与预热结束至脚本结束的序号差一致。`Wait` 不是世界空闲，`Skill` 不等于技能已生效，零写入不证明没有业务事件。
+
+各局 `peaks.json` 仅看第 12–155 帧。`byAllocation` 和 `byElapsed` 分别取当前线程托管分配、耗时最高的 5 帧，并列时帧号较小者优先。`groups` 按动作、是否采样、是否写事件交叉汇总，保留事件写入总数和 §4.19 的统计项。局内榜单必须结合整组 `summary.json` 使用，不把中断运行的部分文件算作完整矩阵。
+
+2026-12-23 本机 Release、Console Lockstep：四档诊断 16 局与间隔矩阵 32 局中，44 局正式窗口最大分配落在第 20 帧（`Wait`）。四档对照中 Off 的该帧为 82,064–82,416 B，没有事件写入和快照；Events 为 86,160–86,512 B、写 11 条事件；Full 为 120,096–120,504 B、写 11–12 条事件且有快照。其余 4 局为 3v3 每 30 帧采样，峰值在第 30 帧，有快照但无事件写入。耗时峰值也出现在第 32、63、125 帧等输入帧，不能用分配榜替代耗时榜。
+
+因此第 20 帧在关闭诊断采集后仍值得独立排查。先对照等长无技能输入和错开首次输入的脚本，区分固定帧工作与输入后延迟工作；没有阶段证据前，不把差值归给某个技能、事件或快照函数，也不将帧号固化为性能门槛。
+
 ## 5. 事实状态与验证
 
 - E2：Console `Initialize → Start → SetupBattle → Tick → Stop → Dispose` 使用现有诊断包，`--skill` 退出释放后导出；新增阶段报告不改变普通无阶段会话的五种导出。
@@ -171,4 +403,4 @@ $rows | Where-Object { -not $_.detail -and $_.window -eq 'measured' } |
 
 文档类型：Canonical 设计 | 事实基线：2026-12-23 | 证据等级：Console E2、定向契约 E3
 
-*文档版本：v1.5 | 最后更新：2026-12-23*
+*文档版本：v1.20 | 最后更新：2026-12-23*

@@ -992,7 +992,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 harness.SetScenarioActorAttribute(targetActorId, "hp", 1f);
                 UnitDieEventPayload? observedDeath = null;
                 var eventBus = harness.World.Services.Resolve<IEventBus>();
-                var deathEventId = TriggeringIdUtil.GetEventEid(MobaUnitTriggering.Events.Die);
+                var deathEventId = MobaUnitTriggering.Bound.Die.Id;
                 using (eventBus.Subscribe(new EventKey<UnitDieEventPayload>(deathEventId), death => observedDeath = death))
                 {
                 var skills = harness.World.Services.Resolve<SkillCastCoordinator>();

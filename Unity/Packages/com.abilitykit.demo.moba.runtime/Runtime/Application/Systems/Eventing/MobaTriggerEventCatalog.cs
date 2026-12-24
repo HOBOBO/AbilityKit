@@ -4,7 +4,6 @@ using System.Linq;
 using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Demo.Moba.Config.Core;
-using AbilityKit.Demo.Moba.Events.Buff;
 using AbilityKit.Demo.Moba.Events.Summon;
 using AbilityKit.Demo.Moba.Events.Unit;
 using AbilityKit.Demo.Moba.Gameplay.Structures;
@@ -23,12 +22,11 @@ namespace AbilityKit.Demo.Moba.Systems
 {
     /// <summary>
     /// MOBA 示例的项目级 Trigger 事件目录。事件名由生产者所属领域定义，目录引用原常量。
-    /// 类型上的声明保留尚未迁至生产者领域的精确绑定、前缀绑定和既有兼容项（如 on_buff_added）。
+    /// 此类型只声明框架 Effect 事件的订阅映射，发布仍由框架负责。
     /// 生产者领域与此类型的声明共同生成唯一映射清单，不重复登记。
     /// 按 EffectId 派生的 Buff 事件和按根所有者派生的召唤物事件由各自的命名方法生成，
     /// 分别使用 buff. 和 summon. 的绑定，不枚举运行时后缀。其余前缀不承诺任意后缀都有生产者。
     /// </summary>
-    [MobaTriggerEvent("on_buff_added", typeof(BuffEventArgs))]
     [MobaTriggerEvent(EffectTriggering.EventNames.Apply, typeof(EffectEventArgs))]
     [MobaTriggerEvent(EffectTriggering.EventNames.Tick, typeof(EffectEventArgs))]
     [MobaTriggerEvent(EffectTriggering.EventNames.Remove, typeof(EffectEventArgs))]
@@ -65,6 +63,9 @@ namespace AbilityKit.Demo.Moba.Systems
             fields = Array.Empty<MobaPayloadFieldDescriptor>();
             return payloadType != null && (SubscriptionPayloadTypes.Value.Contains(payloadType) || MobaGeneratedEventMappingManifest.HasGlobalPayloadType(payloadType));
         }
+
+        internal static bool TryGetPublication(string eventName, out MobaTriggerPublication publication) =>
+            MobaGeneratedEventMappingManifest.TryGetPublication(eventName, out publication);
 
         /// <summary>
         /// 分别返回全局订阅的总线通道与实际载荷。默认两者均为类型通道声明的载荷类型。

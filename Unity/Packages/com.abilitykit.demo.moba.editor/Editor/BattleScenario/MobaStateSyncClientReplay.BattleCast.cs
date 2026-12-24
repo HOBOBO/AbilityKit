@@ -402,7 +402,7 @@ namespace AbilityKit.Demo.Moba.Editor.BattleScenario
             var eventStream = Guid.NewGuid();
             LocalStateSyncConfirmedDamage? confirmation = null;
             using var subscription = reference.Services.Resolve<IEventBus>().Subscribe(
-                new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)), result =>
+                DamagePipelineEvents.Bound.AfterApply.Key, result =>
                 {
                     if (confirmation.HasValue || result.TargetActorId != targetId || result.AttackerActorId != ownerId || result.Value != 20f)
                         throw new InvalidOperationException("首命中权威世界应只产生一次非致死直接伤害。");

@@ -148,7 +148,10 @@ namespace AbilityKit.Triggering.Runtime
             var startTicks = MonotonicTime.GetTimestamp();
             try
             {
-                ok = entry.Trigger.Evaluate(in args, in execCtx);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.subscription.evaluate"))
+#endif
+                    ok = entry.Trigger.Evaluate(in args, in execCtx);
             }
             catch (Exception exception)
             {
@@ -294,7 +297,10 @@ namespace AbilityKit.Triggering.Runtime
             Exception actionFailure = null;
             try
             {
-                entry.Trigger.Execute(in args, in execCtx);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("trigger.subscription.execute"))
+#endif
+                    entry.Trigger.Execute(in args, in execCtx);
             }
             catch (Exception exception)
             {

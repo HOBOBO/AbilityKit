@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Ability.Host;
+using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Ability.World.DI;
@@ -379,6 +380,12 @@ namespace AbilityKit.Game.Flow
 
         internal LocalStateSyncBattleRosterCut PublishedRoster => _roster;
 
+        internal sealed class CommittedRosterStart : IMobaGameStartPort
+        {
+            public MobaGameStartResult TryStartGame(in MobaGameStartSpec spec) => MobaGameStartResult.Success;
+            public void Dispose() { }
+        }
+
         public void Restore(LocalStateSyncBattleCastCut cut)
         {
             if (_world != null || cut.Tick < 0 || cut.Actor.ActorId != _scope.ActorId ||
@@ -408,7 +415,9 @@ namespace AbilityKit.Game.Flow
             }
             _world = created;
             var services = _world.Services;
-            assembly?.Assemble(services);
+            if (assembly != null) assembly.Assemble(services);
+            else if (services.TryResolve<IMobaGameStartPort>(out var start) && start is CommittedRosterStart)
+                (cut.Roster ?? throw new InvalidOperationException("网络候选缺少名单。")).AssembleCommittedMovement(services);
             _actors = services.Resolve<MobaActorRegistry>();
             _cast = services.Resolve<SkillCastCoordinator>();
             var economy = services.Resolve<MobaSkillEconomyService>();

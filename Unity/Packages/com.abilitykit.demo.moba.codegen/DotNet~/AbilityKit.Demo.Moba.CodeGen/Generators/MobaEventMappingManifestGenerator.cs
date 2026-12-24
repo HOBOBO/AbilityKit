@@ -73,7 +73,8 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 isValid && mappings.Count > 0 && duplicateKeys.Count == 0 &&
                 !MobaEventMappingContract.FindGlobalObjectConflicts(mappings).Any() &&
                 !MobaEventMappingContract.FindBindingConflicts(mappings).Any() &&
-                !MobaEventMappingContract.FindShadowedBindings(mappings).Any()));
+                !MobaEventMappingContract.FindShadowedBindings(mappings).Any() &&
+                !MobaEventMappingContract.FindPublicationConflicts(mappings).Any()));
         }
 
         private static int CompareMappings(MobaEventMapping left, MobaEventMapping right)
@@ -163,6 +164,38 @@ namespace AbilityKit.Demo.Moba.CodeGen
                     source.AppendLine("        }");
                 }
             }
+            var publicationEntries = MobaEventMappingContract.EnumeratePublicationDeclarations(mappings)
+                .Select(entry => (Name: entry.EventName, Publication: entry.Publication))
+                .GroupBy(entry => entry.Name, StringComparer.Ordinal)
+                .Select(group => group.First())
+                .OrderBy(entry => entry.Name, StringComparer.Ordinal)
+                .ToArray();
+            if (publicationEntries.Length > 0)
+            {
+                source.AppendLine("        static partial void ResolvePublication(string eventName, ref global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication publication)");
+                source.AppendLine("        {");
+                if (!isComplete)
+                {
+                    source.AppendLine("            throw new global::System.InvalidOperationException(\"Incomplete MOBA EventMapping manifest: missing, invalid or duplicate declarations.\");");
+                }
+                else
+                {
+                    source.AppendLine("            switch (eventName)");
+                    source.AppendLine("            {");
+                    foreach (var entry in publicationEntries)
+                    {
+                        source.Append("                case ")
+                            .Append(SymbolDisplay.FormatLiteral(entry.Name, true))
+                            .AppendLine(":");
+                        source.Append("                    publication = ")
+                            .Append(PublicationLiteral(entry.Publication))
+                            .AppendLine(";");
+                        source.AppendLine("                    break;");
+                    }
+                    source.AppendLine("            }");
+                }
+                source.AppendLine("        }");
+            }
             source.AppendLine("    }");
             source.AppendLine("}");
             if (isComplete) AppendBindings(source, mappings);
@@ -199,6 +232,13 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 if (hasNamespace) source.AppendLine("}");
             }
         }
+
+        private static string PublicationLiteral(int publication) => publication switch
+        {
+            1 => "global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.TypedOnly",
+            2 => "global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.IncludesObject",
+            _ => "global::AbilityKit.Demo.Moba.Systems.MobaTriggerPublication.Unknown",
+        };
 
     }
 

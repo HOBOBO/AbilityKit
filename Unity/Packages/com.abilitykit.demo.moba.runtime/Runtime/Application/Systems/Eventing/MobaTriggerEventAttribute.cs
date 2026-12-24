@@ -2,6 +2,27 @@ using System;
 
 namespace AbilityKit.Demo.Moba.Systems
 {
+    /// <summary>
+    /// 描述生产者已核实的发布通道，供作者化提示使用，不控制运行时派发或订阅。
+    /// </summary>
+    public enum MobaTriggerPublication
+    {
+        /// <summary>
+        /// 未声明实际发布通道，不能据此判断是否可等待。
+        /// </summary>
+        Unknown,
+
+        /// <summary>
+        /// 生产者仅发布类型化通知，不发布 object 通道。
+        /// </summary>
+        TypedOnly,
+
+        /// <summary>
+        /// 生产者支持向 object 通道发布，包括存在订阅时才发布的情况。
+        /// </summary>
+        IncludesObject,
+    }
+
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
     public sealed class MobaTriggerEventAttribute : Attribute
     {
@@ -35,6 +56,11 @@ namespace AbilityKit.Demo.Moba.Systems
         /// </summary>
         public string BindingMember { get; set; }
 
+        /// <summary>
+        /// 精确事件的发布能力。前缀不推断其下事件的实际发布通道。
+        /// </summary>
+        public MobaTriggerPublication Publication { get; set; }
+
         public MobaTriggerEventAttribute(string eventIdOrPrefix, Type argsType, bool isPrefix = false)
         {
             EventIdOrPrefix = eventIdOrPrefix;
@@ -65,6 +91,11 @@ namespace AbilityKit.Demo.Moba.Systems
         /// 不改变 Bound 的载荷类型，也不生成发布操作。
         /// </summary>
         public bool GlobalObjectChannel { get; set; }
+
+        /// <summary>
+        /// 此固定前缀成员的发布能力，独立于全局规则使用的订阅通道。
+        /// </summary>
+        public MobaTriggerPublication Publication { get; set; }
 
         /// <summary>
         /// 声明固定前缀成员，载荷及订阅匹配仍由所属前缀映射确定。

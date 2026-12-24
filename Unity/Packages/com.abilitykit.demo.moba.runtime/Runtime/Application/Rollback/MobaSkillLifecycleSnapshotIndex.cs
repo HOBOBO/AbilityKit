@@ -43,7 +43,7 @@ namespace AbilityKit.Demo.Moba.Rollback
         internal IReadOnlyDictionary<long, MobaSkillRuntimeRollbackEntry> Runtimes { get; }
         internal MobaSkillRuntimeRetainRollbackEntry[] Retains => Skills.Retains;
 
-        internal static MobaSkillLifecycleSnapshotIndex Read(FrameIndex frame, byte[] payload) =>
+        internal static MobaSkillLifecycleSnapshotIndex Read(FrameIndex frame, ReadOnlySpan<byte> payload) =>
             Read(frame, MobaSkillLifecycleCheckpointCodec.Decode<MobaSkillLifecycleCheckpoint>(payload));
 
         internal static MobaSkillLifecycleSnapshotIndex Read(FrameIndex frame, MobaSkillLifecycleCheckpoint checkpoint)

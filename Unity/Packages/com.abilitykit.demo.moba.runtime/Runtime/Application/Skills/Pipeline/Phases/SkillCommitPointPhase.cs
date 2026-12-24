@@ -19,6 +19,9 @@ namespace AbilityKit.Demo.Moba.Services
 
         protected override void OnInstantExecute(SkillPipelineContext context)
         {
+#if NET10_0_OR_GREATER
+            using var commitStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.commitPoint");
+#endif
             if (context?.WorldServices == null || !context.TryGetSkillRuntimeHandle(out var handle))
             {
                 FailRequiredCommit(context);

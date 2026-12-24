@@ -404,15 +404,16 @@ namespace AbilityKit.Demo.Moba.Services
         public IUnitFacade CasterUnit { get; private set; }
         public IUnitFacade TargetUnit { get; private set; }
 
-        public Dictionary<string, object> SharedData { get; } = new();
+        private const int InitialSkillDataCapacity = 11;
+        public Dictionary<string, object> SharedData { get; } = new(InitialSkillDataCapacity);
 
         /// <summary>
         /// 技能冷却时间（毫秒）
         /// </summary>
         public int SkillCooldownMs { get; set; }
 
-        private readonly List<IDisposable> _disposables = new List<IDisposable>(4);
-        private readonly List<Action> _cleanupActions = new List<Action>(4);
+        private List<IDisposable> _disposables;
+        private List<Action> _cleanupActions;
 
         public T GetData<T>(string key, T defaultValue = default)
         {
@@ -456,36 +457,36 @@ namespace AbilityKit.Demo.Moba.Services
         public void RegisterCleanup(IDisposable disposable)
         {
             if (disposable == null) return;
-            _disposables.Add(disposable);
+            (_disposables ??= new List<IDisposable>(4)).Add(disposable);
         }
 
         public void RegisterCleanup(Action action)
         {
             if (action == null) return;
-            _cleanupActions.Add(action);
+            (_cleanupActions ??= new List<Action>(4)).Add(action);
         }
 
         public void RunAndClearCleanups()
         {
-            for (int i = _cleanupActions.Count - 1; i >= 0; i--)
+            for (int i = (_cleanupActions?.Count ?? 0) - 1; i >= 0; i--)
             {
                 try { _cleanupActions[i]?.Invoke(); }
                 catch (Exception ex) { ReportCleanupException(ex, "action"); }
             }
-            _cleanupActions.Clear();
+            _cleanupActions?.Clear();
 
-            for (int i = _disposables.Count - 1; i >= 0; i--)
+            for (int i = (_disposables?.Count ?? 0) - 1; i >= 0; i--)
             {
                 try { _disposables[i]?.Dispose(); }
                 catch (Exception ex) { ReportCleanupException(ex, "disposable"); }
             }
-            _disposables.Clear();
+            _disposables?.Clear();
         }
 
         internal void DiscardCleanupsForRollback()
         {
-            _cleanupActions.Clear();
-            _disposables.Clear();
+            _cleanupActions?.Clear();
+            _disposables?.Clear();
         }
 
         private void ReportCleanupException(Exception ex, string kind)
@@ -546,8 +547,8 @@ namespace AbilityKit.Demo.Moba.Services
             InputReleased = false;
             Frame = 0;
 
-            _disposables.Clear();
-            _cleanupActions.Clear();
+            _disposables?.Clear();
+            _cleanupActions?.Clear();
             _characterModeId = null;
             _characterModePriority = 0;
             _characterModeOwnerId = 0L;
@@ -793,8 +794,8 @@ namespace AbilityKit.Demo.Moba.Services
 
             ClearData();
 
-            _disposables.Clear();
-            _cleanupActions.Clear();
+            _disposables?.Clear();
+            _cleanupActions?.Clear();
             _characterModeId = null;
             _characterModePriority = 0;
             _characterModeOwnerId = 0L;

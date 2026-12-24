@@ -8,6 +8,24 @@ namespace AbilityKit.Demo.Moba.Tests.Continuous;
 
 public sealed class MobaContinuousLifecycleTests
 {
+    [Theory]
+    [InlineData(.25f, .125f, .125f)]
+    [InlineData(.25f, .25f, .25f)]
+    [InlineData(.25f, 1.125f, .125f)]
+    [InlineData(float.NaN, .125f, .125f)]
+    [InlineData(float.PositiveInfinity, .125f, .125f)]
+    public void Non_base_interval_maintains_float_remainder_without_dispatch(
+        float initialRemaining, float delta, float expectedRemaining)
+    {
+        var runtime = new LegacyPeriodicContinuous { IntervalRemainingSeconds = initialRemaining };
+        var handler = new CountingIntervalHandler();
+        var processor = new MobaContinuousTickProcessor(new[] { handler });
+        processor.Tick(runtime, delta);
+        Assert.Equal(expectedRemaining, runtime.IntervalRemainingSeconds, precision: 5);
+        Assert.Equal(0, runtime.ContextRequests);
+        Assert.Equal(0, handler.Count);
+    }
+
     [Fact]
     public void Runtime_base_transitions_active_pause_resume_and_end()
     {
@@ -345,6 +363,37 @@ public sealed class MobaContinuousLifecycleTests
         public void OnUnregistered(IContinuous continuous, ContinuousEndReason reason, IContinuousManager manager) { }
     }
 
+    private sealed class LegacyPeriodicContinuous : IContinuous, IMobaContinuousIntervalState, IMobaContinuousExecutionContextProvider
+    {
+        public IContinuousConfig Config { get; } = new TestPeriodicConfig(.25f);
+        public ContinuousState State => ContinuousState.Active;
+        public bool IsActive => true;
+        public bool IsTerminated => false;
+        public bool IsPaused => false;
+        public float ElapsedSeconds => 0f;
+        public float IntervalRemainingSeconds { get; set; }
+        public int ContextRequests { get; private set; }
+        public event Action<IContinuous, ContinuousEndReason>? OnEnded;
+        public void Activate() { }
+        public void Pause() { }
+        public void Resume() { }
+        public void End(ContinuousEndReason reason) => OnEnded?.Invoke(this, reason);
+        public void Abort(string reason) { }
+
+        public bool TryGetCombatExecutionContext(out MobaCombatExecutionContext context)
+        {
+            ContextRequests++;
+            context = default;
+            return true;
+        }
+
+        public bool TryGetContextSource(out MobaContextSourceView source)
+        {
+            source = default;
+            return false;
+        }
+    }
+
     private sealed class TestPeriodicContinuous : MobaContinuousRuntimeBase, IMobaContinuousIntervalState, IMobaContinuousExecutionContextProvider
     {
         private readonly TestPeriodicConfig _config;
@@ -387,7 +436,7 @@ public sealed class MobaContinuousLifecycleTests
     {
         public int Count { get; private set; }
 
-        public bool CanHandle(IContinuous continuous) => continuous is TestPeriodicContinuous;
+        public bool CanHandle(IContinuous continuous) => continuous is TestPeriodicContinuous or LegacyPeriodicContinuous;
 
         public void OnInterval(IContinuous continuous, IMobaContinuousPeriodicConfig periodicConfig, in MobaCombatExecutionContext executionContext)
         {

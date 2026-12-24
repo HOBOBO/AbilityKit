@@ -250,14 +250,19 @@ namespace AbilityKit.Demo.Moba.Services.Motion
 
         public void TickManaged(float deltaTimeSeconds)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.managed.motion");
+#endif
             if (!IsActive || deltaTimeSeconds <= 0f) return;
 
-            AdvanceElapsed(deltaTimeSeconds);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.motion.advance"))
+#endif
+                AdvanceElapsed(deltaTimeSeconds);
 
             if (_motionSource == null || !_motionSource.IsActive)
             {
-                TryExecuteLandingTriggers();
-                End(ContinuousEndReason.Completed);
+                CompleteMotion();
             }
         }
 
@@ -266,8 +271,7 @@ namespace AbilityKit.Demo.Moba.Services.Motion
             if (!IsActive) return;
             if (_motionSource == null || !_motionSource.IsActive)
             {
-                TryExecuteLandingTriggers();
-                End(ContinuousEndReason.Completed);
+                CompleteMotion();
             }
         }
 
@@ -362,6 +366,18 @@ namespace AbilityKit.Demo.Moba.Services.Motion
             return source.IsValid;
         }
 
+        private void CompleteMotion()
+        {
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.motion.landing"))
+#endif
+                TryExecuteLandingTriggers();
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.motion.end"))
+#endif
+                End(ContinuousEndReason.Completed);
+        }
+
         private void TryExecuteLandingTriggers()
         {
             if (_landingTriggered || !_landingTriggerRuntime.IsValid)
@@ -386,11 +402,17 @@ namespace AbilityKit.Demo.Moba.Services.Motion
                 return;
             }
 
-            _landingTriggerService.TryExecute(in _landingTriggerRuntime);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.motion.landingExecute"))
+#endif
+                _landingTriggerService.TryExecute(in _landingTriggerRuntime);
         }
 
         private void StopMotionSource()
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.motion.stopSource");
+#endif
             if (_sourceStopped) return;
             _sourceStopped = true;
 

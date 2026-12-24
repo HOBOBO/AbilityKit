@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Ability.FrameSync;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Game.Flow.Battle.ViewEvents;
@@ -8,10 +9,13 @@ using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Share;
 using AbilityKit.Demo.Moba.Services.Buffs;
+using AbilityKit.Demo.Moba.Services.Projectile;
+using AbilityKit.Demo.Moba.Runtime.Application.Services.Triggering;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Trace;
+using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Runtime.Config.Plans;
 using NUnit.Framework;
 
@@ -80,10 +84,39 @@ namespace AbilityKit.Game.Test.UnitTest
 
                 var effectTrace = harness.TickUntilTraceNode(MobaExecutionKind.EffectExecution, Skill1.EffectId, maxTicks: 30, message: "Ying Zheng skill 1 should execute its target-area effect.");
                 harness.AssertAreaSpawnedUnderEffect(effectTrace.RootId, 40060101);
+                AreaEventArgs tick = null;
+                using var subscription = harness.World.Services.Resolve<IEventBus>().Subscribe(MobaAreaTriggering.Bound.Tick.Key, payload =>
+                {
+                    if (payload.TemplateId == 40060101 && payload.TargetActorId == targetActorId) tick = payload;
+                });
                 harness.TickMilliseconds(850);
                 Assert.Less(harness.GetActorHp(targetActorId), hpBefore, "Ying Zheng skill 1 sword array should damage a target inside the area.");
                 Assert.GreaterOrEqual(harness.CountTraceNodesInRoot(effectTrace.RootId, MobaExecutionKind.DamageApply, 10060101), 2, "Ying Zheng skill 1 should apply both initial and periodic sword-array damage.");
                 Assert.IsTrue(harness.HasActorBuff(targetActorId, 10060101), "Ying Zheng skill 1 sword array should apply its slow to targets in the area.");
+
+                Assert.NotNull(tick, "The periodic area must publish the typed tick for the target.");
+                var probe = new AreaEventArgs
+                {
+                    EventId = AreaTriggering.Events.Stay,
+                    AreaId = tick.AreaId,
+                    TemplateId = tick.TemplateId,
+                    OwnerActorId = tick.OwnerActorId,
+                    TargetActorId = tick.TargetActorId,
+                    Frame = tick.Frame,
+                    SourceContextId = tick.SourceContextId,
+                    RootContextId = tick.RootContextId,
+                    OwnerContextId = tick.OwnerContextId,
+                    SkillRuntimeHandle = tick.SkillRuntimeHandle,
+                    ExecutionKind = tick.ExecutionKind,
+                    Center = tick.Center
+                };
+                var stages = harness.World.Services.Resolve<IMobaStageTriggerService>();
+                var hpBeforeProbe = harness.GetActorHp(targetActorId);
+                stages.ExecuteAreaStage(probe);
+                Assert.AreEqual(hpBeforeProbe, harness.GetActorHp(targetActorId), 0.001f, "The framework stay name must not execute the MOBA interval rule.");
+                probe.EventId = MobaAreaTriggering.Tick;
+                stages.ExecuteAreaStage(probe);
+                Assert.Less(harness.GetActorHp(targetActorId), hpBeforeProbe, "The same payload must execute the interval rule with the MOBA tick name.");
             }
         }
 

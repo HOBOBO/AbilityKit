@@ -47,13 +47,14 @@ namespace AbilityKit.Demo.Moba.Systems
 
         protected override void OnExecute()
         {
-            MobaWorldSystemExecution.Require(
-                _skills != null && _clock != null && _group != null,
-                Services,
-                nameof(MobaSkillPipelineStepSystem),
-                "skill.pipeline.step",
-                "SkillCastCoordinator, IWorldClock and actor group",
-                $"hasSkills={_skills != null}, hasClock={_clock != null}, hasGroup={_group != null}");
+            if (_skills == null || _clock == null || _group == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaSkillPipelineStepSystem),
+                    "skill.pipeline.step",
+                    "SkillCastCoordinator, IWorldClock and actor group",
+                    $"hasSkills={_skills != null}, hasClock={_clock != null}, hasGroup={_group != null}");
 
             if (_clock.DeltaTime <= 0f)
             {
@@ -104,10 +105,7 @@ namespace AbilityKit.Demo.Moba.Systems
                                 _skills.CancelBySkillId(actorId, running.SkillId);
                         if (!alive)
                         {
-                            _casts?.EndOwnerChildChannels(actorId, DespawnOwnedChild);
-                            var permission = e.hasCharacterHfsm ? e.characterHfsm.Runtime?.DeathCasting : null;
-                            _buffs?.EndAllForActor(actorId, MobaExecutionEndReason.Dead,
-                                permission == null ? null : buff => permission.PreserveOnDeath(e, buff));
+                            EndDeadActorEffects(actorId, e);
                         }
                     }
 #if NET10_0_OR_GREATER
@@ -137,6 +135,9 @@ namespace AbilityKit.Demo.Moba.Systems
                 }
             }
 
+#if NET10_0_OR_GREATER
+            using var diagnostics = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.diagnostics");
+#endif
             MobaWorldSystemExecution.Sample(in _systemServices, "moba.skill.pipeline.actorCandidates", entities.Length);
             MobaWorldSystemExecution.Sample(in _systemServices, "moba.skill.pipeline.stepped", stepped);
             MobaWorldSystemExecution.RecordDuration(
@@ -144,6 +145,14 @@ namespace AbilityKit.Demo.Moba.Systems
                 MobaBattleDiagnosticMetric.SkillPipelineStep,
                 start,
                 MobaBattleDiagnosticsDefaults.SkillPipelineStepWarnMs);
+        }
+
+        private void EndDeadActorEffects(int actorId, global::ActorEntity actor)
+        {
+            _casts?.EndOwnerChildChannels(actorId, DespawnOwnedChild);
+            var permission = actor.hasCharacterHfsm ? actor.characterHfsm.Runtime?.DeathCasting : null;
+            _buffs?.EndAllForActor(actorId, MobaExecutionEndReason.Dead,
+                permission == null ? null : buff => permission.PreserveOnDeath(actor, buff));
         }
 
         private void DespawnOwnedChild(MobaSkillRuntimeChildRef child)

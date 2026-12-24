@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using AbilityKit.Ability.Host.Extensions.FrameSync;
 using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Core.Snapshots.Routing;
 using AbilityKit.Network.Battle.Projection;
@@ -18,6 +20,7 @@ namespace AbilityKit.Game.Flow
         private readonly ISessionPresentationPort _presentation;
         private readonly BattleSessionDiagnostics _diagnostics;
         private PredictionViewBridge _predictionViewBridge;
+        internal SettledComparisonHistory ComparisonHistory { get; set; }
 
         internal BattleSimulationRuntime(
             BattleSessionState state,
@@ -200,8 +203,11 @@ namespace AbilityKit.Game.Flow
             var producer = RemoteDriven.Capabilities.ProjectionProducer;
             var presentation = context?.Presentation;
             presentation?.SettledPoseCorrections.Clear();
+            var history = ComparisonHistory;
+            if (history != null) history.Bind(RemoteDriven.World, context?.SettledFrames?.Receiver);
             if (!options.Plan.Authority.EnableClientPrediction || producer == null || context?.EntityWorld == null)
             {
+                history?.Clear();
                 RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.TickSettled(options, context?.SettledFrames, null);
                 return;
             }
@@ -210,11 +216,24 @@ namespace AbilityKit.Game.Flow
             RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.TickSettled(options, context.SettledFrames,
                 frame =>
                 {
+                    history?.Capture(frame, producer);
                     if (frame == presentation.SettledPoseFrame)
                         _predictionViewBridge.FindSettledPoseCorrections(producer, presentation.SettledPoseCorrections);
                 });
-            if (context.SettledFrames?.CanAdvance != true || RemoteDrivenLastTickedFrame < presentation.SettledPoseFrame ||
-                (RemoteDriven.World.Services?.TryResolve<IWorldFrameGuard>(out var guard) == true && !guard.CanCommit)) return;
+            if (context.SettledFrames?.CanAdvance != true || RemoteDriven.World == null ||
+                (RemoteDriven.World.Services?.TryResolve<IWorldFrameGuard>(out var guard) == true && !guard.CanCommit))
+            {
+                history?.Clear();
+                return;
+            }
+            if (history != null)
+            {
+                if (RemoteDriven.Runtime != null && RemoteDriven.Runtime.Features.TryGetFeature<IClientPredictionDriverStats>(out var stats) &&
+                    stats.TryGetFrames(RemoteDriven.World.Id, out var confirmed, out var predicted))
+                    history.Select(confirmed.Value, predicted.Value);
+                else history.Clear();
+            }
+            if (RemoteDrivenLastTickedFrame < presentation.SettledPoseFrame) return;
 
             _predictionViewBridge.PublishSettledActorTransforms(producer);
             presentation.SettledPoseFrame = RemoteDrivenLastTickedFrame;
@@ -241,6 +260,7 @@ namespace AbilityKit.Game.Flow
 
         internal void DestroyBattleWorlds(BattleStartPlan plan)
         {
+            ComparisonHistory?.Clear();
             SessionSimRuntimeDisposer.DestroyBattleWorlds(
                 () => RemoteDriven.DestroyWorld(new WorldId(plan.World.WorldId)),
                 () => Confirmed.DestroyWorld(ConfirmedAuthorityWorldId.Create(plan)));
@@ -328,6 +348,97 @@ namespace AbilityKit.Game.Flow
             }
 
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(startFailure).Throw();
+        }
+    }
+
+    /// <summary>
+    /// 仅供结算帧对照读取的角色投影。按完整帧号匹配，重演时丢弃旧后缀。
+    /// </summary>
+    internal sealed class SettledComparisonHistory : IBattleProjectionViewSource, IBattleProjectionViewEpochSource, IActorProjectionProducer
+    {
+        internal const int Capacity = 64;
+        private sealed class Sample
+        {
+            internal int Frame = -1;
+            internal readonly List<ActorProjectionData> Actors = new();
+            internal readonly Dictionary<int, ActorProjectionData> Spawns = new();
+        }
+
+        private readonly Sample[] _ring = new Sample[Capacity];
+        private Sample _selected;
+        private int _latest = -1;
+        private int _confirmed = -1;
+        private object _world, _receiver;
+
+        internal SettledComparisonHistory(WorldId worldId) => WorldId = worldId;
+        public WorldId WorldId { get; }
+        public long ProjectionEpoch { get; private set; }
+
+        internal void Bind(object world, object receiver)
+        {
+            if (ReferenceEquals(world, _world) && ReferenceEquals(receiver, _receiver)) return;
+            Clear();
+            _world = world;
+            _receiver = receiver;
+        }
+
+        internal void Clear()
+        {
+            _selected = null;
+            _latest = _confirmed = -1;
+            foreach (var sample in _ring)
+                if (sample != null) sample.Frame = -1;
+            ProjectionEpoch++;
+        }
+
+        internal void Capture(int frame, IActorProjectionProducer source)
+        {
+            if (frame < 0) return;
+            _selected = null;
+            if (frame <= _latest)
+                foreach (var entry in _ring)
+                    if (entry != null && entry.Frame >= frame) entry.Frame = -1;
+            var sample = _ring[frame % Capacity] ??= new Sample();
+            sample.Frame = -1;
+            sample.Actors.Clear();
+            sample.Spawns.Clear();
+            source.ExtractAll(sample.Actors);
+            foreach (var actor in sample.Actors) sample.Spawns[actor.ActorId] = source.ExtractSpawn(actor.ActorId);
+            sample.Frame = _latest = frame;
+        }
+
+        internal void Select(int confirmed, int predicted)
+        {
+            _selected = null;
+            if (confirmed < _confirmed || predicted < _latest) { Clear(); return; }
+            _confirmed = confirmed;
+            if (confirmed < 0 || confirmed > predicted || predicted != _latest || predicted - confirmed >= Capacity) return;
+            var sample = _ring[confirmed % Capacity];
+            if (sample?.Frame == confirmed) _selected = sample;
+        }
+
+        public bool TryGetProjection(out IActorProjectionProducer producer, out int frame)
+        {
+            producer = _selected != null ? this : null;
+            frame = _selected?.Frame ?? 0;
+            return producer != null;
+        }
+
+        public ActorProjectionData ExtractSpawn(int actorId) =>
+            _selected != null && _selected.Spawns.TryGetValue(actorId, out var spawn) ? spawn : default;
+
+        public ActorProjectionData ExtractFull(int actorId)
+        {
+            if (_selected != null)
+                foreach (var actor in _selected.Actors)
+                    if (actor.ActorId == actorId) return actor;
+            return default;
+        }
+
+        public void ExtractAll(List<ActorProjectionData> buffer)
+        {
+            buffer.Clear();
+            if (_selected != null) buffer.AddRange(_selected.Actors);
         }
     }
 }

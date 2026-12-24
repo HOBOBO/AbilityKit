@@ -65,13 +65,14 @@ namespace AbilityKit.Demo.Moba.Systems
 
         private int ResolveConfirmedFrame()
         {
-            MobaWorldSystemExecution.Require(
-                _authority != null || _time != null,
-                Services,
-                nameof(MobaSkillCastDestroyCleanupSystem),
-                "skill.cast.destroy.resolveFrame",
-                "MobaAuthorityFrameService or IFrameTime",
-                $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
+            if (_authority == null && _time == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaSkillCastDestroyCleanupSystem),
+                    "skill.cast.destroy.resolveFrame",
+                    "MobaAuthorityFrameService or IFrameTime",
+                    $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
 
             if (_authority != null) return _authority.ConfirmedFrame.Value;
             return _time.Frame.Value;

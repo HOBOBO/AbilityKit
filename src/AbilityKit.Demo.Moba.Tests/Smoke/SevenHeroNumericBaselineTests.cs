@@ -49,7 +49,7 @@ public sealed class SevenHeroNumericBaselineTests
         });
         var results = new List<DamageResult>();
         using var subscription = battle.Services.Resolve<IEventBus>().Subscribe(
-            new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+            DamagePipelineEvents.Bound.AfterApply.Key,
             result => { if (result.TargetActorId == battle.Target) results.Add(result); });
         var before = battle.Setup.GetActorHp(battle.Target);
         var cast = battle.Skills.TryCastBySlot(battle.Caster, slot, new Vec3(0, 0, 3), Vec3.Forward, battle.Target);
@@ -302,7 +302,7 @@ public sealed class SevenHeroNumericBaselineTests
         battle.Set(battle.Caster, "magic_attack", 0);
         var hits = new List<DamageResult>();
         using var subscription = battle.Services.Resolve<IEventBus>().Subscribe(
-            new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+            DamagePipelineEvents.Bound.AfterApply.Key,
             result => { if (result.TargetActorId == battle.Target) hits.Add(result); });
         var entry = battle.Skills.TryCastBySlot(battle.Caster, 4, default, Vec3.Forward);
         Assert.True(entry.Success, entry.FailReason);

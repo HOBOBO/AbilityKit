@@ -22,6 +22,7 @@ namespace AbilityKit.Demo.Moba.Systems.Effects
         private IFrameTime _time;
         private IEventBus _eventBus;
         private IUnitResolver _units;
+        private WorldServiceProviderAdapter _serviceProvider;
 
         private MobaWorldSystemServices _systemServices;
         private global::Entitas.IGroup<global::ActorEntity> _group;
@@ -34,6 +35,7 @@ namespace AbilityKit.Demo.Moba.Systems.Effects
         protected override void OnInit()
         {
             Services.TryResolve(out _units);
+            _serviceProvider = new WorldServiceProviderAdapter(Services);
             Services.TryResolve(out _time);
             Services.TryResolve(out _eventBus);
             _systemServices = MobaWorldSystemExecution.Resolve(Services);
@@ -42,20 +44,20 @@ namespace AbilityKit.Demo.Moba.Systems.Effects
 
         protected override void OnExecute()
         {
-            MobaWorldSystemExecution.Require(
-                _units != null && _time != null && _group != null,
-                Services,
-                nameof(MobaEffectsStepSystem),
-                "effects.step.dependencies",
-                "IUnitResolver, IFrameTime and actor group",
-                $"hasUnits={_units != null}, hasFrameTime={_time != null}, hasGroup={_group != null}");
+            if (_units == null || _time == null || _group == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaEffectsStepSystem),
+                    "effects.step.dependencies",
+                    "IUnitResolver, IFrameTime and actor group",
+                    $"hasUnits={_units != null}, hasFrameTime={_time != null}, hasGroup={_group != null}");
 
             var entities = _group.GetEntities();
             if (entities == null || entities.Length == 0) return;
 
             var start = _systemServices.StartTimestamp;
             var processed = 0;
-            var sp = new WorldServiceProviderAdapter(Services);
 
             for (int i = 0; i < entities.Length; i++)
             {
@@ -66,7 +68,7 @@ namespace AbilityKit.Demo.Moba.Systems.Effects
                 if (!_units.TryResolve(new EcsEntityId(actorId), out var unit) || unit == null) continue;
 
                 var ctx = new EffectExecutionContext(
-                    services: sp,
+                    services: _serviceProvider,
                     time: _time,
                     source: unit,
                     target: unit,

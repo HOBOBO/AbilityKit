@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.DI;
@@ -16,6 +17,7 @@ namespace AbilityKit.Game.Flow
     {
         private readonly bool _finiteExecution;
         private bool _localMovementCovered;
+        private HashSet<long> _replacedContexts;
 
         /// <summary>
         /// 同一完整 Tick 捕获活动技能执行域。空弹体域只恢复原 allocator，
@@ -27,13 +29,21 @@ namespace AbilityKit.Game.Flow
             var flight = LocalStateSyncProjectileCut.Capture(world, in stamp, mask, rows.Length, emptyDomainOnly: true);
             var cut = new LocalStateSyncBattleRosterCut(world.Services, in stamp, rows, true, flight: flight, finiteSkill: true);
             cut._motionCollision = LocalStateSyncMotionCollisionCut.Capture(world.Services);
+            var actors = world.Services.Resolve<MobaActorRegistry>();
+            var contexts = world.Services.Resolve<MobaExecutionContextRegistry>();
+            foreach (var node in cut._contexts)
+                if (actors.IsReplacedHistory(in node, contexts, stamp.Tick))
+                    (cut._replacedContexts ??= new HashSet<long>()).Add(node.ContextId);
             if (localMovement)
             {
                 if (rows.Length == 0 || rows.Length > MobaSkillRecoveryCodec.MaxRoles ||
                     cut._activeRunner.Entries.Length > 1 || cut._motion.TimedValues.Entries.Length > MobaSkillRecoveryExecutionCodec.MaxBuffs ||
                     cut._passives.Any(entries => entries.Length != 0) || cut._areaMetadata.Areas.Length != 0 ||
                     cut._areaMetadata.DelayedAreaIds.Length != 0)
-                    throw new InvalidOperationException("本地移动组合超出有限执行域的名单、调度或数量边界。");
+                    throw new InvalidOperationException($"本地移动组合超出有限执行域的名单、调度或数量边界。角色={rows.Length}，" +
+                        $"执行器={cut._activeRunner.Entries.Length}，计时值={cut._motion.TimedValues.Entries.Length}，" +
+                        $"被动条目={cut._passives.Sum(entries => entries.Length)}，区域={cut._areaMetadata.Areas.Length}，" +
+                        $"延迟区域={cut._areaMetadata.DelayedAreaIds.Length}。");
                 var ownerId = stamp.Scope.ActorId;
                 if (cut._motion.TimedValues.Entries.Any(entry => entry.SourceActorId != ownerId || entry.TargetActorId != ownerId) ||
                     rows.Any(row => !world.Services.Resolve<MobaActorRegistry>().TryGet(row.ActorId, out var actor) ||
@@ -45,22 +55,22 @@ namespace AbilityKit.Game.Flow
             return cut;
         }
 
-        internal byte[] WriteExecutionNetwork(string fingerprint)
+        internal byte[] WriteExecutionNetwork(string fingerprint, bool forRecipient = false)
         {
-            var value = CreateExecutionNetwork(fingerprint);
+            var value = CreateExecutionNetwork(fingerprint, forRecipient);
             return MobaSkillRecoveryExecutionCodec.Encode(in value);
         }
 
-        internal byte[] WriteMovementNetwork(string fingerprint)
+        internal byte[] WriteMovementNetwork(string fingerprint, bool forRecipient = false)
         {
             if (!_localMovementCovered) throw new InvalidOperationException("完整移动缺少同次覆盖证明。");
             var movements = _motion.WriteMovementValues(_stamp.Scope.ActorId);
-            var common = CreateExecutionNetwork(fingerprint, movement: true);
+            var common = CreateExecutionNetwork(fingerprint, forRecipient, movement: true);
             var value = MobaSkillRecoveryMovementCodec.Create(in common, movements);
             return MobaSkillRecoveryMovementCodec.Encode(in value);
         }
 
-        private MobaSkillRecoveryPayloadV3 CreateExecutionNetwork(string fingerprint, bool movement = false)
+        private MobaSkillRecoveryPayloadV3 CreateExecutionNetwork(string fingerprint, bool forRecipient, bool movement = false)
         {
             if (_activeRunner == null || _motionCollision == null)
                 throw new InvalidOperationException("有限执行域缺少同次完整状态。");
@@ -89,8 +99,96 @@ namespace AbilityKit.Game.Flow
                     SourceVersion = item.SourceVersion, TargetVersion = item.TargetVersion }).ToArray(),
                 Continuous = _motion.WriteExecutionOrder()
             };
+            if (forRecipient) ProjectRecipientContexts(ref value);
             ValidateExecutionNetwork(value, in _stamp);
             return value;
+        }
+
+        /// <summary>
+        /// 仅在接收者截面中排除已结束且封闭的远端历史。逐边验证两侧均封闭，
+        /// 因而任意深度的祖先都不会跨界；原注册表、节点顺序和分配游标保持不变。
+        /// </summary>
+        private void ProjectRecipientContexts(ref MobaSkillRecoveryPayloadV3 value)
+        {
+            var baseline = value.Motion.Baseline;
+            var actorId = _stamp.Scope.ActorId;
+            if (baseline.Contexts.All(node => node.SourceActorId == actorId)) return;
+            var nodes = baseline.Contexts.ToDictionary(node => node.ContextId);
+            var remote = new HashSet<long>();
+            foreach (var node in baseline.Contexts)
+            {
+                if (node.SourceActorId == actorId) continue;
+                if (!node.IsEnded || node.SourceActorId <= 0 ||
+                    (!baseline.Roles.Any(role => role.ActorId == node.SourceActorId) && _replacedContexts?.Contains(node.ContextId) != true) ||
+                    node.TargetActorId != 0 && node.TargetActorId != node.SourceActorId ||
+                    node.ContextId <= 0 || node.ContextId >= baseline.NextContextId || node.CreatedFrame < 0 ||
+                    node.EndedFrame < node.CreatedFrame || node.EndedFrame > baseline.Tick ||
+                    node.Kind <= 0 || node.Kind > byte.MaxValue || !Enum.IsDefined(typeof(MobaExecutionKind), (MobaExecutionKind)node.Kind) ||
+                    node.OriginKind < 0 || node.OriginKind > byte.MaxValue || !Enum.IsDefined(typeof(MobaExecutionKind), (MobaExecutionKind)node.OriginKind))
+                    throw new InvalidOperationException("远端执行上下文缺少同次名单或换人退场证明，或不是已结束的独立历史。");
+                remote.Add(node.ContextId);
+            }
+            foreach (var node in baseline.Contexts)
+            {
+                if (node.ParentContextId != 0 && node.ParentContextId >= node.ContextId ||
+                    !SameActor(node.ParentContextId, node.SourceActorId) || !SameActor(node.RootContextId, node.SourceActorId) ||
+                    !SameActor(node.OwnerContextId, node.SourceActorId))
+                    throw new InvalidOperationException("执行上下文依赖缺失、成环或跨角色。");
+            }
+            foreach (var character in _characterHfsm.CopyValues())
+            {
+                RequireLocal(character.Action.CastInstanceId);
+                RequireLocal(character.Facts.CastInstanceId);
+            }
+            foreach (var cast in value.Runtimes) RequireLocal(cast.RootContextId);
+            foreach (var retain in value.Retains)
+            {
+                RequireLocal(retain.RootContextId);
+                RequireLocal(retain.ContextId);
+                RequireLocal(retain.ChildId);
+            }
+            foreach (var transaction in value.Transactions) RequireLocal(transaction.RootContextId);
+            ValidateExecutionReceipts(value, nodes, actorId, remote);
+            value.Receipts = value.Receipts.Where(receipt => receipt.ActorId == actorId).ToArray();
+            foreach (var runner in value.Runners)
+            {
+                RequireLocal(runner.RootContextId);
+                RequireLocal(runner.SourceContextId);
+                RequireLocal(runner.PhaseContextId);
+                foreach (var item in runner.SharedData) RequireLocal(item.RootContextId);
+            }
+            foreach (var motion in value.Motion.Sources)
+            {
+                RequireLocal(motion.SourceContextId);
+                RequireSource(motion.Source);
+            }
+            foreach (var buff in value.Buffs)
+            {
+                RequireLocal(buff.SourceContextId);
+                RequireSource(buff.Source);
+                RequireLocal(buff.Origin.ImmediateContextId);
+                RequireLocal(buff.Origin.ParentContextId);
+                RequireLocal(buff.Origin.RootContextId);
+                RequireLocal(buff.Origin.OwnerContextId);
+                RequireLocal(buff.Origin.RuntimeRootContextId);
+            }
+            value.Motion.Baseline.Contexts = baseline.Contexts.Where(node => !remote.Contains(node.ContextId)).ToArray();
+
+            bool SameActor(long id, int source) => id == 0 || nodes.TryGetValue(id, out var dependency) && dependency.SourceActorId == source;
+
+            void RequireLocal(long id)
+            {
+                if (!SameActor(id, actorId)) throw new InvalidOperationException("有限执行域仍引用远端或缺失的执行上下文。");
+            }
+
+            void RequireSource(MobaSkillRecoveryMotionOrigin source)
+            {
+                RequireLocal(source.SourceContextId);
+                RequireLocal(source.ParentContextId);
+                RequireLocal(source.RootContextId);
+                RequireLocal(source.OwnerContextId);
+                RequireLocal(source.RuntimeRootContextId);
+            }
         }
 
         private static void ValidateExecutionNetwork(MobaSkillRecoveryPayloadV3 value, in LocalStateSyncCastStamp stamp)
@@ -193,24 +291,38 @@ namespace AbilityKit.Game.Flow
                 if (retain.RetainId <= 0 || retain.RetainId >= baseline.NextRetainId ||
                     !value.Runtimes.Any(cast => cast.RuntimeId == retain.RuntimeId && cast.Generation == retain.Generation && cast.RootContextId == retain.RootContextId))
                     throw new InvalidOperationException("孤立或越界 retain。");
-            foreach (var receipt in value.Receipts)
-                if (receipt.RuntimeId <= 0 || receipt.RuntimeId >= baseline.NextRuntimeId ||
-                    receipt.Generation <= 0 || receipt.Generation >= baseline.NextGeneration ||
-                    receipt.ActorId != scope.ActorId || receipt.SkillId <= 0 || receipt.AmountRaw <= 0 ||
-                    receipt.ResourceType != (int)ResourceType.Mana ||
-                    !nodes.TryGetValue(receipt.RootContextId, out var root) || root.Kind != (int)MobaExecutionKind.SkillCast ||
-                    root.SourceActorId != receipt.ActorId || root.ConfigId != receipt.SkillId ||
-                    value.Runtimes.Any(cast => cast.RuntimeId == receipt.RuntimeId &&
-                        (cast.Generation != receipt.Generation || cast.RootContextId != receipt.RootContextId)))
-                    throw new InvalidOperationException("经济凭证与原施法身份不一致。");
-            if (value.Receipts.Select(receipt => receipt.RuntimeId).Distinct().Count() != value.Receipts.Length)
-                throw new InvalidOperationException("经济凭证重复。");
+            ValidateExecutionReceipts(value, nodes, scope.ActorId);
             foreach (var node in baseline.Contexts.Where(node => !node.IsEnded))
                 if (node.Kind == (int)MobaExecutionKind.SkillCast && !value.Runtimes.Any(cast => cast.RootContextId == node.ContextId) ||
                     node.Kind == (int)MobaExecutionKind.SkillPhase && !value.Runners.Any(runner => runner.PhaseContextId == node.ContextId) ||
                     node.Kind == (int)MobaExecutionKind.BuffApply && !value.Buffs.Any(buff => buff.SourceContextId == node.ContextId))
                     throw new InvalidOperationException("存活上下文缺少活动域所有者。");
             LocalStateSyncMotionRosterCut.ReadExecution(in stamp, in value);
+        }
+
+        private static void ValidateExecutionReceipts(MobaSkillRecoveryPayloadV3 value,
+            Dictionary<long, MobaSkillRecoveryContext> nodes, int actorId, HashSet<long> closedRemote = null)
+        {
+            var baseline = value.Motion.Baseline;
+            var runtimeIds = new HashSet<long>();
+            foreach (var receipt in value.Receipts)
+            {
+                if (!runtimeIds.Add(receipt.RuntimeId)) throw new InvalidOperationException("经济凭证重复。");
+                if (receipt.RuntimeId <= 0 || receipt.RuntimeId >= baseline.NextRuntimeId ||
+                    receipt.Generation <= 0 || receipt.Generation >= baseline.NextGeneration ||
+                    receipt.SkillId <= 0 || receipt.AmountRaw <= 0 || receipt.ResourceType != (int)ResourceType.Mana ||
+                    !nodes.TryGetValue(receipt.RootContextId, out var root) || root.Kind != (int)MobaExecutionKind.SkillCast ||
+                    root.SourceActorId != receipt.ActorId || root.ConfigId != receipt.SkillId ||
+                    value.Runtimes.Any(cast => cast.RuntimeId == receipt.RuntimeId &&
+                        (cast.Generation != receipt.Generation || cast.RootContextId != receipt.RootContextId)))
+                    throw new InvalidOperationException("经济凭证与原施法身份不一致。");
+                if (receipt.ActorId != actorId && (closedRemote == null || !closedRemote.Contains(root.ContextId) ||
+                    !root.IsEnded || root.RootContextId != root.ContextId ||
+                    value.Runtimes.Any(cast => cast.RuntimeId == receipt.RuntimeId) ||
+                    value.Transactions.Any(transaction => transaction.RuntimeId == receipt.RuntimeId) ||
+                    value.Retains.Any(retain => retain.RuntimeId == receipt.RuntimeId)))
+                    throw new InvalidOperationException("远端退款凭证缺少已结束且独立的施法根。");
+            }
         }
 
         private void PreflightExecution(IWorldResolver services)

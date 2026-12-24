@@ -67,10 +67,11 @@ namespace AbilityKit.Demo.Moba.Services
         /// </summary>
         private readonly Stack<EffectExecutionScope> _executionScopes = new Stack<EffectExecutionScope>();
         private readonly Stack<CombatExecutionFrame> _executionContexts = new Stack<CombatExecutionFrame>();
+        private CombatExecutionFrame _idleRootFrame;
 
         private sealed class CombatExecutionFrame
         {
-            public CombatExecutionFrame(
+            public void Initialize(
                 in MobaCombatExecutionContext context,
                 ITriggerCollectionResolver collections,
                 bool ownsCollections,
@@ -83,9 +84,17 @@ namespace AbilityKit.Demo.Moba.Services
             }
 
             public MobaCombatExecutionContext Context { get; private set; }
-            public ITriggerCollectionResolver Collections { get; }
-            public bool OwnsCollections { get; }
-            public IBlackboardResolver Blackboards { get; }
+            public ITriggerCollectionResolver Collections { get; private set; }
+            public bool OwnsCollections { get; private set; }
+            public IBlackboardResolver Blackboards { get; private set; }
+
+            public void Reset()
+            {
+                Context = default;
+                Collections = null;
+                OwnsCollections = false;
+                Blackboards = null;
+            }
 
             public void AdvanceToEffectExecution(
                 long effectContextId,
@@ -632,7 +641,11 @@ namespace AbilityKit.Demo.Moba.Services
                 blackboards = _ownerBlackboards.GetOrCreate(executionContext.SourceActorId);
             if (blackboards == null)
                 blackboards = _globalBlackboards;
-            var executionFrame = new CombatExecutionFrame(
+            var executionFrame = ownsCollections && _idleRootFrame != null
+                ? _idleRootFrame
+                : new CombatExecutionFrame();
+            if (ownsCollections) _idleRootFrame = null;
+            executionFrame.Initialize(
                 in executionContext,
                 collections,
                 ownsCollections,
@@ -720,8 +733,16 @@ namespace AbilityKit.Demo.Moba.Services
         {
             EnsureCurrentSession(executionFrame, null, operation);
             _executionContexts.Pop();
-            if (executionFrame.OwnsCollections && executionFrame.Collections is IDisposable disposable)
-                disposable.Dispose();
+            if (!executionFrame.OwnsCollections) return;
+            try
+            {
+                if (executionFrame.Collections is IDisposable disposable) disposable.Dispose();
+            }
+            finally
+            {
+                executionFrame.Reset();
+                _idleRootFrame = executionFrame;
+            }
         }
 
         private sealed class MobaEffectExecutionSession : IDisposable

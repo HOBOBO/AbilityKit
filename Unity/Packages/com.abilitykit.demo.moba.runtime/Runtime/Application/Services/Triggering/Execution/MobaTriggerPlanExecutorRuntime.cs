@@ -121,6 +121,9 @@ namespace AbilityKit.Demo.Moba.Services
             ExecutionControl control,
             ITriggerCollectionResolver collections = null)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.trigger.context");
+#endif
             var currentEffects = _effects.Resolve();
             if (collections == null && currentEffects != null)
                 currentEffects.TryGetCurrentTriggerCollections(out collections);
@@ -274,12 +277,19 @@ namespace AbilityKit.Demo.Moba.Services
             ExecutionControl control,
             bool predicateMissIsSuccess)
         {
+#if NET10_0_OR_GREATER
+            using var profile = AbilityKit.Diagnostics.ThreadStage.Begin("moba.trigger.run");
+#endif
             var planned = hasExecutionRoot && executionRoot != null
                 ? null
                 : new PlannedTrigger<object, IWorldResolver>(plan);
-            var ok = planned != null
-                ? planned.Evaluate(in args, in execCtx)
-                : PlannedTrigger<object, IWorldResolver>.EvaluatePredicate(in plan, in args, in execCtx);
+            bool ok;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.trigger.predicate"))
+#endif
+                ok = planned != null
+                    ? planned.Evaluate(in args, in execCtx)
+                    : PlannedTrigger<object, IWorldResolver>.EvaluatePredicate(in plan, in args, in execCtx);
             if (control.StopPropagation || control.Cancel)
             {
                 return new MobaTriggerPlanRunResult(ok, MobaTriggerPlanRunStatus.StoppedBeforeActions);
@@ -290,8 +300,14 @@ namespace AbilityKit.Demo.Moba.Services
                 return new MobaTriggerPlanRunResult(predicateMissIsSuccess, MobaTriggerPlanRunStatus.PredicateMiss);
             }
 
-            var rootResult = planned == null ? executionRoot.Execute(args, in execCtx) : TriggerPlanExecutionResult.None;
-            if (planned != null) planned.Execute(args, execCtx);
+            TriggerPlanExecutionResult rootResult;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.trigger.actions"))
+#endif
+            {
+                rootResult = planned == null ? executionRoot.Execute(args, in execCtx) : TriggerPlanExecutionResult.None;
+                if (planned != null) planned.Execute(args, execCtx);
+            }
             if (control.IsActionRejected)
             {
                 return new MobaTriggerPlanRunResult(false, MobaTriggerPlanRunStatus.ActionRejected, control.ActionRejectReason);

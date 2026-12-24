@@ -150,6 +150,24 @@ namespace AbilityKit.Game.Flow
             });
         }
 
+        private void TryRebindReplacedHud(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
+        {
+            var binding = _localBinding;
+            var session = HostedBattleCast;
+            if (binding?.RebindNetworkHud == null || session == null || !session.MovementEnabled ||
+                binding.NetworkInputFailure != null || binding.AwaitingProducer != Guid.Empty ||
+                !snapshot.UsesFixedBaseline || !TryGetNetworkCastScope(out var next) ||
+                !binding.Scope.AllowsActorReplacement(in next) ||
+                !TryGetCommittedCastOwner(in materialized, in next, out _) ||
+                !((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).MatchesLocalCastActor(in next) ||
+                materialized.Actors.Any(actor => actor.ActorId == binding.Scope.ActorId)) return;
+            var rebind = binding.RebindNetworkHud;
+            RetireLocalCast();
+            if (!_operation.IsCurrent(next.Generation) || _localBinding != null || _operation.ConnectionRecoveryPending) return;
+            try { rebind(next); }
+            catch (Exception failure) { Log.Exception(failure, "换人后预测重绑失败，保留权威状态。"); }
+        }
+
         private void TryRebindNetworkHud(in GatewayStateSyncSnapshot snapshot)
         {
             var binding = _localBinding;
@@ -211,6 +229,10 @@ namespace AbilityKit.Game.Flow
         }
 
         internal LocalStateSyncPredictionClock.Decision? NetworkPredictionClock => _localBinding?.Clock?.LastDecision;
+#if UNITY_EDITOR
+        internal event Action NetworkHudInputSampling;
+        internal event Action NetworkCandidatePublished;
+#endif
 
         /// <summary>
         /// 最近一次成功封存的非空网络批次在消费点的只读事实，随绑定退役清空。
@@ -355,6 +377,9 @@ namespace AbilityKit.Game.Flow
             try
             {
                 if (!canSubmit) session.UsageTrace?.Record("Update:CannotSubmit", session.ClockTick);
+#if UNITY_EDITOR
+                if (canSubmit && decision.Available && decision.Steps > 0) NetworkHudInputSampling?.Invoke();
+#endif
                 binding.CaptureNetworkInput?.Invoke(canSubmit);
                 if (!canSubmit || !IsCurrent() || decision.Available && decision.Steps == 0) return;
                 var prefix = 0;

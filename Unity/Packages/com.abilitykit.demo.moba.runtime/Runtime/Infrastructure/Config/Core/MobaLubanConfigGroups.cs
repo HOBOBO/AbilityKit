@@ -196,22 +196,16 @@ namespace AbilityKit.Demo.Moba.Config.Core
         }
 
         /// <summary>
-        /// Flattens modifier templates by merging their definition's semantics. Templates only
-        /// record which lifecycle mounts an effect and how it is scoped, so the authoritative
-        /// target/op/magnitude data comes from modifier_definitions.
+        /// 按模板从只读定义行直接构造独占的修饰器描述。同一定义的不同挂载不共享可变节点。
         /// </summary>
         internal static Dictionary<int, JObject> FlattenModifierDefinitions(byte[] templateBytes,
             byte[] definitionBytes)
         {
-            var definitions = new Dictionary<int, JObject>();
+            Dictionary<int, moba_luban.DRModifierDefinitions> definitions;
 #if NET10_0_OR_GREATER
-            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.flattenDefinitions"))
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("config.decodeDefinitions"))
 #endif
-            foreach (var row in new moba_luban.ModifierDefinitions(ByteBuf.Wrap(definitionBytes)).DataList)
-            {
-                var flat = FlattenModifierDefinition(row);
-                definitions[row.Id] = flat;
-            }
+                definitions = new moba_luban.ModifierDefinitions(ByteBuf.Wrap(definitionBytes)).DataMap;
             var result = new Dictionary<int, JObject>();
 #if NET10_0_OR_GREATER
             using (AbilityKit.Diagnostics.ThreadStage.Begin("config.expandTemplates"))
@@ -223,14 +217,13 @@ namespace AbilityKit.Demo.Moba.Config.Core
                         $"modifier_templates/{row.Id}: missing modifier definition {row.DefinitionId}");
                 JObject flat;
 #if NET10_0_OR_GREATER
-                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.cloneDefinition"))
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("config.materializeTemplate"))
 #endif
-                    flat = (JObject)definition.DeepClone();
+                    flat = FlattenModifierDefinition(definition);
                 flat["Id"] = row.Id;
                 flat["Kind"] = (int)row.Kind;
                 flat["DefinitionId"] = row.DefinitionId;
                 flat["Priority"] = row.Priority;
-                foreach (var name in SelectorFieldNames) flat[name] = 0;
                 foreach (var token in (row.Selectors ?? string.Empty).Split(';'))
                 {
                     if (token.Trim().Length == 0) continue;
@@ -370,13 +363,15 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 generatedTable = Activator.CreateInstance(generatedType, ByteBuf.Wrap(bytes));
             var rows = (System.Collections.IEnumerable)generatedType.GetProperty("DataList").GetValue(generatedTable);
             var array = new JArray();
+            var serializer = Newtonsoft.Json.JsonConvert.DefaultSettings == null
+                ? Newtonsoft.Json.JsonSerializer.CreateDefault() : null;
             foreach (var row in rows)
             {
                 JObject json;
 #if NET10_0_OR_GREATER
                 using (AbilityKit.Diagnostics.ThreadStage.Begin("config.rowObject"))
 #endif
-                    json = JObject.FromObject(row);
+                    json = serializer == null ? JObject.FromObject(row) : JObject.FromObject(row, serializer);
                 HashSet<string> omitted, nulls;
 #if NET10_0_OR_GREATER
                 using (AbilityKit.Diagnostics.ThreadStage.Begin("config.rowFlags"))
@@ -390,7 +385,7 @@ namespace AbilityKit.Demo.Moba.Config.Core
 #if NET10_0_OR_GREATER
                 using (AbilityKit.Diagnostics.ThreadStage.Begin("config.normalizeFields"))
 #endif
-                foreach (var property in json.Properties().ToArray())
+                foreach (var property in json.Properties())
                 {
                     if (property.Value.Type != JTokenType.String) continue;
                     var value = property.Value.Value<string>();
@@ -439,6 +434,9 @@ namespace AbilityKit.Demo.Moba.Config.Core
                 {
                     if (IsDefault(json[field])) json[field] = JValue.CreateNull();
                 }
+                if ((dtoType == typeof(BuffDTO) || dtoType == typeof(ContinuousProcessDTO)) &&
+                    !(json["Modifiers"] is JArray))
+                    json["Modifiers"] = new JArray();
                 array.Add(json);
             }
 #if NET10_0_OR_GREATER
@@ -448,10 +446,11 @@ namespace AbilityKit.Demo.Moba.Config.Core
         }
 
         /// <summary>
-        /// 从归一化描述建立本次装配独占的 DTO 行，不复用上次的转换产物。
+        /// 仅接收 DescribeTable 已还原引用的描述，直接建立本次装配独占的 DTO 行。
+        /// 外部 JSON 仍由文本组反序列化器解析和校验引用。
         /// </summary>
         internal Array CreateRows(string description, Type dtoType) =>
-            MobaLubanJsonGroupDeserializer.Create(_assets).DeserializeFromText(description, dtoType);
+            JsonNetMobaConfigDtoDeserializer.Instance.DeserializeDtoArray(description, dtoType);
 
         public override Array DeserializeFromText(string text, Type dtoType) => throw new NotSupportedException();
 

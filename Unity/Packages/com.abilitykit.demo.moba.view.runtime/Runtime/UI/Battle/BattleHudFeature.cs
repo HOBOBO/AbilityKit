@@ -397,7 +397,7 @@ namespace AbilityKit.Game.Flow
         private void OnPresentationCueSnapshot(PresentationCueData[] entries)
         {
             if (entries == null || entries.Length == 0) return;
-            _binder?.OnPresentationCues(entries);
+            _binder?.OnPresentationCues(entries, preserveIndicators: _ctx.Plan.UsesStateSyncAuthority);
             _inputController?.ApplyBuffCues(entries, _session.LocalActorId);
         }
 

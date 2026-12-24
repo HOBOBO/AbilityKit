@@ -154,6 +154,9 @@ namespace AbilityKit.Demo.Moba.Services
                         throw new InvalidOperationException($"Skill timeline requires MobaEffectInvokerService. phase={PhaseId.Value}, eventIndex={nextIndex}, effectId={e.EffectId}, skillId={context?.SkillId ?? 0}");
                     }
 
+#if NET10_0_OR_GREATER
+                    using var effectStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.skill.timelineEffect");
+#endif
                     var outcome = effects.ExecuteWithResult(e.EffectId, context);
                     if (outcome == MobaEffectExecutionOutcome.Failed && e.AbortOnFailure)
                     {

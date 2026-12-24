@@ -28,6 +28,45 @@ namespace AbilityKit.Demo.Moba.Tests.Continuous;
 
 public sealed class MobaCastModifierContextTests
 {
+    [Fact]
+    public void Diagnostic_explain_interface_preserves_combined_query_filters_and_capture()
+    {
+        using var world = new World();
+        var cast = world.CreateCast();
+        world.Write(cast, "cast.sample", .5);
+        var spec = Spec("skill_runtime:cast.sample", coefficient: -.3f);
+        var buff = world.CreateBuff(cast, spec, 10, 101);
+        using var query = new MobaContinuousModifierQueryService();
+        query.OnInit(world);
+#pragma warning disable CS0618
+        IMobaContinuousModifierQueryService combined = query;
+#pragma warning restore CS0618
+        IMobaContinuousModifierExplainService explain = query;
+        Assert.Empty(combined.ExplainActiveModifiers(10));
+        Assert.Empty(explain.ExplainActiveModifiers(10));
+        Assert.True(world.Manager.TryActivate(buff));
+
+        var expected = Assert.Single(combined.ExplainActiveModifiers(10, MobaContinuousModifierTargetKind.Attribute));
+        var actual = Assert.Single(explain.ExplainActiveModifiers(10, MobaContinuousModifierTargetKind.Attribute));
+        Assert.Same(buff, actual.Continuous);
+        Assert.Equal(10, actual.OwnerActorId);
+        Assert.Equal(spec.TargetId, actual.TargetId);
+        Assert.Equal(spec.TargetKind, actual.TargetKind);
+        Assert.True(actual.HasCurrentValue);
+        Assert.Equal(-.15f, actual.CurrentValue, 4);
+        Assert.Equal(expected.CurrentValue, actual.CurrentValue);
+        Assert.Equal(expected.ModifierSourceId, actual.ModifierSourceId);
+        Assert.Equal(expected.CaptureMode, actual.CaptureMode);
+        Assert.Equal(expected.HasCapturedValue, actual.HasCapturedValue);
+        Assert.Equal(expected.CapturedValue, actual.CapturedValue);
+        Assert.Equal(expected.Reason, actual.Reason);
+        Assert.Empty(explain.ExplainActiveModifiers(11));
+        Assert.Empty(explain.ExplainActiveModifiers(10, spec.TargetKind, spec.TargetId + 1));
+        Assert.True(world.Manager.TryPause(buff));
+        Assert.Empty(combined.ExplainActiveModifiers(10));
+        Assert.Empty(explain.ExplainActiveModifiers(10));
+    }
+
     [Theory]
     [InlineData(0d, 160f, 70f)]
     [InlineData(.5d, 200f, 55f)]

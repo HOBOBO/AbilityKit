@@ -931,7 +931,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests.TriggerAuthoring
             (float Raw, float Mitigated)? calculation = null;
             var events = harness.World.Services.Resolve<IEventBus>();
             using var subscription = events.Subscribe(
-                new EventKey<AttackCalcInfo>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.BeforeApply)),
+                DamagePipelineEvents.Bound.BeforeApply.Key,
                 calc =>
                 {
                     if (ReferenceEquals(calc.Attack, attack))

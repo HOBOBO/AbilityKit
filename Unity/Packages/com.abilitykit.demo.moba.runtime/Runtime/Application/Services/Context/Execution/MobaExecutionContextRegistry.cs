@@ -207,6 +207,7 @@ namespace AbilityKit.Demo.Moba.Services
         private long _nextContextId = FirstExecutionContextId;
         private long _predictionFloor = FirstExecutionContextId;
         private long _lifecycleRevision;
+        internal object HistoryIdentity { get; private set; } = new object();
 
         public Action<ContextLifecycleEvent<MobaExecutionContextNode>, Exception> ObserverException { get; set; }
         public long NextContextId => _nextContextId;
@@ -348,6 +349,7 @@ namespace AbilityKit.Demo.Moba.Services
                 if (_nodes.Remove(id)) removed++;
             }
 
+            if (removed > 0) HistoryIdentity = new object();
             if (removed > 0 && publishEvent)
             {
                 var empty = default(MobaExecutionContextNode);
@@ -390,6 +392,7 @@ namespace AbilityKit.Demo.Moba.Services
                     !restored.TryAdd(node.ContextId, node))
                     throw new InvalidOperationException("Invalid local execution registry state.");
             if (nextId < _predictionFloor) throw new InvalidOperationException("Local registry precedes its prediction floor.");
+            HistoryIdentity = new object();
             _nodes.Clear();
             foreach (var pair in restored) _nodes.Add(pair.Key, pair.Value);
             _nextContextId = nextId;
@@ -409,6 +412,7 @@ namespace AbilityKit.Demo.Moba.Services
         public void RestoreLifecycle(IReadOnlyList<MobaExecutionContextNode> nodes)
         {
             ValidateLifecycleRestore(nodes);
+            HistoryIdentity = new object();
             for (var i = 0; i < nodes.Count; i++)
             {
                 var node = nodes[i];
@@ -426,6 +430,7 @@ namespace AbilityKit.Demo.Moba.Services
         public void Clear()
         {
             var hadNodes = _nodes.Count > 0;
+            HistoryIdentity = new object();
             _nodes.Clear();
             _predictionFloor = _nextContextId;
             if (!hadNodes) return;

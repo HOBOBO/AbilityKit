@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba;
@@ -104,6 +105,88 @@ public sealed class MobaSkillConfigurationContractTests
         Assert.True(error.BlocksStartup);
         Assert.Equal("skill.9901001.castFlow.9903001.phases[0].rulePlan.triggerIds[1]", error.Path);
         Assert.True(report.ShouldBlockStartup);
+    }
+
+    [Fact]
+    public void Await_event_requires_a_registered_subscription_event()
+    {
+        const string eventName = "test.await_event.unregistered";
+        var configs = CreateConfigDatabase(
+            cost: 0,
+            phases: new[]
+            {
+                new SkillPhaseDTO
+                {
+                    Type = (int)SkillPhaseType.AwaitEvent,
+                    PhaseId = "await",
+                    AwaitEvent = new SkillAwaitEventPhaseDTO
+                    {
+                        EventId = eventName,
+                        TimeoutMs = 1000,
+                    },
+                },
+            });
+
+        var report = Validate(configs, eventRegistry: new MobaEventSubscriptionRegistry());
+
+        var error = Assert.Single(report.Entries, entry =>
+            entry.Code == "moba.skill.configuration.await_event_unregistered");
+        Assert.Equal("skill.9901001.castFlow.9903001.phases[0].awaitEvent.eventId", error.Path);
+    }
+
+    [Fact]
+    public void Await_event_accepts_a_registered_subscription_event()
+    {
+        const string eventName = "test.await_event.registered";
+        var eventRegistry = new MobaEventSubscriptionRegistry();
+        eventRegistry.RegisterExact<ProjectileHitArgs>(eventName);
+        var configs = CreateConfigDatabase(
+            cost: 0,
+            phases: new[]
+            {
+                new SkillPhaseDTO
+                {
+                    Type = (int)SkillPhaseType.AwaitEvent,
+                    PhaseId = "await",
+                    AwaitEvent = new SkillAwaitEventPhaseDTO
+                    {
+                        EventId = eventName,
+                        TimeoutMs = 1000,
+                    },
+                },
+            });
+
+        var report = Validate(configs, eventRegistry: eventRegistry);
+
+        Assert.DoesNotContain(report.Entries, entry =>
+            entry.Code == "moba.skill.configuration.await_event_unregistered");
+    }
+
+    [Fact]
+    public void Await_event_rejects_a_declared_typed_only_publisher()
+    {
+        var eventRegistry = new MobaEventSubscriptionRegistry();
+        var configs = CreateConfigDatabase(
+            cost: 0,
+            phases: new[]
+            {
+                new SkillPhaseDTO
+                {
+                    Type = (int)SkillPhaseType.AwaitEvent,
+                    PhaseId = "await",
+                    AwaitEvent = new SkillAwaitEventPhaseDTO
+                    {
+                        EventId = ProjectileTriggering.Events.Hit,
+                        TimeoutMs = 1000,
+                    },
+                },
+            });
+
+        var report = Validate(configs, eventRegistry: eventRegistry);
+
+        var error = Assert.Single(report.Entries, entry =>
+            entry.Code == "moba.skill.configuration.await_event_typed_only");
+        Assert.Equal("skill.9901001.castFlow.9903001.phases[0].awaitEvent.eventId", error.Path);
     }
 
     [Fact]
@@ -733,11 +816,12 @@ public sealed class MobaSkillConfigurationContractTests
 
     private static MobaRuntimeValidationReport Validate(
         MobaConfigDatabase configs,
-        TriggerPlanJsonDatabase triggers = null)
+        TriggerPlanJsonDatabase triggers = null,
+        MobaEventSubscriptionRegistry eventRegistry = null)
     {
         var report = new MobaRuntimeValidationReport();
         var context = new MobaRuntimeValidationContext(
-            new TestWorldResolver(configs, triggers),
+            new TestWorldResolver(configs, triggers, eventRegistry),
             "test",
             MobaRuntimeValidationInvocation.Manual);
         new MobaBattleConfigReferenceValidator().Validate(in context, report);
@@ -842,12 +926,19 @@ public sealed class MobaSkillConfigurationContractTests
     {
         private readonly Dictionary<Type, object> _services = new();
 
-        public TestWorldResolver(MobaConfigDatabase configs, TriggerPlanJsonDatabase triggers = null)
+        public TestWorldResolver(
+            MobaConfigDatabase configs,
+            TriggerPlanJsonDatabase triggers = null,
+            MobaEventSubscriptionRegistry eventRegistry = null)
         {
             _services[typeof(MobaConfigDatabase)] = configs;
             if (triggers != null)
             {
                 _services[typeof(TriggerPlanJsonDatabase)] = triggers;
+            }
+            if (eventRegistry != null)
+            {
+                _services[typeof(MobaEventSubscriptionRegistry)] = eventRegistry;
             }
         }
 

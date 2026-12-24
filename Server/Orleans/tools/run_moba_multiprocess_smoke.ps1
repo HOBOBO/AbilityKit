@@ -9,6 +9,7 @@
     [int]$JitterMs = 0,
     [int]$NetworkSeed = 1,
     [switch]$PredictionProbe,
+    [switch]$PredictionNetworkOnly,
     [switch]$PredictionSkills,
     [switch]$StateMovementPrediction,
     [string]$PredictionScenario = '',
@@ -92,6 +93,7 @@ $artifactRoot = if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) {
 } else { [System.IO.Path]::GetFullPath($ArtifactRoot) }
 $artifactRoot = Assert-LocalLogPath $artifactRoot
 New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
+if ($PredictionNetworkOnly -and -not $PredictionProbe) { throw '-PredictionNetworkOnly requires -PredictionProbe.' }
 if ($PredictionProbe -and $SyncTemplateId -ne 'moba-settled-frame-sync-v2' -and -not $PredictionScenario) {
     throw '-PredictionProbe requires settled frame sync; a scenario may also validate StateSync execution and import.'
 }
@@ -188,6 +190,7 @@ try {
         if ($PredictionSkills) { $predictionArgs += @('--prediction-skills', '--prediction-peer-skill-slot', $PredictionPeerSkillSlot) }
         if ($PredictionScenario) { $predictionArgs += @('--prediction-scenario', $PredictionScenario, '--prediction-mode', $PredictionMode) }
         if ($StateMovementPrediction) { $predictionArgs += '--state-movement-prediction' }
+        if ($PredictionNetworkOnly) { $predictionArgs += '--prediction-network-only' }
         if ($NetworkControlFile) { $predictionArgs += @('--network-control', [System.IO.Path]::GetFullPath($NetworkControlFile)) }
         # Windows PowerShell 不应在原生 stderr 的第一行中断，否则诊断堆栈会被截断。
         $previousPreference = $ErrorActionPreference
@@ -218,6 +221,7 @@ try {
         jitterMs = $JitterMs
         networkSeed = $NetworkSeed
         predictionProbe = [bool]$PredictionProbe
+        predictionNetworkOnly = [bool]$PredictionNetworkOnly
         predictionSkills = [bool]$PredictionSkills
         predictionScenario = $PredictionScenario
         stateMovementPrediction = [bool]$StateMovementPrediction

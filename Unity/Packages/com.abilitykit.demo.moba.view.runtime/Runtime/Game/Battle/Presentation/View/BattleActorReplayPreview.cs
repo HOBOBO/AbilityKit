@@ -38,8 +38,8 @@ namespace AbilityKit.Game.Flow
             {
                 _authority = CreateModel(model);
                 _prediction = CreateModel(model);
-                _authorityMaterial = CreateAuthorityMaterial();
-                ApplyAuthorityMaterial(_authority, _authorityMaterial);
+                _authorityMaterial = BattleViewModelFactory.CreateAuthorityMaterial();
+                BattleViewModelFactory.ApplyAuthorityMaterial(_authority, _authorityMaterial);
                 foreach (var renderer in _prediction.GetComponentsInChildren<Renderer>(true))
                 {
                     if (!renderer.enabled) continue;
@@ -311,37 +311,6 @@ namespace AbilityKit.Game.Flow
             }
         }
 
-        private static Material CreateAuthorityMaterial()
-        {
-            var shader = Shader.Find("Standard");
-            if (shader == null || !shader.isSupported)
-                throw new InvalidOperationException("当前编辑器无法渲染回放的权威模型材质。");
-
-            var material = new Material(shader)
-            {
-                color = new Color(0.28f, 0.30f, 0.33f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            material.SetFloat("_Glossiness", 0f);
-            return material;
-        }
-
-        private static void ApplyAuthorityMaterial(GameObject actor, Material material)
-        {
-            foreach (var renderer in actor.GetComponentsInChildren<Renderer>(true))
-            {
-                if (!(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
-
-                var materials = renderer.sharedMaterials;
-                for (var index = 0; index < materials.Length; index++)
-                {
-                    if (materials[index] != null) materials[index] = material;
-                    renderer.SetPropertyBlock(null, index);
-                }
-                renderer.SetPropertyBlock(null);
-                renderer.sharedMaterials = materials;
-            }
-        }
 
         private GameObject CreateModel(BattleViewModelPrefab model)
         {

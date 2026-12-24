@@ -89,8 +89,10 @@ namespace AbilityKit.Game.Flow
         internal BattleWorldProjectionViewSource CreateHostedStateSyncPredictionProjectionSource()
         {
             var hosted = _runtime.Recovery.HostedBattleCast;
-            if (!_plan.UsesStateSyncAuthority || _ctx?.HasRuntimeWorldId != true || hosted == null) return null;
-            return new BattleWorldProjectionViewSource(_ctx.RuntimeWorldId,
+            if (!_plan.UsesStateSyncAuthority || _ctx == null || hosted == null) return null;
+            var authority = ResolveSnapshotAuthorityProjectionWorld();
+            if (authority == null) return null;
+            return new BattleWorldProjectionViewSource(authority.Id,
                 () => ReferenceEquals(_runtime.Recovery.HostedBattleCast, hosted)
                     ? (hosted.PublishedWorld as LocalStateSyncBattleCastWorld)?.ProjectionWorld : null,
                 () => hosted.PublishedTick,

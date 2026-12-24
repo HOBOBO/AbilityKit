@@ -56,11 +56,13 @@ namespace AbilityKit.Triggering.Registry
         {
             public readonly Delegate Delegate;
             public readonly bool IsDeterministic;
+            public readonly bool BorrowNamedArgs;
 
-            public Entry(Delegate @delegate, bool isDeterministic)
+            public Entry(Delegate @delegate, bool isDeterministic, bool borrowNamedArgs)
             {
                 Delegate = @delegate;
                 IsDeterministic = isDeterministic;
+                BorrowNamedArgs = borrowNamedArgs;
             }
         }
 
@@ -70,9 +72,13 @@ namespace AbilityKit.Triggering.Registry
         /// </summary>
         public void Register<TDelegate>(ActionId id, TDelegate action, bool isDeterministic)
             where TDelegate : Delegate
+            => Register(id, action, isDeterministic, borrowNamedArgs: false);
+
+        internal void Register<TDelegate>(ActionId id, TDelegate action, bool isDeterministic, bool borrowNamedArgs)
+            where TDelegate : Delegate
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
-            _actions[new Key(id.Value, typeof(TDelegate))] = new Entry(action, isDeterministic);
+            _actions[new Key(id.Value, typeof(TDelegate))] = new Entry(action, isDeterministic, borrowNamedArgs);
             RegistrationVersion++;
         }
 
@@ -81,16 +87,22 @@ namespace AbilityKit.Triggering.Registry
         /// </summary>
         public bool TryGet<TDelegate>(ActionId id, out TDelegate action, out bool isDeterministic)
             where TDelegate : Delegate
+            => TryGet(id, out action, out isDeterministic, out _);
+
+        internal bool TryGet<TDelegate>(ActionId id, out TDelegate action, out bool isDeterministic, out bool borrowNamedArgs)
+            where TDelegate : Delegate
         {
             if (_actions.TryGetValue(new Key(id.Value, typeof(TDelegate)), out var entry))
             {
                 action = (TDelegate)entry.Delegate;
                 isDeterministic = entry.IsDeterministic;
+                borrowNamedArgs = entry.BorrowNamedArgs;
                 return true;
             }
 
             action = null;
             isDeterministic = default;
+            borrowNamedArgs = false;
             return false;
         }
     }

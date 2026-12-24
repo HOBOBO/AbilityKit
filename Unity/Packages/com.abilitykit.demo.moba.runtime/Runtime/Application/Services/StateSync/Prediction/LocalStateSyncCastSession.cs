@@ -26,6 +26,11 @@ namespace AbilityKit.Game.Flow
         internal readonly ulong WorldId, PlayerId;
         internal readonly Guid Stream, InputGeneration;
 
+        internal bool AllowsActorReplacement(in LocalStateSyncCastScope next) =>
+            Generation == next.Generation && WorldId == next.WorldId && Stream == next.Stream &&
+            InputGeneration == next.InputGeneration && PlayerId == next.PlayerId &&
+            next.ActorId > ActorId && next.EntityVersion == 1;
+
         internal LocalStateSyncCastScope(int generation, ulong worldId, Guid stream, Guid inputGeneration,
             ulong playerId, int actorId, int entityVersion)
         {

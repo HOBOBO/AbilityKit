@@ -142,6 +142,10 @@ internal sealed partial class MobaPredictionScenario
 
         if (Timeline.Values.Any(step => step.Action == "gm.reset_cooldowns"))
         {
+            var castFrames = Timeline.Where(pair => pair.Value.Action == "cast_skill" && pair.Value.Slot == 1 &&
+                pair.Value.ActorAlias == localAlias).Select(pair => pair.Key).Take(2).ToArray();
+            Require(castFrames.Length == 2, "Cooldown scenario requires a cast and recast for the local slot.");
+            var recastIntervalMs = (castFrames[1] - castFrames[0]) * 1000L / Scenario.TickRate;
             /*
              * 两名真实玩家逐一经过相同的命令和完整基线消费；每轮均在自然到期前验证重置。
              */
@@ -166,14 +170,19 @@ internal sealed partial class MobaPredictionScenario
                         current = await ObservePlayer(client, player, value => value.ActorId == actorId && value.Slot == 1 && value.CooldownRemainingMs > 2000,
                             "replacement-cast", heroId);
                     var end = current.CooldownEndTimeMs;
+                    var recastAfter = current.ServerTimeMs + recastIntervalMs;
+                    Require(recastAfter < end, "Scenario recast interval exceeds the original cooldown.");
                     await Submit(clientIndex, player, MobaOpCodes.Input.DebugResetCooldowns, MobaGmInputCodec.SerializeResetCooldowns());
                     foreach (var client in clients)
                         await ObservePlayer(client, player, value => value.ActorId == actorId && value.Slot == 1 &&
                             value.CooldownRemainingMs == 0 && value.ServerTimeMs < end - 500, "replacement-reset-before-expiry", heroId);
-                    await Task.Delay(600, token);
+                    await ObservePlayer(clients[clientIndex], player, value => value.ActorId == actorId && value.Slot == 1 &&
+                        value.CooldownRemainingMs == 0 && value.ServerTimeMs >= recastAfter && value.ServerTimeMs < end,
+                        "replacement-recast-window", heroId);
                     await Submit(clientIndex, player, MobaOpCodes.Input.SkillInput, cast);
                     foreach (var client in clients)
-                        await ObservePlayer(client, player, value => value.ActorId == actorId && value.Slot == 1 && value.CooldownEndTimeMs > end,
+                        await ObservePlayer(client, player, value => value.ActorId == actorId && value.Slot == 1 &&
+                            value.CooldownEndTimeMs > end && value.ServerTimeMs < end,
                             "replacement-recast", heroId);
                 }
             }

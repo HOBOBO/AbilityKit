@@ -29,6 +29,7 @@ internal sealed partial class MobaPredictionScenario
     internal int EndFrame { get; }
     private readonly bool _stateSync;
     private readonly bool _verifyStateMovement;
+    private readonly bool _predictionNetworkOnly;
     private bool UsesStraightFlight => Tags.Contains("skill-straight-flight-n1");
     private bool UsesFiniteMotion => Tags.Contains("skill-finite-motion-n2");
     private bool UsesMovementBatch => Tags.Contains("skill-movement-batch-n4");
@@ -45,9 +46,11 @@ internal sealed partial class MobaPredictionScenario
     private MobaStraightFlightScenarioRecipe StraightFlightRecipe() => Tags.Contains("skill-straight-flight-short")
         ? new MobaStraightFlightScenarioRecipe(4, 250) : new MobaStraightFlightScenarioRecipe(8, 800);
 
-    internal MobaPredictionScenario(string path, string mode, bool stateSync = false, bool verifyStateMovement = false)
+    internal MobaPredictionScenario(string path, string mode, bool stateSync = false, bool verifyStateMovement = false,
+        bool predictionNetworkOnly = false)
     {
         _stateSync = stateSync;
+        _predictionNetworkOnly = predictionNetworkOnly;
         if (verifyStateMovement && !stateSync)
             throw new ArgumentException("Movement reconciliation probe requires the StateSync profile.");
         _verifyStateMovement = verifyStateMovement;
@@ -180,6 +183,9 @@ internal sealed partial class MobaPredictionScenario
                 if (current.Snapshot.Phase != (int)RoomPhase.InBattle) await Task.Delay(50, token);
             } while (current.Snapshot.Phase != (int)RoomPhase.InBattle);
             var players = Players(current.Snapshot);
+            var localIndex = Enumerable.Range(0, Scenario.Actors.Count)
+                .Single(index => !string.IsNullOrEmpty(Scenario.Actors[index].PlayerId));
+            var localAlias = Scenario.Actors[localIndex].Alias;
             if (_stateSync)
             {
                 using var networkStop = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -199,13 +205,11 @@ internal sealed partial class MobaPredictionScenario
                     while (!networkStop.IsCancellationRequested)
                     {
                         for (var i = 0; i < clients.Length; i++)
-                            clients[i].PollNetworkControl(networkControl, ref revisions[i]);
+                            clients[i].PollNetworkControl(!_predictionNetworkOnly || i == localIndex ? networkControl : null, ref revisions[i]);
                         await Task.Delay(30, networkStop.Token);
                     }
                 }
             }
-            var localAlias = Scenario.Actors.Single(actor => !string.IsNullOrEmpty(actor.PlayerId)).Alias;
-            var localIndex = Scenario.Actors.Select((actor, i) => (actor, i)).Single(pair => pair.actor.Alias == localAlias).i;
             var playerId = uint.Parse(players[localAlias].Value);
             /*
              * 每一条提交输入的连接都先绑定正式结算协议；本地玩家随后由预测连接接管。
@@ -229,6 +233,15 @@ internal sealed partial class MobaPredictionScenario
             return new MobaSmokeResult(created.RoomId, created.NumericRoomId, current.Snapshot.BattleId,
                 current.Snapshot.WorldId, current.Snapshot.Phase, clients.Length, current.Snapshot.RoomRevision);
         }
-        finally { foreach (var client in clients) client.Dispose(); }
+        finally
+        {
+            try
+            {
+                if (_predictionNetworkOnly)
+                    for (var index = 0; index < clients.Length; index++)
+                        clients[index].ExportNetworkEvidence(Path.Combine(evidenceRoot, $"scenario-network-{index}.json"));
+            }
+            finally { foreach (var client in clients) client.Dispose(); }
+        }
     }
 }

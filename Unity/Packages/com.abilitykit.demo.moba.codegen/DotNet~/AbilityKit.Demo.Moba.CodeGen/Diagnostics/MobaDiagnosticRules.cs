@@ -236,6 +236,14 @@ namespace AbilityKit.Demo.Moba.CodeGen
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
 
+        public static readonly DiagnosticDescriptor RequireGeneratedTriggerEventBindingRule = new DiagnosticDescriptor(
+            id: MobaDiagnosticIds.RequireGeneratedTriggerEventBindingRuleId,
+            title: "Generate the fixed MOBA trigger event binding",
+            messageFormat: "Fixed MOBA trigger event '{0}' must use a generated binding; {1} and reuse the generated Bound field",
+            category: "AbilityKit.Moba",
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
         public static readonly DiagnosticDescriptor PreferBoundTriggerEventPublishRule = new DiagnosticDescriptor(
             id: MobaDiagnosticIds.PreferBoundTriggerEventPublishRuleId,
             title: "Publish through the MOBA trigger event binding",

@@ -1,11 +1,8 @@
 using System;
-using AbilityKit.Core.Eventing;
 using AbilityKit.Demo.Moba.Share.Config;
 using AbilityKit.Demo.Moba.Components;
-using AbilityKit.Demo.Moba.Services.Triggering;
 using AbilityKit.Pipeline;
 using AbilityKit.Triggering.Blackboard;
-using AbilityKit.Triggering.Eventing;
 using AbilityKit.Triggering.Payload;
 
 namespace AbilityKit.Demo.Moba.Services
@@ -37,8 +34,7 @@ namespace AbilityKit.Demo.Moba.Services
                 return;
             }
 
-            var key = new EventKey<object>(TriggeringIdUtil.GetEventEid(_specification.EventId));
-            _subscription = context.EventBus.Subscribe(key, payload => OnEvent(context, payload));
+            SubscribeToConfiguredEvent(context);
         }
 
         public override void OnUpdate(SkillPipelineContext context, float deltaTime)
@@ -108,8 +104,7 @@ namespace AbilityKit.Demo.Moba.Services
             if (!_rebindSubscription || IsComplete || _received) return;
             if (context?.EventBus == null)
                 throw new InvalidOperationException("Skill event bus is unavailable during rollback restore.");
-            var key = new EventKey<object>(TriggeringIdUtil.GetEventEid(_specification.EventId));
-            _subscription = context.EventBus.Subscribe(key, payload => OnEvent(context, payload));
+            SubscribeToConfiguredEvent(context);
             _rebindSubscription = false;
         }
 
@@ -118,6 +113,12 @@ namespace AbilityKit.Demo.Moba.Services
         protected override void OnExit(SkillPipelineContext context)
         {
             DisposeSubscription();
+        }
+
+        private void SubscribeToConfiguredEvent(SkillPipelineContext context)
+        {
+            var triggerEvent = new MobaBoundTriggerEvent<object>(_specification.EventId);
+            _subscription = context.EventBus.Subscribe(triggerEvent.ObjectKey, payload => OnEvent(context, payload));
         }
 
         private void OnEvent(SkillPipelineContext context, object payload)

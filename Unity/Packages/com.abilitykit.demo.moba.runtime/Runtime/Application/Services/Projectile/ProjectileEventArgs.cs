@@ -1,3 +1,4 @@
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Combat.Projectile;
 using AbilityKit.Core.Mathematics;
 
@@ -18,8 +19,11 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
         public Vec3 Position;
         public Vec3 Direction;
         public ProjectileExitReason ExitReason;
-        internal const string ExitEventId = "projectile.exit";
-        public bool HasExitReason => EventId == ExitEventId;
+
+        /// <summary>
+        /// 当前直调载荷是否来自投射物退出阶段。
+        /// </summary>
+        public bool HasExitReason => EventId == ProjectileTriggering.Events.Exit;
 
         /// <summary>
         /// 格挡退出的接触碰撞体；不把格挡方当作普通命中目标。

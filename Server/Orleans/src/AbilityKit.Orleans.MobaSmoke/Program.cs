@@ -35,16 +35,19 @@ var probeFrameCommit = HasArgument(args, "--probe-frame-commit");
 var probeSettledHistory = HasArgument(args, "--probe-settled-history");
 var probeFixedBaseline = HasArgument(args, "--probe-fixed-baseline");
 var predictionProbe = HasArgument(args, "--prediction-probe");
+var predictionNetworkOnly = HasArgument(args, "--prediction-network-only");
 var predictionSkills = HasArgument(args, "--prediction-skills");
 var predictionPeerSkillSlot = ParseIntArgument(args, "--prediction-peer-skill-slot", 1, 1, 3);
 var predictionEvidenceRoot = ParseStringArgument(args, "--prediction-evidence-root", "");
 var networkControl = ParseStringArgument(args, "--network-control", "");
+if (predictionNetworkOnly && (!predictionProbe || !File.Exists(networkControl)))
+    throw new ArgumentException("--prediction-network-only requires --prediction-probe and an existing --network-control file.");
 var predictionSeconds = ParseIntArgument(args, "--prediction-seconds", 4, 2, 300);
 var predictionScenarioPath = ParseStringArgument(args, "--prediction-scenario", "");
 var predictionMode = ParseStringArgument(args, "--prediction-mode", "LateRemote");
 var predictionScenario = string.IsNullOrWhiteSpace(predictionScenarioPath) ? null : new MobaPredictionScenario(predictionScenarioPath, predictionMode,
     ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId) == "moba-state-sync-authority",
-    verifyStateMovement: HasArgument(args, "--state-movement-prediction"));
+    verifyStateMovement: HasArgument(args, "--state-movement-prediction"), predictionNetworkOnly: predictionNetworkOnly);
 if (predictionScenario != null && string.IsNullOrWhiteSpace(predictionEvidenceRoot))
     throw new ArgumentException("--prediction-scenario requires --prediction-evidence-root.");
 if (predictionProbe && string.IsNullOrWhiteSpace(predictionEvidenceRoot))
@@ -64,7 +67,7 @@ if (predictionProbe) hostTimeoutSeconds = Math.Max(hostTimeoutSeconds, effective
 var syncTemplateId = ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId);
 if (kcpPort != 0 && (syncTemplateId != MobaSmokeConstants.SettledSyncTemplateId || predictionProbe || predictionScenario != null))
     throw new ArgumentException("KCP 战斗验收只支持标准结算帧同步场景。");
-var networkCondition = new MobaSmokeNetworkOptions(
+var networkCondition = predictionNetworkOnly ? default : new MobaSmokeNetworkOptions(
     ParseIntArgument(args, "--receive-latency-ms", 0, 0, 60000),
     ParseIntArgument(args, "--jitter-ms", 0, 0, 60000),
     ParseIntArgument(args, "--send-latency-ms", 0, 0, 60000),
@@ -372,6 +375,7 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
             finally
             {
                 prediction.ExportNetworkEvidence(Path.Combine(predictionEvidenceRoot, "network-evidence.json"));
+                memberBattle.ExportNetworkEvidence(Path.Combine(predictionEvidenceRoot, "peer-network-evidence.json"));
             }
             WriteNetworkStats("prediction-battle", prediction.NetworkStats);
         }

@@ -31,13 +31,28 @@
         internal void PublishTypedThenObjectIfSubscribed<TObject>(AbilityKit.Triggering.Eventing.IEventBus bus,
             in TArgs args, in TObject objectPayload)
         {
-            PublishTyped(bus, in args);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.event.typed"))
+#endif
+            {
+                PublishTyped(bus, in args);
+            }
 
             var objectKey = ObjectKey;
-            if (!bus.HasSubscribers(objectKey)) return;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.event.objectCheck"))
+#endif
+            {
+                if (!bus.HasSubscribers(objectKey)) return;
+            }
 
-            object boxed = objectPayload;
-            bus.Publish(objectKey, in boxed);
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.event.object"))
+#endif
+            {
+                object boxed = objectPayload;
+                bus.Publish(objectKey, in boxed);
+            }
         }
 
         /// <summary>保留先检查 object 订阅、跳过空类型化载荷的既有管线派发契约。</summary>

@@ -473,6 +473,36 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
+        public void BuffBar_CompleteBaselineRemovesAbsentActorsAndClearsEmptySet()
+        {
+            var root = new GameObject("HudTestRoot", typeof(RectTransform));
+            var controller = new BattleHudBuffBarController(new BattleHudConfig(), (RectTransform)root.transform, null, null);
+            try
+            {
+                var kept = Cue("Buff", "buff:1:42:1", 1, PresentationCueStage.Started,
+                    snapshotKind: PresentationCueSnapshotKind.ActiveBaseline);
+                var absent = Cue("Buff", "buff:2:42:2", 2, PresentationCueStage.Started,
+                    snapshotKind: PresentationCueSnapshotKind.ActiveBaseline);
+                var end = Cue("Buff", null, 0, PresentationCueStage.Started,
+                    snapshotKind: PresentationCueSnapshotKind.ActiveBaselineEnd);
+                controller.HandleCues(new[] { kept, absent, end });
+                Assert.AreEqual(2, controller.IconCount);
+                controller.HandleCues(new[] { kept });
+                Assert.AreEqual(2, controller.IconCount);
+                controller.HandleCues(new[] { end });
+                Assert.AreEqual(1, controller.IconCount);
+                Assert.AreEqual(kept.InstanceKey, root.GetComponentInChildren<BattleHudBuffIconView>().InstanceKey);
+                controller.HandleCues(new[] { end });
+                Assert.AreEqual(0, controller.IconCount);
+            }
+            finally
+            {
+                controller.Clear();
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void BaselineSession_RemovesOnlyStaleKeysForParticipatingActors()
         {
             var session = new BattleHudStatusBaselineSession();

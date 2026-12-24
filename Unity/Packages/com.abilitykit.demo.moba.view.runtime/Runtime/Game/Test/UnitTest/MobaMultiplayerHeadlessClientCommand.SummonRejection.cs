@@ -84,8 +84,8 @@ namespace AbilityKit.Game.Test.UnitTest
                     throw new InvalidOperationException("The probe requires a clean Annie owner with a known runtime identity.");
 
                 var eventBus = world.Services.Resolve<IEventBus>();
-                _spawnSubscription = eventBus.Subscribe(new EventKey<SummonEventPayload>(
-                    TriggeringIdUtil.GetEventEid(MobaSummonTriggering.Events.Spawned)), OnSpawn);
+                _spawnSubscription = eventBus.Subscribe(
+                    MobaSummonTriggering.Bound.Spawned.Key, OnSpawn);
                 context.FrameSnapshots.FrameReceived += OnSnapshot;
             }
 

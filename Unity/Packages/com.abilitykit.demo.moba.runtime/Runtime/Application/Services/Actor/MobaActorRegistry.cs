@@ -16,6 +16,8 @@ namespace AbilityKit.Demo.Moba.Services
         private readonly Dictionary<int, (int Epoch, long Order, int Version, int CreationIndex)> _actorBirths =
             new Dictionary<int, (int, long, int, int)>();
         private readonly Dictionary<int, RetainedActor> _retained = new Dictionary<int, RetainedActor>();
+        private readonly Dictionary<int, (object History, long NextContext, int Frame)> _replacedActors =
+            new Dictionary<int, (object, long, int)>();
         private readonly HashSet<global::ActorEntity> _retainedShells = new HashSet<global::ActorEntity>();
         private readonly List<int> _reclaim = new List<int>();
         private global::ActorContext _holdingContext;
@@ -44,6 +46,7 @@ namespace AbilityKit.Demo.Moba.Services
             if (_retained.ContainsKey(actorId))
                 throw new InvalidOperationException($"Actor {actorId} is still retained for recovery.");
 
+            _replacedActors.Remove(actorId);
             if (!_lastEntityById.TryGetValue(actorId, out var previous) ||
                 !ReferenceEquals(previous, entity))
             {
@@ -54,6 +57,22 @@ namespace AbilityKit.Demo.Moba.Services
             }
             _byId[actorId] = entity;
         }
+
+        internal void RecordReplacedActor(int actorId, global::ActorEntity entity, int frame, MobaExecutionContextRegistry contexts)
+        {
+            if (contexts == null || frame < 0 || entity.isEnabled || Contains(actorId) || _retained.ContainsKey(actorId) ||
+                !MatchesEntityVersion(actorId, 1) || !_lastEntityById.TryGetValue(actorId, out var last) ||
+                !ReferenceEquals(last, entity)) return;
+            foreach (var node in contexts.CaptureLifecycleSnapshot())
+                if (node.SourceActorId == actorId && (!node.IsEnded || node.EndedFrame > frame)) return;
+            _replacedActors[actorId] = (contexts.HistoryIdentity, contexts.NextContextId, frame);
+        }
+
+        internal bool IsReplacedHistory(in MobaExecutionContextNode node, MobaExecutionContextRegistry contexts, int tick) =>
+            node.IsEnded && _replacedActors.TryGetValue(node.SourceActorId, out var exit) &&
+            ReferenceEquals(exit.History, contexts.HistoryIdentity) && node.ContextId < exit.NextContext &&
+            node.EndedFrame <= exit.Frame && exit.Frame <= tick && MatchesEntityVersion(node.SourceActorId, 1) &&
+            !Contains(node.SourceActorId) && !_retained.ContainsKey(node.SourceActorId);
 
         public int GetEntityVersion(int actorId)
         {
@@ -90,6 +109,7 @@ namespace AbilityKit.Demo.Moba.Services
             if (!MatchesEntityVersion(actorId, entityVersion) ||
                 !_lastEntityById.TryGetValue(actorId, out var last) || !ReferenceEquals(last, entity))
                 _actorBirths.Remove(actorId);
+            _replacedActors.Remove(actorId);
             _entityVersions[actorId] = entityVersion;
             _lastEntityById[actorId] = entity;
             _byId[actorId] = entity;
@@ -99,6 +119,7 @@ namespace AbilityKit.Demo.Moba.Services
         {
             if (actorId <= 0) return;
             _entityVersions.Remove(actorId);
+            _replacedActors.Remove(actorId);
             _lastEntityById.Remove(actorId);
             _actorBirths.Remove(actorId);
         }
@@ -259,6 +280,7 @@ namespace AbilityKit.Demo.Moba.Services
             _holdingContext = null;
             _byId.Clear();
             _entityVersions.Clear();
+            _replacedActors.Clear();
             _lastEntityById.Clear();
             _actorBirths.Clear();
         }

@@ -55,6 +55,16 @@ namespace AbilityKit.Demo.Moba.Systems
 
         static partial void CheckKnownPrefixEvent(string eventName, ref bool known);
 
+        internal static bool TryGetPublication(string eventName, out MobaTriggerPublication publication)
+        {
+            publication = MobaTriggerPublication.Unknown;
+            if (string.IsNullOrEmpty(eventName)) return false;
+            ResolvePublication(eventName, ref publication);
+            return publication != MobaTriggerPublication.Unknown;
+        }
+
+        static partial void ResolvePublication(string eventName, ref MobaTriggerPublication publication);
+
         private static void AddExact<TArgs>(
             MobaEventSubscriptionRegistry registry,
             string eventId,

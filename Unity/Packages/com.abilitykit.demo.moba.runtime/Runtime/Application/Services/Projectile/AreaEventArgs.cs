@@ -4,7 +4,7 @@ using AbilityKit.Combat.Projectile;
 namespace AbilityKit.Demo.Moba.Services.Projectile
 {
     /// <summary>
-    /// 区域事件的已发布名称和类型化绑定；兼容名称不新增派发通道。
+    /// MOBA 区域事件的已发布名称与类型化绑定。
     /// </summary>
     [global::AbilityKit.Demo.Moba.Systems.MobaTriggerEvent(MobaAreaTriggering.Prefix, typeof(AreaEventArgs), isPrefix: true)]
     [global::AbilityKit.Demo.Moba.Systems.MobaTriggerPrefixMember(MobaAreaTriggering.Delay, nameof(MobaAreaTriggering.Delay))]
@@ -23,7 +23,6 @@ namespace AbilityKit.Demo.Moba.Services.Projectile
         internal const string Cross = Prefix + "cross";
         internal const string Exit = Prefix + "exit";
         internal const string Tick = Prefix + "tick";
-        internal const string Stay = Prefix + "stay";
         internal const string Expire = Prefix + "expire";
 
     }

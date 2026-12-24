@@ -19,6 +19,37 @@ public sealed class SkillRunnerTimingAndActorStateCleanupTests
     private const int OtherActorId = 42;
 
     [Fact]
+    public void Pipeline_cleanup_is_optional_reversed_per_kind_and_cleared_on_reinitialization()
+    {
+        var context = new SkillPipelineContext();
+        var request = default(SkillCastRequest);
+        context.Initialize(null, in request);
+        context.RunAndClearCleanups();
+        var calls = new List<int>();
+        context.RegisterCleanup(new CleanupRecorder(calls, 1));
+        context.RegisterCleanup(() => calls.Add(2));
+        context.RegisterCleanup(new CleanupRecorder(calls, 3));
+        context.RegisterCleanup(() => calls.Add(4));
+        context.RunAndClearCleanups();
+        context.RunAndClearCleanups();
+        Assert.Equal(new[] { 4, 2, 3, 1 }, calls);
+
+        context.RegisterCleanup(() => calls.Add(5));
+        context.RegisterCleanup(new CleanupRecorder(calls, 6));
+        context.SetData("previous", 7);
+        context.Initialize(null, in request);
+        Assert.False(context.TryGetData<int>("previous", out _));
+        context.RegisterCleanup(() => calls.Add(8));
+        context.RunAndClearCleanups();
+        Assert.Equal(new[] { 4, 2, 3, 1, 8 }, calls);
+    }
+
+    private sealed class CleanupRecorder(List<int> calls, int value) : IDisposable
+    {
+        public void Dispose() => calls.Add(value);
+    }
+
+    [Fact]
     public void Runner_registry_steps_pipeline_with_authoritative_world_delta_time()
     {
         var clock = new TestWorldClock();

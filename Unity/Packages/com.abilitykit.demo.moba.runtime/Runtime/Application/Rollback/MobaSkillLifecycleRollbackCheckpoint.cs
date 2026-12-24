@@ -169,9 +169,9 @@ namespace AbilityKit.Demo.Moba.Rollback
             return payload;
         }
 
-        internal static T Decode<T>(byte[] payload)
+        internal static T Decode<T>(ReadOnlySpan<byte> payload)
         {
-            if (payload == null || payload.Length == 0 || payload.Length > MaxBytes)
+            if (payload.IsEmpty || payload.Length > MaxBytes)
                 throw new InvalidDataException("Invalid lifecycle checkpoint size.");
             using var reader = new JsonTextReader(new StringReader(Encoding.UTF8.GetString(payload)))
             {

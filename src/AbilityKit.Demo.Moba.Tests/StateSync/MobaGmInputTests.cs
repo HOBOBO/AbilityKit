@@ -7,6 +7,7 @@ using AbilityKit.Ability.World.Abstractions;
 using AbilityKit.Ability.World.Management;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Core.Mathematics;
+using AbilityKit.Combat.Collision;
 using AbilityKit.Demo.Moba.Components;
 using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Rollback;
@@ -21,6 +22,31 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 [Collection("Moba lifecycle preparation")]
 public sealed class MobaGmInputTests
 {
+    [Fact]
+    public void Confirmed_despawn_removes_spawn_collider_without_touching_other_shapes()
+    {
+        using var fixture = new Fixture(new WorldInputCommandSwitch(true, MobaGmCapabilities.Lifecycle));
+        var world = fixture.World;
+        var source = Assert.IsAssignableFrom<ICollisionShapeSnapshotSource>(world.Services.Resolve<ICollisionService>().World);
+        var actor = fixture.Actor;
+        Assert.True(actor.hasCollisionId);
+        var removed = actor.collisionId.Value;
+        var shapes = new List<CollisionShapeState>();
+        source.CaptureShapes(0, shapes);
+        Assert.Single(shapes, shape => shape.Id.Equals(removed));
+        var remaining = shapes.Where(shape => !shape.Id.Equals(removed)).Select(shape => shape.Id).ToArray();
+        Assert.NotEmpty(remaining);
+        actor.AddActorDespawnRequest(0, 0, default, 0, 0);
+        for (var step = 0; step < 2; step++)
+        {
+            world.Tick(1f / 30);
+            Assert.False(actor.isEnabled);
+            shapes.Clear();
+            source.CaptureShapes(0, shapes);
+            Assert.Equal(remaining, shapes.Select(shape => shape.Id));
+        }
+    }
+
     [Fact]
     public void Skill_projection_is_repeatable_and_does_not_consume_emitter_or_mutate_charges()
     {

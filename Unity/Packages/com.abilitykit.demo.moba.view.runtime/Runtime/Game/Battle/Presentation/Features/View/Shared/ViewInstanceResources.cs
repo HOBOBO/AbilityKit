@@ -89,6 +89,7 @@ namespace AbilityKit.Game.Flow
             var shellPool = ShellPool;
             ShellPool = null;
             if (shellPool != null) Release(shellPool.Clear);
+            Release(() => _resources?.SetAuthorityDebugTint(false));
             var root = _hierarchyRoot;
             _hierarchyRoot = null;
             if (root != null)

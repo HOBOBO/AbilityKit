@@ -1475,7 +1475,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
                 var committedHealth = new List<MobaHealthChangeResult>();
                 healthCommits.Add(world, committedHealth);
                 world.Services.Resolve<AbilityKit.Triggering.Eventing.IEventBus>().Subscribe(
-                    new EventKey<MobaHealthChangeResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted)),
+                    DamagePipelineEvents.Bound.HealthCommitted.Key,
                     committedHealth.Add);
                 return world;
             }
@@ -2198,7 +2198,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
         var target = ids[1];
         var authorityEvents = new List<(int Tick, DamageResult Result)>();
         using var damageSubscription = reference.Services.Resolve<IEventBus>().Subscribe(
-            new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+            DamagePipelineEvents.Bound.AfterApply.Key,
             result => authorityEvents.Add((reference.Services.Resolve<IFrameTime>().Frame.Value, result)));
         var stream = Guid.NewGuid();
         var presented = new List<DamageEventData>();
@@ -4027,7 +4027,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             int gameplayId = 1, LocalCandidateConfigDescriptionReuse? candidateDescriptions = null,
             LocalCandidateTriggerDocumentReuse? candidateDocuments = null, MobaWorldInstallTimings? installTimings = null,
             int recoveryVersion = 3, CandidateAllocations? allocations = null,
-            RepeatedCandidateValidationProbe? repeatedCandidateProbe = null)
+            RepeatedCandidateValidationProbe? repeatedCandidateProbe = null, bool committedRoster = false)
         {
             var config = BattleStartConfig.CreateDefault();
             config.GameplayId = gameplayId;
@@ -4095,6 +4095,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests(ITestOutputHe
             captureLoadouts = launch.Players;
             builder.RegisterInstance(launch.ToWorldInitData(MobaWorldBootstrapModule.InitOpCode));
             if (empty) builder.RegisterInstance<IMobaGameStartPort>(new SuppressPrivateGameStart());
+            if (committedRoster) builder.RegisterInstance<IMobaGameStartPort>(new LocalStateSyncBattleCastWorld.CommittedRosterStart());
             builder.TryRegister<IFrameTime>(WorldLifetime.Singleton, _ => new FrameTime());
             var options = new WorldCreateOptions(new WorldId(id), MobaBattleWorldBlueprint.Type) { ServiceBuilder = builder };
             if (networkRecipeSpeed > 0)

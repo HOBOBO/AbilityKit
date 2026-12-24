@@ -37,13 +37,14 @@ namespace AbilityKit.Demo.Moba.Systems
 
         protected override void OnExecute()
         {
-            MobaWorldSystemExecution.Require(
-                _skills != null && _group != null,
-                Services,
-                nameof(MobaSkillCastCancelRequestSystem),
-                "skill.cast.cancel.execute",
-                "SkillCastCoordinator and cancel request group",
-                $"hasSkills={_skills != null}, hasGroup={_group != null}");
+            if (_skills == null || _group == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaSkillCastCancelRequestSystem),
+                    "skill.cast.cancel.execute",
+                    "SkillCastCoordinator and cancel request group",
+                    $"hasSkills={_skills != null}, hasGroup={_group != null}");
 
             var frame = ResolveFrame();
 
@@ -94,13 +95,14 @@ namespace AbilityKit.Demo.Moba.Systems
 
         private int ResolveFrame()
         {
-            MobaWorldSystemExecution.Require(
-                _authority != null || _time != null,
-                Services,
-                nameof(MobaSkillCastCancelRequestSystem),
-                "skill.cast.cancel.resolveFrame",
-                "MobaAuthorityFrameService or IFrameTime",
-                $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
+            if (_authority == null && _time == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaSkillCastCancelRequestSystem),
+                    "skill.cast.cancel.resolveFrame",
+                    "MobaAuthorityFrameService or IFrameTime",
+                    $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
 
             /*
              * 取消请求按正在执行的世界帧生效；结算驱动的进度可能尚未提交。

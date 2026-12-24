@@ -1,3 +1,9 @@
+using AbilityKit.Triggering.Runtime;
+using AbilityKit.Pipeline;
+using AbilityKit.Demo.Moba.Services.Triggering.PlanActions;
+using AbilityKit.Demo.Moba.Services.Projectile;
+using AbilityKit.Core.Mathematics;
+using AbilityKit.Ability.World.DI;
 using System.Reflection;
 using AbilityKit.Trace;
 using AbilityKit.Demo.Moba.Services;
@@ -167,13 +173,164 @@ public sealed class TraceScopeLifecycleTests
         registry.OnDeinit(null!);
     }
 
+    private sealed class AimBag : AAbilityPipelineContext { }
+
+    private sealed class SnapshotBag : AAbilityPipelineContext, IMobaTriggerExecutionSnapshotProvider
+    {
+        public MobaTriggerExecutionSnapshot Snapshot { get; set; }
+
+        public bool TryGetExecutionSnapshot(out MobaTriggerExecutionSnapshot snapshot)
+        {
+            snapshot = Snapshot;
+            return snapshot.IsValid;
+        }
+    }
+
+    [Fact]
+    public void Effect_wrapper_prefers_a_complete_provider_result_and_reads_fallback_fields_only_on_failure()
+    {
+        var bag = new SnapshotBag();
+        bag.SetContextKind((int)EffectContextKind.Buff);
+        bag.SetParticipants(7, 9);
+        bag.SetSourceContextId(501L);
+        bag.SetData("trigger.id", 101);
+        bag.SetData("source.config.id", 102);
+        bag.SetData("owner.key", 4_000_000_001L);
+        bag.SetData("frame", 27);
+        var wrapped = EffectContextWrapper.Wrap(bag);
+        var provider = Assert.IsAssignableFrom<IMobaTriggerExecutionSnapshotProvider>(wrapped);
+        Assert.Same(wrapped, EffectContextWrapper.Wrap(wrapped));
+
+        bag.Snapshot = new MobaTriggerExecutionSnapshot(EffectContextKind.Skill, 11, 12, 601L, 600L, 0L, 0, 201, 0);
+        Assert.True(provider.TryGetExecutionSnapshot(out var explicitSnapshot));
+        Assert.Equal(bag.Snapshot, explicitSnapshot);
+
+        bag.Snapshot = default;
+        bag.SetContextKind((int)EffectContextKind.Area);
+        bag.SetData("frame", 28);
+        Assert.True(provider.TryGetExecutionSnapshot(out var fallback));
+        Assert.Equal(EffectContextKind.Buff, fallback.Kind);
+        Assert.Equal(7, fallback.SourceActorId);
+        Assert.Equal(9, fallback.TargetActorId);
+        Assert.Equal(501L, fallback.SourceContextId);
+        Assert.Equal(501L, fallback.RootContextId);
+        Assert.Equal(4_000_000_001L, fallback.OwnerContextId);
+        Assert.Equal(101, fallback.TriggerId);
+        Assert.Equal(102, fallback.ConfigId);
+        Assert.Equal(28, fallback.Frame);
+    }
+
+    [Fact]
+    public void Effect_wrapper_missing_or_mistyped_keys_do_not_invent_execution_identity()
+    {
+        var bag = new AimBag();
+        var provider = Assert.IsAssignableFrom<IMobaTriggerExecutionSnapshotProvider>(EffectContextWrapper.Wrap(bag));
+        Assert.False(provider.TryGetExecutionSnapshot(out var empty));
+        Assert.Equal(default(MobaTriggerExecutionSnapshot), empty);
+
+        bag.SetData("context.kind", "Skill");
+        bag.SetData("trigger.id", 101L);
+        bag.SetData("source.config.id", "102");
+        bag.SetData("owner.key", 103);
+        bag.SetData("frame", 27L);
+        provider = Assert.IsAssignableFrom<IMobaTriggerExecutionSnapshotProvider>(EffectContextWrapper.Wrap(bag));
+        Assert.False(provider.TryGetExecutionSnapshot(out var mistyped));
+        Assert.Equal(default(MobaTriggerExecutionSnapshot), mistyped);
+
+        bag.SetData("frame", 27);
+        Assert.True(provider.TryGetExecutionSnapshot(out var frameOnly));
+        Assert.Equal(27, frameOnly.Frame);
+        Assert.False(frameOnly.HasExecutionSource);
+    }
+
+    [Fact]
+    public void Action_input_resolves_one_aim_source_and_preserves_explicit_origin()
+    {
+        var contexts = new MobaExecutionContextRegistry();
+        var effects = new MobaEffectExecutionService();
+        typeof(MobaEffectExecutionService).GetProperty("ExecutionContexts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(effects, contexts);
+        var resolver = new ContextResolver(contexts, effects);
+        var exec = new ExecCtx<IWorldResolver>(resolver, null, null, null, null, null, null, null, null, default, default);
+        var lineage = new MobaEffectLineageInput(EffectContextKind.Skill, MobaExecutionKind.SkillEffect,
+            7, 9, 0L, 0L, 0L, 801);
+        var center = new Vec3(2f, 0f, 3f);
+        var point = new Vec3(4f, 0f, 5f);
+        var fallback = new AimBag();
+        fallback.SetAim(point, Vec3.Forward);
+        var execution = new MobaCombatExecutionContext(fallback, lineage, default, default, default, 1);
+        var bag = new AimBag();
+        Invoke(effects, "BeginEffectExecutionScope", 801, 802, lineage);
+        try
+        {
+            var empty = MobaPlanActionInputAssembler.Assemble(bag, exec, in execution);
+            Assert.True(empty.HasAimPosition);
+            Assert.Equal(point, empty.AimPosition);
+            Assert.Equal(Vec3.Forward, empty.AimDirection);
+
+            var effect = new MobaEffectPipelineContext();
+            effect.Initialize(new object(), 7, 9, (int)EffectContextKind.Buff, 501L, resolver, null!);
+            var wrapped = EffectContextWrapper.Wrap(effect);
+            Assert.Equal(EffectContextKind.Buff, wrapped.Kind);
+            var initialized = MobaPlanActionInputAssembler.Assemble(wrapped, exec, in execution);
+            Assert.False(initialized.HasAimPosition);
+            Assert.True(initialized.HasAimDirection);
+            Assert.Equal(Vec3.Forward, initialized.AimDirection);
+
+            bag.SetData("aim.pos", "not a vector");
+            bag.SetData("area.center", center);
+            var centerOnly = MobaPlanActionInputAssembler.Assemble(bag, exec, in execution);
+            Assert.Equal(center, centerOnly.AimPosition);
+            Assert.True(centerOnly.HasAimPosition);
+            Assert.False(centerOnly.HasAimDirection);
+            Assert.Equal(Vec3.Zero, centerOnly.AimDirection);
+            bag.RemoveData("area.center");
+
+            bag.SetAim(Vec3.Zero, Vec3.Forward);
+            var directionOnly = MobaPlanActionInputAssembler.Assemble(bag, exec, in execution);
+            Assert.True(directionOnly.HasAimDirection);
+            Assert.False(directionOnly.HasAimPosition);
+            Assert.Equal(Vec3.Zero, directionOnly.AimPosition);
+
+            bag.SetAreaInfo(center, 1f);
+            var area = MobaPlanActionInputAssembler.Assemble(bag, exec, in execution);
+            Assert.True(area.HasAimPosition);
+            Assert.Equal(center, area.AimPosition);
+            Assert.Equal(Vec3.Forward, area.AimDirection);
+
+            bag.SetAim(point, Vec3.Zero);
+            var direct = MobaPlanActionInputAssembler.Assemble(bag, exec, in execution);
+            Assert.Equal(point, direct.AimPosition);
+            Assert.False(direct.HasAimDirection);
+            Assert.Equal(Vec3.Zero, direct.AimDirection);
+
+            var hit = new ProjectileHitArgs { Point = Vec3.Zero };
+            var origin = MobaPlanActionInputAssembler.Assemble(hit, exec, in execution);
+            Assert.True(origin.HasAimPosition);
+            Assert.Equal(Vec3.Zero, origin.AimPosition);
+            Assert.False(origin.HasAimDirection);
+        }
+        finally
+        {
+            Invoke(effects, "EndCurrentExecutionScope", (int)MobaExecutionEndReason.Completed);
+        }
+        Assert.Throws<InvalidOperationException>(() => MobaPlanActionInputAssembler.Assemble(bag, exec, execution));
+    }
+
     private sealed class ContextResolver : AbilityKit.Ability.World.DI.IWorldResolver
     {
         private readonly MobaExecutionContextRegistry _contexts;
 
-        public ContextResolver(MobaExecutionContextRegistry contexts) => _contexts = contexts;
+        private readonly MobaEffectExecutionService? _effects;
+
+        public ContextResolver(MobaExecutionContextRegistry contexts, MobaEffectExecutionService? effects = null)
+        {
+            _contexts = contexts;
+            _effects = effects;
+        }
         public object? Resolve(Type serviceType) =>
-            serviceType == typeof(MobaExecutionContextRegistry) ? _contexts : null;
+            serviceType == typeof(MobaExecutionContextRegistry) ? _contexts :
+            serviceType == typeof(MobaEffectExecutionService) ? _effects : null;
         public T? Resolve<T>() => TryResolve<T>(out var instance) ? instance : default;
         public bool TryResolve(Type serviceType, out object? instance)
         {
@@ -182,6 +339,11 @@ public sealed class TraceScopeLifecycleTests
         }
         public bool TryResolve<T>(out T? instance)
         {
+            if (_effects is T effects)
+            {
+                instance = effects;
+                return true;
+            }
             if (_contexts is T resolved)
             {
                 instance = resolved;

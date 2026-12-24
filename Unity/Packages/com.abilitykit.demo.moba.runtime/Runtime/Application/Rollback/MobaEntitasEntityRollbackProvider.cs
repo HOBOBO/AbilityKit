@@ -140,7 +140,7 @@ namespace AbilityKit.Demo.Moba.Rollback
             return candidates;
         }
 
-        internal static HashSet<int> ReadSnapshotActorIds(byte[] payload)
+        internal static HashSet<int> ReadSnapshotActorIds(ReadOnlySpan<byte> payload)
         {
             var snapshot = Read(payload);
             return FillActorIds(snapshot.ActorIds, new HashSet<int>());
@@ -189,9 +189,21 @@ namespace AbilityKit.Demo.Moba.Rollback
             }
         }
 
-        internal static Dictionary<int, int> ReadSnapshotActorEntityVersions(byte[] payload)
+        /// <summary>
+        /// 从同一份解码结果先校验 Actor 身份，再校验对应的实体代号。
+        /// </summary>
+        internal static HashSet<int> ReadVersionedRoster(ReadOnlySpan<byte> payload, out Dictionary<int, int> versions)
         {
             var snapshot = Read(payload);
+            var ids = FillActorIds(snapshot.ActorIds, new HashSet<int>());
+            versions = ReadVersions(snapshot);
+            return ids;
+        }
+
+        internal static Dictionary<int, int> ReadSnapshotActorEntityVersions(byte[] payload) => ReadVersions(Read(payload));
+
+        private static Dictionary<int, int> ReadVersions(MobaEntitasEntityRollbackPayload snapshot)
+        {
             var versions = new Dictionary<int, int>();
             var actorIds = snapshot.ActorIds ?? Array.Empty<int>();
             var actorVersions = snapshot.ActorEntityVersions;

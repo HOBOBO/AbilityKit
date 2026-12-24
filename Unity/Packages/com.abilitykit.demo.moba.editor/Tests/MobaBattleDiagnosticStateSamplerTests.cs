@@ -276,7 +276,21 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                     new AbilityKit.Demo.Moba.Components.BuffModifierBinding()
                 }
             };
-            var config = new BuffMO(new BuffDTO { Id = runtime.BuffId });
+            var config = new BuffMO(new BuffDTO
+            {
+                Id = runtime.BuffId,
+                Modifiers = new[]
+                {
+                    new ContinuousModifierDTO
+                    {
+                        DefinitionId = 1,
+                        TargetKind = MobaContinuousModifierTargetKind.Attribute,
+                        TargetId = (int)BattleAttributeType.PHYSICS_ATTACK,
+                        Op = (int)ModifierOp.Add,
+                        Value = 5f
+                    }
+                }
+            });
             runtime.Continuous = new BuffContinuousRuntime(
                 config,
                 runtime.SourceId,
@@ -285,7 +299,11 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 new ContinuousTagRequirements());
             runtime.Continuous.BindRuntime(runtime);
             runtime.Continuous.BindSourceContext(runtime.SourceContextId);
+            Assert.That(runtime.Continuous.ModifierSourceId, Is.Zero);
+            var binder = new MobaContinuousLifecycleBinder(new MobaContinuousModifierProjectorRegistry());
+            binder.OnRegistered(runtime.Continuous, null);
             var expectedModifierSourceId = runtime.Continuous.ModifierSourceId;
+            Assert.That(expectedModifierSourceId, Is.Positive);
             entity.AddBuffs(new List<BuffRuntime>
             {
                 null,
@@ -478,7 +496,7 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             sampler.SampleTrackedAttribute();
 
             var samples = history.GetSamples();
-            Assert.That(samples, Has.Count.EqualTo(1));
+            Assert.That(samples.Count, Is.EqualTo(1));
             Assert.That(samples[0].BaseValue, Is.EqualTo(20f));
             Assert.That(samples[0].FinalValue, Is.EqualTo(25f));
             Assert.That(samples[0].ModifierCount, Is.EqualTo(1));
@@ -690,20 +708,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
             public EffectContainer Effects { get; } = new EffectContainer();
         }
 
-        private sealed class EmptyContinuousModifierQueryService : IMobaContinuousModifierQueryService
+        private sealed class EmptyContinuousModifierExplainService : IMobaContinuousModifierExplainService
         {
-            public IReadOnlyList<MobaContinuousModifierEntry> GetActiveModifiers(int ownerActorId) =>
-                Array.Empty<MobaContinuousModifierEntry>();
-
-            public IReadOnlyList<MobaContinuousModifierEntry> GetActiveModifiers(
-                int ownerActorId,
-                int targetKind) => Array.Empty<MobaContinuousModifierEntry>();
-
-            public IReadOnlyList<MobaContinuousModifierEntry> GetActiveModifiers(
-                int ownerActorId,
-                int targetKind,
-                int targetId) => Array.Empty<MobaContinuousModifierEntry>();
-
             public IReadOnlyList<MobaContinuousModifierExplainResult> ExplainActiveModifiers(int ownerActorId) =>
                 Array.Empty<MobaContinuousModifierExplainResult>();
 
@@ -724,11 +730,6 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                 return false;
             }
 
-            public float EvaluateNumeric(
-                int ownerActorId,
-                int targetKind,
-                int targetId,
-                float baseValue) => baseValue;
         }
 
         private static WorldContainerBuilder CreateAttributedRuntimeBuilder()
@@ -741,8 +742,8 @@ namespace AbilityKit.Demo.Moba.Diagnostics.Tests
                     new[] { "AbilityKit.Demo.Moba.Services" }))
                 .RegisterExternalInstance(new MobaConfigDatabase())
                 .RegisterExternalInstance(new TriggerPlanJsonDatabase())
-                .RegisterExternalInstance<IMobaContinuousModifierQueryService>(
-                    new EmptyContinuousModifierQueryService());
+                .RegisterExternalInstance<IMobaContinuousModifierExplainService>(
+                    new EmptyContinuousModifierExplainService());
         }
     }
 

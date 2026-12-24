@@ -38,7 +38,7 @@ public sealed partial class MobaConsoleProfileSession
             _dropped++;
             return;
         }
-        var runtime = _currentStage == "moba.simulation.runtime";
+        var runtime = _currentStage is "moba.simulation.runtime" or "moba.host.flow";
         _samples.Add(new StageSample(name, parent, runtime ? _attempt : 0, runtime ? _frame : 0,
             Environment.CurrentManagedThreadId, ticks * 1000d / Stopwatch.Frequency, bytes));
     }
@@ -64,7 +64,7 @@ public sealed partial class MobaConsoleProfileSession
             _probe = ProfilerHub.Begin(stage).ToScope();
             _parentStage = owner._currentStage;
             owner._currentStage = stage;
-            if (stage is "moba.config.database" or "moba.config.triggerPlans" or "moba.simulation.runtime")
+            if (stage is "moba.config.database" or "moba.config.triggerPlans" or "moba.simulation.runtime" or "moba.host.flow")
                 _binding = ThreadStage.Bind(stage, owner._receive ??= owner.Receive);
             _bytes = GC.GetAllocatedBytesForCurrentThread();
             _start = Stopwatch.GetTimestamp();

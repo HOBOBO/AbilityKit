@@ -173,12 +173,23 @@ namespace AbilityKit.Game.Flow
                 _runtime.Recovery.TickNetworkBattleCastUpdate();
         }
 
+#if UNITY_EDITOR
+        internal event Action StateComparisonPresented;
+#endif
+
         void ISessionTickLoopPort.TickPresentation(float deltaTime)
         {
             TickRemoteInterpolation(deltaTime);
             if (_plan.UsesStateSyncAuthority)
+            {
                 _runtime.Recovery.PresentPrediction();
+                RefreshStateComparison();
+            }
+            else if (ComparisonRequested && _plan.UsesSettledFrames) ShowFrameSyncComparisonViews();
             _runtime.Presentation.SyncProjectionViews();
+#if UNITY_EDITOR
+            if (_plan.UsesStateSyncAuthority && ComparisonRequested) StateComparisonPresented?.Invoke();
+#endif
         }
     }
 

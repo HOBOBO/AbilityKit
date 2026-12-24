@@ -64,7 +64,7 @@ namespace AbilityKit.Demo.Moba.Services
         public MobaBattleDiagnosticLocalSession(
             IBattleDiagnosticEventReadStore eventStore,
             IBattleDiagnosticStateReadStore stateStore)
-            : this(eventStore, stateStore, null, null, null, null, null)
+            : this(eventStore, stateStore, traceStore: null)
         {
         }
 
@@ -123,6 +123,21 @@ namespace AbilityKit.Demo.Moba.Services
                 tagStore,
                 effectStore,
                 null)
+        {
+        }
+
+        /// <summary>
+        /// 未装配 Trace 适配器时，仍从当前作用域接入角色各轨道和运行时对象目录。
+        /// </summary>
+        public MobaBattleDiagnosticLocalSession(
+            IBattleDiagnosticEventReadStore eventStore,
+            IBattleDiagnosticStateReadStore stateStore,
+            IBattleDiagnosticActorAttributeReadStore attributeStore,
+            IBattleDiagnosticActorBuffReadStore buffStore,
+            IBattleDiagnosticActorTagReadStore tagStore,
+            IBattleDiagnosticActorEffectReadStore effectStore,
+            IBattleDiagnosticRuntimeObjectReadStore runtimeObjectStore)
+            : this(eventStore, stateStore, null, attributeStore, buffStore, tagStore, effectStore, runtimeObjectStore)
         {
         }
 

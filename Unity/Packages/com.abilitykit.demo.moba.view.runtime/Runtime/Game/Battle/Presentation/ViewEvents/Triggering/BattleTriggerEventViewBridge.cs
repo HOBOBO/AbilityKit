@@ -36,7 +36,7 @@ namespace AbilityKit.Game.Flow.Battle.ViewEvents.Triggering
             if (_bus == null) return;
 
             _subscriptions.Add(_bus.Subscribe(
-                new EventKey<DamageResult>(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.AfterApply)),
+                DamagePipelineEvents.Bound.AfterApply.Key,
                 HandleDamageResult));
             _subscriptions.Add(_bus.Subscribe(
                 new EventKey<ProjectileHitEvent>(TriggeringIdUtil.GetEventEid(ProjectileTriggering.Events.Hit)),

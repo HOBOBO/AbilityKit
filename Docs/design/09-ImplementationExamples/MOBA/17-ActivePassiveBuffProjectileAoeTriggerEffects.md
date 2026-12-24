@@ -15,7 +15,7 @@ MOBA 示例里的触发效果不是一个单独系统，而是五类运行时对
 | 被动技能 | actor loadout、owner-bound event subscription | `damage.apply.after`、`skill.cast.complete`、自定义事件 | `MobaTriggerPlanSubscriptionService`、`ExecuteOwnerBoundTriggerActions` | buff、counter、shield、projectile、continuous |
 | Buff | apply/refresh/tick/remove/end 生命周期 | `buff.apply`、`buff.tick`、`buff.end` | Buff lifecycle / buff triggering | modifier、tag、periodic trigger、presentation cue |
 | Projectile | spawn/tick/hit/exit 阶段 | `projectile.spawn`、`projectile.hit` | `MobaStageTriggerService.ExecuteProjectile*` | hit effect、damage、buff、area、cue |
-| AOE / Area | spawn/enter/exit/stay/tick 阶段 | `area.spawn`、`area.enter`、`area.exit`、`area.tick` | `MobaAreaSyncSystem` -> `MobaStageTriggerService.ExecuteAreaStage` | damage、buff、control、summon、cue |
+| AOE / Area | 生成、延时、进入、穿越、离开、周期、到期 | `area.spawn`、`area.delay`、`area.enter`、`area.cross`、`area.exit`、`area.tick`、`area.expire` | `MobaAreaSyncSystem` -> `MobaStageTriggerService.ExecuteAreaStage` | damage、buff、control、summon、cue |
 
 设计目标是：主动、被动、Buff、Projectile、AOE 不各自实现一套效果解释器，而是统一进入 TriggerPlan、PlanAction 和领域服务。差异只保留在“谁产生事件、payload 是什么、source context 如何继承、触发计划属于 direct 还是 owner-bound”。
 
@@ -280,10 +280,13 @@ Area 阶段映射规则：
 
 | eventId | AOE trigger array |
 |---------|-------------------|
-| `area.spawn` | `OnDelayTriggerIds` |
+| `area.delay` | `OnDelayTriggerIds` |
 | `area.enter` | `OnEnterTriggerIds` |
+| `area.cross` | `OnCrossTriggerIds` |
 | `area.exit` | `OnExitTriggerIds` |
-| `area.tick` / `area.stay` | `OnIntervalTriggerIds` |
+| `area.tick` | `OnIntervalTriggerIds` |
+
+`area.spawn` 和 `area.expire` 仍发布事件，但不直接执行上述列表。碰撞服务的 `AreaStayEvent` 由 MOBA 发布为 `area.tick`，不使用框架常量 `area.stay` 路由周期规则。
 
 这意味着 AOE 可以既是技能效果结果，也可以继续作为事件源，触发伤害、Buff、控制、召唤或表现 Cue。
 

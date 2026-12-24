@@ -16,16 +16,27 @@ MonoBehaviour:
   - Id: 80120001
     Name: P1 Economy Charge Channel Showcase
     PipelineContinuousTagTemplateId: 0
+    ChildChannelId: 0
+    RecastChannelId: 0
+    QueueRecastInFlight: 0
+    ContinueThroughControl: 0
+    PreserveCharacterCastContext: 0
+    UseCommitCooldownFactor: 0
+    BasicAttack:
+      rid: -2
+    RequiredBuffQualificationId: 0
     Phases:
-    - rid: 4015109975883907072
-    - rid: 4015109975883907073
-    - rid: 4015109975883907074
-    - rid: 4015109975883907075
+    - rid: 7039503873633419264
+    - rid: 7039503873633419265
+    - rid: 7039503873633419266
+    - rid: 7039503873633419267
   legacyDataList: []
   references:
     version: 2
     RefIds:
-    - rid: 4015109975883907072
+    - rid: -2
+      type: {class: , ns: , asm: }
+    - rid: 7039503873633419264
       type: {class: SkillEconomyPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: economy.reserve
@@ -43,28 +54,32 @@ MonoBehaviour:
         SharedCooldownMs: 800
         GlobalCooldownMs: 350
         IgnoreGlobalCooldown: 0
+        IgnoreResourceCostCheck: 0
+        IgnoreResourceConsumption: 0
         RefundBeforeCommit: 1
+        RequireExplicitCommit: 0
         FailReason: skill_economy_reserve_failed
-    - rid: 4015109975883907073
+    - rid: 7039503873633419265
       type: {class: SkillRacePhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: charge.release_or_interrupt
         Children:
-        - rid: 4015109975883907076
-        - rid: 4015109975883907077
-    - rid: 4015109975883907074
+        - rid: 7039503873633419268
+        - rid: 7039503873633419269
+    - rid: 7039503873633419266
       type: {class: SkillCommitPointPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: economy.commit
         CommitId: p1.release
-    - rid: 4015109975883907075
+        RequireEconomyReservation: 0
+    - rid: 7039503873633419267
       type: {class: SkillParallelPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: channel.parallel
         Children:
-        - rid: 4015109975883907078
-        - rid: 4015109975883907079
-    - rid: 4015109975883907076
+        - rid: 7039503873633419270
+        - rid: 7039503873633419271
+    - rid: 7039503873633419268
       type: {class: SkillWindowPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: charge.window
@@ -79,11 +94,11 @@ MonoBehaviour:
         CloseTriggerIds: 
         AbortOnTriggerFailure: 1
         FailReason: 
-    - rid: 4015109975883907077
+    - rid: 7039503873633419269
       type: {class: SkillAwaitEventPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: charge.interrupt_event
-        EventId: skill.charge.interrupted
+        EventId: skill.cast.interrupt
         TimeoutMs: 1500
         CompleteOnTimeout: 1
         Filters:
@@ -92,7 +107,8 @@ MonoBehaviour:
           UseCasterActorId: 1
           UseTargetActorId: 0
           UseSkillId: 0
-    - rid: 4015109975883907078
+        Captures: []
+    - rid: 7039503873633419270
       type: {class: SkillWindowPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: channel.window
@@ -107,15 +123,15 @@ MonoBehaviour:
         CloseTriggerIds: 
         AbortOnTriggerFailure: 1
         FailReason: 
-    - rid: 4015109975883907079
+    - rid: 7039503873633419271
       type: {class: SkillRepeatPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: channel.resource_ticks
         RepeatCount: 4
         IntervalMs: 300
         Phase:
-          rid: 4015109975883907080
-    - rid: 4015109975883907080
+          rid: 7039503873633419272
+    - rid: 7039503873633419272
       type: {class: SkillEconomyPhaseDef, ns: AbilityKit.Ability.Impl.BattleDemo.Moba.Editor, asm: AbilityKit.Demo.Moba.Editor}
       data:
         PhaseId: channel.consume_tick
@@ -133,5 +149,8 @@ MonoBehaviour:
         SharedCooldownMs: 0
         GlobalCooldownMs: 0
         IgnoreGlobalCooldown: 0
+        IgnoreResourceCostCheck: 0
+        IgnoreResourceConsumption: 0
         RefundBeforeCommit: 0
+        RequireExplicitCommit: 0
         FailReason: channel_resource_exhausted

@@ -149,6 +149,9 @@ namespace AbilityKit.Demo.Moba.Services
             return _runners.Remove(actorId);
         }
 
+        /// <summary>
+        /// 按世界时钟推进已注册的执行器，只有时间步无效时才构造告警回调。
+        /// </summary>
         public void Step(int actorId)
         {
             if (actorId <= 0)
@@ -164,21 +167,20 @@ namespace AbilityKit.Demo.Moba.Services
             var dt = _clock.DeltaTime;
             if (dt <= 0f)
             {
-                if (_diagnostics != null)
-                {
-                    _diagnostics.Warning(
-                        "skill.runner.invalidDeltaTime",
-                        () => $"[SkillRunnerRegistry] Step skipped: deltaTime={dt:0.####}, actor={actorId}, hasRunning={runner.HasRunning}");
-                }
-                else
-                {
-                    Log.Warning($"[SkillRunnerRegistry] Step skipped: deltaTime={dt:0.####}, actor={actorId}, hasRunning={runner.HasRunning}");
-                }
-
+                WarnInvalidStep(actorId, runner, dt);
                 return;
             }
 
             runner.Step(dt);
+        }
+
+        private void WarnInvalidStep(int actorId, SkillPipelineRunner runner, float dt)
+        {
+            string Message() => $"[SkillRunnerRegistry] Step skipped: deltaTime={dt:0.####}, actor={actorId}, hasRunning={runner.HasRunning}";
+            if (_diagnostics != null)
+                _diagnostics.Warning("skill.runner.invalidDeltaTime", Message);
+            else
+                Log.Warning(Message());
         }
 
         public void FillRunningSnapshots(int actorId, List<SkillPipelineRunner.RunningSnapshot> buffer)

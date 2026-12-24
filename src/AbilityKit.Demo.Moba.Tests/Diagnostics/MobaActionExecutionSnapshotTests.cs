@@ -12,7 +12,7 @@ namespace AbilityKit.Demo.Moba.Tests.Diagnostics;
 public sealed class MobaActionExecutionSnapshotTests
 {
     private static readonly BattleDiagnosticSessionScope Scope = new("action-facts", "world", 1);
-    private static readonly EventKey<MobaHealthChangeResult> Key = new(TriggeringIdUtil.GetEventEid(DamagePipelineEvents.HealthCommitted));
+    private static readonly EventKey<MobaHealthChangeResult> Key = DamagePipelineEvents.Bound.HealthCommitted.Key;
 
     [Fact]
     public void Before_after_are_frozen_and_absent_resources_are_not_zero()

@@ -132,6 +132,7 @@ namespace AbilityKit.Demo.Moba.Services
         }
 
         private readonly Dictionary<int, List<int>> _summonsByRootOwner = new Dictionary<int, List<int>>();
+        private readonly Stack<List<int>> _rollbackOwnerLists = new Stack<List<int>>();
         private readonly Dictionary<int, SummonSourceContext> _sourceBySummonActorId = new Dictionary<int, SummonSourceContext>();
         private readonly Dictionary<int, MobaSkillRuntimeRetainHandle> _skillRuntimeRetainsBySummonActorId = new Dictionary<int, MobaSkillRuntimeRetainHandle>();
         private readonly Dictionary<MobaSummonRequestKey, MobaSummonRequestResult> _requestResults = new Dictionary<MobaSummonRequestKey, MobaSummonRequestResult>();
@@ -214,6 +215,12 @@ namespace AbilityKit.Demo.Moba.Services
         internal void RestoreRollbackState(IReadOnlyList<MobaSummonRollbackEntry> entries,
             IReadOnlyList<MobaSummonRequestResult> requests, IReadOnlyList<KeyValuePair<MobaSummonInputIdentity, int>> nextOrdinals)
         {
+            foreach (var previous in _summonsByRootOwner.Values)
+            {
+                if (previous == null) continue;
+                previous.Clear();
+                _rollbackOwnerLists.Push(previous);
+            }
             _summonsByRootOwner.Clear();
             _sourceBySummonActorId.Clear();
             _skillRuntimeRetainsBySummonActorId.Clear();
@@ -230,7 +237,10 @@ namespace AbilityKit.Demo.Moba.Services
                         entity.RemoveOwnerLink();
                 }
                 if (!_summonsByRootOwner.TryGetValue(entry.RootOwnerActorId, out var list))
-                    _summonsByRootOwner.Add(entry.RootOwnerActorId, list = new List<int>());
+                {
+                    list = _rollbackOwnerLists.Count == 0 ? new List<int>() : _rollbackOwnerLists.Pop();
+                    _summonsByRootOwner.Add(entry.RootOwnerActorId, list);
+                }
                 list.Add(entry.ActorId);
                 if (entry.Source.IsValid) _sourceBySummonActorId.Add(entry.ActorId, entry.Source);
                 if (entry.Retain.IsValid) _skillRuntimeRetainsBySummonActorId.Add(entry.ActorId, entry.Retain);
@@ -1571,6 +1581,7 @@ namespace AbilityKit.Demo.Moba.Services
 
             _queryBuffer.Clear();
             _summonsByRootOwner.Clear();
+            _rollbackOwnerLists.Clear();
             _sourceBySummonActorId.Clear();
             _requestResults.Clear();
             _nextRequestOrdinals.Clear();

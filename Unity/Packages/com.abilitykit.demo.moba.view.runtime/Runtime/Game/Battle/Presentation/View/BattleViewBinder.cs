@@ -87,6 +87,9 @@ namespace AbilityKit.Game.Flow
             return _queries.TryGetShellGameObject(id, out go);
         }
 
+        internal bool TryGetShellGameObject(EC.IEntityId id, out GameObject go, out string reason) =>
+            _queries.TryGetShellGameObject(id, out go, out reason);
+
         public bool TryGetInterpolatedPos(EC.IEntityId id, out Vector3 pos)
         {
             return _transforms.TryGetInterpolatedPos(id, out pos);

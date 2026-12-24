@@ -111,6 +111,81 @@ public sealed class TriggerPlanExecutionPathTests
     }
 
     [Fact]
+    public void Borrowed_arguments_isolate_nested_calls_and_clear_on_exception_and_rebind()
+    {
+        var id = new ActionId(25);
+        var source = new Dictionary<string, ActionArgValue> { ["amount"] = ActionArgValue.OfConst(12, "amount") };
+        var call = ActionCallPlan.WithArgs(id, source);
+        var flat = CreateTrigger(call);
+        var leaf = new ActionCallTriggerPlanExecutable(call);
+        var actions = new ActionRegistry();
+        var ctx = CreateContext(actions);
+        NamedArgsDict? outer = null;
+        NamedArgsDict? inner = null;
+        var error = new InvalidOperationException("nested");
+        actions.Register<NamedAction1<object, object, ObservingContext>>(id, (payload, raw, current) =>
+        {
+            var values = Assert.IsType<NamedArgsDict>(raw);
+            if (payload is string)
+            {
+                inner = values;
+                Assert.NotSame(outer, inner);
+                Assert.Equal(24, values.InnerDict["amount"].Ref.ConstValue);
+                throw error;
+            }
+
+            if (outer != null)
+            {
+                Assert.Same(outer, values);
+                Assert.Equal(24, values.InnerDict["amount"].Ref.ConstValue);
+                return;
+            }
+
+            outer = values;
+            source["amount"] = ActionArgValue.OfConst(24, "amount");
+            Assert.Same(error, Assert.Throws<InvalidOperationException>(() => { leaf.Execute("nested", in current); }));
+            Assert.Empty(inner!.InnerDict);
+            Assert.Equal(12, values.InnerDict["amount"].Ref.ConstValue);
+        }, isDeterministic: true, borrowNamedArgs: true);
+
+        flat.Execute(new object(), in ctx);
+        Assert.Empty(outer!.InnerDict);
+        var snapshots = new List<NamedArgsDict>();
+        actions.Register<NamedAction1<object, object, ObservingContext>>(id,
+            (_, raw, _) => snapshots.Add(Assert.IsType<NamedArgsDict>(raw)), isDeterministic: true);
+        flat.Execute(new object(), in ctx);
+        Assert.Empty(outer.InnerDict);
+        leaf.Execute(new object(), in ctx);
+        source["amount"] = ActionArgValue.OfConst(36, "amount");
+        leaf.Execute(new object(), in ctx);
+        Assert.NotSame(snapshots[0], snapshots[1]);
+        Assert.Equal(24, snapshots[0].InnerDict["amount"].Ref.ConstValue);
+        Assert.Equal(36, snapshots[1].InnerDict["amount"].Ref.ConstValue);
+    }
+
+    [Fact]
+    public void Borrowed_tree_binding_and_named_arguments_allocate_nothing_after_warmup()
+    {
+        var id = new ActionId(26);
+        var call = ActionCallPlan.WithArgs(id, new Dictionary<string, ActionArgValue> { ["value"] = ActionArgValue.OfConst(3, "value") });
+        var leaf = new ActionCallTriggerPlanExecutable(call);
+        var actions = new ActionRegistry();
+        var ctx = CreateContext(actions);
+        var payload = new object();
+        double total = 0;
+        actions.Register<NamedAction1<object, object, ObservingContext>>(id,
+            (_, raw, _) => total += ((NamedArgsDict)raw).InnerDict["value"].Ref.ConstValue, true, borrowNamedArgs: true);
+        ctx.Context.Entered.EnsureCapacity(128);
+        ctx.Context.Exited.EnsureCapacity(128);
+        for (var i = 0; i < 64; i++) leaf.Execute(payload, in ctx);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 64; i++) leaf.Execute(payload, in ctx);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(384, total);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
     public void Flat_plan_resolves_all_actions_before_running_any_and_retries_after_binding_failure()
     {
         var first = new ActionId(23);

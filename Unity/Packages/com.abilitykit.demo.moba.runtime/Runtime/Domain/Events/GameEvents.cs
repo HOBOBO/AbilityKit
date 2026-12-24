@@ -1,3 +1,4 @@
+using AbilityKit.Ability.Share.Effect;
 using AbilityKit.Demo.Moba.Services.Buffs.Triggering;
 
 namespace AbilityKit.Demo.Moba.Events
@@ -62,13 +63,13 @@ namespace AbilityKit.Demo.Moba.Events
 
         // ========== 投射物事件 ==========
         /// <summary>投射物生成</summary>
-        public const string Projectile_Spawn = "projectile.spawn";
+        public const string Projectile_Spawn = ProjectileTriggering.Events.Spawn;
         /// <summary>投射物飞行</summary>
-        public const string Projectile_Tick = "projectile.tick";
+        public const string Projectile_Tick = ProjectileTriggering.Events.Tick;
         /// <summary>投射物击中</summary>
-        public const string Projectile_Hit = "projectile.hit";
+        public const string Projectile_Hit = ProjectileTriggering.Events.Hit;
         /// <summary>投射物离开</summary>
-        public const string Projectile_Exit = "projectile.exit";
+        public const string Projectile_Exit = ProjectileTriggering.Events.Exit;
 
         // ========== 单位事件 ==========
         /// <summary>单位死亡</summary>

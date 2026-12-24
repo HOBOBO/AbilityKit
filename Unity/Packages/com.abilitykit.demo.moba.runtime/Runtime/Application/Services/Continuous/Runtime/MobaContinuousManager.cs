@@ -188,18 +188,33 @@ namespace AbilityKit.Demo.Moba.Services
             if (_ownerBoundTriggerBinder == null) destination.Clear();
         }
 
+        /// <summary>
+        /// 依照当前活动列表推进持续效果，保留阻塞、投影和状态同步的顺序。
+        /// </summary>
         public void Tick(float deltaTimeSeconds)
         {
             if (deltaTimeSeconds <= 0f) return;
             if (_effectiveTags == null && (_services == null || !_services.TryResolve(out _effectiveTags)))
                 throw new System.InvalidOperationException("MOBA continuous execution requires effective tags.");
 
-            var active = GetAllActiveContinuous();
+            System.Collections.Generic.IReadOnlyList<AbilityKit.Continuous.IContinuous> active;
+#if NET10_0_OR_GREATER
+            using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.collect"))
+#endif
+                active = GetAllActiveContinuous();
             for (var i = 0; i < active.Count; i++)
             {
                 var continuous = active[i];
                 if (continuous == null || continuous.IsTerminated || !continuous.IsActive || continuous.IsPaused) continue;
-                if (!_effectiveTags.CanExecute(continuous))
+#if NET10_0_OR_GREATER
+                using var itemStage = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.item");
+#endif
+                bool allowed;
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.permission"))
+#endif
+                    allowed = _effectiveTags.CanExecute(continuous);
+                if (!allowed)
                 {
                     (continuous as IMobaContinuousExecutionBlockedHandler)?.OnExecutionBlocked();
                     continue;
@@ -207,7 +222,10 @@ namespace AbilityKit.Demo.Moba.Services
 
                 if (continuous is IMobaTickableContinuous tickable)
                 {
-                    tickable.TickManaged(deltaTimeSeconds);
+#if NET10_0_OR_GREATER
+                    using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.managed"))
+#endif
+                        tickable.TickManaged(deltaTimeSeconds);
                 }
 
                 if (continuous.IsActive && !continuous.IsTerminated &&
@@ -220,7 +238,13 @@ namespace AbilityKit.Demo.Moba.Services
                         if (magnitude?.Type != AbilityKit.Modifiers.MagnitudeSourceType.TimeDecay ||
                             continuous.ElapsedSeconds - deltaTimeSeconds >= magnitude.Value.Duration)
                             continue;
-                        try { _lifecycleBinder?.ReprojectTimeVarying(continuous); }
+                        try
+                        {
+#if NET10_0_OR_GREATER
+                            using var projection = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.reproject");
+#endif
+                            _lifecycleBinder?.ReprojectTimeVarying(continuous);
+                        }
                         catch (Exception failure)
                         {
                             EndAfterProjectionFailure(continuous, failure);
@@ -230,10 +254,16 @@ namespace AbilityKit.Demo.Moba.Services
                     }
                 }
 
-                _tickProcessor?.Tick(continuous, deltaTimeSeconds);
+#if NET10_0_OR_GREATER
+                using (AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.process"))
+#endif
+                    _tickProcessor?.Tick(continuous, deltaTimeSeconds);
 
                 if (continuous is IMobaContinuousRuntimeStateSync stateSync)
                 {
+#if NET10_0_OR_GREATER
+                    using var sync = AbilityKit.Diagnostics.ThreadStage.Begin("moba.continuous.sync");
+#endif
                     stateSync.SyncManagedState();
                 }
             }

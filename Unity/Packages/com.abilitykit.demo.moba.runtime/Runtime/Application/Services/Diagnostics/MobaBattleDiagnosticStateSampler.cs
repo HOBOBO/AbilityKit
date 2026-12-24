@@ -78,7 +78,7 @@ namespace AbilityKit.Demo.Moba.Services
         private IMobaBattleDiagnosticAttributeHistory _attributeHistory = null;
 
         [WorldInject(required: false)]
-        private IMobaContinuousModifierQueryService _modifierQuery = null;
+        private IMobaContinuousModifierExplainService _modifierExplanations = null;
 
         [WorldInject(required: false)]
         private IBattleDiagnosticActorBuffStore _buffStore = null;
@@ -217,7 +217,7 @@ namespace AbilityKit.Demo.Moba.Services
                         actorIds?.Add(actorId);
                         if (_attributeStore != null)
                         {
-                            var explanations = _modifierQuery?.ExplainActiveModifiers(
+                            var explanations = _modifierExplanations?.ExplainActiveModifiers(
                                 actorId,
                                 MobaContinuousModifierTargetKind.Attribute);
                             TrySampleActorAttributes(

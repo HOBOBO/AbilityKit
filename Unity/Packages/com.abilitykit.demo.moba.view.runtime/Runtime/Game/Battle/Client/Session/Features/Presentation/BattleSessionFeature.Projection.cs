@@ -15,8 +15,86 @@ namespace AbilityKit.Game.Flow
 
         public bool FrameSyncComparisonViewsCreated => _runtime.Presentation.FrameSyncComparisonViewsCreated;
 
+        private object _comparisonSession;
+        internal bool ComparisonRequested { get; private set; }
+
+        internal static BattleSessionFeature ResolveComparisonSession(BattleContext context)
+        {
+            if (context == null) return null;
+            if (Battle.Replay.BattleReplayControlProvider.TryGet(context.Plan.World.WorldId, out var control) &&
+                control is BattleSessionFeature scoped && ReferenceEquals(scoped._ctx, context)) return scoped;
+            var current = Battle.Replay.BattleReplayControlProvider.Current as BattleSessionFeature;
+            return current != null && ReferenceEquals(current._ctx, context) ? current : null;
+        }
+
+        internal string ComparisonStatus
+        {
+            get
+            {
+                if (!ComparisonRequested) return "disabled";
+                if (!_plan.UsesStateSyncAuthority) return FrameSyncComparisonViewsCreated ? "paired" : "no confirmed world";
+                if (_runtime.Recovery.PendingStateImport) return "import pending";
+                if (_runtime.Recovery.HostedBattleCast?.HasPrediction != true) return "no candidate";
+                if (_comparisonSession == null) return "waiting for presentation tick";
+                return TryReadComparison(out _, out _) ? "paired" : "waiting for paired actors";
+            }
+        }
+
+        internal bool TryReadComparison(out int predictionFrame, out int confirmedFrame) =>
+            _runtime.Presentation.TryReadComparison(_plan.UsesStateSyncAuthority, out predictionFrame, out confirmedFrame);
+
+        internal bool TryGetComparisonContexts(out BattleContext prediction, out BattleContext confirmed) =>
+            _runtime.Presentation.TryGetComparisonContexts(_plan.UsesStateSyncAuthority, out prediction, out confirmed);
+
+        internal bool TryGetComparisonModel(BattleContext context, int actorId, out GameObject model, out string reason) =>
+            _runtime.Presentation.TryGetComparisonModel(context, actorId, out model, out reason);
+
+        internal void SetComparisonRequested(bool enabled)
+        {
+            ComparisonRequested = enabled;
+            if (!enabled)
+            {
+                _comparisonSession = null;
+                _runtime.Simulation.ComparisonHistory = null;
+                _runtime.Presentation.HideComparisonViews(_plan.UsesStateSyncAuthority, _plan.World.WorldId);
+            }
+            else if (!_plan.UsesStateSyncAuthority) ShowFrameSyncComparisonViews();
+        }
+
+        private void RefreshStateComparison()
+        {
+            if (!ComparisonRequested) return;
+            var hosted = _runtime.Recovery.HostedBattleCast;
+            if (hosted?.HasPrediction != true || _runtime.Recovery.PendingStateImport || !ReferenceEquals(hosted, _comparisonSession))
+            {
+                if (_comparisonSession != null) _runtime.Presentation.HideComparisonViews(true, _plan.World.WorldId);
+                _comparisonSession = null;
+                if (hosted?.HasPrediction != true || _runtime.Recovery.PendingStateImport) return;
+            }
+            if (_comparisonSession != null && TryReadComparison(out _, out _)) return;
+            _comparisonSession = hosted;
+            _runtime.Presentation.ShowComparisonViews(true, _plan.World.WorldId, _ctx, _flow, DestroyEntityTree,
+                CreateHostedStateSyncPredictionProjectionSource, ResolveStateSyncAuthorityProjectionSource);
+        }
+
         private void ShowFrameSyncComparisonViews()
         {
+            if (_plan.UsesSettledFrames)
+            {
+                if (!ComparisonRequested || !_plan.Authority.EnableClientPrediction || _ctx == null || _flow == null) return;
+                var simulation = _runtime.Simulation;
+                if (simulation.RemoteDriven.World == null) return;
+                var history = simulation.ComparisonHistory ??= new SettledComparisonHistory(simulation.RemoteDriven.World.Id);
+                if (!history.TryGetProjection(out _, out _))
+                {
+                    if (FrameSyncComparisonViewsCreated) _runtime.Presentation.HideComparisonViews(false, _plan.World.WorldId);
+                    return;
+                }
+                if (!FrameSyncComparisonViewsCreated)
+                    _runtime.Presentation.ShowFrameSyncComparisonViews(_plan.World.WorldId, _ctx, _flow, DestroyEntityTree,
+                        ResolveFrameSyncPredictionProjectionSource, () => history);
+                return;
+            }
             if (_plan.Sync.SyncMode != BattleSyncMode.Lockstep ||
                 !_plan.Authority.EnableClientPrediction ||
                 !_plan.Authority.EnableConfirmedAuthorityWorld ||
@@ -25,6 +103,7 @@ namespace AbilityKit.Game.Flow
                 _ctx == null || _flow == null)
                 return;
 
+            ComparisonRequested = true;
             _runtime.Presentation.ShowFrameSyncComparisonViews(_plan.World.WorldId, _ctx, _flow, DestroyEntityTree,
                 ResolveFrameSyncPredictionProjectionSource, ResolveFrameSyncConfirmedProjectionSource);
         }

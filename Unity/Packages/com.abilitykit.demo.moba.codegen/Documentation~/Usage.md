@@ -172,15 +172,15 @@ public static partial class GameplayTriggerEvents
 
 ### 固定触发事件调用点
 
-MOBA 逻辑运行时（Unity `AbilityKit.Demo.Moba.Runtime` 和 .NET `AbilityKit.Demo.Moba.Core`）的固定事件由领域 `Bound` 声明绑定载荷和事件名，发布与订阅共用其类型化入口和 `Key`；是否同时派发 `object` 仍由生产者契约决定。`health.change.committed`、表现 `Play` / `Stop` 使用普通 C# 绑定，不生成新清单。
+MOBA 逻辑运行时（Unity `AbilityKit.Demo.Moba.Runtime` 和 .NET `AbilityKit.Demo.Moba.Core`）的正式固定事件如果需要 `MobaBoundTriggerEvent<T>`，必须由领域声明生成 `Bound` 字段，发布与订阅共用其类型化入口和 `Key`；是否同时派发 `object` 仍由生产者契约决定。仅用于订阅的映射不要求生成字段，例如框架拥有发布键的 Effect 事件。
 
-技能和服务模板的旧字符串发布重载已移除；固定事件改用领域类型化绑定，不保留字符串兼容转发。`AKSG3004` 为编译错误：对 `MobaTriggerEventCatalog` 通过精确注册或 `KnownEvents` 确认的固定事件，业务代码不得用编译期常量调用 `GetEventEid`、`StableStringId.Get("event:…")` 或配置事件派发入口 `MobaGameplayService.PublishGameplayEvent`。固定名称构造 `MobaBoundTriggerEvent<T>`（包括目标类型推断的 `new`）只允许直接初始化同类型的 `static readonly` 字段，业务代码应复用既有绑定；动态名称不受该构造限制。字面量、`const` 和常量拼接同样受限。
+技能和服务模板的旧字符串发布重载已移除；固定事件改用领域类型化绑定，不保留字符串兼容转发。`AKSG3004` 为编译错误：业务代码不得用正式目录的固定事件常量调用 `GetEventEid`、`StableStringId.Get("event:…")` 或配置事件派发入口 `MobaGameplayService.PublishGameplayEvent`，也不得在非静态只读字段初始化处直接构造固定事件绑定。字面量、`const` 和常量拼接同样受限。
 
-`AKSG3005` 校验上述固定字段绑定的 `T` 与事件目录的订阅载荷类型一致，遵循运行时的精确匹配优先、最长前缀优先；`AKSG3006` 拒绝同一固定事件重复构造正确类型的静态绑定，并指向另一声明。两者均为编译错误，直接复用绑定值不构成重复声明。先修正错误的载荷声明，再核对重复绑定；不对有歧义的目录映射重复报绑定诊断。
+手写固定事件的静态只读字段按以下顺序只报一个编译错误：`AKSG3005` 表示载荷与实际解析的精确映射或最长前缀不符；`AKSG3006` 表示已有生成绑定，指向其声明；`AKSG3008` 表示目录已确认该事件但未声明生成绑定，指向实际匹配的映射。修复 `AKSG3008` 时，为精确声明补 `BindingMember` 或在前缀宿主声明 `MobaTriggerPrefixMember`，迁移同一名称的确认及通道元数据后复用生成字段。不对有歧义的映射追加字段诊断，复制或引用已有绑定值不构成手写构造。
 
 `AKSG3007` 为编译错误：MOBA 逻辑运行时及其 .NET 镜像中，普通 `IEventBus` / `EventBus` 的两参数 `Publish` 不应直接传入 `MobaBoundTriggerEvent<T>` 的 `Key` 或 `ObjectKey`，也不应通过仅引用一次的局部 Key 绕过绑定派发。生产者应调用绑定上的 `PublishTyped`、`PublishTypedThenObjectIfSubscribed`（支持明确提供不同的 object 载荷）或既有先检查订阅并跳过空类型载荷的 `PublishNonNullTypedThenObjectIfInitiallySubscribed`。绑定内部实现、订阅和订阅查询、带显式执行控制的发布、其他事件 Key 均不受此规则限制。检查依据实际类型与成员符号，不追踪跨方法、可变别名或多次使用的局部 Key。生成清单描述订阅通道，不自动选择发布语义；不要根据事件目录擅自改变现有生产者的通道或时序。
 
-这些使用规则复用本程序集所有事件映射声明及绑定构造调用；由 `BindingMember` 或 `MobaTriggerPrefixMember` 生成的事件均纳入固定名称检查，手写同类型绑定由 `AKSG3006` 拒绝。检查仅覆盖两个逻辑运行时程序集的源码，未确认的前缀成员、未进入目录的内部事件、运行时配置值、其他总线和外部程序集不受新增校验限制。对局配置事件和按 Owner、EffectId 生成的事件仍由运行时边界处理；规则不做数据流推断，不要求所有目录事件具有静态绑定，也不推断 `object` 通道的实际载荷。生成与诊断共用映射解析，回归覆盖生成确定性、产物编译、拒绝不完整映射、实际订阅和载荷一致性；`moba-codegen`、真实运行时目录测试和 Unity 宿主共同验收。
+这些使用规则复用本程序集的映射解析，仅覆盖两个逻辑运行时程序集的非生成源码。未确认的前缀成员、目录外小兵内部通知、配置或按 Owner、EffectId 派生的动态名称、其他总线和外部程序集不受固定事件构造限制。规则不要求所有目录事件具有静态绑定，也不推断 `object` 通道的实际载荷。生成与诊断共用映射解析，回归覆盖生成确定性、产物编译、拒绝不完整映射、实际订阅和载荷一致性；`moba-codegen`、真实运行时目录测试和 Unity 宿主共同验收。
 
 ### Entitas 组件字段检查
 

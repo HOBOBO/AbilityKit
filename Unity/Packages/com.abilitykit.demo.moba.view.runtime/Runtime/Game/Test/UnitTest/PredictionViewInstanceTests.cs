@@ -107,36 +107,42 @@ namespace AbilityKit.Game.Test.UnitTest
         }
 
         [Test]
-        public void AuthorityDebugTint_UsesRendererPropertyBlockWithoutChangingMaterial()
+        public void AuthorityMaterial_OverridesEveryMeshSlotWithoutChangingPrediction()
         {
-            var shader = Shader.Find("Standard");
-            Assert.That(shader, Is.Not.Null);
-            var material = new Material(shader);
-            var originalColor = new Color(0.8f, 0.6f, 0.4f, 1f);
-            material.SetColor("_Color", originalColor);
+            var original = new Material(Shader.Find("Standard")) { color = Color.red };
+            var gray = BattleViewModelFactory.CreateAuthorityMaterial();
             var model = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var prediction = GameObject.CreatePrimitive(PrimitiveType.Cube);
             try
             {
-                model.GetComponent<Renderer>().sharedMaterial = material;
-
-                BattleViewModelFactory.ApplyVisibilityTint(model);
-
+                prediction.GetComponent<Renderer>().sharedMaterial = original;
                 var renderer = model.GetComponent<Renderer>();
+                renderer.sharedMaterials = new[] { original, original };
                 var block = new MaterialPropertyBlock();
-                renderer.GetPropertyBlock(block);
-                var tintedColor = block.GetColor("_Color");
-                Assert.That(tintedColor.r, Is.EqualTo(0.32f).Within(0.001f));
-                Assert.That(tintedColor.g, Is.EqualTo(0.36f).Within(0.001f));
-                Assert.That(tintedColor.b, Is.EqualTo(0.39f).Within(0.001f));
-                var materialColor = material.GetColor("_Color");
-                Assert.That(materialColor.r, Is.EqualTo(originalColor.r).Within(0.001f));
-                Assert.That(materialColor.g, Is.EqualTo(originalColor.g).Within(0.001f));
-                Assert.That(materialColor.b, Is.EqualTo(originalColor.b).Within(0.001f));
+                block.SetColor("_Color", Color.yellow);
+                renderer.SetPropertyBlock(block);
+                renderer.SetPropertyBlock(block, 1);
+                var skin = new GameObject("Skin", typeof(SkinnedMeshRenderer));
+                skin.transform.SetParent(model.transform);
+                skin.GetComponent<Renderer>().sharedMaterial = original;
+                skin.SetActive(false);
+                BattleViewModelFactory.ApplyAuthorityMaterial(model, gray);
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { gray, gray }));
+                Assert.That(skin.GetComponent<Renderer>().sharedMaterial, Is.SameAs(gray));
+                Assert.That(renderer.HasPropertyBlock(), Is.False);
+                Assert.That(gray.color.r, Is.EqualTo(0.28f).Within(0.001f));
+                Assert.That(gray.color.g, Is.EqualTo(0.30f).Within(0.001f));
+                Assert.That(gray.color.b, Is.EqualTo(0.33f).Within(0.001f));
+                Assert.That(gray.color.a, Is.EqualTo(1f).Within(0.001f));
+                Assert.That(prediction.GetComponent<Renderer>().sharedMaterial, Is.SameAs(original));
+                Assert.That(original.color, Is.EqualTo(Color.red));
             }
             finally
             {
                 Object.DestroyImmediate(model);
-                Object.DestroyImmediate(material);
+                Object.DestroyImmediate(prediction);
+                Object.DestroyImmediate(gray);
+                Object.DestroyImmediate(original);
             }
         }
 
@@ -163,6 +169,92 @@ namespace AbilityKit.Game.Test.UnitTest
             }
             finally
             {
+                BattleContext.Return(context);
+            }
+        }
+
+        [Test]
+        public void SettledComparisonSelectsExactConfirmationAndInvalidatesOldSuffix()
+        {
+            var history = new SettledComparisonHistory(new WorldId("settled"));
+            var producer = new TestProjectionProducer();
+            var world = new object();
+            history.Bind(world, new object());
+            producer.Set(7, 2);
+            history.Capture(10, producer);
+            producer.Set(7, 6);
+            history.Capture(11, producer);
+            history.Capture(12, producer);
+            history.Select(9, 12);
+            Assert.That(history.TryGetProjection(out _, out _), Is.False);
+            history.Select(10, 12);
+            Assert.That(history.TryGetProjection(out var source, out var frame), Is.True);
+            Assert.That(frame, Is.EqualTo(10));
+            Assert.That(source.ExtractFull(7).PosX, Is.EqualTo(2));
+            Assert.That(source.ExtractSpawn(7).PosX, Is.EqualTo(2));
+            producer.Set(7, 8);
+            history.Capture(11, producer);
+            history.Select(11, 11);
+            Assert.That(source.ExtractFull(7).PosX, Is.EqualTo(8));
+            history.Capture(13, producer);
+            history.Select(12, 13);
+            Assert.That(history.TryGetProjection(out _, out _), Is.False);
+            history.Select(13, 13);
+            Assert.That(history.TryGetProjection(out _, out _), Is.True);
+            history.Bind(world, new object());
+            history.Select(13, 13);
+            Assert.That(history.TryGetProjection(out _, out _), Is.False);
+            history.Capture(14, producer);
+            history.Capture(14 + SettledComparisonHistory.Capacity, producer);
+            history.Select(14, 14 + SettledComparisonHistory.Capacity);
+            Assert.That(history.TryGetProjection(out _, out _), Is.False);
+        }
+
+        [Test]
+        public void StateComparisonRequiresTwoDistinctSourcesAndClearsBothViews()
+        {
+            var world = new AbilityKit.World.ECS.EntityWorld();
+            var flow = new GameFlowDomain((IGameHost)null, world.Create("state-comparison"));
+            var owner = new BattlePresentationSessionResources();
+            var context = BattleContext.Rent();
+            var predicted = new TestProjectionProducer();
+            var confirmed = new TestProjectionProducer();
+            predicted.Set(7, 4);
+            confirmed.Set(7, 1);
+            var source = new TestProjectionViewSource(new WorldId("same-session"), predicted);
+            var authority = new TestProjectionViewSource(source.WorldId, predicted);
+            void Show() => owner.ShowComparisonViews(true, null, context, flow, entity => entity.Destroy(),
+                () => source, () => authority);
+            try
+            {
+                Show();
+                Assert.That(owner.ProjectionViewCount, Is.Zero);
+                authority.Producer = confirmed;
+                Show();
+                Show();
+                Assert.That(owner.ProjectionViewCount, Is.EqualTo(2));
+                Assert.That(owner.TryReadComparison(true, out _, out _), Is.True);
+                Assert.That(owner.TryGetComparisonContexts(true, out var predictedView, out var confirmedView), Is.True);
+                Assert.That(Position(predictedView, 7).x, Is.EqualTo(4));
+                Assert.That(Position(confirmedView, 7).x, Is.EqualTo(1));
+                authority.Producer = null;
+                owner.SyncProjectionViews();
+                Assert.That(predictedView.EntityLookup.Count, Is.Zero);
+                Assert.That(confirmedView.EntityLookup.Count, Is.Zero);
+                authority.Producer = predicted;
+                owner.SyncProjectionViews();
+                Assert.That(owner.TryReadComparison(true, out _, out _), Is.False);
+                authority.Producer = confirmed;
+                owner.SyncProjectionViews();
+                Assert.That(owner.TryReadComparison(true, out _, out _), Is.True);
+                Assert.That(owner.FrameSyncComparisonViewsCreated, Is.False);
+                owner.HideComparisonViews(true, null);
+                Assert.That(owner.ProjectionViewCount, Is.Zero);
+                Assert.That(owner.TryReadComparison(true, out _, out _), Is.False);
+            }
+            finally
+            {
+                owner.DisposeProjectionViews();
                 BattleContext.Return(context);
             }
         }

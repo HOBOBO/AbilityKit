@@ -50,13 +50,14 @@ namespace AbilityKit.Demo.Moba.Systems
 
         protected override void OnExecute()
         {
-            MobaWorldSystemExecution.Require(
-                _skills != null && _actors != null && _actorContext != null,
-                Services,
-                nameof(MobaSkillCastInstanceSyncSystem),
-                "skill.cast.instance.sync",
-                "SkillCastCoordinator, actor group and actor context",
-                $"hasSkills={_skills != null}, hasActors={_actors != null}, hasActorContext={_actorContext != null}");
+            if (_skills == null || _actors == null || _actorContext == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaSkillCastInstanceSyncSystem),
+                    "skill.cast.instance.sync",
+                    "SkillCastCoordinator, actor group and actor context",
+                    $"hasSkills={_skills != null}, hasActors={_actors != null}, hasActorContext={_actorContext != null}");
 
             var frame = ResolveFrame("skill.cast.instance.resolveFrame");
 
@@ -229,13 +230,14 @@ namespace AbilityKit.Demo.Moba.Systems
 
         private int ResolveFrame(string operation)
         {
-            MobaWorldSystemExecution.Require(
-                _authority != null || _time != null,
-                Services,
-                nameof(MobaSkillCastInstanceSyncSystem),
-                operation,
-                "MobaAuthorityFrameService or IFrameTime",
-                $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
+            if (_authority == null && _time == null)
+                MobaWorldSystemExecution.Require(
+                    false,
+                    Services,
+                    nameof(MobaSkillCastInstanceSyncSystem),
+                    operation,
+                    "MobaAuthorityFrameService or IFrameTime",
+                    $"hasAuthority={_authority != null}, hasFrameTime={_time != null}");
 
             /*
              * 结算输入重演时，驱动进度要等完整帧提交才更新。

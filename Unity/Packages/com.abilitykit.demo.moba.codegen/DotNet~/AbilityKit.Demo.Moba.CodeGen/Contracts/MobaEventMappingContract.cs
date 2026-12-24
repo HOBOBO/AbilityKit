@@ -57,7 +57,16 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 }
                 if (attribute.NamedArguments.Any(argument => argument.Key == "GlobalObjectChannel" && argument.Value.Value is bool enabled && enabled))
                     prefix.GlobalObjectEvents.Add(eventName);
-                prefix.Bindings.Add(new MobaEventBinding(prefix, eventName, member, location));
+                var publication = 0;
+                foreach (var argument in attribute.NamedArguments.Where(argument => argument.Key == "Publication"))
+                {
+                    if (!TryGetPublication(argument.Value, out publication))
+                    {
+                        reportError(location, "Publication must be Unknown, TypedOnly or IncludesObject");
+                        publication = 0;
+                    }
+                }
+                prefix.Bindings.Add(new MobaEventBinding(prefix, eventName, member, publication, location));
             }
             return mappings;
         }
@@ -98,6 +107,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             var globalObjectChannel = false;
             INamedTypeSymbol? globalPayloadType = null;
             string? bindingMember = null;
+            var publication = 0;
             foreach (var argument in attribute.NamedArguments)
             {
                 if (argument.Key == "BindingMember")
@@ -108,6 +118,17 @@ namespace AbilityKit.Demo.Moba.CodeGen
                         return false;
                     }
                     bindingMember = member;
+                    continue;
+                }
+                if (argument.Key == "Publication")
+                {
+                    if (isPrefix || !TryGetPublication(argument.Value, out publication))
+                    {
+                        error = isPrefix
+                            ? "Publication requires an exact mapping; use MobaTriggerPrefixMember for fixed prefix events"
+                            : "Publication must be Unknown, TypedOnly or IncludesObject";
+                        return false;
+                    }
                     continue;
                 }
                 if (argument.Key == "GlobalObjectChannel")
@@ -167,9 +188,15 @@ namespace AbilityKit.Demo.Moba.CodeGen
             }
             if (globalObjectChannel) globalObjectEvents.Add(eventId);
 
-            mapping = new MobaEventMapping(ownerType, eventId, argsType, isPrefix, knownEvents, globalObjectEvents, globalPayloadType, bindingMember,
+            mapping = new MobaEventMapping(ownerType, eventId, argsType, isPrefix, knownEvents, globalObjectEvents, globalPayloadType, bindingMember, publication,
                 GetLocation(ownerType, attribute));
             return true;
+        }
+
+        private static bool TryGetPublication(TypedConstant value, out int publication)
+        {
+            publication = value.Value is int candidate ? candidate : -1;
+            return publication >= 0 && publication <= 2;
         }
 
         private static bool IsBindingMember(INamedTypeSymbol type, string member)
@@ -228,6 +255,64 @@ namespace AbilityKit.Demo.Moba.CodeGen
                 if (shadow != null) yield return (binding, shadow);
             }
         }
+
+        internal static IEnumerable<IGrouping<string, int>> FindPublicationConflicts(IEnumerable<MobaEventMapping> mappings)
+        {
+            return EnumeratePublicationDeclarations(mappings)
+                .GroupBy(entry => entry.EventName, entry => entry.Publication, StringComparer.Ordinal)
+                .Where(group => group.Distinct().Count() > 1);
+        }
+
+        internal static IEnumerable<MobaPublicationDeclaration> EnumeratePublicationDeclarations(
+            IEnumerable<MobaEventMapping> mappings)
+        {
+            return mappings
+                .Where(mapping => !mapping.IsPrefix && mapping.Publication != 0)
+                .Select(mapping => new MobaPublicationDeclaration(mapping.EventId, mapping.Publication,
+                    mapping.DeclarationLocation, mapping.OwnerType.Name))
+                .Concat(mappings.SelectMany(mapping => mapping.Bindings
+                    .Where(binding => binding.Publication != 0)
+                    .Select(binding => new MobaPublicationDeclaration(binding.EventName, binding.Publication,
+                        binding.Location, binding.Mapping.OwnerType.Name))));
+        }
+
+        internal static Dictionary<string, MobaEventMapping?> BuildFixedEventIndex(
+            IEnumerable<MobaEventMapping> mappings)
+        {
+            var entries = mappings.ToArray();
+            var result = new Dictionary<string, MobaEventMapping?>(StringComparer.Ordinal);
+            foreach (var mapping in entries)
+            {
+                if (mapping.IsPrefix)
+                {
+                    foreach (var eventName in mapping.KnownEvents) result[eventName] = null;
+                }
+                else
+                {
+                    result[mapping.EventId] = null;
+                }
+            }
+
+            foreach (var eventName in result.Keys.ToArray())
+            {
+                var exact = entries.Where(mapping => !mapping.IsPrefix && mapping.EventId == eventName).ToArray();
+                if (exact.Length != 0)
+                {
+                    if (exact.Length == 1) result[eventName] = exact[0];
+                    continue;
+                }
+
+                var prefixes = entries
+                    .Where(mapping => mapping.IsPrefix && eventName.StartsWith(mapping.EventId, StringComparison.Ordinal))
+                    .OrderByDescending(mapping => mapping.EventId.Length)
+                    .ToArray();
+                if (prefixes.Length > 0 &&
+                    (prefixes.Length == 1 || prefixes[0].EventId.Length > prefixes[1].EventId.Length))
+                    result[eventName] = prefixes[0];
+            }
+
+            return result;
+        }
     }
 
     internal sealed class MobaEventMapping
@@ -241,6 +326,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
             HashSet<string> globalObjectEvents,
             INamedTypeSymbol? globalPayloadType,
             string? bindingMember,
+            int publication,
             Location declarationLocation)
         {
             OwnerType = ownerType;
@@ -250,9 +336,10 @@ namespace AbilityKit.Demo.Moba.CodeGen
             KnownEvents = knownEvents;
             GlobalObjectEvents = globalObjectEvents;
             GlobalPayloadType = globalPayloadType;
+            Publication = publication;
             DeclarationLocation = declarationLocation;
             QualifiedOwnerTypeName = ownerType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            if (bindingMember != null) Bindings.Add(new MobaEventBinding(this, eventId, bindingMember, declarationLocation));
+            if (bindingMember != null) Bindings.Add(new MobaEventBinding(this, eventId, bindingMember, publication, declarationLocation));
         }
 
         public INamedTypeSymbol OwnerType { get; }
@@ -262,6 +349,7 @@ namespace AbilityKit.Demo.Moba.CodeGen
         public HashSet<string> KnownEvents { get; }
         public HashSet<string> GlobalObjectEvents { get; }
         public INamedTypeSymbol? GlobalPayloadType { get; }
+        public int Publication { get; }
         public List<MobaEventBinding> Bindings { get; } = new List<MobaEventBinding>();
         public Location DeclarationLocation { get; }
         public string QualifiedOwnerTypeName { get; }
@@ -269,18 +357,36 @@ namespace AbilityKit.Demo.Moba.CodeGen
 
     internal sealed class MobaEventBinding
     {
-        public MobaEventBinding(MobaEventMapping mapping, string eventName, string member, Location location)
+        public MobaEventBinding(MobaEventMapping mapping, string eventName, string member, int publication, Location location)
         {
             Mapping = mapping;
             EventName = eventName;
             Member = member;
+            Publication = publication;
             Location = location;
         }
 
         public MobaEventMapping Mapping { get; }
         public string EventName { get; }
         public string Member { get; }
+        public int Publication { get; }
         public Location Location { get; }
         public string QualifiedMemberName => Mapping.QualifiedOwnerTypeName + ".Bound." + Member;
+    }
+
+    internal sealed class MobaPublicationDeclaration
+    {
+        public MobaPublicationDeclaration(string eventName, int publication, Location location, string ownerName)
+        {
+            EventName = eventName;
+            Publication = publication;
+            Location = location;
+            OwnerName = ownerName;
+        }
+
+        public string EventName { get; }
+        public int Publication { get; }
+        public Location Location { get; }
+        public string OwnerName { get; }
     }
 }

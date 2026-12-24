@@ -123,6 +123,8 @@ namespace AbilityKit.Game.Flow
 
         private void ClearFeatureReferences()
         {
+            ComparisonRequested = false;
+            _comparisonSession = null;
             _ctx = null;
             _flow = null;
             _phaseCtx = default;
