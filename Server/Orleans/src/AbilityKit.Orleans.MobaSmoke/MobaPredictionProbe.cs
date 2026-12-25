@@ -11,11 +11,13 @@ using AbilityKit.Ability.World.Management;
 using AbilityKit.Ability.World.Services;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Demo.Moba.Rollback;
+using AbilityKit.Demo.Moba.Config.Core;
 using AbilityKit.Demo.Moba.Services;
 using AbilityKit.Demo.Moba.Systems;
 using AbilityKit.Demo.Moba.Worlds.Blueprints;
 using AbilityKit.Network.Abstractions;
 using AbilityKit.Orleans.Grains.Battle;
+using AbilityKit.Orleans.MobaSmoke;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.SettledFrames;
 using AbilityKit.Protocol.Moba.StateSync;
@@ -32,7 +34,7 @@ internal static class MobaPredictionProbe
     internal static async Task RunAsync(MobaSmokeClient connection, MobaSmokeClient peer, uint peerPlayerId, WireRoomSnapshot snapshot,
         WireSettledSubscribeResponse subscription, uint playerId, string evidenceRoot, string? networkControl, int durationSeconds,
         bool skills, int peerSkillSlot, CancellationToken token, MobaPredictionScenario? scenario = null,
-        IReadOnlyDictionary<string, MobaSmokeClient>? scenarioSenders = null)
+        IReadOnlyDictionary<string, MobaSmokeClient>? scenarioSenders = null, bool realFault = false, bool realDrift = false)
     {
         var previousLog = AbilityKit.Core.Logging.Log.Sink;
         AbilityKit.Core.Logging.Log.SetSink(new ProbeLog());
@@ -41,6 +43,20 @@ internal static class MobaPredictionProbe
         receiver.ReceiveCatchUp(history, -1, subscription.LastSettledFrame);
         var received = history.Frames.ToDictionary(frame => frame.Frame);
         var samples = new Dictionary<int, MobaPredictionSample>();
+        var diagnostics = new MobaConfirmedFrameDiagnostics();
+        var diagnosticRunId = Guid.NewGuid().ToString("N");
+        var faultFrame = -1;
+        var faultThrough = -1;
+        var faultEnabled = realFault || realDrift;
+        var faultAttempts = new List<LocalFaultAttempt>();
+        var faultActor = -1;
+        var faultExecutions = 0;
+        string? faultBefore = null, faultAfter = null;
+        File.Delete(Path.Combine(evidenceRoot, MobaFrameSyncOfflineReport.ClientManifest));
+        File.Delete(Path.Combine(evidenceRoot, MobaFrameSyncOfflineReport.ReferenceManifest));
+        File.Delete(Path.Combine(evidenceRoot, MobaFrameSyncOfflineReport.ReportFile));
+        if (faultEnabled) File.Delete(Path.Combine(evidenceRoot, "framesync-real-fault.json"));
+        (int Frame, FrameInputEvidence[] Inputs)? executedThisTick = null;
         var skillKeys = new HashSet<int>();
         var acceptedSkills = new HashSet<int>();
         var expectedGmInputs = new List<PlayerInputCommand>();
@@ -65,7 +81,9 @@ internal static class MobaPredictionProbe
         const int scenarioSendLeadFrames = 90; // 服务端既有未来输入上限为120；留出传输及调度余量。
         ClientPredictionDriverModule? observingDriver = null;
         using var serverWorlds = new ServerBattleWorldManager(NullLogger.Instance,
-            MobaPredictionEvidence.CreateCatalog(evidenceRoot, scenario, false, Observe));
+            MobaPredictionEvidence.CreateCatalog(evidenceRoot, scenario, false, Observe,
+                executed: (frame, inputs) => executedThisTick = (frame, inputs), beforeSettled: diagnostics.BeforeSettledDispatch,
+                localFrameFault: faultEnabled ? InjectLocalFault : null));
         using var local = new LocalInputs();
         var launch = CreateLaunch(snapshot, subscription, playerId);
         var hooks = new HostRuntimeOptions();
@@ -86,14 +104,14 @@ internal static class MobaPredictionProbe
             hooks.WorldCreated.Invoke(client);
             client.Services.Resolve<MobaAuthorityFrameService>().BindWorld(client.Id);
             client.Services.Resolve<MobaAuthorityFrameService>().ConfigureRollbackHistoryFrames(120);
+            var clientScope = CaptureScope(client, launch, subscription, scenario, diagnosticRunId);
             var warmDeadline = DateTime.UtcNow.AddSeconds(15);
             while (true)
             {
                 token.ThrowIfCancellationRequested();
                 Drain(int.MaxValue);
                 ideal = receiver.MaxReceivedFrame;
-                host.Tick(1f / subscription.TickRate);
-                CheckGuard(client);
+                TickClient(client);
                 Require(DateTime.UtcNow < warmDeadline, "Prediction cold replay timed out.");
                 if (driver.TryGetFrames(client.Id, out var c, out var p) && c.Value == p.Value &&
                     p.Value >= receiver.MaxReceivedFrame - 1) break;
@@ -103,6 +121,14 @@ internal static class MobaPredictionProbe
             driver.TryGetFrames(client.Id, out _, out var ready);
             var inputFrame = Math.Max(ready.Value, connection.LatestSettledFrame) + 30;
             var stopFrame = inputFrame + durationSeconds * subscription.TickRate;
+            if (realFault) faultThrough = faultFrame = stopFrame;
+            if (realDrift)
+            {
+                faultFrame = inputFrame + 12;
+                faultThrough = faultFrame + 15;
+                Require(faultThrough < stopFrame, "Drift injection exceeds probe duration.");
+                correctionDelivery = new MobaPredictionDeliveryGate(faultFrame, faultFrame + 5);
+            }
             if (scenario != null && scenario.Mode != "Match")
             {
                 var correctionFrame = inputFrame + scenario.LateFrame;
@@ -194,8 +220,7 @@ internal static class MobaPredictionProbe
                     nextMoveAt = start.Elapsed.TotalSeconds + 1;
                 }
                 Drain(stopFrame);
-                host.Tick(1f / subscription.TickRate);
-                CheckGuard(client);
+                TickClient(client);
                 Require(driver.TotalRollbackRestoreFailed == 0, "Gateway prediction restore failed.");
                 if (receiver.LastConsumedFrame > lastConsumed)
                 {
@@ -236,7 +261,72 @@ internal static class MobaPredictionProbe
             var authorityLines = await MobaFrameEvidenceReader.ReadThroughAsync(authorityFile, stopFrame, TimeSpan.FromSeconds(10), token);
             var authority = authorityLines.Select(line => JsonSerializer.Deserialize<MobaPredictionSample>(line)!)
                 .ToDictionary(sample => sample.Frame);
-            var reference = ReplaySettledReference(launch, subscription, scenario, evidenceRoot, samples, received, stopFrame);
+            var referenceInputs = new Dictionary<int, FrameInputEvidence[]>();
+            var reference = ReplaySettledReference(launch, subscription, scenario, evidenceRoot, samples, received, stopFrame, referenceInputs,
+                diagnosticRunId, out var referenceScope, out var referenceFinalScope);
+            var referenceStates = reference.ToDictionary(pair => pair.Key,
+                pair => Project(pair.Value, referenceInputs.GetValueOrDefault(pair.Key)));
+            File.WriteAllLines(Path.Combine(evidenceRoot, "framesync-reference.jsonl"), referenceStates.OrderBy(pair => pair.Key)
+                .Select(pair => JsonSerializer.Serialize(pair.Value)));
+            var comparison = diagnostics.Compare(referenceStates, stopFrame, requireDetailed: true);
+            diagnostics.WriteEvidence(evidenceRoot);
+            MobaFrameSyncOfflineReport.Seal(evidenceRoot, true, clientScope, stopFrame, CaptureScope(client, launch, subscription, scenario, diagnosticRunId));
+            MobaFrameSyncOfflineReport.Seal(evidenceRoot, false, referenceScope, stopFrame, referenceFinalScope);
+            var offline = MobaFrameSyncOfflineReport.WriteReport(evidenceRoot);
+            File.WriteAllText(Path.Combine(evidenceRoot, "framesync-confirmed-report.json"), JsonSerializer.Serialize(new
+            {
+                subscription.Identity, subscription.TickRate, snapshot.BattleId,
+                referenceKind = "IndependentForwardWorldWithObservedRetentionGates",
+                checkpointFrame = 0,
+                launch.MapId, launch.GameplayId, launch.RandomSeed,
+                simulationBuild = typeof(MobaInputCoordinator).Assembly.ManifestModule.ModuleVersionId,
+                inputContent = "OpaqueInMemoryPayloadSha256",
+                fieldCoverage = "CanonicalTransformResourceAndMotionState",
+                expectedLocalFault = faultEnabled ? faultFrame : (int?)null,
+                expectedLocalFaultThrough = faultEnabled ? faultThrough : (int?)null,
+                restoreChecks = diagnostics.RestoreChecks,
+                offlineStatus = offline.Status,
+                offlineReason = offline.Reason,
+                comparison
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            if (faultEnabled)
+            {
+                var path = $"Actor/{faultActor}/Canonical/1001/PositionX/Unsigned";
+                var firstAttempt = faultAttempts.Last(attempt => attempt.Frame == faultFrame);
+                Require(faultExecutions > 0 && comparison.Missing == 0 && comparison.Different >= faultThrough - faultFrame + 1 &&
+                    (realDrift || comparison.Different == 1) &&
+                    comparison.LastEqualPrefix == faultFrame - 1 && comparison.FirstDifference?.Frame == faultFrame &&
+                    comparison.FirstDifference.Status == "Different" &&
+                    comparison.FirstDifference.Differences.Any(diff => diff.Path == path && diff.Client == firstAttempt.After && diff.Reference == firstAttempt.Before) &&
+                    offline.Status == "Difference", "Real simulation fault was not localized to the injected frame and field.");
+                for (var frame = faultFrame; frame <= faultThrough; frame++)
+                {
+                    Require(diagnostics.TryGetConfirmed(frame, out var observation), $"Missing confirmed fault observation {frame}.");
+                    var actual = observation.Committed.State;
+                    var expected = referenceStates[frame];
+                    var attempt = faultAttempts.Last(value => value.Frame == frame);
+                    Require(actual.Inputs != null && expected.Inputs != null && actual.Inputs.SequenceEqual(expected.Inputs) &&
+                        actual.Confirmed == expected.Confirmed && actual.RestoreFloor == expected.RestoreFloor &&
+                        actual.Fields?.Single(field => field.Path == path).Raw == attempt.After &&
+                        expected.Fields?.Single(field => field.Path == path).Raw != attempt.After,
+                        $"Injected frame {frame} did not retain the confirmed field difference under aligned input and retention gates.");
+                }
+                if (realDrift)
+                    Require(faultAttempts.Any(attempt => attempt.Frame == faultFrame && !attempt.Replaying) &&
+                        faultAttempts.Any(attempt => attempt.Frame == faultFrame && attempt.Replaying) &&
+                        diagnostics.TryGetConfirmed(faultFrame, out var corrected) && corrected.Committed.Replaying && corrected.Attempts >= 2,
+                        "Drift probe did not observe both prediction and corrected replay at its first differing frame.");
+                File.WriteAllText(Path.Combine(evidenceRoot, "framesync-real-fault.json"), JsonSerializer.Serialize(new
+                {
+                    mode = realDrift ? "ProgressiveFrameEndOffset" : "SingleFrameOffset",
+                    faultFrame, faultThrough, faultActor, faultExecutions, path, faultBefore = firstAttempt.Before, faultAfter = firstAttempt.After,
+                    faultAttempts, replayedFirstFrame = realDrift && correctionReplayed,
+                    result = "ExpectedDifferenceLocated", comparison.FirstDifference
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                Console.WriteLine($"MOBA_FRAMESYNC_EXPECTED_FAULT_LOCATED Frame={faultFrame} Actor={faultActor} Path={path}");
+                return;
+            }
+            Require(offline.Status == "MatchedCoveredState", $"FrameSync scoped offline comparison: {offline.Status}, {offline.Reason}");
             var despawns = new Dictionary<int, MobaPredictionDespawn>();
             var retainedSamples = 0;
             for (var frame = 0; frame <= stopFrame; frame++)
@@ -280,6 +370,8 @@ internal static class MobaPredictionProbe
                         .Where(pair => pair.First != pair.Second).Select(pair => pair.First.Split(':')[0])));
             }
             Require(samples[stopFrame].ActorStates.Length == authority[stopFrame].ActorStates.Length, "Pending despawn did not drain by the final confirmed frame.");
+            Require(comparison.Missing == 0 && comparison.Different == 0,
+                $"Confirmed frame diagnostics: missing={comparison.FirstMissingFrame}, different={comparison.FirstDifference?.Frame}.");
             if (triggerProbe && correctionDelivery != null)
             {
                 Require(selectedTriggerReplay != null && selectedPrediction != null, "Missing selected trigger replay evidence.");
@@ -401,15 +493,45 @@ internal static class MobaPredictionProbe
             try { await dispatch; } catch (OperationCanceledException) when (dispatchStop.IsCancellationRequested) { }
             File.WriteAllLines(Path.Combine(evidenceRoot, "prediction-corrected.jsonl"), samples.OrderBy(pair => pair.Key)
                 .Select(pair => JsonSerializer.Serialize(pair.Value)));
+            diagnostics.WriteEvidence(evidenceRoot);
             driver.Uninstall(host, hooks);
             worlds.DisposeAll();
             AbilityKit.Core.Logging.Log.SetSink(previousLog);
+        }
+
+        void InjectLocalFault(IWorldResolver services, int frame)
+        {
+            if (frame < faultFrame || frame > faultThrough) return;
+            var actor = services.Resolve<MobaActorRegistry>().Entries.OrderBy(pair => pair.Key)
+                .First(pair => pair.Value.hasTransform && pair.Value.hasMotion);
+            var pose = actor.Value.transform.Value;
+            var offset = realDrift ? (frame - faultFrame + 1) / 4096f : 0.25f;
+            var position = new Vec3(pose.Position.X + offset, pose.Position.Y, pose.Position.Z);
+            faultActor = actor.Key;
+            faultBefore = Bits(pose.Position.X);
+            actor.Value.ReplaceTransform(new Transform3(position, pose.Rotation, pose.Scale));
+            faultAfter = Bits(actor.Value.transform.Value.Position.X);
+            faultExecutions++;
+            faultAttempts.Add(new LocalFaultAttempt(frame, actor.Key, observingDriver?.IsReplaying == true, offset, faultBefore, faultAfter));
+            static string Bits(float value) => unchecked((uint)BitConverter.SingleToInt32Bits(value)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        void TickClient(IWorld client)
+        {
+            diagnostics.BeginHostTick();
+            executedThisTick = null;
+            host.Tick(1f / subscription.TickRate);
+            CheckGuard(client);
+            if (driver.TryGetFrames(client.Id, out var confirmed, out _))
+                diagnostics.CompleteHostTick(confirmed.Value, receiver.LastConsumedFrame, driver.TotalRollbackCount,
+                    driver.LastRollbackFrame.Value, driver.ReplayToFrame.Value);
         }
 
         void Observe(MobaPredictionSample sample)
         {
             samples[sample.Frame] = sample;
             var replaying = observingDriver?.IsReplaying == true;
+            diagnostics.Observe(Project(sample, executedThisTick is { } execution && execution.Frame == sample.Frame ? execution.Inputs : null), replaying);
             if (triggerProbe && replaying)
             {
                 triggerReplaySamples.Add(sample);
@@ -436,6 +558,10 @@ internal static class MobaPredictionProbe
         }
     }
 
+    private static ConfirmedFrameState Project(MobaPredictionSample sample, FrameInputEvidence[]? inputs) => new(sample.Frame, sample.Confirmed,
+        sample.RestoreFloor, sample.Hash, sample.Providers,
+        sample.ActorStates.Select(actor => new ConfirmedFrameActor(actor.Id, actor.Version, actor.Hash)).ToArray(), inputs, sample.Fields);
+
     /*
      * 网络确认和回收底线是会话输入，不能要求客户端保留名单与即时确认的服务器逐字节一致。
      * 参考世界只顺序执行真实收到的权威输入，采用被检帧记录的确认/回收门槛，完全不执行 Restore。
@@ -443,7 +569,9 @@ internal static class MobaPredictionProbe
      */
     private static Dictionary<int, MobaPredictionSample> ReplaySettledReference(MobaBattleLaunchSpec launch,
         WireSettledSubscribeResponse subscription, MobaPredictionScenario? scenario, string root,
-        IReadOnlyDictionary<int, MobaPredictionSample> samples, IReadOnlyDictionary<int, WireSettledFrame> received, int stopFrame)
+        IReadOnlyDictionary<int, MobaPredictionSample> samples, IReadOnlyDictionary<int, WireSettledFrame> received, int stopFrame,
+        Dictionary<int, FrameInputEvidence[]> referenceInputs, string diagnosticRunId,
+        out FrameSyncEvidenceScope scope, out FrameSyncEvidenceScope finalScope)
     {
         var expected = new Dictionary<int, MobaPredictionSample>();
         var frames = new ReferenceFrames();
@@ -462,6 +590,7 @@ internal static class MobaPredictionProbe
         ((IWorldClientInputSink)inputs).BindClientInput();
         var timeline = (IWorldSettledTimelineSink)inputs;
         timeline.BindSettledTimeline();
+        scope = CaptureScope(world, launch, subscription, scenario, diagnosticRunId);
         using var source = new MobaSettledFrameReceiver(subscription);
         source.Receive(received[0]);
         for (var frame = 1; frame <= stopFrame; frame++)
@@ -472,6 +601,7 @@ internal static class MobaPredictionProbe
             var update = timeline.PrepareSettledFrame(record);
             ((FrameTime)world.Services.Resolve<IFrameTime>()).AlignTo(new FrameIndex(frame), 1f / subscription.TickRate);
             inputs.ExecuteSettledInputs(new FrameIndex(frame), record.ExecutedInputs);
+            referenceInputs.Add(frame, MobaFrameSyncExecutionObserver.CaptureInputs(record.ExecutedInputs));
             world.Tick(1f / subscription.TickRate);
             CheckGuard(world);
             update.Commit();
@@ -479,7 +609,46 @@ internal static class MobaPredictionProbe
         }
         File.WriteAllLines(Path.Combine(root, "settled-reference.jsonl"), expected.OrderBy(pair => pair.Key)
             .Select(pair => JsonSerializer.Serialize(pair.Value)));
+        finalScope = CaptureScope(world, launch, subscription, scenario, diagnosticRunId);
         return expected;
+    }
+
+    private sealed record LocalFaultAttempt(int Frame, int Actor, bool Replaying, float Offset, string Before, string After);
+
+    private static FrameSyncEvidenceScope CaptureScope(IWorld world, MobaBattleLaunchSpec launch, WireSettledSubscribeResponse subscription,
+        MobaPredictionScenario? scenario, string runId)
+    {
+        var configs = world.Services.Resolve<MobaConfigDatabase>();
+        var configDigest = MobaFrameSyncOfflineReport.Digest(JsonSerializer.Serialize(new
+        {
+            characters = configs.GetAllCharacters().OrderBy(entry => entry.Id).ToArray(),
+            skills = configs.GetAllSkills().OrderBy(entry => entry.Id).ToArray(),
+            maps = configs.GetAllBattleMaps().OrderBy(entry => entry.Id).Select(map => new
+            {
+                map.Id, map.Name, bounds = new { center = Vector(map.Bounds.Center), size = Vector(map.Bounds.Size) },
+                walkable = map.WalkableAreas.Select(area => new { area.Id, area.Name, center = Vector(area.Center), size = Vector(area.Size) }).ToArray(),
+                spawns = map.SpawnPoints.Select(point => new { point.Id, point.TeamId, position = Vector(point.Position), point.YawDegrees }).ToArray(),
+                collisions = map.CollisionObjects.Select(item => new
+                {
+                    item.Id, item.Name, item.ObjectType, item.ShapeType, position = Vector(item.Position), rotation = Vector(item.RotationEuler),
+                    size = Vector(item.Size), item.Radius, item.Height, item.CollisionLayer, item.BlocksMovement, item.ProjectileResponse, item.GenerateView
+                }).ToArray()
+            }).ToArray(),
+            gameplays = configs.GetAllGameplays().OrderBy(entry => entry.Id).ToArray()
+        }, new JsonSerializerOptions { IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals }));
+        var launchDigest = MobaFrameSyncOfflineReport.Digest(JsonSerializer.Serialize(new
+        {
+            launch.BattleId, launch.WorldType, launch.MapId, launch.GameplayId, launch.RandomSeed, launch.TickRate,
+            launch.InputDelayFrames, launch.RuleSetId, launch.ConfigVersion,
+            players = launch.Players, scenario = scenario == null ? null : new { scenario.Mode, scenario.Tags, scenario.Scenario.Seed, scenario.Scenario.TickRate }
+        }, new JsonSerializerOptions { IncludeFields = true }));
+        var identity = subscription.Identity;
+        return new FrameSyncEvidenceScope(runId, identity.BattleId.ToString(), identity.RoomId.ToString(), identity.WorldId.ToString(),
+            identity.RuntimeGeneration.ToString(), identity.Version, subscription.TickRate,
+            typeof(MobaInputCoordinator).Assembly.ManifestModule.ModuleVersionId.ToString(), launchDigest,
+            "TypedCharacterSkillBattleMapGameplay/v1", configDigest, configs.Version);
+
+        static float[] Vector(Vec3 value) => [value.X, value.Y, value.Z];
     }
 
     private sealed class ReferenceFrames : IWorldAuthorityFramesSource, IWorldRestoreFloorSource

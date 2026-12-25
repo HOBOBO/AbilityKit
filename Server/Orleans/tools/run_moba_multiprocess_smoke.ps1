@@ -11,6 +11,8 @@
     [switch]$PredictionProbe,
     [switch]$PredictionNetworkOnly,
     [switch]$PredictionSkills,
+    [switch]$PredictionRealFault,
+    [switch]$PredictionRealDrift,
     [switch]$StateMovementPrediction,
     [string]$PredictionScenario = '',
     [ValidateSet('LateRemote', 'Match', 'OmitCast', 'OmitActiveCast', 'OppositeMovement')]
@@ -36,6 +38,8 @@
 # 默认验证 V2 结算推帧、补帧、重绑定及拒绝；状态同步模板验证快照和可靠事件 ACK。
 # -PredictionProbe 另外装配正式预测客户端，逐帧核对服务器证据；
 # -PredictionSkills 加入双方技能（至少运行 6 秒）。
+# -PredictionRealFault 仅供本地移动预测 probe，在客户端最终确认帧注入真实 Transform 故障并验证精确定位。
+# -PredictionRealDrift 延后交付真实远端结算，跨首次预测和重演的连续16帧递增真实 Transform X 偏移。
 # -UpdateNetworkOnly -NetworkControlFile <运行目录>/network-control.json
 # 只更新运行中的双向延迟/抖动，无需重连；旧排队包按原时间继续投递。
 # 运行报告与控制文件必须在仓库 local/Logs/ 下。
@@ -98,6 +102,8 @@ if ($PredictionProbe -and $SyncTemplateId -ne 'moba-settled-frame-sync-v2' -and 
     throw '-PredictionProbe requires settled frame sync; a scenario may also validate StateSync execution and import.'
 }
 if ($PredictionSkills -and (-not $PredictionProbe -or $PredictionSeconds -lt 6)) { throw '-PredictionSkills requires -PredictionProbe and -PredictionSeconds of at least 6.' }
+if ($PredictionRealFault -and $PredictionRealDrift) { throw 'Choose only one real fault mode.' }
+if (($PredictionRealFault -or $PredictionRealDrift) -and (!$PredictionProbe -or $PredictionSkills -or $PredictionScenario -or $SyncTemplateId -ne 'moba-settled-frame-sync-v2')) { throw 'Real fault modes require the settled FrameSync movement probe.' }
 if ($PredictionProbe) {
     if (-not $NetworkControlFile) { $NetworkControlFile = Join-Path $artifactRoot 'network-control.json' }
     $NetworkControlFile = Assert-LocalLogPath $NetworkControlFile
@@ -188,6 +194,8 @@ try {
         $clientOut = Join-Path $artifactRoot 'moba-client-out.log'
         $predictionArgs = if ($PredictionProbe) { @('--prediction-probe', '--prediction-evidence-root', $artifactRoot, '--prediction-seconds', $PredictionSeconds) } else { @() }
         if ($PredictionSkills) { $predictionArgs += @('--prediction-skills', '--prediction-peer-skill-slot', $PredictionPeerSkillSlot) }
+        if ($PredictionRealFault) { $predictionArgs += '--prediction-real-fault' }
+        if ($PredictionRealDrift) { $predictionArgs += '--prediction-real-drift' }
         if ($PredictionScenario) { $predictionArgs += @('--prediction-scenario', $PredictionScenario, '--prediction-mode', $PredictionMode) }
         if ($StateMovementPrediction) { $predictionArgs += '--state-movement-prediction' }
         if ($PredictionNetworkOnly) { $predictionArgs += '--prediction-network-only' }
@@ -223,6 +231,9 @@ try {
         predictionProbe = [bool]$PredictionProbe
         predictionNetworkOnly = [bool]$PredictionNetworkOnly
         predictionSkills = [bool]$PredictionSkills
+        predictionRealFault = [bool]$PredictionRealFault
+        predictionRealDrift = [bool]$PredictionRealDrift
+        predictionAcceptance = $(if ($PredictionRealFault -or $PredictionRealDrift) { 'ExpectedDifferenceLocated' } else { 'Normal' })
         predictionScenario = $PredictionScenario
         stateMovementPrediction = [bool]$StateMovementPrediction
         predictionMode = $PredictionMode
@@ -233,10 +244,11 @@ try {
         siloStdout = (Join-Path $artifactRoot 'moba-silo-out.log')
         siloStderr = (Join-Path $artifactRoot 'moba-silo-err.log')
     } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $artifactRoot 'summary.json')
-    Write-Host "MOBA multiprocess smoke PASSED." -ForegroundColor Green
+    if ($PredictionRealFault -or $PredictionRealDrift) { Write-Host 'MOBA real simulation fault localization PASSED (expected difference).' -ForegroundColor Green }
+    else { Write-Host "MOBA multiprocess smoke PASSED." -ForegroundColor Green }
 }
 catch {
-    [ordered]@{ result = 'failed'; error = $_.Exception.Message; predictionProbe = [bool]$PredictionProbe;
+    [ordered]@{ result = 'failed'; error = $_.Exception.Message; predictionProbe = [bool]$PredictionProbe; predictionRealFault = [bool]$PredictionRealFault; predictionRealDrift = [bool]$PredictionRealDrift;
         clientLog = (Join-Path $artifactRoot 'moba-client-out.log'); siloStdout = (Join-Path $artifactRoot 'moba-silo-out.log') } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifactRoot 'summary.json') -Encoding utf8
     throw

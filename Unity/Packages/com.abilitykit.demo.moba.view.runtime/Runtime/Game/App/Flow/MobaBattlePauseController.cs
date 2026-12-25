@@ -43,6 +43,8 @@ namespace AbilityKit.Game.Flow
         private string? _recoveryError;
         private string? _coldStartBattleId;
 
+        internal event Action? BeforeDisconnect;
+
         public bool IsPaused => _isPaused;
 
         /// <summary>恢复流程是否在途（重连/补帧/追帧中）。恢复完成后回 false。</summary>
@@ -84,6 +86,7 @@ namespace AbilityKit.Game.Flow
 
             context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.PauseRecovery, true);
             _pausedAtConfirmedFrame = TryGetConfirmedFrame(context, out var confirmed) ? confirmed : context.LastFrame;
+            BeforeDisconnect?.Invoke();
             session.Disconnect();
             _isPaused = true;
             _pausedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

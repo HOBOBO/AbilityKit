@@ -91,6 +91,7 @@ namespace AbilityKit.Game.Flow
                         if (_subFeatureHost?.IsAttached == true)
                             _subFeatureHost.Detach(new FeatureModuleContext<ISessionRuntimeFeature>(detachContext, _moduleRuntime));
                     }),
+                new AsyncSessionTeardownStep("HUD clock", StopHudClock),
                 new AsyncSessionTeardownStep("gateway room", StopGatewayRoomPreparationAsync),
                 new AsyncSessionTeardownStep("network condition", () => NetworkCondition.Detach()),
                 new AsyncSessionTeardownStep("spectator view", HideSpectatorView),
@@ -123,6 +124,8 @@ namespace AbilityKit.Game.Flow
 
         private void ClearFeatureReferences()
         {
+            _runtime.Simulation.PredictionPaused = false;
+            _runtime.Recovery.SetNetworkPredictionPaused(false);
             ComparisonRequested = false;
             _comparisonSession = null;
             _ctx = null;

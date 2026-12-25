@@ -889,6 +889,36 @@ namespace AbilityKit.Game.Test.UnitTest
                 "A new process restoring an active battle always needs frame-0 lockstep replay; entry-kind metadata must not disable recovery.");
         }
 
+        [TestCase("room-a", 10, MultiplayerRoomPhase.InBattle, true)]
+        [TestCase("room-b", 10, MultiplayerRoomPhase.InBattle, false)]
+        [TestCase("room-a", 11, MultiplayerRoomPhase.InBattle, false)]
+        [TestCase("room-a", 10, MultiplayerRoomPhase.Lobby, false)]
+        public void RestoreAfterCancel_UsesOnlyMatchingSnapshotWithoutAnotherPush(
+            string roomId, int numericId, MultiplayerRoomPhase phase, bool matches)
+        {
+            var provider = new TestSnapshotProvider();
+            var session = new TestRoomSession
+            {
+                RestoreResult = new MultiplayerRoomRestoreResult("room-a", 10UL, 7u,
+                    MultiplayerRoomPhase.InBattle, MultiplayerRoomRestoreNextStep.EnterBattle,
+                    MultiplayerRoomEntryKind.TeamLobby, false, string.Empty,
+                    MultiplayerRoomRestoreStatus.Restored, MultiplayerRoomRestoreErrorCode.None)
+            };
+            using var controller = new MultiplayerRoomFlowController(session, provider);
+            provider.Publish(new MultiplayerRoomSnapshot
+            {
+                RoomId = roomId, NumericRoomId = (ulong)numericId, Phase = phase, RoomRevision = 73
+            });
+            for (var round = 0; round < 3; round++)
+            {
+                controller.Cancel();
+                Assert.That(controller.CurrentSnapshot, Is.Null);
+                controller.RestoreAsync(CreateLaunchSpec(), 7u).GetAwaiter().GetResult();
+                Assert.That(controller.CurrentState, Is.EqualTo(MultiplayerRoomFlowState.InBattle));
+                Assert.That(controller.CurrentSnapshot, Is.SameAs(matches ? provider.Current : null));
+            }
+        }
+
         [Test]
         public void SnapshotReceivedWhileIdle_DoesNotActivateRoomFlow()
         {
@@ -1342,13 +1372,14 @@ namespace AbilityKit.Game.Test.UnitTest
             public int LeaveCalls { get; private set; }
             public int BeginLoadingCalls { get; private set; }
             public Exception? LeaveException { get; set; }
+            public MultiplayerRoomRestoreResult RestoreResult { get; set; }
 
             public Task<MultiplayerRoomRestoreResult> RestoreAsync(
                 MultiplayerRoomLaunchSpec spec,
                 uint fallbackPlayerId,
                 CancellationToken cancellationToken)
             {
-                return Task.FromResult(default(MultiplayerRoomRestoreResult));
+                return Task.FromResult(RestoreResult);
             }
 
             public Task<string> CreateRoomAsync(

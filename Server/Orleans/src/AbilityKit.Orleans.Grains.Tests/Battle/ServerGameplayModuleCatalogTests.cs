@@ -4,6 +4,8 @@ using AbilityKit.Ability.FrameSync;
 using AbilityKit.Core.Mathematics;
 using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.Host.Extensions.Server.BattleHost;
+using AbilityKit.Ability.Host.WorldBlueprints;
+using AbilityKit.Ability.World.DI;
 using AbilityKit.Protocol.Moba;
 using AbilityKit.Protocol.Moba.StateSync;
 using AbilityKit.Ability.World.Services;
@@ -610,7 +612,18 @@ public sealed class ServerGameplayModuleCatalogTests
         int moveArrival, int stopArrival, int expectedMovingTicks)
     {
         const int tickRate = 30;
-        using var worldManager = new ServerBattleWorldManager(NullLogger.Instance);
+        var evidence = new TickEvidenceSink();
+        var originalCatalog = ServerGameplayModuleCatalog.Default;
+        var moba = originalCatalog.ResolveModule(GameplayRoomTypes.Moba);
+        var observed = new ServerGameplayModule(moba.Descriptor, moba.SyncDeclaration, moba.CreateRoomAdapter,
+            moba.CreateBattleRuntimeAdapter, moba.CreateWorldBlueprints().Select(blueprint =>
+                (Func<IWorldBlueprint>)(() => new DelegateWorldBlueprint(blueprint.WorldType, options =>
+                {
+                    blueprint.Configure(options);
+                    options.Modules.Add(new TickEvidenceModule(evidence));
+                }))).ToArray());
+        using var worldManager = new ServerBattleWorldManager(NullLogger.Instance,
+            new ServerGameplayModuleCatalog(originalCatalog.Modules.Select(module => ReferenceEquals(module, moba) ? observed : module).ToArray()));
         var adapter = new MobaBattleRuntimeAdapter(worldManager, DefaultOrleansBattleProtocolMapper.Instance);
         using var session = adapter.CreateSession("moba-statesync-pulse");
         var init = CreateMobaWorldInitParams();
@@ -628,7 +641,9 @@ public sealed class ServerGameplayModuleCatalogTests
             ReceivesMovementProof: true);
         Assert.True(admission.Bind(recipient, Assert.IsAssignableFrom<IStateSyncInputGenerationRuntime>(session)));
         Assert.True(clock.TryBeginStateSyncTick(0, tickRate));
+        Assert.Empty(evidence.Rows);
         Assert.True(session.Tick(0, tickRate, 1f / tickRate));
+        Assert.Empty(Assert.Single(evidence.Rows).Inputs);
         Assert.True(movement.TryCaptureCommittedMovement(0, 1, recipient.ConnectionGeneration, out var initial, recipient.InputGeneration));
         var previousX = initial.Anchor.Pose.Position.X;
         var movingTicks = 0;
@@ -641,10 +656,32 @@ public sealed class ServerGameplayModuleCatalogTests
             if (tick == moveArrival && tick == stopArrival)
                 Assert.Equal(new ulong[] { 1, 2 }, scheduled.Select(input => input.CommandSequence));
             if (scheduled.Count > 0) Assert.Equal(scheduled.Count, session.SubmitInputs(tick, scheduled));
+            Assert.Equal(tick, evidence.Rows.Count);
             Assert.False(movement.TryCaptureCommittedMovement(tick, 1, recipient.ConnectionGeneration, out _, recipient.InputGeneration));
             Assert.True(session.Tick(tick, tickRate, 1f / tickRate));
             Assert.True(movement.TryCaptureCommittedMovement(tick, 1, recipient.ConnectionGeneration, out var sample, recipient.InputGeneration));
             Assert.Equal(tick >= stopArrival ? 2L : tick >= moveArrival ? 1L : (long?)null, sample.TerminalThrough);
+            var row = evidence.Rows[tick];
+            Assert.True(row.Complete);
+            Assert.Equal(tick, row.Tick);
+            Assert.Equal("1", row.WorldId);
+            Assert.Equal(scheduled.Select(input => input.CommandSequence), row.Inputs.Select(input => input.Sequence));
+            Assert.All(row.Inputs, input =>
+            {
+                Assert.Equal("Executed", input.Disposition);
+                Assert.True(input.IsMove);
+                Assert.Equal(recipient.InputGeneration, input.InputGeneration);
+            });
+            if (sample.TerminalThrough.HasValue)
+            {
+                var player = Assert.Single(row.Players);
+                Assert.Equal(sample.Anchor.ActorId, player.ActorId);
+                Assert.Equal(sample.Anchor.EntityVersion, player.EntityVersion);
+                Assert.Equal(sample.TerminalThrough.Value, player.TerminalThrough);
+                Assert.Equal(sample.Anchor.Pose.Position.X, player.X);
+                Assert.Equal(sample.Anchor.Pose.Position.Z, player.Z);
+            }
+            else Assert.Empty(row.Players);
             var currentX = sample.Anchor.Pose.Position.X;
             if (tick >= moveArrival && tick < stopArrival)
             {
@@ -935,6 +972,17 @@ public sealed class ServerGameplayModuleCatalogTests
             OwnerAccountId: "account-a",
             CreatedAtUnixMs: 0,
             Tags: null);
+    }
+
+    private sealed class TickEvidenceSink : IMobaStateSyncTickEvidenceSink
+    {
+        internal List<MobaStateSyncTickEvidence> Rows { get; } = new();
+        public void Observe(MobaStateSyncTickEvidence evidence) => Rows.Add(evidence);
+    }
+
+    private sealed class TickEvidenceModule(TickEvidenceSink evidence) : IWorldModule
+    {
+        public void Configure(WorldContainerBuilder builder) => builder.RegisterInstance<IMobaStateSyncTickEvidenceSink>(evidence);
     }
 
     private static BattleInitParams CreateMobaWorldInitParams()

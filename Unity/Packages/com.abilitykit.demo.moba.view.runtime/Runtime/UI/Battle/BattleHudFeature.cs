@@ -23,6 +23,7 @@ namespace AbilityKit.Game.Flow
         private BattleHudConfig _config;
         private BattleHudBinder _binder;
         private BattleHudCanvasController _canvasController;
+        private BattleNetworkHud _networkHud;
         private BattleHudInputController _inputController;
         private BattleHudSnapshotController _snapshotController;
         private BattleHudSkillFailurePresenter _skillFailurePresenter;
@@ -66,6 +67,8 @@ namespace AbilityKit.Game.Flow
 
                 _canvasController = _controllers.CreateCanvas();
                 _canvasController.Create("BattleHudCanvas");
+                if (_ctx is BattleContext battle && battle.Plan.HostMode == BattleHostMode.GatewayRemote)
+                    _networkHud = new BattleNetworkHud(_canvasController.Root, battle);
                 _binder = _controllers.CreateBinder(_config, _canvasController.Root, _camera, _ctx);
                 EnsureGameplayHudModule(ctx.GameplayPresentation);
                 _skillFailurePresenter = _controllers.CreateSkillFailures();
@@ -96,6 +99,7 @@ namespace AbilityKit.Game.Flow
             _snapshotConsumerRevision++;
             var context = ctx;
             BattleFeatureResourceCleanup.ReleaseAll(
+                () => { _networkHud?.Dispose(); _networkHud = null; },
                 () => { _snapshotController?.Dispose(); _snapshotController = null; },
                 () => { _entityLifecycle?.Dispose(); _entityLifecycle = null; },
                 () => { _binder?.Clear(); _binder = null; },
@@ -120,6 +124,7 @@ namespace AbilityKit.Game.Flow
         {
             if (_binder == null) return;
 
+            _networkHud?.Refresh();
             EnsureSnapshotSubscription();
             EnsureLocalControlSkillTemplates();
             EnsureGameplayHudModule(ctx.GameplayPresentation);

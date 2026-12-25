@@ -286,8 +286,13 @@ namespace AbilityKit.Game.Flow
                 if (!IsCurrent()) return false;
                 var request = new SubmitInputRequest(new WorldId(scope.WorldId.ToString()), commands[i]);
                 if (_transport.PrepareScopedStateSyncInput(scope.InputGeneration, request) is not SequencedInput value ||
-                    value.InputGeneration != scope.InputGeneration || value.CommandSequence != (ulong)batch[i].Sequence)
-                    throw new InvalidOperationException("原传输序号与预测账本分歧，不能继续预测。");
+                    value.InputGeneration != scope.InputGeneration)
+                    throw new InvalidOperationException("原传输未返回当前输入代际的命令。");
+                if (value.CommandSequence != (ulong)batch[i].Sequence)
+                {
+                    Fail(new InputGapException(batch[i].Sequence, value.CommandSequence));
+                    return false;
+                }
                 prepared[i] = value;
             }
             if (!IsCurrent()) return false;
@@ -321,7 +326,15 @@ namespace AbilityKit.Game.Flow
         {
             try
             {
-                var response = await _transport.SendBattleRecoveryRequestAsync(opCode, bytes, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                byte[] response;
+                try
+                {
+                    response = await _transport.SendBattleRecoveryRequestAsync(opCode, bytes, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                }
+                catch (TimeoutException timeout)
+                {
+                    throw new InputGapException(timeout);
+                }
                 if (batch)
                 {
                     var value = MobaStateSyncInputBatchCodec.DecodeResponse(response);
@@ -350,7 +363,13 @@ namespace AbilityKit.Game.Flow
         /// </summary>
         internal sealed class InputGapException : InvalidOperationException
         {
+            internal InputGapException(long expected, ulong actual)
+                : base($"原传输序号与预测账本分歧，整批未发送，需更换输入代际。账本={expected}，传输={actual}。") { }
+
             internal InputGapException() : base("状态同步输入缓冲拒绝入队，需要更换输入代际。") { }
+
+            internal InputGapException(TimeoutException timeout)
+                : base("状态同步输入回执超时，原指令结果未知，需要更换输入代际。", timeout) { }
         }
     }
 }

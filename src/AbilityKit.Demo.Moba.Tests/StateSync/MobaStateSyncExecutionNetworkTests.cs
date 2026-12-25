@@ -21,25 +21,47 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed partial class MobaStateSyncBattleWorldCandidateTests
 {
-    [Fact]
-    public void Movement_candidate_assembles_only_from_the_committed_player_baseline()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Movement_candidate_assembles_only_from_the_committed_player_baseline(bool replaceOwner)
     {
-        using var source = BattleWorld.Build("roster-source", true, out _, executionRecipe: 4, recoveryVersion: 4);
+        using var source = BattleWorld.Build("roster-source", true, out var loadouts, executionRecipe: 4, recoveryVersion: 4);
         var services = source.Services;
         ((FrameTime)services.Resolve<IFrameTime>()).StepTo(new FrameIndex(1), Delta);
         source.Tick(Delta);
         var settings = services.Resolve<LocalStateSyncSkillRecoverySettings>();
         var actors = services.Resolve<MobaActorRegistry>();
-        var owner = actors.CopyActorIdsInOrder()[0];
-        var scope = new LocalStateSyncCastScope(1, AuthorityWorldId, Guid.NewGuid(), Guid.NewGuid(), 1, owner, 1);
-        var stamp = new LocalStateSyncCastStamp(in scope, 1, 1);
+        var initial = actors.CopyActorIdsInOrder();
+        var owner = initial[0];
+        var tick = 1;
+        if (replaceOwner)
+        {
+            Assert.True(actors.TryGet(initial[1], out var previous));
+            Assert.True(ActorLifecycleRequests.RequestDespawn(previous, tick, ActorDespawnReason.HeroReplaced, initial[0]));
+            ((FrameTime)services.Resolve<IFrameTime>()).StepTo(new FrameIndex(++tick), Delta);
+            source.Tick(Delta);
+            Assert.False(actors.Contains(initial[1]));
+            owner = services.Resolve<ActorIdAllocator>().Next();
+            var loadout = loadouts[1];
+            var spec = AbilityKit.Demo.Moba.Util.Converter.MobaConverter.ToActorBuildSpec(owner, in loadout);
+            var request = Services.EntityConstruction.MobaActorSpawnRequest.FromSpec(in spec);
+            request.Initializer = (entity, ignored) => Assert.True(services.Resolve<Services.EntityConstruction.ActorEntityInitPipeline>()
+                .TryInitializeFromLoadout(entity, in loadout, out _));
+            Assert.True(services.Resolve<Services.EntityConstruction.IMobaActorSpawnService>().TrySpawn(in request, out _));
+            services.Resolve<MobaPlayerActorMapService>().Bind(loadout.PlayerId, owner);
+            ((FrameTime)services.Resolve<IFrameTime>()).StepTo(new FrameIndex(++tick), Delta);
+            source.Tick(Delta);
+        }
+        var scope = new LocalStateSyncCastScope(1, AuthorityWorldId, Guid.NewGuid(), Guid.NewGuid(), replaceOwner ? 2UL : 1UL, owner, 1);
+        var stamp = new LocalStateSyncCastStamp(in scope, tick, 1);
         var rows = actors.CopyActorIdsInOrder().Select(id =>
         {
             Assert.True(actors.TryGet(id, out var actor));
             var pose = actor.transform.Value; var hp = actor.resourceContainer.Value.Map[ResourceType.Hp];
             return new GatewayStateSyncActorSnapshot(id, pose.Position.X, pose.Position.Y, pose.Position.Z,
                 (float)Math.Atan2(pose.Forward.X, pose.Forward.Z), actor.motion.State.Velocity.X, actor.motion.State.Velocity.Z,
-                hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value, 1, actor.skillLoadout.HeroId, id == owner ? 1 : 2);
+                hp.Current.ToSingle(), hp.LastMax.ToSingle(), (int)actor.team.Value, 1, actor.skillLoadout.HeroId, id == initial[0] ? 1 : 2);
         }).ToArray();
         var projected = rows.Select(row =>
         {
@@ -49,8 +71,8 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         }).ToArray();
         var roster = LocalStateSyncBattleRosterCut.CaptureFiniteExecution(source, in stamp, rows, settings.Mask, localMovement: true);
         var envelope = new GatewayStateSyncSkillRecovery(scope.InputGeneration, scope.PlayerId, scope.WorldId,
-            scope.Stream, 1, 0, 1, 0, owner, 1, roster.WriteCharacterNetwork(settings.Fingerprint, 4));
-        var raw = new GatewayStateSyncSnapshot(scope.WorldId, 1, 0, true, projected, 1,
+            scope.Stream, 1, 0, tick, 0, owner, 1, roster.WriteCharacterNetwork(settings.Fingerprint, 4));
+        var raw = new GatewayStateSyncSnapshot(scope.WorldId, tick, 0, true, projected, 1,
             usesFixedBaseline: true, stateStreamGeneration: scope.Stream, snapshotId: 1,
             playerSkillBaseline: MobaStateSyncPlayerBaselineCapture.Capture(services, 1, 1, []), skillRecovery: envelope);
         var committed = new MobaAuthoritativeSnapshotState().Apply(in raw);
@@ -59,9 +81,21 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         EntitasWorld Create() => BattleWorld.Build("roster-target", true, out _, executionRecipe: 4, recoveryVersion: 4, committedRoster: true);
         using var target = new LocalStateSyncBattleCastWorld(in scope, Delta, Create, projectileMask: settings.Mask);
         target.Restore(decoded.Cut);
-        Assert.True(target.TryStep(2, null, out _));
+        var cues = target.ProjectionWorld.Services.Resolve<MobaPresentationCueSnapshotService>();
+        Assert.True(cues.TryCaptureStateSyncBaseline(new(tick), out _));
+        if (replaceOwner)
+        {
+            Assert.True(actors.TryGet(owner, out var authorityOwner));
+            var candidate = target.ProjectionWorld.Services;
+            Assert.True(candidate.Resolve<MobaActorRegistry>().TryGet(owner, out var localOwner));
+            Assert.True(localOwner.collisionId.Value.Value > 0);
+            Assert.NotEqual(authorityOwner.collisionId.Value, localOwner.collisionId.Value);
+            Assert.Equal(services.Resolve<ActorIdAllocator>().NextId, candidate.Resolve<ActorIdAllocator>().NextId);
+        }
+        Assert.True(target.TryStep(tick + 1, null, out _));
         using var empty = Create();
         Assert.Throws<InvalidOperationException>(() => roster.AssembleCommittedMovement(empty.Services));
+        Assert.False(empty.Services.Resolve<MobaPresentationCueSnapshotService>().TryCaptureStateSyncBaseline(new(tick), out _));
         Assert.Empty(empty.Services.Resolve<MobaActorRegistry>().CopyActorIdsInOrder());
         Assert.Throws<InvalidOperationException>(() => decoded.Cut.Roster.AssembleCommittedMovement(services));
     }
@@ -80,6 +114,30 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
         Assert.False(current.AllowsActorReplacement(new(1, AuthorityWorldId, Guid.NewGuid(), input, 2, 3, 1)));
         Assert.False(current.AllowsActorReplacement(new(1, AuthorityWorldId + 1, stream, input, 2, 3, 1)));
         Assert.False(current.AllowsActorReplacement(new(2, AuthorityWorldId, stream, input, 2, 3, 1)));
+    }
+
+    [Fact]
+    public void Replacement_accepts_only_the_requested_producer_and_fresh_full_baseline()
+    {
+        var stream = Guid.NewGuid();
+        var input = Guid.NewGuid();
+        var producer = Guid.NewGuid();
+        var current = new LocalStateSyncCastScope(1, AuthorityWorldId, stream, input, 2, 2, 1);
+        var target = new LocalStateSyncCastScope(1, AuthorityWorldId, stream, input, 2, 3, 1);
+        var proof = new LocalStateSyncCastScope(1, AuthorityWorldId, stream, producer, 2, 3, 1);
+        Assert.True(current.AllowsActorReplacement(target));
+        Assert.True(target.AcceptsReplacementBaseline(proof, producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(target, input, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(target, producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(proof, Guid.NewGuid(), true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(proof, producer, false, 0));
+        Assert.False(target.AcceptsReplacementBaseline(proof, producer, true, 50));
+        Assert.False(target.AcceptsReplacementBaseline(new(1, AuthorityWorldId, stream, producer, 2, 2, 1), producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(new(1, AuthorityWorldId, stream, producer, 2, 3, 2), producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(new(1, AuthorityWorldId, stream, producer, 1, 3, 1), producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(new(1, AuthorityWorldId, Guid.NewGuid(), producer, 2, 3, 1), producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(new(1, AuthorityWorldId + 1, stream, producer, 2, 3, 1), producer, true, 0));
+        Assert.False(target.AcceptsReplacementBaseline(new(2, AuthorityWorldId, stream, producer, 2, 3, 1), producer, true, 0));
     }
 
     [Theory]

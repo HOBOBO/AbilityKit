@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using AbilityKit.Ability.FrameSync;
+using AbilityKit.Ability.Host.Extensions.Moba.Runtime;
 using AbilityKit.Ability.World;
 using AbilityKit.Ability.World.DI;
 using AbilityKit.Core.Mathematics;
@@ -185,12 +186,23 @@ namespace AbilityKit.Game.Flow
         void ILocalStateSyncBattleRecoveryUnit.Import(LocalStateSyncBattleCastWorld.RecoveryContext target) =>
             Restore(target.World, target.Actor);
 
-        private void ValidateTarget(IWorldResolver services, ActorEntity owner)
+        private void ValidateEmptyTarget(IWorldResolver services, ActorEntity owner)
         {
             ValidateCollisionBoundary(services, _mask, owner, Hit);
             if (services.Resolve<ActorIdAllocator>().NextId > _nextActorId || ResolveProjectile(services).ActiveCount != 0 ||
-                ColliderOf(owner) != _ownerCollider || services.Resolve<MobaProjectileLinkService>().ActiveCount != 0)
+                services.Resolve<MobaProjectileLinkService>().ActiveCount != 0)
                 throw new InvalidOperationException("弹体候选不是空世界。");
+            var collider = ColliderOf(owner);
+            if (collider != _ownerCollider &&
+                (!IsRosterFlight || _flight.ActiveId.HasValue || Hit != null || collider <= 0 || _ownerCollider <= 0 ||
+                 !services.TryResolve<IMobaGameStartPort>(out var start) || start is not LocalStateSyncBattleCastWorld.CommittedRosterStart ||
+                 !services.Resolve<MobaActorRegistry>().TryGet(_stamp.Scope.ActorId, out var bound) || !ReferenceEquals(bound, owner)))
+                throw new InvalidOperationException("弹体候选缺少匹配的施法者碰撞身份。");
+        }
+
+        private void ValidateTarget(IWorldResolver services, ActorEntity owner)
+        {
+            ValidateEmptyTarget(services, owner);
             if (_flight.ActiveId.HasValue) ReadConfig(services, _flight.TemplateId, _mask, Hit);
         }
 
@@ -200,10 +212,7 @@ namespace AbilityKit.Game.Flow
             var registry = services.Resolve<MobaActorRegistry>();
             var service = ResolveProjectile(services);
             var allocator = services.Resolve<ActorIdAllocator>();
-            ValidateCollisionBoundary(services, _mask, owner, Hit);
-            if (allocator.NextId > _nextActorId || service.ActiveCount != 0 || ColliderOf(owner) != _ownerCollider ||
-                services.Resolve<MobaProjectileLinkService>().ActiveCount != 0)
-                throw new InvalidOperationException("弹体候选不是空世界。");
+            ValidateEmptyTarget(services, owner);
 
             IProjectileHitFilter filter = null;
             if (_flight.ActiveId.HasValue)

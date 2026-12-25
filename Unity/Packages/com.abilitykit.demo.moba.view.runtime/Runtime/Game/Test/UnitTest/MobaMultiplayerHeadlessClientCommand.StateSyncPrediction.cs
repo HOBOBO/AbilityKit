@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -128,6 +129,7 @@ namespace AbilityKit.Game.Test.UnitTest
             private readonly BattleSessionFeature _feature;
             private int _comparisonSamples;
             private bool _tintVerified;
+            private string? _modelWait;
             private string[] _routedBuffKeys = Array.Empty<string>();
             private IDisposable? _cueSubscription;
             private int _comparisonLead;
@@ -140,7 +142,18 @@ namespace AbilityKit.Game.Test.UnitTest
             private readonly AbilityKit.Demo.Moba.Systems.Bootstrap.Flow.Stages.LocalCandidateTriggerDocumentReuse _triggerDocuments = new();
             private LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>? _session;
             private long _snapshot;
+            private const int RecoveryDiagnosticSampleLimit = 128;
+            private readonly Queue<MovementRecoverySample> _recoveryDiagnosticSamples = new();
+            private int _discardedRecoveryDiagnosticSamples;
+            private string? _firstRecoveryDifference;
+            private (int Actor, int Version, long Revision, bool Published, bool Deferred, LocalStateSyncCastRecoveryFailure Failure)?
+                _lastRecoveryDiagnostic;
             private long _observedPublication;
+            private long _movementUpdateRevision;
+            private int _movementUpdatePublications;
+            private object? _sampledMovementPoseReplay;
+            private readonly List<object> _movementRebaseReports = new();
+            private bool _invalidMovementReplay;
             private int _worldNumber, _casts, _published, _active, _pendingReplay, _localHud, _remoteHud;
             private bool _firstCandidateValidated;
             private int _isolatedCandidates;
@@ -157,6 +170,7 @@ namespace AbilityKit.Game.Test.UnitTest
             private float _maxDisplacement;
             private int _predictedHud, _motionPose, _expiredHud;
             private int _sampledFrame = -1;
+            private readonly System.Collections.Generic.Dictionary<string, int> _hudWaitReasons = new();
             private readonly System.Collections.Generic.Dictionary<string, int> _clockSamples = new();
             private readonly System.Collections.Generic.List<(object Creation, CandidateCreationDiagnostics Services)> _creationReports = new();
             private readonly System.Collections.Generic.List<object> _candidateTakes = new();
@@ -197,6 +211,12 @@ namespace AbilityKit.Game.Test.UnitTest
                     }
                 }
                 if (options.StateSyncMovement && options.TraceStateSyncDispatch) _recovery.BeginMoveTrace = BeginMoveTrace;
+                if (options.StateSyncMovement)
+                {
+                    _recovery.NetworkCandidatePublished += SampleMovementPublication;
+                    if (options.Role == options.StateSyncCaster)
+                        _recovery.NetworkHudInputSampling += TryStartMovement;
+                }
                 _recovery.ExperimentStartLast = options.StateSyncMovement && options.ExperimentStartLast;
             }
 
@@ -235,6 +255,69 @@ namespace AbilityKit.Game.Test.UnitTest
             }
 
             private DateTime? _bothModelsReady;
+            private void SampleMovementPublication()
+            {
+                var session = _session;
+                if (session == null || !ReferenceEquals(session, _recovery.HostedBattleCast) || !session.HasPrediction) return;
+                if (CaptureMovementRecovery) SampleMovementRecovery(session, "Publication");
+                ObserveMovementReplay(session);
+            }
+
+            private void ObserveMovementReplay(
+                LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session)
+            {
+                if (!session.HasPrediction) return;
+                if (session.PublishedRevision > _observedPublication)
+                {
+                    _observedPublication = session.PublishedRevision;
+                    _published++;
+                    var current = session.Observation;
+                    if (current.RunnerCount + current.BuffCount + current.MotionCount > 0) _active++;
+                }
+                var replay = session.LastReplay;
+                if (ReferenceEquals(_sampledReplay, replay)) return;
+                _sampledReplay = replay;
+                if (replay.Any(step => step.Commands.Count > 0)) _pendingReplay++;
+                foreach (var step in replay)
+                foreach (var command in step.Commands)
+                {
+                    if (command.Move is not { } move || command.Tick == step.Tick) continue;
+                    if (command.Tick > session.AuthorityTick || step.Tick <= session.AuthorityTick ||
+                        command.Sequence <= session.TerminalThrough || step.Rejection != null)
+                    {
+                        _invalidMovementReplay = true;
+                        continue;
+                    }
+                    if (move.MoveX == 0 && move.MoveZ == 0) _rebasedStops++;
+                    else _rebasedMoves++;
+                    _movementRebaseReports.Add(new {
+                        command.Sequence, originalTick = command.Tick, executionTick = step.Tick,
+                        session.AuthorityTick, session.TerminalThrough, move.MoveX, move.MoveZ,
+                        x = step.State.Position.X, z = step.State.Position.Z
+                    });
+                }
+            }
+
+            private void FlushMovementRebaseReports()
+            {
+                if (_movementRebaseReports.Count == 0) return;
+                File.AppendAllLines(_options.ResultPath + ".movement.jsonl",
+                    _movementRebaseReports.Select(row => JsonConvert.SerializeObject(row)));
+                _movementRebaseReports.Clear();
+            }
+
+            private void TryStartMovement()
+            {
+                var session = _session;
+                if (session == null || !ReferenceEquals(session, _recovery.HostedBattleCast) ||
+                    _moving || !session.HasPrediction || session.PendingCount != 0 ||
+                    DateTime.UtcNow < _nextCast || (DateTime.UtcNow - _started).TotalSeconds >= 23) return;
+                _moveStartSequence = session.LastInputSequence;
+                _context.BeginHudMove();
+                _turnAt = _reversed ? DateTime.UtcNow : DateTime.UtcNow.AddSeconds(1);
+                _context.SetHudMove(++_movePulses % 2 == 1 ? 1f : -1f, 0f);
+                _moving = true;
+            }
             private int _modelReadyTick;
             private int _bothModelsReadyTick;
             private bool WaitForModels => _options.CompareWorlds && !_options.StateSyncMovement;
@@ -297,23 +380,32 @@ namespace AbilityKit.Game.Test.UnitTest
                 var current = session.Observation;
                 if (pendingActivity) _predictedBeforeConfirmation++;
                 if (poseMatches && current.MotionCount > 0) _motionPose++;
-                if (pendingActivity && current.BuffCount > 0 && session.PublishedWorld is LocalStateSyncBattleCastWorld candidate &&
-                    candidate.ProjectionWorld.Services.TryResolve<MobaPresentationCueSnapshotService>(out var cues) &&
-                    cues.TryCaptureStateSyncBaseline(new FrameIndex(session.ClockTick), out var baseline))
+                if (!pendingActivity || current.BuffCount == 0) return;
+                var candidate = session.PublishedWorld as LocalStateSyncBattleCastWorld;
+                var activeBuffs = Array.Empty<MobaPresentationCueSnapshotEntry>();
+                string? reason = null;
+                if (candidate == null) reason = "missing-candidate";
+                else if (!candidate.ProjectionWorld.Services.TryResolve<MobaPresentationCueSnapshotService>(out var cues))
+                    reason = "missing-cue-service";
+                else if (!cues.TryCaptureStateSyncBaseline(new FrameIndex(session.ClockTick), out var baseline))
+                    reason = "baseline-unavailable";
+                else
                 {
-                    var activeBuffs = MobaPresentationCueSnapshotCodec.Deserialize(baseline.Payload)
+                    activeBuffs = MobaPresentationCueSnapshotCodec.Deserialize(baseline.Payload)
                         .Where(cue => cue.TargetActorId == session.Scope.ActorId && cue.Domain == (int)PresentationCueDomain.Buff &&
                             cue.SnapshotKind == (int)PresentationCueSnapshotKind.ActiveBaseline).ToArray();
-                    var keys = activeBuffs.Select(cue => cue.InstanceKey).ToArray();
-                    if (_context.LocalActorId == session.Scope.ActorId && icons.Any(icon => icon.TargetActorId == session.Scope.ActorId &&
-                        keys.Contains(icon.InstanceKey) && _routedBuffKeys.Contains(icon.InstanceKey))) _predictedHud++;
-                    File.AppendAllText(_options.ResultPath + ".buff.jsonl", JsonConvert.SerializeObject(new {
-                        frame = Time.frameCount, session.ClockTick, session.AuthorityTick, session.Scope.ActorId,
-                        hasRoster = candidate.PublishedRoster != null, keys, routedKeys = _routedBuffKeys, _context.LocalActorId,
-                        cues = activeBuffs.Select(cue => new { cue.OwnerKind, cue.Stage, cue.RemainingSeconds }),
-                        icons = icons.Select(icon => new { icon.TargetActorId, icon.InstanceKey })
-                    }) + Environment.NewLine);
                 }
+                var keys = activeBuffs.Select(cue => cue.InstanceKey).ToArray();
+                var matched = _context.LocalActorId == session.Scope.ActorId && icons.Any(icon => icon.TargetActorId == session.Scope.ActorId &&
+                    keys.Contains(icon.InstanceKey) && _routedBuffKeys.Contains(icon.InstanceKey));
+                if (matched) _predictedHud++;
+                File.AppendAllText(_options.ResultPath + ".buff.jsonl", JsonConvert.SerializeObject(new {
+                    frame = Time.frameCount, session.ClockTick, session.AuthorityTick, session.Scope.ActorId,
+                    session.PendingCount, session.TerminalThrough, session.LastInputSequence, current.BuffCount, reason, matched,
+                    hasRoster = candidate?.PublishedRoster != null, keys, routedKeys = _routedBuffKeys, _context.LocalActorId,
+                    cues = activeBuffs.Select(cue => new { cue.OwnerKind, cue.Stage, cue.RemainingSeconds }),
+                    icons = icons.Select(icon => new { icon.TargetActorId, icon.InstanceKey })
+                }) + Environment.NewLine);
             }
 
             private void SampleComparison()
@@ -366,11 +458,22 @@ namespace AbilityKit.Game.Test.UnitTest
                         else cycle.tintMisses++;
                     }
                     if (!_tintVerified)
-                        _tintVerified = HasComparisonTint(_feature, prediction, confirmed, _session.Scope.ActorId);
+                    {
+                        _tintVerified = HasComparisonTint(_feature, prediction, confirmed, _session.Scope.ActorId,
+                            reason => _modelWait = reason);
+                        if (_tintVerified) _modelWait = null;
+                    }
                     _comparisonLead = Math.Max(_comparisonLead, prediction.LastFrame - confirmed.LastFrame);
                     var distance = Vector3.Distance(predictedPosition, confirmedPosition);
                     _comparisonMaxDistance = Mathf.Max(_comparisonMaxDistance, distance);
-                    if (_options.StateSyncMovement && _stopFrame > 0 && !_moving && _session.PendingCount == 0 &&
+                    if (_options.StateSyncMoveCast && !_options.DelaySweep && _stopFrame > 0 && !_moving &&
+                        _options.Role == _options.StateSyncCaster && _moveStops.Count == _casts &&
+                        !_session.HasInputBarrier && _session.PendingCount == 0 &&
+                        _session.TerminalThrough == _session.LastInputSequence)
+                        RecordMoveStop(confirmedPosition.x, distance);
+                    if (_options.DelaySweep && _moving && _tintVerified)
+                        _options.Sweep.Observe(_options.ResultPath, _session.Scope.ActorId, confirmed.LastFrame, prediction.LastFrame, distance);
+                    if ((_options.StateSyncMovement || _options.DelaySweep) && _stopFrame > 0 && !_moving && _session.PendingCount == 0 &&
                         _session.TerminalThrough == _session.LastInputSequence && _session.TerminalThrough > _lastMoveSequence)
                         _stop.Observe(_networkRevision, _session.Scope.ActorId, confirmed.LastFrame, distance);
                 }
@@ -396,11 +499,13 @@ namespace AbilityKit.Game.Test.UnitTest
 
             private readonly System.Collections.Generic.List<object> _moveStops = new();
             private int _moveStartTick, _buffSeenForCast, _expiredForCast;
+            private bool _returningDuringSweep;
             private float _moveOrigin;
 
             private int ReplacementHero => _options.StateSyncReplacementHeroId;
             private int _boundActor, _boundHero, _proofActor, _proofTick;
             private int _previousActor, _replacementActor, _replacementTick, _requestTick;
+            private string? _replacementWait;
             private string ReplacementSignal => _options.OwnerObservedSignalPath + ".second-pair";
 
             private void ObserveReplacement(bool caster)
@@ -438,10 +543,29 @@ namespace AbilityKit.Game.Test.UnitTest
                     !ReferenceEquals(_recovery.HostedBattleCast, session) || !session.HasPrediction ||
                     session.Scope.ActorId != _context.LocalActorId ||
                     !_feature.TryGetComparisonContexts(out var prediction, out var confirmed) ||
-                    confirmed.LastFrame != session.AuthorityTick || prediction.LastFrame != session.PublishedTick ||
-                    !HasComparisonTint(_feature, prediction, confirmed, actor)) return;
+                    confirmed.LastFrame != session.AuthorityTick || prediction.LastFrame != session.PublishedTick) return;
+                if (prediction.EntityLookup.TryResolve(prediction.EntityWorld, new(_previousActor), out _) ||
+                    confirmed.EntityLookup.TryResolve(confirmed.EntityWorld, new(_previousActor), out _))
+                {
+                    _replacementWait = "previousActorVisible";
+                    return;
+                }
+                if (!HasComparisonTint(_feature, prediction, confirmed, actor, reason => _replacementWait = reason)) return;
+                _replacementWait = null;
                 _replacementActor = actor;
                 _replacementTick = session.AuthorityTick;
+            }
+
+            private void RecordMoveStop(float confirmedX, float error)
+            {
+                var session = _session!;
+                var distance = (confirmedX - _moveOrigin) * (_casts == 1 ? -1f : 1f);
+                if (session.TerminalThrough <= _lastMoveSequence || session.AuthorityTick <= _moveStartTick ||
+                    distance <= 0.01f || error > 0.02f) return;
+                _moveStops.Add(new { actorId = session.Scope.ActorId, afterCasts = _casts, startTick = _moveStartTick, stopTick = session.AuthorityTick,
+                    moveSequence = _lastMoveSequence, stopSequence = session.TerminalThrough, signedDistance = distance,
+                    error, stableSamples = _stop.Samples, revision = _stop.Revision });
+                _stopFrame = 0;
             }
 
             private void ObserveMoveCast(bool expired, int localIcons)
@@ -457,6 +581,23 @@ namespace AbilityKit.Game.Test.UnitTest
                 var direction = _casts == 1 ? -1f : 1f;
                 if (_moving)
                 {
+                    if (_options.DelaySweep && _casts == 0)
+                    {
+                        if (!_feature.TryGetComparisonContexts(out var movingView, out _) ||
+                            !TryGetViewPosition(movingView, session.Scope.ActorId, out var movingPosition)) return;
+                        var offset = movingPosition.x - _moveOrigin;
+                        if (!_returningDuringSweep && offset >= 7f && !_options.Sweep.Completed)
+                        {
+                            _context.SetHudMove(-1f, 0f);
+                            _returningDuringSweep = true;
+                        }
+                        else if (_returningDuringSweep && offset <= 1f)
+                        {
+                            _context.SetHudMove(1f, 0f);
+                            _returningDuringSweep = false;
+                        }
+                        if (!_options.Sweep.Completed || _returningDuringSweep || offset < 5f) return;
+                    }
                     if (DateTime.UtcNow < _turnAt || session.LastInputSequence <= _moveStartSequence) return;
                     _lastMoveSequence = session.LastInputSequence;
                     _context.SetHudMove(0f, 0f);
@@ -472,16 +613,13 @@ namespace AbilityKit.Game.Test.UnitTest
                     !TryGetViewPosition(prediction, session.Scope.ActorId, out var predicted)) return;
                 if (_stopFrame > 0)
                 {
-                    var distance = (position.x - _moveOrigin) * direction;
-                    if (session.TerminalThrough <= _lastMoveSequence || session.AuthorityTick <= _moveStartTick ||
-                        distance <= 0.01f || Vector3.Distance(position, predicted) > 0.02f) return;
-                    _moveStops.Add(new { actorId = session.Scope.ActorId, afterCasts = _casts, startTick = _moveStartTick, stopTick = session.AuthorityTick,
-                        moveSequence = _lastMoveSequence, stopSequence = session.TerminalThrough, signedDistance = distance,
-                        error = Vector3.Distance(position, predicted) });
-                    _stopFrame = 0;
+                    if (_options.DelaySweep && (_stop.Samples < 3 || _stop.Actor != session.Scope.ActorId ||
+                        _stop.Revision != _networkRevision)) return;
+                    RecordMoveStop(position.x, Vector3.Distance(position, predicted));
                     return;
                 }
                 _moveOrigin = position.x;
+                _stop.Reset();
                 _moveStartTick = session.AuthorityTick;
                 _moveStartSequence = session.LastInputSequence;
                 _context.BeginHudMove();
@@ -494,6 +632,8 @@ namespace AbilityKit.Game.Test.UnitTest
             internal bool Tick()
             {
                 _probePass++;
+                FlushMovementRebaseReports();
+                if (_invalidMovementReplay) throw new InvalidOperationException("Invalid movement replay boundary.");
                 FlushRoundTrips();
                 FlushCandidateDiagnostics();
                 PollNetwork(_context, _options, ref _networkRevision, ref _networkReadDenials);
@@ -503,19 +643,22 @@ namespace AbilityKit.Game.Test.UnitTest
                     !ReferenceEquals(_session, replacement))
                 {
                     replacement.MeasureRecovery = true;
-                    replacement.DeferNetworkCandidate = _session.DeferNetworkCandidate;
                     _session = replacement;
                     if (WaitForModels)
                     {
                         _tintVerified = false;
+                        _modelWait = null;
                         _bothModelsReady = null;
                         _modelReadyTick = _bothModelsReadyTick = 0;
                     }
                     _stop.Reset();
                     _observedPublication = 0;
+                    _movementUpdateRevision = 0;
                     if (_options.StateSyncMovement)
                     {
                         _session.UsageTrace = new();
+                        _session.CaptureRecoveryEvidence = CaptureMovementRecovery;
+                        _lastRecoveryDiagnostic = null;
                         _shadowRtt = new LocalStateSyncPredictionClock.ShadowRoundTrip();
                     }
                 }
@@ -542,15 +685,39 @@ namespace AbilityKit.Game.Test.UnitTest
                     if (_options.StateSyncMovement)
                     {
                         _session.UsageTrace = new();
+                        _session.CaptureRecoveryEvidence = CaptureMovementRecovery;
                         _shadowRtt = new LocalStateSyncPredictionClock.ShadowRoundTrip();
                     }
-                    _session.DeferNetworkCandidate = _options.IsolateRepeatedCandidateValidation &&
-                        Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_DEFER_CANDIDATE") == "1";
                     _nextCast = DateTime.UtcNow.AddSeconds(2);
                 }
                 var session = _session;
+                if (_hudCheck != 3 && _options.CompareWorlds && Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_HUD_SMOKE") == "1")
+                {
+                    var decision = _recovery.NetworkPredictionClock;
+                    var reason = decision?.Reason.ToString() ?? "Unbound";
+                    _hudWaitReasons.TryGetValue(reason, out var samples);
+                    _hudWaitReasons[reason] = samples + 1;
+                    try
+                    {
+                        if (!VerifyNetworkHud(_context)) return false;
+                    }
+                    catch (TimeoutException failure)
+                    {
+                        var detail = JsonConvert.SerializeObject(new {
+                            frame = _sampledFrame, phase = _hudCheck, clockReasons = _hudWaitReasons,
+                            reason, session.AuthorityTick, session.ClockTick, session.HasPrediction,
+                            session.LastInputSequence, session.TerminalThrough, session.PendingCount,
+                            inputAllowed = _context.CanSubmitGameplayInput, session.HasInputBarrier,
+                            recoveryFailure = session.LastRecoveryFailure.ToString(),
+                            budget = BudgetReport(_recovery.NetworkPredictionBudget)
+                        });
+                        throw new TimeoutException(failure.Message + " StateSync=" + detail, failure);
+                    }
+                }
                 ObserveModelReadiness();
                 var timing = _recovery.CommittedTiming;
+                if (CaptureMovementRecovery && timing.HasValue && timing.Value.SnapshotId == session.AuthorityRevision)
+                    SampleMovementRecovery(session);
                 var clock = _recovery.NetworkPredictionClock;
                 var sampledInput = _recovery.NetworkPredictionInput;
                 var clockReason = clock.HasValue ? clock.Value.Reason.ToString() : "Unbound";
@@ -561,36 +728,28 @@ namespace AbilityKit.Game.Test.UnitTest
                  * 重演列表按发布实例去重；不以采样次数冒充独立恢复次数。
                  */
                 var current = session.Observation;
-                if (session.HasPrediction && session.PublishedRevision > _observedPublication)
+                if (_options.StateSyncMovement)
+                {
+                    if (session.HasPrediction && session.PublishedRevision > _movementUpdateRevision)
+                    {
+                        _movementUpdateRevision = session.PublishedRevision;
+                        _movementUpdatePublications++;
+                    }
+                    ObserveMovementReplay(session);
+                }
+                else if (session.HasPrediction && session.PublishedRevision > _observedPublication)
                 {
                     _observedPublication = session.PublishedRevision;
                     _published++;
                     if (current.RunnerCount + current.BuffCount + current.MotionCount > 0) _active++;
                 }
                 var replay = session.LastReplay;
-                var newReplay = !ReferenceEquals(_sampledReplay, replay);
-                if (newReplay)
+                var newReplay = !ReferenceEquals(_options.StateSyncMovement ? _sampledMovementPoseReplay : _sampledReplay, replay);
+                if (_options.StateSyncMovement) _sampledMovementPoseReplay = replay;
+                else if (newReplay)
                 {
                     _sampledReplay = replay;
                     if (session.HasPrediction && replay.Any(step => step.Commands.Count > 0)) _pendingReplay++;
-                    if (_options.StateSyncMovement && session.HasPrediction)
-                    {
-                        foreach (var step in replay)
-                        foreach (var command in step.Commands)
-                        {
-                            if (command.Move is not { } move || command.Tick == step.Tick) continue;
-                            if (command.Tick > session.AuthorityTick || step.Tick <= session.AuthorityTick ||
-                                command.Sequence <= session.TerminalThrough || step.Rejection != null)
-                                throw new InvalidOperationException("Invalid movement replay boundary.");
-                            if (move.MoveX == 0 && move.MoveZ == 0) _rebasedStops++;
-                            else _rebasedMoves++;
-                            File.AppendAllText(_options.ResultPath + ".movement.jsonl", JsonConvert.SerializeObject(new {
-                                command.Sequence, originalTick = command.Tick, executionTick = step.Tick,
-                                session.AuthorityTick, session.TerminalThrough, move.MoveX, move.MoveZ,
-                                x = step.State.Position.X, z = step.State.Position.Z
-                            }) + Environment.NewLine);
-                        }
-                    }
                 }
                 var pendingActivity = session.HasPrediction && session.PendingCount > 0 &&
                     current.RunnerCount + current.BuffCount + current.MotionCount > 0;
@@ -732,15 +891,7 @@ namespace AbilityKit.Game.Test.UnitTest
                             _nextCast = DateTime.UtcNow.AddSeconds(_movePulses == 1 ? 5 : 1);
                         }
                     }
-                    else if (!_moving && session.HasPrediction && session.PendingCount == 0 &&
-                        DateTime.UtcNow >= _nextCast && (DateTime.UtcNow - _started).TotalSeconds < 23)
-                    {
-                        _moveStartSequence = session.LastInputSequence;
-                        _context.BeginHudMove();
-                        _turnAt = _reversed ? DateTime.UtcNow : DateTime.UtcNow.AddSeconds(1);
-                        _context.SetHudMove(++_movePulses % 2 == 1 ? 1f : -1f, 0f);
-                        _moving = true;
-                    }
+                    else TryStartMovement();
                 }
                 if (!_options.CompareWorlds && !_options.StateSyncMovement && caster && session.HasPrediction &&
                     DateTime.UtcNow >= _nextCast && _casts < 2) SubmitProbeCast();
@@ -766,13 +917,14 @@ namespace AbilityKit.Game.Test.UnitTest
                 File.WriteAllText(_options.ResultPath + ".state-sync.json", JsonConvert.SerializeObject(new {
                     moveCast = _options.StateSyncMoveCast, moveStops = _moveStops,
                     replacement = _options.StateSyncReplaceHero ? new { previousActor = _previousActor,
+                        waitReason = _replacementWait, previousActorRemoved = _replacementActor > 0,
                         boundActor = _boundActor, boundHero = _boundHero, lastProofActor = _proofActor, lastProofTick = _proofTick,
                         actor = _replacementActor, hero = ReplacementHero, tick = _replacementTick, requestTick = _requestTick } : null,
                     comparisonSamples = _comparisonSamples, comparisonLead = _comparisonLead, comparisonStatus = _feature.ComparisonStatus,
                     presentations = _presentations, unpaired = _unpaired, outOfDate = _outOfDate,
                     comparisonActor = session.Scope.ActorId, comparisonMaxDistance = _comparisonMaxDistance, stoppedDistance = _stop.Distance,
                     stoppedRevision = _stop.Revision, stoppedActor = _stop.Actor, stoppedSamples = _stop.Samples, stoppedConfirmed = _stop.Confirmed,
-                    comparisonTintVerified = _tintVerified,
+                    comparisonTintVerified = _tintVerified, modelWaitReason = _modelWait,
                     modelReadyTick = _modelReadyTick, bothModelsReadyTick = _bothModelsReadyTick,
                     remoteObservation = new {
                         firstHudTick = _remoteCycles.FirstOrDefault()?.firstHudTick ?? 0,
@@ -784,6 +936,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     },
                     success = passed, recipe = _options.StateSyncRecipe, caster, published = _published, active = _active,
                     movementOnly = _options.StateSyncMovement, movePulses = _movePulses, rebasedMoves = _rebasedMoves,
+                    movementUpdatePublications = _movementUpdatePublications,
                     isolationRequested = _options.IsolateRepeatedCandidateValidation, candidateCount = _worldNumber,
                     pausedHoldsEnabled = session.PausedHoldExperimentEnabled, pausedHoldPublications = session.PausedHoldPublications,
                     startLastEnabled = _recovery.ExperimentStartLast, deferredMoveStarts = _recovery.DeferredMoveStarts,
@@ -809,7 +962,9 @@ namespace AbilityKit.Game.Test.UnitTest
                 if (!passed && _options.StateSyncMovement)
                     throw new InvalidOperationException($"Movement evidence missing: published={_published}, pulses={_movePulses}, moving={_moving}, reversed={_reversed}, " +
                         $"stopFrame={_stopFrame}, displacement={_maxDisplacement}, pending={session.PendingCount}, terminal={session.TerminalThrough}/{session.LastInputSequence}, lastMove={_lastMoveSequence}.");
-                if (!passed) throw new InvalidOperationException($"StateSync evidence missing: publish={_published}, active={_active}, pending={_pendingReplay}, unconfirmed={_predictedBeforeConfirmation}, HUD={_localHud}/{_remoteHud}.");
+                if (!passed) throw new InvalidOperationException($"StateSync evidence missing: publish={_published}, active={_active}, pending={_pendingReplay}, unconfirmed={_predictedBeforeConfirmation}, HUD={_localHud}/{_remoteHud}, " +
+                    $"inputAllowed={_context.CanSubmitGameplayInput}, terminal={session.TerminalThrough}/{session.LastInputSequence}, barrier={session.HasInputBarrier}, " +
+                    $"moves={_movePulses}, stops={_moveStops.Count}, casts={_casts}, replacement={_replacementActor}, comparison={_feature.ComparisonStatus}.");
                 return true;
             }
 
@@ -847,6 +1002,148 @@ namespace AbilityKit.Game.Test.UnitTest
                     predicted, predictedTick, predictedX = current.Position.X, predictedZ = current.Position.Z, replayPoses,
                     moving = caster && _moving, stopFrame = _stopFrame
                 }) + Environment.NewLine);
+            }
+
+            private bool CaptureMovementRecovery => _options.StateSyncMovement && _options.TraceStateSyncDispatch &&
+                _options.Role == _options.StateSyncCaster;
+
+            /// <summary>
+            /// 从本地主控候选的类型化观测生成有限的专项报告；不将渲染帧采样当作完整恢复历史。
+            /// </summary>
+            private void SampleMovementRecovery(
+                LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation> session,
+                string observationPoint = "Update")
+            {
+                var revision = session.AuthorityRevision;
+                if (revision == 0) return;
+                var deferred = session.DeferredRevision == revision;
+                var evidence = session.LastRecoveryEvidence;
+                var published = session.PublishedRevision == revision;
+                var failure = session.LastRecoveryFailure;
+                var scope = session.Scope;
+                var key = (scope.ActorId, scope.EntityVersion, revision, published, deferred, failure);
+                if (_lastRecoveryDiagnostic == key) return;
+                _lastRecoveryDiagnostic = key;
+
+                if (!published || evidence?.Revision != revision) evidence = null;
+                var import = evidence?.CompareImport((tick, expected, actual) =>
+                    expected.Tick != tick ? null : actual.Tick == tick &&
+                    expected.Position.X == actual.Position.X && expected.Position.Z == actual.Position.Z) ?? "NotComparable";
+                var ledger = evidence?.CompareLedger(session.LastReplay) ?? ("NotComparable", (int?)null, (long?)null, (long?)null);
+                var replayStatus = evidence == null ? "NotVerified" : session.LastReplay.Count == 0 ? "NotRequired" : "NotVerified";
+                var stage = deferred && !published ? "Deferred" : !published ? "NotCurrentlyPublished" : import == "Different" ? "BaselineImport" :
+                    ledger.Item1 == "Different" ? "InputLedger" : failure != LocalStateSyncCastRecoveryFailure.None
+                        ? "RecoveryFailure" : import != "Matched" || ledger.Item1 != "Matched" || replayStatus == "NotVerified"
+                            ? "EvidenceIncomplete" : "NoVerifiedDifference";
+                var line = Newtonsoft.Json.Linq.JObject.FromObject(new {
+                    schemaVersion = 2, observationPoint, scope.Generation, scope.WorldId, scope.PlayerId, scope.ActorId, scope.EntityVersion, scope.InputGeneration, scope.Stream,
+                    worldIdKey = scope.WorldId.ToString(CultureInfo.InvariantCulture),
+                    snapshot = revision, baselineTick = session.AuthorityTick, targetTick = evidence?.TargetTick,
+                    terminalThrough = evidence?.TerminalThrough, lastInputSequence = session.LastInputSequence, published, deferred, failure = failure.ToString(), stage,
+                    baselineImport = new {
+                        status = import, projection = "LocalPositionXZ",
+                        expected = evidence == null ? null : new { evidence.Authority.Tick, evidence.Authority.Position.X, evidence.Authority.Position.Z },
+                        imported = evidence?.ImportObserved != true ? null : new { evidence.Imported.Tick, evidence.Imported.Position.X, evidence.Imported.Position.Z }
+                    },
+                    ledger = new { status = ledger.Item1, tick = ledger.Item2, expectedSequence = ledger.Item3,
+                        actualSequence = ledger.Item4, expectedCount = evidence?.ExpectedInputs?.Count,
+                        reason = ledger.Item1 != "NotComparable" ? null : evidence == null ? "NoPublishedEvidence" :
+                            evidence.ExpectedInputs == null ? "NotOriginalTickReplay" : "IncompleteReplayWindow" },
+                    replay = new { status = replayStatus, reason = replayStatus != "NotVerified" ? null : deferred ? "RecoveryDeferred" :
+                        evidence == null ? "NoPublishedEvidence" : "NoIndependentInputHistory",
+                        ticks = evidence == null ? 0 : session.LastReplay.Count }
+                });
+                if (_recoveryDiagnosticSamples.Count == RecoveryDiagnosticSampleLimit)
+                {
+                    _recoveryDiagnosticSamples.Dequeue();
+                    _discardedRecoveryDiagnosticSamples++;
+                }
+                _recoveryDiagnosticSamples.Enqueue(new MovementRecoverySample(scope, evidence, session.LastInputSequence,
+                    session.LastReplay, line));
+                if (stage == "BaselineImport" || stage == "InputLedger")
+                    _firstRecoveryDifference ??= line.ToString(Formatting.None);
+            }
+
+            private sealed class MovementRecoverySample
+            {
+                internal readonly LocalStateSyncCastScope Scope;
+                internal readonly LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>.RecoveryEvidence? Evidence;
+                internal readonly long LastInputSequence;
+                internal readonly IReadOnlyList<(int Tick, long? Input, LocalStateSyncBattleCastObservation State, string Rejection,
+                    IReadOnlyList<LocalStateSyncTickCommand> Commands)> Steps;
+                internal readonly Newtonsoft.Json.Linq.JObject Row;
+
+                internal MovementRecoverySample(LocalStateSyncCastScope scope,
+                    LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>.RecoveryEvidence? evidence,
+                    long lastInputSequence, IReadOnlyList<(int Tick, long? Input, LocalStateSyncBattleCastObservation State,
+                        string Rejection, IReadOnlyList<LocalStateSyncTickCommand> Commands)> steps, Newtonsoft.Json.Linq.JObject row)
+                {
+                    Scope = scope;
+                    Evidence = evidence;
+                    LastInputSequence = lastInputSequence;
+                    Steps = steps;
+                    Row = row;
+                }
+
+                internal void CompareLaterAuthority(ILookup<int, MovementRecoverySample> references)
+                {
+                    var evidence = Evidence;
+                    if (evidence == null || Steps.Count == 0) return;
+                    if (evidence.ExpectedInputs?.Count != 0 || LastInputSequence != evidence.TerminalThrough)
+                    {
+                        Row["authorityReference"] = Newtonsoft.Json.Linq.JObject.FromObject(new {
+                            status = "NotComparable", reason = "UnprovenInputHistory", ticks = Steps.Count, matchedTicks = 0
+                        });
+                        return;
+                    }
+                    object? firstDifference = null;
+                    var result = evidence.CompareReplay(Steps, (tick, actual) =>
+                    {
+                        var matches = references[tick].Where(reference => Scope.Matches(in reference.Scope) &&
+                            reference.Evidence!.Revision > evidence.Revision && reference.Evidence.Authority.Tick == tick &&
+                            reference.Evidence.TerminalThrough == evidence.TerminalThrough &&
+                            reference.LastInputSequence == evidence.TerminalThrough).Take(2).ToArray();
+                        if (matches.Length != 1 || actual.Tick != tick) return null;
+                        var reference = matches[0].Evidence!;
+                        var expected = reference.Authority.Position;
+                        var equal = expected.X == actual.Position.X && expected.Z == actual.Position.Z;
+                        if (!equal) firstDifference ??= new { tick, snapshot = reference.Revision,
+                            expected = new { expected.X, expected.Z }, actual = new { actual.Position.X, actual.Position.Z } };
+                        return equal;
+                    });
+                    Row["authorityReference"] = Newtonsoft.Json.Linq.JObject.FromObject(new {
+                        status = result.Status, reason = result.Reason, ticks = result.Ticks, matchedTicks = result.MatchedTicks,
+                        firstDifferentTick = result.FirstDifferentTick, firstUncomparableTick = result.FirstUncomparableTick,
+                        firstDifference, projection = "LocalPositionXZ", reference = "LaterCommittedAuthorityNoNewLocalInput"
+                    });
+                }
+            }
+
+            private void FlushMovementRecovery()
+            {
+                if (_recoveryDiagnosticSamples.Count == 0) return;
+                var references = _recoveryDiagnosticSamples.Where(sample => sample.Evidence != null)
+                    .ToLookup(sample => sample.Evidence!.BaselineTick);
+                foreach (var sample in _recoveryDiagnosticSamples) sample.CompareLaterAuthority(references);
+                foreach (var sample in _recoveryDiagnosticSamples)
+                {
+                    if (sample.Evidence == null) continue;
+                    sample.Row["replaySteps"] = Newtonsoft.Json.Linq.JArray.FromObject(sample.Steps.Select(step => new {
+                        tick = step.Tick, observationTick = step.State.Tick, x = step.State.Position.X, z = step.State.Position.Z,
+                        rejection = step.Rejection, commands = step.Commands.Select(command => new {
+                            command.Sequence, originalTick = command.Tick, command.EntityVersion, isMove = command.Move.HasValue
+                        }).ToArray()
+                    }).ToArray());
+                }
+                using var writer = File.CreateText(_options.ResultPath + ".recovery-diagnostic.jsonl");
+                writer.WriteLine(JsonConvert.SerializeObject(new {
+                    schemaVersion = 2, kind = "summary", sampleCoverage = "PublicationAndProbeFrameSampled",
+                    authorityReferenceCoverage = "RetainedProbeSamplesOnly",
+                    evictedSamples = _discardedRecoveryDiagnosticSamples, firstObservedDifference = _firstRecoveryDifference != null
+                }));
+                if (_firstRecoveryDifference != null)
+                    writer.WriteLine("{\"kind\":\"firstObservedDifference\",\"sample\":" + _firstRecoveryDifference + "}");
+                foreach (var sample in _recoveryDiagnosticSamples) writer.WriteLine(sample.Row.ToString(Formatting.None));
             }
 
             /// <summary>
@@ -987,6 +1284,15 @@ namespace AbilityKit.Game.Test.UnitTest
 
             internal static void PollNetwork(BattleContext context, ClientOptions options, ref string revisionApplied, ref int denials)
             {
+                if (options.DelaySweep)
+                {
+                    var sweep = options.Sweep;
+                    if (sweep.Completed || sweep.Revision.ToString(CultureInfo.InvariantCulture) == revisionApplied) return;
+                    ApplyNetwork(context, options, ref revisionApplied, new NetworkControl {
+                        Revision = sweep.Revision, ReceiveLatencyMs = sweep.Latency, Seed = 41 });
+                    sweep.Applied();
+                    return;
+                }
                 if (string.IsNullOrEmpty(options.NetworkControlPath) || !File.Exists(options.NetworkControlPath)) return;
                 NetworkControl? command;
                 /*
@@ -1003,6 +1309,11 @@ namespace AbilityKit.Game.Test.UnitTest
                 catch (JsonException) { return; }
                 denials = 0;
                 if (command == null) return;
+                ApplyNetwork(context, options, ref revisionApplied, command);
+            }
+
+            private static void ApplyNetwork(BattleContext context, ClientOptions options, ref string revisionApplied, NetworkControl command)
+            {
                 var revision = command.Revision.ToString(CultureInfo.InvariantCulture);
                 if (command.Revision <= (int.TryParse(revisionApplied, out var previous) ? previous : 0)) return;
                 if (command.SendLatencyMs < 0 || command.SendLatencyMs > 60000 ||
@@ -1160,6 +1471,8 @@ namespace AbilityKit.Game.Test.UnitTest
                 _feature.StateComparisonPresented -= SampleComparison;
                 _recovery.NetworkHudInputSampling -= TrySubmitComparisonCast;
                 _recovery.NetworkCandidatePublished -= SampleCastReplay;
+                _recovery.NetworkCandidatePublished -= SampleMovementPublication;
+                _recovery.NetworkHudInputSampling -= TryStartMovement;
                 _cueSubscription?.Dispose();
                 _recovery.BeginMoveTrace = null;
                 _recovery.ExperimentStartLast = false;
@@ -1167,11 +1480,17 @@ namespace AbilityKit.Game.Test.UnitTest
                 try
                 {
                     if (_moving) { _context.SetHudMove(0f, 0f); _context.EndHudMove(); }
+                    FlushMovementRecovery();
+                    FlushMovementRebaseReports();
                     FlushCandidateDiagnostics();
                 }
                 finally
                 {
-                    if (_session != null) _session.UsageTrace = null;
+                    if (_session != null)
+                    {
+                        _session.UsageTrace = null;
+                        _session.CaptureRecoveryEvidence = false;
+                    }
                     try { _bootstrap?.Dispose(); }
                     finally { _configDescriptions.Dispose(); _triggerDocuments.Dispose(); }
                 }
@@ -1378,6 +1697,44 @@ namespace AbilityKit.Game.Test.UnitTest
             private sealed class NetworkControl
             {
                 public int Revision, SendLatencyMs, ReceiveLatencyMs, JitterMs, Seed;
+            }
+        }
+
+        private sealed class ReceiveDelaySweep
+        {
+            private static readonly int[] Latencies = { 0, 90, 180, 0 };
+            private int _phase, _firstConfirmed, _lastConfirmed, _samples, _lead;
+            private float _distance;
+            private double? _started;
+            private bool _applied;
+
+            internal int Revision => _phase + 1;
+            internal int Latency => Latencies[_phase];
+            internal bool Completed => _phase == Latencies.Length;
+            internal void Applied() => _applied = true;
+
+            internal void Observe(string resultPath, int actor, int confirmed, int predicted, float distance)
+            {
+                if (!_applied || Completed || confirmed <= _lastConfirmed) return;
+                var now = Time.realtimeSinceStartupAsDouble;
+                _started ??= now;
+                var elapsed = now - _started.Value;
+                if (elapsed < 0.25) return;
+                if (_samples == 0) _firstConfirmed = confirmed;
+                _lastConfirmed = confirmed;
+                _samples++;
+                _lead = Math.Max(_lead, predicted - confirmed);
+                _distance = Mathf.Max(_distance, distance);
+                if (elapsed < 0.55 || _samples < 3) return;
+                File.AppendAllText(resultPath + ".sweep.jsonl", JsonConvert.SerializeObject(new {
+                    Revision, Latency, actor, samples = _samples, firstConfirmed = _firstConfirmed,
+                    lastConfirmed = confirmed, lead = _lead, maxDistance = _distance, elapsed
+                }) + Environment.NewLine);
+                _phase++;
+                _applied = false;
+                _started = null;
+                _samples = _lead = 0;
+                _distance = 0f;
             }
         }
     }

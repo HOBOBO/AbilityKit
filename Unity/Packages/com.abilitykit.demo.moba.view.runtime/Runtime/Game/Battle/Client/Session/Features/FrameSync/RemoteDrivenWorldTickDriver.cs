@@ -13,6 +13,7 @@ namespace AbilityKit.Game.Flow
         public readonly float FixedDeltaSeconds;
         public readonly int StepsBudget;
         public readonly int LastServerAckFrame;
+        internal readonly bool PredictionPaused;
 
         public RemoteDrivenWorldTickOptions(
             BattleStartPlan plan,
@@ -22,7 +23,7 @@ namespace AbilityKit.Game.Flow
             int lastTickedFrame,
             float fixedDeltaSeconds,
             int stepsBudget,
-            int lastServerAckFrame = 0)
+            int lastServerAckFrame = 0, bool predictionPaused = false)
         {
             Plan = plan;
             Handles = handles;
@@ -32,6 +33,7 @@ namespace AbilityKit.Game.Flow
             FixedDeltaSeconds = fixedDeltaSeconds;
             StepsBudget = stepsBudget;
             LastServerAckFrame = lastServerAckFrame;
+            PredictionPaused = predictionPaused;
         }
     }
 
@@ -41,7 +43,7 @@ namespace AbilityKit.Game.Flow
     internal static class RemoteDrivenWorldTickDriver
     {
         internal static int TickSettled(RemoteDrivenWorldTickOptions options, MobaSettledFrameSession settled,
-            System.Action<int> onCommittedFrame)
+            System.Action<int> onCommittedFrame, System.Action<int, int, bool> observeStep = null)
         {
             settled?.Tick();
             var handles = options.Handles;
@@ -51,8 +53,8 @@ namespace AbilityKit.Game.Flow
 
             return SessionWorldCatchUpController.DriveSettled(handles.Runtime, handles.World,
                 handles.Capabilities.SnapshotProvider, stats, options.LastTickedFrame, settled.Receiver.TargetFrame,
-                settled.CanSubmit && options.Plan.Authority.EnableClientPrediction, options.FixedDeltaSeconds,
-                options.StepsBudget, packet => options.Snapshots?.Feed(packet), onCommittedFrame);
+                settled.CanSubmit && options.Plan.Authority.EnableClientPrediction && !options.PredictionPaused, options.FixedDeltaSeconds,
+                options.StepsBudget, packet => options.Snapshots?.Feed(packet), onCommittedFrame, observeStep);
         }
 
         public static int Tick(RemoteDrivenWorldTickOptions options)

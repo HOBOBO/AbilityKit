@@ -31,6 +31,16 @@ namespace AbilityKit.Game.Flow
             InputGeneration == next.InputGeneration && PlayerId == next.PlayerId &&
             next.ActorId > ActorId && next.EntityVersion == 1;
 
+        /// <summary>
+        /// 换人名单仍属旧输入代，只有指定新代的完整零水位基线能接管输入。
+        /// </summary>
+        internal bool AcceptsReplacementBaseline(in LocalStateSyncCastScope proof, Guid producer,
+            bool fullSnapshot, long terminalThrough) =>
+            fullSnapshot && terminalThrough == 0 && producer != Guid.Empty && producer != InputGeneration &&
+            proof.InputGeneration == producer && Generation == proof.Generation && WorldId == proof.WorldId &&
+            Stream == proof.Stream && PlayerId == proof.PlayerId && ActorId == proof.ActorId &&
+            EntityVersion == proof.EntityVersion;
+
         internal LocalStateSyncCastScope(int generation, ulong worldId, Guid stream, Guid inputGeneration,
             ulong playerId, int actorId, int entityVersion)
         {
@@ -283,6 +293,7 @@ namespace AbilityKit.Game.Flow
             }
         }
         internal bool HasBaseline => _revision > 0;
+        internal long AuthorityRevision => _revision;
         internal bool MovementEnabled { get; }
         internal int ProjectileMask { get; }
         internal int AuthorityTick { get; private set; }
@@ -360,6 +371,102 @@ namespace AbilityKit.Game.Flow
         /// Create 是 Restore 的子区间，Release 独立计量；不参与发布决策，也不代表完整网络处理耗时。
         /// </summary>
         internal bool MeasureRecovery { get; set; }
+        internal bool CaptureRecoveryEvidence { get; set; }
+        internal RecoveryEvidence LastRecoveryEvidence { get; private set; }
+
+        /// <summary>
+        /// 只观察一次已发布的恢复，不作为候选世界的准入条件。
+        /// 账本对账只覆盖普通的原 Tick 重演，不解释已有的方向重基准或暂停恢复配方。
+        /// </summary>
+        internal sealed class RecoveryEvidence
+        {
+            internal RecoveryEvidence(long revision, int baselineTick, int targetTick, long terminalThrough,
+                TObservation authority, TObservation imported, bool importObserved,
+                IReadOnlyList<(int Tick, long Sequence)> expectedInputs)
+            {
+                Revision = revision;
+                BaselineTick = baselineTick;
+                TargetTick = targetTick;
+                TerminalThrough = terminalThrough;
+                Authority = authority;
+                Imported = imported;
+                ImportObserved = importObserved;
+                ExpectedInputs = expectedInputs;
+            }
+
+            internal long Revision { get; }
+            internal int BaselineTick { get; }
+            internal int TargetTick { get; }
+            internal long TerminalThrough { get; }
+            internal TObservation Authority { get; }
+            internal TObservation Imported { get; }
+            internal bool ImportObserved { get; }
+            internal IReadOnlyList<(int Tick, long Sequence)> ExpectedInputs { get; }
+
+            internal string CompareImport(Func<int, TObservation, TObservation, bool?> compare)
+            {
+                if (!ImportObserved || compare == null) return "NotComparable";
+                return compare(BaselineTick, Authority, Imported) switch
+                {
+                    true => "Matched",
+                    false => "Different",
+                    null => "NotComparable"
+                };
+            }
+
+            internal (string Status, int? Tick, long? ExpectedSequence, long? ActualSequence) CompareLedger(
+                IReadOnlyList<(int Tick, long? Input, TObservation State, string Rejection,
+                    IReadOnlyList<LocalStateSyncTickCommand> Commands)> steps)
+            {
+                if (ExpectedInputs == null || steps.Count != TargetTick - BaselineTick)
+                    return ("NotComparable", null, null, null);
+                var expectedIndex = 0;
+                var tick = BaselineTick;
+                foreach (var step in steps)
+                {
+                    if (step.Tick != ++tick) return ("NotComparable", tick, null, null);
+                    foreach (var command in step.Commands)
+                    {
+                        var expected = expectedIndex < ExpectedInputs.Count ? ExpectedInputs[expectedIndex] : ((int, long)?)null;
+                        if (expected is not { } input || input.Item1 != tick || command.Tick != tick || input.Item2 != command.Sequence)
+                            return ("Different", tick, expected?.Item2, command.Sequence);
+                        expectedIndex++;
+                    }
+                    if (expectedIndex < ExpectedInputs.Count && ExpectedInputs[expectedIndex].Tick == tick)
+                        return ("Different", tick, ExpectedInputs[expectedIndex].Sequence, null);
+                }
+                return expectedIndex == ExpectedInputs.Count ? ("Matched", null, null, null) :
+                    ("Different", ExpectedInputs[expectedIndex].Tick, ExpectedInputs[expectedIndex].Sequence, null);
+            }
+
+            internal (string Status, string Reason, int Ticks, int MatchedTicks, int? FirstDifferentTick,
+                int? FirstUncomparableTick) CompareReplay(
+                IReadOnlyList<(int Tick, long? Input, TObservation State, string Rejection,
+                    IReadOnlyList<LocalStateSyncTickCommand> Commands)> steps, Func<int, TObservation, bool?> compareIndependent)
+            {
+                if (steps.Count == 0 && TargetTick == BaselineTick)
+                    return ("NotRequired", "NoReplayWindow", 0, 0, null, null);
+                var ledger = CompareLedger(steps);
+                if (ledger.Status != "Matched")
+                    return ("NotVerified", "InputLedgerNotMatched", steps.Count, 0, null, ledger.Tick);
+                if (compareIndependent == null)
+                    return ("NotVerified", "NoIndependentReference", steps.Count, 0, null, null);
+                var matchedTicks = 0;
+                int? firstMissing = null, firstDifferent = null;
+                foreach (var step in steps)
+                {
+                    var matched = compareIndependent(step.Tick, step.State);
+                    if (!matched.HasValue) firstMissing ??= step.Tick;
+                    else if (!matched.Value) firstDifferent ??= step.Tick;
+                    else matchedTicks++;
+                }
+                if (firstDifferent.HasValue)
+                    return ("Different", "IndependentObservationDifferent", steps.Count, matchedTicks, firstDifferent, firstMissing);
+                return firstMissing.HasValue
+                    ? ("NotComparable", "IncompleteIndependentReference", steps.Count, matchedTicks, null, firstMissing)
+                    : ("Matched", "IndependentObservationsMatched", steps.Count, matchedTicks, null, null);
+            }
+        }
         internal (long Restore, long Replay, int ReplayTicks, long Publish, long Create, long Release)? LastRecoveryTiming { get; private set; }
         internal (long WorldCreate, long Assemble, long Import, long AllocatedBytes)? LastRestoreTiming { get; private set; }
         /// <summary>
@@ -554,6 +661,7 @@ namespace AbilityKit.Game.Flow
             PausedHoldSequence = 0;
             PausedHoldRevision = stamp.Revision;
             LastRecoveryTiming = null;
+            LastRecoveryEvidence = null;
             LastRestoreTiming = null;
             LastInputRejection = null;
             LastReplay = Array.Empty<(int, long?, TObservation, string, IReadOnlyList<LocalStateSyncTickCommand>)>();
@@ -656,6 +764,8 @@ namespace AbilityKit.Game.Flow
                 candidate.Restore(anchor.State);
                 var replayStart = measure ? Stopwatch.GetTimestamp() : 0;
                 if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
+                var evidence = CaptureRecoveryEvidence ? ObserveImport(candidate, in anchor, targetTick, rebased == null) : null;
+                if (!IsCurrentAttempt()) return LocalStateSyncCastResult.Ignored;
                 phase = LocalStateSyncCastRecoveryFailure.RemoteLifetime;
                 if (_remoteDirections != null && (candidate is not ILocalStateSyncRemoteDirectionWorld remote ||
                     !remote.TryReadRemotePose(_remoteActorId, _remoteVersion, out _, out _)))
@@ -701,6 +811,7 @@ namespace AbilityKit.Game.Flow
                 _observation = observation;
                 _hasPublishedRemoteDirection = remoteCovered;
                 LastReplay = steps;
+                LastRecoveryEvidence = evidence;
                 if (_experimentPausedHolds && HasInputBarrier) PausedHoldPublications++;
                 var releaseStart = measure ? Stopwatch.GetTimestamp() : 0;
                 if (measure && next is ILocalStateSyncRestoreDiagnostics restored) LastRestoreTiming = restored.RestoreTiming;
@@ -751,6 +862,32 @@ namespace AbilityKit.Game.Flow
                     Suspend();
                 return result;
             }
+        }
+
+        private RecoveryEvidence ObserveImport(ILocalStateSyncCastWorld<TAnchor, TObservation> candidate,
+            in LocalStateSyncCastAnchor<TAnchor, TObservation> anchor, int targetTick, bool ordinaryReplay)
+        {
+            var imported = default(TObservation);
+            var observed = false;
+            try { imported = candidate.Read(); observed = true; }
+            catch (Exception) { }
+            var stamp = anchor.Stamp;
+            List<(int Tick, long Sequence)> expected = null;
+            if (ordinaryReplay)
+            {
+                expected = new List<(int Tick, long Sequence)>(_pending.Count);
+                foreach (var pending in _pending)
+                {
+                    if (pending.Tick <= stamp.Tick || pending.Barrier != LocalStateSyncInputBarrier.None)
+                    {
+                        expected = null;
+                        break;
+                    }
+                    if (pending.Tick <= targetTick) expected.Add((pending.Tick, pending.Sequence));
+                }
+            }
+            return new RecoveryEvidence(stamp.Revision, stamp.Tick, targetTick, TerminalThrough,
+                anchor.Observation, imported, observed, expected);
         }
 
         /// <summary>

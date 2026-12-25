@@ -21,6 +21,8 @@ namespace AbilityKit.Game.Flow
         private readonly BattleSessionDiagnostics _diagnostics;
         private PredictionViewBridge _predictionViewBridge;
         internal SettledComparisonHistory ComparisonHistory { get; set; }
+        internal Action<int, int, bool> SettledStepObserver { get; set; }
+        internal bool PredictionPaused { get; set; }
 
         internal BattleSimulationRuntime(
             BattleSessionState state,
@@ -180,7 +182,7 @@ namespace AbilityKit.Game.Flow
                 RemoteDrivenLastTickedFrame,
                 fixedDeltaSeconds,
                 SessionSimRuntimeTuning.MaxCatchUpStepsPerUpdate,
-                lastServerAckFrame);
+                lastServerAckFrame, PredictionPaused);
             if (plan.UsesSettledFrames)
             {
                 TickSettledPresentation(in tickOptions, context);
@@ -208,7 +210,7 @@ namespace AbilityKit.Game.Flow
             if (!options.Plan.Authority.EnableClientPrediction || producer == null || context?.EntityWorld == null)
             {
                 history?.Clear();
-                RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.TickSettled(options, context?.SettledFrames, null);
+                RemoteDrivenLastTickedFrame = RemoteDrivenWorldTickDriver.TickSettled(options, context?.SettledFrames, null, SettledStepObserver);
                 return;
             }
 
@@ -219,7 +221,7 @@ namespace AbilityKit.Game.Flow
                     history?.Capture(frame, producer);
                     if (frame == presentation.SettledPoseFrame)
                         _predictionViewBridge.FindSettledPoseCorrections(producer, presentation.SettledPoseCorrections);
-                });
+                }, SettledStepObserver);
             if (context.SettledFrames?.CanAdvance != true || RemoteDriven.World == null ||
                 (RemoteDriven.World.Services?.TryResolve<IWorldFrameGuard>(out var guard) == true && !guard.CanCommit))
             {

@@ -489,20 +489,6 @@ namespace AbilityKit.Game
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             DrawLocalDebugShortcuts();
-            if (_entry.DebugEnabled && ResolveBattleContext() is { } context &&
-                BattleSessionFeature.ResolveComparisonSession(context) is { } session)
-            {
-                var unavailable = !context.Plan.UsesStateSyncAuthority && !context.Plan.Authority.EnableClientPrediction;
-                var label = unavailable ? "当前帧同步未启用预测" :
-                    !session.ComparisonRequested ? "开启预测 / 确认对照" :
-                    session.TryReadComparison(out var predicted, out var confirmed)
-                        ? $"原色预测 {predicted} / 灰色确认 {confirmed} · 关闭"
-                        : "对照等待双源 · 关闭";
-                var bounds = new Rect(Screen.width - 294f, 10f, 284f, 32f);
-                if (unavailable) GUI.Box(bounds, label);
-                else if (GUI.Button(bounds, label))
-                    session.SetComparisonRequested(!session.ComparisonRequested);
-            }
             _entry.DispatchRuntimeGUI(drawBridgeStatus: true);
 #else
             _entry.DispatchRuntimeGUI(drawBridgeStatus: false);

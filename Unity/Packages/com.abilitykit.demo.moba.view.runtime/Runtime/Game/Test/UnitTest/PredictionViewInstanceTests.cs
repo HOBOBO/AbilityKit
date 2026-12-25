@@ -237,6 +237,29 @@ namespace AbilityKit.Game.Test.UnitTest
                 Assert.That(owner.TryGetComparisonContexts(true, out var predictedView, out var confirmedView), Is.True);
                 Assert.That(Position(predictedView, 7).x, Is.EqualTo(4));
                 Assert.That(Position(confirmedView, 7).x, Is.EqualTo(1));
+                Assert.That(predictedView.EntityLookup.TryResolve(predictedView.EntityWorld, new BattleNetId(7), out var original), Is.True);
+                source.Producer = null;
+                owner.SyncProjectionViews(suspendStateComparison: true);
+                owner.SyncProjectionViews(suspendStateComparison: true);
+                Assert.That(owner.TryReadComparison(true, out _, out _), Is.False);
+                Assert.That(owner.TryGetComparisonContexts(true, out _, out _), Is.False);
+                Assert.That(owner.ProjectionViewCount, Is.EqualTo(2));
+                predicted = new TestProjectionProducer();
+                predicted.Set(7, 9);
+                source.Producer = predicted;
+                source.ProjectionEpoch++;
+                owner.SyncProjectionViews();
+                Assert.That(owner.TryGetComparisonContexts(true, out var resumed, out var paired), Is.True);
+                Assert.That(resumed, Is.SameAs(predictedView));
+                Assert.That(paired, Is.SameAs(confirmedView));
+                Assert.That(Position(resumed, 7).x, Is.EqualTo(9));
+                Assert.That(resumed.EntityLookup.TryResolve(resumed.EntityWorld, new BattleNetId(7), out var retained), Is.True);
+                Assert.That(retained.Id, Is.EqualTo(original.Id));
+                predicted.ModelCode++;
+                source.ProjectionEpoch++;
+                owner.SyncProjectionViews();
+                Assert.That(resumed.EntityLookup.TryResolve(resumed.EntityWorld, new BattleNetId(7), out var replaced), Is.True);
+                Assert.That(replaced.Id, Is.Not.EqualTo(retained.Id));
                 authority.Producer = null;
                 owner.SyncProjectionViews();
                 Assert.That(predictedView.EntityLookup.Count, Is.Zero);
@@ -516,6 +539,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
         private sealed class TestProjectionProducer : IActorProjectionProducer
         {
+            public int ModelCode { get; set; } = 42;
             private readonly Dictionary<int, float> _positions = new Dictionary<int, float>();
 
             public void Set(int actorId, float x) => _positions[actorId] = x;
@@ -538,10 +562,10 @@ namespace AbilityKit.Game.Test.UnitTest
                     buffer.Add(ExtractFull(actor.Key));
             }
 
-            private static ActorProjectionData Create(int actorId, float x,
+            private ActorProjectionData Create(int actorId, float x,
                 ActorProjectionFields fields) =>
                 new ActorProjectionData(actorId, x, 0, 0, 0, 0, 0, 1,
-                    1, 1, 1, 100, 100, 1, 0, 0, 1, 42, 0, fields);
+                    1, 1, 1, 100, 100, 1, 0, 0, 1, ModelCode, 0, fields);
         }
     }
 }

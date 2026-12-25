@@ -18,6 +18,34 @@ namespace AbilityKit.Game.Flow
         private object _comparisonSession;
         internal bool ComparisonRequested { get; private set; }
 
+        internal void SetSettledStepObserver(System.Action<int, int, bool> observer)
+        {
+            if (_plan.UsesSettledFrames) _runtime.Simulation.SettledStepObserver = observer;
+        }
+
+        internal bool CanTogglePrediction => _plan.UsesStateSyncAuthority
+            ? _runtime.Recovery.HasNetworkPredictionBinding
+            : _plan.UsesSettledFrames && _plan.Authority.EnableClientPrediction;
+
+        internal bool PredictionRequested => _plan.UsesStateSyncAuthority
+            ? !_runtime.Recovery.NetworkPredictionPaused
+            : !_runtime.Simulation.PredictionPaused;
+
+        internal bool PredictionActive => CanTogglePrediction && PredictionRequested &&
+            (!_plan.UsesStateSyncAuthority || _runtime.Recovery.HostedBattleCast?.HasPrediction == true);
+
+        internal double? NetworkRttSeconds => _runtime.LockstepRecovery.IsPaused ||
+            _session?.NetworkTransport?.IsAuthenticated != true ? null :
+            _runtime.Recovery.NetworkRttSeconds ?? (_hudClock?.Estimate is { HasClockSync: true } sample
+                ? sample.RttSecondsEwma : _state.GatewayRoomTimeSync.HasClockSync ? _state.GatewayRoomTimeSync.RttSecondsEwma : (double?)null);
+
+        internal void SetPredictionRequested(bool enabled)
+        {
+            if (!CanTogglePrediction || PredictionRequested == enabled) return;
+            if (_plan.UsesStateSyncAuthority) _runtime.Recovery.SetNetworkPredictionPaused(!enabled);
+            else _runtime.Simulation.PredictionPaused = !enabled;
+        }
+
         internal static BattleSessionFeature ResolveComparisonSession(BattleContext context)
         {
             if (context == null) return null;
@@ -65,12 +93,13 @@ namespace AbilityKit.Game.Flow
         {
             if (!ComparisonRequested) return;
             var hosted = _runtime.Recovery.HostedBattleCast;
-            if (hosted?.HasPrediction != true || _runtime.Recovery.PendingStateImport || !ReferenceEquals(hosted, _comparisonSession))
+            if (_runtime.Recovery.PendingStateImport || !ReferenceEquals(hosted, _comparisonSession))
             {
                 if (_comparisonSession != null) _runtime.Presentation.HideComparisonViews(true, _plan.World.WorldId);
                 _comparisonSession = null;
-                if (hosted?.HasPrediction != true || _runtime.Recovery.PendingStateImport) return;
+                if (_runtime.Recovery.PendingStateImport) return;
             }
+            if (hosted?.HasPrediction != true) return;
             if (_comparisonSession != null && TryReadComparison(out _, out _)) return;
             _comparisonSession = hosted;
             _runtime.Presentation.ShowComparisonViews(true, _plan.World.WorldId, _ctx, _flow, DestroyEntityTree,

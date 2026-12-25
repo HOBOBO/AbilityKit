@@ -7,11 +7,141 @@ namespace AbilityKit.Demo.Moba.Tests.StateSync;
 
 public sealed partial class MobaStateSyncBattleWorldCandidateTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Recovery_evidence_is_opt_in_and_does_not_change_original_tick_replay(bool enabled)
+    {
+        var scope = BatchScope();
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe(), movementEnabled: true)
+            { CaptureRecoveryEvidence = enabled };
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
+        Assert.True(session.Advance(11, null));
+        Assert.True(session.AdvanceBatch(in scope, 12, [new(12, 1, 1, 1, 0), new(12, 2, 1, 0, 1)]));
+        Assert.True(session.Advance(13, null));
+
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 11, 2));
+        Assert.Equal(13, session.Observation);
+        Assert.Equal(2, session.PublishedRevision);
+        Assert.Equal(new[] { 12, 13 }, session.LastReplay.Select(step => step.Tick));
+        if (!enabled)
+        {
+            Assert.Null(session.LastRecoveryEvidence);
+            return;
+        }
+
+        var evidence = Assert.IsType<LocalStateSyncCastSession<int, int>.RecoveryEvidence>(session.LastRecoveryEvidence);
+        Assert.Equal((2L, 11, 13, 0L), (evidence.Revision, evidence.BaselineTick, evidence.TargetTick, evidence.TerminalThrough));
+        Assert.Equal("Matched", evidence.CompareImport((tick, expected, actual) => tick == expected && expected == actual));
+        Assert.Equal(new[] { (12, 1L), (12, 2L) }, evidence.ExpectedInputs);
+        Assert.Equal("Matched", evidence.CompareLedger(session.LastReplay).Status);
+        Assert.Equal("NotVerified", evidence.CompareReplay(session.LastReplay, null!).Status);
+        var agreement = evidence.CompareReplay(session.LastReplay, (tick, actual) => actual == tick);
+        Assert.Equal("Matched", agreement.Status);
+        Assert.Equal(2, agreement.MatchedTicks);
+        var difference = evidence.CompareReplay(session.LastReplay, (tick, actual) => actual == (tick == 13 ? 14 : tick));
+        Assert.Equal("Different", difference.Status);
+        Assert.Equal(13, difference.FirstDifferentTick);
+        Assert.Equal(1, difference.MatchedTicks);
+        var partial = evidence.CompareReplay(session.LastReplay, (tick, actual) => tick == 12 ? null : actual == tick);
+        Assert.Equal("NotComparable", partial.Status);
+        Assert.Equal(12, partial.FirstUncomparableTick);
+        Assert.Equal(1, partial.MatchedTicks);
+        var differenceAfterGap = evidence.CompareReplay(session.LastReplay, (tick, actual) => tick == 12 ? null : false);
+        Assert.Equal("Different", differenceAfterGap.Status);
+        Assert.Equal(12, differenceAfterGap.FirstUncomparableTick);
+        Assert.Equal(13, differenceAfterGap.FirstDifferentTick);
+
+        var missing = session.LastReplay.ToArray();
+        missing[0].Commands = new[] { missing[0].Commands[0] };
+        Assert.Equal(("Different", (int?)12, (long?)2, (long?)null), evidence.CompareLedger(missing));
+        missing[0].Commands = new LocalStateSyncTickCommand[] { new(11, 1, 1, 1, 0), new(12, 2, 1, 0, 1) };
+        Assert.Equal(("Different", (int?)12, (long?)1, (long?)1), evidence.CompareLedger(missing));
+        Assert.Equal("NotComparable", evidence.CompareLedger(missing.Skip(1).ToArray()).Status);
+        Assert.Equal("NotVerified", evidence.CompareReplay(missing.Skip(1).ToArray(), (_, _) =>
+            throw new InvalidOperationException("incomplete ledger is not comparable")).Status);
+        Assert.Equal("NotVerified", evidence.CompareReplay(missing.Take(0).ToArray(), (_, _) =>
+            throw new InvalidOperationException("missing replay is not comparable")).Status);
+
+        var stamp = new LocalStateSyncCastStamp(in scope, 12, 3);
+        var badExpectedAnchor = new LocalStateSyncCastAnchor<int, int>(in stamp, 12, 99);
+        var terminal = new LocalStateSyncCastTerminalProof(in stamp, 2);
+        Assert.Equal(LocalStateSyncCastResult.Published, session.Adopt(in badExpectedAnchor, terminal));
+        Assert.Equal("Different", session.LastRecoveryEvidence.CompareImport((_, expected, imported) => expected == imported));
+        Assert.Equal(13, session.Observation);
+    }
+
+    [Fact]
+    public void Unavailable_import_observation_does_not_reject_candidate_or_assert_agreement()
+    {
+        var scope = BatchScope();
+        var candidate = new CandidatePublicationProbe();
+        var readCount = 0;
+        candidate.AfterRead = () =>
+        {
+            if (++readCount == 1) throw new InvalidOperationException("diagnostic import observation unavailable");
+        };
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => candidate) { CaptureRecoveryEvidence = true };
+        Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
+        Assert.Equal(10, session.Observation);
+        Assert.Null(session.LastCandidateFailure);
+        Assert.Equal("NotComparable", session.LastRecoveryEvidence.CompareImport((_, expected, actual) => expected == actual));
+        Assert.Equal("NotRequired", session.LastRecoveryEvidence.CompareReplay(session.LastReplay, (tick, actual) => actual == tick).Status);
+    }
+
+    [Theory]
+    [InlineData("match")]
+    [InlineData("missing")]
+    [InlineData("different")]
+    public void Recovery_replay_reference_uses_a_continuously_stepped_authority_world(string mode)
+    {
+        using var authority = new BattleWorld("replay-reference-authority", movement: true);
+        var scope = authority.CreateScope();
+        using var session = new LocalStateSyncCastSession<LocalStateSyncBattleCastCut, LocalStateSyncBattleCastObservation>(
+            in scope, () => new LocalStateSyncBattleCastWorld(in scope, Delta,
+                () => BattleWorld.Build("replay-reference-candidate", movement: true)), movementEnabled: true)
+            { CaptureRecoveryEvidence = true };
+        authority.Step();
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, authority.CaptureSettledRoster(scope, 1), 1, 0));
+        authority.Step();
+        var delayed = authority.CaptureSettledRoster(scope, 2);
+        Assert.True(session.Advance(2, null));
+        var reference = new Dictionary<int, LocalStateSyncBattleCastObservation>();
+        for (var tick = 3; tick <= 7; tick++)
+        {
+            float? direction = tick == 3 ? 1f : tick == 6 ? 0f : null;
+            authority.Step(moveX: direction);
+            reference.Add(tick, authority.CaptureObservation());
+            Assert.True(direction.HasValue ? session.AdvanceMovement(tick, tick == 3 ? 1 : 2, direction.Value, 0f) : session.Advance(tick, null));
+        }
+        Assert.Equal(LocalStateSyncCastResult.Published, Deliver(session, delayed, 2, 0));
+        var evidence = session.LastRecoveryEvidence;
+        Assert.Equal("Matched", evidence.CompareImport((tick, expected, actual) =>
+            expected.Tick == tick && actual.Tick == tick && expected.Position.Equals(actual.Position)));
+        Assert.Equal("Matched", evidence.CompareLedger(session.LastReplay).Status);
+        Assert.Equal(5, session.LastReplay.Count);
+        Assert.Equal(new[] { (3, 1L), (6, 2L) }, evidence.ExpectedInputs);
+        Assert.Equal(new[] { 3, 6 }, session.LastReplay.Where(step => step.Commands.Count > 0).Select(step => step.Tick));
+        var result = evidence.CompareReplay(session.LastReplay, (tick, actual) =>
+        {
+            if (mode == "missing" && tick == 4) return null;
+            var expected = reference[tick];
+            var expectedX = expected.Position.X + (mode == "different" && tick == 5 ? 0.01f : 0f);
+            return actual.Tick == expected.Tick && actual.Position.X == expectedX && actual.Position.Z == expected.Position.Z;
+        });
+        Assert.Equal(mode == "match" ? "Matched" : mode == "missing" ? "NotComparable" : "Different", result.Status);
+        Assert.Equal(mode == "match" ? 5 : 4, result.MatchedTicks);
+        Assert.Equal(mode == "missing" ? 4 : (int?)null, result.FirstUncomparableTick);
+        Assert.Equal(mode == "different" ? 5 : (int?)null, result.FirstDifferentTick);
+        Assert.Equal(reference[7].Position, session.Observation.Position);
+    }
+
     [Fact]
     public void Direction_rebase_preserves_spacing_stop_and_original_identity_across_partial_proofs()
     {
         var scope = BatchScope();
-        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe(), movementEnabled: true);
+        using var session = new LocalStateSyncCastSession<int, int>(in scope, () => new BatchWorldProbe(), movementEnabled: true)
+            { CaptureRecoveryEvidence = true };
         Assert.Equal(LocalStateSyncCastResult.Published, CommitProbe(session, 10, 1));
         Assert.True(session.AdvanceBatch(in scope, 11, [new(11, 1, 1, 1, 0), new(11, 2, 1, 0, 1)]));
         Assert.True(session.Advance(12, null));
@@ -25,6 +155,7 @@ public sealed partial class MobaStateSyncBattleWorldCandidateTests
             Assert.Equal(1, session.TerminalThrough);
             Assert.Equal(18, session.ClockTick);
             Assert.Equal(3, session.LastInputSequence);
+            Assert.Equal("NotComparable", session.LastRecoveryEvidence.CompareLedger(session.LastReplay).Status);
             var replay = session.LastReplay.Where(step => step.Input.HasValue).ToArray();
             Assert.Equal(new[] { baseline + 1, baseline + 3 }, replay.Select(step => step.Tick));
             var move = Assert.Single(replay[0].Commands);

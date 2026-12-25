@@ -48,6 +48,7 @@ namespace AbilityKit.Game.Flow
         }
 
         internal MobaSettledFrameReceiver Receiver { get; private set; }
+        internal WireSettledIdentity Identity => _identity;
         internal MobaFrameInputTiming InputTiming { get; } = new MobaFrameInputTiming();
         internal ulong WorldId => _request.WorldId;
         internal int RecoveryTarget { get; private set; }

@@ -49,7 +49,9 @@ namespace AbilityKit.Game.Test.UnitTest
         private static readonly TimeSpan StateWriteInterval = TimeSpan.FromSeconds(1);
         private static readonly TimeSpan SoloLobbyObservationDuration = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan SkillObservationDuration = TimeSpan.FromSeconds(3);
-        private static readonly TimeSpan MovementInputDuration = TimeSpan.FromSeconds(2.8);
+        private static readonly TimeSpan MovementApproachTimeout = TimeSpan.FromSeconds(12);
+        private const float SkillLaneMaxDistance = 8f;
+        private const float MovementStopDistance = SkillLaneMaxDistance - 1f;
         private static readonly TimeSpan MovementCatchUpTimeout = TimeSpan.FromSeconds(20);
         private const int SkillSettleRequiredFrames = 30;
         private const float SkillSettlePositionEpsilon = 0.02f;
@@ -81,7 +83,7 @@ namespace AbilityKit.Game.Test.UnitTest
         private static int _battleBaselineFrame;
         private static Vector3 _ownerBaselinePosition;
         private static bool _hasOwnerBaseline;
-        private static bool _movementStopped;
+        private static DateTime _movementStoppedUtc;
         private static bool _movementValidated;
         private static bool _hasMovementProgress;
         private static float _lastMovementProgress;
@@ -97,6 +99,7 @@ namespace AbilityKit.Game.Test.UnitTest
         private static bool _frameReplacementRequested;
         private static int _replacementFrame;
         private static int _replacementActorId;
+        private static bool _replacementTintVerified;
         private static int _comparisonRenderFrame = -1;
         private static int _framePairs, _frameLead;
         private static string _frameNetworkRevision = string.Empty;
@@ -295,7 +298,7 @@ namespace AbilityKit.Game.Test.UnitTest
                 entry != null && entry.TryGet(out BattleContext comparisonContext) && comparisonContext != null)
             {
                 if (_options.RunMode != ClientRunMode.ColdReconnect && _movementStartedUtc != default &&
-                    _comparisonRenderFrame != Time.frameCount && !string.IsNullOrEmpty(_options.NetworkControlPath))
+                    _comparisonRenderFrame != Time.frameCount && (_options.DelaySweep || !string.IsNullOrEmpty(_options.NetworkControlPath)))
                     StateSyncPredictionProbe.PollNetwork(comparisonContext, _options, ref _frameNetworkRevision, ref _frameReadDenials);
                 SampleSettledComparison(comparisonContext);
             }
@@ -436,13 +439,14 @@ namespace AbilityKit.Game.Test.UnitTest
 
                 case ClientStage.BattleReady:
                     if (!File.Exists(_options!.MovementSignalPath)) return;
+                    if (_lobbyRound > 1 && !BothStateSyncClientsReady("entered")) return;
                     var movementContext = RequireBattleContext(entry);
                     if (movementContext.SettledFrames?.Fault is { } settledFault)
                         throw new InvalidOperationException($"Settled frame stream failed: {settledFault}");
                     if (!movementContext.CanSubmitGameplayInput) return;
                     if (_options.RunMode == ClientRunMode.StateSyncPrediction)
                     {
-                        _stateSyncPrediction = new StateSyncPredictionProbe(movementContext, _options);
+                        _stateSyncPrediction = new StateSyncPredictionProbe(movementContext, _options.ForLobbyRound(_lobbyRound));
                         SetStage(ClientStage.ObservingStateSyncPrediction, "formal network HUD prediction and committed snapshot recovery");
                         return;
                     }
@@ -457,6 +461,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         throw new InvalidOperationException(
                             $"FrameSync headless probe requires Lockstep, got {movementContext.Plan.Sync.SyncMode}.");
                     }
+                    if (!VerifyNetworkHud(movementContext)) return;
                     _movementActor = movementContext.LocalActorId;
                     _movementStartedUtc = DateTime.UtcNow;
                     if (_options.CompareWorlds)
@@ -478,30 +483,80 @@ namespace AbilityKit.Game.Test.UnitTest
                     return;
 
                 case ClientStage.ObservingStateSyncPrediction:
-                    if (_stateSyncPrediction!.Tick()) Finish(true, "StateSync formal network prediction evidence passed.");
+                    if (!_stateSyncPrediction!.Tick()) return;
+                    if (_lobbyRound == _options!.StateSyncLobbyRounds)
+                    {
+                        Finish(true, "StateSync formal network prediction evidence passed.");
+                        return;
+                    }
+                    SetStage(ClientStage.WaitingForPeerExit, $"round {_lobbyRound} passed; waiting for peer");
+                    return;
+
+                case ClientStage.WaitingForPeerExit:
+                    if (!BothStateSyncClientsReady("passed")) return;
+                    _returnRoomId = _controller!.CurrentRoomId;
+                    _returnPlayerId = _controller.LocalPlayerId;
+                    _flow!.ReturnToBoot();
+                    SetStage(ClientStage.ReturningToLobby, $"leaving round {_lobbyRound} for lobby");
+                    return;
+
+                case ClientStage.ReturningToLobby:
+                    if (_flow!.IsFaulted) throw new InvalidOperationException("StateSync lobby return faulted.");
+                    if (_flow.CurrentPhase != MobaRootState.Lobby || entry.TryGet(out BattleContext _)) return;
+                    _stateSyncPrediction!.Dispose();
+                    _stateSyncPrediction = null;
+                    _controller!.Cancel();
+                    _hudCheck = _hudConfirmed = 0;
+                    _hudDeadline = default;
+                    _hasOwnerBaseline = false;
+                    _battleBaselineFrame = 0;
+                    SetStage(ClientStage.WaitingForLobbyPeer, $"round {_lobbyRound} detached; in lobby");
+                    return;
+
+                case ClientStage.WaitingForLobbyPeer:
+                    if (!BothStateSyncClientsReady("lobby")) return;
+                    _lobbyRound++;
+                    StartOperation(_controller!.RestoreAsync(BuildLaunchSpec(), _returnPlayerId, _lifetime!.Token),
+                        ClientStage.RestoringActiveRoom, $"restoring {_returnRoomId} for round {_lobbyRound}");
+                    return;
+
+                case ClientStage.RestoringActiveRoom:
+                    if (!CompleteOperation()) return;
+                    if (_controller!.CurrentRoomId != _returnRoomId || _controller.LocalPlayerId != _returnPlayerId ||
+                        _controller.LastRestoreResult?.NextStep != MultiplayerRoomRestoreNextStep.EnterBattle)
+                        throw new InvalidOperationException($"Active room restore failed: {_controller.CurrentState}, {_controller.LastError}");
+                    SetStage(ClientStage.WaitingForBattle, $"round {_lobbyRound}: restored original room and player");
                     return;
 
                 case ClientStage.MovingPlayers:
-                    if (!_movementStopped && DateTime.UtcNow - _movementStartedUtc >= MovementInputDuration)
+                    var stopContext = RequireBattleContext(entry);
+                    var laneDistance = float.NaN;
+                    if (TryGetOwnerRuntimePosition(stopContext, out var ownerPosition, out _) &&
+                        TryGetSkillTargetState(stopContext, out _, out _, out var targetPosition, out _, out _))
                     {
-                        var stopContext = RequireBattleContext(entry);
-                        _acceptedBeforeStop = BattleFlowDebugProvider.InputSubmissionStats?.AcceptedCount ?? 0;
-                        stopContext.SetHudMove(0f, 0f);
-                        stopContext.EndHudMove();
-                        _movementStopped = true;
-                        SetStage(ClientStage.ObservingMovement, "movement stopped; waiting for synchronized settle");
+                        laneDistance = Vector3.Distance(ownerPosition, targetPosition);
                     }
+                    var reachedLane = laneDistance <= MovementStopDistance;
+                    if (!reachedLane && DateTime.UtcNow - _movementStartedUtc < MovementApproachTimeout) return;
+                    _acceptedBeforeStop = BattleFlowDebugProvider.InputSubmissionStats?.AcceptedCount ?? 0;
+                    stopContext.SetHudMove(0f, 0f);
+                    stopContext.EndHudMove();
+                    _movementStoppedUtc = DateTime.UtcNow;
+                    if (!reachedLane)
+                        throw new TimeoutException(
+                            $"Movement did not reach the skill lane. frame={stopContext.LastFrame}, distance={laneDistance:F3}, target={MovementStopDistance:F3}.");
+                    SetStage(ClientStage.ObservingMovement, $"movement stopped at distance={laneDistance:F3}; waiting for synchronized settle");
                     return;
 
                 case ClientStage.ObservingMovement:
                     var wait = _options!.Role == ClientRole.Owner
-                        ? TimeSpan.FromSeconds(4)
-                        : TimeSpan.FromSeconds(5);
-                    if (DateTime.UtcNow - _movementStartedUtc < wait) return;
+                        ? TimeSpan.FromSeconds(1.2)
+                        : TimeSpan.FromSeconds(2.2);
+                    if (DateTime.UtcNow - _movementStoppedUtc < wait) return;
                     var observationContext = RequireBattleContext(entry);
                     if (!HasCaughtUpToLastInputAck(observationContext))
                     {
-                        if (DateTime.UtcNow - _movementStartedUtc < wait + MovementCatchUpTimeout) return;
+                        if (DateTime.UtcNow - _movementStoppedUtc < wait + MovementCatchUpTimeout) return;
 
                         TryGetConfirmedFrame(observationContext, out var confirmedFrame);
                         var inputStats = BattleFlowDebugProvider.InputSubmissionStats;
@@ -531,7 +586,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     {
                         var replaced = RequireBattleContext(entry);
                         if (ObserveFrameReplacement(replaced, allowSubmit: true) &&
-                            (!_options.CompareWorlds || ObserveReplacementSkill(entry, replaced)))
+                            (!_options.CompareWorlds || ObserveReplacementSkill(entry, replaced) && _replacementTintVerified))
                             BeginColdRestartCheckpoint(entry, $"replacement actor {_replacementActorId} confirmed at frame {_replacementFrame}");
                         return;
                     }
@@ -567,7 +622,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     var skillTargetDistance = Vector3.Distance(
                         skillOwnerRuntimePosition,
                         _skillTargetBaselineRuntimePosition);
-                    if (skillTargetDistance > 8f)
+                    if (skillTargetDistance > SkillLaneMaxDistance)
                     {
                         throw new InvalidOperationException(
                             $"Skill probe target is outside the stable hit lane. distance={skillTargetDistance:F3}.");
@@ -659,6 +714,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     }
 
                     if (DateTime.UtcNow - _pauseSettleSampledAtUtc < PauseFreezeObservationDuration) return;
+                    VerifyHudLatencyAfterPause(pausedContext, paused: true);
                     if (confirmedFrame != _pauseSettleFrame)
                     {
                         throw new InvalidOperationException(
@@ -719,6 +775,7 @@ namespace AbilityKit.Game.Test.UnitTest
                         return;
                     }
                     if (DateTime.UtcNow - _completionSettleStartedUtc < TimeSpan.FromSeconds(2)) return;
+                    VerifyHudLatencyAfterPause(recoveryContext, paused: false);
                     Finish(
                         true,
                         $"Formal two-client MOBA flow passed including in-battle pause (confirmed frame {_pausedAtFrame}) " +
@@ -1029,6 +1086,89 @@ namespace AbilityKit.Game.Test.UnitTest
             return context;
         }
 
+        private static int _lobbyRound = 1;
+        private static string _returnRoomId = string.Empty;
+        private static uint _returnPlayerId;
+
+        private static bool BothStateSyncClientsReady(string phase)
+        {
+            var options = _options!;
+            var owner = options.Role == ClientRole.Owner;
+            var suffix = $".round-{_lobbyRound}.{phase}";
+            var own = (owner ? options.OwnerObservedSignalPath : options.MemberObservedSignalPath) + suffix;
+            if (!File.Exists(own)) File.WriteAllText(own, _controller!.CurrentRoomId);
+            return File.Exists((owner ? options.MemberObservedSignalPath : options.OwnerObservedSignalPath) + suffix);
+        }
+
+        private static int _hudCheck, _hudConfirmed;
+        private static DateTime _hudDeadline;
+
+        private static void VerifyHudLatencyAfterPause(BattleContext context, bool paused)
+        {
+            if (_hudCheck != 3) return;
+            var feature = AbilityKit.Game.Flow.BattleSessionFeature.ResolveComparisonSession(context);
+            var latency = GameObject.Find("NetworkHud")?.transform.Find("RoundTrip/Label")?.GetComponent<UnityEngine.UI.Text>()?.text;
+            if (feature == null || feature.NetworkRttSeconds.HasValue == paused ||
+                string.IsNullOrEmpty(latency) || latency.Contains("--") != paused)
+                throw new InvalidOperationException($"Unexpected HUD latency: paused={paused}, label={latency}, rtt={feature?.NetworkRttSeconds}.");
+            Debug.Log($"[MobaMultiplayerHeadless] HUD paused={paused}, latency={latency}");
+        }
+
+        private static bool VerifyNetworkHud(BattleContext context)
+        {
+            if (_hudCheck == 3 || !_options!.CompareWorlds || Environment.GetEnvironmentVariable("ABILITYKIT_MOBA_HUD_SMOKE") != "1") return true;
+            if (_hudDeadline == default) _hudDeadline = DateTime.UtcNow.AddSeconds(35);
+            var feature = AbilityKit.Game.Flow.BattleSessionFeature.ResolveComparisonSession(context);
+            var root = GameObject.Find("NetworkHud");
+            var latency = root?.transform.Find("RoundTrip/Label")?.GetComponent<UnityEngine.UI.Text>()?.text;
+            if (DateTime.UtcNow > _hudDeadline)
+                throw new TimeoutException($"HUD phase={_hudCheck}, root={root != null}, latency={latency}, supported={feature?.CanTogglePrediction}, comparison={feature?.ComparisonStatus}, mode={context.Plan.HostMode}.");
+            if (feature == null || !feature.CanTogglePrediction || root == null || string.IsNullOrEmpty(latency) || latency.Contains("--")) return false;
+            var prediction = root.transform.Find("Prediction").GetComponent<UnityEngine.UI.Button>();
+            var comparison = root.transform.Find("ConfirmedWorld").GetComponent<UnityEngine.UI.Button>();
+            if (!prediction.IsInteractable() || !comparison.IsInteractable()) return false;
+            var candidate = feature.HostedStateSyncRecovery.HostedBattleCast;
+            int confirmed, predicted;
+            if (context.Plan.UsesStateSyncAuthority)
+            {
+                if (candidate == null) return false;
+                confirmed = candidate.AuthorityTick;
+                predicted = candidate.HasPrediction ? candidate.PublishedTick : confirmed;
+            }
+            else
+            {
+                if (context.PredictionStats == null || !context.PredictionStats.TryGetFrames(new WorldId(context.Plan.World.WorldId), out var ack, out var ahead)) return false;
+                confirmed = ack.Value;
+                predicted = ahead.Value;
+            }
+            if (_hudCheck == 0)
+            {
+                if (predicted <= confirmed || !feature.TryReadComparison(out _, out _)) return false;
+                comparison.onClick.Invoke();
+                if (feature.ComparisonRequested || feature.TryReadComparison(out _, out _) || !feature.PredictionActive)
+                    throw new InvalidOperationException("Comparison did not close independently.");
+                prediction.onClick.Invoke();
+                if (feature.PredictionRequested || candidate?.HasPrediction == true) throw new InvalidOperationException("Prediction remained enabled.");
+                _hudConfirmed = predicted;
+                _hudCheck = 1;
+            }
+            else if (_hudCheck == 1)
+            {
+                if (confirmed < _hudConfirmed + 5) return false;
+                if (predicted != confirmed || candidate?.HasPrediction == true) throw new InvalidOperationException($"Prediction advanced while disabled: {predicted}/{confirmed}.");
+                _hudConfirmed = confirmed;
+                prediction.onClick.Invoke();
+                comparison.onClick.Invoke();
+                _hudCheck = 2;
+            }
+            else if (predicted > confirmed && feature.PredictionActive && feature.TryReadComparison(out _, out _))
+            {
+                File.WriteAllText(_options.ForLobbyRound(_lobbyRound).ResultPath + ".hud.json", JsonConvert.SerializeObject(new { latency, disabledConfirmed = _hudConfirmed, confirmed, predicted }));
+                _hudCheck = 3;
+            }
+            return _hudCheck == 3;
+        }
+
         private static void ValidateComparisonViews(BattleContext context)
         {
             EnsureProjectileEventProbe(context);
@@ -1337,6 +1477,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
         private static void SampleSettledComparison(BattleContext context)
         {
+            AttachSettledFrameEvidence(context);
             if (_comparisonRenderFrame == Time.frameCount || !context.Plan.UsesSettledFrames ||
                 AbilityKit.Game.Flow.BattleSessionFeature.ResolveComparisonSession(context) is not { } session || !session.ComparisonRequested ||
                 !session.TryGetComparisonContexts(out var prediction, out var authority) ||
@@ -1352,7 +1493,9 @@ namespace AbilityKit.Game.Test.UnitTest
             _frameLead = Math.Max(_frameLead, prediction.LastFrame - confirmed);
             var distance = Vector3.Distance(predictedPosition, confirmedPosition);
             _frameDistance = Mathf.Max(_frameDistance, distance);
-            if (_movementStopped && !_movementValidated && context.LocalActorId == _movementActor &&
+            if (_stage == ClientStage.MovingPlayers && _options!.DelaySweep && _frameTintVerified)
+                _options.Sweep.Observe(_options.ResultPath, context.LocalActorId, confirmed, prediction.LastFrame, distance);
+            if (_movementStoppedUtc != default && !_movementValidated && context.LocalActorId == _movementActor &&
                 BattleFlowDebugProvider.InputSubmissionStats is { } stats && stats.AcceptedCount > _acceptedBeforeStop &&
                 stats.LastServerFrame > 0 && confirmed >= stats.LastServerFrame)
                 FrameStop.Observe(_frameNetworkRevision, context.LocalActorId, confirmed, distance);
@@ -1530,6 +1673,11 @@ namespace AbilityKit.Game.Test.UnitTest
             {
                 _replacementFrame = floor.Value;
                 _replacementActorId = actorId;
+                if (allowSubmit && _options.CompareWorlds && !_replacementTintVerified &&
+                    AbilityKit.Game.Flow.BattleSessionFeature.ResolveComparisonSession(context) is { } session &&
+                    session.TryGetComparisonContexts(out var prediction, out var authority) && authority.LastFrame == confirmed &&
+                    prediction.LastFrame >= confirmed && HasComparisonTint(session, prediction, authority, actorId))
+                    _replacementTintVerified = true;
                 return (_options.Role != ClientRole.Owner || context.LocalActorId == actorId) &&
                     context.BuildEffectivePlayerLoadouts().Any(loadout =>
                     loadout.PlayerId.Value == ownerId.Value && loadout.HeroId == ReplacementHero);
@@ -1805,6 +1953,7 @@ namespace AbilityKit.Game.Test.UnitTest
             state.skillValidated = _skillValidated;
             state.replacementFrame = _replacementFrame;
             state.replacementActorId = _replacementActorId;
+            state.replacementTintVerified = _replacementTintVerified;
             state.comparisonSamples = _framePairs;
             state.comparisonLead = _frameLead;
             state.comparisonMaxDistance = _frameDistance;
@@ -1898,7 +2047,14 @@ namespace AbilityKit.Game.Test.UnitTest
                     ready = player.LobbyReady,
                     online = player.IsOnline
                 };
-                if (map != null && entities != null && map.TryGetActorId(new PlayerId(playerId), out var actorId))
+                var actorId = 0;
+                if (context != null && context.Plan.UsesStateSyncAuthority && _options?.StateSyncReplaceHero == true)
+                {
+                    actorId = context.CommittedPlayerActorId(playerId);
+                }
+                else if (map != null)
+                    map.TryGetActorId(new PlayerId(playerId), out actorId);
+                if (actorId > 0 && entities != null)
                 {
                     actorState.actorId = actorId;
                     if (entities.TryGetActorEntity(actorId, out var actor) && actor != null && actor.hasTransform)
@@ -2024,6 +2180,7 @@ namespace AbilityKit.Game.Test.UnitTest
 
         private static void ResetRuntime(ClientOptions options)
         {
+            _lobbyRound = 1;
             _options = options;
             _lifetime?.Dispose();
             _lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(options.TimeoutSeconds));
@@ -2047,7 +2204,7 @@ namespace AbilityKit.Game.Test.UnitTest
             _battleBaselineFrame = 0;
             _ownerBaselinePosition = default;
             _hasOwnerBaseline = false;
-            _movementStopped = false;
+            _movementStoppedUtc = default;
             _movementValidated = false;
             _hasMovementProgress = false;
             _lastMovementProgress = 0f;
@@ -2063,8 +2220,13 @@ namespace AbilityKit.Game.Test.UnitTest
             _frameReplacementRequested = false;
             _replacementFrame = 0;
             _replacementActorId = 0;
+            _replacementTintVerified = false;
             _comparisonRenderFrame = -1;
+            _settledEvidenceWorld = null;
+            _settledEvidenceReceiver = null;
             _movementActor = _acceptedBeforeStop = 0;
+            _hudCheck = _hudConfirmed = 0;
+            _hudDeadline = default;
             _framePairs = _frameLead = 0;
             _frameNetworkRevision = string.Empty;
             _frameReadDenials = 0;
@@ -2136,7 +2298,11 @@ namespace AbilityKit.Game.Test.UnitTest
             WaitingForColdReconnect = 26,
             WaitingForColdRecovery = 27,
             ObservingSummonRejection = 28,
-            ObservingStateSyncPrediction = 29
+            ObservingStateSyncPrediction = 29,
+            WaitingForPeerExit,
+            ReturningToLobby,
+            WaitingForLobbyPeer,
+            RestoringActiveRoom
         }
 
         private enum ClientRunMode
@@ -2167,10 +2333,27 @@ namespace AbilityKit.Game.Test.UnitTest
             public int SyncModel = 1;
             public bool EnableConfirmedAuthorityWorld;
             public bool CompareWorlds;
+            public bool FrameSyncEvidence;
             public string StateSyncRecipe = "pipeline-buff-motion";
             public ClientRole StateSyncCaster = ClientRole.Owner;
             public bool StateSyncMovement;
             public bool StateSyncMoveCast;
+            public int StateSyncLobbyRounds = 1;
+
+            internal ClientOptions ForLobbyRound(int round)
+            {
+                if (StateSyncLobbyRounds == 1) return this;
+                var copy = (ClientOptions)MemberwiseClone();
+                var suffix = $".round-{round}";
+                copy.OwnerObservedSignalPath += suffix;
+                copy.MemberObservedSignalPath += suffix;
+                if (round < StateSyncLobbyRounds)
+                {
+                    copy.ResultPath += suffix;
+                    copy.StateSyncReplaceHero = false;
+                }
+                return copy;
+            }
             public bool StateSyncReplaceHero;
             public int StateSyncReplacementHeroId;
             /// <summary>
@@ -2187,6 +2370,8 @@ namespace AbilityKit.Game.Test.UnitTest
             public bool ExperimentPausedHolds;
             public bool ExperimentStartLast;
             public string NetworkControlPath = string.Empty;
+            public bool DelaySweep;
+            internal readonly ReceiveDelaySweep Sweep = new();
             public string AccountId = string.Empty;
             public string SessionToken = string.Empty;
             public string RoomPath = string.Empty;
@@ -2228,9 +2413,11 @@ namespace AbilityKit.Game.Test.UnitTest
                     SyncModel = IntValue(args, "-mobaHeadlessSyncModel", 1),
                     EnableConfirmedAuthorityWorld = IntValue(args, "-mobaHeadlessEnableConfirmedAuthorityWorld", 0) != 0,
                     CompareWorlds = IntValue(args, "-mobaHeadlessCompareWorlds", 0) != 0,
+                    FrameSyncEvidence = IntValue(args, "-mobaHeadlessFrameSyncEvidence", 0) != 0,
                     StateSyncRecipe = Value(args, "-mobaHeadlessStateSyncRecipe") ?? "pipeline-buff-motion",
                     StateSyncMovement = bool.Parse(Value(args, "-mobaHeadlessStateSyncMovement") ?? "false"),
                     StateSyncMoveCast = bool.Parse(Value(args, "-mobaHeadlessStateSyncMoveCast") ?? "false"),
+                    StateSyncLobbyRounds = IntValue(args, "-mobaHeadlessStateSyncLobbyRounds", 1),
                     StateSyncReplaceHero = bool.Parse(Value(args, "-mobaHeadlessStateSyncReplaceHero") ?? "false"),
                     StateSyncReplacementHeroId = int.Parse(Value(args, "-mobaHeadlessStateSyncReplacementHeroId") ?? "3007", CultureInfo.InvariantCulture),
                     IsolateRepeatedCandidateValidation = bool.Parse(Value(args, "-mobaHeadlessIsolateRepeatedCandidateValidation") ?? "false"),
@@ -2240,6 +2427,7 @@ namespace AbilityKit.Game.Test.UnitTest
                     StateSyncCaster = Enum.TryParse<ClientRole>(Value(args, "-mobaHeadlessStateSyncCaster") ?? "owner", true, out var caster)
                         ? caster : throw new ArgumentException("-mobaHeadlessStateSyncCaster must be owner or member."),
                     NetworkControlPath = Value(args, "-mobaHeadlessNetworkControl") ?? string.Empty,
+                    DelaySweep = IntValue(args, "-mobaHeadlessDelaySweep", 0) != 0,
                     AccountId = Required(args, "-mobaHeadlessAccount"),
                     RoomPath = FullPath(Required(args, "-mobaHeadlessRoomPath")),
                     MovementSignalPath = FullPath(Required(args, "-mobaHeadlessMovementSignal")),
@@ -2415,6 +2603,7 @@ namespace AbilityKit.Game.Test.UnitTest
             public string stoppedRevision = string.Empty;
             public int comparisonActor, stoppedActor, stoppedSamples, stoppedConfirmed;
             public bool comparisonTintVerified;
+            public bool replacementTintVerified;
             public int replacementSkillId;
             public int replacementSkillFrame;
             public float maxSkillDisplacement;

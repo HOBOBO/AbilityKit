@@ -185,6 +185,14 @@ $control = Join-Path (Get-Location) 'local/Logs/moba-prediction/manual/network-c
 
 小乔二、三槽位已完成本地真实连接验收；二槽位组合另已观测到活动 Pipeline 和技能 Motion 的回滚重演。当前样本未观测到活动 Triggering 调度。一槽位曾触发的无控制器 Launcher 恢复拒绝，现已按有限 D9 处理：使用已有目标组件、任务、物理弹体和来源所有权验证其合法存留，只恢复 Launcher；未知策略及损坏检查点仍拒绝。`-PredictionPeerSkillSlot 1` 可复验该组合，具体纠正帧取决于实际时序，不保证命中该边界；精确边界由正式 Battle Registry 契约用例覆盖。实现、共用校验与本轮验收范围见 [通用性审查与 D9 修订](../../plans/MobaCompletedLauncherRollbackDecision.2026-12-01.md)，没有新增已结束发射账本。日志还报告被动/BUFF 表现动作缺少 emitter 400001 配置，该动作被拒绝；当前对账验证不证明该表现效果正确。Unity 图形客户端手工联机、表现资源播放及任意英雄组合未由此入口验证。
 
+已完成的 FrameSync `-PredictionProbe` 本地运行可关闭所有服务后离线复核，不需再次启动模拟或网络：
+
+```powershell
+dotnet Server/Orleans/src/AbilityKit.Orleans.MobaSmoke/bin/Release/net10.0/AbilityKit.Orleans.MobaSmoke.dll --framesync-compare local/Logs/<run-directory>
+```
+
+入口只消费同一运行目录的 `framesync-confirmed.jsonl`、`framesync-reference.jsonl` 和双方清单，输出 `framesync-offline-report.json`。校验运行/战局/代次、构建标识、启动参数、有限类型化配置摘要、请求范围及文本证据摘要；缺清单、串场或损坏为 `NotComparable`，缺帧为 `EvidenceIncomplete`，输入或状态差异为 `Difference`，只有 `MatchedCoveredState` 返回退出码 0。旧批次没有清单，不能直接认定一致。配置覆盖及参照边界见[帧同步诊断](../../Docs/design/07-NetworkSynchronization/03.2-FrameStatePredictionRollback.md#38-帧同步确认帧专项诊断2026-12-24-局部核校)。
+
 普通状态同步回归使用同一入口的 `-SyncTemplateId moba-state-sync-authority`，不加 `-PredictionProbe`。它通过真实输入、同一权威帧的双方移动快照、全量恢复推送及可靠事件 ACK 验证该链，不将其结果作为帧同步预测通过的证据。
 
 ### 可选 GM 配方的两链复验

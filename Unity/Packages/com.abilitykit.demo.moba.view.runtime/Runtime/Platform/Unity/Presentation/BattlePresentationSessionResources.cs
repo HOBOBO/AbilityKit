@@ -31,6 +31,7 @@ namespace AbilityKit.Game.Flow
             internal long? LastEpoch;
             internal IDisposable EventSubscription;
             internal bool SourceFaulted;
+            internal bool ComparisonHidden;
             internal BattleContext Context;
             internal ProjectedBattleViewFeature Feature;
             internal PredictionViewBridge Bridge;
@@ -60,7 +61,7 @@ namespace AbilityKit.Game.Flow
             if (!context.EntityLookup.TryResolve(context.EntityWorld, new(actorId), out var actor)) return false;
             reason = "contextMissing";
             foreach (var instance in _projectionViews.Values)
-                if (ReferenceEquals(instance.Context, context))
+                if (!instance.ComparisonHidden && ReferenceEquals(instance.Context, context))
                 {
                     reason = "binderMissing";
                     var binder = ((AbilityKit.Game.Flow.IViewFeatureRuntime)instance.Feature).Binder;
@@ -181,7 +182,7 @@ namespace AbilityKit.Game.Flow
         internal bool TryGetProjectionContext(string instanceId, out BattleContext context)
         {
             if (instanceId != null && _projectionViews != null &&
-                _projectionViews.TryGetValue(instanceId, out var instance))
+                _projectionViews.TryGetValue(instanceId, out var instance) && !instance.ComparisonHidden)
             {
                 context = instance.Context;
                 return true;
@@ -280,19 +281,41 @@ namespace AbilityKit.Game.Flow
             catch (Exception error) { failures.Add(error); }
         }
 
-        internal void SyncProjectionViews()
+        private static void SetComparisonHidden(ProjectionViewInstance instance, bool hidden)
+        {
+            if (instance.ComparisonHidden == hidden) return;
+            instance.ComparisonHidden = hidden;
+            var root = ((IViewFeatureRuntime)instance.Feature).Hierarchy?.Root;
+            if (root != null) root.gameObject.SetActive(!hidden);
+        }
+
+        internal void SyncProjectionViews() => SyncProjectionViews(false);
+
+        internal void SyncProjectionViews(bool suspendStateComparison)
         {
             if (_projectionViews == null) return;
+            _projectionViews.TryGetValue(StatePredictionId, out var prediction);
+            _projectionViews.TryGetValue(StateConfirmedId, out var confirmed);
+            var paired = prediction != null && confirmed != null;
             foreach (var instance in _projectionViews.Values)
+            {
+                if (paired && suspendStateComparison && (instance == prediction || instance == confirmed))
+                {
+                    SetComparisonHidden(instance, true);
+                    continue;
+                }
                 SyncProjectionView(instance);
-            if (_projectionViews.TryGetValue(StatePredictionId, out var prediction) &&
-                _projectionViews.TryGetValue(StateConfirmedId, out var confirmed) &&
-                (prediction.LastProducer == null || confirmed.LastProducer == null ||
-                 ReferenceEquals(prediction.LastProducer, confirmed.LastProducer)))
+            }
+            if (!paired || suspendStateComparison) return;
+            if (prediction.LastProducer == null || confirmed.LastProducer == null ||
+                ReferenceEquals(prediction.LastProducer, confirmed.LastProducer))
             {
                 ResetProjection(prediction);
                 ResetProjection(confirmed);
+                return;
             }
+            SetComparisonHidden(prediction, false);
+            SetComparisonHidden(confirmed, false);
         }
 
         private static void SyncProjectionView(ProjectionViewInstance instance)
@@ -306,15 +329,17 @@ namespace AbilityKit.Game.Flow
                     return;
                 }
                 var epoch = (instance.Source as IBattleProjectionViewEpochSource)?.ProjectionEpoch ?? 0;
-                if (!ReferenceEquals(instance.LastProducer, producer) ||
-                    instance.LastEpoch != epoch)
+                var changed = !ReferenceEquals(instance.LastProducer, producer) || instance.LastEpoch != epoch;
+                var refreshRoster = changed && instance.Info.InstanceId == StatePredictionId &&
+                    instance.Info.Capabilities == BattleProjectionViewCapabilities.Actors && instance.LastProducer != null;
+                if (changed)
                 {
-                    ResetProjection(instance);
+                    if (!refreshRoster) ResetProjection(instance);
                     instance.LastProducer = producer;
                     instance.LastEpoch = epoch;
                 }
                 instance.Context.LastFrame = frame;
-                instance.Bridge.SyncAllActors(producer);
+                instance.Bridge.SyncAllActors(producer, refreshRoster);
                 if ((instance.Info.Capabilities & BattleProjectionViewCapabilities.Events) != 0 &&
                     instance.EventSubscription == null &&
                     instance.Source is IBattleProjectionViewEventSource eventSource &&

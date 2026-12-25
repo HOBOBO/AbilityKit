@@ -89,6 +89,7 @@ namespace AbilityKit.Game.Flow
             BattleSessionRuntime runtime = null)
         {
             _runtime = runtime ?? new BattleSessionRuntime();
+            _runtime.LockstepRecovery.BeforeDisconnect += StopHudClock;
             _bootstrapper = bootstrapper;
             _moduleRuntime = new SessionModuleRuntime(this);
             _connectionRegistry = connectionRegistry ?? new AbilityKitConnectionRegistry();

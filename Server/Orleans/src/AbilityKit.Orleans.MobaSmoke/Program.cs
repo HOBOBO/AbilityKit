@@ -26,6 +26,18 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using AbilityKit.Orleans.Contracts.FrameSync;
 using GatewayNetworking = Gateway::AbilityKit.Orleans.Gateway.Networking;
+using AbilityKit.Orleans.MobaSmoke;
+
+if (HasArgument(args, "--framesync-compare"))
+{
+    if (args.Length != 2 || string.IsNullOrWhiteSpace(ParseStringArgument(args, "--framesync-compare", "")))
+        throw new ArgumentException("Usage: --framesync-compare <local/Logs/run-directory>");
+    var root = LocalReportPath(ParseStringArgument(args, "--framesync-compare", ""));
+    var report = MobaFrameSyncOfflineReport.WriteReport(root);
+    Console.WriteLine($"MOBA_FRAMESYNC_OFFLINE {report.Status} {report.Reason}");
+    Environment.ExitCode = report.Status == "MatchedCoveredState" ? 0 : 1;
+    return;
+}
 
 var tcpPort = ParseIntArgument(args, "--tcp-port", 41101, 1, 65535);
 var kcpPort = ParseIntArgument(args, "--battle-kcp-port", 0, 0, 65535);
@@ -37,8 +49,14 @@ var probeFixedBaseline = HasArgument(args, "--probe-fixed-baseline");
 var predictionProbe = HasArgument(args, "--prediction-probe");
 var predictionNetworkOnly = HasArgument(args, "--prediction-network-only");
 var predictionSkills = HasArgument(args, "--prediction-skills");
+var predictionRealFault = HasArgument(args, "--prediction-real-fault");
+var predictionRealDrift = HasArgument(args, "--prediction-real-drift");
 var predictionPeerSkillSlot = ParseIntArgument(args, "--prediction-peer-skill-slot", 1, 1, 3);
 var predictionEvidenceRoot = ParseStringArgument(args, "--prediction-evidence-root", "");
+var stateSyncTickEvidence = HasArgument(args, "--state-sync-tick-evidence");
+if (stateSyncTickEvidence && (!HasArgument(args, "--host-only") || string.IsNullOrWhiteSpace(predictionEvidenceRoot) ||
+    ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId) != "moba-state-sync-authority"))
+    throw new ArgumentException("--state-sync-tick-evidence requires a local StateSync host and --prediction-evidence-root.");
 var networkControl = ParseStringArgument(args, "--network-control", "");
 if (predictionNetworkOnly && (!predictionProbe || !File.Exists(networkControl)))
     throw new ArgumentException("--prediction-network-only requires --prediction-probe and an existing --network-control file.");
@@ -54,6 +72,10 @@ if (predictionProbe && string.IsNullOrWhiteSpace(predictionEvidenceRoot))
     throw new ArgumentException("--prediction-probe requires --prediction-evidence-root under local/Logs.");
 if (predictionSkills && (!predictionProbe || predictionSeconds < 6))
     throw new ArgumentException("--prediction-skills requires --prediction-probe and at least 6 prediction seconds.");
+if (predictionRealFault && predictionRealDrift) throw new ArgumentException("Choose only one real fault mode.");
+if ((predictionRealFault || predictionRealDrift) && (!clientOnly || !predictionProbe || predictionScenario != null || predictionSkills ||
+    ParseStringArgument(args, "--sync-template", MobaSmokeConstants.DefaultSyncTemplateId) != MobaSmokeConstants.SettledSyncTemplateId))
+    throw new ArgumentException("Real fault modes require local client-only settled FrameSync movement probe.");
 if (!string.IsNullOrWhiteSpace(predictionEvidenceRoot))
 {
     predictionEvidenceRoot = LocalReportPath(predictionEvidenceRoot);
@@ -83,7 +105,7 @@ if (clientOnly)
         Console.WriteLine($"MOBA_SMOKE_CLIENT_ONLY connecting to {MobaSmokeConstants.HostAddress}:{connectPort} syncTemplate={syncTemplateId}");
         /* 多轮候选重建同样受显式宿主预算约束，避免脚本预算被固定短超时覆盖。 */
         var result = await RunScenarioAsync(MobaSmokeConstants.HostAddress, connectPort, TimeSpan.FromSeconds(hostTimeoutSeconds), syncTemplateId,
-            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario, kcpPort: kcpPort);
+            probeFixedBaseline: probeFixedBaseline, predictionEvidenceRoot: predictionEvidenceRoot, networkControl: networkControl, predictionSeconds: predictionSeconds, predictionSkills: predictionSkills, predictionPeerSkillSlot: predictionPeerSkillSlot, networkCondition: networkCondition, predictionScenario: predictionScenario, kcpPort: kcpPort, predictionRealFault: predictionRealFault, predictionRealDrift: predictionRealDrift);
         Console.WriteLine(
             $"MOBA_SMOKE_PASSED RoomId={result.RoomId} NumericRoomId={result.NumericRoomId} " +
             $"BattleId={result.BattleId} WorldId={result.WorldId} Phase={result.Phase} " +
@@ -112,7 +134,7 @@ builder.Services.AddAbilityKitGrainStateStorage(
     storageOptions.AllowInMemoryFallbackForUnsupportedProviders);
 builder.Services.AddSingleton(probeFrameCommit ? FrameCommitProbe.CreateCatalog() :
     (string.IsNullOrWhiteSpace(predictionEvidenceRoot) ? ServerGameplayModuleCatalog.Default :
-        MobaPredictionEvidence.CreateCatalog(predictionEvidenceRoot, predictionScenario))
+        MobaPredictionEvidence.CreateCatalog(predictionEvidenceRoot, predictionScenario, stateSyncTickEvidence: stateSyncTickEvidence))
         .WithMobaGm(builder.Configuration.GetValue("AbilityKit:Moba:Gm:Enabled", false)));
 builder.Services.AddSingleton<ServerBattleWorldManager>(sp =>
     new ServerBattleWorldManager(
@@ -222,7 +244,8 @@ finally
 static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeSpan timeout, string syncTemplateId,
     Orleans.IClusterClient? cluster = null, bool probeFixedBaseline = false,
     string predictionEvidenceRoot = "", string networkControl = "", int predictionSeconds = 4, bool predictionSkills = false, int predictionPeerSkillSlot = 1,
-    MobaSmokeNetworkOptions networkCondition = default, MobaPredictionScenario? predictionScenario = null, int kcpPort = 0)
+    MobaSmokeNetworkOptions networkCondition = default, MobaPredictionScenario? predictionScenario = null, int kcpPort = 0,
+    bool predictionRealFault = false, bool predictionRealDrift = false)
 {
     using var timeoutCts = new CancellationTokenSource(timeout);
     if (predictionScenario != null)
@@ -370,7 +393,7 @@ static async Task<MobaSmokeResult> RunScenarioAsync(string host, int port, TimeS
             var binding = await prediction.SubscribeSettledAsync(roomId, worldId, battleId, false, token);
             try
             {
-                await MobaPredictionProbe.RunAsync(prediction, memberBattle, memberPlayerId, final.Snapshot, binding, ownerPlayerId, predictionEvidenceRoot, networkControl, predictionSeconds, predictionSkills, predictionPeerSkillSlot, token);
+                await MobaPredictionProbe.RunAsync(prediction, memberBattle, memberPlayerId, final.Snapshot, binding, ownerPlayerId, predictionEvidenceRoot, networkControl, predictionSeconds, predictionSkills, predictionPeerSkillSlot, token, realFault: predictionRealFault, realDrift: predictionRealDrift);
             }
             finally
             {

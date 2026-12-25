@@ -415,8 +415,9 @@ namespace AbilityKit.Game.Flow
             }
             _world = created;
             var services = _world.Services;
+            var committedStart = services.TryResolve<IMobaGameStartPort>(out var start) && start is CommittedRosterStart;
             if (assembly != null) assembly.Assemble(services);
-            else if (services.TryResolve<IMobaGameStartPort>(out var start) && start is CommittedRosterStart)
+            else if (committedStart)
                 (cut.Roster ?? throw new InvalidOperationException("网络候选缺少名单。")).AssembleCommittedMovement(services);
             _actors = services.Resolve<MobaActorRegistry>();
             _cast = services.Resolve<SkillCastCoordinator>();
@@ -430,6 +431,8 @@ namespace AbilityKit.Game.Flow
 
             var importStart = measure ? Stopwatch.GetTimestamp() : 0;
             plan.Restore(new RecoveryContext(this, in cut, frame, clock));
+            if (committedStart)
+                services.Resolve<IMobaBattleRunGateCommitter>().SetInGame("committed roster restored");
             _roster = cut.Roster;
             _flight = cut.Projectile?.Observation;
             _frame = frame;

@@ -19,7 +19,7 @@ namespace AbilityKit.Game.Flow
         private readonly BattleContext _viewContext;
         private readonly Vector3 _offset;
         private readonly List<ActorProjectionData> _buffer = new List<ActorProjectionData>(128);
-        private readonly HashSet<int> _activeActors = new HashSet<int>();
+        private readonly Dictionary<int, (int Kind, int Code, int Owner)> _activeActors = new();
         private readonly HashSet<int> _currentActors = new HashSet<int>();
         private readonly List<int> _removedActors = new List<int>();
         private readonly Dictionary<IEntityId, Vector3> _publishedPositions = new Dictionary<IEntityId, Vector3>();
@@ -33,7 +33,7 @@ namespace AbilityKit.Game.Flow
             _offset = offset;
         }
 
-        public void SyncAllActors(IActorProjectionProducer producer)
+        public void SyncAllActors(IActorProjectionProducer producer, bool refreshRoster = false)
         {
             if (producer == null || _viewContext?.EntityFactory == null) return;
             producer.ExtractAll(_buffer);
@@ -42,19 +42,27 @@ namespace AbilityKit.Game.Flow
             {
                 if (data.ActorId <= 0 || !data.Has(ActorProjectionFields.Core)) continue;
                 _currentActors.Add(data.ActorId);
-                if (!_activeActors.Contains(data.ActorId) ||
+                var known = _activeActors.TryGetValue(data.ActorId, out var identity);
+                if (refreshRoster || !known ||
                     !_viewLookup.TryResolve(_viewWorld, new BattleNetId(data.ActorId), out _))
                 {
                     var spawn = producer.ExtractSpawn(data.ActorId);
-                    if (!spawn.Has(ActorProjectionFields.Spawn)) continue;
-                    ApplyActor(in spawn);
-                    _activeActors.Add(data.ActorId);
+                    if (!spawn.Has(ActorProjectionFields.Spawn) || spawn.ActorId != data.ActorId)
+                    {
+                        if (known) RemoveActor(data.ActorId, 0);
+                        continue;
+                    }
+                    var next = (spawn.Kind, spawn.Code, spawn.OwnerNetId);
+                    if (known && identity != next) RemoveActor(data.ActorId, 0);
+                    if (!known || identity != next || !_viewLookup.TryResolve(_viewWorld, new BattleNetId(data.ActorId), out _))
+                        ApplyActor(in spawn);
+                    _activeActors[data.ActorId] = next;
                 }
                 ApplyActor(in data);
             }
 
             _removedActors.Clear();
-            foreach (var actorId in _activeActors)
+            foreach (var actorId in _activeActors.Keys)
                 if (!_currentActors.Contains(actorId)) _removedActors.Add(actorId);
             foreach (var actorId in _removedActors) RemoveActor(actorId, 0);
         }
@@ -62,7 +70,7 @@ namespace AbilityKit.Game.Flow
         public void ClearActors()
         {
             _removedActors.Clear();
-            _removedActors.AddRange(_activeActors);
+            _removedActors.AddRange(_activeActors.Keys);
             foreach (var actorId in _removedActors) RemoveActor(actorId, 0);
             _buffer.Clear();
             _currentActors.Clear();

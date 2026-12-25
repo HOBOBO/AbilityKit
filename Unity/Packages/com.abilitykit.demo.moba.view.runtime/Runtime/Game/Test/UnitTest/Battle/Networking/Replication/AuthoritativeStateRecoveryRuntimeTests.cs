@@ -64,6 +64,63 @@ namespace AbilityKit.Game.Test.UnitTest
     public sealed class AuthoritativeStateRecoveryRuntimeTests
     {
         [Test]
+        public void StateSync_RepeatedEntrySameActor_OnlyNewHudInputAfterCurrentBaseline()
+        {
+            var plan = CreateLocalProofPlan();
+            using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
+            using var worlds = new LocalTypedWorldInstaller();
+            using var fixture = new Fixture(logic, worlds);
+            var context = fixture.Context;
+            context.Plan = plan;
+            context.Session = logic;
+            var features = new TestFeatureStore();
+            features.Set(context);
+            var phase = new GamePhaseContext(null, features, null);
+            var input = new BattleInputFeature();
+            Action staleClose = null;
+            for (var round = 0; round < 4; round++)
+            {
+                fixture.AttachStateSyncTransport(in plan, () => { });
+                input.OnAttach(in phase);
+                var sent = new List<PlayerInputCommand>();
+                context.InputRuntime.StateSyncSubmission = (command, player, world) =>
+                {
+                    sent.Add(command);
+                    return true;
+                };
+                try
+                {
+                    Assert.That(context.CanSubmitGameplayInput, Is.False);
+                    input.Tick(in phase, 1f / 30);
+                    Assert.That(sent, Is.Empty);
+                    var stream = Guid.NewGuid();
+                    fixture.Runtime.HandleSnapshot(HudSnapshot(stream, 1, 10, 7));
+                    staleClose?.Invoke();
+                    Assert.That(context.CanSubmitGameplayInput, Is.True);
+                    Assert.That(context.InputRuntime.UsesHostedStateSyncHud, Is.False);
+                    Assert.That(context.InputRuntime.TryReadMove(out _, out _), Is.False, "上一局摇杆未释放");
+                    Assert.That(context.InputRuntime.TryConsumeSkillClick(out _), Is.False, "上一局技能仍在队列");
+                    context.BeginHudMove();
+                    context.SetHudMove(1, 0);
+                    context.SubmitHudSkillClick(2);
+                    input.Tick(in phase, 1f / 30);
+                    Assert.That(sent.Select(command => command.OpCode), Is.EqualTo(new[] { MobaOpCodes.Input.Move, MobaOpCodes.Input.SkillInput }));
+                    Assert.That(SkillInputCodec.Deserialize(sent[1].Payload).InputSequence, Is.EqualTo(1));
+                    context.SubmitHudSkillClick(3);
+                    staleClose = (Action)typeof(BattleReplicationRuntime).GetField("_connectionClosed",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(fixture.Replication);
+                    Assert.That(staleClose, Is.Not.Null);
+                }
+                finally
+                {
+                    context.InputRuntime.StateSyncSubmission = null;
+                    input.OnDetach(in phase);
+                    fixture.Runtime.StopAsync().GetAwaiter().GetResult();
+                }
+            }
+        }
+
+        [Test]
         public void InputGap_OnlyExplicitBufferRejectionRequestsProducerReplacement()
         {
             Assert.That(StateSyncNetworkBattleInput.Rejection("RejectedByInputBuffer"),
@@ -1465,6 +1522,14 @@ namespace AbilityKit.Game.Test.UnitTest
         public void NetworkInputGap_OnlyMatchingFullBaselineReopensAtSequenceOne()
             => RunNetworkSkillSection("valid", false, 4, false, "input-gap");
 
+        [Test]
+        public void NetworkInputTimeout_OnlyMatchingFullBaselineReopensWithoutResendingOldCommand()
+            => RunNetworkSkillSection("valid", false, 4, false, "input-timeout");
+
+        [Test]
+        public void NetworkHudSequenceGap_DropsSkillAndReopensAtSequenceOneOnlyAfterMatchingFullBaseline()
+            => RunNetworkSkillSection("valid", false, 4, false, "input-sequence-gap");
+
         [TestCase("hud-v4")]
         [TestCase("hud-v3")]
         [TestCase("authority")]
@@ -1484,8 +1549,11 @@ namespace AbilityKit.Game.Test.UnitTest
         [TestCase("staged-aim")]
         [TestCase("staged-host")]
         [TestCase("staged-motion")]
+        [TestCase("staged-expired-rtt")]
+        [TestCase("staged-prediction-off")]
         [TestCase("staged-paused")]
         [TestCase("staged-partial-prepare")]
+        [TestCase("staged-sequence-gap")]
         public void NetworkInputRoute_UsesOriginalAllocatorAndRejectsStaleBindings(string routeMode)
             => RunNetworkSkillSection("valid", false, 4, false, routeMode);
 
@@ -1496,6 +1564,10 @@ namespace AbilityKit.Game.Test.UnitTest
         [TestCase(true)]
         public void StateSyncPresentation_CommitsOneComposedCueBaselineWithoutRetractingPendingBuff(bool failObserver)
             => RunNetworkSkillSection("valid", false, 4, false, presentationProbe: true, failCueObserver: failObserver);
+
+        [Test]
+        public void StateSync_RepeatedHostedHudEntry_OnlyCurrentTransportSendsMoveAndSkill()
+            => RunNetworkSkillSection("valid", false, 4, false, "repeat-hosted");
 
         private void RunNetworkSkillSection(string mode, bool motion, int executionRecipe, bool clocked,
             string routeMode = null, bool zeroStepProbe = false, bool zeroStepPress = false,
@@ -1508,8 +1580,10 @@ namespace AbilityKit.Game.Test.UnitTest
             using var logic = CreateUnstartedLogicSession(plan.World.WorldId);
             using var installer = new LocalTypedWorldInstaller();
             var clock = new TimingClock { NowSeconds = 10 };
-            var routeMovement = routeMode == "staged-motion";
-            var gapConnection = routeMode == "input-gap" ? new StubConnection() : null;
+            var hostedFallback = routeMode is "staged-expired-rtt" or "staged-prediction-off";
+            var repeatedEntry = routeMode == "repeat-hosted";
+            var routeMovement = routeMode == "staged-motion" || hostedFallback || repeatedEntry;
+            var gapConnection = routeMode is "input-gap" or "input-timeout" or "input-sequence-gap" ? new StubConnection() : null;
             var gapOptions = gapConnection == null ? null : new NetworkBattleConfig().WithGateway("127.0.0.1", 1)
                 .WithSession("gap-test", "battle-1", "room-1").WithInjectedConnection(() => gapConnection)
                 .UseRoomGatewayProtocol("battle-1", "room-1")
@@ -1518,16 +1592,24 @@ namespace AbilityKit.Game.Test.UnitTest
                 .UseScopedStateSyncInput(1, 1, inputGeneration, receivesMovementProof: false, receivesSkillRecovery: true).Build();
             using var fixture = new Fixture(logic, installer, inputGeneration, clock, gapOptions);
             fixture.Context.Plan = plan;
-            fixture.AttachStateSyncTransport(in plan, () => { });
+            if (!repeatedEntry) fixture.AttachStateSyncTransport(in plan, () => { });
             using var source = Build("network-section-source");
             var actors = Resolve<MobaActorRegistry>(source);
             var actorId = actors.CopyActorIdsInOrder()[0];
             var settings = Resolve<LocalStateSyncSkillRecoverySettings>(source);
-            var scope = new LocalStateSyncCastScope(fixture.Runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration,
+            LocalStateSyncCastScope scope = default;
+            if (repeatedEntry)
+            {
+                VerifyRepeatedHostedEntry();
+                return;
+            }
+            scope = new LocalStateSyncCastScope(fixture.Runtime.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration,
                 1, actorId, actors.GetEntityVersion(actorId));
             var nextCreationSeconds = 0d;
+            var candidateCreations = 0;
             var session = fixture.Runtime.AttachLocalBattleCast(in scope, delta, () =>
                 {
+                    candidateCreations++;
                     var candidate = Build("network-section-candidate");
                     clock.NowSeconds += nextCreationSeconds;
                     nextCreationSeconds = 0;
@@ -1809,6 +1891,8 @@ namespace AbilityKit.Game.Test.UnitTest
 
             void VerifyInputGap()
             {
+                var sequenceGap = routeMode == "input-sequence-gap";
+                var oldSendCount = sequenceGap ? 0 : 1;
                 var transport = fixture.Replication.Transport;
                 var subscriptions = new List<Guid>();
                 var commands = new List<WireSubmitScopedStateSyncInputReq>();
@@ -1824,9 +1908,12 @@ namespace AbilityKit.Game.Test.UnitTest
                         return WireRoomGatewayBinary.Serialize(new WireRequestFullStateSyncRes { Success = true, Accepted = true }).ToArray();
                     Assert.That(op, Is.EqualTo(gapOptions.OpSubmitInput));
                     commands.Add(WireRoomGatewayBinary.Deserialize<WireSubmitScopedStateSyncInputReq>(bytes));
+                    if (routeMode == "input-timeout" && commands.Count == 1)
+                        throw new TimeoutException("输入已发出，但没有收到入队回执。");
                     return WireRoomGatewayBinary.Serialize(new WireSubmitBattleInputRes
                     {
-                        Success = commands.Count != 1, Status = commands.Count == 1 ? "RejectedByInputBuffer" : "admitted"
+                        Success = commands.Count > oldSendCount,
+                        Status = commands.Count > oldSendCount ? "admitted" : "RejectedByInputBuffer"
                     }).ToArray();
                 };
                 transport.Connect();
@@ -1851,7 +1938,16 @@ namespace AbilityKit.Game.Test.UnitTest
                 var command = new PlayerInputCommand(new FrameIndex(2), player, MobaOpCodes.Input.DebugResetCooldowns,
                     MobaGmInputCodec.SerializeResetCooldowns());
                 var stale = fixture.Context.InputRuntime.StateSyncSubmission;
-                stale(command, player, world);
+                if (sequenceGap)
+                {
+                    fixture.Runtime.ObserveNetworkPredictionRoundTrip(1, 0, clock.NowSeconds, clock.NowSeconds);
+                    gapOptions.PrepareSubmitInput(new SubmitInputRequest(world, command));
+                    fixture.Context.InputRuntime.SubmitSkillClick(2);
+                    clock.NowSeconds += .1;
+                    fixture.Runtime.TickNetworkBattleCastUpdate();
+                    Assert.That(commands, Is.Empty, "序号分歧时整批技能不得发出。");
+                }
+                else stale(command, player, world);
                 Assert.That(subscriptions, Has.Count.EqualTo(2));
                 Assert.That(subscriptions[0], Is.EqualTo(inputGeneration));
                 Assert.That(subscriptions[1], Is.Not.EqualTo(inputGeneration));
@@ -1874,17 +1970,108 @@ namespace AbilityKit.Game.Test.UnitTest
                 Assert.That(session.HasBaseline, Is.True, session.LastCandidateFailure?.ToString());
                 Assert.That(session.LastInputSequence, Is.Zero);
                 Assert.That(stale(command, player, world), Is.False);
+                Assert.That(commands, Has.Count.EqualTo(oldSendCount), "不能重发旧代指令。");
                 Assert.That(fixture.Context.InputRuntime.StateSyncSubmission(command, player, world), Is.True);
-                Assert.That(commands, Has.Count.EqualTo(2));
-                Assert.That(commands[0].InputGeneration, Is.EqualTo(subscriptions[0]));
-                Assert.That(commands[1].InputGeneration, Is.EqualTo(inputGeneration));
-                Assert.That(commands[1].Input.CommandSequence, Is.EqualTo(1ul));
+                Assert.That(commands, Has.Count.EqualTo(oldSendCount + 1));
+                if (!sequenceGap) Assert.That(commands[0].InputGeneration, Is.EqualTo(subscriptions[0]));
+                Assert.That(commands[oldSendCount].InputGeneration, Is.EqualTo(inputGeneration));
+                Assert.That(commands[oldSendCount].Input.CommandSequence, Is.EqualTo(1ul));
                 Step(5);
                 fixture.Runtime.HandleSnapshot(Snapshot(5, 1));
                 Assert.That(session.PendingCount, Is.Zero);
                 Assert.That(session.TerminalThrough, Is.EqualTo(1));
                 Assert.That(rebinds, Is.EqualTo(1));
                 Assert.That(subscriptions, Has.Count.EqualTo(2));
+            }
+
+            void VerifyRepeatedHostedEntry()
+            {
+                var recovery = fixture.Runtime;
+                var context = fixture.Context;
+                var clockOptions = new LocalStateSyncPredictionClock.Options(delta, 0, 1);
+                Action staleClose = null;
+                Func<PlayerInputCommand, PlayerId, WorldId, bool> staleSubmit = null;
+                var player = new PlayerId("1");
+                var world = new WorldId("1");
+                var oldMove = BattleInputCommandFactory.CreateMove(1, player, 1, 0);
+                for (var round = 0; round < 4; round++)
+                {
+                    var connection = new StubConnection();
+                    connection.Open("127.0.0.1", 1);
+                    inputGeneration = Guid.NewGuid();
+                    var options = new NetworkBattleConfig().WithGateway("127.0.0.1", 1)
+                        .WithSession("repeat-test", "battle-1", "room-1").WithInjectedConnection(() => connection)
+                        .UseRoomGatewayProtocol("battle-1", "room-1")
+                        .UseRoomGatewayStateSyncInput("battle-1", value => uint.Parse(value.Value), value => ulong.Parse(value.Value))
+                        .UseFixedBaselineStateSyncSubscription()
+                        .UseScopedStateSyncInput(1, 1, inputGeneration, receivesMovementProof: false, receivesSkillRecovery: true).Build();
+                    using var transport = new NetworkTransport(options);
+                    var packets = new List<(uint Op, byte[] Payload)>();
+                    connection.Respond = (op, bytes) =>
+                    {
+                        packets.Add((op, bytes));
+                        return op == MobaStateSyncInputBatchCodec.OpCode
+                            ? WireRoomGatewayBinary.Serialize(new MobaStateSyncInputBatchResponse { Admitted = true, Status = "admitted" }).ToArray()
+                            : WireRoomGatewayBinary.Serialize(new WireSubmitBattleInputRes { Success = true, Status = "admitted" }).ToArray();
+                    };
+                    recovery.AttachStateSyncTransport(transport, 1, null, context, in plan, delta, _ => { }, () => { });
+                    try
+                    {
+                        Assert.That(context.CanSubmitGameplayInput, Is.False);
+                        scope = new LocalStateSyncCastScope(recovery.LocalReplayGeneration, 1, Guid.NewGuid(), inputGeneration,
+                            1, actorId, actors.GetEntityVersion(actorId));
+                        var hosted = recovery.AttachLocalBattleCast(in scope, delta, () => Build("repeat-candidate"),
+                            movementEnabled: true, projectileMask: settings.Mask);
+                        recovery.BindHostedBattleCast(hosted, _ => default);
+                        recovery.BindNetworkSkillRecovery(hosted, settings.Fingerprint, 2, 3, 4);
+                        recovery.BindNetworkHudBattleInput(hosted, in clockOptions, transport,
+                            "battle-1", "room-1", 4, InlineDispatcher.Instance);
+                        recovery.ObserveNetworkPredictionRoundTrip(1, 0, clock.NowSeconds, clock.NowSeconds);
+                        var firstTick = 1 + round * 5;
+                        Step(firstTick);
+                        recovery.HandleSnapshot(Snapshot(1, 0));
+                        staleClose?.Invoke();
+                        if (staleSubmit != null) Assert.That(staleSubmit(oldMove, player, world), Is.False);
+                        Assert.That(context.CanSubmitGameplayInput, Is.True);
+                        Assert.That(context.InputRuntime.UsesHostedStateSyncHud, Is.True);
+                        recovery.TickNetworkBattleCastUpdate();
+                        Assert.That(hosted.HasPrediction, Is.True, $"round={round}, failure={hosted.LastRecoveryFailure}");
+                        Assert.That(packets, Is.Empty);
+                        context.BeginHudMove();
+                        context.SetHudMove(1, 0);
+                        context.SubmitHudSkillClick(2);
+                        clock.NowSeconds += .1;
+                        recovery.TickNetworkBattleCastUpdate();
+                        Assert.That(packets.Count, Is.EqualTo(1), $"round={round}");
+                        Assert.That(packets[0].Op, Is.EqualTo(MobaStateSyncInputBatchCodec.OpCode));
+                        var batch = MobaStateSyncInputBatchCodec.Decode(packets[0].Payload);
+                        Assert.That(batch.InputGeneration, Is.EqualTo(inputGeneration));
+                        Assert.That(batch.Commands.Select(command => command.Sequence), Is.EqualTo(new long[] { 1, 2 }));
+                        Assert.That(batch.Commands[0].InputOpCode, Is.EqualTo(MobaOpCodes.Input.Move));
+                        Assert.That(batch.Commands[1].InputOpCode, Is.EqualTo(MobaOpCodes.Input.SkillInput));
+                        Assert.That(SkillInputCodec.Deserialize(batch.Commands[1].Payload).Slot, Is.EqualTo(2));
+                        for (var offset = 1; offset <= 4; offset++) Step(firstTick + offset);
+                        recovery.HandleSnapshot(Snapshot(2, 2));
+                        Assert.That(hosted.TerminalThrough, Is.EqualTo(2));
+                        Assert.That(hosted.PendingCount, Is.Zero);
+                        staleSubmit = context.InputRuntime.StateSyncSubmission;
+                        staleClose = (Action)typeof(BattleReplicationRuntime).GetField("_connectionClosed",
+                            BindingFlags.Instance | BindingFlags.NonPublic).GetValue(fixture.Replication);
+                        Assert.That(staleSubmit, Is.Not.Null);
+                        Assert.That(staleClose, Is.Not.Null);
+                        context.SubmitHudSkillClick(3);
+                        recovery.TickNetworkBattleCastUpdate();
+                        Assert.That(packets.Count, Is.EqualTo(1));
+                    }
+                    finally
+                    {
+                        recovery.StopAsync().GetAwaiter().GetResult();
+                    }
+                    Assert.That(context.InputRuntime.StateSyncSubmission, Is.Null);
+                    Assert.That(context.InputRuntime.UsesHostedStateSyncHud, Is.False);
+                    Assert.That(recovery.HostedBattleCast, Is.Null);
+                    Assert.That(recovery.NetworkPredictionClock, Is.Null);
+                }
             }
 
             void VerifyNetworkRoute()
@@ -2084,6 +2271,52 @@ namespace AbilityKit.Game.Test.UnitTest
                         Assert.That(route.StagedCount, Is.Zero);
                         return;
                     }
+                    if (hostedFallback)
+                    {
+                        var clockOptions = new LocalStateSyncPredictionClock.Options(delta, 0, .1);
+                        fixture.Runtime.BindNetworkHudBattleInput(session, in clockOptions, transport,
+                            "battle-1", "room-1", 4, InlineDispatcher.Instance);
+                        fixture.Runtime.ObserveNetworkPredictionRoundTrip(1, 0, 10, 10);
+                        var before = candidateCreations;
+                        Step(5);
+                        fixture.Runtime.HandleSnapshot(Snapshot(4, 1));
+                        Assert.That(session.AuthorityRevision, Is.EqualTo(4));
+                        Step(6);
+                        fixture.Runtime.HandleSnapshot(Snapshot(5, 1));
+                        Assert.That(session.DeferredRevision, Is.EqualTo(5));
+                        Assert.That(candidateCreations, Is.EqualTo(before));
+                        fixture.Runtime.TickNetworkBattleCastUpdate();
+                        Assert.That(candidateCreations, Is.EqualTo(before + 1));
+                        Assert.That(session.PublishedRevision, Is.EqualTo(5));
+                        var paused = routeMode == "staged-prediction-off";
+                        if (paused) fixture.Runtime.SetNetworkPredictionPaused(true);
+                        clock.NowSeconds += paused ? .1 : .4;
+                        fixture.Context.InputRuntime.BeginMove();
+                        fixture.Context.InputRuntime.SetMove(1, 0);
+                        fixture.Context.InputRuntime.SubmitSkillClick(2);
+                        fixture.Runtime.TickNetworkBattleCastUpdate();
+                        var issued = Wire();
+                        Assert.That(issued.Select(command => command.Sequence), Is.EqualTo(new long[] { 2, 3 }));
+                        Assert.That(issued[0].Op, Is.EqualTo(MobaOpCodes.Input.Move));
+                        Assert.That(SkillInputCodec.Deserialize(issued[1].Payload).Phase, Is.EqualTo(SkillInputPhase.Press));
+                        Assert.That(fixture.Runtime.NetworkPredictionInput.Value.AuthorityOnly, Is.True);
+                        Assert.That(session.HasPrediction, Is.False);
+                        if (!paused) Assert.That(fixture.Runtime.NetworkPredictionClock.Value.Reason,
+                            Is.EqualTo(LocalStateSyncPredictionClock.PauseReason.RoundTripExpired));
+                        fixture.Context.InputRuntime.SetMove(0, 0);
+                        fixture.Runtime.TickNetworkBattleCastUpdate();
+                        Assert.That(Wire().Last().Op, Is.EqualTo(MobaOpCodes.Input.Move));
+                        fixture.Runtime.SetNetworkPredictionPaused(false);
+                        fixture.Runtime.ObserveNetworkPredictionRoundTrip(2, 0, clock.NowSeconds, clock.NowSeconds);
+                        Step(7);
+                        Step(8);
+                        fixture.Runtime.HandleSnapshot(Snapshot(6, session.LastInputSequence));
+                        Assert.That(session.PendingCount, Is.Zero);
+                        fixture.Runtime.TickNetworkBattleCastUpdate();
+                        Assert.That(session.PublishedRevision, Is.EqualTo(6));
+                        Assert.That(Wire().Count(command => command.Op != MobaOpCodes.Input.Move), Is.EqualTo(1));
+                        return;
+                    }
                     if (routeMode == "staged-motion" || routeMode == "staged-paused")
                     {
                         var clockOptions = new LocalStateSyncPredictionClock.Options(delta, 0, 1);
@@ -2161,6 +2394,24 @@ namespace AbilityKit.Game.Test.UnitTest
                         Assert.That(aim.Phase, Is.EqualTo(SkillInputPhase.Release));
                         Assert.That(aim.AimDir.X, Is.EqualTo(.6f).Within(.0001));
                         Assert.That(aim.AimDir.Z, Is.EqualTo(.8f).Within(.0001));
+                        return;
+                    }
+                    if (routeMode == "staged-sequence-gap")
+                    {
+                        var clockOptions = new LocalStateSyncPredictionClock.Options(delta, 0, 1);
+                        fixture.Runtime.BindNetworkBattleInput(session, in clockOptions, route.Read, route.Send, route.Capture);
+                        fixture.Runtime.ObserveNetworkPredictionRoundTrip(1, 0, 10, 10);
+                        Step(5);
+                        fixture.Runtime.HandleSnapshot(Snapshot(4, 1));
+                        options.PrepareSubmitInput(new SubmitInputRequest(world, gm));
+                        fixture.Context.InputRuntime.SubmitSkillClick(2);
+                        clock.NowSeconds += .1;
+                        fixture.Runtime.TickNetworkBattleCastUpdate();
+                        Assert.That(failures.Count, Is.EqualTo(1));
+                        Assert.That(failures[0], Is.TypeOf<StateSyncNetworkBattleInput.InputGapException>());
+                        Assert.That(sent, Is.Empty);
+                        Assert.That(route.SubmitAuthority(gm, player, world), Is.False);
+                        Assert.That(sent, Is.Empty);
                         return;
                     }
                     if (routeMode == "staged-partial-prepare")

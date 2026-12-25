@@ -10,12 +10,15 @@ NetworkControlPath 接受 Revision、SendLatencyMs、ReceiveLatencyMs、JitterMs
 两个 Unity 的实际应用回执分别在 owner/member-result.json.network.jsonl；不使用 .applied.json 作为回执。
 NetworkControlRole 默认 both；指定 owner 或 member 时只向该端传入控制路径，并核对两端的应用回执。
 CompareWorlds 要求初始双端均采到本地角色的预测与灰色确认模型，不验证截图像素。
+FrameSyncEvidence 仅用于回环 settled V2 CompareWorlds 热恢复验收，额外保存逐确认帧有限字段账本并生成同帧报告；不作为权威参照。
 RequireDelayRecovery 要求单端接收延迟先开启后解除，移动停止获确认后连续三个不同确认帧的距离不超过 0.02。
+DelaySweep 在单端移动时自动切换 0/90/180/0 ms 接收延迟，要求逐档配对、延迟期间分离和解除后停步收敛；不与手动控制文件混用。
 四个 StateSyncRecipe 仅装配已有有限资格，不自动授予普通英雄、活动 Trigger 或任意 Buff 预测能力。
 StateSyncCaster 选择本局唯一施法端（默认 owner）；另一端验证权威 HUD，交换角色使用新对局。
 StateSyncMovement 与 StateSyncPrediction 一起使用，验证 v4 双端方向反转、停止收敛和同 Tick 预测误差，不计为施法验收。
 StateSyncMoveCast 与 StateSyncPrediction、CompareWorlds 一起使用，验证 v4 三段移动、两次施法和每次远端灰色对照恢复。
 StateSyncReplaceHero 复用本地 StateSyncMoveCast 场景的 GM 授权，第二次对照恢复后切英雄并由新角色完成第三段移动。
+StateSyncLobbyRounds 在同一对客户端中返回大厅并恢复进行中的房间，每轮独立验收移动和施法，换英雄仅在最后一轮执行。
 StateSyncReplacementHeroId 指定换人验收的目标英雄，默认保留 3007；两端必须观测到同一权威绑定。
 RequireMovementRebase 额外要求移动端至少一次非零移动跨 Tick 重演；默认只记录覆盖情况，同 Tick 或停止重演不计入。
 IsolateRepeatedCandidateValidation 仅用于本地 v4 移动实验，保留首个候选完整校验；后续配置引用与触发计划重复校验开销待处理，实验不能替代完整验收。
@@ -49,6 +52,7 @@ param(
     [switch]$StateSyncPrediction,
     [switch]$StateSyncMovement,
     [switch]$StateSyncMoveCast,
+    [ValidateRange(1, 8)][int]$StateSyncLobbyRounds = 1,
     [switch]$StateSyncReplaceHero,
     [ValidateRange(1, 2147483647)]
     [int]$StateSyncReplacementHeroId = 3007,
@@ -62,7 +66,9 @@ param(
     [int]$OrleansGatewayPort = 42112,
     [switch]$EnableConfirmedAuthorityWorld,
     [switch]$CompareWorlds,
+    [switch]$FrameSyncEvidence,
     [switch]$RequireDelayRecovery,
+    [switch]$DelaySweep,
     [ValidateSet('both', 'owner', 'member')]
     [string]$NetworkControlRole = 'both',
     [switch]$IsolateRepeatedCandidateValidation,
@@ -83,6 +89,9 @@ if ($ColdRestart -and $SummonRejection) {
 }
 if ($StateSyncMovement -and -not $StateSyncPrediction) { throw 'StateSyncMovement requires StateSyncPrediction.' }
 if ($StateSyncReplaceHero -and !$StateSyncMoveCast) { throw 'StateSyncReplaceHero requires StateSyncMoveCast.' }
+if ($StateSyncLobbyRounds -gt 1 -and (!$StateSyncMoveCast -or !$LocalStateSyncServerAssembly -or $DelaySweep)) {
+    throw 'Lobby re-entry requires local StateSyncMoveCast without DelaySweep.'
+}
 if ($PSBoundParameters.ContainsKey('StateSyncReplacementHeroId') -and !$StateSyncReplaceHero) {
     throw 'StateSyncReplacementHeroId requires StateSyncReplaceHero.'
 }
@@ -90,8 +99,14 @@ if ($StateSyncMoveCast -and (!$StateSyncPrediction -or !$CompareWorlds -or $Stat
     $StateSyncRecipe -ne 'pipeline-buff-motion' -or !$LocalStateSyncServerAssembly)) {
     throw 'StateSyncMoveCast requires local v4 pipeline-buff-motion, StateSyncPrediction and CompareWorlds, without movement-only mode.'
 }
+if ($DelaySweep) {
+    if ($NetworkControlPath -or ($StateSyncPrediction -and !$StateSyncMoveCast)) {
+        throw 'DelaySweep requires automatic control and either FrameSync or StateSyncMoveCast.'
+    }
+    $RequireDelayRecovery = $true
+}
 if ($RequireDelayRecovery -and (!$CompareWorlds -or $NetworkControlRole -eq 'both' -or
-    ($StateSyncPrediction -and (!$StateSyncMovement -or $StateSyncCaster -ne $NetworkControlRole)))) {
+    ($StateSyncPrediction -and ((!$StateSyncMovement -and !$DelaySweep) -or $StateSyncCaster -ne $NetworkControlRole)))) {
     throw 'RequireDelayRecovery needs comparison and single-client network control on a moving client.'
 }
 if ($RequireMovementRebase -and -not $StateSyncMovement) { throw 'RequireMovementRebase requires StateSyncMovement.' }
@@ -101,7 +116,8 @@ if (($IsolateRepeatedCandidateValidation -or $TraceStateSyncDispatch -or $Experi
     throw 'Prediction experiments and dispatch tracing require local StateSync movement with a loopback scenario server.'
 }
 if ($CompareWorlds -and -not $StateSyncPrediction -and ($SyncTemplateId -ne 'moba-settled-frame-sync-v2' -or $EnableConfirmedAuthorityWorld -or $SummonRejection)) { throw 'Comparison requires StateSync or a settled V2 movement probe without the legacy confirmed world.' }
-if ($NetworkControlRole -ne 'both' -and (-not ($StateSyncPrediction -or $CompareWorlds) -or -not $NetworkControlPath)) { throw 'Scoped control requires StateSyncPrediction or CompareWorlds and NetworkControlPath.' }
+if ($FrameSyncEvidence -and (!$CompareWorlds -or $StateSyncPrediction -or $ColdRestart -or $GatewayHost -notin @('127.0.0.1', 'localhost'))) { throw 'FrameSyncEvidence requires loopback settled V2 CompareWorlds and single-scope hot resume.' }
+if ($NetworkControlRole -ne 'both' -and (-not ($StateSyncPrediction -or $CompareWorlds) -or (!$NetworkControlPath -and !$DelaySweep))) { throw 'Scoped control requires StateSyncPrediction or CompareWorlds and NetworkControlPath or DelaySweep.' }
 if ($StateSyncPrediction) {
     if ($ColdRestart -or $SummonRejection -or $EnableConfirmedAuthorityWorld) { throw 'StateSync prediction is an independent probe mode.' }
     $SyncTemplateId = 'moba-state-sync-authority'
@@ -198,6 +214,7 @@ function New-ClientArguments {
         '-mobaHeadlessStateSyncCaster', $StateSyncCaster,
         '-mobaHeadlessStateSyncMovement', $StateSyncMovement.IsPresent.ToString(),
         '-mobaHeadlessStateSyncMoveCast', $StateSyncMoveCast.IsPresent.ToString(),
+        '-mobaHeadlessStateSyncLobbyRounds', $StateSyncLobbyRounds,
         '-mobaHeadlessStateSyncReplaceHero', $StateSyncReplaceHero.IsPresent.ToString(),
         '-mobaHeadlessStateSyncReplacementHeroId', $StateSyncReplacementHeroId.ToString([Globalization.CultureInfo]::InvariantCulture),
         '-mobaHeadlessIsolateRepeatedCandidateValidation', $IsolateRepeatedCandidateValidation.IsPresent.ToString(),
@@ -206,6 +223,7 @@ function New-ClientArguments {
         '-mobaHeadlessExperimentStartLast', $ExperimentStartLast.IsPresent.ToString(),
         '-mobaHeadlessEnableConfirmedAuthorityWorld', $(if ($EnableConfirmedAuthorityWorld) { '1' } else { '0' }),
         '-mobaHeadlessCompareWorlds', $(if ($CompareWorlds) { '1' } else { '0' }),
+        '-mobaHeadlessFrameSyncEvidence', $(if ($FrameSyncEvidence) { '1' } else { '0' }),
         '-gatewayHost', $GatewayHost,
         '-gatewayPort', $GatewayPort,
         '-gatewayRegion', $GatewayRegion,
@@ -213,6 +231,7 @@ function New-ClientArguments {
         '-logFile', $LogPath
     )
     if ($NetworkControlPath -and $NetworkControlRole -in @('both', $Role)) { $arguments += @('-mobaHeadlessNetworkControl', [System.IO.Path]::GetFullPath($NetworkControlPath)) }
+    if ($DelaySweep -and $Role -eq $NetworkControlRole) { $arguments += @('-mobaHeadlessDelaySweep', '1') }
     return $arguments | Where-Object { $null -ne $_ }
 }
 
@@ -389,6 +408,82 @@ function Measure-MovementPose {
     }
 }
 
+function Assert-StateSyncMoveStops {
+    param($Mover)
+    if (!$mover.moveCast -or @($mover.moveStops).Count -ne 3 -or $mover.PendingCount -ne 0 -or
+        $mover.LastInputSequence -ne $mover.TerminalThrough) { throw 'Incomplete move/cast/return sequence.' }
+    $previousStop = 0
+    foreach ($stop in $mover.moveStops) {
+        if ($stop.startTick -le $previousStop -or $stop.stopTick -le $stop.startTick -or
+            $stop.signedDistance -le 0.01 -or $stop.stopSequence -le $stop.moveSequence) { throw 'Missing confirmed HUD movement.' }
+        $previousStop = $stop.stopTick
+    }
+}
+
+function Assert-StateSyncRemoteCasts {
+    param($OwnerEvidence, $MemberEvidence)
+    $observer = if ($StateSyncCaster -eq 'owner') { $memberEvidence } else { $ownerEvidence }
+    $remote = $observer.remoteObservation
+    $casterEvidence = if ($StateSyncCaster -eq 'owner') { $ownerEvidence } else { $memberEvidence }
+    if (!$remote -or $observer.caster -or !$casterEvidence.caster -or $casterEvidence.casts -ne 2 -or
+        @($remote.cycles).Count -ne $casterEvidence.casts) {
+        throw ('Expected one remote Buff cycle per cast: ' + ($remote | ConvertTo-Json -Depth 4 -Compress))
+    }
+    $previousPair = 0
+    foreach ($cycle in $remote.cycles) {
+        if ($cycle.firstHudTick -le $previousPair -or $cycle.firstFallbackTick -lt $cycle.firstHudTick -or
+            $cycle.firstFallbackTick -gt $cycle.firstExpiryTick -or $cycle.firstExpiryTick -le $cycle.firstHudTick -or
+            $cycle.firstPredictionAfterExpiryTick -le $cycle.firstExpiryTick -or
+            $cycle.firstTintedPairAfterExpiryTick -lt $cycle.firstPredictionAfterExpiryTick -or
+            $cycle.firstTintedPairAfterExpiryTick -gt $remote.lastAuthorityTick -or
+            $cycle.predictionFrame -le 0 -or $cycle.tintedFrame -lt $cycle.predictionFrame) {
+            throw ('Missing independent StateSync prediction or tinted pair after Buff expiry: ' + ($cycle | ConvertTo-Json -Compress))
+        }
+        $previousPair = $cycle.firstTintedPairAfterExpiryTick
+    }
+}
+
+function Assert-StateSyncLobbyRounds {
+    param($FinalOwner, $FinalMember)
+    $generations = [System.Collections.Generic.HashSet[guid]]::new()
+    for ($round = 1; $round -le $StateSyncLobbyRounds; $round++) {
+        $final = $round -eq $StateSyncLobbyRounds
+        $suffix = if ($final) { '' } else { ".round-$round" }
+        $pair = @{}
+        foreach ($role in 'owner','member') {
+            $path = if ($role -eq 'owner') { $ownerResultPath + $suffix } else { $memberResultPath + $suffix }
+            $sample = if (!$final) { Get-Content -LiteralPath "$path.state-sync.json" -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json }
+                      elseif ($role -eq 'owner') { $FinalOwner } else { $FinalMember }
+            $generation = [guid]::Empty
+            if ($sample.success -ne $true -or ![guid]::TryParse($sample.inputGeneration, [ref]$generation) -or
+                $generation -eq [guid]::Empty -or !$generations.Add($generation)) {
+                throw "Round $round ${role}: failed probe or missing/reused input generation."
+            }
+            if (!$final) {
+                $actor = if ($role -eq 'owner') { $ownerActorAtStart } else { $memberActorAtStart }
+                Assert-ComparisonEvidence $sample "$role round $round" $actor $path
+                if ($sample.replacement.actor -gt 0) { throw "Round $round ${role}: premature hero replacement." }
+            }
+            if ($env:ABILITYKIT_MOBA_HUD_SMOKE -eq '1') {
+                $hud = Get-Content -LiteralPath "$path.hud.json" -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json
+                if ($hud.latency -notmatch '\d+\s*ms' -or $hud.disabledConfirmed -le 0 -or
+                    $hud.confirmed -lt $hud.disabledConfirmed -or $hud.predicted -le $hud.confirmed) {
+                    throw "Round $round ${role}: missing latency or prediction toggle recovery."
+                }
+            }
+            $pair[$role] = $sample
+        }
+        if (!$final) {
+            try {
+                Assert-StateSyncMoveStops $pair[$StateSyncCaster]
+                Assert-StateSyncRemoteCasts $pair.owner $pair.member
+            } catch { throw "Round ${round}: $_" }
+        }
+        [ordered]@{ round = $round; ownerGeneration = $pair.owner.inputGeneration; memberGeneration = $pair.member.inputGeneration
+            casts = $pair[$StateSyncCaster].casts; terminalThrough = $pair[$StateSyncCaster].TerminalThrough }
+    }
+}
+
 function Assert-ComparisonEvidence {
     param($Sample, [string]$Role, [int]$ActorId, [string]$ResultPath)
     if ($ActorId -le 0 -or $Sample.comparisonActor -ne $ActorId -or $Sample.comparisonSamples -lt 1 -or
@@ -398,6 +493,32 @@ function Assert-ComparisonEvidence {
     if (!$RequireDelayRecovery -or $Role -ne $NetworkControlRole) { return }
     $receipts = @(Get-Content -LiteralPath "$ResultPath.network.jsonl" -Encoding UTF8 | ConvertFrom-Json)
     $last = $receipts[-1]
+    if ($DelaySweep) {
+        $phases = @(Get-Content -LiteralPath "$ResultPath.sweep.jsonl" -Encoding UTF8 | ConvertFrom-Json)
+        $expected = @(0, 90, 180, 0)
+        if ($phases.Count -ne 4 -or $receipts.Count -ne 4) { throw "Incomplete delay sweep for $Role." }
+        $movingActor = if ($StateSyncMoveCast) { $Sample.moveStops[0].actorId } else { $ActorId }
+        $previous = 0
+        for ($index = 0; $index -lt 4; $index++) {
+            $receipt = $receipts[$index]
+            $phase = $phases[$index]
+            if ($receipt.Revision -ne ($index + 1) -or $receipt.ReceiveLatencyMs -ne $expected[$index] -or
+                !$receipt.IsEnabled -or $receipt.ConnectionId -ne $last.ConnectionId -or $receipt.AttachmentVersion -ne $last.AttachmentVersion -or
+                $receipt.SendLatencyMs -ne 0 -or $receipt.JitterMs -ne 0 -or $receipt.Seed -ne 41 -or
+                $phase.Revision -ne $receipt.Revision -or $phase.Latency -ne $expected[$index] -or $phase.actor -ne $movingActor -or
+                $phase.samples -lt 3 -or $phase.firstConfirmed -le $previous -or $phase.lastConfirmed -lt ($phase.firstConfirmed + 2) -or
+                ($phase.Latency -gt 0 -and ($phase.lead -lt 1 -or $phase.maxDistance -le 0.02))) {
+                throw "Invalid delay sweep evidence for $Role at phase $index."
+            }
+            $previous = $phase.lastConfirmed
+        }
+        if ($StateSyncMoveCast) {
+            foreach ($stop in $Sample.moveStops) {
+                if ($stop.stableSamples -lt 3 -or $stop.revision -ne '4' -or $stop.stopTick -le $previous -or
+                    $stop.error -gt 0.02) { throw 'Missing stable post-release move/cast stop.' }
+            }
+        } elseif ($Sample.stoppedConfirmed -le $previous) { throw 'Stop did not follow delay release.' }
+    }
     $delayed = @($receipts | Where-Object { $_.ReceiveLatencyMs -gt 0 -and $_.SendLatencyMs -eq 0 -and
         $_.IsEnabled -eq $true -and $_.Revision -lt $last.Revision -and $_.ConnectionId -eq $last.ConnectionId -and
         $_.AttachmentVersion -eq $last.AttachmentVersion })
@@ -447,6 +568,139 @@ function Get-MovementRebaseCoverage {
     $moves = $Mover.rebasedMoves
     if ($moves -isnot [int] -and $moves -isnot [long] -or $moves -lt 0) { throw 'Invalid movement rebase count.' }
     return [ordered]@{ required = $Required; observed = $moves -gt 0; rebasedMoves = $moves; rebasedStops = $Mover.rebasedStops }
+}
+
+function Compare-StateSyncTickWindow {
+    param($Sample, [hashtable]$AuthorityByTick)
+
+    $steps = @($Sample.replaySteps)
+    $result = [ordered]@{ snapshot = $Sample.snapshot; baselineTick = $Sample.baselineTick; targetTick = $Sample.targetTick
+        status = 'NotComparable'; reason = $null; ticks = $steps.Count; matchedTicks = 0; comparedTicks = 0
+        firstDifferentTick = $null; firstUncomparableTick = $null; firstDifference = $null; firstUncomparableEvidence = $null }
+    if (!$Sample.published -or !$Sample.baselineImport.expected -or $null -eq $Sample.replaySteps) {
+        $result.reason = 'MissingPublishedEvidence'; return $result
+    }
+    if ($steps.Count -eq 0) { $result.status = 'NotRequired'; return $result }
+    if ($Sample.baselineImport.status -ne 'Matched') {
+        $result.reason = 'UnverifiedBaselineImport'; return $result
+    }
+    if ($Sample.ledger.status -eq 'Different' -or $steps.Count -ne ($Sample.targetTick - $Sample.baselineTick) -or
+        $null -eq $Sample.terminalThrough -or !$Sample.worldIdKey -or !$Sample.InputGeneration) {
+        $result.reason = 'IncompleteReplayEvidence'; return $result
+    }
+    $through = [long]$Sample.terminalThrough
+    $baseline = $AuthorityByTick[[int]$Sample.baselineTick]
+    $scope = @($baseline.Players | Where-Object { $_.PlayerId -eq $Sample.PlayerId -and $_.ActorId -eq $Sample.ActorId -and
+        $_.EntityVersion -eq $Sample.EntityVersion -and $_.InputGeneration -eq $Sample.InputGeneration })
+    if (!$baseline -or !$baseline.Complete -or $baseline.WorldId -cne $Sample.worldIdKey -or $scope.Count -ne 1 -or
+        $null -eq $scope[0].TerminalThrough -or $scope[0].TerminalThrough -ne $through -or
+        $Sample.baselineImport.expected.Tick -ne $Sample.baselineTick) {
+        $result.reason = 'MissingScopedBaseline'; $result.firstUncomparableTick = $Sample.baselineTick; return $result
+    }
+    if ($null -eq $scope[0].X -or $null -eq $scope[0].Z -or $null -eq $Sample.baselineImport.expected.X -or
+        $null -eq $Sample.baselineImport.expected.Z -or
+        [single]$scope[0].X -ne [single]$Sample.baselineImport.expected.X -or
+        [single]$scope[0].Z -ne [single]$Sample.baselineImport.expected.Z) {
+        $result.reason = 'AuthorityBaselineDifferent'; $result.firstUncomparableTick = $Sample.baselineTick; return $result
+    }
+    $tick = [int]$Sample.baselineTick
+    foreach ($step in $steps) {
+        $tick++
+        $authority = $AuthorityByTick[$tick]
+        $player = @($authority.Players | Where-Object { $_.PlayerId -eq $Sample.PlayerId -and $_.ActorId -eq $Sample.ActorId -and
+            $_.EntityVersion -eq $Sample.EntityVersion -and $_.InputGeneration -eq $Sample.InputGeneration })
+        if (!$authority -or !$authority.Complete -or $authority.WorldId -cne $Sample.worldIdKey -or $player.Count -ne 1) {
+            $result.reason = 'MissingScopedTick'; break
+        }
+        if ($step.tick -ne $tick -or $step.observationTick -ne $tick -or $step.rejection -or
+            $null -eq $step.commands -or $null -eq $authority.Inputs -or
+            $null -eq $step.x -or $null -eq $step.z -or $null -eq $player[0].X -or $null -eq $player[0].Z) {
+            $result.reason = 'IncompleteReplayStep'; break
+        }
+        $commands = @($step.commands)
+        $executed = @($authority.Inputs)
+        if ($commands.Count -ne $executed.Count) { $result.reason = 'InputTimelineMismatch'; break }
+        for ($index = 0; $index -lt $commands.Count; $index++) {
+            $command = $commands[$index]; $input = $executed[$index]
+            if (!$command.isMove -or !$input.IsMove -or $input.Disposition -cne 'Executed' -or
+                $input.PlayerId -ne $Sample.PlayerId -or $input.ActorId -ne $Sample.ActorId -or
+                $input.EntityVersion -ne $Sample.EntityVersion -or $command.EntityVersion -ne $Sample.EntityVersion -or
+                $input.InputGeneration -ne $Sample.InputGeneration -or $input.Sequence -ne $command.Sequence -or
+                $command.Sequence -ne ($through + 1) -or $command.originalTick -le 0 -or $command.originalTick -gt $tick) {
+                $result.reason = 'InputTimelineMismatch'; break
+            }
+            $through++
+        }
+        if ($result.reason) { break }
+        if ($null -eq $player[0].TerminalThrough -or $player[0].TerminalThrough -ne $through) { $result.reason = 'TerminalWatermarkMismatch'; break }
+        $result.comparedTicks++
+        if ([single]$player[0].X -eq [single]$step.x -and [single]$player[0].Z -eq [single]$step.z) {
+            $result.matchedTicks++
+        } elseif ($null -eq $result.firstDifferentTick) {
+            $result.firstDifferentTick = $tick
+            $result.firstDifference = [ordered]@{ expected = @{ x = $player[0].X; z = $player[0].Z }
+                actual = @{ x = $step.x; z = $step.z } }
+        }
+    }
+    if ($result.reason) {
+        $result.firstUncomparableTick = $tick
+        $result.firstUncomparableEvidence = [ordered]@{ replayTick = $step.tick; observationTick = $step.observationTick
+            authorityPresent = $null -ne $authority; authorityComplete = $authority.Complete
+            replayCommands = $step.commands; authorityInputs = $authority.Inputs
+            verifiedTerminalThrough = $through; authorityTerminalThrough = $(if ($player.Count -eq 1) { $player[0].TerminalThrough }) }
+    }
+    if ($null -ne $result.firstDifferentTick) { $result.status = 'Different' }
+    elseif ($result.comparedTicks -eq $steps.Count) { $result.status = 'Matched' }
+    return $result
+}
+
+function Measure-StateSyncTickReference {
+    param([string]$MoverPath, [string]$ServerRoot, [string]$BattleId)
+
+    $path = "$MoverPath.recovery-diagnostic.jsonl"
+    $report = [ordered]@{ projection = 'InputAlignedAuthorityPositionXZ'; causalReplayVerified = $false
+        reason = 'ExternalStateAndInputValuesNotIndependentlyProven'; authorityRows = 0; windows = @()
+        replayTicks = 0; comparedTicks = 0; matchedTicks = 0 }
+    if (!(Test-Path -LiteralPath $path)) { return $report }
+    $worlds = @{}
+    foreach ($file in @(Get-ChildItem -LiteralPath $ServerRoot -Filter 'statesync-ticks-*.jsonl' -File -ErrorAction SilentlyContinue)) {
+        foreach ($line in (Get-Content -LiteralPath $file.FullName -Encoding UTF8)) {
+            try { $row = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+            if ($row.BattleId -cne $BattleId -or !$row.WorldId -or $row.Tick -lt 0) { continue }
+            if (!$worlds.ContainsKey([string]$row.WorldId)) { $worlds[[string]$row.WorldId] = @{} }
+            $byTick = $worlds[[string]$row.WorldId]
+            $key = [int]$row.Tick
+            if ($byTick.ContainsKey($key)) { $byTick[$key] = $null } else { $byTick[$key] = $row }
+            $report.authorityRows++
+        }
+    }
+    foreach ($sample in (Get-Content -LiteralPath $path -Encoding UTF8 | ConvertFrom-Json)) {
+        if (!$sample.published -or !$sample.replaySteps -or !$sample.worldIdKey) { continue }
+        $byTick = $worlds[[string]$sample.worldIdKey]
+        if ($null -eq $byTick) { $byTick = @{} }
+        $window = Compare-StateSyncTickWindow $sample $byTick
+        if ($window.reason -eq 'InputTimelineMismatch' -and $window.firstUncomparableEvidence.replayCommands) {
+            $window.firstUncomparableEvidence['authorityCommandFacts'] = @(
+                foreach ($command in $window.firstUncomparableEvidence.replayCommands) {
+                    foreach ($row in $byTick.Values) {
+                        if (!$row -or !$row.Complete) { continue }
+                        foreach ($input in $row.Inputs) {
+                            if ($input.PlayerId -eq $sample.PlayerId -and $input.ActorId -eq $sample.ActorId -and
+                                $input.EntityVersion -eq $sample.EntityVersion -and $input.InputGeneration -eq $sample.InputGeneration -and
+                                $input.Sequence -eq $command.Sequence) {
+                                [ordered]@{ sequence = $input.Sequence; tick = $row.Tick; disposition = $input.Disposition }
+                            }
+                        }
+                    }
+                }
+            )
+        }
+        $report.windows += $window
+        $report.replayTicks += $window.ticks
+        $report.comparedTicks += $window.comparedTicks
+        $report.matchedTicks += $window.matchedTicks
+    }
+    return $report
 }
 
 function Get-MovementClockSamples {
@@ -1910,6 +2164,7 @@ try {
             '--AbilityKit:Orleans:GatewayPort', $OrleansGatewayPort,
             '--prediction-evidence-root', ('"' + (Join-Path $runDirectory 'server') + '"'),
             '--prediction-scenario', ('"' + $scenario + '"'), '--prediction-mode', 'Match'
+            $(if ($StateSyncMovement -and $TraceStateSyncDispatch) { '--state-sync-tick-evidence' })
         ) -WorkingDirectory (Join-Path $PSScriptRoot '../Server/Orleans/src/AbilityKit.Orleans.MobaSmoke') `
             -WindowStyle Hidden -PassThru -RedirectStandardOutput $serverLog -RedirectStandardError (Join-Path $runDirectory 'server-err.log')
         $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -2063,6 +2318,11 @@ try {
     if (-not $ownerResult.success -or -not $memberResult.success) {
         throw "Client assertion failed. owner='$($ownerResult.message)', member='$($memberResult.message)'."
     }
+    if ($FrameSyncEvidence) {
+        $confirmedThrough = [Math]::Min([int]$ownerResult.state.confirmedFrame, [int]$memberResult.state.confirmedFrame)
+        & python -B -X utf8 (Join-Path $PSScriptRoot 'moba_framesync_peer_report.py') $runDirectory --through $confirmedThrough
+        if ($LASTEXITCODE -ne 0) { throw "FrameSync peer evidence did not match. See $runDirectory/framesync-peer-report.json" }
+    }
 
     $ownerState = $ownerResult.state
     $memberState = $memberResult.state
@@ -2134,14 +2394,7 @@ try {
                     $mover.moveStops[0].actorId -ne $swap.previousActor -or $mover.moveStops[1].actorId -ne $swap.previousActor -or
                     $mover.moveStops[2].actorId -ne $swap.actor) { throw 'Missing replacement binding, paired tint or subsequent movement.' }
             }
-            if (!$mover.moveCast -or @($mover.moveStops).Count -ne 3 -or $mover.PendingCount -ne 0 -or
-                $mover.LastInputSequence -ne $mover.TerminalThrough) { throw 'Incomplete move/cast/return sequence.' }
-            $previousStop = 0
-            foreach ($stop in $mover.moveStops) {
-                if ($stop.startTick -le $previousStop -or $stop.stopTick -le $stop.startTick -or
-                    $stop.signedDistance -le 0.01 -or $stop.stopSequence -le $stop.moveSequence) { throw 'Missing confirmed HUD movement.' }
-                $previousStop = $stop.stopTick
-            }
+            Assert-StateSyncMoveStops $mover
         }
         if ($IsolateRepeatedCandidateValidation) {
             $probeMode = 'StateSyncMovementValidationIsolation'
@@ -2156,28 +2409,13 @@ try {
             Assert-ComparisonEvidence $ownerEvidence 'owner' $ownerState.localActorId $ownerResultPath
             Assert-ComparisonEvidence $memberEvidence 'member' $memberState.localActorId $memberResultPath
             if (!$StateSyncMovement -and $StateSyncRecipe -ne 'pipeline-only') {
-                $observer = if ($StateSyncCaster -eq 'owner') { $memberEvidence } else { $ownerEvidence }
-                $remote = $observer.remoteObservation
-                $casterEvidence = if ($StateSyncCaster -eq 'owner') { $ownerEvidence } else { $memberEvidence }
-                if (!$remote -or $observer.caster -or !$casterEvidence.caster -or $casterEvidence.casts -ne 2 -or
-                    @($remote.cycles).Count -ne $casterEvidence.casts) {
-                    throw ('Expected one remote Buff cycle per cast: ' + ($remote | ConvertTo-Json -Depth 4 -Compress))
-                }
-                $previousPair = 0
-                foreach ($cycle in $remote.cycles) {
-                    if ($cycle.firstHudTick -le $previousPair -or $cycle.firstFallbackTick -lt $cycle.firstHudTick -or
-                        $cycle.firstFallbackTick -gt $cycle.firstExpiryTick -or $cycle.firstExpiryTick -le $cycle.firstHudTick -or
-                        $cycle.firstPredictionAfterExpiryTick -le $cycle.firstExpiryTick -or
-                        $cycle.firstTintedPairAfterExpiryTick -lt $cycle.firstPredictionAfterExpiryTick -or
-                        $cycle.firstTintedPairAfterExpiryTick -gt $remote.lastAuthorityTick -or
-                        $cycle.predictionFrame -le 0 -or $cycle.tintedFrame -lt $cycle.predictionFrame) {
-                        throw ('Missing independent StateSync prediction or tinted pair after Buff expiry: ' + ($cycle | ConvertTo-Json -Compress))
-                    }
-                    $previousPair = $cycle.firstTintedPairAfterExpiryTick
-                }
+                Assert-StateSyncRemoteCasts $ownerEvidence $memberEvidence
             }
         }
         $report = @{ success = $true; mode = $probeMode; recipe = $StateSyncRecipe; owner = $ownerEvidence; member = $memberEvidence; compareWorlds = $CompareWorlds.IsPresent }
+        if ($StateSyncLobbyRounds -gt 1) {
+            $report.lobbyRounds = @(Assert-StateSyncLobbyRounds $ownerEvidence $memberEvidence)
+        }
         if ($NetworkControlRole -ne 'both') {
             $controlledPath = if ($NetworkControlRole -eq 'owner') { $ownerResultPath } else { $memberResultPath }
             $otherPath = if ($NetworkControlRole -eq 'owner') { $memberResultPath } else { $ownerResultPath }
@@ -2220,6 +2458,15 @@ try {
             if ($TraceStateSyncDispatch -or $IsolateRepeatedCandidateValidation) {
                 $report.queueOverlap = [ordered]@{ owner = Measure-MovementQueueOverlap $ownerResultPath
                     member = Measure-MovementQueueOverlap $memberResultPath }
+            }
+            if ($TraceStateSyncDispatch -and $LocalStateSyncServerAssembly) {
+                $tickReference = Measure-StateSyncTickReference $moverPath (Join-Path $runDirectory 'server') $ownerState.battleId
+                $tickReference | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $runDirectory 'statesync-tick-reference.json') -Encoding UTF8
+                $report.stateSyncTickReference = [ordered]@{ authorityRows = $tickReference.authorityRows
+                    windows = $tickReference.windows.Count; replayTicks = $tickReference.replayTicks
+                    comparedTicks = $tickReference.comparedTicks; matchedTicks = $tickReference.matchedTicks
+                    differentWindows = @($tickReference.windows | Where-Object status -eq 'Different').Count
+                    causalReplayVerified = $false }
             }
             $report.success = $report.movement.success -and (!$report.movementRebase.required -or $report.movementRebase.observed) -and
                 (!$report.movementStartPlacement.required -or $report.movementStartPlacement.observed)
@@ -2276,7 +2523,8 @@ try {
             [int]$memberState.replacementActorId -ne $actor -or [int]$ownerState.replacementActorId -ne $actor) {
             throw 'Both clients and the cold-reconnected owner must observe the same replacement actor and restore floor.'
         }
-        if ($CompareWorlds -and ($initialOwnerState.replacementSkillId -le 0 -or
+        if ($CompareWorlds -and (!$initialOwnerState.replacementTintVerified -or !$memberState.replacementTintVerified -or
+            $initialOwnerState.replacementSkillId -le 0 -or
             $initialOwnerState.replacementSkillId -ne $memberState.replacementSkillId -or
             $initialOwnerState.replacementSkillFrame -le $frame -or $memberState.replacementSkillFrame -le $frame -or
             $initialOwnerState.skillSubmitSuccessCount -le 0)) { throw 'Missing post-replacement cast or peer cooldown evidence.' }

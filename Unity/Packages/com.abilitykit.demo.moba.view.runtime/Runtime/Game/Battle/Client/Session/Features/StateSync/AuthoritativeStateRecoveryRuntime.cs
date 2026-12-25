@@ -188,7 +188,11 @@ namespace AbilityKit.Game.Flow
             if (!_plan.UsesStateSyncAuthority || _handles.RemoteDriven.Capabilities.ProjectionProducer is not { } producer)
                 return null;
             if (_committedProjection == null || !ReferenceEquals(_committedProjection.Source, producer))
-                _committedProjection = new CommittedActorProjection(producer, _committedProjectionActorIds);
+            {
+                MobaActorRegistry registry = null;
+                _handles.RemoteDriven.World?.Services?.TryResolve(out registry);
+                _committedProjection = new CommittedActorProjection(producer, _committedProjectionActorIds, registry);
+            }
             return _committedProjection;
         }
 
@@ -199,25 +203,43 @@ namespace AbilityKit.Game.Flow
         private sealed class CommittedActorProjection : IActorProjectionProducer
         {
             private readonly HashSet<int> _committedIds;
+            private readonly MobaActorRegistry _registry;
             internal IActorProjectionProducer Source { get; }
 
-            internal CommittedActorProjection(IActorProjectionProducer source, HashSet<int> committedIds)
+            internal CommittedActorProjection(IActorProjectionProducer source, HashSet<int> committedIds, MobaActorRegistry registry)
             {
                 Source = source;
                 _committedIds = committedIds;
+                _registry = registry;
             }
 
             public ActorProjectionData ExtractFull(int actorId) =>
-                _committedIds.Contains(actorId) ? Source.ExtractFull(actorId) : default;
+                _committedIds.Contains(actorId) ? WithCharacterCode(Source.ExtractFull(actorId)) : default;
 
             public ActorProjectionData ExtractSpawn(int actorId) =>
-                _committedIds.Contains(actorId) ? Source.ExtractSpawn(actorId) : default;
+                _committedIds.Contains(actorId) ? WithCharacterCode(Source.ExtractSpawn(actorId)) : default;
 
             public void ExtractAll(List<ActorProjectionData> buffer)
             {
                 if (buffer == null) return;
                 Source.ExtractAll(buffer);
                 buffer.RemoveAll(IsOutsideCommittedScope);
+                for (var index = 0; index < buffer.Count; index++)
+                    buffer[index] = WithCharacterCode(buffer[index]);
+            }
+
+            /// <summary>
+            /// 换人后导入的角色可能没有模型组件，表现配置号取自同一权威角色已导入的技能装载。
+            /// </summary>
+            private ActorProjectionData WithCharacterCode(ActorProjectionData row)
+            {
+                if (row.Kind != (int)SpawnEntityKind.Character || row.Code != 0 || _registry == null ||
+                    !_registry.TryGet(row.ActorId, out var actor) || !actor.hasSkillLoadout || actor.skillLoadout.HeroId <= 0)
+                    return row;
+                return new ActorProjectionData(row.ActorId, row.PosX, row.PosY, row.PosZ,
+                    row.RotX, row.RotY, row.RotZ, row.RotW, row.ScaleX, row.ScaleY, row.ScaleZ,
+                    row.Hp, row.HpMax, row.TeamId, row.VelX, row.VelZ, row.Kind, actor.skillLoadout.HeroId,
+                    row.OwnerNetId, row.Fields);
             }
 
             private bool IsOutsideCommittedScope(ActorProjectionData actor) => !_committedIds.Contains(actor.ActorId);
@@ -626,6 +648,7 @@ namespace AbilityKit.Game.Flow
                 _replication.PendingStateImport = true;
                 _operation.ConnectionRecoveryPending = false;
                 context.SetGameplayInputBlocked(BattleGameplayInputBlockReason.AuthoritativeRecovery, true);
+                context.InputRuntime.ResetTransientState();
                 _remoteInterpolationGeneration = context.BeginRemoteInterpolation();
                 _committedHudOwner = new object();
                 context.BindCommittedHudInitialization(_committedHudOwner, TryInitializeCommittedHud);
@@ -867,7 +890,7 @@ namespace AbilityKit.Game.Flow
                 if (measure) decoded = System.Diagnostics.Stopwatch.GetTimestamp();
                 decodedSection = true;
                 var binding = _localBinding;
-                var allowPrediction = binding.NetworkInputFailure == null &&
+                var allowPrediction = !NetworkPredictionPaused && binding.NetworkInputFailure == null &&
                     (binding.Clock == null || binding.Clock.Evaluate(_timingClock.NowSeconds, session.ClockTick).Available);
                 session.UsageTrace?.Record(allowPrediction ? "NextSnapshot:Ready" : "NextSnapshot:Blocked", session.ClockTick);
                 result = session.Adopt(in anchor, value.Terminal, retainPredictionUntilReady: allowPrediction,
@@ -1242,15 +1265,14 @@ namespace AbilityKit.Game.Flow
             if (!_operation.IsCurrent(generation)) return;
 
             if (observeCommitted == null && _localBinding?.NetworkFingerprint != null)
-                TryRebindReplacedHud(in snapshot, in materialized);
-            if (!_operation.IsCurrent(generation)) return;
-            if (observeCommitted == null && _localBinding?.NetworkInputFailure is StateSyncNetworkBattleInput.InputGapException)
             {
-                TryRebindNetworkHud(in snapshot);
+                TryBeginActorReplacement(in snapshot, in materialized);
+                if (!_operation.IsCurrent(generation)) return;
+                TryRebindNetworkHud(in snapshot, in materialized);
                 if (!_operation.IsCurrent(generation)) return;
             }
             if (observeCommitted != null) observeCommitted(materialized);
-            else if (_localBinding?.NetworkInputFailure is StateSyncNetworkBattleInput.InputGapException) _localBinding.Suspend();
+            else if (_localBinding?.RecoveringProducer == true) _localBinding.Suspend();
             else if (_localBinding?.NetworkFingerprint != null) AdoptCommittedNetworkSkill(in snapshot, in materialized);
             else AdoptHostedAuthorityOnly(in snapshot, in materialized);
             if (!_operation.IsCurrent(generation)) return;
@@ -1751,6 +1773,10 @@ namespace AbilityKit.Game.Flow
             internal double ClockBoundSeconds;
             internal Exception NetworkInputFailure;
             internal Action<LocalStateSyncCastScope> RebindNetworkHud;
+            internal Action RenewProducer;
+            internal LocalStateSyncCastScope? ReplacementTarget;
+            internal bool RecoveringProducer => ReplacementTarget.HasValue ||
+                NetworkInputFailure is StateSyncNetworkBattleInput.InputGapException;
             internal Guid AwaitingProducer;
             internal Func<int, long, IReadOnlyList<LocalStateSyncTickCommand>> ReadNetworkInput;
             internal Func<long, bool> CanPlaceStartLast;
@@ -1836,6 +1862,8 @@ namespace AbilityKit.Game.Flow
                 Clock = null;
                 NetworkInputFailure = null;
                 RebindNetworkHud = null;
+                RenewProducer = null;
+                ReplacementTarget = null;
                 AwaitingProducer = Guid.Empty;
                 ReadNetworkInput = null;
                 CanPlaceStartLast = null;

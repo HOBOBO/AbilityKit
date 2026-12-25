@@ -32,8 +32,36 @@ namespace AbilityKit.Game.Flow
         float ISessionTickLoopPort.FixedDeltaSeconds =>
             GetFixedDeltaSeconds();
 
-        void ISessionTickLoopPort.TickTransport(float elapsedSeconds) =>
-            _session?.NetworkTransport?.Tick(elapsedSeconds);
+        private GatewayClockSynchronizer _hudClock;
+        private object _hudClockTransport;
+
+        private void StopHudClock()
+        {
+            _hudClock?.Dispose();
+            _hudClock = null;
+            _hudClockTransport = null;
+        }
+
+        void ISessionTickLoopPort.TickTransport(float elapsedSeconds)
+        {
+            var transport = _session?.NetworkTransport;
+            transport?.Tick(elapsedSeconds);
+            if (_plan.HostMode != BattleHostMode.GatewayRemote || _runtime.LockstepRecovery.IsPaused ||
+                transport?.IsAuthenticated != true ||
+                _runtime.Recovery.HasNetworkPredictionBinding || _state.GatewayRoomTimeSync.HasClockSync)
+            {
+                StopHudClock();
+                return;
+            }
+            if (ReferenceEquals(_hudClockTransport, transport)) return;
+            StopHudClock();
+            _hudClock = new GatewayClockSynchronizer();
+            var timing = _plan.TimeSync;
+            var options = new BattleStartPlanTimeSyncOptions(
+                AbilityKit.Protocol.Moba.GatewayTimeSync.OpCodes.TimeSync, timing.IntervalMs, timing.Alpha, timing.TimeoutMs, timing.IdealFrameSafetyConstMarginFrames, timing.IdealFrameSafetyRttFactor, timing.IdealFrameSafetyMinMarginFrames, timing.IdealFrameSafetyMaxMarginFrames);
+            _hudClock.Start(new AuthoritativeStateRecoveryRuntime.StateSyncBattleClockClient(transport), options, null, null);
+            _hudClockTransport = transport;
+        }
 
         void ISessionTickLoopPort.TickSimulationFrame(
             float fixedDeltaSeconds)
@@ -186,7 +214,8 @@ namespace AbilityKit.Game.Flow
                 RefreshStateComparison();
             }
             else if (ComparisonRequested && _plan.UsesSettledFrames) ShowFrameSyncComparisonViews();
-            _runtime.Presentation.SyncProjectionViews();
+            _runtime.Presentation.SyncProjectionViews(suspendStateComparison: _plan.UsesStateSyncAuthority &&
+                _comparisonSession != null && _runtime.Recovery.HostedBattleCast?.HasPrediction != true);
 #if UNITY_EDITOR
             if (_plan.UsesStateSyncAuthority && ComparisonRequested) StateComparisonPresented?.Invoke();
 #endif

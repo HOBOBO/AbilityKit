@@ -103,6 +103,9 @@ internal sealed class MobaStateSyncInputTerminalLedger
         return true;
     }
 
+    internal IEnumerable<(uint PlayerId, Guid Connection, Guid InputGeneration)> EvidenceScopes() =>
+        _players.Select(pair => (pair.Key, pair.Value.SourceConnectionGeneration, pair.Value.InputGeneration));
+
     private sealed class PlayerTerminals(int actorId, int lifetime, Guid sourceConnectionGeneration, Guid inputGeneration)
     {
         internal readonly int ActorId = actorId;

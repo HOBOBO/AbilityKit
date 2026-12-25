@@ -33,6 +33,7 @@ namespace AbilityKit.Game.Flow
 
         private void InvokeSessionStoppingPipeline()
         {
+            StopHudClock();
             if (_subFeatureHost == null) return;
             var fctx = new FeatureModuleContext<ISessionRuntimeFeature>(_phaseCtx, _moduleRuntime);
             _subFeatureHost.ForEach<ISessionLifecycleNotifySubFeature<ISessionRuntimeFeature>>(m => m.NotifySessionStopping(fctx));

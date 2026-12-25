@@ -68,6 +68,7 @@
 | [`run_moba_training_rollout.py`](run_moba_training_rollout.py) | 纯 .NET MOBA 1v1 的 Python 采样，见下方训练管道 |
 | [`train_moba_policy.py`](train_moba_policy.py) | 训练轻量策略选择器，并在留出对局对照随机和脚本策略 |
 | [`run_moba_unity_headless_multiplayer.ps1`](run_moba_unity_headless_multiplayer.ps1) | MOBA 独立 Unity 双实例；`-StateSyncPrediction` 接本地服务器、有限配方及网络热调文件，图形 batchmode 验证主视图/HUD；不替代完整门禁，参数见脚本帮助 |
+| [`moba_framesync_peer_report.py`](moba_framesync_peer_report.py) | FrameSync 专用本地 Unity 同确认帧有限字段报告；由双实例 `-FrameSyncEvidence` 自动调用，也可对 `local/Logs/` 下单次完成的运行目录离线复跑；双端一致不等于独立权威一致 |
 | [`run_moba_skill_analysis.ps1`](run_moba_skill_analysis.ps1) | MOBA 技能分析报告 |
 | [`profile_moba_matrix.py`](profile_moba_matrix.py) | 已构建的 Release Console 本地 Lockstep 多负载阶段采集与同组基线差异；[复跑和口径](../Docs/design/09-ImplementationExamples/MOBA/54-MobaPerformanceAnalysis.md) |
 | [`validate_moba_codegen_ownership.ps1`](validate_moba_codegen_ownership.ps1) | MOBA 代码生成归属校验 |

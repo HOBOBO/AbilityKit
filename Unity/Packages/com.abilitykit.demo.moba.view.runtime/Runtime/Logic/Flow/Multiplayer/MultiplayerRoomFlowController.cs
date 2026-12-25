@@ -209,6 +209,11 @@ namespace AbilityKit.Game.Flow
 
                 CurrentRoomId = restored.RoomId;
                 LocalPlayerId = restored.PlayerId;
+                var current = _snapshotProvider.Current;
+                if (current != null && string.Equals(current.RoomId, restored.RoomId, StringComparison.Ordinal) &&
+                    current.NumericRoomId == restored.NumericRoomId && current.Phase == restored.Phase &&
+                    CurrentSnapshot == null)
+                    CurrentSnapshot = current;
                 var nextState = MapRestoreNextStepToState(restored.NextStep);
                 if (nextState == MultiplayerRoomFlowState.Failed)
                 {

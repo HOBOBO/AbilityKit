@@ -16,6 +16,9 @@ using AbilityKit.Demo.Moba.Services.Area;
 using AbilityKit.Demo.Moba.Services.Projectile;
 using AbilityKit.Orleans.Contracts.Rooms;
 using AbilityKit.Orleans.Grains.Gameplay;
+using AbilityKit.Orleans.Grains.Gameplays.Moba.Battle;
+using AbilityKit.Orleans.MobaSmoke;
+using AbilityKit.Ability.Host;
 
 /*
  * 仅 smoke 宿主装配的只读帧末观察器。证据写本地文件，不进入游戏协议，
@@ -24,14 +27,16 @@ using AbilityKit.Orleans.Grains.Gameplay;
 internal sealed record MobaPredictionSample(int Frame, uint Hash, string[] Providers, int Actors,
     string Actions, int ActivePipelines, int ActiveTriggers, int AbilityMotionSources, int Confirmed,
     MobaPredictionActor[] ActorStates, MobaPredictionDespawn[] Despawns, Dictionary<string, int> Activity, string Components, int RestoreFloor,
-    string TriggerScheduler, string TriggerBefore, string[] TriggerCalls);
+    string TriggerScheduler, string TriggerBefore, string[] TriggerCalls, FrameFieldEvidence[]? Fields = null);
 internal sealed record MobaPredictionActor(int Id, int Version, uint Hash, int RequestFrame, int MinConfirmed, int Reason);
 internal sealed record MobaPredictionDespawn(int Id, int Frame, int RequestFrame, int Version, int Reason);
 
 internal static class MobaPredictionEvidence
 {
     internal static ServerGameplayModuleCatalog CreateCatalog(string root, MobaPredictionScenario? scenario = null,
-        bool writeEvidence = true, Action<MobaPredictionSample>? observe = null)
+        bool writeEvidence = true, Action<MobaPredictionSample>? observe = null, bool stateSyncTickEvidence = false,
+        Action<int, FrameInputEvidence[]>? executed = null, Action<int, FrameFieldEvidence[]>? beforeSettled = null,
+        Action<IWorldResolver, int>? localFrameFault = null)
     {
         var catalog = scenario == null ? ServerGameplayModuleCatalog.Default : ServerGameplayModuleCatalog.CreateLocalMobaTestCatalog();
         var moba = catalog.ResolveModule(GameplayRoomTypes.Moba);
@@ -46,15 +51,42 @@ internal static class MobaPredictionEvidence
                         var path = Path.Combine(root, "authority-" + options.Id.Value + ".jsonl");
                         File.AppendAllText(path, JsonSerializer.Serialize(sample) + Environment.NewLine);
                     }, false));
-                    if (observe != null) options.Modules.Add(new ObserverModule(observe, true));
+                    if (observe != null) options.Modules.Add(new ObserverModule(observe, true, localFrameFault));
+                    if (executed != null && beforeSettled != null) options.Modules.Add(new ExecutionModule(executed, beforeSettled));
+                    if (stateSyncTickEvidence) options.Modules.Add(new StateSyncTickModule(root));
                 }))).ToArray());
         return new ServerGameplayModuleCatalog(catalog.Modules.Select(item => ReferenceEquals(item, moba) ? module : item).ToArray());
     }
 
-    internal sealed class ObserverModule(Action<MobaPredictionSample> observe, bool fullState) : IWorldModule, IEntitasSystemsInstaller
+    private sealed class ExecutionModule(Action<int, FrameInputEvidence[]> executed, Action<int, FrameFieldEvidence[]> beforeSettled) : IWorldModule
+    {
+        public void Configure(WorldContainerBuilder builder) => builder.Register<IWorldInputSink>(WorldLifetime.Scoped,
+            services => new MobaFrameSyncExecutionObserver(services, executed, beforeSettled));
+    }
+
+    private sealed class StateSyncTickModule(string root) : IWorldModule
+    {
+        public void Configure(WorldContainerBuilder builder) => builder.RegisterInstance<IMobaStateSyncTickEvidenceSink>(new StateSyncTickSink(root));
+    }
+
+    private sealed class StateSyncTickSink(string root) : IMobaStateSyncTickEvidenceSink
+    {
+        private const int SampleLimit = 4096;
+        private int _samples;
+
+        public void Observe(MobaStateSyncTickEvidence evidence)
+        {
+            if (_samples >= SampleLimit) return;
+            _samples++;
+            File.AppendAllText(Path.Combine(root, "statesync-ticks-" + evidence.WorldId + ".jsonl"),
+                JsonSerializer.Serialize(evidence) + Environment.NewLine);
+        }
+    }
+
+    internal sealed class ObserverModule(Action<MobaPredictionSample> observe, bool fullState, Action<IWorldResolver, int>? localFrameFault = null) : IWorldModule, IEntitasSystemsInstaller
     {
         public void Configure(WorldContainerBuilder builder) => builder.Register<IWorldFrameGuard>(WorldLifetime.Scoped,
-            services => new ObservedGuard(services.Resolve<MobaCombatFrameGuard>(), new Observer(services, observe, fullState)));
+            services => new ObservedGuard(services.Resolve<MobaCombatFrameGuard>(), new Observer(services, observe, fullState, localFrameFault)));
         public void Install(Entitas.IContexts contexts, Entitas.Systems systems, IWorldResolver services) =>
             new Observer(services, observe, fullState).Initialize();
     }
@@ -68,7 +100,7 @@ internal static class MobaPredictionEvidence
         public void FailFrame(Exception error) => inner.FailFrame(error);
     }
 
-    private sealed class Observer(IWorldResolver services, Action<MobaPredictionSample> observe, bool fullState)
+    private sealed class Observer(IWorldResolver services, Action<MobaPredictionSample> observe, bool fullState, Action<IWorldResolver, int>? localFrameFault = null)
         : Entitas.IInitializeSystem, Entitas.ICleanupSystem
     {
         private static readonly JsonSerializerOptions ActionJson = new() { IncludeFields = true };
@@ -76,7 +108,11 @@ internal static class MobaPredictionEvidence
         private readonly HashSet<int> _seenDespawns = new();
         private Dictionary<int, MobaPredictionActor> _previousActors = new();
         public void Initialize() => Capture();
-        public void Cleanup() => Capture();
+        public void Cleanup()
+        {
+            localFrameFault?.Invoke(services, services.Resolve<IFrameTime>().Frame.Value);
+            Capture();
+        }
         public void BeginFrame()
         {
             if (services.TryResolve<MobaTriggerSchedulerProbe>(out var probe)) probe.BeginFrame();
@@ -136,7 +172,8 @@ internal static class MobaPredictionEvidence
                 }, fullState ? Convert.ToBase64String(_providers.Single(provider => provider.Key == MobaEntitasComponentRollbackProvider.DefaultKey).Export(frame)) : "",
                 services.Resolve<MobaAuthorityFrameService>().TryGetRestoreFloor(out var floor) ? floor.Value : -1,
                 triggerProbe == null ? "" : Convert.ToBase64String(services.Resolve<MobaTriggerExecutionRuntimeService>().Export(frame)),
-                triggerProbe?.Before ?? "", triggerProbe?.DrainCalls() ?? Array.Empty<string>()));
+                triggerProbe?.Before ?? "", triggerProbe?.DrainCalls() ?? Array.Empty<string>(),
+                fullState ? MobaFrameSyncExecutionObserver.CaptureFields(actors, frame) : null));
         }
     }
 }

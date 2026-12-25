@@ -70,7 +70,8 @@ namespace AbilityKit.Game.Flow
 
         private void BeginColdStartRecoveryIfRequested()
         {
-            if (!(_bootstrapper is IBattleColdStartRecoveryIntent intent) ||
+            if (_plan.UsesStateSyncAuthority ||
+                !(_bootstrapper is IBattleColdStartRecoveryIntent intent) ||
                 !intent.ColdStartReconnect)
             {
                 return;

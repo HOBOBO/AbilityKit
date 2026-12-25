@@ -52,6 +52,23 @@ internal interface IMobaStateSyncSkillSource
 internal readonly record struct MobaCommittedSkillSample(string BattleId, ulong WorldId, int Tick, uint PlayerId,
     int ActorId, int EntityVersion, Guid SourceConnectionGeneration, Guid InputGeneration, long TerminalThrough, byte[] Recovery);
 
+/// <summary>
+/// 可选本地 StateSync 取证接点；只传递已类型化的提交结果，不承载协议载荷或提供恢复准入。
+/// </summary>
+public interface IMobaStateSyncTickEvidenceSink
+{
+    void Observe(MobaStateSyncTickEvidence evidence);
+}
+
+public sealed record MobaStateSyncTickEvidence(string BattleId, string WorldId, int Tick, bool Complete,
+    MobaStateSyncTickInputEvidence[] Inputs, MobaStateSyncTickPlayerEvidence[] Players);
+
+public sealed record MobaStateSyncTickInputEvidence(uint PlayerId, int ActorId, int EntityVersion,
+    Guid InputGeneration, ulong Sequence, bool IsMove, string Disposition);
+
+public sealed record MobaStateSyncTickPlayerEvidence(uint PlayerId, int ActorId, int EntityVersion,
+    Guid InputGeneration, long TerminalThrough, float X, float Z, bool HasIsolatedLocomotion);
+
 internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
 {
     private readonly ServerBattleWorldManager _worldManager;
@@ -105,6 +122,8 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
         private int? _preparedStateSyncTick;
         private int? _completedStateSyncTick;
         private int _nextStateSyncTick;
+        private IMobaStateSyncTickEvidenceSink? _stateSyncTickEvidence;
+        private bool _stateSyncEvidenceIncomplete;
 
         private readonly record struct StateSyncDispatch(uint PlayerId, ulong Sequence, Guid SourceConnectionGeneration, Guid InputGeneration, PlayerId Controller,
             int ActorId, int Lifetime, bool IsMove, MobaFrameInputDisposition Disposition)
@@ -159,6 +178,9 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             {
                 return BattleRuntimeStartResult.Fail("Battle world creation returned null.");
             }
+
+            if (_stateSyncTerminals != null)
+                _battleWorld.Services.TryResolve<IMobaStateSyncTickEvidenceSink>(out _stateSyncTickEvidence);
 
             if (!_battleWorld.Services.TryResolve<IMobaBattleRuntimePort>(out _runtimePort) || _runtimePort == null)
             {
@@ -280,6 +302,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             _completedStateSyncTick = null;
             _preparedStateSyncTick = tick;
             _nextStateSyncTick++;
+            _stateSyncEvidenceIncomplete = false;
             return true;
         }
 
@@ -287,6 +310,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
         {
             if (inputs.Count == 0 || _runtimePort == null)
             {
+                if (inputs.Count != 0) _stateSyncEvidenceIncomplete = true;
                 LastInputSubmitDiagnostic = _runtimePort == null
                     ? "MOBA runtime port is unavailable."
                     : string.Empty;
@@ -296,6 +320,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             var commands = _protocolMapper.CreatePlayerInputCommands(frame, inputs);
             if (commands.Count == 0)
             {
+                _stateSyncEvidenceIncomplete = true;
                 if (_stateSyncTerminals is { } ledger)
                     foreach (var input in inputs) ledger.Invalidate(input.PlayerId);
                 LastInputSubmitDiagnostic = $"Protocol mapper produced no commands. frame={frame}, inputs={inputs.Count}.";
@@ -318,6 +343,7 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
             if (_preparedStateSyncTick != tick || commands.Count != inputs.Count || services == null ||
                 !services.TryResolve<MobaBattleIOPort>(out var port) || port == null)
             {
+                _stateSyncEvidenceIncomplete = true;
                 foreach (var input in inputs) ledger.Invalidate(input.PlayerId);
                 return _runtimePort!.Submit(new FrameIndex(tick), commands);
             }
@@ -435,10 +461,43 @@ internal sealed class MobaBattleRuntimeAdapter : IBattleRuntimeAdapter
                         dispatch.Sequence, dispatch.Disposition, dispatch.InputGeneration);
                 }
                 else
+                {
+                    _stateSyncEvidenceIncomplete = true;
                     ledger.Invalidate(dispatch.PlayerId);
+                }
             }
+            if (committed && tick.HasValue) ObserveStateSyncTick(tick.Value, ledger);
             _stateSyncDispatches.Clear();
             _stateSyncDispatchTick = null;
+        }
+
+        private void ObserveStateSyncTick(int tick, MobaStateSyncInputTerminalLedger ledger)
+        {
+            if (_stateSyncTickEvidence == null) return;
+            try
+            {
+                var inputs = _stateSyncDispatches.Select(dispatch => new MobaStateSyncTickInputEvidence(
+                    dispatch.PlayerId, dispatch.ActorId, dispatch.Lifetime, dispatch.InputGeneration,
+                    dispatch.Sequence, dispatch.IsMove, dispatch.Disposition.ToString())).ToArray();
+                var players = new List<MobaStateSyncTickPlayerEvidence>();
+                foreach (var scope in ledger.EvidenceScopes())
+                {
+                    if (!TryCaptureCommittedMovement(tick, scope.PlayerId, scope.Connection, out var sample,
+                            scope.InputGeneration) || !sample.TerminalThrough.HasValue) continue;
+                    var anchor = sample.Anchor;
+                    players.Add(new MobaStateSyncTickPlayerEvidence(scope.PlayerId, anchor.ActorId, anchor.EntityVersion,
+                        scope.InputGeneration, sample.TerminalThrough.Value, anchor.Pose.Position.X, anchor.Pose.Position.Z,
+                        anchor.HasIsolatedLocomotion));
+                }
+                _stateSyncTickEvidence.Observe(new MobaStateSyncTickEvidence(_battleId,
+                    _worldId.ToString(System.Globalization.CultureInfo.InvariantCulture), tick,
+                    !_stateSyncEvidenceIncomplete && (_stateSyncDispatches.Count == 0 || _stateSyncDispatchTick == tick), inputs, players.ToArray()));
+            }
+            catch (Exception error)
+            {
+                _stateSyncTickEvidence = null;
+                Console.Error.WriteLine("StateSync local tick evidence stopped: " + error.Message);
+            }
         }
 
         public bool TryCaptureCommittedMovement(int tick, uint playerId, Guid expectedSourceConnectionGeneration,

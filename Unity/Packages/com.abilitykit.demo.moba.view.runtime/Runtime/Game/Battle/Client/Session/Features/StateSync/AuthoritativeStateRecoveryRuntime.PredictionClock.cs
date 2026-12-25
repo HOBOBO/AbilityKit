@@ -84,7 +84,7 @@ namespace AbilityKit.Game.Flow
             var route = new StateSyncNetworkBattleInput(_context, transport, session, battleId, roomId,
                 negotiatedVersion, binding.FirstSlot, binding.SecondSlot,
                 () => ReferenceEquals(binding, _localBinding) && _operation.IsCurrent(binding.Scope.Generation) &&
-                    binding.NetworkInputFailure == null,
+                    binding.NetworkInputFailure == null && !binding.ReplacementTarget.HasValue,
                 dispatcher, failure =>
                 {
                     binding.NetworkInputFailure = failure;
@@ -92,13 +92,18 @@ namespace AbilityKit.Game.Flow
                     if (failure is StateSyncNetworkBattleInput.InputGapException && binding.RebindNetworkHud != null &&
                         ReferenceEquals(binding, _localBinding) && !_operation.ConnectionRecoveryPending)
                     {
-                        _ = RecoverInputGapAsync(binding, transport, dispatcher);
+                        if (failure.InnerException is TimeoutException timeout)
+                            Log.Warning($"[StateSync] {failure.Message} {timeout.Message}");
+                        else Log.Warning($"[StateSync] {failure.Message}");
+                        binding.RenewProducer();
                         return;
                     }
                     Log.Exception(failure, "状态同步输入提交失败，保留原账本等待权威终结。");
                 });
             route.BeginMoveTrace = BeginMoveTrace;
+            binding.RenewProducer = () => _ = RenewInputProducerAsync(binding, transport, dispatcher);
             BindNetworkBattleInput(session, in options, route.Read, route.Send, route.Capture);
+            session.DeferNetworkCandidate = true;
             binding.CanPlaceStartLast = route.CanPlaceStartLast;
             var previousUnbind = binding.UnbindInput;
             Func<AbilityKit.Ability.Host.PlayerInputCommand, AbilityKit.Ability.Host.PlayerId,
@@ -124,7 +129,7 @@ namespace AbilityKit.Game.Flow
             _localBinding.RebindNetworkHud = rebind ?? throw new ArgumentNullException(nameof(rebind));
         }
 
-        private async System.Threading.Tasks.Task RecoverInputGapAsync(LocalPredictionBinding binding,
+        private async System.Threading.Tasks.Task RenewInputProducerAsync(LocalPredictionBinding binding,
             NetworkTransport transport, IDispatcher dispatcher)
         {
             Guid producer = default;
@@ -150,25 +155,32 @@ namespace AbilityKit.Game.Flow
             });
         }
 
-        private void TryRebindReplacedHud(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
+        private void TryBeginActorReplacement(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
         {
             var binding = _localBinding;
-            var session = HostedBattleCast;
-            if (binding?.RebindNetworkHud == null || session == null || !session.MovementEnabled ||
-                binding.NetworkInputFailure != null || binding.AwaitingProducer != Guid.Empty ||
-                !snapshot.UsesFixedBaseline || !TryGetNetworkCastScope(out var next) ||
-                !binding.Scope.AllowsActorReplacement(in next) ||
+            if (binding?.RebindNetworkHud == null || binding.RenewProducer == null ||
+                HostedBattleCast?.MovementEnabled != true || binding.NetworkInputFailure != null ||
+                binding.ReplacementTarget.HasValue || _operation.ConnectionRecoveryPending ||
+                _replication.PendingStateImport || !snapshot.UsesFixedBaseline ||
+                _context.LocalActorId <= binding.Scope.ActorId ||
+                _replication.Transport?.Options.StateSyncInputGeneration != binding.Scope.InputGeneration ||
+                _context.ResolveLocalControlPlayerId() != binding.Scope.PlayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)) return;
+            var version = _context.GetActorEntityVersion(_context.LocalActorId);
+            if (version != 1) return;
+            var next = new LocalStateSyncCastScope(_operation.Generation, snapshot.WorldId,
+                snapshot.StateStreamGeneration, binding.Scope.InputGeneration, binding.Scope.PlayerId,
+                _context.LocalActorId, version);
+            if (!binding.Scope.AllowsActorReplacement(in next) ||
                 !TryGetCommittedCastOwner(in materialized, in next, out _) ||
                 !((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).MatchesLocalCastActor(in next) ||
                 materialized.Actors.Any(actor => actor.ActorId == binding.Scope.ActorId)) return;
-            var rebind = binding.RebindNetworkHud;
-            RetireLocalCast();
-            if (!_operation.IsCurrent(next.Generation) || _localBinding != null || _operation.ConnectionRecoveryPending) return;
-            try { rebind(next); }
-            catch (Exception failure) { Log.Exception(failure, "换人后预测重绑失败，保留权威状态。"); }
+            binding.ReplacementTarget = next;
+            binding.Suspend();
+            if (ReferenceEquals(binding, _localBinding) && _operation.IsCurrent(next.Generation) &&
+                !_operation.ConnectionRecoveryPending) binding.RenewProducer();
         }
 
-        private void TryRebindNetworkHud(in GatewayStateSyncSnapshot snapshot)
+        private void TryRebindNetworkHud(in GatewayStateSyncSnapshot snapshot, in GatewayStateSyncSnapshot materialized)
         {
             var binding = _localBinding;
             if (binding?.RebindNetworkHud == null || binding.AwaitingProducer == Guid.Empty ||
@@ -176,6 +188,12 @@ namespace AbilityKit.Game.Flow
                 !TryGetNetworkCastScope(out var scope) || scope.InputGeneration != binding.AwaitingProducer ||
                 scope.PlayerId != binding.Scope.PlayerId || scope.WorldId != binding.Scope.WorldId ||
                 CommittedSkillRecovery?.TerminalThrough != 0) return;
+            if (binding.ReplacementTarget is { } target &&
+                (!target.AcceptsReplacementBaseline(in scope, binding.AwaitingProducer, snapshot.IsFullSnapshot,
+                    CommittedSkillRecovery.Value.TerminalThrough) ||
+                 !TryGetCommittedCastOwner(in materialized, in scope, out _) ||
+                 !((BattleAuthoritativeWorldRecoveryPort)_worldRecovery).MatchesLocalCastActor(in scope) ||
+                 materialized.Actors.Any(actor => actor.ActorId == binding.Scope.ActorId))) return;
             var rebind = binding.RebindNetworkHud;
             RetireLocalCast();
             if (!_operation.IsCurrent(scope.Generation) || _localBinding != null || _operation.ConnectionRecoveryPending) return;
@@ -229,6 +247,16 @@ namespace AbilityKit.Game.Flow
         }
 
         internal LocalStateSyncPredictionClock.Decision? NetworkPredictionClock => _localBinding?.Clock?.LastDecision;
+        internal bool HasNetworkPredictionBinding => _localBinding?.Clock != null;
+        internal bool NetworkPredictionPaused { get; private set; }
+        internal double? NetworkRttSeconds => _localBinding?.RoundTripSource?.Estimate is { HasClockSync: true } estimate
+            ? estimate.RttSecondsEwma : (double?)null;
+
+        internal void SetNetworkPredictionPaused(bool paused)
+        {
+            NetworkPredictionPaused = paused;
+            if (paused) HostedBattleCast?.Suspend();
+        }
 #if UNITY_EDITOR
         internal event Action NetworkHudInputSampling;
         internal event Action NetworkCandidatePublished;
@@ -344,14 +372,15 @@ namespace AbilityKit.Game.Flow
         {
             var binding = _localBinding;
             var session = HostedBattleCast;
-            if (binding?.Clock == null || session == null || !_operation.IsCurrent(binding.Scope.Generation)) return;
+            if (binding?.Clock == null || session == null || binding.ReplacementTarget.HasValue ||
+                !_operation.IsCurrent(binding.Scope.Generation)) return;
             var sample = binding.RoundTripSource?.Estimate ?? default;
             var nowSeconds = _timingClock.NowSeconds;
             if (sample.HasClockSync)
                 ObserveNetworkPredictionRoundTrip(sample.Samples, sample.RttSecondsEwma,
                     sample.SampleReceivedSeconds, sample.SampleStartedSeconds, nowSeconds);
             var decision = binding.Clock.Evaluate(nowSeconds, session.ClockTick);
-            if (session.DeferredRevision is { } revision && decision.Available && binding.NetworkInputFailure == null)
+            if (!NetworkPredictionPaused && session.DeferredRevision is { } revision && decision.Available && binding.NetworkInputFailure == null)
             {
                 if (CommittedTiming is { } committed && committed.SnapshotId == revision &&
                     committed.Generation == binding.Scope.Generation && committed.Stream == binding.Scope.Stream &&
@@ -359,6 +388,10 @@ namespace AbilityKit.Game.Flow
                 {
                     var result = session.RestoreDeferred(revision);
                     if (!IsCurrent() || result == LocalStateSyncCastResult.Ignored) return;
+#if UNITY_EDITOR
+                    if (result == LocalStateSyncCastResult.Published) NetworkCandidatePublished?.Invoke();
+                    if (!IsCurrent()) return;
+#endif
                     nowSeconds = _timingClock.NowSeconds;
                     decision = binding.Clock.Evaluate(nowSeconds, session.ClockTick);
                 }
@@ -407,7 +440,7 @@ namespace AbilityKit.Game.Flow
                 if (!LocalStateSyncTickInputs.TrySeal(in scope, tick, commands, session.LastInputSequence,
                         session.MovementEnabled, out var batch))
                     throw new InvalidOperationException("状态同步宿主输入批次未通过封存预检。");
-                var advance = decision.Available && decision.Steps > 0;
+                var advance = !NetworkPredictionPaused && decision.Available && decision.Steps > 0;
                 var hadPrediction = session.HasPrediction;
                 if (advance ? !session.AdvanceBatch(in scope, tick, batch) :
                     batch.Count > 0 && !session.RecordAuthorityInputs(in scope, tick, batch))
@@ -417,7 +450,7 @@ namespace AbilityKit.Game.Flow
                     binding.LastNetworkInput = (tick, session.LastInputSequence, batch.Count, !advance,
                         hadPrediction, batch.HasBarrier, decision, budget);
                 if (batch.Count > 0) binding.SendNetworkInput(batch);
-                if (!IsCurrent()) return;
+                if (!IsCurrent() || binding.NetworkInputFailure != null) return;
                 if (ExperimentStartLast && batch.Count > 0)
                     binding.LastAdvancedSequence = advance && batch.Count == 1 && batch.IsDirectionOnly && !batch.HasBarrier
                         ? batch[0].Sequence : 0;

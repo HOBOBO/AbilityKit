@@ -15,7 +15,8 @@ namespace AbilityKit.Game.Flow
 
         internal static int DriveSettled(HostRuntime runtime, IWorld world, HostWorldStateSnapshotProvider provider,
             IClientPredictionDriverStats stats, int lastFrame, int authorityTargetFrame, bool canPredict,
-            float fixedDelta, int stepsBudget, Action<FramePacket> feed, Action<int> onCommittedFrame = null)
+            float fixedDelta, int stepsBudget, Action<FramePacket> feed, Action<int> onCommittedFrame = null,
+            Action<int, int, bool> observeStep = null)
         {
             if (stepsBudget <= 0) return lastFrame;
 
@@ -50,6 +51,9 @@ namespace AbilityKit.Game.Flow
                 if (frameGuard != null && !frameGuard.CanCommit) break;
                 if (!stats.TryGetFrames(world.Id, out var nextConfirmed, out var nextPredicted)) break;
                 lastFrame = nextPredicted.Value;
+
+                if (observeStep != null && runtime.Features.TryGetFeature<IHostRuntimeTickGate>(out var observationGate))
+                    observeStep(nextConfirmed.Value, nextPredicted.Value, observationGate.ShouldRunWorldTick);
 
                 /* 仅确认已预测的输入时没有执行世界步进，不产生新的画面帧。 */
                 if (provider != null && feed != null &&
